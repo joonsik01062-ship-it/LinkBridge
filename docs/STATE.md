@@ -1,18 +1,20 @@
 # LinkBridge 상태 요약 (모를 때 이 파일만 본다)
 
 ## 확정된 결정
-- 기기: 갤럭시(최신, Kotlin) + 맥북(최신) + Windows 노트북. 다른 폰/Linux/아이폰 제외
+- 기기: 갤럭시(최신, Kotlin, minSdk 29 가정) + 맥북(최신) + Windows 노트북. 다른 폰/Linux/아이폰 제외
 - 노트북 앱: 맥·Windows 공용 1개(Tauri). "맥 전용/모든 기기"는 모드 이름으로만 구분
-- 전송: 같은 Wi-Fi=직접(TCP+TLS) / 밖=Firebase Realtime DB 중계 → 받는 기기 저장 → 즉시 삭제
-- Firebase: 프로젝트 1개 (linkbridge-233ce), DB=https://linkbridge-233ce-default-rtdb.asia-southeast1.firebasedatabase.app, 익명 로그인 켬, 프로젝트 목록은 나중에 늘릴 수 있게 구조만 열어둠
-- 중계 사용량: 앱이 월 약 9GB까지 세고 넘으면 중계 정지+알림, 중계 1회 최대 2GB
-- 전화: 알림+받기/거절+맥에서 걸기 (통화 음성은 폰) / 문자: SMS 보내기·답장, 메신저는 알림 답장 되는 앱만
+- 전송: 같은 Wi-Fi=직접(TCP+TLS 1.3 mTLS) / 밖=Firebase Realtime DB 중계 → 받는 기기 저장 → 받는 기기가 즉시 삭제
+- Firebase: 프로젝트 1개 (linkbridge-233ce), DB=https://linkbridge-233ce-default-rtdb.asia-southeast1.firebasedatabase.app, 익명 로그인 켬, 프로젝트 목록은 나중에 늘릴 수 있게 구조만 열어둠. 보안 규칙은 firebase/ 폴더에 둘 예정
+- 중계 사용량: 앱이 월 9GB(십진, KST 월 기준)까지 세고(기준=받는 기기 다운로드 바이트, +10% 초기 계수) 넘으면 파일 중계만 정지+알림(소형 메시지는 계속), 중계 1회 최대 2GB(십진)
+- 키·보안: ECDSA P-256 하나로 고정, TLS 인증서 지문=SPKI DER SHA-256(자체서명, TLS 키=서명 키), ALPN lb-pair/1 · lb/1. 중계는 RELAY_KEY(32바이트)+AES-256-GCM 종단 암호화(순방향 비밀성 없음). 첫 페어링은 같은 Wi-Fi에서만
+- 전화: 알림+받기/거절+맥에서 걸기 (통화 음성은 폰, LAN만) / 문자: SMS 보내기·답장, 메신저는 알림 답장 되는 앱만
 - 클립보드: 갤럭시→맥은 공유 메뉴+빠른 설정 타일, 맥→갤럭시 자동
-- 화면 공유: 갤럭시→맥, 보기만, 같은 Wi-Fi만 / 밖에서 되는 기능: 파일·클립보드·알림·문자
+- 화면 공유: 갤럭시→맥, 보기만, 같은 Wi-Fi만(MediaProjection+H.264 720p 15fps 시작, 불확실하면 MJPEG) / 밖에서 되는 기능: 파일·클립보드·알림·문자
 - 사진: 맥 연결 시 모아서, 원본 그대로, 같은 Wi-Fi만 / 백그라운드 상시 연결(끌 수 있음)
-- 민감 알림: 인증번호·은행 제외, 메신저는 앱 이름만 / AirDrop·Quick Share 제외
-- 작업 이어하기: 현재 열린 페이지(URL)만 자동 전송. 폰→맥은 접근성 서비스(안 되면 공유 버튼)
-- 배포: 본인용 APK 직접 설치, 맥 "확인되지 않은 개발자" 허용
+- 민감 알림: 인증번호·은행 제외, 메신저는 앱 이름만(앱별 3택), '차단됨 N건'은 로컬 카운트 / AirDrop·Quick Share 제외
+- 작업 이어하기: 현재 열린 페이지(URL)만, LAN만. 기본은 공유 버튼/빠른 설정 타일, 접근성 자동 읽기는 Chrome·삼성 인터넷 한정 선택(성공률 낮으면 삭제)
+- 구조: 플랫폼 무관 Rust 코어 lb-core(파서·SAS/HMAC·상태기계 등)를 Tauri 앱과 분리, cargo test + Android JVM 단위 테스트가 같은 테스트 벡터(protocol/testvectors/) 공유
+- 배포: 본인용 APK 직접 설치(제한된 설정·Auto Blocker·개발자 확인 정책 마찰 있음, 기획서 부록 B), 맥 "확인되지 않은 개발자" 허용
 
 ## 환경
 - 저장소: joonsik01062-ship-it/LinkBridge (비공개), 작업 브랜치 ccr-9fc094d9-dec4qu, push 확인됨
@@ -20,7 +22,9 @@
 
 ## 진행 상태
 - [완료] 기획 질문, Firebase 프로젝트·DB 생성, 저장소 생성·권한 연결, README push
-- [다음] 1단계: docs/기획서 v1.1 → protocol/(LB Protocol v1) → firebase/규칙 → android/ 뼈대 → desktop/ 뼈대 (기기 검색+인증)
+- [완료] 문서 초안(기획서 v1.1, LB Protocol v1 초안 2) 작성, 6부서(오류·UI/UX·제작·연구개발·테스터·최적화) 검토 완료, 메인 확정 수정 목록 반영 완료(커밋됨, push 안 함)
+- [다음] 1단계 구현 전 실기기 실험(기획서 7.2 X1~X9: mTLS 양방향, Keystore P-256, 중계 처리량, 콘솔 사용량 대조, 접근성 URL, 설치 마찰, 화면공유) + Rust 코어(lb-core) 파서부터(0단계: 파서+테스트 벡터)
+- [그다음] 1단계 나머지: firebase/ 규칙 → android/ 뼈대 → desktop/ 뼈대 (기기 검색+인증)
 - [미착수] 2 파일전송, 3 클립보드·사진, 4 알림, 5 대시보드, 6 안정화
 
 ## 작업 조직 (사용자 지시)
