@@ -3208,7 +3208,29 @@
    "expect_error": 3011
   },
   {
-   "name": "direct_5tb_ok",
+   "name": "direct_4tb_ok",
+   "chunk_size_max": 1048520,
+   "offer": {
+    "transfer_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "files": [
+     {
+      "file_index": 0,
+      "name": "big.iso",
+      "size": "4000000000000",
+      "chunk_count": 3814902
+     }
+    ],
+    "total_size": "4000000000000",
+    "chunk_size": 1048520,
+    "route": "direct",
+    "origin": "manual"
+   },
+   "expect_saved_names": [
+    "big.iso"
+   ]
+  },
+  {
+   "name": "direct_5tb_exceeds_chunk_count_cap",
    "chunk_size_max": 1048520,
    "offer": {
     "transfer_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
@@ -3225,9 +3247,49 @@
     "route": "direct",
     "origin": "manual"
    },
+   "expect_error": 3011
+  },
+  {
+   "name": "chunk_count_exactly_cap_ok",
+   "chunk_size_max": 1048520,
+   "offer": {
+    "transfer_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "files": [
+     {
+      "file_index": 0,
+      "name": "big.iso",
+      "size": "274877906944",
+      "chunk_count": 4194304
+     }
+    ],
+    "total_size": "274877906944",
+    "chunk_size": 65536,
+    "route": "direct",
+    "origin": "manual"
+   },
    "expect_saved_names": [
     "big.iso"
    ]
+  },
+  {
+   "name": "chunk_count_cap_plus_1",
+   "chunk_size_max": 1048520,
+   "offer": {
+    "transfer_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+    "files": [
+     {
+      "file_index": 0,
+      "name": "big.iso",
+      "size": "274877906945",
+      "chunk_count": 4194305
+     }
+    ],
+    "total_size": "274877906945",
+    "chunk_size": 65536,
+    "route": "direct",
+    "origin": "manual"
+   },
+   "expect_error": 3011
   },
   {
    "name": "size_above_2_53_needs_more_than_u32_chunks",

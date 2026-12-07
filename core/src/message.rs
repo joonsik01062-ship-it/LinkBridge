@@ -2,8 +2,10 @@
 //! uint64 필드는 십진 문자열로 읽고 쓴다(1.6).
 
 use crate::error::ErrorCode;
+use crate::frame::Flags;
 use crate::frame::MsgType;
 use crate::json::{self, opt_u64s, u64s};
+use crate::pairing::is_p256_spki;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -84,8 +86,9 @@ impl Ping {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pong {
     pub nonce: String,
-    #[serde(default, skip_serializing_if = "is_none", with = "opt_u64s")]
-    pub in_reply_to: Option<u64>,
+    /// 응답 프레임의 `in_reply_to`는 필수(2.1.1): 대상 PING의 request_id.
+    #[serde(with = "u64s")]
+    pub in_reply_to: u64,
     #[serde(default, skip_serializing_if = "is_none")]
     pub ts: Option<u64>,
 }
@@ -193,6 +196,8 @@ pub enum KeyAlg {
     P256,
 }
 
+/// PAIR_REQUEST(새 기기 -> 기존 기기). nonce_a와 코드 증거는 PAIR_ACCEPT(커밋)를 받은 뒤
+/// [`PairReveal`]로 보낸다(4.4 커밋-공개).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
     pub device_id: String,
@@ -200,8 +205,6 @@ pub struct PairRequest {
     pub platform: Platform,
     pub public_key: String,
     pub key_alg: KeyAlg,
-    pub pair_code_proof: String,
-    pub nonce_a: String,
     #[serde(default, skip_serializing_if = "is_none")]
     pub relay_uid: Option<String>,
     #[serde(default, skip_serializing_if = "is_none")]
@@ -209,7 +212,7 @@ pub struct PairRequest {
 }
 
 impl fmt::Debug for PairRequest {
-    // 증거·공개키 값은 로그에 남기지 않는다(10.2).
+    // 공개키 값은 로그에 남기지 않는다(10.2).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PairRequest")
             .field("platform", &self.platform)
@@ -217,22 +220,22 @@ impl fmt::Debug for PairRequest {
     }
 }
 
-/// PAIR_REQUEST 디코드 결과: (SPKI DER, nonce_a, pair_code_proof).
-pub type PairRequestFields = (Vec<u8>, [u8; 16], [u8; 32]);
+/// SPKI DER를 Base64에서 디코드하고 P-256 모양(91바이트)인지 검사한다. 빈 값·다른 모양은
+/// `Malformed`.
+fn decode_spki(b64: &str) -> Result<Vec<u8>, ErrorCode> {
+    let spki = STANDARD.decode(b64).map_err(|_| ErrorCode::Malformed)?;
+    if is_p256_spki(&spki) {
+        Ok(spki)
+    } else {
+        Err(ErrorCode::Malformed)
+    }
+}
 
 impl PairRequest {
-    /// (SPKI DER, nonce_a 16바이트, proof 32바이트)로 디코드하며 형식을 검사한다.
-    pub fn decode_fields(&self) -> Result<PairRequestFields, ErrorCode> {
-        let spki = STANDARD
-            .decode(&self.public_key)
-            .map_err(|_| ErrorCode::Malformed)?;
-        let nonce = b64_decode_exact(&self.nonce_a, 16)?;
-        let proof = b64_decode_exact(&self.pair_code_proof, 32)?;
-        Ok((
-            spki,
-            nonce.try_into().expect("16"),
-            proof.try_into().expect("32"),
-        ))
+    /// 새 기기 공개키(SPKI DER). 빈 값이나 P-256 SPKI 모양이 아니면 `Malformed`.
+    /// TLS 피어 인증서 키와 같은지는 [`crate::pairing::bind_pair_key`]로 따로 확인한다.
+    pub fn decode_fields(&self) -> Result<Vec<u8>, ErrorCode> {
+        decode_spki(&self.public_key)
     }
 }
 
@@ -243,7 +246,8 @@ pub struct PairAccept {
     pub platform: Platform,
     pub public_key: String,
     pub key_alg: KeyAlg,
-    pub nonce_b: String,
+    /// `SHA-256(lp("LB-COMMIT-v1") || lp(nonce_b) || lp(spki_existing))`의 Base64(32바이트).
+    pub commit_b: String,
     #[serde(default, skip_serializing_if = "is_none")]
     pub relay_uid: Option<String>,
     #[serde(default, skip_serializing_if = "is_none")]
@@ -259,12 +263,80 @@ impl fmt::Debug for PairAccept {
 }
 
 impl PairAccept {
-    pub fn decode_fields(&self) -> Result<(Vec<u8>, [u8; 16]), ErrorCode> {
-        let spki = STANDARD
-            .decode(&self.public_key)
-            .map_err(|_| ErrorCode::Malformed)?;
-        let nonce = b64_decode_exact(&self.nonce_b, 16)?;
-        Ok((spki, nonce.try_into().expect("16")))
+    /// (기존 기기 SPKI DER, commit_b 32바이트).
+    pub fn decode_fields(&self) -> Result<(Vec<u8>, [u8; 32]), ErrorCode> {
+        let spki = decode_spki(&self.public_key)?;
+        let commit = b64_decode_exact(&self.commit_b, 32)?;
+        Ok((spki, commit.try_into().expect("32")))
+    }
+}
+
+/// PAIR_REVEAL(양방향). 새 기기 -> 기존 기기는 `nonce_a` + `pair_code_proof`, 기존 기기 ->
+/// 새 기기는 `nonce_b`만 담는다. 방향에 맞지 않는 필드가 있으면 `Malformed`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairReveal {
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub nonce_a: Option<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub nonce_b: Option<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub pair_code_proof: Option<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub ts: Option<u64>,
+}
+
+impl fmt::Debug for PairReveal {
+    // 증거 값은 로그에 남기지 않는다(10.2).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairReveal").finish_non_exhaustive()
+    }
+}
+
+impl PairReveal {
+    /// 새 기기가 보내는 형태를 만든다.
+    pub fn from_new_device(nonce_a: &[u8; 16], proof: &[u8; 32]) -> Self {
+        PairReveal {
+            nonce_a: Some(b64_encode(nonce_a)),
+            nonce_b: None,
+            pair_code_proof: Some(b64_encode(proof)),
+            ts: None,
+        }
+    }
+
+    /// 기존 기기가 보내는 형태를 만든다.
+    pub fn from_existing_device(nonce_b: &[u8; 16]) -> Self {
+        PairReveal {
+            nonce_a: None,
+            nonce_b: Some(b64_encode(nonce_b)),
+            pair_code_proof: None,
+            ts: None,
+        }
+    }
+
+    /// 기존 기기가 새 기기에게서 받은 것: (nonce_a, proof). 필수 누락은 `MissingField`,
+    /// 반대 방향 필드(`nonce_b`)가 있으면 `Malformed`.
+    pub fn decode_from_new(&self) -> Result<([u8; 16], [u8; 32]), ErrorCode> {
+        if self.nonce_b.is_some() {
+            return Err(ErrorCode::Malformed);
+        }
+        let a = self.nonce_a.as_ref().ok_or(ErrorCode::MissingField)?;
+        let p = self
+            .pair_code_proof
+            .as_ref()
+            .ok_or(ErrorCode::MissingField)?;
+        Ok((
+            b64_decode_exact(a, 16)?.try_into().expect("16"),
+            b64_decode_exact(p, 32)?.try_into().expect("32"),
+        ))
+    }
+
+    /// 새 기기가 기존 기기에게서 받은 것: nonce_b.
+    pub fn decode_from_existing(&self) -> Result<[u8; 16], ErrorCode> {
+        if self.nonce_a.is_some() || self.pair_code_proof.is_some() {
+            return Err(ErrorCode::Malformed);
+        }
+        let b = self.nonce_b.as_ref().ok_or(ErrorCode::MissingField)?;
+        Ok(b64_decode_exact(b, 16)?.try_into().expect("16"))
     }
 }
 
@@ -294,7 +366,27 @@ impl PairConfirm {
 pub struct Unpair {
     #[serde(default, skip_serializing_if = "is_none")]
     pub reason: Option<String>,
+    /// 중복 제거용 UUID(4.7). 같은 값이 다시 오면 ACK만 다시 보낸다.
     pub unpair_id: String,
+    /// 해제하는 쪽이 쓰던 RELAY_KEY epoch(없었으면 0). 받는 쪽의 현재 epoch보다 작으면 오래된
+    /// 해제로 무시한다(4.7).
+    pub key_epoch: u32,
+}
+
+impl Unpair {
+    /// `unpair_id`가 UUID 형식인지.
+    pub fn validate(&self) -> Result<[u8; 16], ErrorCode> {
+        crate::util::uuid_to_bytes(&self.unpair_id).ok_or(ErrorCode::Malformed)
+    }
+}
+
+/// UNPAIR 응답(ACK, 응답 비트 + `in_reply_to` 필수).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnpairAck {
+    pub unpair_id: String,
+    pub ok: bool,
+    #[serde(with = "u64s")]
+    pub in_reply_to: u64,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -324,8 +416,8 @@ impl RelayKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayKeyAck {
     pub ok: bool,
-    #[serde(default, skip_serializing_if = "is_none", with = "opt_u64s")]
-    pub in_reply_to: Option<u64>,
+    #[serde(with = "u64s")]
+    pub in_reply_to: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,12 +470,47 @@ pub struct FileAccept {
     pub accept: bool,
     #[serde(default)]
     pub have: Vec<HaveEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub have_bitmap: Vec<HaveBitmapEntry>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub save_conflict: Option<SaveConflict>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub error_code: Option<u16>,
+}
+
+impl FileAccept {
+    /// `have`/`have_bitmap` 한도 검사(5.6): 구간 합계 <= 2,000, 구간 start <= end, 같은
+    /// file_index 중복 금지. 어기면 `Malformed`.
+    pub fn validate(&self) -> Result<(), ErrorCode> {
+        validate_have(&self.have, &self.have_bitmap)
+    }
+}
+
+/// 재개 `have`/`have_bitmap`의 메시지 단위 검사(5.6). chunk_count를 모르는 단계의 검사이며
+/// 구간이 chunk_count 안인지·길이 합계는 [`crate::bitmap::ChunkBitmap::from_ranges`]가 본다.
+pub fn validate_have(have: &[HaveEntry], bitmaps: &[HaveBitmapEntry]) -> Result<(), ErrorCode> {
+    let mut total: usize = 0;
+    let mut seen = std::collections::HashSet::new();
+    for h in have {
+        if !seen.insert(h.file_index) {
+            return Err(ErrorCode::Malformed);
+        }
+        total = total.saturating_add(h.ranges.len());
+        if total > crate::bitmap::MAX_RANGES_ON_WIRE {
+            return Err(ErrorCode::Malformed);
+        }
+        if h.ranges.iter().any(|[s, e]| s > e) {
+            return Err(ErrorCode::Malformed);
+        }
+    }
+    for b in bitmaps {
+        if !seen.insert(b.file_index) {
+            return Err(ErrorCode::Malformed);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -461,6 +588,16 @@ pub struct TransferResume {
     pub request_have: Option<bool>,
 }
 
+impl TransferResume {
+    /// `have`/`have_bitmap` 한도 검사(5.6). 어기면 `Malformed`.
+    pub fn validate(&self) -> Result<(), ErrorCode> {
+        validate_have(
+            self.have.as_deref().unwrap_or(&[]),
+            self.have_bitmap.as_deref().unwrap_or(&[]),
+        )
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferStatus {
     pub transfer_id: String,
@@ -487,9 +624,12 @@ pub enum Message {
     PairRequest(PairRequest),
     PairAccept(PairAccept),
     PairReject(PairReject),
+    PairReveal(PairReveal),
     PairConfirm(PairConfirm),
     Unpair(Unpair),
+    UnpairAck(UnpairAck),
     RelayKey(RelayKey),
+    RelayKeyAck(RelayKeyAck),
     FileOffer(FileOffer),
     FileAccept(FileAccept),
     ChunkAck(ChunkAck),
@@ -503,9 +643,22 @@ pub enum Message {
 }
 
 impl Message {
-    /// 제어 프레임 본문을 유형에 맞게 디코드한다. 데이터 채널 유형은 `Malformed`.
+    /// 제어 프레임 본문을 유형에 맞게 디코드한다(요청 형태). 데이터 채널 유형은 `Malformed`.
     pub fn decode(t: MsgType, payload: &[u8]) -> Result<Message, ErrorCode> {
+        Self::decode_frame(t, Flags::control(), payload)
+    }
+
+    /// 헤더 flags까지 보고 디코드한다. 응답 비트가 켜진 UNPAIR/RELAY_KEY는 ACK 형식
+    /// (`UnpairAck`/`RelayKeyAck`, `in_reply_to` 필수)으로 읽는다(2.1.1).
+    pub fn decode_frame(t: MsgType, flags: Flags, payload: &[u8]) -> Result<Message, ErrorCode> {
         use MsgType as T;
+        if flags.is_response() {
+            match t {
+                T::Unpair => return Ok(Message::UnpairAck(json::decode(payload)?)),
+                T::RelayKey => return Ok(Message::RelayKeyAck(json::decode(payload)?)),
+                _ => {}
+            }
+        }
         Ok(match t {
             T::Ping => Message::Ping(json::decode(payload)?),
             T::Pong => Message::Pong(json::decode(payload)?),
@@ -515,17 +668,26 @@ impl Message {
             T::PairRequest => Message::PairRequest(json::decode(payload)?),
             T::PairAccept => Message::PairAccept(json::decode(payload)?),
             T::PairReject => Message::PairReject(json::decode(payload)?),
+            T::PairReveal => Message::PairReveal(json::decode(payload)?),
             T::PairConfirm => Message::PairConfirm(json::decode(payload)?),
             T::Unpair => Message::Unpair(json::decode(payload)?),
             T::RelayKey => Message::RelayKey(json::decode(payload)?),
             T::FileOffer => Message::FileOffer(json::decode(payload)?),
-            T::FileAccept => Message::FileAccept(json::decode(payload)?),
+            T::FileAccept => {
+                let m: FileAccept = json::decode(payload)?;
+                m.validate()?;
+                Message::FileAccept(m)
+            }
             T::ChunkAck => Message::ChunkAck(json::decode(payload)?),
             T::FileEnd => Message::FileEnd(json::decode(payload)?),
             T::TransferComplete => Message::TransferComplete(json::decode(payload)?),
             T::TransferCancel => Message::TransferCancel(json::decode(payload)?),
             T::TransferPause => Message::TransferPause(json::decode(payload)?),
-            T::TransferResume => Message::TransferResume(json::decode(payload)?),
+            T::TransferResume => {
+                let m: TransferResume = json::decode(payload)?;
+                m.validate()?;
+                Message::TransferResume(m)
+            }
             T::TransferStatus => Message::TransferStatus(json::decode(payload)?),
             T::FileData | T::ScreenData => return Err(ErrorCode::Malformed),
             other => Message::Other(other, json::parse_object(payload)?),
@@ -543,9 +705,12 @@ impl Message {
             Message::PairRequest(m) => serde_json::to_vec(m),
             Message::PairAccept(m) => serde_json::to_vec(m),
             Message::PairReject(m) => serde_json::to_vec(m),
+            Message::PairReveal(m) => serde_json::to_vec(m),
             Message::PairConfirm(m) => serde_json::to_vec(m),
             Message::Unpair(m) => serde_json::to_vec(m),
+            Message::UnpairAck(m) => serde_json::to_vec(m),
             Message::RelayKey(m) => serde_json::to_vec(m),
+            Message::RelayKeyAck(m) => serde_json::to_vec(m),
             Message::FileOffer(m) => serde_json::to_vec(m),
             Message::FileAccept(m) => serde_json::to_vec(m),
             Message::ChunkAck(m) => serde_json::to_vec(m),

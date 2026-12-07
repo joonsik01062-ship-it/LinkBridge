@@ -20,7 +20,7 @@ impl ManualClock {
         self.now.set(now_ms);
     }
     pub fn advance(&self, ms: u64) {
-        self.now.set(self.now.get() + ms);
+        self.now.set(self.now.get().saturating_add(ms));
     }
 }
 

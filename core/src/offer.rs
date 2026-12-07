@@ -56,7 +56,7 @@ pub fn check_chunk(
     }
 }
 
-/// 받는 쪽이 FILE_ACCEPT 전에 수행하는 offer 검증.
+/// 받는 쪽이 FILE_ACCEPT 전에 수행하는 offer 검증(한 파일의 chunk_count는 4,194,304 이하).
 /// `chunk_size_max`는 받는 쪽 DEVICE_INFO 값.
 /// 검사 순서: 파일 수/청크 크기/파일별 일관성/합계(3011) -> 중계 2 GB(4003) -> 파일명(3008).
 pub fn validate_offer(offer: &FileOffer, chunk_size_max: u32) -> Result<ValidatedOffer, ErrorCode> {
@@ -79,7 +79,7 @@ pub fn validate_offer(offer: &FileOffer, chunk_size_max: u32) -> Result<Validate
             return Err(bad);
         }
         let want = expected_chunk_count(f.size, offer.chunk_size).ok_or(bad)?;
-        if f.chunk_count != want || want > u64::from(u32::MAX) {
+        if f.chunk_count != want || want > u64::from(crate::bitmap::MAX_CHUNK_COUNT) {
             return Err(bad);
         }
         if let Some(h) = &f.sha256 {

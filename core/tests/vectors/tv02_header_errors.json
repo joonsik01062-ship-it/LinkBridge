@@ -219,11 +219,75 @@
    }
   },
   {
-   "name": "truncated_bad_magic_still_incomplete",
+   "name": "truncated_bad_magic_rejected_at_once",
    "state": "authenticated",
    "header_hex": "5842",
    "expect": {
+    "error": 1001
+   }
+  },
+  {
+   "name": "truncated_first_byte_bad_magic",
+   "state": "authenticated",
+   "header_hex": "58",
+   "expect": {
+    "error": 1001
+   }
+  },
+  {
+   "name": "truncated_second_byte_bad_magic",
+   "state": "authenticated",
+   "header_hex": "4c58",
+   "expect": {
+    "error": 1001
+   }
+  },
+  {
+   "name": "truncated_good_magic_prefix",
+   "state": "authenticated",
+   "header_hex": "4c42",
+   "expect": {
     "incomplete": 32
+   }
+  },
+  {
+   "name": "truncated_one_good_magic_byte",
+   "state": "authenticated",
+   "header_hex": "4c",
+   "expect": {
+    "incomplete": 33
+   }
+  },
+  {
+   "name": "unpair_first_frame_ok",
+   "state": "normal_first_frame",
+   "header_hex": "4c42010001055f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000064",
+   "expect": {
+    "ok": 261
+   }
+  },
+  {
+   "name": "unpair_after_device_info_state",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010001055f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000064",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "pair_reveal_preauth_ok",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010001075f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000012c",
+   "expect": {
+    "ok": 263
+   }
+  },
+  {
+   "name": "pair_reveal_normal_preauth",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010001075f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000012c",
+   "expect": {
+    "error": 1009
    }
   }
  ]

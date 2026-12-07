@@ -6,10 +6,31 @@ use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_NAME_BYTES: usize = 255;
 
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
+/// 숫자 없는 Windows 장치 이름(ASCII 대소문자 무관).
+const RESERVED_PLAIN: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+
+/// 첫 `.` 앞부분(끝 공백 제거)이 Windows 예약 장치 이름인지: `CON PRN AUX NUL CONIN$ CONOUT$`,
+/// `COM`/`LPT` + (`1`~`9` 또는 위첨자 `¹ ² ³`). ASCII 대소문자만 무시한다.
+fn is_reserved_stem(stem: &str) -> bool {
+    if RESERVED_PLAIN.iter().any(|r| stem.eq_ignore_ascii_case(r)) {
+        return true;
+    }
+    let mut it = stem.chars();
+    let (a, b, c, d) = (it.next(), it.next(), it.next(), it.next());
+    if it.next().is_some() {
+        return false;
+    }
+    let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) else {
+        return false;
+    };
+    let prefix: String = [a, b, c].iter().collect();
+    (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        && matches!(d, '1'..='9' | '\u{00B9}' | '\u{00B2}' | '\u{00B3}')
+}
+
+fn stem_of(name: &str) -> &str {
+    name.split('.').next().unwrap_or("").trim_end_matches(' ')
+}
 
 fn is_forbidden_char(c: char) -> bool {
     let u = c as u32;
@@ -19,6 +40,8 @@ fn is_forbidden_char(c: char) -> bool {
         || (0x2066..=0x2069).contains(&u)
         || u == 0x200E
         || u == 0x200F
+        || u == 0x061C
+        || (0x206A..=0x206F).contains(&u)
 }
 
 /// 바이트열 입력 버전: 잘못된 UTF-8은 `InvalidFilename`(3008).
@@ -29,7 +52,8 @@ pub fn sanitize_filename_bytes(raw: &[u8]) -> Result<String, ErrorCode> {
 
 /// 받은 파일명을 검사하고 저장용 이름으로 정리한다.
 ///
-/// 순서: 길이(1~255 바이트) -> 금지 문자(제어·양방향 서식, `/`, `\`, 드라이브 표기)는 거절 ->
+/// 순서: 길이(1~255 바이트) -> 금지 문자(제어·양방향/보이지 않는 서식, `/`, `\`, 드라이브 표기
+/// `^[A-Za-z]:`)는 거절 ->
 /// NFC -> Windows 금지 문자 `_` 치환 -> 앞 공백·끝 공백/마침표 제거(비면 거절, `.`/`..` 거절) ->
 /// Windows 예약 이름 앞에 `_` -> 255바이트 초과 시 확장자를 살려 줄임.
 pub fn sanitize_filename(raw: &str) -> Result<String, ErrorCode> {
@@ -69,18 +93,17 @@ pub fn sanitize_filename(raw: &str) -> Result<String, ErrorCode> {
     if trimmed.is_empty() {
         return Err(bad);
     }
-    let stem = trimmed
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches(' ');
-    let mut out = if RESERVED.contains(&stem.to_uppercase().as_str()) {
+    let mut out = if is_reserved_stem(stem_of(trimmed)) {
         format!("_{trimmed}")
     } else {
         trimmed.to_string()
     };
     if out.len() > MAX_NAME_BYTES {
         out = shorten(&out, MAX_NAME_BYTES);
+        // 줄이다가 stem이 예약 이름이 될 수 있다(예: `conx.<긴 확장자>` -> `con.<...>`).
+        if is_reserved_stem(stem_of(&out)) {
+            out = shorten(&format!("_{out}"), MAX_NAME_BYTES);
+        }
     }
     Ok(out)
 }
@@ -132,9 +155,33 @@ pub fn with_suffix(name: &str, n: u32) -> String {
     }
 }
 
-/// 비교용 키: NFC + 대소문자 접기(`to_lowercase`로 근사, 아래 OPEN_QUESTIONS 참고).
+/// 전체 대소문자 접기(full case folding) 근사: 문자마다 `소문자 -> 대문자 -> 소문자`를 적용한다
+/// (문맥 없는 문자 단위 변환이라 어말 시그마 규칙이 끼지 않는다). `ß`/`ẞ`->`ss`, `ﬁ`->`fi`,
+/// `İ`->`i̇`, `ſ`->`s`, 켈빈 기호->`k`, `ς`->`σ` 등 한 글자가 여러 글자가 되는 접기를 포함한다. `ı`는 접지 않는다.
+/// 결과는 다시 NFC로 정규화한다.
+pub fn case_fold_full(s: &str) -> String {
+    // 점 없는 `ı`(U+0131)는 대문자 `I`로 올라갔다 `i`로 내려오므로 따로 둔다(CaseFolding.txt의
+    // `ı`는 T 항목뿐이라 접히지 않는다). 이것을 빼면 모든 코드포인트의 접기 동치류가 Python
+    // `str.casefold()`와 같다(Unicode 15.1 기준으로 검증).
+    s.chars()
+        .flat_map(|c| {
+            let v: Vec<char> = if c == '\u{131}' {
+                vec![c]
+            } else {
+                c.to_lowercase()
+                    .flat_map(char::to_uppercase)
+                    .flat_map(char::to_lowercase)
+                    .collect()
+            };
+            v
+        })
+        .nfc()
+        .collect()
+}
+
+/// 비교용 키: NFC -> 전체 대소문자 접기 -> NFC.
 pub fn collision_key(name: &str) -> String {
-    name.nfc().collect::<String>().to_lowercase()
+    case_fold_full(&name.nfc().collect::<String>())
 }
 
 /// 같은 offer 안에서 NFC+대소문자 접기 결과가 같은 이름을 `이름 (2)`, `(3)`...으로 바꾼다.

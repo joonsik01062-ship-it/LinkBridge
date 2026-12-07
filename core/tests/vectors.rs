@@ -2,7 +2,7 @@
 //! 기대값은 gen_vectors.py가 Rust와 독립적으로 계산했다.
 
 use lb_core::bitmap::{check_window, ChunkBitmap, HaveWire};
-use lb_core::clock::ManualClock;
+use lb_core::clock::{Clock, ManualClock};
 use lb_core::error::ErrorCode;
 use lb_core::filename::{dedupe_names, sanitize_filename, sanitize_filename_bytes};
 use lb_core::frame::*;
@@ -39,6 +39,7 @@ fn state_of(s: &str) -> ConnState {
         "pairing_preauth" => ConnState::PairingPreAuth,
         "pairing_confirmed" => ConnState::PairingConfirmed,
         "normal_pre_device_info" => ConnState::NormalPreDeviceInfo,
+        "normal_first_frame" => ConnState::NormalFirstFrame,
         "authenticated" => ConnState::Authenticated,
         other => panic!("unknown state {other}"),
     }
@@ -250,89 +251,193 @@ fn tv05_length_prefix() {
     }
 }
 
+fn arr16(v: &Value) -> [u8; 16] {
+    hx(v).try_into().unwrap()
+}
+
+fn arr32(v: &Value) -> [u8; 32] {
+    hx(v).try_into().unwrap()
+}
+
 #[test]
 fn tv06_sas() {
     let v = load("tv06_sas.json");
     let mut saw_leading_zero = false;
+    let mut digits = Vec::new();
     for c in v["cases"].as_array().unwrap() {
         let name = c["name"].as_str().unwrap();
-        let s = compute_sas(
-            &hx(&c["spki_new_hex"]),
-            &hx(&c["spki_existing_hex"]),
-            &hx(&c["nonce_a_hex"]),
-            &hx(&c["nonce_b_hex"]),
-            &id16(&c["device_id_new"]),
-            &id16(&c["device_id_existing"]),
-        );
+        let (sn, se) = (hx(&c["spki_new_hex"]), hx(&c["spki_existing_hex"]));
+        let (na, nb) = (arr16(&c["nonce_a_hex"]), arr16(&c["nonce_b_hex"]));
+        let (idn, ide) = (id16(&c["device_id_new"]), id16(&c["device_id_existing"]));
+        let ex = arr32(&c["tls_exporter_hex"]);
+        let s = compute_sas(&SessionBinding {
+            spki_new: &sn,
+            spki_existing: &se,
+            nonce_a: &na,
+            nonce_b: &nb,
+            device_id_new: &idn,
+            device_id_existing: &ide,
+            tls_exporter: &ex,
+        });
         assert_eq!(s.hash.to_vec(), hx(&c["hash_hex"]), "{name}");
         assert_eq!(&s.hash[..3], &hx(&c["hash_prefix3_hex"])[..], "{name}");
         assert_eq!(s.value20 as u64, u(&c["value20"]), "{name}");
         assert_eq!(s.digits(), c["sas"].as_str().unwrap(), "{name}");
         assert!(s.value20 < 1 << 20);
         saw_leading_zero |= s.digits().starts_with('0');
+        digits.push(s.digits());
     }
     assert!(saw_leading_zero, "벡터에 앞 0 패딩 사례가 있어야 한다");
+    assert_ne!(digits[0], digits[1], "exporter가 다르면 SAS가 달라야 한다");
+    for c in v["commit_cases"].as_array().unwrap() {
+        let name = c["name"].as_str().unwrap();
+        let nb = arr16(&c["nonce_b_hex"]);
+        let se = hx(&c["spki_existing_hex"]);
+        if c["name"] == "commit_ok" {
+            assert_eq!(commit_nonce_b(&nb, &se).to_vec(), hx(&c["commit_hex"]));
+        }
+        let reveal = arr16(&c["reveal_nonce_b_hex"]);
+        let r = verify_commit(&arr32(&c["commit_hex"]), &reveal, &se);
+        assert_eq!(r.is_ok(), c["expect_valid"].as_bool().unwrap(), "{name}");
+        if let Err(e) = r {
+            assert_eq!(e, ErrorCode::AuthFailed);
+        }
+    }
 }
 
 #[test]
 fn tv07_pair_code_proof() {
     let v = load("tv07_pair_code_proof.json");
-    let na = hx(&v["nonce_a_hex"]);
+    let idn = id16(&v["device_id_new"]);
+    let (cb, na) = (arr32(&v["commit_b_hex"]), arr16(&v["nonce_a_hex"]));
     let sn = hx(&v["spki_new_hex"]);
-    let fp = hx(&v["fp_existing_hex"]);
+    let (fp, ex) = (arr32(&v["fp_existing_hex"]), arr32(&v["tls_exporter_hex"]));
+    let input = ProofInput {
+        device_id_new: &idn,
+        commit_b: &cb,
+        nonce_a: &na,
+        spki_new: &sn,
+        fp_existing: &fp,
+        tls_exporter: &ex,
+    };
     for c in v["cases"].as_array().unwrap() {
         let code = c["code"].as_str().unwrap();
-        assert_eq!(normalize_code(code), c["normalized"].as_str().unwrap());
-        let p = pair_code_proof(code, &na, &sn, &fp);
+        assert_eq!(
+            normalize_code(code).as_deref(),
+            Some(c["normalized"].as_str().unwrap()),
+            "{}",
+            c["name"]
+        );
+        let p = pair_code_proof(code, &input).unwrap();
         assert_eq!(p.to_vec(), hx(&c["proof_hex"]), "{}", c["name"]);
-        assert!(verify_pair_code_proof(code, &na, &sn, &fp, &p));
+        assert!(verify_pair_code_proof(code, &input, &p));
+    }
+    for c in v["rejected_codes"].as_array().unwrap() {
+        let code = c["code"].as_str().unwrap();
+        assert_eq!(normalize_code(code), None, "{}", c["name"]);
+        assert!(!is_valid_code_format(code), "{}", c["name"]);
+        assert_eq!(
+            pair_code_proof(code, &input).err(),
+            Some(ErrorCode::PairCodeInvalid),
+            "{}",
+            c["name"]
+        );
     }
     for c in v["mismatch_cases"].as_array().unwrap() {
         let ok = verify_pair_code_proof(
             c["code"].as_str().unwrap(),
-            &na,
-            &sn,
-            &fp,
+            &input,
             &hx(&c["against_proof_hex"]),
         );
         assert_eq!(ok, c["expect_valid"].as_bool().unwrap(), "{}", c["name"]);
     }
-    // 길이가 틀린 증거는 거부
-    assert!(!verify_pair_code_proof(
-        "Q7K29XMD4P",
-        &na,
-        &sn,
-        &fp,
-        &[0u8; 5]
-    ));
 }
 
 #[test]
 fn code_format() {
-    assert!(is_valid_code_format("Q7K29-XMD4P"));
-    assert!(is_valid_code_format("q7k29xmd4p"));
+    assert!(is_valid_code_format("Q7K2-9XMD-4PHT-8WZ3"));
+    assert!(is_valid_code_format("q7k29xmd4pht8wz3"));
     assert!(!is_valid_code_format("Q7K29XMD4"));
-    assert!(!is_valid_code_format("Q7K29XMD4I")); // I는 Crockford 알파벳에 없음
+    assert!(!is_valid_code_format("Q7K29XMD4PHT8WZU")); // U는 Crockford 알파벳에 없음
+}
+
+#[test]
+fn tv18_code_format() {
+    let v = load("tv18_code_format.json");
+    for c in v["cases"].as_array().unwrap() {
+        let r: [u8; 10] = hx(&c["random_hex"]).try_into().unwrap();
+        let code = encode_code(&r);
+        assert_eq!(code, c["code"].as_str().unwrap(), "{}", c["name"]);
+        assert_eq!(
+            display_code(&code).unwrap(),
+            c["display"].as_str().unwrap(),
+            "{}",
+            c["name"]
+        );
+        assert_eq!(
+            normalize_code(c["display"].as_str().unwrap()).unwrap(),
+            code
+        );
+    }
+}
+
+/// 서명 검증 목: 항상 `result`를 돌려주고 마지막으로 검증한 대상을 기록한다.
+struct MockVerifier {
+    result: bool,
+    seen: std::cell::RefCell<Option<(Vec<u8>, Vec<u8>)>>,
+}
+
+impl SigVerifier for MockVerifier {
+    fn verify_p256_sha256(&self, spki_der: &[u8], message: &[u8], _sig: &[u8; 64]) -> bool {
+        *self.seen.borrow_mut() = Some((spki_der.to_vec(), message.to_vec()));
+        self.result
+    }
 }
 
 #[test]
 fn tv08_confirm_target() {
     let v = load("tv08_confirm_target.json");
+    let (sn, se) = (hx(&v["spki_new_hex"]), hx(&v["spki_existing_hex"]));
+    let (na, nb) = (arr16(&v["nonce_a_hex"]), arr16(&v["nonce_b_hex"]));
+    let (idn, ide) = (id16(&v["device_id_new"]), id16(&v["device_id_existing"]));
+    let ex = arr32(&v["tls_exporter_hex"]);
+    let b = SessionBinding {
+        spki_new: &sn,
+        spki_existing: &se,
+        nonce_a: &na,
+        nonce_b: &nb,
+        device_id_new: &idn,
+        device_id_existing: &ide,
+        tls_exporter: &ex,
+    };
     for c in v["cases"].as_array().unwrap() {
         let role = match c["role"].as_str().unwrap() {
             "new" => Role::New,
             _ => Role::Existing,
         };
-        let t = confirm_sign_target(
-            role,
-            &hx(&v["spki_new_hex"]),
-            &hx(&v["spki_existing_hex"]),
-            &hx(&v["nonce_a_hex"]),
-            &hx(&v["nonce_b_hex"]),
-            &id16(&v["device_id_new"]),
-            &id16(&v["device_id_existing"]),
-        );
+        let t = confirm_sign_target(role, &b);
         assert_eq!(t, hx(&c["target_hex"]), "{}", c["role"]);
+        // Verified 경로: verify_peer_confirm이 직접 조립한 대상을 검증기에 넘긴다.
+        let m = MockVerifier {
+            result: true,
+            seen: Default::default(),
+        };
+        let confirm = lb_core::message::PairConfirm {
+            sas_ok: true,
+            signature: lb_core::message::b64_encode(&[7u8; 64]),
+        };
+        let vc = verify_peer_confirm(&m, role, &b, &confirm).unwrap();
+        assert_eq!(vc.signer(), role);
+        let (spki, msg) = m.seen.borrow().clone().unwrap();
+        assert_eq!(msg, t);
+        assert_eq!(
+            spki,
+            if role == Role::New {
+                sn.clone()
+            } else {
+                se.clone()
+            }
+        );
     }
 }
 
@@ -464,7 +569,7 @@ fn tv14_resume_bitmap() {
     for c in v["cases"].as_array().unwrap() {
         let name = c["name"].as_str().unwrap();
         let count = u(&c["chunk_count"]) as u32;
-        let mut b = ChunkBitmap::new(count);
+        let mut b = ChunkBitmap::new(count).unwrap();
         for (idx, step) in c["record"]
             .as_array()
             .unwrap()
@@ -514,12 +619,20 @@ fn tv14_resume_bitmap() {
             }
             (w, k) => panic!("{name}: wire {w:?} vs {k}"),
         }
-        // 구간으로 복원해도 같다
-        assert_eq!(
-            ChunkBitmap::from_ranges(count, &b.ranges()).unwrap(),
-            b,
-            "{name}"
-        );
+        // 구간으로 복원해도 같다(구간 2,000개 이하일 때. 넘으면 비트맵으로만 보낸다)
+        if b.ranges().len() <= 2000 {
+            assert_eq!(
+                ChunkBitmap::from_ranges(count, &b.ranges()).unwrap(),
+                b,
+                "{name}"
+            );
+        } else {
+            assert_eq!(
+                ChunkBitmap::from_ranges(count, &b.ranges()).err(),
+                Some(ErrorCode::Malformed),
+                "{name}"
+            );
+        }
     }
     for c in v["from_ranges_cases"].as_array().unwrap() {
         let rs: Vec<[u32; 2]> = c["ranges"]
@@ -536,6 +649,14 @@ fn tv14_resume_bitmap() {
                 "{}",
                 c["name"]
             ),
+            None if c.get("expect_count").is_some() => {
+                assert_eq!(
+                    r.unwrap().ranges().len() as u64,
+                    u(&c["expect_count"]),
+                    "{}",
+                    c["name"]
+                );
+            }
             None => {
                 let want: Vec<[u32; 2]> = c["expect_ranges"]
                     .as_array()
@@ -602,6 +723,7 @@ fn tv15_scenarios() {
         let name = sc["name"].as_str().unwrap();
         let clock = ManualClock::new(u(&sc["start_ms"]));
         let mut usage = MonthlyUsage::new(&clock);
+        let mut handle = Reservation::new();
         for (i, (step, exp)) in sc["steps"]
             .as_array()
             .unwrap()
@@ -612,7 +734,7 @@ fn tv15_scenarios() {
             clock.set(u(&step["at_ms"]));
             let ctx = format!("{name} step {i}");
             match step["op"].as_str().unwrap() {
-                "reserve" => match usage.try_reserve(u(&step["raw"])) {
+                "reserve" => match usage.reserve(&mut handle, u(&step["raw"])) {
                     Ok(cost) => assert_eq!(cost, u(&exp["cost"]), "{ctx}"),
                     Err(q) => {
                         assert_eq!(exp["error"].as_u64(), Some(4002), "{ctx}");
@@ -628,7 +750,8 @@ fn tv15_scenarios() {
                     }
                 },
                 "release" => {
-                    usage.release(u(&step["raw"]));
+                    let refund = usage.release(&mut handle, u(&step["raw"]));
+                    assert_eq!(refund, u(&exp["refund"]), "{ctx}");
                 }
                 "download" => usage.record_download(u(&step["raw"])),
                 "warn" => assert_eq!(
@@ -664,6 +787,11 @@ fn tv15_scenarios() {
                 "{ctx}"
             );
             assert_eq!(
+                usage.used_bytes().to_string(),
+                st["used_bytes"].as_str().unwrap(),
+                "{ctx}"
+            );
+            assert_eq!(
                 usage.remaining_bytes().to_string(),
                 st["remaining_bytes"].as_str().unwrap(),
                 "{ctx}"
@@ -684,6 +812,74 @@ fn usage_restore_from_old_month_resets() {
 }
 
 #[test]
+fn tv11_relay_crypto() {
+    use lb_core::relay::*;
+    let v = load("tv11_relay_crypto.json");
+    let master = arr32(&v["master_key_hex"]);
+    let (a, b, tid) = (id16(&v["id_a"]), id16(&v["id_b"]), id16(&v["transfer_id"]));
+    let (s1, s2) = (arr16(&v["salt1_hex"]), arr16(&v["salt2_hex"]));
+    let k_ctl = derive_ctl_key(&master, &a, &b);
+    let k_ctl_rev = derive_ctl_key(&master, &b, &a);
+    let k1 = derive_chunk_key(&master, &a, &b, &tid, &s1);
+    let k2 = derive_chunk_key(&master, &a, &b, &tid, &s2);
+    assert_eq!(k_ctl.to_vec(), hx(&v["k_ctl_hex"]));
+    assert_eq!(k_ctl_rev.to_vec(), hx(&v["k_ctl_reverse_hex"]));
+    assert_eq!(k1.to_vec(), hx(&v["k_chunk_salt1_hex"]));
+    assert_eq!(k2.to_vec(), hx(&v["k_chunk_salt2_hex"]));
+    let keys = |n: &str| match n {
+        "ctl" => k_ctl,
+        "ctl_reverse" => k_ctl_rev,
+        "chunk1" => k1,
+        "chunk2" => k2,
+        o => panic!("{o}"),
+    };
+
+    let c = &v["control"];
+    let nonce: [u8; 12] = hx(&c["nonce_hex"]).try_into().unwrap();
+    let aad = ctl_aad(&a, &b, u(&c["exp_ms"]), u(&c["key_epoch"]) as u32);
+    assert_eq!(aad, hx(&c["aad_hex"]));
+    let plain = hx(&c["plaintext_hex"]);
+    let sealed = seal(&k_ctl, &nonce, &aad, &plain);
+    assert_eq!(sealed, hx(&c["sealed_hex"]));
+    assert_eq!(open(&k_ctl, &nonce, &aad, &sealed).unwrap(), plain);
+    for t in c["tamper"].as_array().unwrap() {
+        let r = open(
+            &keys(t["key"].as_str().unwrap()),
+            &nonce,
+            &hx(&t["aad_hex"]),
+            &hx(&t["sealed_hex"]),
+        );
+        assert_eq!(r.err(), Some(ErrorCode::Integrity), "{}", t["name"]);
+    }
+
+    let c = &v["chunk"];
+    let (fi, ci) = (u(&c["file_index"]) as u32, u(&c["chunk_index"]) as u32);
+    let nonce = chunk_nonce(fi, ci);
+    assert_eq!(nonce.to_vec(), hx(&c["nonce_hex"]));
+    let aad = chunk_aad(&tid, fi, ci, &a);
+    assert_eq!(aad, hx(&c["aad_hex"]));
+    let plain = hx(&c["plaintext_hex"]);
+    let sealed1 = seal(&k1, &nonce, &aad, &plain);
+    assert_eq!(sealed1, hx(&c["sealed_salt1_hex"]));
+    assert_eq!(seal(&k2, &nonce, &aad, &plain), hx(&c["sealed_salt2_hex"]));
+    assert_ne!(
+        sealed1,
+        hx(&c["sealed_salt2_hex"]),
+        "같은 nonce라도 salt가 다르면 키가 달라 암호문이 다르다"
+    );
+    assert_eq!(open(&k1, &nonce, &aad, &sealed1).unwrap(), plain);
+    for t in c["tamper"].as_array().unwrap() {
+        let r = open(
+            &keys(t["key"].as_str().unwrap()),
+            &nonce,
+            &hx(&t["aad_hex"]),
+            &hx(&t["sealed_hex"]),
+        );
+        assert_eq!(r.err(), Some(ErrorCode::Integrity), "{}", t["name"]);
+    }
+}
+
+#[test]
 fn tv16_version() {
     let v = load("tv16_version.json");
     for c in v["cases"].as_array().unwrap() {
@@ -701,6 +897,7 @@ fn stage_name(s: Stage) -> &'static str {
         Stage::Idle => "idle",
         Stage::Listening => "listening",
         Stage::Connected => "connected",
+        Stage::AwaitingReveal => "awaiting_reveal",
         Stage::AwaitingSas => "awaiting_sas",
         Stage::Ended => "ended",
     }
@@ -744,30 +941,53 @@ fn tv17_pairing_state_machine() {
         let name = sc["name"].as_str().unwrap();
         let clock = ManualClock::new(1_000_000);
         let mut m = PairingMode::new(&clock, u(&sc["paired_count"]) as usize);
+        let spki = p256_spki(9);
+        let key = bind_pair_key(&spki, &spki).unwrap();
+        let (na, nb, idn, ide, ex) = ([1u8; 16], [2u8; 16], [3u8; 16], [4u8; 16], [5u8; 32]);
+        let spki_e = p256_spki(10);
+        let binding = SessionBinding {
+            spki_new: &spki,
+            spki_existing: &spki_e,
+            nonce_a: &na,
+            nonce_b: &nb,
+            device_id_new: &idn,
+            device_id_existing: &ide,
+            tls_exporter: &ex,
+        };
         for (i, e) in sc["events"].as_array().unwrap().iter().enumerate() {
             let ctx = format!("{name} #{i} {}", e["ev"]);
             let r: Result<&str, ErrorCode> = match e["ev"].as_str().unwrap() {
-                "start" => {
-                    m.start();
-                    Ok("ok")
-                }
+                "start" => m.start().map(|_| "ok"),
                 "advance" => {
                     clock.advance(u(&e["ms"]));
                     Ok("ok")
                 }
+                "rewind" => {
+                    clock.set(clock.now_ms() - u(&e["ms"]));
+                    Ok("ok")
+                }
                 "open" => m.open_connection().map(|_| "ok"),
-                "request" => m
-                    .on_pair_request(e["valid"].as_bool().unwrap())
-                    .map(|_| "ok"),
+                "request" => m.on_pair_request(&key).map(|_| "ok"),
+                "proof" => m.on_code_proof(e["valid"].as_bool().unwrap()).map(|_| "ok"),
                 "local" => m
                     .on_local_sas_decision(e["same"].as_bool().unwrap())
                     .map(prog),
-                "peer" => m
-                    .on_peer_confirm(
-                        e["sas_ok"].as_bool().unwrap(),
-                        e["sig_valid"].as_bool().unwrap(),
-                    )
-                    .map(prog),
+                "peer" => {
+                    let signer = match e.get("signer").and_then(|x| x.as_str()) {
+                        Some("existing") => Role::Existing,
+                        _ => Role::New,
+                    };
+                    let mock = MockVerifier {
+                        result: e["sig_valid"].as_bool().unwrap(),
+                        seen: Default::default(),
+                    };
+                    let confirm = lb_core::message::PairConfirm {
+                        sas_ok: e["sas_ok"].as_bool().unwrap(),
+                        signature: lb_core::message::b64_encode(&[1u8; 64]),
+                    };
+                    m.on_peer_confirm(verify_peer_confirm(&mock, signer, &binding, &confirm))
+                        .map(prog)
+                }
                 "closed" => {
                     m.on_connection_closed();
                     Ok("ok")
@@ -776,7 +996,7 @@ fn tv17_pairing_state_machine() {
                     m.cancel();
                     Ok("ok")
                 }
-                "reject" => Err(m.on_user_reject()),
+                "reject" => m.on_user_reject().map(|_| "ok"),
                 "poll" => match m.poll() {
                     None => Ok("none"),
                     Some(c) => Err(c),
@@ -797,11 +1017,20 @@ fn tv17_pairing_state_machine() {
             if let Some(f) = e.get("failures") {
                 assert_eq!(m.code_failures() as u64, u(f), "{ctx}");
             }
+            if let Some(f) = e.get("paired_count") {
+                assert_eq!(m.paired_count() as u64, u(f), "{ctx}");
+            }
         }
         if let Some(r) = sc.get("end_reason") {
             assert_eq!(m.end_reason().map(end_name), r.as_str(), "{name}");
         }
     }
+}
+
+fn p256_spki(seed: u8) -> Vec<u8> {
+    let mut v = hex_decode("3059301306072a8648ce3d020106082a8648ce3d03010703420004").unwrap();
+    v.extend((0..64u8).map(|i| i.wrapping_mul(3).wrapping_add(seed)));
+    v
 }
 
 fn prog(p: Progress) -> &'static str {

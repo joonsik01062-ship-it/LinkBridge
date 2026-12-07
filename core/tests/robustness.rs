@@ -8,6 +8,7 @@ use lb_core::frame::*;
 use lb_core::message::{FileOffer, Message, RelayKey};
 use lb_core::offer::validate_offer;
 use lb_core::pair_state::PairingMode;
+use lb_core::pairing::{bind_pair_key, verify_peer_confirm, Role, SessionBinding, SigVerifier};
 use lb_core::usage::*;
 use lb_core::version::negotiate;
 
@@ -254,7 +255,7 @@ fn bitmap_random_ops_hold_invariants() {
     let mut r = Rng(1234);
     for _ in 0..500 {
         let count = r.below(300) as u32;
-        let mut b = ChunkBitmap::new(count);
+        let mut b = ChunkBitmap::new(count).unwrap();
         let mut model = vec![false; count as usize];
         for _ in 0..r.below(400) {
             let idx = r.below(count as u64 + 3) as u32;
@@ -303,6 +304,7 @@ fn usage_never_exceeds_limit_and_never_panics() {
     let mut r = Rng(31337);
     let clock = ManualClock::new(1_800_000_000_000);
     let mut u = MonthlyUsage::new(&clock);
+    let mut res = lb_core::usage::Reservation::new();
     for _ in 0..20_000 {
         match r.below(6) {
             0 => {
@@ -312,19 +314,28 @@ fn usage_never_exceeds_limit_and_never_panics() {
                     r.below(50_000_000)
                 };
                 let before = u.reserved_bytes();
-                match u.try_reserve(raw) {
-                    Ok(c) => assert_eq!(u.reserved_bytes(), before + c),
+                let used = u.used_bytes();
+                match u.reserve(&mut res, raw) {
+                    // 성공하면 reserved는 보정값(used)에 가산량을 더한 값이 된다
+                    Ok(c) => assert_eq!(u.reserved_bytes(), used + c),
                     Err(q) => {
                         assert_eq!(u.reserved_bytes(), before);
                         assert!(q.remaining_bytes <= FILE_LIMIT_BYTES);
                     }
                 }
             }
-            1 => u.release(if r.below(10) == 0 {
-                r.next()
-            } else {
-                r.below(10_000_000)
-            }),
+            1 => {
+                let before = u.reserved_bytes();
+                u.release(
+                    &mut res,
+                    if r.below(10) == 0 {
+                        r.next()
+                    } else {
+                        r.below(10_000_000)
+                    },
+                );
+                assert!(u.reserved_bytes() <= before);
+            }
             2 => u.record_download(r.next()),
             3 => clock.advance(r.below(3 * 86_400_000)),
             4 => {
@@ -408,13 +419,42 @@ fn offer_validation_random_mutations_do_not_panic() {
     }
 }
 
+struct MockSig(bool);
+
+impl SigVerifier for MockSig {
+    fn verify_p256_sha256(&self, _: &[u8], _: &[u8], _: &[u8; 64]) -> bool {
+        self.0
+    }
+}
+
+fn p256_spki(seed: u8) -> Vec<u8> {
+    let mut v = vec![
+        0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08,
+        0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00, 0x04,
+    ];
+    v.extend((0..64u8).map(|i| i.wrapping_add(seed)));
+    v
+}
+
 #[test]
 fn pairing_state_random_events_hold_invariants() {
     let mut r = Rng(777);
     for _ in 0..500 {
         let clock = ManualClock::new(0);
         let mut m = PairingMode::new(&clock, r.below(10) as usize);
-        m.start();
+        let _ = m.start();
+        let spki = p256_spki(1);
+        let spki_e = p256_spki(2);
+        let ids = ([1u8; 16], [2u8; 16], [3u8; 16], [4u8; 16], [5u8; 32]);
+        let binding = SessionBinding {
+            spki_new: &spki,
+            spki_existing: &spki_e,
+            nonce_a: &ids.0,
+            nonce_b: &ids.1,
+            device_id_new: &ids.2,
+            device_id_existing: &ids.3,
+            tls_exporter: &ids.4,
+        };
         let mut completed = false;
         for _ in 0..60 {
             match r.below(10) {
@@ -422,7 +462,9 @@ fn pairing_state_random_events_hold_invariants() {
                     let _ = m.open_connection();
                 }
                 1 | 2 => {
-                    let _ = m.on_pair_request(r.below(2) == 0);
+                    let k = bind_pair_key(&spki, &spki).unwrap();
+                    let _ = m.on_pair_request(&k);
+                    let _ = m.on_code_proof(r.below(2) == 0);
                 }
                 3 => {
                     if let Ok(lb_core::pair_state::Progress::Completed) =
@@ -433,7 +475,19 @@ fn pairing_state_random_events_hold_invariants() {
                 }
                 4 => {
                     if let Ok(lb_core::pair_state::Progress::Completed) =
-                        m.on_peer_confirm(r.below(4) != 0, r.below(4) != 0)
+                        m.on_peer_confirm(verify_peer_confirm(
+                            &MockSig(r.below(4) != 0),
+                            if r.below(8) == 0 {
+                                Role::Existing
+                            } else {
+                                Role::New
+                            },
+                            &binding,
+                            &lb_core::message::PairConfirm {
+                                sas_ok: r.below(4) != 0,
+                                signature: lb_core::message::b64_encode(&[1u8; 64]),
+                            },
+                        ))
                     {
                         completed = true;
                     }

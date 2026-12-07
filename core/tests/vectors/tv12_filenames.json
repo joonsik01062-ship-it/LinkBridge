@@ -258,6 +258,61 @@
    "expect": "한.txt"
   },
   {
+   "name": "reserved_com_superscript_1",
+   "input": "COM¹.txt",
+   "expect": "_COM¹.txt"
+  },
+  {
+   "name": "reserved_lpt_superscript_3",
+   "input": "lpt³",
+   "expect": "_lpt³"
+  },
+  {
+   "name": "reserved_com_superscript_4_not_reserved",
+   "input": "COM⁴",
+   "expect": "COM⁴"
+  },
+  {
+   "name": "reserved_conin_dollar",
+   "input": "CONIN$",
+   "expect": "_CONIN$"
+  },
+  {
+   "name": "reserved_conout_dollar_ext",
+   "input": "conout$.log",
+   "expect": "_conout$.log"
+  },
+  {
+   "name": "reserved_conin_without_dollar_ok",
+   "input": "conin",
+   "expect": "conin"
+  },
+  {
+   "name": "alm_061c",
+   "input": "a؜b",
+   "expect_error": 3008
+  },
+  {
+   "name": "isolate_206a",
+   "input": "a⁪b",
+   "expect_error": 3008
+  },
+  {
+   "name": "isolate_206f",
+   "input": "a⁯b",
+   "expect_error": 3008
+  },
+  {
+   "name": "u2070_ok",
+   "input": "a⁰b",
+   "expect": "a⁰b"
+  },
+  {
+   "name": "drive_colon_unicode_ok",
+   "input": "é:b",
+   "expect": "é_b"
+  },
+  {
    "name": "invalid_utf8_ff",
    "input_hex": "ff2e747874",
    "expect_error": 3008
@@ -347,6 +402,41 @@
     "a (2).txt",
     "a.txt",
     "A (3).TXT"
+   ]
+  },
+  {
+   "name": "sharp_s_vs_ss",
+   "inputs": [
+    "straße.txt",
+    "STRASSE.txt"
+   ],
+   "expect": [
+    "straße.txt",
+    "STRASSE (2).txt"
+   ]
+  },
+  {
+   "name": "final_sigma",
+   "inputs": [
+    "σ.txt",
+    "ς.txt",
+    "Σ.txt"
+   ],
+   "expect": [
+    "σ.txt",
+    "ς (2).txt",
+    "Σ (3).txt"
+   ]
+  },
+  {
+   "name": "turkish_dotless_not_folded_to_i",
+   "inputs": [
+    "ı.txt",
+    "i.txt"
+   ],
+   "expect": [
+    "ı.txt",
+    "i.txt"
    ]
   },
   {

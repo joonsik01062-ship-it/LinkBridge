@@ -1,6 +1,6 @@
 {
  "id": "TV-01",
- "description": "고정 34바이트 헤더(채널/응답/마지막 조각 비트 조합)",
+ "description": "고정 34바이트 헤더(채널/응답 비트 조합. 비트 2~7은 예약)",
  "cases": [
   {
    "name": "control_ping",
@@ -30,22 +30,22 @@
    "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b010203040506070800100000"
   },
   {
-   "name": "data_last",
-   "flags": 5,
+   "name": "data_max_request_id",
+   "flags": 1,
    "msg_type": 515,
    "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
    "request_id": "18446744073709551615",
    "length": 56,
-   "header_hex": "4c42010502035f0c2a1e8c524f6e9a2b1d3c4e5f6a7bffffffffffffffff00000038"
+   "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7bffffffffffffffff00000038"
   },
   {
-   "name": "control_response_last",
-   "flags": 6,
-   "msg_type": 4,
+   "name": "data_response",
+   "flags": 3,
+   "msg_type": 516,
    "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
    "request_id": "9007199254740993",
    "length": 65536,
-   "header_hex": "4c42010600045f0c2a1e8c524f6e9a2b1d3c4e5f6a7b002000000000000100010000"
+   "header_hex": "4c42010302045f0c2a1e8c524f6e9a2b1d3c4e5f6a7b002000000000000100010000"
   },
   {
    "name": "file_offer",

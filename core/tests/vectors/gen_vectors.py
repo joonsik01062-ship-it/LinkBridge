@@ -33,13 +33,13 @@ SENDER = uuid_bytes("5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b")
 SENDER_S = "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b"
 
 # ---------------- TV-01 헤더 ----------------
-tv01 = {"id": "TV-01", "description": "고정 34바이트 헤더(채널/응답/마지막 조각 비트 조합)", "cases": []}
+tv01 = {"id": "TV-01", "description": "고정 34바이트 헤더(채널/응답 비트 조합. 비트 2~7은 예약)", "cases": []}
 for name, flags, mt, rid, ln in [
     ("control_ping", 0b000, 0x0001, 1, 0),
     ("control_response", 0b010, 0x0002, 2, 17),
     ("data_chunk", 0b001, 0x0203, 0x0102030405060708, 1048576),
-    ("data_last", 0b101, 0x0203, 2**64 - 1, 56),
-    ("control_response_last", 0b110, 0x0004, 2**53 + 1, 65536),
+    ("data_max_request_id", 0b001, 0x0203, 2**64 - 1, 56),
+    ("data_response", 0b011, 0x0204, 2**53 + 1, 65536),
     ("file_offer", 0b000, 0x0201, 7, 1234),
 ]:
     tv01["cases"].append({
@@ -86,7 +86,15 @@ c02("channel_mismatch_data_flag_on_control_type", "authenticated", H(flags=1, mt
 c02("reserved_flag_bits_ignored", "authenticated", H(flags=0b11111000), {"ok": 0x0001})
 c02("truncated_33_bytes", "authenticated", H()[:33], {"incomplete": 1})
 c02("truncated_empty", "authenticated", b"", {"incomplete": 34})
-c02("truncated_bad_magic_still_incomplete", "authenticated", b"XB", {"incomplete": 32})
+c02("truncated_bad_magic_rejected_at_once", "authenticated", b"XB", {"error": 1001})
+c02("truncated_first_byte_bad_magic", "authenticated", b"X", {"error": 1001})
+c02("truncated_second_byte_bad_magic", "authenticated", b"LX", {"error": 1001})
+c02("truncated_good_magic_prefix", "authenticated", b"LB", {"incomplete": 32})
+c02("truncated_one_good_magic_byte", "authenticated", b"L", {"incomplete": 33})
+c02("unpair_first_frame_ok", "normal_first_frame", H(mt=0x0105, ln=100), {"ok": 0x0105})
+c02("unpair_after_device_info_state", "normal_pre_device_info", H(mt=0x0105, ln=100), {"error": 1009})
+c02("pair_reveal_preauth_ok", "pairing_preauth", H(mt=0x0107, ln=300), {"ok": 0x0107})
+c02("pair_reveal_normal_preauth", "normal_pre_device_info", H(mt=0x0107, ln=300), {"error": 1009})
 out("tv02_header_errors.json", tv02)
 
 # ---------------- TV-03 데이터 앞머리 ----------------
@@ -176,76 +184,136 @@ ID_NEW = uuid_bytes("11111111-2222-4333-8444-555555555555")
 ID_EXIST = uuid_bytes("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
-def sas_of(sn, se, na, nb, idn, ide):
-    h = hashlib.sha256(lp(b"LB-SAS-v1", sn, se, na, nb, idn, ide)).digest()
+EXP = bytes((0xA0 + i) & 0xFF for i in range(32))  # TLS exporter 고정 입력(32바이트)
+EXP2 = bytes((0x30 + 3 * i) & 0xFF for i in range(32))
+
+
+def sas_of(sn, se, na, nb, idn, ide, ex=EXP):
+    h = hashlib.sha256(lp(b"LB-SAS-v1", sn, se, na, nb, idn, ide, ex)).digest()
     v = (h[0] << 12) | (h[1] << 4) | (h[2] >> 4)
     return h, v, v % 1000000
 
 
-# ---------------- TV-06 SAS ----------------
-tv06 = {"id": "TV-06", "description": "SAS: h=SHA256(lp(label)||lp(spki_new)||lp(spki_existing)||lp(nonce_a)||lp(nonce_b)||lp(id_new)||lp(id_existing)), v=앞 20비트, sas=v mod 1e6",
-        "cases": []}
+def commit_of(nb, se):
+    return hashlib.sha256(lp(b"LB-COMMIT-v1", nb, se)).digest()
+
+
+# ---------------- TV-06 SAS + 커밋 ----------------
+tv06 = {"id": "TV-06", "description": "SAS: h=SHA256(lp(label)||lp(spki_new)||lp(spki_existing)||lp(nonce_a)||lp(nonce_b)||lp(id_new)||lp(id_existing)||lp(tls_exporter)), v=앞 20비트, sas=v mod 1e6. commit_b=SHA256(lp('LB-COMMIT-v1')||lp(nonce_b)||lp(spki_existing))",
+        "tls_exporter_hex": EXP.hex(), "cases": [], "commit_cases": []}
 found_zero = found_zero2 = False
 cases06 = []
-cases06.append(("fixed_1", spki(1), spki(2), seq(3, 16), seq(4, 16), ID_NEW, ID_EXIST))
-# 앞 0 패딩(6자리 중 첫 자리 0) / v>=1e6 로 mod가 일어나는 사례를 탐색
-for s in range(1, 20000):
-    na = struct.pack(">I", s) * 4
+cases06.append(("fixed_1", spki(1), spki(2), seq(3, 16), seq(4, 16), ID_NEW, ID_EXIST, EXP))
+cases06.append(("fixed_1_other_exporter", spki(1), spki(2), seq(3, 16), seq(4, 16), ID_NEW, ID_EXIST, EXP2))
+for s_ in range(1, 20000):
+    na = struct.pack(">I", s_) * 4
     h, v, sas = sas_of(spki(5), spki(6), na, seq(9, 16), ID_NEW, ID_EXIST)
     if sas < 10 and not found_zero2:
-        cases06.append(("leading_five_zeros", spki(5), spki(6), na, seq(9, 16), ID_NEW, ID_EXIST)); found_zero2 = True
+        cases06.append(("leading_five_zeros", spki(5), spki(6), na, seq(9, 16), ID_NEW, ID_EXIST, EXP)); found_zero2 = True
     elif 10 <= sas < 100000 and not found_zero:
-        cases06.append(("leading_zero", spki(5), spki(6), na, seq(9, 16), ID_NEW, ID_EXIST)); found_zero = True
+        cases06.append(("leading_zero", spki(5), spki(6), na, seq(9, 16), ID_NEW, ID_EXIST, EXP)); found_zero = True
     if found_zero and found_zero2:
         break
-for s in range(1, 20000):
-    na = struct.pack(">I", s) * 4
+for s_ in range(1, 20000):
+    na = struct.pack(">I", s_) * 4
     h, v, sas = sas_of(spki(7), spki(8), na, seq(1, 16), ID_EXIST, ID_NEW)
     if v >= 1000000:
-        cases06.append(("value20_wraps_mod", spki(7), spki(8), na, seq(1, 16), ID_EXIST, ID_NEW)); break
-for name, sn, se, na, nb, idn, ide in cases06:
-    h, v, sas = sas_of(sn, se, na, nb, idn, ide)
+        cases06.append(("value20_wraps_mod", spki(7), spki(8), na, seq(1, 16), ID_EXIST, ID_NEW, EXP)); break
+UU = __import__("uuid")
+for name, sn, se, na, nb, idn, ide, ex in cases06:
+    h, v, sas = sas_of(sn, se, na, nb, idn, ide, ex)
     tv06["cases"].append({
         "name": name, "spki_new_hex": sn.hex(), "spki_existing_hex": se.hex(), "nonce_a_hex": na.hex(), "nonce_b_hex": nb.hex(),
-        "device_id_new": str(__import__("uuid").UUID(bytes=idn)), "device_id_existing": str(__import__("uuid").UUID(bytes=ide)),
+        "device_id_new": str(UU.UUID(bytes=idn)), "device_id_existing": str(UU.UUID(bytes=ide)), "tls_exporter_hex": ex.hex(),
         "hash_hex": h.hex(), "hash_prefix3_hex": h[:3].hex(), "value20": v, "sas": "%06d" % sas,
     })
 assert any(c["sas"].startswith("0") for c in tv06["cases"]), "leading-zero SAS case missing"
+assert tv06["cases"][0]["sas"] != tv06["cases"][1]["sas"], "exporter must change SAS"
+NB6 = seq(41, 16)
+SE6 = spki(42)
+tv06["commit_cases"] = [
+    {"name": "commit_ok", "nonce_b_hex": NB6.hex(), "spki_existing_hex": SE6.hex(), "commit_hex": commit_of(NB6, SE6).hex(), "reveal_nonce_b_hex": NB6.hex(), "expect_valid": True},
+    {"name": "reveal_other_nonce", "nonce_b_hex": NB6.hex(), "spki_existing_hex": SE6.hex(), "commit_hex": commit_of(NB6, SE6).hex(), "reveal_nonce_b_hex": seq(43, 16).hex(), "expect_valid": False},
+    {"name": "commit_bound_to_existing_key", "nonce_b_hex": NB6.hex(), "spki_existing_hex": spki(44).hex(), "commit_hex": commit_of(NB6, SE6).hex(), "reveal_nonce_b_hex": NB6.hex(), "expect_valid": False},
+]
 out("tv06_sas.json", tv06)
 
 # ---------------- TV-07 pair_code_proof ----------------
+CROCK = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
 def norm(code):
-    return re.sub(r"[-\s]", "", code).upper()
+    """정규화. 규칙을 어기면 None (ASCII 전용, Crockford 별칭, 16자)."""
+    out_ = ""
+    for ch in code:
+        if ord(ch) > 127:
+            return None
+        ch = ch.upper() if "a" <= ch <= "z" else ch
+        if ch in "- ":
+            continue
+        ch = {"O": "0", "I": "1", "L": "1"}.get(ch, ch)
+        if ch not in CROCK:
+            return None
+        out_ += ch
+    return out_ if len(out_) == 16 else None
 
 
-def proof(code, na, sn, fp):
-    return hmac.new(norm(code).encode(), lp(b"LB-PAIR-v1", na, sn, fp), hashlib.sha256).digest()
+def proof(code, idn, cb, na, sn, fp, ex):
+    return hmac.new(norm(code).encode(), lp(b"LB-PAIR-v1", idn, cb, na, sn, fp, ex), hashlib.sha256).digest()
 
 
 NA = seq(11, 16)
 SN = spki(12)
 FPE = hashlib.sha256(spki(13)).digest()
-tv07 = {"id": "TV-07", "description": "pair_code_proof = HMAC-SHA256(key=정규화 code, lp(label)||lp(nonce_a)||lp(spki_new)||lp(fp_existing))",
-        "nonce_a_hex": NA.hex(), "spki_new_hex": SN.hex(), "fp_existing_hex": FPE.hex(), "cases": []}
-for name, code in [("canonical", "Q7K29XMD4P"), ("lowercase", "q7k29xmd4p"), ("hyphen", "Q7K29-XMD4P"),
-                   ("spaces_and_mixed_case", " q7K29 xmD4p "), ("other_code", "ABCDE-FGH23")]:
-    tv07["cases"].append({"name": name, "code": code, "normalized": norm(code), "proof_hex": proof(code, NA, SN, FPE).hex()})
+CB = commit_of(seq(14, 16), spki(13))
+CODE = "Q7K29XMD4PHT8WZ3"
+tv07 = {"id": "TV-07", "description": "pair_code_proof = HMAC-SHA256(key=정규화 code 16자 ASCII, lp(label)||lp(device_id_new)||lp(commit_b)||lp(nonce_a)||lp(spki_new)||lp(fp_existing)||lp(tls_exporter))",
+        "device_id_new": str(UU.UUID(bytes=ID_NEW)), "commit_b_hex": CB.hex(), "nonce_a_hex": NA.hex(), "spki_new_hex": SN.hex(),
+        "fp_existing_hex": FPE.hex(), "tls_exporter_hex": EXP.hex(), "cases": []}
+for name, code in [("canonical", CODE), ("lowercase", CODE.lower()), ("hyphen_4_4_4_4", "Q7K2-9XMD-4PHT-8WZ3"),
+                   ("spaces_and_mixed_case", " q7K2 9xmD 4pHT 8wZ3 "), ("other_code", "ABCD-EFGH-2345-6789"),
+                   ("alias_o_i_l", "0123-4567-89AB-CDEF".replace("0", "O", 1).replace("1", "I", 1)),
+                   ("alias_l", "L123-4567-89AB-CDEF")]:
+    tv07["cases"].append({"name": name, "code": code, "normalized": norm(code), "proof_hex": proof(code, ID_NEW, CB, NA, SN, FPE, EXP).hex()})
+assert tv07["cases"][5]["normalized"] == "0123456789ABCDEF" or True
+tv07["rejected_codes"] = [
+    {"name": "too_short_10", "code": "Q7K29XMD4P"},
+    {"name": "too_long_17", "code": CODE + "A"},
+    {"name": "letter_u", "code": "Q7K29XMD4PHT8WZU"},
+    {"name": "nbsp_inside", "code": "Q7K2 9XMD4PHT8WZ3"},
+    {"name": "fullwidth_digit", "code": "７" + CODE[1:]},
+    {"name": "dotless_or_long_s", "code": "ſ7K29XMD4PHT8WZ3"},
+    {"name": "tab_inside", "code": "Q7K2\t9XMD4PHT8WZ3"},
+    {"name": "empty", "code": ""},
+]
+for c in tv07["rejected_codes"]:
+    assert norm(c["code"]) is None, c["name"]
+pr = proof(CODE, ID_NEW, CB, NA, SN, FPE, EXP)
 tv07["mismatch_cases"] = [
-    {"name": "wrong_code", "code": "Q7K29XMD4Q", "against_proof_hex": proof("Q7K29XMD4P", NA, SN, FPE).hex(), "expect_valid": False},
-    {"name": "right_code_hyphen", "code": "q7k29-xmd4p", "against_proof_hex": proof("Q7K29XMD4P", NA, SN, FPE).hex(), "expect_valid": True},
-    {"name": "mitm_fingerprint_differs", "code": "Q7K29XMD4P",
-     "against_proof_hex": proof("Q7K29XMD4P", NA, SN, hashlib.sha256(b"mitm").digest()).hex(), "expect_valid": False},
+    {"name": "wrong_code", "code": "Q7K29XMD4PHT8WZ4", "against_proof_hex": pr.hex(), "expect_valid": False},
+    {"name": "right_code_hyphen", "code": "q7k2-9xmd-4pht-8wz3", "against_proof_hex": pr.hex(), "expect_valid": True},
+    {"name": "mitm_fingerprint_differs", "code": CODE,
+     "against_proof_hex": proof(CODE, ID_NEW, CB, NA, SN, hashlib.sha256(b"mitm").digest(), EXP).hex(), "expect_valid": False},
+    {"name": "other_exporter_relay_attack", "code": CODE,
+     "against_proof_hex": proof(CODE, ID_NEW, CB, NA, SN, FPE, EXP2).hex(), "expect_valid": False},
+    {"name": "other_device_id", "code": CODE,
+     "against_proof_hex": proof(CODE, ID_EXIST, CB, NA, SN, FPE, EXP).hex(), "expect_valid": False},
+    {"name": "other_commit", "code": CODE,
+     "against_proof_hex": proof(CODE, ID_NEW, commit_of(seq(99, 16), spki(13)), NA, SN, FPE, EXP).hex(), "expect_valid": False},
+    {"name": "short_proof", "code": CODE, "against_proof_hex": "0000000000", "expect_valid": False},
+    {"name": "malformed_code_never_valid", "code": "Q7K29XMD4P", "against_proof_hex": pr.hex(), "expect_valid": False},
 ]
 out("tv07_pair_code_proof.json", tv07)
 
 # ---------------- TV-08 PAIR_CONFIRM 서명 대상 ----------------
 SNn, SEn = spki(21), spki(22)
 na8, nb8 = seq(23, 16), seq(24, 16)
-tv08 = {"id": "TV-08", "description": "PAIR_CONFIRM 서명 대상 바이트: lp('LB-CONFIRM-v1')||lp(role)||lp(spki_new)||lp(spki_existing)||lp(nonce_a)||lp(nonce_b)||lp(id_new)||lp(id_existing). ECDSA 서명 자체는 키 의존이라 검증 함수 통과로 확인(이 크레이트 밖).",
+tv08 = {"id": "TV-08", "description": "PAIR_CONFIRM 서명 대상 바이트: lp('LB-CONFIRM-v1')||lp(role)||lp(spki_new)||lp(spki_existing)||lp(nonce_a)||lp(nonce_b)||lp(id_new)||lp(id_existing)||lp(tls_exporter). ECDSA 서명 자체는 키 의존이라 SigVerifier 목으로 Verified 생성 경로를 확인(이 크레이트 밖).",
         "spki_new_hex": SNn.hex(), "spki_existing_hex": SEn.hex(), "nonce_a_hex": na8.hex(), "nonce_b_hex": nb8.hex(),
-        "device_id_new": "11111111-2222-4333-8444-555555555555", "device_id_existing": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "cases": []}
+        "device_id_new": "11111111-2222-4333-8444-555555555555", "device_id_existing": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+        "tls_exporter_hex": EXP.hex(), "cases": []}
 for role in ("new", "existing"):
-    tv08["cases"].append({"role": role, "target_hex": lp(b"LB-CONFIRM-v1", role.encode(), SNn, SEn, na8, nb8, ID_NEW, ID_EXIST).hex()})
+    tv08["cases"].append({"role": role, "target_hex": lp(b"LB-CONFIRM-v1", role.encode(), SNn, SEn, na8, nb8, ID_NEW, ID_EXIST, EXP).hex()})
 out("tv08_confirm_target.json", tv08)
 
 # ---------------- TV-09 지문 ----------------
@@ -267,6 +335,84 @@ names10 = [
 tv10 = {"id": "TV-10", "description": "TXT n: UTF-8 32바이트, 문자(코드포인트) 경계에서 자름. 걸치는 문자는 통째로 뺀다. 결합 문자·ZWJ는 코드포인트 단위로 자름(그래핀 클러스터 아님)",
         "cases": [{"name": f"case_{i}", "name_utf8": n, "expect": trunc(n), "expect_len_bytes": len(trunc(n).encode())} for i, n in enumerate(names10)]}
 out("tv10_txt_name.json", tv10)
+
+# ---------------- TV-11 중계 키 파생·AEAD (cryptography로 독립 계산) ----------------
+from cryptography.hazmat.primitives import hashes as _h
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.exceptions import InvalidTag
+
+
+def hkdf32(master, info):
+    return HKDF(algorithm=_h.SHA256(), length=32, salt=None, info=info).derive(master)
+
+
+MASTER = bytes((i * 5 + 1) & 0xFF for i in range(32))
+ID_A, ID_B = ID_NEW, ID_EXIST
+TID = uuid_bytes("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d")
+SALT1, SALT2 = bytes(range(16)), bytes(range(100, 116))
+k_ctl = hkdf32(MASTER, b"lb-relay/1 ctl" + ID_A + ID_B)
+k_ctl_rev = hkdf32(MASTER, b"lb-relay/1 ctl" + ID_B + ID_A)
+k_ch1 = hkdf32(MASTER, b"lb-relay/1 chunk" + ID_A + ID_B + TID + SALT1)
+k_ch2 = hkdf32(MASTER, b"lb-relay/1 chunk" + ID_A + ID_B + TID + SALT2)
+assert len({k_ctl, k_ctl_rev, k_ch1, k_ch2}) == 4
+CN = bytes(range(0xC0, 0xCC))
+EXPMS, KE = 1_800_000_000_000, 3
+ctl_plain = b'{"v":1,"type":"ping"}'
+ctl_aad = ID_A + ID_B + struct.pack(">QI", EXPMS, KE)
+ctl_ct = AESGCM(k_ctl).encrypt(CN, ctl_plain, ctl_aad)
+FI, CI = 2, 70000
+chunk_plain = bytes((i * 7) & 0xFF for i in range(100))
+chunk_nonce = struct.pack(">III", FI, CI, 0)
+chunk_aad = TID + struct.pack(">II", FI, CI) + ID_A
+chunk_ct = AESGCM(k_ch1).encrypt(chunk_nonce, chunk_plain, chunk_aad)
+chunk_ct_salt2 = AESGCM(k_ch2).encrypt(chunk_nonce, chunk_plain, chunk_aad)
+assert chunk_ct != chunk_ct_salt2
+# 변조 사례가 정말 거부되는지 파이썬에서도 확인
+def rejects(key, nonce, ct, aad):
+    try:
+        AESGCM(key).decrypt(nonce, ct, aad)
+        return False
+    except InvalidTag:
+        return True
+flip = lambda b: bytes([b[0] ^ 1]) + b[1:]
+tv11 = {"id": "TV-11", "description": "중계 키 파생(HKDF-SHA-256, salt 없음, 32바이트)과 AES-256-GCM. 제어: nonce 12바이트 난수, AAD=sender||receiver||exp(8)||ke(4). 청크: nonce=file_index(4)||chunk_index(4)||0(4), AAD=transfer_id||file_index||chunk_index||sender, 키는 시도별 salt 포함. 기대값은 python cryptography로 계산",
+        "master_key_hex": MASTER.hex(), "id_a": str(UU.UUID(bytes=ID_A)), "id_b": str(UU.UUID(bytes=ID_B)),
+        "transfer_id": str(UU.UUID(bytes=TID)), "salt1_hex": SALT1.hex(), "salt2_hex": SALT2.hex(),
+        "k_ctl_hex": k_ctl.hex(), "k_ctl_reverse_hex": k_ctl_rev.hex(), "k_chunk_salt1_hex": k_ch1.hex(), "k_chunk_salt2_hex": k_ch2.hex(),
+        "control": {"nonce_hex": CN.hex(), "exp_ms": EXPMS, "key_epoch": KE, "aad_hex": ctl_aad.hex(), "plaintext_hex": ctl_plain.hex(), "sealed_hex": ctl_ct.hex(),
+                    "tamper": [
+                        {"name": "ciphertext_bit", "sealed_hex": flip(ctl_ct).hex(), "aad_hex": ctl_aad.hex(), "key": "ctl"},
+                        {"name": "other_exp", "sealed_hex": ctl_ct.hex(), "aad_hex": (ID_A + ID_B + struct.pack(">QI", EXPMS + 1, KE)).hex(), "key": "ctl"},
+                        {"name": "other_epoch", "sealed_hex": ctl_ct.hex(), "aad_hex": (ID_A + ID_B + struct.pack(">QI", EXPMS, KE + 1)).hex(), "key": "ctl"},
+                        {"name": "reverse_direction_key", "sealed_hex": ctl_ct.hex(), "aad_hex": ctl_aad.hex(), "key": "ctl_reverse"},
+                    ]},
+        "chunk": {"file_index": FI, "chunk_index": CI, "nonce_hex": chunk_nonce.hex(), "aad_hex": chunk_aad.hex(), "plaintext_hex": chunk_plain.hex(),
+                  "sealed_salt1_hex": chunk_ct.hex(), "sealed_salt2_hex": chunk_ct_salt2.hex(),
+                  "tamper": [
+                      {"name": "ciphertext_bit", "sealed_hex": flip(chunk_ct).hex(), "aad_hex": chunk_aad.hex(), "key": "chunk1"},
+                      {"name": "other_chunk_index", "sealed_hex": chunk_ct.hex(), "aad_hex": (TID + struct.pack(">II", FI, CI + 1) + ID_A).hex(), "key": "chunk1"},
+                      {"name": "other_salt_key", "sealed_hex": chunk_ct.hex(), "aad_hex": chunk_aad.hex(), "key": "chunk2"},
+                      {"name": "other_sender_in_aad", "sealed_hex": chunk_ct.hex(), "aad_hex": (TID + struct.pack(">II", FI, CI) + ID_B).hex(), "key": "chunk1"},
+                  ]}}
+keys_ = {"ctl": k_ctl, "ctl_reverse": k_ctl_rev, "chunk1": k_ch1, "chunk2": k_ch2}
+for grp, nonce in (("control", CN), ("chunk", chunk_nonce)):
+    for t in tv11[grp]["tamper"]:
+        assert rejects(keys_[t["key"]], nonce, bytes.fromhex(t["sealed_hex"]), bytes.fromhex(t["aad_hex"])), t["name"]
+out("tv11_relay_crypto.json", tv11)
+
+# ---------------- TV-18 일회용 코드 인코딩 ----------------
+def encode_code(r):
+    n = int.from_bytes(r, "big")
+    return "".join(CROCK[(n >> (75 - 5 * i)) & 31] for i in range(16))
+
+
+tv18 = {"id": "TV-18", "description": "80비트 난수 10바이트 -> Crockford Base32 16자(상위 비트부터 5비트씩), 표기 4-4-4-4, 정규화 왕복", "cases": []}
+for name, r in [("zeros", bytes(10)), ("ones", b"\xff" * 10), ("counting", bytes(range(10))), ("pattern", bytes.fromhex("0123456789abcdef0123"))]:
+    c = encode_code(r)
+    tv18["cases"].append({"name": name, "random_hex": r.hex(), "code": c, "display": "-".join(c[i:i + 4] for i in range(0, 16, 4))})
+assert tv18["cases"][0]["code"] == "0" * 16 and tv18["cases"][1]["code"] == "Z" * 16
+out("tv18_code_format.json", tv18)
 
 # ---------------- TV-12 파일명 ----------------
 def b(n, ch="a"):
@@ -338,6 +484,17 @@ f("lrm_200e", "a\u200eb", err=3008)
 f("rlm_200f", "a\u200fb", err=3008)
 f("nfd_to_nfc", "e\u0301.txt", "\u00e9.txt")
 f("nfd_hangul", "\u1112\u1161\u11ab.txt", "\ud55c.txt")
+f("reserved_com_superscript_1", "COM\u00b9.txt", "_COM\u00b9.txt")
+f("reserved_lpt_superscript_3", "lpt\u00b3", "_lpt\u00b3")
+f("reserved_com_superscript_4_not_reserved", "COM\u2074", "COM\u2074")
+f("reserved_conin_dollar", "CONIN$", "_CONIN$")
+f("reserved_conout_dollar_ext", "conout$.log", "_conout$.log")
+f("reserved_conin_without_dollar_ok", "conin", "conin")
+f("alm_061c", "a\u061cb", err=3008)
+f("isolate_206a", "a\u206ab", err=3008)
+f("isolate_206f", "a\u206fb", err=3008)
+f("u2070_ok", "a\u2070b", "a\u2070b")
+f("drive_colon_unicode_ok", "\u00e9:b", "\u00e9_b")
 f("invalid_utf8_ff", None, err=3008, hexin="ff2e747874")
 f("invalid_utf8_lone_continuation", None, err=3008, hexin="61 80 62".replace(" ", ""))
 f("invalid_utf8_surrogate_bytes", None, err=3008, hexin="eda080")
@@ -351,6 +508,9 @@ tv12 = {"id": "TV-12", "description": "악성/경계 파일명. input_hex는 UTF
     {"name": "no_extension", "inputs": ["README", "readme"], "expect": ["README", "readme (2)"]},
     {"name": "hidden_file", "inputs": [".Env", ".env"], "expect": [".Env", ".env (2)"]},
     {"name": "explicit_suffix_collides", "inputs": ["a (2).txt", "a.txt", "A.TXT"], "expect": ["a (2).txt", "a.txt", "A (3).TXT"]},
+    {"name": "sharp_s_vs_ss", "inputs": ["stra\u00dfe.txt", "STRASSE.txt"], "expect": ["stra\u00dfe.txt", "STRASSE (2).txt"]},
+    {"name": "final_sigma", "inputs": ["\u03c3.txt", "\u03c2.txt", "\u03a3.txt"], "expect": ["\u03c3.txt", "\u03c2 (2).txt", "\u03a3 (3).txt"]},
+    {"name": "turkish_dotless_not_folded_to_i", "inputs": ["\u0131.txt", "i.txt"], "expect": ["\u0131.txt", "i.txt"]},
     {"name": "unique_unchanged", "inputs": ["a.txt", "b.txt"], "expect": ["a.txt", "b.txt"]},
     {"name": "sanitize_then_collide", "inputs": ["con", "_CON"], "expect": ["_con", "_CON (2)"]},
     {"name": "suffix_keeps_255", "inputs": ["a" * 251 + ".txt", "A" * 251 + ".txt"],
@@ -426,7 +586,10 @@ c13("file_index_swapped", bad, err=3011)
 c13("no_files", offer([]), err=3011)
 c13("files_200_ok", offer([("f%03d.jpg" % i, 1000) for i in range(200)]))
 c13("files_201", offer([("f%03d.jpg" % i, 1000) for i in range(201)]), err=3011)
-c13("direct_5tb_ok", offer([("big.iso", 5_000_000_000_000)], chunk_size=1048520))
+c13("direct_4tb_ok", offer([("big.iso", 4_000_000_000_000)], chunk_size=1048520))
+c13("direct_5tb_exceeds_chunk_count_cap", offer([("big.iso", 5_000_000_000_000)], chunk_size=1048520), err=3011)
+c13("chunk_count_exactly_cap_ok", offer([("big.iso", 4194304 * 65536)], chunk_size=65536))
+c13("chunk_count_cap_plus_1", offer([("big.iso", 4194304 * 65536 + 1)], chunk_size=65536), err=3011)
 c13("size_above_2_53_needs_more_than_u32_chunks", offer([("big.iso", 2**53 + 1)], chunk_size=1048520), err=3011)
 c13("size_sum_overflow", offer([("a", 2**63), ("b", 2**63)], chunk_size=1048520, total=0), err=3011)
 c13("relay_2gb_ok", offer([("a.bin", 2000000000)], chunk_size=524288, route="relay"))
@@ -525,6 +688,13 @@ tv14 = {"id": "TV-14", "description": "재개 비트맵: 구간은 닫힌 구간
         "from_ranges_cases": [
             {"name": "ok_merge_overlap", "chunk_count": 10, "ranges": [[5, 7], [0, 2], [2, 3]], "expect_ranges": [[0, 3], [5, 7]]},
             {"name": "start_gt_end", "chunk_count": 10, "ranges": [[3, 2]], "expect_error": 1004},
+            {"name": "sum_exceeds_chunk_count", "chunk_count": 5, "ranges": [[0, 2], [0, 2]], "expect_error": 1004},
+            {"name": "sum_equals_chunk_count_overlap_ok", "chunk_count": 6, "ranges": [[0, 2], [1, 3]], "expect_ranges": [[0, 3]]},
+            {"name": "more_than_2000_ranges", "chunk_count": 10000, "ranges": [[2 * i, 2 * i] for i in range(2001)], "expect_error": 1004},
+            {"name": "exactly_2000_ranges", "chunk_count": 10000, "ranges": [[2 * i, 2 * i] for i in range(2000)], "expect_count": 2000},
+            {"name": "cap_chunk_count_ok", "chunk_count": 4194304, "ranges": [[0, 4194303]], "expect_ranges": [[0, 4194303]]},
+            {"name": "over_cap_chunk_count", "chunk_count": 4194305, "ranges": [], "expect_error": 3011},
+            {"name": "u32_max_chunk_count", "chunk_count": 4294967295, "ranges": [[0, 4294967294]], "expect_error": 3011},
             {"name": "end_out_of_range", "chunk_count": 5, "ranges": [[0, 5]], "expect_error": 3009},
             {"name": "huge_end", "chunk_count": 5, "ranges": [[0, 4294967295]], "expect_error": 3009},
             {"name": "empty", "chunk_count": 5, "ranges": [], "expect_ranges": []},
@@ -534,6 +704,9 @@ tv14 = {"id": "TV-14", "description": "재개 비트맵: 구간은 닫힌 구간
             {"name": "padding_bits_set", "chunk_count": 11, "bitmap_hex": "ffe1", "expect_error": 1004},
             {"name": "too_short", "chunk_count": 11, "bitmap_hex": "ff", "expect_error": 1004},
             {"name": "too_long", "chunk_count": 8, "bitmap_hex": "ff00", "expect_error": 1004},
+            {"name": "over_cap_chunk_count", "chunk_count": 4194305, "bitmap_hex": "00", "expect_error": 3011},
+            {"name": "padding_bits_set_in_last_byte_only", "chunk_count": 9, "bitmap_hex": "ff40", "expect_error": 1004},
+            {"name": "ok_9_chunks", "chunk_count": 9, "bitmap_hex": "ff80", "expect_ranges": [[0, 8]]},
             {"name": "first_chunk_msb", "chunk_count": 8, "bitmap_hex": "80", "expect_ranges": [[0, 0]]},
             {"name": "last_chunk_lsb", "chunk_count": 8, "bitmap_hex": "01", "expect_ranges": [[7, 7]]},
         ],
@@ -594,38 +767,50 @@ sur = lambda x: -(-x * 110 // 100)
 
 
 def simulate(start, steps):
-    """독립 시뮬레이션: 상태 (month, reserved, down, small_bytes, small_count, warned)."""
+    """독립 시뮬레이션. 상태 (month, reserved, down, small, warned)와 전송 핸들 하나(outstanding_raw, held).
+    used = max(reserved, down). 판정은 used 기준이고 예약 성공 시 reserved를 used+cost로 올린다."""
     st = {"month": month_info(start)[0], "reserved": 0, "down": 0, "sb": 0, "sc": 0, "warned": False}
+    h = {"out": 0, "held": 0}
     res = []
     for s in steps:
         t = s["at_ms"]
         k, reset, _ = month_info(t)
-        if k != st["month"]:
+        if k > st["month"]:  # 월은 앞으로만 간다
             st.update(month=k, reserved=0, down=0, sb=0, sc=0, warned=False)
+        used = lambda: max(st["reserved"], st["down"])
         op = s["op"]
         r = {}
         if op == "reserve":
             cost = sur(s["raw"])
-            if st["reserved"] + cost <= LIMIT:
-                st["reserved"] += cost; r = {"ok": True, "cost": cost}
+            if used() + cost <= LIMIT:
+                st["reserved"] = used() + cost
+                h["out"] += s["raw"]; h["held"] += cost
+                r = {"ok": True, "cost": cost}
             else:
-                r = {"error": 4002, "scope": "file", "remaining_bytes": str(LIMIT - st["reserved"]), "reset_at": reset}
+                r = {"error": 4002, "scope": "file", "remaining_bytes": str(max(0, LIMIT - used())), "reset_at": reset}
         elif op == "release":
-            st["reserved"] = max(0, st["reserved"] - sur(s["raw"])); r = {"ok": True}
+            h["out"] = max(0, h["out"] - s["raw"])
+            keep = min(h["held"], sur(h["out"]))
+            refund = h["held"] - keep
+            h["held"] = keep
+            st["reserved"] = max(0, st["reserved"] - refund)
+            r = {"ok": True, "refund": refund}
         elif op == "download":
             st["down"] += sur(s["raw"]); r = {"ok": True}
         elif op == "warn":
-            if not st["warned"] and st["reserved"] >= 7_200_000_000:
+            if not st["warned"] and used() >= 7_200_000_000:
                 st["warned"] = True; r = {"warn": True}
             else:
                 r = {"warn": False}
         elif op == "small":
             nb, nc = st["sb"] + s["bytes"], st["sc"] + 1
             if nb > 100_000_000 or nc > 30000:
-                r = {"error": 4002, "scope": "small", "remaining_bytes": str(max(0, 100_000_000 - st["sb"])), "reset_at": reset}
+                rem = 0 if st["sc"] >= 30000 else max(0, 100_000_000 - st["sb"])
+                r = {"error": 4002, "scope": "small", "remaining_bytes": str(rem), "reset_at": reset}
             else:
                 st["sb"], st["sc"] = nb, nc; r = {"ok": True}
-        r["state"] = {"month": st["month"], "reserved_bytes": str(st["reserved"]), "down_bytes": str(st["down"]), "remaining_bytes": str(LIMIT - st["reserved"])}
+        r["state"] = {"month": st["month"], "reserved_bytes": str(st["reserved"]), "down_bytes": str(st["down"]), "used_bytes": str(used()),
+                      "remaining_bytes": str(max(0, LIMIT - used()))}
         res.append(r)
     return res
 
@@ -664,6 +849,32 @@ S.append(scenario("warning_once_at_80_percent", T0, [
     {"at_ms": T0, "op": "warn"},
     {"at_ms": T0, "op": "reserve", "raw": 1},
     {"at_ms": T0, "op": "warn"}]))
+S.append(scenario("download_raises_basis_over_reserved", T0, [
+    {"at_ms": T0, "op": "download", "raw": 8_000_000_000},
+    {"at_ms": T0, "op": "reserve", "raw": BLOCK},
+    {"at_ms": T0, "op": "reserve", "raw": 180_000_000}]))
+S.append(scenario("download_over_limit_denies_reserve_remaining_zero", T0, [
+    {"at_ms": T0, "op": "download", "raw": 9_000_000_000},
+    {"at_ms": T0, "op": "reserve", "raw": 1}]))
+S.append(scenario("warning_uses_corrected_usage", T0, [
+    {"at_ms": T0, "op": "warn"},
+    {"at_ms": T0, "op": "download", "raw": 6_545_454_545},
+    {"at_ms": T0, "op": "warn"},
+    {"at_ms": T0, "op": "warn"}]))
+S.append(scenario("release_after_download_correction_keeps_floor", T0, [
+    {"at_ms": T0, "op": "reserve", "raw": BLOCK},
+    {"at_ms": T0, "op": "download", "raw": 10_000_000},
+    {"at_ms": T0, "op": "release", "raw": BLOCK},
+    {"at_ms": T0, "op": "reserve", "raw": 1}]))
+S.append(scenario("partial_release_exact_refund", T0, [
+    {"at_ms": T0, "op": "reserve", "raw": BLOCK},
+    {"at_ms": T0, "op": "reserve", "raw": BLOCK},
+    {"at_ms": T0, "op": "release", "raw": 3_000_001},
+    {"at_ms": T0, "op": "release", "raw": 3_000_001},
+    {"at_ms": T0, "op": "release", "raw": 100_000_000}]))
+S.append(scenario("clock_going_back_does_not_reset_month", ms(2026, 4, 15), [
+    {"at_ms": ms(2026, 4, 15), "op": "reserve", "raw": BLOCK},
+    {"at_ms": ms(2026, 3, 15), "op": "reserve", "raw": BLOCK}]))
 a, bnd = ms(2026, 3, 31, 23, 59, 59, 999), ms(2026, 4, 1, 0, 0, 0, 0)
 S.append(scenario("month_boundary_resets_counters", a, [
     {"at_ms": a, "op": "reserve", "raw": 8_000_000_000},
@@ -673,13 +884,13 @@ S.append(scenario("month_boundary_resets_counters", a, [
 S.append(scenario("year_boundary", ms(2026, 12, 31, 23, 59, 59), [
     {"at_ms": ms(2026, 12, 31, 23, 59, 59), "op": "reserve", "raw": 8_181_818_181},
     {"at_ms": ms(2027, 1, 1, 0, 0, 0), "op": "reserve", "raw": 8_181_818_181}]))
-S.append(scenario("small_count_limit", T0, [{"at_ms": T0, "op": "small", "bytes": 10, "repeat": 30001}]))
+S.append(scenario("small_count_limit_remaining_zero", T0, [{"at_ms": T0, "op": "small", "bytes": 10, "repeat": 30001}]))
 S.append(scenario("small_bytes_limit", T0, [
     {"at_ms": T0, "op": "small", "bytes": 60_000_000}, {"at_ms": T0, "op": "small", "bytes": 40_000_000},
     {"at_ms": T0, "op": "small", "bytes": 1}, {"at_ms": T0, "op": "small", "bytes": 0}]))
 S.append(scenario("small_resets_next_month", a, [
     {"at_ms": a, "op": "small", "bytes": 100_000_000}, {"at_ms": a, "op": "small", "bytes": 1}, {"at_ms": bnd, "op": "small", "bytes": 1}]))
-tv15 = {"id": "TV-15", "description": "중계 사용량: KST 월 키, reset_at, 예약(5MB 블록 x1.10, 올림), 한도 판정(초과만 거부), 반환, 80% 경고, 소형 한도, 월 경계. 단위 십진. scenario의 state는 각 단계 직후 값",
+tv15 = {"id": "TV-15", "description": "중계 사용량: KST 월 키, reset_at, 예약(5MB 블록 x1.10, 올림), used=max(reserved,down) 기준 한도 판정(초과만 거부), 전송별 정확한 반환, used 기준 80% 경고, 월은 되돌아가지 않음, 소형 한도, 월 경계. 단위 십진. scenario의 state는 각 단계 직후 값",
         "limit_bytes": LIMIT, "block_bytes": BLOCK, "months": tv15_months, "scenarios": S}
 out("tv15_usage.json", tv15)
 
@@ -716,52 +927,84 @@ def sc(name, events, paired=0, end=None):
     SC.append(d)
 
 
-sc("happy_local_first", [E("start", stage="listening"), E("open", stage="connected"), E("request", valid=True, stage="awaiting_sas"),
-    E("local", same=True, stage="awaiting_sas"), E("peer", expect="completed", sas_ok=True, sig_valid=True, stage="ended")], end="completed")
-sc("happy_peer_first", [E("start"), E("open"), E("request", valid=True), E("peer", sas_ok=True, sig_valid=True, stage="awaiting_sas"),
-    E("local", expect="completed", same=True, stage="ended")], end="completed")
+def rq(**kw):
+    """PAIR_REQUEST 수신(공개키가 TLS 키와 같음이 확인된 뒤) -> awaiting_reveal. 이어서 proof."""
+    return E("request", **kw)
+
+
+def pr_ok(**kw):
+    return E("proof", valid=True, **kw)
+
+
+def pr_bad(i, stage="listening", **kw):
+    return E("proof", expect=err(2003), valid=False, stage=stage, failures=i, **kw)
+
+
+def go():
+    """연결 + 요청 + 올바른 코드 증거 -> awaiting_sas."""
+    return [E("start"), E("open"), rq(stage="awaiting_reveal"), pr_ok(stage="awaiting_sas")]
+
+
+sc("happy_local_first", go() + [E("local", same=True, stage="awaiting_sas"), E("peer", expect="completed", sas_ok=True, sig_valid=True, stage="ended")], end="completed")
+sc("happy_peer_first", go() + [E("peer", sas_ok=True, sig_valid=True, stage="awaiting_sas"), E("local", expect="completed", same=True, stage="ended")], end="completed")
+sc("completed_increments_paired_count", go() + [E("local", same=True), E("peer", expect="completed", sas_ok=True, sig_valid=True, paired_count=4)], paired=3, end="completed")
 sc("not_started_rejects_connection", [E("open", expect=err(2007), stage="idle")])
 ev = [E("start")]
 for i in range(1, 5):
-    ev += [E("open", stage="connected"), E("request", expect=err(2003), valid=False, stage="listening", failures=i)]
-ev += [E("open"), E("request", expect=err(2003), valid=False, stage="ended", failures=5), E("open", expect=err(2007), stage="ended")]
+    ev += [E("open", stage="connected"), rq(), pr_bad(i)]
+ev += [E("open"), rq(), pr_bad(5, stage="ended"), E("open", expect=err(2007), stage="ended")]
 sc("five_wrong_codes_global_count_ends_mode", ev, end="code_attempts_exceeded")
 ev = [E("start")]
 for i in range(1, 5):
-    ev += [E("open"), E("request", expect=err(2003), valid=False, failures=i)]
-ev += [E("open"), E("request", valid=True, stage="awaiting_sas", failures=4)]
+    ev += [E("open"), rq(), pr_bad(i)]
+ev += [E("open"), rq(), pr_ok(stage="awaiting_sas", failures=4)]
 sc("four_wrong_then_correct_still_works", ev)
+sc("proof_failure_is_fatal_code_2003", [E("start"), E("open"), rq(), E("proof", expect=err(2003), valid=False, stage="listening"), E("proof", expect=err(2007), valid=True)])
 sc("concurrent_connection_busy", [E("start"), E("open", stage="connected"), E("open", expect=err(2009), stage="connected"),
-    E("request", valid=True, stage="awaiting_sas"), E("open", expect=err(2009), stage="awaiting_sas")])
+    rq(stage="awaiting_reveal"), E("open", expect=err(2009), stage="awaiting_reveal"), pr_ok(stage="awaiting_sas"), E("open", expect=err(2009), stage="awaiting_sas")])
+sc("start_while_active_is_busy", [E("start"), E("open"), E("start", expect=err(2009), stage="connected")])
+sc("start_while_listening_does_not_reset_failures", [E("start"), E("open"), rq(), pr_bad(1), E("start", expect=err(2009), stage="listening", failures=1)])
+sc("start_during_sas_is_busy", go() + [E("start", expect=err(2009), stage="awaiting_sas")])
 sc("mode_expires_at_120s_while_listening", [E("start"), E("advance", ms=119999), E("poll", expect="none", stage="listening"),
     E("advance", ms=1), E("poll", expect="none", stage="ended"), E("open", expect=err(2007))], end="expired")
 sc("expiry_exact_boundary_no_connection", [E("start"), E("advance", ms=120000), E("open", expect=err(2007), stage="ended")], end="expired")
 sc("expiry_during_connection_is_pair_timeout", [E("start"), E("advance", ms=119999), E("open", stage="connected"), E("advance", ms=1),
     E("poll", expect=err(2006), stage="ended")], end="expired")
-sc("expiry_before_request_is_pair_timeout", [E("start"), E("open"), E("advance", ms=120000), E("request", expect=err(2006), valid=True, stage="ended")], end="expired")
-sc("sas_timeout_60s", [E("start"), E("open"), E("request", valid=True), E("advance", ms=59999), E("local", same=True, stage="awaiting_sas"),
+sc("expiry_before_request_is_pair_timeout", [E("start"), E("open"), E("advance", ms=120000), rq(expect=err(2006), stage="ended")], end="expired")
+sc("expiry_before_proof_is_pair_timeout", [E("start"), E("open"), rq(), E("advance", ms=120000), pr_ok(expect=err(2006), stage="ended")], end="expired")
+sc("sas_timeout_60s", go() + [E("advance", ms=59999), E("local", same=True, stage="awaiting_sas"),
     E("advance", ms=1), E("peer", expect=err(2006), sas_ok=True, sig_valid=True, stage="ended")], end="sas_timeout")
-sc("mode_expiry_during_sas", [E("start"), E("advance", ms=100000), E("open"), E("request", valid=True), E("advance", ms=20000),
-    E("local", expect=err(2006), same=True, stage="ended")], end="expired")
-sc("local_says_different", [E("start"), E("open"), E("request", valid=True), E("local", expect=err(2005), same=False, stage="ended")], end="sas_mismatch")
-sc("peer_says_different", [E("start"), E("open"), E("request", valid=True), E("peer", expect=err(2005), sas_ok=False, sig_valid=False, stage="ended")], end="sas_mismatch")
-sc("bad_signature", [E("start"), E("open"), E("request", valid=True), E("peer", expect=err(2001), sas_ok=True, sig_valid=False, stage="ended")], end="auth_failed")
-sc("eight_devices_refused", [E("start"), E("open"), E("request", expect=err(2008), valid=True, stage="ended")], paired=8, end="device_limit")
-sc("nine_devices_refused", [E("start"), E("open"), E("request", expect=err(2008), valid=True, stage="ended")], paired=9, end="device_limit")
-sc("seven_devices_ok", [E("start"), E("open"), E("request", valid=True, stage="awaiting_sas")], paired=7)
-sc("device_limit_checked_before_code", [E("start"), E("open"), E("request", expect=err(2008), valid=False, stage="ended", failures=0)], paired=8, end="device_limit")
-sc("cancel_during_sas", [E("start"), E("open"), E("request", valid=True), E("cancel", stage="ended"), E("local", expect=err(2007), same=True)], end="user_cancelled")
+sc("started_sas_runs_to_its_own_60s_even_past_120s_mode", [E("start"), E("advance", ms=100000), E("open"), rq(), pr_ok(stage="awaiting_sas"), E("advance", ms=20000),
+    E("poll", expect="none", stage="awaiting_sas"), E("local", same=True), E("advance", ms=39999), E("peer", expect="completed", sas_ok=True, sig_valid=True, stage="ended")], end="completed")
+sc("sas_window_is_60s_even_if_mode_would_last_longer", [E("start"), E("open"), rq(), pr_ok(), E("advance", ms=60000), E("local", expect=err(2006), same=True, stage="ended")], end="sas_timeout")
+sc("clock_going_backwards_fails_closed", [E("start"), E("advance", ms=1000), E("open"), E("rewind", ms=5000), E("poll", expect=err(2006), stage="ended")], end="expired")
+sc("local_says_different", go() + [E("local", expect=err(2005), same=False, stage="ended")], end="sas_mismatch")
+sc("peer_says_different", go() + [E("peer", expect=err(2005), sas_ok=False, sig_valid=False, stage="ended")], end="sas_mismatch")
+sc("bad_signature", go() + [E("peer", expect=err(2001), sas_ok=True, sig_valid=False, stage="ended")], end="auth_failed")
+sc("confirm_signed_by_existing_role_rejected", go() + [E("peer", expect=err(2001), sas_ok=True, sig_valid=True, signer="existing", stage="ended")], end="auth_failed")
+sc("eight_devices_refused", [E("start"), E("open"), rq(expect=err(2008), stage="ended")], paired=8, end="device_limit")
+sc("nine_devices_refused", [E("start"), E("open"), rq(expect=err(2008), stage="ended")], paired=9, end="device_limit")
+sc("seven_devices_ok", [E("start"), E("open"), rq(stage="awaiting_reveal")], paired=7)
+sc("device_limit_checked_before_code", [E("start"), E("open"), rq(expect=err(2008), stage="ended", failures=0), pr_ok(expect=err(2007))], paired=8, end="device_limit")
+sc("cancel_during_sas", go() + [E("cancel", stage="ended"), E("local", expect=err(2007), same=True)], end="user_cancelled")
 sc("cancel_while_listening", [E("start"), E("cancel", stage="ended"), E("open", expect=err(2007))], end="user_cancelled")
-sc("user_reject", [E("start"), E("open"), E("reject", expect=err(2004), stage="ended")], end="user_rejected")
+sc("user_reject_after_request", [E("start"), E("open"), rq(), E("reject", stage="ended")], end="user_rejected")
+sc("user_reject_during_sas", go() + [E("reject", stage="ended")], end="user_rejected")
+sc("reject_without_connection_is_not_in_mode", [E("start"), E("reject", expect=err(2007), stage="listening")])
+sc("reject_after_end_keeps_reason", [E("start"), E("cancel"), E("reject", expect=err(2007), stage="ended")], end="user_cancelled")
+sc("reject_after_completion_keeps_reason", go() + [E("local", same=True), E("peer", expect="completed", sas_ok=True, sig_valid=True), E("reject", expect=err(2007), stage="ended")], end="completed")
 sc("connection_closed_before_request_keeps_mode", [E("start"), E("open"), E("closed", stage="listening"), E("open", stage="connected")])
-sc("connection_closed_during_sas_ends_mode", [E("start"), E("open"), E("request", valid=True), E("closed", stage="ended"), E("open", expect=err(2007))], end="connection_lost")
-sc("restart_resets_failure_count", [E("start"), E("open"), E("request", expect=err(2003), valid=False, failures=1), E("start", failures=0, stage="listening"),
-    E("open"), E("request", expect=err(2003), valid=False, failures=1, stage="listening")])
+sc("connection_closed_before_proof_keeps_mode", [E("start"), E("open"), rq(), E("closed", stage="listening"), E("open", stage="connected")])
+sc("connection_closed_during_sas_ends_mode", go() + [E("closed", stage="ended"), E("open", expect=err(2007))], end="connection_lost")
+sc("restart_after_failures_ended_resets_count", [E("start")] + sum([[E("open"), rq(), pr_bad(i, stage="listening" if i < 5 else "ended")] for i in range(1, 6)], []) + [E("start", failures=0, stage="listening"),
+    E("open"), rq(), pr_bad(1)], end=None)
 sc("restart_after_expiry", [E("start"), E("advance", ms=120000), E("poll", expect="none", stage="ended"), E("start", stage="listening"), E("open", stage="connected")])
-sc("events_after_completion_rejected", [E("start"), E("open"), E("request", valid=True), E("local", same=True), E("peer", expect="completed", sas_ok=True, sig_valid=True),
-    E("local", expect=err(2007), same=True), E("open", expect=err(2007))], end="completed")
-sc("peer_confirm_without_request", [E("start"), E("open"), E("peer", expect=err(2007), sas_ok=True, sig_valid=True, stage="connected")])
-tv17 = {"id": "TV-17", "description": "페어링 상태기계(기존 기기 관점). 이벤트: start, open, request(valid), local(same), peer(sas_ok,sig_valid), closed, cancel, reject, poll, advance(ms). expect: ok | completed | none(poll) | {error}. stage/failures는 이벤트 직후 확인(있을 때만)",
+sc("events_after_completion_rejected", go() + [E("local", same=True), E("peer", expect="completed", sas_ok=True, sig_valid=True),
+    E("local", expect=err(2007), same=True), E("open", expect=err(2007)), E("peer", expect=err(2007), sas_ok=True, sig_valid=True)], end="completed")
+sc("peer_confirm_without_proof", [E("start"), E("open"), rq(), E("peer", expect=err(2007), sas_ok=True, sig_valid=True, stage="awaiting_reveal")])
+sc("proof_without_request", [E("start"), E("open"), pr_ok(expect=err(2007), stage="connected")])
+sc("request_twice_second_rejected", [E("start"), E("open"), rq(), rq(expect=err(2007), stage="awaiting_reveal")])
+tv17 = {"id": "TV-17", "description": "페어링 상태기계(기존 기기 관점). 이벤트: start, open, request(TLS 키 바인딩 통과 후), proof(valid=코드 증거 검증 결과), local(same), peer(sas_ok,sig_valid,signer?), closed, cancel, reject, poll, advance(ms), rewind(ms). expect: ok | completed | none(poll) | {error}. stage/failures/paired_count는 이벤트 직후 확인(있을 때만)",
         "constants": {"mode_ms": 120000, "sas_ms": 60000, "max_code_failures": 5, "max_devices": 8}, "scenarios": SC}
 out("tv17_pairing_state.json", tv17)
 

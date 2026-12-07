@@ -1,14 +1,25 @@
-//! 페어링 모드 상태기계(규격 4.3, 4.4, 4.7). 시계는 [`Clock`]으로 주입한다.
+//! 페어링 모드 상태기계(규격 4.3, 4.4, 4.7). 시계는 [`Clock`]으로 주입한다(**단조 시계 권장**).
 //!
-//! 이 상태기계는 "기존 기기"(페어링 모드를 켠 쪽) 관점이다. 코드 증거 계산·서명 검증은
-//! 호출 측이 [`crate::pairing`]으로 수행하고 결과(`bool`)만 넘긴다.
+//! 이 상태기계는 "기존 기기"(페어링 모드를 켠 쪽) 관점이다. 흐름:
+//! `start` -> `open_connection` -> `on_pair_request(TlsBoundKey)`(PAIR_ACCEPT+커밋 송신) ->
+//! `on_code_proof`(PAIR_REVEAL의 코드 증거 결과; 통과하면 코드 소진, nonce_b 공개, SAS 표시) ->
+//! `on_local_sas_decision` / `on_peer_confirm(VerifiedConfirm)` -> 완료.
+//!
+//! * PAIR 공개키가 TLS 인증서 키와 같은지는 [`crate::pairing::bind_pair_key`]가 확인하고 그 결과인
+//!   [`TlsBoundKey`]만 넘길 수 있다. 상대의 서명은 [`crate::pairing::verify_peer_confirm`]이
+//!   한 곳에서 검증하고 성공했을 때만 만들어지는 [`VerifiedConfirm`]을 `on_peer_confirm`에 넘긴다.
+//!   이 구조라 `bool` 하나로 검증을 건너뛰거나 잘못 넘길 수 없다.
+//! * 120초는 **코드 사용 가능 시간**이다. 코드 증거가 통과한 뒤의 SAS 확인은 60초 구간이 끝날
+//!   때까지 모드 만료와 무관하게 허용된다.
+//! * 시계가 시작 시각보다 뒤로 가면(역행) 안전하게 만료로 본다.
 
 use crate::clock::Clock;
 use crate::error::ErrorCode;
+use crate::pairing::{Role, TlsBoundKey, VerifiedConfirm};
 
-/// 페어링 모드 유지 시간.
+/// 코드 사용 가능 시간(모드 유지 시간).
 pub const PAIR_MODE_MS: u64 = 120_000;
-/// SAS 대조 제한 시간.
+/// SAS 대조 제한 시간(코드 증거 통과 시점부터).
 pub const SAS_TIMEOUT_MS: u64 = 60_000;
 /// 모드 전체에서 허용하는 코드 오류 횟수(5번째 오류에서 모드 종료).
 pub const MAX_CODE_FAILURES: u32 = 5;
@@ -37,7 +48,9 @@ pub enum Stage {
     Listening,
     /// `lb-pair/1` 연결이 열렸고 PAIR_REQUEST 대기.
     Connected,
-    /// 코드 증거 통과, SAS 대조 중.
+    /// PAIR_ACCEPT(커밋)를 보냈고 새 기기의 PAIR_REVEAL(nonce_a + 코드 증거) 대기.
+    AwaitingReveal,
+    /// 코드 증거 통과(코드 소진), nonce_b 공개, SAS 대조 중.
     AwaitingSas,
     /// 끝남(이유는 `end_reason`).
     Ended,
@@ -59,8 +72,8 @@ pub struct PairingMode<C: Clock> {
     end: Option<EndReason>,
     failures: u32,
     sas_since: u64,
-    local_ok: Option<bool>,
-    peer_ok: Option<bool>,
+    local_ok: bool,
+    peer_ok: bool,
 }
 
 impl<C: Clock> PairingMode<C> {
@@ -74,19 +87,26 @@ impl<C: Clock> PairingMode<C> {
             end: None,
             failures: 0,
             sas_since: 0,
-            local_ok: None,
-            peer_ok: None,
+            local_ok: false,
+            peer_ok: false,
         }
     }
 
-    /// 사용자가 페어링 모드를 켠다. 이전 상태(코드·실패 횟수)는 모두 초기화된다.
-    pub fn start(&mut self) {
+    /// 사용자가 페어링 모드를 켠다(새 코드가 만들어지는 시점). **꺼져 있거나(Idle) 끝난(Ended)
+    /// 상태에서만** 시작할 수 있다. 모드가 살아 있는 동안(만료 전 포함)에는 `PairBusy`(2009)를
+    /// 돌려주며 상태·실패 횟수·타이머를 건드리지 않는다(실패 카운터 우회 방지).
+    pub fn start(&mut self) -> Result<(), ErrorCode> {
+        self.check_timeouts();
+        if !matches!(self.stage, Stage::Idle | Stage::Ended) {
+            return Err(ErrorCode::PairBusy);
+        }
         self.started_at = self.clock.now_ms();
         self.stage = Stage::Listening;
         self.end = None;
         self.failures = 0;
-        self.local_ok = None;
-        self.peer_ok = None;
+        self.local_ok = false;
+        self.peer_ok = false;
+        Ok(())
     }
 
     pub fn stage(&self) -> Stage {
@@ -95,6 +115,11 @@ impl<C: Clock> PairingMode<C> {
 
     pub fn end_reason(&self) -> Option<EndReason> {
         self.end
+    }
+
+    /// 페어링된 기기 수(완료 시 1 증가).
+    pub fn paired_count(&self) -> usize {
+        self.paired_count
     }
 
     /// 모드가 아직 살아 있는지(시간 경과 반영).
@@ -113,21 +138,27 @@ impl<C: Clock> PairingMode<C> {
     }
 
     /// 시간 제한을 반영한다. 진행 중이던 페어링이 시간 때문에 끝나면 그 오류를 돌려준다.
+    /// * 코드가 아직 쓰이지 않은 단계(Listening/Connected/AwaitingReveal)는 120초 만료.
+    /// * AwaitingSas는 SAS 60초만 본다(모드 만료와 무관).
+    /// * 시계가 기준 시각보다 뒤로 갔으면 만료로 본다.
     fn check_timeouts(&mut self) -> Option<ErrorCode> {
         let now = self.clock.now_ms();
         match self.stage {
             Stage::Idle | Stage::Ended => None,
-            _ => {
-                if now.saturating_sub(self.started_at) >= PAIR_MODE_MS {
-                    let in_progress = matches!(self.stage, Stage::Connected | Stage::AwaitingSas);
-                    self.finish(EndReason::Expired);
-                    return in_progress.then_some(ErrorCode::PairTimeout);
-                }
-                if self.stage == Stage::AwaitingSas
-                    && now.saturating_sub(self.sas_since) >= SAS_TIMEOUT_MS
-                {
+            Stage::AwaitingSas => {
+                let regressed = now < self.sas_since;
+                if regressed || now - self.sas_since >= SAS_TIMEOUT_MS {
                     self.finish(EndReason::SasTimeout);
                     return Some(ErrorCode::PairTimeout);
+                }
+                None
+            }
+            Stage::Listening | Stage::Connected | Stage::AwaitingReveal => {
+                let regressed = now < self.started_at;
+                if regressed || now - self.started_at >= PAIR_MODE_MS {
+                    let in_progress = self.stage != Stage::Listening;
+                    self.finish(EndReason::Expired);
+                    return in_progress.then_some(ErrorCode::PairTimeout);
                 }
                 None
             }
@@ -149,19 +180,19 @@ impl<C: Clock> PairingMode<C> {
                 self.stage = Stage::Connected;
                 Ok(())
             }
-            Stage::Connected | Stage::AwaitingSas => Err(ErrorCode::PairBusy),
+            Stage::Connected | Stage::AwaitingReveal | Stage::AwaitingSas => {
+                Err(ErrorCode::PairBusy)
+            }
             Stage::Idle | Stage::Ended => Err(ErrorCode::PairNotInMode),
         }
     }
 
-    /// PAIR_REQUEST를 받았다. `proof_valid`는 `pair_code_proof` 검증 결과.
-    ///
-    /// * 기기 8대 이상 -> `DeviceLimit`(2008), 모드 종료.
-    /// * 증거 불일치 -> 전역 실패 횟수 +1, `PairCodeInvalid`(2003). 연결은 닫아야 하며
-    ///   (상태는 `Listening`으로 돌아감) 5번째 실패면 모드가 끝난다.
-    /// * 통과 -> 코드는 폐기되고 SAS 대조 단계(60초 제한)로 들어간다. SAS는 PAIR_ACCEPT 직후
-    ///   화면에 뜬다고 본다.
-    pub fn on_pair_request(&mut self, proof_valid: bool) -> Result<(), ErrorCode> {
+    /// PAIR_REQUEST를 받았고 공개키가 TLS 인증서 키와 같음이 확인됐다(`TlsBoundKey`).
+    /// 기기 8대 이상이면 `DeviceLimit`(2008), 모드 종료. 통과하면 호출 측이 PAIR_ACCEPT(커밋)를
+    /// 보내고 새 기기의 PAIR_REVEAL을 기다린다.
+    /// (TLS 키와 다르면 `bind_pair_key`가 `AuthFailed`를 돌려주므로 이 함수에 도달하지 않는다.
+    /// 호출 측은 연결을 닫고 `on_connection_closed`를 부른다. 코드 실패 횟수에는 세지 않는다.)
+    pub fn on_pair_request(&mut self, _key: &TlsBoundKey) -> Result<(), ErrorCode> {
         if let Some(e) = self.check_timeouts() {
             return Err(e);
         }
@@ -171,6 +202,24 @@ impl<C: Clock> PairingMode<C> {
         if self.paired_count >= MAX_DEVICES {
             self.finish(EndReason::DeviceLimit);
             return Err(ErrorCode::DeviceLimit);
+        }
+        self.stage = Stage::AwaitingReveal;
+        Ok(())
+    }
+
+    /// 새 기기의 PAIR_REVEAL(nonce_a + `pair_code_proof`)을 받았다. `proof_valid`는 코드 증거
+    /// 검증 결과.
+    ///
+    /// * 증거 불일치 -> 전역 실패 횟수 +1, `PairCodeInvalid`(2003, **치명**: 연결을 닫는다).
+    ///   5번째 실패면 모드 종료, 아니면 `Listening`으로 돌아간다.
+    /// * 통과 -> 코드는 1회용으로 소진되고 SAS 대조 단계(60초 제한)로 들어간다. 호출 측은 이제
+    ///   nonce_b를 공개(PAIR_REVEAL)하고 SAS를 화면에 띄운다.
+    pub fn on_code_proof(&mut self, proof_valid: bool) -> Result<(), ErrorCode> {
+        if let Some(e) = self.check_timeouts() {
+            return Err(e);
+        }
+        if self.stage != Stage::AwaitingReveal {
+            return Err(ErrorCode::PairNotInMode);
         }
         if !proof_valid {
             self.failures += 1;
@@ -183,24 +232,32 @@ impl<C: Clock> PairingMode<C> {
         }
         self.stage = Stage::AwaitingSas;
         self.sas_since = self.clock.now_ms();
-        self.local_ok = None;
-        self.peer_ok = None;
+        self.local_ok = false;
+        self.peer_ok = false;
         Ok(())
     }
 
-    /// 사용자가 PAIR_REQUEST를 거절했다(`PAIR_REJECT` 전송).
-    pub fn on_user_reject(&mut self) -> ErrorCode {
-        self.finish(EndReason::UserRejected);
-        ErrorCode::PairRejected
+    /// 사용자가 요청을 거절했다(`PAIR_REJECT` 전송, 2004). PAIR_REQUEST를 받은 뒤 SAS 단계까지
+    /// (Connected/AwaitingReveal/AwaitingSas)에서만 유효하다. 그 밖의 단계에서는 상태를 바꾸지
+    /// 않고 `PairNotInMode`를 돌려준다(이미 끝난 페어링의 종료 사유를 덮어쓰지 않는다).
+    pub fn on_user_reject(&mut self) -> Result<(), ErrorCode> {
+        self.check_timeouts();
+        match self.stage {
+            Stage::Connected | Stage::AwaitingReveal | Stage::AwaitingSas => {
+                self.finish(EndReason::UserRejected);
+                Ok(())
+            }
+            _ => Err(ErrorCode::PairNotInMode),
+        }
     }
 
-    fn evaluate(&mut self) -> Result<Progress, ErrorCode> {
-        match (self.local_ok, self.peer_ok) {
-            (Some(true), Some(true)) => {
-                self.finish(EndReason::Completed);
-                Ok(Progress::Completed)
-            }
-            _ => Ok(Progress::Continue),
+    fn evaluate(&mut self) -> Progress {
+        if self.local_ok && self.peer_ok {
+            self.paired_count = self.paired_count.saturating_add(1);
+            self.finish(EndReason::Completed);
+            Progress::Completed
+        } else {
+            Progress::Continue
         }
     }
 
@@ -216,16 +273,18 @@ impl<C: Clock> PairingMode<C> {
             self.finish(EndReason::SasMismatch);
             return Err(ErrorCode::PairSasMismatch);
         }
-        self.local_ok = Some(true);
-        self.evaluate()
+        self.local_ok = true;
+        Ok(self.evaluate())
     }
 
-    /// 상대의 PAIR_CONFIRM을 받았다. `signature_valid`는 상대 SPKI로 서명 대상 바이트를 검증한 결과.
-    /// 상대가 `sas_ok:false`면 2005, 서명 불일치면 `AuthFailed`(2001). 둘 다 모드 종료(아무것도 저장 안 함).
+    /// 상대의 PAIR_CONFIRM 검증 결과를 넘긴다. `verified`는
+    /// [`crate::pairing::verify_peer_confirm`]의 반환값 그대로다.
+    /// * `Err(PairSasMismatch)`: 상대가 "달라요" -> 2005, 모드 종료.
+    /// * 그 밖의 `Err`(서명 불일치 `AuthFailed` 등): 그 오류로 모드 종료(아무것도 저장 안 함).
+    /// * `Ok`: 서명자가 새 기기(`Role::New`)여야 한다(아니면 `AuthFailed`).
     pub fn on_peer_confirm(
         &mut self,
-        sas_ok: bool,
-        signature_valid: bool,
+        verified: Result<VerifiedConfirm, ErrorCode>,
     ) -> Result<Progress, ErrorCode> {
         if let Some(e) = self.check_timeouts() {
             return Err(e);
@@ -233,23 +292,31 @@ impl<C: Clock> PairingMode<C> {
         if self.stage != Stage::AwaitingSas {
             return Err(ErrorCode::PairNotInMode);
         }
-        if !sas_ok {
-            self.finish(EndReason::SasMismatch);
-            return Err(ErrorCode::PairSasMismatch);
+        match verified {
+            Err(ErrorCode::PairSasMismatch) => {
+                self.finish(EndReason::SasMismatch);
+                Err(ErrorCode::PairSasMismatch)
+            }
+            Err(e) => {
+                self.finish(EndReason::AuthFailed);
+                Err(e)
+            }
+            Ok(v) if v.signer() != Role::New => {
+                self.finish(EndReason::AuthFailed);
+                Err(ErrorCode::AuthFailed)
+            }
+            Ok(_) => {
+                self.peer_ok = true;
+                Ok(self.evaluate())
+            }
         }
-        if !signature_valid {
-            self.finish(EndReason::AuthFailed);
-            return Err(ErrorCode::AuthFailed);
-        }
-        self.peer_ok = Some(true);
-        self.evaluate()
     }
 
-    /// 페어링 연결이 끊겼다. 증거 통과 전이면 모드는 계속(대기), 통과 후면 코드가 이미
+    /// 페어링 연결이 끊겼다. 코드 증거 통과 전이면 모드는 계속(대기), 통과 후면 코드가 이미
     /// 폐기됐으므로 모드를 끝낸다.
     pub fn on_connection_closed(&mut self) {
         match self.stage {
-            Stage::Connected => self.stage = Stage::Listening,
+            Stage::Connected | Stage::AwaitingReveal => self.stage = Stage::Listening,
             Stage::AwaitingSas => self.finish(EndReason::ConnectionLost),
             _ => {}
         }

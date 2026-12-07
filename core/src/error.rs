@@ -167,6 +167,7 @@ impl ErrorCode {
                 | Timeout
                 | AuthFailed
                 | NotPaired
+                | PairCodeInvalid
                 | PairRejected
                 | PairSasMismatch
                 | PairTimeout

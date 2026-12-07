@@ -15,8 +15,8 @@ pub const MAX_CHUNK_DATA: usize = DATA_MAX as usize - DATA_PRELUDE_LEN;
 
 pub const FLAG_DATA: u8 = 0b001;
 pub const FLAG_RESPONSE: u8 = 0b010;
-pub const FLAG_LAST: u8 = 0b100;
-const FLAG_MASK: u8 = 0b111;
+/// 비트2~7은 예약(0). 이전 초안의 "마지막 조각" 비트는 쓰지 않는다(수신 시 무시, 송신 시 0).
+const FLAG_MASK: u8 = 0b011;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -39,6 +39,7 @@ pub enum MsgType {
     PairConfirm = 0x0104,
     Unpair = 0x0105,
     RelayKey = 0x0106,
+    PairReveal = 0x0107,
     FileOffer = 0x0201,
     FileAccept = 0x0202,
     FileData = 0x0203,
@@ -86,6 +87,7 @@ impl MsgType {
             0x0104 => PairConfirm,
             0x0105 => Unpair,
             0x0106 => RelayKey,
+            0x0107 => PairReveal,
             0x0201 => FileOffer,
             0x0202 => FileAccept,
             0x0203 => FileData,
@@ -140,7 +142,11 @@ pub enum ConnState {
     PairingPreAuth,
     /// ALPN `lb-pair/1`, 양쪽 PAIR_CONFIRM 검증 완료 후.
     PairingConfirmed,
-    /// ALPN `lb/1`, TLS 지문 통과 후 DEVICE_INFO 교환 전.
+    /// ALPN `lb/1`, TLS 지문 통과 후 **아직 아무 프레임도 오가지 않은 첫 프레임**.
+    /// 호출 측은 첫 프레임을 처리한 뒤 `NormalPreDeviceInfo`로 넘어간다. 이 상태에서만
+    /// UNPAIR가 허용된다(4.7: 보류된 UNPAIR 재전달).
+    NormalFirstFrame,
+    /// ALPN `lb/1`, 첫 프레임 처리 후 DEVICE_INFO 교환 전.
     NormalPreDeviceInfo,
     /// ALPN `lb/1`, DEVICE_INFO 교환 후(협상된 features 검사는 호출 측).
     Authenticated,
@@ -158,13 +164,21 @@ impl ConnState {
             ConnState::PairingPreAuth => {
                 matches!(
                     t,
-                    PairRequest | PairAccept | PairReject | PairConfirm | Error | Bye
+                    PairRequest | PairAccept | PairReject | PairReveal | PairConfirm | Error | Bye
                 )
             }
             ConnState::PairingConfirmed => matches!(
                 t,
-                PairRequest | PairAccept | PairReject | PairConfirm | Error | Bye | RelayKey
+                PairRequest
+                    | PairAccept
+                    | PairReject
+                    | PairReveal
+                    | PairConfirm
+                    | Error
+                    | Bye
+                    | RelayKey
             ),
+            ConnState::NormalFirstFrame => matches!(t, DeviceInfo | Error | Bye | Unpair),
             ConnState::NormalPreDeviceInfo => matches!(t, DeviceInfo | Error | Bye),
             ConnState::Authenticated => true,
         }
@@ -185,9 +199,6 @@ impl Flags {
     pub fn with_response(self) -> Self {
         Flags(self.0 | FLAG_RESPONSE)
     }
-    pub fn with_last(self) -> Self {
-        Flags(self.0 | FLAG_LAST)
-    }
     pub fn channel(self) -> Channel {
         if self.0 & FLAG_DATA != 0 {
             Channel::Data
@@ -197,9 +208,6 @@ impl Flags {
     }
     pub fn is_response(self) -> bool {
         self.0 & FLAG_RESPONSE != 0
-    }
-    pub fn is_last(self) -> bool {
-        self.0 & FLAG_LAST != 0
     }
 }
 
@@ -244,16 +252,20 @@ impl Header {
         b
     }
 
-    /// 1.4 단계 1~2: 헤더 34바이트 읽기, magic, version 확인.
-    /// 34바이트 미만이면 `Incomplete`. 예약 flags 비트는 무시한다.
+    /// 1.4 단계 1~2: 헤더 읽기, magic, version 확인. magic이 틀리면 34바이트가 다 오기 전에도
+    /// (첫 1~2바이트만으로) 즉시 `BadMagic`. 그 밖에 34바이트 미만이면 `Incomplete`.
+    /// 예약 flags 비트(비트2~7)는 무시한다.
     pub fn decode(buf: &[u8]) -> Result<Header, FrameError> {
+        // magic은 도착한 바이트만으로 즉시 확인한다(34바이트를 기다리지 않음, 슬로우로리스 방어).
+        for (i, m) in MAGIC.iter().enumerate() {
+            if buf.get(i).is_some_and(|b| b != m) {
+                return Err(ErrorCode::BadMagic.into());
+            }
+        }
         if buf.len() < HEADER_LEN {
             return Err(FrameError::Incomplete {
                 needed: HEADER_LEN - buf.len(),
             });
-        }
-        if buf[0..2] != MAGIC {
-            return Err(ErrorCode::BadMagic.into());
         }
         if buf[2] != VERSION {
             return Err(ErrorCode::VersionUnsupported.into());
@@ -334,7 +346,28 @@ pub fn parse_frame(buf: &[u8], state: ConnState) -> Result<(Frame<'_>, usize), F
     ))
 }
 
-/// 프레임 직렬화. 채널 한도를 넘는 본문은 만들지 않는다(`FrameTooLarge`).
+impl MsgType {
+    /// 인증 전 연결에서 쓰이는 유형(1.4 표)인지. 이런 프레임은 16 KiB를 넘게 만들지 않는다.
+    /// ERROR/BYE는 인증 후에도 쓰이므로 여기에 넣지 않는다(상대의 인증 전 상태를 모르므로
+    /// 송신 측은 작게 유지할 책임이 있다).
+    pub fn is_preauth_type(self) -> bool {
+        use MsgType::*;
+        matches!(
+            self,
+            PairRequest
+                | PairAccept
+                | PairReject
+                | PairReveal
+                | PairConfirm
+                | Unpair
+                | RelayKey
+                | DeviceInfo
+        )
+    }
+}
+
+/// 프레임 직렬화. 채널 한도를 넘는 본문은 만들지 않는다(`FrameTooLarge`). 인증 전에 쓰이는
+/// 유형(`MsgType::is_preauth_type`)은 인증 전 한도 16 KiB를 넘는 본문도 만들지 않는다.
 pub fn encode_frame(
     msg_type: MsgType,
     flags: Flags,
@@ -350,10 +383,13 @@ pub fn encode_frame(
                 0
             },
     );
-    let max = match flags.channel() {
+    let mut max = match flags.channel() {
         Channel::Control => CONTROL_MAX,
         Channel::Data => DATA_MAX,
     } as usize;
+    if msg_type.is_preauth_type() {
+        max = max.min(PREAUTH_MAX as usize);
+    }
     if payload.len() > max {
         return Err(ErrorCode::FrameTooLarge);
     }

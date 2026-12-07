@@ -1,0 +1,30 @@
+{
+ "id": "TV-18",
+ "description": "80비트 난수 10바이트 -> Crockford Base32 16자(상위 비트부터 5비트씩), 표기 4-4-4-4, 정규화 왕복",
+ "cases": [
+  {
+   "name": "zeros",
+   "random_hex": "00000000000000000000",
+   "code": "0000000000000000",
+   "display": "0000-0000-0000-0000"
+  },
+  {
+   "name": "ones",
+   "random_hex": "ffffffffffffffffffff",
+   "code": "ZZZZZZZZZZZZZZZZ",
+   "display": "ZZZZ-ZZZZ-ZZZZ-ZZZZ"
+  },
+  {
+   "name": "counting",
+   "random_hex": "00010203040506070809",
+   "code": "000G40R40M30E209",
+   "display": "000G-40R4-0M30-E209"
+  },
+  {
+   "name": "pattern",
+   "random_hex": "0123456789abcdef0123",
+   "code": "04HMASW9NF6YY093",
+   "display": "04HM-ASW9-NF6Y-Y093"
+  }
+ ]
+}

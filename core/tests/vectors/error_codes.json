@@ -83,7 +83,7 @@
   {
    "code": 2003,
    "name": "ERR_PAIR_CODE_INVALID",
-   "fatal": false,
+   "fatal": true,
    "user_message": "코드가 맞지 않아요. 상대 화면의 코드를 다시 확인해 입력해 주세요."
   },
   {

@@ -1,6 +1,6 @@
 {
  "id": "TV-17",
- "description": "페어링 상태기계(기존 기기 관점). 이벤트: start, open, request(valid), local(same), peer(sas_ok,sig_valid), closed, cancel, reject, poll, advance(ms). expect: ok | completed | none(poll) | {error}. stage/failures는 이벤트 직후 확인(있을 때만)",
+ "description": "페어링 상태기계(기존 기기 관점). 이벤트: start, open, request(TLS 키 바인딩 통과 후), proof(valid=코드 증거 검증 결과), local(same), peer(sas_ok,sig_valid,signer?), closed, cancel, reject, poll, advance(ms), rewind(ms). expect: ok | completed | none(poll) | {error}. stage/failures/paired_count는 이벤트 직후 확인(있을 때만)",
  "constants": {
   "mode_ms": 120000,
   "sas_ms": 60000,
@@ -14,16 +14,19 @@
    "events": [
     {
      "ev": "start",
-     "expect": "ok",
-     "stage": "listening"
+     "expect": "ok"
     },
     {
      "ev": "open",
-     "expect": "ok",
-     "stage": "connected"
+     "expect": "ok"
     },
     {
      "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
      "expect": "ok",
      "valid": true,
      "stage": "awaiting_sas"
@@ -59,7 +62,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "peer",
@@ -73,6 +82,44 @@
      "expect": "completed",
      "same": true,
      "stage": "ended"
+    }
+   ],
+   "end_reason": "completed"
+  },
+  {
+   "name": "completed_increments_paired_count",
+   "paired_count": 3,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true
+    },
+    {
+     "ev": "peer",
+     "expect": "completed",
+     "sas_ok": true,
+     "sig_valid": true,
+     "paired_count": 4
     }
    ],
    "end_reason": "completed"
@@ -105,6 +152,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -119,6 +170,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -133,6 +188,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -147,6 +206,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -160,6 +223,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -191,11 +258,16 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
      "valid": false,
-     "failures": 1
+     "failures": 1,
+     "stage": "listening"
     },
     {
      "ev": "open",
@@ -203,11 +275,16 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
      "valid": false,
-     "failures": 2
+     "failures": 2,
+     "stage": "listening"
     },
     {
      "ev": "open",
@@ -215,11 +292,16 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
      "valid": false,
-     "failures": 3
+     "failures": 3,
+     "stage": "listening"
     },
     {
      "ev": "open",
@@ -227,11 +309,16 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
      "valid": false,
-     "failures": 4
+     "failures": 4,
+     "stage": "listening"
     },
     {
      "ev": "open",
@@ -239,10 +326,47 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": "ok",
      "valid": true,
      "failures": 4,
      "stage": "awaiting_sas"
+    }
+   ]
+  },
+  {
+   "name": "proof_failure_is_fatal_code_2003",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "stage": "listening"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2007
+     },
+     "valid": true
     }
    ]
   },
@@ -269,11 +393,111 @@
     {
      "ev": "request",
      "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2009
+     },
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
      "valid": true,
      "stage": "awaiting_sas"
     },
     {
      "ev": "open",
+     "expect": {
+      "error": 2009
+     },
+     "stage": "awaiting_sas"
+    }
+   ]
+  },
+  {
+   "name": "start_while_active_is_busy",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "start",
+     "expect": {
+      "error": 2009
+     },
+     "stage": "connected"
+    }
+   ]
+  },
+  {
+   "name": "start_while_listening_does_not_reset_failures",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 1,
+     "stage": "listening"
+    },
+    {
+     "ev": "start",
+     "expect": {
+      "error": 2009
+     },
+     "failures": 1,
+     "stage": "listening"
+    }
+   ]
+  },
+  {
+   "name": "start_during_sas_is_busy",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "start",
      "expect": {
       "error": 2009
      },
@@ -396,6 +620,37 @@
      "expect": {
       "error": 2006
      },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "expiry_before_proof_is_pair_timeout",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 120000
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2006
+     },
      "valid": true,
      "stage": "ended"
     }
@@ -417,7 +672,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "advance",
@@ -448,7 +709,7 @@
    "end_reason": "sas_timeout"
   },
   {
-   "name": "mode_expiry_during_sas",
+   "name": "started_sas_runs_to_its_own_60s_even_past_120s_mode",
    "paired_count": 0,
    "events": [
     {
@@ -466,8 +727,13 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": "ok",
-     "valid": true
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "advance",
@@ -475,11 +741,94 @@
      "ms": 20000
     },
     {
+     "ev": "poll",
+     "expect": "none",
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 39999
+    },
+    {
+     "ev": "peer",
+     "expect": "completed",
+     "sas_ok": true,
+     "sig_valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "completed"
+  },
+  {
+   "name": "sas_window_is_60s_even_if_mode_would_last_longer",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 60000
+    },
+    {
      "ev": "local",
      "expect": {
       "error": 2006
      },
      "same": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "sas_timeout"
+  },
+  {
+   "name": "clock_going_backwards_fails_closed",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 1000
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "rewind",
+     "expect": "ok",
+     "ms": 5000
+    },
+    {
+     "ev": "poll",
+     "expect": {
+      "error": 2006
+     },
      "stage": "ended"
     }
    ],
@@ -500,7 +849,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "local",
@@ -528,7 +883,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "peer",
@@ -557,7 +918,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "peer",
@@ -566,6 +933,42 @@
      },
      "sas_ok": true,
      "sig_valid": false,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "auth_failed"
+  },
+  {
+   "name": "confirm_signed_by_existing_role_rejected",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2001
+     },
+     "sas_ok": true,
+     "sig_valid": true,
+     "signer": "existing",
      "stage": "ended"
     }
    ],
@@ -588,7 +991,6 @@
      "expect": {
       "error": 2008
      },
-     "valid": true,
      "stage": "ended"
     }
    ],
@@ -611,7 +1013,6 @@
      "expect": {
       "error": 2008
      },
-     "valid": true,
      "stage": "ended"
     }
    ],
@@ -632,8 +1033,7 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true,
-     "stage": "awaiting_sas"
+     "stage": "awaiting_reveal"
     }
    ]
   },
@@ -654,9 +1054,15 @@
      "expect": {
       "error": 2008
      },
-     "valid": false,
      "failures": 0,
      "stage": "ended"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2007
+     },
+     "valid": true
     }
    ],
    "end_reason": "device_limit"
@@ -676,7 +1082,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "cancel",
@@ -716,7 +1128,7 @@
    "end_reason": "user_cancelled"
   },
   {
-   "name": "user_reject",
+   "name": "user_reject_after_request",
    "paired_count": 0,
    "events": [
     {
@@ -728,14 +1140,130 @@
      "expect": "ok"
     },
     {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
      "ev": "reject",
-     "expect": {
-      "error": 2004
-     },
+     "expect": "ok",
      "stage": "ended"
     }
    ],
    "end_reason": "user_rejected"
+  },
+  {
+   "name": "user_reject_during_sas",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "reject",
+     "expect": "ok",
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "user_rejected"
+  },
+  {
+   "name": "reject_without_connection_is_not_in_mode",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "reject",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "listening"
+    }
+   ]
+  },
+  {
+   "name": "reject_after_end_keeps_reason",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "cancel",
+     "expect": "ok"
+    },
+    {
+     "ev": "reject",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "user_cancelled"
+  },
+  {
+   "name": "reject_after_completion_keeps_reason",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true
+    },
+    {
+     "ev": "peer",
+     "expect": "completed",
+     "sas_ok": true,
+     "sig_valid": true
+    },
+    {
+     "ev": "reject",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "completed"
   },
   {
    "name": "connection_closed_before_request_keeps_mode",
@@ -747,6 +1275,34 @@
     },
     {
      "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "closed",
+     "expect": "ok",
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    }
+   ]
+  },
+  {
+   "name": "connection_closed_before_proof_keeps_mode",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
      "expect": "ok"
     },
     {
@@ -776,7 +1332,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "closed",
@@ -793,7 +1355,7 @@
    "end_reason": "connection_lost"
   },
   {
-   "name": "restart_resets_failure_count",
+   "name": "restart_after_failures_ended_resets_count",
    "paired_count": 0,
    "events": [
     {
@@ -806,11 +1368,84 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
      "valid": false,
-     "failures": 1
+     "failures": 1,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 2,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 3,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 4,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 5,
+     "stage": "ended"
     },
     {
      "ev": "start",
@@ -824,6 +1459,10 @@
     },
     {
      "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
      "expect": {
       "error": 2003
      },
@@ -878,7 +1517,13 @@
     {
      "ev": "request",
      "expect": "ok",
-     "valid": true
+     "stage": "awaiting_reveal"
+    },
+    {
+     "ev": "proof",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
     },
     {
      "ev": "local",
@@ -903,12 +1548,20 @@
      "expect": {
       "error": 2007
      }
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2007
+     },
+     "sas_ok": true,
+     "sig_valid": true
     }
    ],
    "end_reason": "completed"
   },
   {
-   "name": "peer_confirm_without_request",
+   "name": "peer_confirm_without_proof",
    "paired_count": 0,
    "events": [
     {
@@ -920,13 +1573,64 @@
      "expect": "ok"
     },
     {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
      "ev": "peer",
      "expect": {
       "error": 2007
      },
      "sas_ok": true,
      "sig_valid": true,
+     "stage": "awaiting_reveal"
+    }
+   ]
+  },
+  {
+   "name": "proof_without_request",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "proof",
+     "expect": {
+      "error": 2007
+     },
+     "valid": true,
      "stage": "connected"
+    }
+   ]
+  },
+  {
+   "name": "request_twice_second_rejected",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "awaiting_reveal"
     }
    ]
   }

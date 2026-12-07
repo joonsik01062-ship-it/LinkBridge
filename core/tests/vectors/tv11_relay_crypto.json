@@ -1,0 +1,83 @@
+{
+ "id": "TV-11",
+ "description": "중계 키 파생(HKDF-SHA-256, salt 없음, 32바이트)과 AES-256-GCM. 제어: nonce 12바이트 난수, AAD=sender||receiver||exp(8)||ke(4). 청크: nonce=file_index(4)||chunk_index(4)||0(4), AAD=transfer_id||file_index||chunk_index||sender, 키는 시도별 salt 포함. 기대값은 python cryptography로 계산",
+ "master_key_hex": "01060b10151a1f24292e33383d42474c51565b60656a6f74797e83888d92979c",
+ "id_a": "11111111-2222-4333-8444-555555555555",
+ "id_b": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+ "transfer_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+ "salt1_hex": "000102030405060708090a0b0c0d0e0f",
+ "salt2_hex": "6465666768696a6b6c6d6e6f70717273",
+ "k_ctl_hex": "9e83bd2505a271d769a697cd4a3659465bee3b5c0ef646d55820655eae4b4261",
+ "k_ctl_reverse_hex": "5116a84b08840939f719dfa615f3e3a7a08a5599cadbfce59d65fef1e6c12ff6",
+ "k_chunk_salt1_hex": "5ec6235a02ffa15b573f00c6813bcb35125880f833515e37edca03baf9a5ef93",
+ "k_chunk_salt2_hex": "c8dacb250f10e4b1a838525daa2c259353fb8ef8a37bc8173117a2e709b8c94d",
+ "control": {
+  "nonce_hex": "c0c1c2c3c4c5c6c7c8c9cacb",
+  "exp_ms": 1800000000000,
+  "key_epoch": 3,
+  "aad_hex": "11111111222243338444555555555555aaaaaaaabbbb4ccc8dddeeeeeeeeeeee000001a3185c500000000003",
+  "plaintext_hex": "7b2276223a312c2274797065223a2270696e67227d",
+  "sealed_hex": "c3c9be3bf2919d78d929845ef55d560229b0c727203bb1ea65b7e3a62a965f2aa6f5ea0a66",
+  "tamper": [
+   {
+    "name": "ciphertext_bit",
+    "sealed_hex": "c2c9be3bf2919d78d929845ef55d560229b0c727203bb1ea65b7e3a62a965f2aa6f5ea0a66",
+    "aad_hex": "11111111222243338444555555555555aaaaaaaabbbb4ccc8dddeeeeeeeeeeee000001a3185c500000000003",
+    "key": "ctl"
+   },
+   {
+    "name": "other_exp",
+    "sealed_hex": "c3c9be3bf2919d78d929845ef55d560229b0c727203bb1ea65b7e3a62a965f2aa6f5ea0a66",
+    "aad_hex": "11111111222243338444555555555555aaaaaaaabbbb4ccc8dddeeeeeeeeeeee000001a3185c500100000003",
+    "key": "ctl"
+   },
+   {
+    "name": "other_epoch",
+    "sealed_hex": "c3c9be3bf2919d78d929845ef55d560229b0c727203bb1ea65b7e3a62a965f2aa6f5ea0a66",
+    "aad_hex": "11111111222243338444555555555555aaaaaaaabbbb4ccc8dddeeeeeeeeeeee000001a3185c500000000004",
+    "key": "ctl"
+   },
+   {
+    "name": "reverse_direction_key",
+    "sealed_hex": "c3c9be3bf2919d78d929845ef55d560229b0c727203bb1ea65b7e3a62a965f2aa6f5ea0a66",
+    "aad_hex": "11111111222243338444555555555555aaaaaaaabbbb4ccc8dddeeeeeeeeeeee000001a3185c500000000003",
+    "key": "ctl_reverse"
+   }
+  ]
+ },
+ "chunk": {
+  "file_index": 2,
+  "chunk_index": 70000,
+  "nonce_hex": "000000020001117000000000",
+  "aad_hex": "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d000000020001117011111111222243338444555555555555",
+  "plaintext_hex": "00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc030a11181f262d343b424950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f767d848b9299a0a7aeb5",
+  "sealed_salt1_hex": "aeca80bc4c7f06634bfa223d010b3fd2f6475d9b8c979e96080276af04082d6db15e70b8f839f89dfb3a582edf916f68bf9e373ff02fbfe5b02f1d0da3f68f261e9b7b3f37d660381dfa5a8d45a5209bbbc639df10935b52ee3cc33e116f3d1f469a812673b70d62d2436c1c74a9c854dbda1aec",
+  "sealed_salt2_hex": "1ee4e391a9ec2f47c37d38ea8edf9d2be5707a16b26febb33b7f6dc30b335c092a81530c81940f33680ee120a6fee56674145dbf96bb43a19bfdc1fd19f09ea120531ba416d7e224072bfd8fa89ba2eb9f3f475c1bf3d87c6b30078c528055dcb67a1d455fae9e895a59695ef84fcc79a51722c3",
+  "tamper": [
+   {
+    "name": "ciphertext_bit",
+    "sealed_hex": "afca80bc4c7f06634bfa223d010b3fd2f6475d9b8c979e96080276af04082d6db15e70b8f839f89dfb3a582edf916f68bf9e373ff02fbfe5b02f1d0da3f68f261e9b7b3f37d660381dfa5a8d45a5209bbbc639df10935b52ee3cc33e116f3d1f469a812673b70d62d2436c1c74a9c854dbda1aec",
+    "aad_hex": "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d000000020001117011111111222243338444555555555555",
+    "key": "chunk1"
+   },
+   {
+    "name": "other_chunk_index",
+    "sealed_hex": "aeca80bc4c7f06634bfa223d010b3fd2f6475d9b8c979e96080276af04082d6db15e70b8f839f89dfb3a582edf916f68bf9e373ff02fbfe5b02f1d0da3f68f261e9b7b3f37d660381dfa5a8d45a5209bbbc639df10935b52ee3cc33e116f3d1f469a812673b70d62d2436c1c74a9c854dbda1aec",
+    "aad_hex": "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d000000020001117111111111222243338444555555555555",
+    "key": "chunk1"
+   },
+   {
+    "name": "other_salt_key",
+    "sealed_hex": "aeca80bc4c7f06634bfa223d010b3fd2f6475d9b8c979e96080276af04082d6db15e70b8f839f89dfb3a582edf916f68bf9e373ff02fbfe5b02f1d0da3f68f261e9b7b3f37d660381dfa5a8d45a5209bbbc639df10935b52ee3cc33e116f3d1f469a812673b70d62d2436c1c74a9c854dbda1aec",
+    "aad_hex": "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d000000020001117011111111222243338444555555555555",
+    "key": "chunk2"
+   },
+   {
+    "name": "other_sender_in_aad",
+    "sealed_hex": "aeca80bc4c7f06634bfa223d010b3fd2f6475d9b8c979e96080276af04082d6db15e70b8f839f89dfb3a582edf916f68bf9e373ff02fbfe5b02f1d0da3f68f261e9b7b3f37d660381dfa5a8d45a5209bbbc639df10935b52ee3cc33e116f3d1f469a812673b70d62d2436c1c74a9c854dbda1aec",
+    "aad_hex": "0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d0000000200011170aaaaaaaabbbb4ccc8dddeeeeeeeeeeee",
+    "key": "chunk1"
+   }
+  ]
+ }
+}

@@ -11,6 +11,8 @@ pub mod message;
 pub mod offer;
 pub mod pair_state;
 pub mod pairing;
+pub mod relay;
+pub mod unpair;
 pub mod usage;
 pub mod util;
 pub mod version;

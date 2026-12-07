@@ -12,6 +12,8 @@ sha2 = "0.10"
 hmac = "0.12"
 base64 = "0.22"
 unicode-normalization = "0.1"
+hkdf = "0.12"
+aes-gcm = "0.10"
 
 [lints.rust]
 unsafe_code = "forbid"
