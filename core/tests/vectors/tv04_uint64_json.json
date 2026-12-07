@@ -1,0 +1,130 @@
+{
+ "id": "TV-04",
+ "description": "TRANSFER_STATUS(0x0209) 본문 파싱: uint64 문자열, 숫자로 온 uint64, 중복 키, 누락, 알 수 없는 필드. body 또는 body_hex를 쓴다.",
+ "msg_type": 521,
+ "cases": [
+  {
+   "name": "big_2_53_plus_1",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"9007199254740993\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect": {
+    "bytes_done": "9007199254740993"
+   }
+  },
+  {
+   "name": "u64_max",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"1\",\"bytes_total\":\"18446744073709551615\",\"speed_bps\":\"3\"}",
+   "expect": {
+    "bytes_total": "18446744073709551615"
+   }
+  },
+  {
+   "name": "u64_overflow",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"1\",\"bytes_total\":\"18446744073709551616\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "number_instead_of_string",
+   "body": "{\"transfer_id\":\"x\",\"bytes_done\":5,\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "number_above_2_53",
+   "body": "{\"transfer_id\":\"x\",\"bytes_done\":9007199254740993,\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "negative_string",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"-1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "plus_sign_string",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"+1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "empty_string",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "hex_string",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"0x10\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "leading_zero_rejected",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"01\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "zero_ok",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"0\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect": {
+    "bytes_done": "0"
+   }
+  },
+  {
+   "name": "duplicate_key",
+   "body": "{\"transfer_id\":\"x\",\"bytes_done\":\"1\",\"bytes_done\":\"2\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "duplicate_key_nested_in_unknown_field",
+   "body": "{\"transfer_id\":\"x\",\"bytes_done\":\"1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\",\"extra\":{\"a\":1,\"a\":2}}",
+   "expect_error": 1004
+  },
+  {
+   "name": "unknown_field_ignored",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\",\"future_field\":{\"a\":[1,2,3]}}",
+   "expect": {
+    "bytes_done": "1"
+   }
+  },
+  {
+   "name": "missing_field",
+   "body": "{\"transfer_id\":\"x\",\"bytes_done\":\"1\",\"bytes_total\":\"2\"}",
+   "expect_error": 1006
+  },
+  {
+   "name": "invalid_json",
+   "body": "{\"transfer_id\":",
+   "expect_error": 1004
+  },
+  {
+   "name": "trailing_garbage",
+   "body": "{\"transfer_id\":\"0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\",\"bytes_done\":\"1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}x",
+   "expect_error": 1004
+  },
+  {
+   "name": "top_level_array",
+   "body": "[]",
+   "expect_error": 1004
+  },
+  {
+   "name": "top_level_string",
+   "body": "\"hi\"",
+   "expect_error": 1004
+  },
+  {
+   "name": "empty_body",
+   "body": "",
+   "expect_error": 1004
+  },
+  {
+   "name": "invalid_utf8",
+   "body_hex": "7b227472616e736665725f6964223a22fffe227d",
+   "expect_error": 1004
+  },
+  {
+   "name": "lone_surrogate_escape",
+   "body": "{\"transfer_id\":\"\\ud800\",\"bytes_done\":\"1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  },
+  {
+   "name": "wrong_type_for_string_field",
+   "body": "{\"transfer_id\":5,\"bytes_done\":\"1\",\"bytes_total\":\"2\",\"speed_bps\":\"3\"}",
+   "expect_error": 1004
+  }
+ ]
+}

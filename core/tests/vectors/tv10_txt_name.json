@@ -1,0 +1,102 @@
+{
+ "id": "TV-10",
+ "description": "TXT n: UTF-8 32바이트, 문자(코드포인트) 경계에서 자름. 걸치는 문자는 통째로 뺀다. 결합 문자·ZWJ는 코드포인트 단위로 자름(그래핀 클러스터 아님)",
+ "cases": [
+  {
+   "name": "case_0",
+   "name_utf8": "내 맥북",
+   "expect": "내 맥북",
+   "expect_len_bytes": 10
+  },
+  {
+   "name": "case_1",
+   "name_utf8": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_2",
+   "name_utf8": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_3",
+   "name_utf8": "가가가가가가가가가가",
+   "expect": "가가가가가가가가가가",
+   "expect_len_bytes": 30
+  },
+  {
+   "name": "case_4",
+   "name_utf8": "가가가가가가가가가가가",
+   "expect": "가가가가가가가가가가",
+   "expect_len_bytes": 30
+  },
+  {
+   "name": "case_5",
+   "name_utf8": "가가가가가가가가가가ab",
+   "expect": "가가가가가가가가가가ab",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_6",
+   "name_utf8": "가가가가가가가가가가abc",
+   "expect": "가가가가가가가가가가ab",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_7",
+   "name_utf8": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx가",
+   "expect": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "expect_len_bytes": 31
+  },
+  {
+   "name": "case_8",
+   "name_utf8": "😀😀😀😀😀😀😀😀",
+   "expect": "😀😀😀😀😀😀😀😀",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_9",
+   "name_utf8": "😀😀😀😀😀😀😀😀😀",
+   "expect": "😀😀😀😀😀😀😀😀",
+   "expect_len_bytes": 32
+  },
+  {
+   "name": "case_10",
+   "name_utf8": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀",
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect_len_bytes": 30
+  },
+  {
+   "name": "case_11",
+   "name_utf8": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀",
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect_len_bytes": 29
+  },
+  {
+   "name": "case_12",
+   "name_utf8": "éééééééééééééééé",
+   "expect": "éééééééééée",
+   "expect_len_bytes": 31
+  },
+  {
+   "name": "case_13",
+   "name_utf8": "ééééééééééé",
+   "expect": "éééééééééée",
+   "expect_len_bytes": 31
+  },
+  {
+   "name": "case_14",
+   "name_utf8": "",
+   "expect": "",
+   "expect_len_bytes": 0
+  },
+  {
+   "name": "case_15",
+   "name_utf8": "👨‍👩‍👧‍👦 family",
+   "expect": "👨‍👩‍👧‍👦 family",
+   "expect_len_bytes": 32
+  }
+ ]
+}

@@ -1,0 +1,386 @@
+{
+ "id": "TV-12",
+ "description": "악성/경계 파일명. input_hex는 UTF-8이 아닐 수 있는 원시 바이트. expect = 정리된 최종 이름, expect_error = 3008",
+ "cases": [
+  {
+   "name": "plain",
+   "input": "report.pdf",
+   "expect": "report.pdf"
+  },
+  {
+   "name": "korean",
+   "input": "보고서 최종.docx",
+   "expect": "보고서 최종.docx"
+  },
+  {
+   "name": "dotdot_slash",
+   "input": "../a",
+   "expect_error": 3008
+  },
+  {
+   "name": "slash",
+   "input": "a/b",
+   "expect_error": 3008
+  },
+  {
+   "name": "backslash",
+   "input": "a\\b",
+   "expect_error": 3008
+  },
+  {
+   "name": "dot",
+   "input": ".",
+   "expect_error": 3008
+  },
+  {
+   "name": "dotdot",
+   "input": "..",
+   "expect_error": 3008
+  },
+  {
+   "name": "dots_only",
+   "input": "...",
+   "expect_error": 3008
+  },
+  {
+   "name": "dotdot_inside_ok",
+   "input": "a..b",
+   "expect": "a..b"
+  },
+  {
+   "name": "leading_dots_kept",
+   "input": "...a",
+   "expect": "...a"
+  },
+  {
+   "name": "hidden_file",
+   "input": ".bashrc",
+   "expect": ".bashrc"
+  },
+  {
+   "name": "slash_dotdot",
+   "input": "a/..",
+   "expect_error": 3008
+  },
+  {
+   "name": "abs_unix",
+   "input": "/etc/passwd",
+   "expect_error": 3008
+  },
+  {
+   "name": "drive",
+   "input": "C:\\x",
+   "expect_error": 3008
+  },
+  {
+   "name": "drive_no_slash",
+   "input": "C:x",
+   "expect_error": 3008
+  },
+  {
+   "name": "drive_lower",
+   "input": "d:",
+   "expect_error": 3008
+  },
+  {
+   "name": "colon_replaced",
+   "input": "ab:c",
+   "expect": "ab_c"
+  },
+  {
+   "name": "single_letter_colon_is_drive_notation",
+   "input": "a:b",
+   "expect_error": 3008
+  },
+  {
+   "name": "forbidden_chars_replaced",
+   "input": "a*b?c\"d<e>f|g",
+   "expect": "a_b_c_d_e_f_g"
+  },
+  {
+   "name": "trailing_dot",
+   "input": "a.",
+   "expect": "a"
+  },
+  {
+   "name": "trailing_space",
+   "input": "a ",
+   "expect": "a"
+  },
+  {
+   "name": "leading_space",
+   "input": " a",
+   "expect": "a"
+  },
+  {
+   "name": "trailing_space_dot_mix",
+   "input": "a. . ",
+   "expect": "a"
+  },
+  {
+   "name": "only_spaces",
+   "input": "   ",
+   "expect_error": 3008
+  },
+  {
+   "name": "empty",
+   "input": "",
+   "expect_error": 3008
+  },
+  {
+   "name": "reserved_con",
+   "input": "con",
+   "expect": "_con"
+  },
+  {
+   "name": "reserved_CON_ext",
+   "input": "CON.txt",
+   "expect": "_CON.txt"
+  },
+  {
+   "name": "reserved_nul_multi_ext",
+   "input": "nul.tar.gz",
+   "expect": "_nul.tar.gz"
+  },
+  {
+   "name": "reserved_com1",
+   "input": "Com1",
+   "expect": "_Com1"
+  },
+  {
+   "name": "reserved_lpt9_ext",
+   "input": "lpt9.log",
+   "expect": "_lpt9.log"
+  },
+  {
+   "name": "reserved_prefix_only_not_reserved",
+   "input": "console.txt",
+   "expect": "console.txt"
+  },
+  {
+   "name": "com10_not_reserved",
+   "input": "com10",
+   "expect": "com10"
+  },
+  {
+   "name": "reserved_with_trailing_space_dot",
+   "input": "con .",
+   "expect": "_con"
+  },
+  {
+   "name": "len_255_ok",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "name": "len_256_err",
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "expect_error": 3008
+  },
+  {
+   "name": "len_255_korean_ok",
+   "input": "한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한",
+   "expect": "한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한"
+  },
+  {
+   "name": "len_258_korean_err",
+   "input": "한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한한",
+   "expect_error": 3008
+  },
+  {
+   "name": "nul_char",
+   "input": "a\u0000b",
+   "expect_error": 3008
+  },
+  {
+   "name": "control_char_0x07",
+   "input": "a\u0007",
+   "expect_error": 3008
+  },
+  {
+   "name": "newline",
+   "input": "a\nb",
+   "expect_error": 3008
+  },
+  {
+   "name": "del_0x7f",
+   "input": "a",
+   "expect_error": 3008
+  },
+  {
+   "name": "c1_0x85",
+   "input": "ab",
+   "expect_error": 3008
+  },
+  {
+   "name": "c1_0x9f",
+   "input": "a",
+   "expect_error": 3008
+  },
+  {
+   "name": "bidi_rlo_202e",
+   "input": "exe.‮txt",
+   "expect_error": 3008
+  },
+  {
+   "name": "bidi_202a",
+   "input": "a‪b",
+   "expect_error": 3008
+  },
+  {
+   "name": "bidi_isolate_2066",
+   "input": "a⁦b",
+   "expect_error": 3008
+  },
+  {
+   "name": "bidi_isolate_2069",
+   "input": "a⁩b",
+   "expect_error": 3008
+  },
+  {
+   "name": "lrm_200e",
+   "input": "a‎b",
+   "expect_error": 3008
+  },
+  {
+   "name": "rlm_200f",
+   "input": "a‏b",
+   "expect_error": 3008
+  },
+  {
+   "name": "nfd_to_nfc",
+   "input": "é.txt",
+   "expect": "é.txt"
+  },
+  {
+   "name": "nfd_hangul",
+   "input": "한.txt",
+   "expect": "한.txt"
+  },
+  {
+   "name": "invalid_utf8_ff",
+   "input_hex": "ff2e747874",
+   "expect_error": 3008
+  },
+  {
+   "name": "invalid_utf8_lone_continuation",
+   "input_hex": "618062",
+   "expect_error": 3008
+  },
+  {
+   "name": "invalid_utf8_surrogate_bytes",
+   "input_hex": "eda080",
+   "expect_error": 3008
+  },
+  {
+   "name": "valid_utf8_bytes",
+   "input_hex": "616263",
+   "expect": "abc"
+  }
+ ],
+ "dedupe_cases": [
+  {
+   "name": "case_only_diff",
+   "inputs": [
+    "A.txt",
+    "a.txt"
+   ],
+   "expect": [
+    "A.txt",
+    "a (2).txt"
+   ]
+  },
+  {
+   "name": "three_way",
+   "inputs": [
+    "A.txt",
+    "a.txt",
+    "a.TXT"
+   ],
+   "expect": [
+    "A.txt",
+    "a (2).txt",
+    "a (3).TXT"
+   ]
+  },
+  {
+   "name": "nfd_nfc_pair",
+   "inputs": [
+    "é.txt",
+    "é.txt"
+   ],
+   "expect": [
+    "é.txt",
+    "é (2).txt"
+   ]
+  },
+  {
+   "name": "no_extension",
+   "inputs": [
+    "README",
+    "readme"
+   ],
+   "expect": [
+    "README",
+    "readme (2)"
+   ]
+  },
+  {
+   "name": "hidden_file",
+   "inputs": [
+    ".Env",
+    ".env"
+   ],
+   "expect": [
+    ".Env",
+    ".env (2)"
+   ]
+  },
+  {
+   "name": "explicit_suffix_collides",
+   "inputs": [
+    "a (2).txt",
+    "a.txt",
+    "A.TXT"
+   ],
+   "expect": [
+    "a (2).txt",
+    "a.txt",
+    "A (3).TXT"
+   ]
+  },
+  {
+   "name": "unique_unchanged",
+   "inputs": [
+    "a.txt",
+    "b.txt"
+   ],
+   "expect": [
+    "a.txt",
+    "b.txt"
+   ]
+  },
+  {
+   "name": "sanitize_then_collide",
+   "inputs": [
+    "con",
+    "_CON"
+   ],
+   "expect": [
+    "_con",
+    "_CON (2)"
+   ]
+  },
+  {
+   "name": "suffix_keeps_255",
+   "inputs": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.txt"
+   ],
+   "expect": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.txt",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA (2).txt"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,60 @@
+{
+ "id": "TV-01",
+ "description": "고정 34바이트 헤더(채널/응답/마지막 조각 비트 조합)",
+ "cases": [
+  {
+   "name": "control_ping",
+   "flags": 0,
+   "msg_type": 1,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "1",
+   "length": 0,
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000100000000"
+  },
+  {
+   "name": "control_response",
+   "flags": 2,
+   "msg_type": 2,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "2",
+   "length": 17,
+   "header_hex": "4c42010200025f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000200000011"
+  },
+  {
+   "name": "data_chunk",
+   "flags": 1,
+   "msg_type": 515,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "72623859790382856",
+   "length": 1048576,
+   "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b010203040506070800100000"
+  },
+  {
+   "name": "data_last",
+   "flags": 5,
+   "msg_type": 515,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "18446744073709551615",
+   "length": 56,
+   "header_hex": "4c42010502035f0c2a1e8c524f6e9a2b1d3c4e5f6a7bffffffffffffffff00000038"
+  },
+  {
+   "name": "control_response_last",
+   "flags": 6,
+   "msg_type": 4,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "9007199254740993",
+   "length": 65536,
+   "header_hex": "4c42010600045f0c2a1e8c524f6e9a2b1d3c4e5f6a7b002000000000000100010000"
+  },
+  {
+   "name": "file_offer",
+   "flags": 0,
+   "msg_type": 513,
+   "sender_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "request_id": "7",
+   "length": 1234,
+   "header_hex": "4c42010002015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b0000000000000007000004d2"
+  }
+ ]
+}

@@ -1,0 +1,45 @@
+{
+ "id": "TV-06",
+ "description": "SAS: h=SHA256(lp(label)||lp(spki_new)||lp(spki_existing)||lp(nonce_a)||lp(nonce_b)||lp(id_new)||lp(id_existing)), v=앞 20비트, sas=v mod 1e6",
+ "cases": [
+  {
+   "name": "fixed_1",
+   "spki_new_hex": "3059301306072a8648ce3d020106082a8648ce3d030107034200040c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b4855626f7c8996a3b0bdcad7e4f1fe0b1825323f",
+   "spki_existing_hex": "3059301306072a8648ce3d020106082a8648ce3d0301070342000413202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cddae7f4010e1b2835424f5c697683909daab7c4d1deebf805121f2c3946",
+   "nonce_a_hex": "1a2734414e5b6875828f9ca9b6c3d0dd",
+   "nonce_b_hex": "212e3b4855626f7c8996a3b0bdcad7e4",
+   "device_id_new": "11111111-2222-4333-8444-555555555555",
+   "device_id_existing": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+   "hash_hex": "37e3f00ca09f18daca180907e147807cb57d4c822b536ebff082b32ec9d7784f",
+   "hash_prefix3_hex": "37e3f0",
+   "value20": 228927,
+   "sas": "228927"
+  },
+  {
+   "name": "leading_zero",
+   "spki_new_hex": "3059301306072a8648ce3d020106082a8648ce3d030107034200042835424f5c697683909daab7c4d1deebf805121f2c394653606d7a8794a1aebbc8d5e2effc091623303d4a5764717e8b98a5b2bfccd9e6f3000d1a2734414e5b",
+   "spki_existing_hex": "3059301306072a8648ce3d020106082a8648ce3d030107034200042f3c495663707d8a97a4b1becbd8e5f2ff0c192633404d5a6774818e9ba8b5c2cfdce9f603101d2a3744515e6b7885929facb9c6d3e0edfa0714212e3b485562",
+   "nonce_a_hex": "0000000a0000000a0000000a0000000a",
+   "nonce_b_hex": "44515e6b7885929facb9c6d3e0edfa07",
+   "device_id_new": "11111111-2222-4333-8444-555555555555",
+   "device_id_existing": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+   "hash_hex": "fbc2beba75ca6dbb8424321b813abb457d727cf56ca9108ac5975972d2b118a6",
+   "hash_prefix3_hex": "fbc2be",
+   "value20": 1031211,
+   "sas": "031211"
+  },
+  {
+   "name": "value20_wraps_mod",
+   "spki_new_hex": "3059301306072a8648ce3d020106082a8648ce3d030107034200043643505d6a7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c99a6b3c0cddae7f4010e1b2835424f5c69",
+   "spki_existing_hex": "3059301306072a8648ce3d020106082a8648ce3d030107034200043d4a5764717e8b98a5b2bfccd9e6f3000d1a2734414e5b6875828f9ca9b6c3d0ddeaf704111e2b3845525f6c798693a0adbac7d4e1eefb0815222f3c49566370",
+   "nonce_a_hex": "00000012000000120000001200000012",
+   "nonce_b_hex": "0c192633404d5a6774818e9ba8b5c2cf",
+   "device_id_new": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+   "device_id_existing": "11111111-2222-4333-8444-555555555555",
+   "hash_hex": "febb7e0e57c485eb69242627ac24be181b00ee336e17c34f0cba823beb6f7f44",
+   "hash_prefix3_hex": "febb7e",
+   "value20": 1043383,
+   "sas": "043383"
+  }
+ ]
+}

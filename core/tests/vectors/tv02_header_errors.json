@@ -1,0 +1,230 @@
+{
+ "id": "TV-02",
+ "description": "헤더 검사 순서: magic/version/length/인증 전 화이트리스트. state: pairing_preauth, pairing_confirmed, normal_pre_device_info, authenticated",
+ "cases": [
+  {
+   "name": "ok_ping",
+   "state": "authenticated",
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "ok": 1
+   }
+  },
+  {
+   "name": "bad_magic",
+   "state": "authenticated",
+   "header_hex": "5842010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1001
+   }
+  },
+  {
+   "name": "bad_magic_beats_version",
+   "state": "authenticated",
+   "header_hex": "5842090000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1001
+   }
+  },
+  {
+   "name": "version_2",
+   "state": "authenticated",
+   "header_hex": "4c42020000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1002
+   }
+  },
+  {
+   "name": "version_0",
+   "state": "authenticated",
+   "header_hex": "4c42000000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1002
+   }
+  },
+  {
+   "name": "control_max_ok",
+   "state": "authenticated",
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500010000",
+   "expect": {
+    "ok": 1
+   }
+  },
+  {
+   "name": "control_max_plus1",
+   "state": "authenticated",
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500010001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "preauth_max_ok",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010000035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500004000",
+   "expect": {
+    "ok": 3
+   }
+  },
+  {
+   "name": "preauth_max_plus1",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010000035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500004001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "preauth_pairing_max_plus1",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010001015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500004001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "length_checked_before_type",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010002015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500004001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "data_max_ok",
+   "state": "authenticated",
+   "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500100000",
+   "expect": {
+    "ok": 515
+   }
+  },
+  {
+   "name": "data_max_plus1",
+   "state": "authenticated",
+   "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500100001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "data_frame_preauth_too_large",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010102035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500004001",
+   "expect": {
+    "error": 1003
+   }
+  },
+  {
+   "name": "preauth_type_file_offer_on_pairing",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010002015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000000a",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "preauth_type_relay_key_before_confirm",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010001065f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000000a",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "relay_key_after_confirm",
+   "state": "pairing_confirmed",
+   "header_hex": "4c42010001065f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000000a",
+   "expect": {
+    "ok": 262
+   }
+  },
+  {
+   "name": "pair_request_ok",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010001015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000012c",
+   "expect": {
+    "ok": 257
+   }
+  },
+  {
+   "name": "ping_before_device_info",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "device_info_ok",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c42010000035f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000190",
+   "expect": {
+    "ok": 3
+   }
+  },
+  {
+   "name": "ext_message_preauth",
+   "state": "normal_pre_device_info",
+   "header_hex": "4c4201000f015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "unknown_type_preauth",
+   "state": "pairing_preauth",
+   "header_hex": "4c42010077775f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1009
+   }
+  },
+  {
+   "name": "unknown_type_authenticated",
+   "state": "authenticated",
+   "header_hex": "4c42010077775f0c2a1e8c524f6e9a2b1d3c4e5f6a7b00000000000000050000000c",
+   "expect": {
+    "error": 1005
+   }
+  },
+  {
+   "name": "channel_mismatch_data_flag_on_control_type",
+   "state": "authenticated",
+   "header_hex": "4c42010100015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "error": 1004
+   }
+  },
+  {
+   "name": "reserved_flag_bits_ignored",
+   "state": "authenticated",
+   "header_hex": "4c4201f800015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b000000000000000500000000",
+   "expect": {
+    "ok": 1
+   }
+  },
+  {
+   "name": "truncated_33_bytes",
+   "state": "authenticated",
+   "header_hex": "4c42010000015f0c2a1e8c524f6e9a2b1d3c4e5f6a7b0000000000000005000000",
+   "expect": {
+    "incomplete": 1
+   }
+  },
+  {
+   "name": "truncated_empty",
+   "state": "authenticated",
+   "header_hex": "",
+   "expect": {
+    "incomplete": 34
+   }
+  },
+  {
+   "name": "truncated_bad_magic_still_incomplete",
+   "state": "authenticated",
+   "header_hex": "5842",
+   "expect": {
+    "incomplete": 32
+   }
+  }
+ ]
+}

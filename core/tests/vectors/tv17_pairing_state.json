@@ -1,0 +1,934 @@
+{
+ "id": "TV-17",
+ "description": "페어링 상태기계(기존 기기 관점). 이벤트: start, open, request(valid), local(same), peer(sas_ok,sig_valid), closed, cancel, reject, poll, advance(ms). expect: ok | completed | none(poll) | {error}. stage/failures는 이벤트 직후 확인(있을 때만)",
+ "constants": {
+  "mode_ms": 120000,
+  "sas_ms": 60000,
+  "max_code_failures": 5,
+  "max_devices": 8
+ },
+ "scenarios": [
+  {
+   "name": "happy_local_first",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok",
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "peer",
+     "expect": "completed",
+     "sas_ok": true,
+     "sig_valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "completed"
+  },
+  {
+   "name": "happy_peer_first",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "peer",
+     "expect": "ok",
+     "sas_ok": true,
+     "sig_valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "local",
+     "expect": "completed",
+     "same": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "completed"
+  },
+  {
+   "name": "not_started_rejects_connection",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "idle"
+    }
+   ]
+  },
+  {
+   "name": "five_wrong_codes_global_count_ends_mode",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 1,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 2,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 3,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 4,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 5,
+     "stage": "ended"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "code_attempts_exceeded"
+  },
+  {
+   "name": "four_wrong_then_correct_still_works",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 1
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 2
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 3
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 4
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true,
+     "failures": 4,
+     "stage": "awaiting_sas"
+    }
+   ]
+  },
+  {
+   "name": "concurrent_connection_busy",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2009
+     },
+     "stage": "connected"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2009
+     },
+     "stage": "awaiting_sas"
+    }
+   ]
+  },
+  {
+   "name": "mode_expires_at_120s_while_listening",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 119999
+    },
+    {
+     "ev": "poll",
+     "expect": "none",
+     "stage": "listening"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 1
+    },
+    {
+     "ev": "poll",
+     "expect": "none",
+     "stage": "ended"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     }
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "expiry_exact_boundary_no_connection",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 120000
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "expiry_during_connection_is_pair_timeout",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 119999
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 1
+    },
+    {
+     "ev": "poll",
+     "expect": {
+      "error": 2006
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "expiry_before_request_is_pair_timeout",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 120000
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2006
+     },
+     "valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "sas_timeout_60s",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 59999
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true,
+     "stage": "awaiting_sas"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 1
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2006
+     },
+     "sas_ok": true,
+     "sig_valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "sas_timeout"
+  },
+  {
+   "name": "mode_expiry_during_sas",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 100000
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 20000
+    },
+    {
+     "ev": "local",
+     "expect": {
+      "error": 2006
+     },
+     "same": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "expired"
+  },
+  {
+   "name": "local_says_different",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "local",
+     "expect": {
+      "error": 2005
+     },
+     "same": false,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "sas_mismatch"
+  },
+  {
+   "name": "peer_says_different",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2005
+     },
+     "sas_ok": false,
+     "sig_valid": false,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "sas_mismatch"
+  },
+  {
+   "name": "bad_signature",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2001
+     },
+     "sas_ok": true,
+     "sig_valid": false,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "auth_failed"
+  },
+  {
+   "name": "eight_devices_refused",
+   "paired_count": 8,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2008
+     },
+     "valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "device_limit"
+  },
+  {
+   "name": "nine_devices_refused",
+   "paired_count": 9,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2008
+     },
+     "valid": true,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "device_limit"
+  },
+  {
+   "name": "seven_devices_ok",
+   "paired_count": 7,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true,
+     "stage": "awaiting_sas"
+    }
+   ]
+  },
+  {
+   "name": "device_limit_checked_before_code",
+   "paired_count": 8,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2008
+     },
+     "valid": false,
+     "failures": 0,
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "device_limit"
+  },
+  {
+   "name": "cancel_during_sas",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "cancel",
+     "expect": "ok",
+     "stage": "ended"
+    },
+    {
+     "ev": "local",
+     "expect": {
+      "error": 2007
+     },
+     "same": true
+    }
+   ],
+   "end_reason": "user_cancelled"
+  },
+  {
+   "name": "cancel_while_listening",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "cancel",
+     "expect": "ok",
+     "stage": "ended"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     }
+    }
+   ],
+   "end_reason": "user_cancelled"
+  },
+  {
+   "name": "user_reject",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "reject",
+     "expect": {
+      "error": 2004
+     },
+     "stage": "ended"
+    }
+   ],
+   "end_reason": "user_rejected"
+  },
+  {
+   "name": "connection_closed_before_request_keeps_mode",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "closed",
+     "expect": "ok",
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    }
+   ]
+  },
+  {
+   "name": "connection_closed_during_sas_ends_mode",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "closed",
+     "expect": "ok",
+     "stage": "ended"
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     }
+    }
+   ],
+   "end_reason": "connection_lost"
+  },
+  {
+   "name": "restart_resets_failure_count",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 1
+    },
+    {
+     "ev": "start",
+     "expect": "ok",
+     "failures": 0,
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": {
+      "error": 2003
+     },
+     "valid": false,
+     "failures": 1,
+     "stage": "listening"
+    }
+   ]
+  },
+  {
+   "name": "restart_after_expiry",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "advance",
+     "expect": "ok",
+     "ms": 120000
+    },
+    {
+     "ev": "poll",
+     "expect": "none",
+     "stage": "ended"
+    },
+    {
+     "ev": "start",
+     "expect": "ok",
+     "stage": "listening"
+    },
+    {
+     "ev": "open",
+     "expect": "ok",
+     "stage": "connected"
+    }
+   ]
+  },
+  {
+   "name": "events_after_completion_rejected",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "request",
+     "expect": "ok",
+     "valid": true
+    },
+    {
+     "ev": "local",
+     "expect": "ok",
+     "same": true
+    },
+    {
+     "ev": "peer",
+     "expect": "completed",
+     "sas_ok": true,
+     "sig_valid": true
+    },
+    {
+     "ev": "local",
+     "expect": {
+      "error": 2007
+     },
+     "same": true
+    },
+    {
+     "ev": "open",
+     "expect": {
+      "error": 2007
+     }
+    }
+   ],
+   "end_reason": "completed"
+  },
+  {
+   "name": "peer_confirm_without_request",
+   "paired_count": 0,
+   "events": [
+    {
+     "ev": "start",
+     "expect": "ok"
+    },
+    {
+     "ev": "open",
+     "expect": "ok"
+    },
+    {
+     "ev": "peer",
+     "expect": {
+      "error": 2007
+     },
+     "sas_ok": true,
+     "sig_valid": true,
+     "stage": "connected"
+    }
+   ]
+  }
+ ]
+}

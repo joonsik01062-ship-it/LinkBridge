@@ -1,0 +1,59 @@
+{
+ "id": "TV-07",
+ "description": "pair_code_proof = HMAC-SHA256(key=정규화 code, lp(label)||lp(nonce_a)||lp(spki_new)||lp(fp_existing))",
+ "nonce_a_hex": "525f6c798693a0adbac7d4e1eefb0815",
+ "spki_new_hex": "3059301306072a8648ce3d020106082a8648ce3d03010703420004596673808d9aa7b4c1cedbe8f5020f1c293643505d6a7784919eabb8c5d2dfecf90613202d3a4754616e7b8895a2afbcc9d6e3f0fd0a1724313e4b5865727f8c",
+ "fp_existing_hex": "d5f433dcbc3997ac927164db9ce983ae8dd418ae970da6f9cf4891f043049ef0",
+ "cases": [
+  {
+   "name": "canonical",
+   "code": "Q7K29XMD4P",
+   "normalized": "Q7K29XMD4P",
+   "proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50"
+  },
+  {
+   "name": "lowercase",
+   "code": "q7k29xmd4p",
+   "normalized": "Q7K29XMD4P",
+   "proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50"
+  },
+  {
+   "name": "hyphen",
+   "code": "Q7K29-XMD4P",
+   "normalized": "Q7K29XMD4P",
+   "proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50"
+  },
+  {
+   "name": "spaces_and_mixed_case",
+   "code": " q7K29 xmD4p ",
+   "normalized": "Q7K29XMD4P",
+   "proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50"
+  },
+  {
+   "name": "other_code",
+   "code": "ABCDE-FGH23",
+   "normalized": "ABCDEFGH23",
+   "proof_hex": "57fd6a9ab75404cdd78770da253c14311a97005287632ade3892997b7d829121"
+  }
+ ],
+ "mismatch_cases": [
+  {
+   "name": "wrong_code",
+   "code": "Q7K29XMD4Q",
+   "against_proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50",
+   "expect_valid": false
+  },
+  {
+   "name": "right_code_hyphen",
+   "code": "q7k29-xmd4p",
+   "against_proof_hex": "8c67b47ae6a6d3e7538d09c86495c22341b9c5326159646e0874b548362b1f50",
+   "expect_valid": true
+  },
+  {
+   "name": "mitm_fingerprint_differs",
+   "code": "Q7K29XMD4P",
+   "against_proof_hex": "88c3489058aa0d7d089439a11d644fe915e70febec6a4f0fb7ae3d21f7f1dce8",
+   "expect_valid": false
+  }
+ ]
+}

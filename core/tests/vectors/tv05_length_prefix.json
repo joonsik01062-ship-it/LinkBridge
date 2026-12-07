@@ -1,0 +1,48 @@
+{
+ "id": "TV-05",
+ "description": "길이 접두 직렬화 lp(): uint32 BE 길이 + 바이트",
+ "cases": [
+  {
+   "name": "empty_list",
+   "fields_hex": [],
+   "expect_hex": ""
+  },
+  {
+   "name": "one_empty_field",
+   "fields_hex": [
+    ""
+   ],
+   "expect_hex": "00000000"
+  },
+  {
+   "name": "label_only",
+   "fields_hex": [
+    "4c422d504149522d7631"
+   ],
+   "expect_hex": "0000000a4c422d504149522d7631"
+  },
+  {
+   "name": "three_fields",
+   "fields_hex": [
+    "4c422d504149522d7631",
+    "000102030405060708090a0b0c0d0e0f",
+    "00ff"
+   ],
+   "expect_hex": "0000000a4c422d504149522d763100000010000102030405060708090a0b0c0d0e0f0000000200ff"
+  },
+  {
+   "name": "utf8_field",
+   "fields_hex": [
+    "ed959ceab880"
+   ],
+   "expect_hex": "00000006ed959ceab880"
+  },
+  {
+   "name": "long_field_300",
+   "fields_hex": [
+    "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+   ],
+   "expect_hex": "0000012cabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+  }
+ ]
+}
