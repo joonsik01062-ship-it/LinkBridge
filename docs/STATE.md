@@ -5,15 +5,16 @@
 - 노트북 앱: 맥·Windows 공용 1개(Tauri). "맥 전용/모든 기기"는 모드 이름으로만 구분
 - 전송: 같은 Wi-Fi=직접(TCP+TLS 1.3 mTLS) / 밖=Firebase Realtime DB 중계 → 받는 기기 저장 → 받는 기기가 즉시 삭제
 - Firebase: 프로젝트 1개 (linkbridge-233ce), DB=https://linkbridge-233ce-default-rtdb.asia-southeast1.firebasedatabase.app, 익명 로그인 켬, 프로젝트 목록은 나중에 늘릴 수 있게 구조만 열어둠. 보안 규칙은 firebase/ 폴더에 둘 예정
-- 중계 사용량: 앱이 월 9GB(십진, KST 월 기준)까지 세고(기준=받는 기기 다운로드 바이트, +10% 초기 계수) 넘으면 파일 중계만 정지+알림(소형 메시지는 계속), 중계 1회 최대 2GB(십진)
-- 키·보안: ECDSA P-256 하나로 고정, TLS 인증서 지문=SPKI DER SHA-256(자체서명, TLS 키=서명 키), ALPN lb-pair/1 · lb/1. 중계는 RELAY_KEY(32바이트)+AES-256-GCM 종단 암호화(순방향 비밀성 없음). 첫 페어링은 같은 Wi-Fi에서만
+- 중계 사용량: 앱이 월 9GB(십진, KST 월 기준)까지 세고(판정 기준=보내는 기기의 예약 reserved_bytes, 받는 기기가 보고한 다운로드 바이트 down_bytes가 더 크면 그 값으로 보정, +10% 초기 계수) 넘으면 파일 중계만 정지+알림(소형 메시지는 계속), 중계 1회 최대 2GB(십진)
+- 키·보안: ECDSA P-256 하나로 고정, TLS 인증서 지문=SPKI DER SHA-256(자체서명, TLS 키=서명 키, PAIR 공개키는 TLS 인증서 공개키와 같아야 함), ALPN lb-pair/1 · lb/1. 중계는 RELAY_KEY(32바이트)+AES-256-GCM 종단 암호화(순방향 비밀성 없음). 첫 페어링은 같은 Wi-Fi에서만
+- 페어링(초안 3): 코드 16자(80비트, 4-4-4-4)·QR 경로는 전체 지문 고정(주 경로)·수동 경로도 SAS 필수, SAS는 커밋-공개(PAIR_ACCEPT=커밋, PAIR_REVEAL=nonce 공개)+TLS exporter 포함, 6자리·코드 1개당 SAS 1회, 120초는 코드 사용 시간(진행 중 SAS는 60초 끝까지)
 - 전화: 알림+받기/거절+맥에서 걸기 (통화 음성은 폰, LAN만) / 문자: SMS 보내기·답장, 메신저는 알림 답장 되는 앱만
 - 클립보드: 갤럭시→맥은 공유 메뉴+빠른 설정 타일, 맥→갤럭시 자동
 - 화면 공유: 갤럭시→맥, 보기만, 같은 Wi-Fi만(MediaProjection+H.264 720p 15fps 시작, 불확실하면 MJPEG) / 밖에서 되는 기능: 파일·클립보드·알림·문자
 - 사진: 맥 연결 시 모아서, 원본 그대로, 같은 Wi-Fi만 / 백그라운드 상시 연결(끌 수 있음)
 - 민감 알림: 인증번호·은행 제외, 메신저는 앱 이름만(앱별 3택), '차단됨 N건'은 로컬 카운트 / AirDrop·Quick Share 제외
 - 작업 이어하기: 현재 열린 페이지(URL)만, LAN만. 기본은 공유 버튼/빠른 설정 타일, 접근성 자동 읽기는 Chrome·삼성 인터넷 한정 선택(성공률 낮으면 삭제)
-- 구조: 플랫폼 무관 Rust 코어 lb-core(파서·SAS/HMAC·상태기계 등)를 Tauri 앱과 분리, cargo test + Android JVM 단위 테스트가 같은 테스트 벡터(protocol/testvectors/) 공유
+- 구조: 플랫폼 무관 Rust 코어 lb-core(파서·SAS/HMAC·상태기계 등)를 Tauri 앱과 분리, cargo test + Android JVM 단위 테스트가 같은 테스트 벡터(core/tests/vectors/) 공유
 - 배포: 본인용 APK 직접 설치(제한된 설정·Auto Blocker·개발자 확인 정책 마찰 있음, 기획서 부록 B), 맥 "확인되지 않은 개발자" 허용
 
 ## 환경
