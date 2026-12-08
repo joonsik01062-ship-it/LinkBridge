@@ -149,8 +149,10 @@ object LbTls {
         try {
             raw.connect(InetSocketAddress(host, port), TIMEOUT_MS)
         } catch (e: SocketTimeoutException) {
+            runCatching { raw.close() } // 연결 실패 시 소켓(fd)을 닫는다
             return TlsResult(false, TlsResult.Cause.TIMEOUT, detail = "연결 시간 초과")
         } catch (e: Exception) {
+            runCatching { raw.close() }
             return TlsResult(false, TlsResult.Cause.CONNECT_FAILED, detail = e.javaClass.simpleName)
         }
         raw.use {

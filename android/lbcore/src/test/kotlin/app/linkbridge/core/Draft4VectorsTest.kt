@@ -403,7 +403,7 @@ class Draft4VectorsTest {
             val now = 1_800_000_000_000L
             val clock = LbClock { now }
             val month = Usage.kstMonthKey(now)
-            val u = MonthlyUsage.restore(clock, month, c["reserved"].n(), c["down"].n())
+            val u = MonthlyUsage.restore(clock, month, c["reserved"].n(), c["down"].n(), 0uL, 0uL, false)
             val before = u.reservedBytes()
             val res = Reservation()
             val raw = c["raw"].n()

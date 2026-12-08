@@ -47,7 +47,7 @@ sealed class Json {
         when (this) {
             Null -> sb.append("null")
             is Bool -> sb.append(if (v) "true" else "false")
-            is Num -> sb.append(text)
+            is Num -> sb.append(canonicalNumber(text))
             is Str -> writeString(sb, v)
             is Arr -> {
                 sb.append('[')
@@ -95,8 +95,49 @@ sealed class Json {
             sb.append('"')
         }
 
-        /** serde_json의 재귀 한도와 같다. */
-        private const val MAX_DEPTH = 128
+        /**
+         * 최대 중첩 단계(객체·배열 각각 1단계, 최상위 객체가 1단계). serde_json의 재귀 한도 128과 같아 127단계까지
+         * 허용하고 128단계부터 거부한다(core/OPEN_QUESTIONS 36, TV-28).
+         */
+        private const val MAX_DEPTH = 127
+
+        /**
+         * serde_json(`Value` 재직렬화)이 내보내는 숫자 표기. 정수(i64/u64 범위)는 그대로, `-0`은 `-0.0`, 그 밖은 f64 최단 표기
+         * (ryu 규칙: 자릿수 길이+지수 kk가 -5 < kk <= 16이면 십진 표기(정수값이면 `.0` 붙임), 아니면 `d.ddde+X`/`e-X`).
+         * Rust와 자릿수를 맞추려는 것이며, 최단 자릿수는 BigDecimal 반올림으로 직접 구한다(JDK 버전 무관).
+         */
+        internal fun canonicalNumber(text: String): String {
+            val intForm = text.isNotEmpty() && text.removePrefix("-").let { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+            if (intForm) {
+                if (text == "-0") return "-0.0"
+                if (text.toLongOrNull() != null || text.toULongOrNull() != null) return text
+            }
+            val d = text.toDouble()
+            if (d == 0.0) return if (1.0 / d < 0) "-0.0" else "0.0"
+            val neg = d < 0
+            val a = Math.abs(d)
+            val exact = java.math.BigDecimal(a)
+            var bd = exact
+            for (p in 1..17) { // 다시 같은 f64로 읽히는 가장 짧은 자릿수(가장 가까운 값)
+                val r = exact.round(java.math.MathContext(p, java.math.RoundingMode.HALF_EVEN))
+                if (r.toDouble() == a) { bd = r; break }
+            }
+            bd = bd.stripTrailingZeros()
+            val digits = bd.unscaledValue().toString()
+            val k = -bd.scale()
+            val kk = digits.length + k
+            val body = when {
+                k >= 0 && kk <= 16 -> digits + "0".repeat(k) + ".0"
+                kk in 1..16 -> digits.substring(0, kk) + "." + digits.substring(kk)
+                kk > -5 && kk <= 0 -> "0." + "0".repeat(-kk) + digits
+                else -> {
+                    val e = kk - 1
+                    val m = if (digits.length == 1) digits else digits[0] + "." + digits.substring(1)
+                    m + "e" + (if (e < 0) "-" else "+") + Math.abs(e)
+                }
+            }
+            return if (neg) "-$body" else body
+        }
 
         /** 어떤 JSON 값이든 엄격하게 파싱한다. 실패하면 [ErrorCode.ERR_MALFORMED]. */
         fun parse(payload: ByteArray): Json {
@@ -128,7 +169,6 @@ sealed class Json {
             }
 
             fun value(depth: Int): Json {
-                if (depth > MAX_DEPTH) throw bad()
                 skipWs()
                 if (i >= s.length) throw bad()
                 return when (val c = s[i]) {
@@ -168,7 +208,9 @@ sealed class Json {
                     while (i < s.length && s[i] in '0'..'9') i++
                     if (i == d) throw bad()
                 }
-                return Num(s.substring(st, i))
+                val text = s.substring(st, i)
+                if (text.toDouble().isInfinite()) throw bad() // f64 범위 밖(1e400 등): serde_json은 거부
+                return Num(text)
             }
 
             private fun string(): String {
@@ -224,6 +266,7 @@ sealed class Json {
             }
 
             private fun arr(depth: Int): Json {
+                if (depth >= MAX_DEPTH) throw bad()
                 i++
                 val out = ArrayList<Json>()
                 skipWs()
@@ -241,6 +284,7 @@ sealed class Json {
             }
 
             private fun obj(depth: Int): Json {
+                if (depth >= MAX_DEPTH) throw bad()
                 i++
                 val m = LinkedHashMap<String, Json>()
                 skipWs()

@@ -211,23 +211,28 @@ object EcdsaSig {
     /** DER(SEQUENCE{INTEGER r, INTEGER s}) -> 64바이트 r||s. 형식이 틀리면 IllegalArgumentException. */
     fun derToRs(der: ByteArray): ByteArray {
         var p = 0
+        fun byte(): Int {
+            require(p < der.size) { "DER 잘림" }
+            return der[p++].toInt() and 0xff
+        }
         fun len(): Int {
-            var l = der[p++].toInt() and 0xff
+            var l = byte()
             if (l and 0x80 != 0) {
                 val n = l and 0x7f
                 require(n in 1..2) { "DER 길이 오류" }
                 l = 0
-                repeat(n) { l = (l shl 8) or (der[p++].toInt() and 0xff) }
+                repeat(n) { l = (l shl 8) or byte() }
             }
             return l
         }
-        require(der.size > 8 && der[p++].toInt() == 0x30) { "DER SEQUENCE 아님" }
+        require(der.size > 8 && byte() == 0x30) { "DER SEQUENCE 아님" }
         val total = len()
         require(p + total == der.size) { "DER 길이 불일치" }
         val out = ByteArray(64)
         for (k in 0 until 2) {
-            require(der[p++].toInt() == 0x02) { "DER INTEGER 아님" }
+            require(byte() == 0x02) { "DER INTEGER 아님" }
             val l = len()
+            require(l <= der.size - p) { "DER 정수 길이가 바깥을 넘음" }
             var start = p
             var n = l
             while (n > 0 && der[start].toInt() == 0) { start++; n-- }
@@ -235,6 +240,7 @@ object EcdsaSig {
             System.arraycopy(der, start, out, k * 32 + (32 - n), n)
             p += l
         }
+        require(p == der.size) { "DER 시퀀스 뒤 쓰레기" }
         return out
     }
 

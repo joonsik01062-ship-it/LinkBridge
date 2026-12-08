@@ -16,11 +16,19 @@ object Bytes {
     fun fromHex(s: String): ByteArray {
         require(s.length % 2 == 0) { "홀수 길이 hex" }
         return ByteArray(s.length / 2) { i ->
-            val hi = Character.digit(s[2 * i], 16)
-            val lo = Character.digit(s[2 * i + 1], 16)
+            val hi = hexVal(s[2 * i])
+            val lo = hexVal(s[2 * i + 1])
             require(hi >= 0 && lo >= 0) { "hex 아님" }
             ((hi shl 4) or lo).toByte()
         }
+    }
+
+    /** ASCII 16진 숫자(0-9, a-f, A-F)만. 전각·아랍 숫자 등은 -1(Rust hex_decode와 같다). */
+    private fun hexVal(c: Char): Int = when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> c - 'a' + 10
+        in 'A'..'F' -> c - 'A' + 10
+        else -> -1
     }
 
     /** UUID 문자열(하이픈 포함) -> 원시 16바이트. 형식이 틀리면 IllegalArgumentException. */

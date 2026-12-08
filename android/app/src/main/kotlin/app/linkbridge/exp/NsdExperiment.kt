@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import app.linkbridge.core.Pairing
+import app.linkbridge.core.Txt
 
 /** 찾은 기기 한 줄. TXT 값은 평문이며 민감정보를 넣지 않는다(규격 3.2). */
 data class PeerRow(val name: String, val host: String?, val port: Int, val txt: Map<String, String>, val self: Boolean)
@@ -40,15 +41,22 @@ class NsdExperiment(
 
     companion object {
         const val TYPE = "_linkbridge._tcp."
+
+        /**
+         * 실험용 device_id: 앱 실행(프로세스) 때 한 번 만든 무작위 UUID v4를 메모리에만 둔다(저장하지 않음, 규격 3.1).
+         * `id`와 인스턴스 이름은 이 값의 앞 8자이고 지문 앞 8자가 아니다(3.2). 실제 앱은 영속 device_id를 쓴다.
+         */
+        private val experimentDeviceId: String by lazy { java.util.UUID.randomUUID().toString() }
     }
 
-    fun start(id8: String, fp16: String?, deviceName: String, port: Int) {
+    fun start(fp16: String?, deviceName: String, port: Int) {
         if (running) return
         running = true
         lock = wifi.createMulticastLock("lb-nsd").apply { setReferenceCounted(false); acquire() }
         log("MulticastLock 획득")
+        val id8 = Txt.idPrefix(experimentDeviceId)!!
         val info = NsdServiceInfo().apply {
-            serviceName = "LB-$id8"
+            serviceName = Txt.instanceName(experimentDeviceId)!!
             serviceType = TYPE
             this.port = port
             setAttribute("v", "1")

@@ -240,7 +240,7 @@ fun ExperimentScreen(state: ExperimentState, onBack: () -> Unit) {
                                             val id = KeystoreExperiment.identity()
                                             val port = tls.serverPort ?: startServerNow()
                                             serverPort = port
-                                            nsd.start(id.fingerprintHex.take(8), Pairing.fingerprintPrefix(id.spkiDer, 16), Build.MODEL, port)
+                                            nsd.start(Pairing.fingerprintPrefix(id.spkiDer, 16), Build.MODEL, port)
                                         }.onFailure { st.result(false, "기기 찾기 시작: ${it.javaClass.simpleName} (먼저 (a) 키 만들기)") }.isSuccess
                                     }
                                     if (started) st.result(true, "광고·탐색 시작")

@@ -97,7 +97,7 @@ object Usage {
     /** KST 기준 (년, 월). 정렬 가능. */
     data class Month(val y: Long, val m: Int) : Comparable<Month> {
         override fun compareTo(other: Month): Int = compareValuesBy(this, other, { it.y }, { it.m })
-        override fun toString(): String = "%04d-%02d".format(y, m)
+        override fun toString(): String = "%04d-%02d".format(java.util.Locale.ROOT, y, m)
 
         /** 그 달 다음 달 1일 00:00 KST의 에포크 ms(포화). */
         fun resetMs(): Long {
@@ -280,12 +280,23 @@ class MonthlyUsage private constructor(private val clock: LbClock, private var m
          * 저장된 값에서 복원. 월 키가 형식에 안 맞으면(`yyyy-mm`) 저장값을 버리고 새로 시작한다. 저장된 월이 현재 달보다 이전이면
          * 다음 호출에서 초기화되고, 이후(미래)이면 그 월을 "이미 본 최대 월"로 유지한다.
          */
-        fun restore(clock: LbClock, month: String, reservedBytes: ULong, downBytes: ULong): MonthlyUsage {
+        fun restore(
+            clock: LbClock,
+            month: String,
+            reservedBytes: ULong,
+            downBytes: ULong,
+            smallBytes: ULong,
+            smallCount: ULong,
+            warned: Boolean,
+        ): MonthlyUsage {
             val u = MonthlyUsage(clock)
             Usage.parseMonth(month)?.let {
                 u.month = it
                 u.reservedBytes = reservedBytes
                 u.downBytes = downBytes
+                u.smallBytes = smallBytes
+                u.smallCount = smallCount
+                u.warned = warned
             }
             return u
         }
