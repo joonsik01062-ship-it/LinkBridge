@@ -58,3 +58,19 @@
 - [코드 반영 필요] `docs/OPEN_QUESTIONS_SPEC.md` 27번 목록(core/·android/가 규격과 어긋나는 곳: `relay_uid` 필드, 로그인 방식, `peers`, 설정 키 규칙, 은행 목록 동기화 거절 등). 이번에는 코드 수정 없음
 - [다음] 24·25번 결정(그 외 규격은 승인됨) → 0단계 추가분(lb-core 순수 규칙 + TV-19~22) → 1단계 실기기 실험·firebase/ 규칙 시험. 수정 후 테스터·오류 부서의 회귀 확인 필요(ORG.md 흐름 5)
 
+
+## 실기기 시험 결과 (2026-12-08, 갤럭시 + Windows 노트북)
+확인됨(사용자 캡처 근거):
+- 폰 단독: StrongBox P-256 키 생성·서명(DER 70/71B → r||s 64B)·자체서명 인증서·지문, TLS 1.3 mTLS 루프백(ALPN lb/1, exporter 양쪽 일치), 잘못된 지문 PIN_MISMATCH 거부, ALPN 불일치 거부. 대체 설계(앱 보관 키) 불필요.
+- Windows 단독: 키를 자격 증명 관리자에 저장 후 다시 읽어 지문 일치, 로컬 mTLS 성공/지문 불일치 거부.
+- 폰↔Windows 같은 Wi-Fi 양방향 mTLS(노트북→폰, 폰→노트북) 성공, exporter 해시 앞4바이트 양쪽 일치(rustls↔Conscrypt 상호운용 실기기 확인).
+미확인: mDNS 상호 발견(폰↔노트북), 맥(기기 없음), 모바일 데이터 켠 상태의 라우팅 상세, 릴레이(Firebase) 클라이언트.
+발견·수정한 문제와 교훈:
+- 폰 ALPN: SSLParameters.applicationProtocols가 번들 Conscrypt에서 무시됨 → Conscrypt.setApplicationProtocols/getApplicationProtocol 직접 사용(052eba1). JVM 테스트로는 못 잡는 종류.
+- 데이터 교환 전에 ALPN 합의를 확인하도록 폰·노트북 모두 수정(e78892c, 84211de).
+- 실험 화면 결과 로그가 탭 막대에 가려짐 → 아래 여백(b01fecc). 설치본 구별용 빌드 번호 표시(13535de).
+- 폰은 실험 화면 동안 통신을 Wi-Fi에 고정(ead3f4e, 모바일 데이터 켜짐 대비. 필요했는지는 미확정).
+- Windows: 앱 첫 실행 팝업만으로는 폰→노트북 들어오는 연결이 안 됨(시간 초과). 네트워크 프로필 공용/개인과 규칙이 맞지 않았음. 'netsh advfirewall firewall add rule ... localport=5962'로 해결. 앱 설치본 제품화 시 설치기가 방화벽 규칙을 만들어야 함(과제).
+- 사용자 안내 교훈: 새 빌드는 Actions 실행 기록 직접 링크로 제공(옛 빌드 오설치 방지), 시험 순서는 '키 만들기'가 항상 첫 단계.
+노트북 mTLS 시험 서버/클라이언트: desktop/lb-net/src/peer.rs, 상호운용 시험: android PeerInteropTest(LB_PEER_CLI 환경변수), desktop/lb-net/examples/peer_cli.rs.
+다음 후보: (1) mDNS 상호 발견 시험, (2) 실제 페어링 UI/SAS 흐름, (3) 파일 전송, (4) Firebase 릴레이 설정(docs/FIREBASE-SETUP.md).
