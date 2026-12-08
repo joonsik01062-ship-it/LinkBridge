@@ -205,3 +205,32 @@ fn server_without_alpn_rejected_by_client() {
     assert!(cr.is_err(), "{cr:?}");
     assert_eq!(h.join().unwrap(), 0, "서버는 어떤 데이터도 받지 못해야 함");
 }
+
+/// 폰 연결 시험용 서버·클라이언트가 서로 접속되고 exporter 해시가 양쪽 같다.
+#[test]
+fn peer_server_and_connect_agree_on_exporter() {
+    use lb_net::peer::{connect, PeerServer};
+    let s = Identity::generate("s").unwrap();
+    let c = Identity::generate("c").unwrap();
+    let sfp = s.fingerprint();
+    let srv = PeerServer::start(s, None, 0).unwrap();
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], srv.port).into();
+    let out = connect(&c, addr, Some(sfp)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let log = srv.log();
+    let tag = |t: &str| {
+        t.split("앞4바이트=")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    assert!(out.contains("ALPN=lb/1"), "{out}");
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(tag(&out), tag(&log[0]), "exporter 불일치: {out} / {log:?}");
+    // 잘못된 서버 지문이면 클라이언트가 거부
+    assert!(connect(&c, addr, Some([1u8; 32])).is_err());
+    srv.stop();
+}

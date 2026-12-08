@@ -75,6 +75,28 @@
           <button id="x-mtls">로컬호스트 서버/클라이언트 실행</button>
           <pre id="x-tls" class="out"></pre>
         </div>
+        <div class="card">
+          <h3>(d) 폰과 연결 시험 (같은 Wi-Fi, mTLS 1.3)</h3>
+          <p class="note">폰 앱의 설정 → 실험 (d)와 짝으로 씁니다. 결과의 <b>exporter 해시</b>가 폰과 같아야 합니다.</p>
+          <p><b>A. 이 노트북이 받기</b></p>
+          <div class="row">
+            <input id="p-sport" placeholder="포트(비우면 자동)" size="14">
+            <input id="p-spin" placeholder="허용할 폰 지문 hex 64자(비우면 아무나)" size="34">
+          </div>
+          <div class="row">
+            <button id="p-sstart">접속 받기 시작</button>
+            <button id="p-sstop">중지</button>
+          </div>
+          <pre id="p-slog" class="out"></pre>
+          <p><b>B. 폰 서버에 접속</b> (폰에서 '시험 서버 시작'을 먼저 누르세요)</p>
+          <div class="row">
+            <input id="p-host" placeholder="폰 IP (예: 192.168.0.12)" size="22">
+            <input id="p-port" placeholder="포트" size="8">
+            <input id="p-pin" placeholder="폰 지문 hex 64자(비우면 아무나)" size="34">
+          </div>
+          <button id="p-connect">폰 서버에 접속</button>
+          <pre id="p-clog" class="out"></pre>
+        </div>
       </details>
     </section>
   </main>

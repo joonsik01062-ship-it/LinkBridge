@@ -4,6 +4,7 @@
 
 pub mod cert;
 pub mod mdns;
+pub mod peer;
 pub mod store;
 pub mod tls;
 

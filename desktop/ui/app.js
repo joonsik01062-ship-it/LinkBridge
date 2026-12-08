@@ -38,4 +38,24 @@
   run("x-advstop", mdns, () => invoke("exp_mdns_stop"));
   run("x-browse", mdns, () => invoke("exp_mdns_browse"));
   run("x-mtls", (r) => { $("x-tls").textContent = Array.isArray(r) ? r.join("\n") : r; }, () => invoke("exp_mtls_demo"));
+  let poll = null;
+  const showServe = (head) => async () => {
+    try {
+      const l = await invoke("exp_peer_serve_log");
+      $("p-slog").textContent = head + (l.length ? "\n" + l.slice().reverse().join("\n") : "\n(아직 받은 접속 없음)");
+    } catch (e) { $("p-slog").textContent = "오류: " + e; }
+  };
+  $("p-sstart").addEventListener("click", async () => {
+    try {
+      const head = await invoke("exp_peer_serve_start", { port: $("p-sport").value, allowPin: $("p-spin").value });
+      const f = showServe(head); await f();
+      clearInterval(poll); poll = setInterval(f, 2000);
+    } catch (e) { $("p-slog").textContent = "오류: " + e; }
+  });
+  $("p-sstop").addEventListener("click", async () => {
+    clearInterval(poll);
+    try { $("p-slog").textContent = await invoke("exp_peer_serve_stop"); } catch (e) { $("p-slog").textContent = "오류: " + e; }
+  });
+  run("p-connect", (r) => { $("p-clog").textContent = r; },
+    () => invoke("exp_peer_connect", { host: $("p-host").value, port: $("p-port").value, pin: $("p-pin").value }));
 })();

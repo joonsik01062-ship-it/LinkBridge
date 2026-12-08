@@ -46,6 +46,11 @@ impl Identity {
         })
     }
 
+    /// 같은 키로 신원을 하나 더 만든다(서버 스레드에 넘길 때 사용). 키 바이트는 밖으로 나가지 않는다.
+    pub fn duplicate(&self, name: &str) -> Result<Self, String> {
+        Self::from_pkcs8(name, &self.key_pkcs8)
+    }
+
     /// 지문 = SHA-256(SPKI DER) (프로토콜 4.1)
     pub fn fingerprint(&self) -> [u8; 32] {
         lb_core::pairing::fingerprint(&self.spki_der)

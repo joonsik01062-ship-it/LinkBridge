@@ -20,7 +20,13 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(ring::default_provider())
 }
 
-fn check_pin(end_entity: &CertificateDer<'_>, pin: &[u8; 32]) -> Result<(), Error> {
+fn check_pin(end_entity: &CertificateDer<'_>, pin: &Option<[u8; 32]>) -> Result<(), Error> {
+    let Some(pin) = pin else {
+        // 지문을 지정하지 않으면 인증서가 올바른 P-256 키인지만 보고 통과(시험 전용, 상대 지문은 로그로 확인).
+        return spki_of_cert(end_entity)
+            .map(|_| ())
+            .map_err(|e| Error::General(format!("cert parse: {e}")));
+    };
     let spki = spki_of_cert(end_entity).map_err(|e| Error::General(format!("cert parse: {e}")))?;
     let fp = lb_core::pairing::fingerprint(&spki);
     // 상수 시간 비교까지는 불필요(공개값)이나 단순 비교로 충분.
@@ -33,7 +39,7 @@ fn check_pin(end_entity: &CertificateDer<'_>, pin: &[u8; 32]) -> Result<(), Erro
 
 #[derive(Debug)]
 struct PinVerifier {
-    pin: [u8; 32],
+    pin: Option<[u8; 32]>,
     algs: WebPkiSupportedAlgorithms,
 }
 
@@ -72,7 +78,7 @@ impl ServerCertVerifier for PinVerifier {
 
 #[derive(Debug)]
 struct PinClientVerifier {
-    pin: [u8; 32],
+    pin: Option<[u8; 32]>,
     algs: WebPkiSupportedAlgorithms,
 }
 
@@ -118,6 +124,14 @@ pub fn server_config(
     id: &Identity,
     pinned_client_fp: [u8; 32],
 ) -> Result<Arc<ServerConfig>, String> {
+    server_config_opt(id, Some(pinned_client_fp))
+}
+
+/// `None`이면 어떤 클라이언트 지문이든 받는다(폰 연결 시험 전용).
+pub fn server_config_opt(
+    id: &Identity,
+    pinned_client_fp: Option<[u8; 32]>,
+) -> Result<Arc<ServerConfig>, String> {
     let p = provider();
     let v = Arc::new(PinClientVerifier {
         pin: pinned_client_fp,
@@ -149,6 +163,16 @@ pub fn client_config(
 pub fn client_config_versions(
     id: &Identity,
     pinned_server_fp: [u8; 32],
+    versions: &[&'static rustls::SupportedProtocolVersion],
+    alpn: Vec<Vec<u8>>,
+) -> Result<Arc<ClientConfig>, String> {
+    client_config_opt(id, Some(pinned_server_fp), versions, alpn)
+}
+
+/// `None`이면 어떤 서버 지문이든 받는다(폰 연결 시험 전용).
+pub fn client_config_opt(
+    id: &Identity,
+    pinned_server_fp: Option<[u8; 32]>,
     versions: &[&'static rustls::SupportedProtocolVersion],
     alpn: Vec<Vec<u8>>,
 ) -> Result<Arc<ClientConfig>, String> {
