@@ -19,17 +19,18 @@ fun Context.hasPermissions(perms: List<String>): Boolean =
  */
 @Composable
 fun rememberPermissionRequester(): (List<String>, (Boolean) -> Unit) -> Unit {
-    var pending: ((Boolean) -> Unit)? = null
+    // 화면이 다시 그려져도 값이 유지되도록 remember로 감싼다(일반 지역 변수면 재구성 때 연결이 끊겨 콜백이 안 불린다).
+    val holder = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { r ->
-        val cb = pending
-        pending = null
+        val cb = holder[0]
+        holder[0] = null
         cb?.invoke(r.isNotEmpty() && r.values.all { it })
     }
     return remember(launcher) {
         { perms, cb ->
             if (perms.isEmpty()) cb(true)
             else {
-                pending = cb
+                holder[0] = cb
                 launcher.launch(perms.toTypedArray())
             }
         }
