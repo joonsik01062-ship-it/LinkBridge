@@ -1,21 +1,20 @@
 //! Tauri 명령. 실제 로직은 lb-net(실험)과 lb-core에 있다. 개인키는 UI로 보내지 않는다.
 use lb_net::{
     appstore::{AppStore, IdentityState, OsSecrets},
-    cert::Identity,
     link::{LinkEngine, LinkOptions, LinkState, LinkStatus},
-    mdns::{build_txt, Advertiser, TxtParams},
     pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
-    peer::{self, PeerServer},
-    store, tls,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+#[cfg(feature = "dev-tools")]
+mod devtools;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
@@ -30,8 +29,11 @@ struct PairApp {
 struct Settings {
     /// 상시 연결(자동으로 폰을 찾고 연결). 기본 켜짐.
     link_enabled: bool,
-    /// 로그인 때 자동 시작을 처음 한 번 켰는지(처음 실행 때만 기본값을 적용한다).
+    /// 로그인 때 자동 시작을 처음 한 번 켰는지(처음 실행 때만 기본값을 적용한다). 켜는 데 실패했거나
+    /// (맥) 응용 프로그램 폴더 밖에서 실행 중이면 올리지 않는다: 나중에 다시 시도한다.
     autostart_initialized: bool,
+    /// "창을 닫아도 꺼지지 않아요" 안내를 이미 봤는지(처음 닫을 때 한 번만 보인다).
+    close_hint_seen: bool,
 }
 
 impl Default for Settings {
@@ -39,6 +41,7 @@ impl Default for Settings {
         Settings {
             link_enabled: true,
             autostart_initialized: false,
+            close_hint_seen: false,
         }
     }
 }
@@ -53,6 +56,12 @@ struct LinkApp {
     /// 트레이 아이콘이 실제로 만들어졌는지. 없으면 창을 닫을 때 숨기지 않고 종료한다(앱이 안 보이게 남지 않도록).
     tray_ok: AtomicBool,
     quitting: AtomicBool,
+    /// 엔진을 켜는 중(맥 키체인 팝업 등을 기다릴 수 있다). 메인 스레드를 막지 않으려고 별도 스레드에서 켠다.
+    starting: AtomicBool,
+    /// 창을 처음 닫았다: 안내를 보여 줄 차례(안내 확인 전에는 창을 숨기지 않는다).
+    close_hint_pending: AtomicBool,
+    /// 마지막으로 "창 숨김" 때문에 닫기를 막은 시각(ms). 이 직후의 종료 요청만 막는다.
+    last_hide_ms: AtomicU64,
 }
 
 impl LinkApp {
@@ -69,6 +78,9 @@ impl LinkApp {
             error: Mutex::new(None),
             tray_ok: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
+            close_hint_pending: AtomicBool::new(false),
+            last_hide_ms: AtomicU64::new(0),
         }
     }
 
@@ -93,15 +105,21 @@ impl LinkApp {
         }
     }
 
-    /// 켜져 있어야 하면 엔진을 켠다(이미 켜져 있으면 그대로).
+    /// 켜져 있어야 하면 엔진을 켠다(이미 켜져 있거나 켜는 중이면 그대로). 보안 저장소(맥 키체인)를 읽느라
+    /// 오래 걸릴 수 있으므로 **잠금을 쥔 채로 기다리지 않는다**(화면 명령이 같이 멈추지 않게).
+    /// 메인 스레드가 아니라 별도 스레드에서 부른다.
     fn start(&self, store: &Result<Arc<AppStore>, String>) {
         if !self.settings().link_enabled {
             return;
         }
-        let Ok(mut g) = self.engine.lock() else {
+        if self.engine().is_some() {
             return;
-        };
-        if g.is_some() {
+        }
+        if self
+            .starting
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return;
         }
         let r = match store {
@@ -110,9 +128,16 @@ impl LinkApp {
         };
         match r {
             Ok(e) => {
-                *g = Some(Arc::new(e));
-                if let Ok(mut er) = self.error.lock() {
-                    *er = None;
+                // 기다리는 사이 끄기를 눌렀다면 바로 멈춘다.
+                if self.settings().link_enabled && !self.quitting.load(Ordering::SeqCst) {
+                    if let Ok(mut g) = self.engine.lock() {
+                        *g = Some(Arc::new(e));
+                    }
+                    if let Ok(mut er) = self.error.lock() {
+                        *er = None;
+                    }
+                } else {
+                    e.shutdown("bg_off");
                 }
             }
             Err(e) => {
@@ -121,6 +146,7 @@ impl LinkApp {
                 }
             }
         }
+        self.starting.store(false, Ordering::SeqCst);
     }
 
     /// 엔진을 멈춘다(연결 중인 폰에는 BYE 사유를 알린다). 포트·광고·탐색이 모두 닫힌다.
@@ -130,6 +156,18 @@ impl LinkApp {
             e.shutdown(reason);
         }
     }
+}
+
+/// 엔진 켜기를 별도 스레드에서 시작한다(메인 스레드가 키체인 팝업을 기다리며 멈추지 않게).
+fn spawn_engine_start(handle: &AppHandle) {
+    let h = handle.clone();
+    let _ = std::thread::Builder::new()
+        .name("lb-engine-start".into())
+        .spawn(move || {
+            if let Some(p) = h.try_state::<PairApp>() {
+                p.link.start(&p.store);
+            }
+        });
 }
 
 impl PairApp {
@@ -225,18 +263,27 @@ fn devices_list(app: tauri::State<PairApp>) -> Result<Vec<DeviceView>, String> {
 }
 
 /// 이 노트북의 신원 상태: fresh(처음) / ready / broken(초기화해야 함).
+/// 보안 저장소(맥 키체인)를 읽을 수 있어 암호 팝업을 기다릴 수 있다: 화면 스레드를 막지 않게 별도 스레드에서 한다.
 #[tauri::command]
-fn identity_status(app: tauri::State<PairApp>) -> Result<IdentityState, String> {
-    app.store()?.identity_state()
+async fn identity_status(app: tauri::State<'_, PairApp>) -> Result<IdentityState, String> {
+    let store = app.store()?;
+    tauri::async_runtime::spawn_blocking(move || store.identity_state())
+        .await
+        .map_err(|_| ERR_INTERNAL.to_string())?
 }
 
 /// 이 노트북의 신원과 등록된 기기를 모두 지운다(반쪽 상태 복구). 진행 중인 등록은 먼저 끈다.
+/// 주의: 폰에 해제(UNPAIR)를 보낼 수 없다(키를 지우므로). 폰에서는 이 노트북이 계속 등록된 것으로 남으니
+/// 폰에서도 이 노트북을 지워야 한다(화면에도 같은 안내가 있다).
 #[tauri::command]
-fn identity_reset(app: tauri::State<PairApp>) -> Result<(), String> {
+async fn identity_reset(app: tauri::State<'_, PairApp>, handle: AppHandle) -> Result<(), String> {
     app.cancel();
     app.link.stop("shutdown");
-    let r = app.store()?.reset_all();
-    app.link.start(&app.store);
+    let store = app.store()?;
+    let r = tauri::async_runtime::spawn_blocking(move || store.reset_all())
+        .await
+        .map_err(|_| ERR_INTERNAL.to_string())?;
+    spawn_engine_start(&handle);
     r
 }
 
@@ -249,23 +296,32 @@ struct RemoveResult {
 
 /// 이 노트북의 목록에서 지우고 폰에 해제(UNPAIR)를 알린다. 폰이 꺼져 있으면 30일 동안 보류했다가 다시 연결될 때 알린다.
 #[tauri::command]
-fn device_remove(app: tauri::State<PairApp>, device_id: String) -> Result<RemoveResult, String> {
-    if let Some(e) = app.link.engine() {
-        let r = e.unpair(&device_id)?;
-        return Ok(RemoveResult {
-            removed: r.removed,
-            sent_now: r.sent_now,
-        });
-    }
-    // 상시 연결이 꺼져 있어도 지우는 것은 된다. 해제 알림은 보류로 남고 상시 연결을 켜면 전해진다.
-    let held = app
-        .store()?
-        .remove_device_with_unpair(&device_id, now_ms())?
-        .is_some();
-    Ok(RemoveResult {
-        removed: held,
-        sent_now: false,
+async fn device_remove(
+    app: tauri::State<'_, PairApp>,
+    device_id: String,
+) -> Result<RemoveResult, String> {
+    let engine = app.link.engine();
+    let store = app.store()?;
+    // 보안 저장소 삭제가 느릴 수 있어 별도 스레드에서 한다.
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(e) = engine {
+            let r = e.unpair(&device_id)?;
+            return Ok(RemoveResult {
+                removed: r.removed,
+                sent_now: r.sent_now,
+            });
+        }
+        // 상시 연결이 꺼져 있어도 지우는 것은 된다. 해제 알림은 보류로 남고 상시 연결을 켜면 전해진다.
+        let held = store
+            .remove_device_with_unpair(&device_id, now_ms())?
+            .is_some();
+        Ok(RemoveResult {
+            removed: held,
+            sent_now: false,
+        })
     })
+    .await
+    .map_err(|_| ERR_INTERNAL.to_string())?
 }
 
 fn now_ms() -> u64 {
@@ -289,6 +345,12 @@ struct LinkInfo {
     autostart: Option<bool>,
     /// 트레이 아이콘이 있는지(없으면 창을 닫으면 앱이 종료된다).
     tray: bool,
+    /// 엔진을 켜는 중(맥 키체인 팝업을 기다리는 중일 수 있다).
+    starting: bool,
+    /// 로그인 때 자동 시작을 지금 켤 수 있는지. 맥에서 응용 프로그램 폴더 밖이면 false.
+    autostart_ok: bool,
+    /// 켤 수 없을 때 보여 줄 한 줄 안내.
+    autostart_hint: Option<String>,
 }
 
 #[tauri::command]
@@ -300,29 +362,119 @@ fn link_status(app: tauri::State<PairApp>, handle: AppHandle) -> LinkInfo {
         status: app.link.engine().map(|e| e.status()),
         autostart: handle.autolaunch().is_enabled().ok(),
         tray: app.link.tray_ok.load(Ordering::Relaxed),
+        starting: app.link.starting.load(Ordering::SeqCst),
+        autostart_ok: autostart_allowed(),
+        autostart_hint: (!autostart_allowed()).then(|| MOVE_TO_APPS_HINT.to_string()),
     }
 }
 
-/// 상시 연결 스위치. 끄면 연결·탐색·광고를 모두 멈춘다(연결 중인 폰에는 종료 사유를 알린다).
+/// 화면 문구를 OS별로 고르기 위한 값: "mac" | "windows" | "other".
 #[tauri::command]
-fn link_set_enabled(app: tauri::State<PairApp>, enabled: bool) -> Result<(), String> {
-    app.link.update_settings(|s| s.link_enabled = enabled);
-    if enabled {
-        app.link.start(&app.store);
+fn app_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "mac"
+    } else if cfg!(target_os = "windows") {
+        "windows"
     } else {
-        app.cancel();
+        "other"
+    }
+}
+
+/// 개발자 실험 기능이 들어 있는 빌드인지(릴리스에서는 항상 false).
+#[tauri::command]
+fn dev_tools_enabled() -> bool {
+    cfg!(feature = "dev-tools")
+}
+
+/// 엔진을 다시 켠다([다시 시도]). 켜는 중이면 아무것도 하지 않는다.
+#[tauri::command]
+fn link_retry(app: tauri::State<PairApp>, handle: AppHandle) -> Result<(), String> {
+    if !app.link.settings().link_enabled {
+        return Err("상시 연결이 꺼져 있어요. 먼저 켜 주세요.".into());
+    }
+    spawn_engine_start(&handle);
+    Ok(())
+}
+
+/// 상시 연결 스위치. 끄면 연결·탐색·광고를 모두 멈춘다(연결 중인 폰에는 종료 사유를 알린다).
+/// 켤 때도 진행 중인 등록 모드를 먼저 끈다(같은 광고 이름이 겹치지 않게).
+#[tauri::command]
+fn link_set_enabled(
+    app: tauri::State<PairApp>,
+    handle: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    app.link.update_settings(|s| s.link_enabled = enabled);
+    app.cancel();
+    if enabled {
+        spawn_engine_start(&handle);
+    } else {
         app.link.stop("bg_off");
     }
     Ok(())
 }
 
+const MOVE_TO_APPS_HINT: &str = "응용 프로그램 폴더로 옮긴 뒤 켜 주세요";
+
+/// 맥에서 로그인 항목은 앱이 응용 프로그램 폴더(/Applications 또는 ~/Applications)에 있어야 안정적이다.
+/// (다운로드 폴더 등에서 실행하면 임시 격리 경로로 등록돼 나중에 안 켜진다.) 다른 OS는 항상 가능.
+fn autostart_path_ok(exe: &Path, home: Option<&Path>, is_mac: bool) -> bool {
+    if !is_mac {
+        return true;
+    }
+    if exe.starts_with("/Applications") {
+        return true;
+    }
+    home.is_some_and(|h| exe.starts_with(h.join("Applications")))
+}
+
+fn autostart_allowed() -> bool {
+    let exe = std::env::current_exe().ok();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match exe {
+        Some(e) => autostart_path_ok(&e, home.as_deref(), cfg!(target_os = "macos")),
+        None => !cfg!(target_os = "macos"),
+    }
+}
+
 #[tauri::command]
 fn autostart_set(handle: AppHandle, enabled: bool) -> Result<bool, String> {
+    if enabled && !autostart_allowed() {
+        return Err(MOVE_TO_APPS_HINT.to_string());
+    }
     let m = handle.autolaunch();
     let r = if enabled { m.enable() } else { m.disable() };
     r.map_err(|_| "로그인할 때 자동으로 켜는 설정을 바꾸지 못했어요.".to_string())?;
     m.is_enabled()
         .map_err(|_| "설정이 바뀌었는지 확인하지 못했어요.".to_string())
+}
+
+/// 처음 실행 때 로그인 자동 시작을 기본으로 켠다. 켜지 못했거나(맥: 응용 프로그램 폴더 밖) 실패하면
+/// "처음 한 번 처리함" 표시를 올리지 않아 다음 실행 때 다시 시도한다.
+fn init_autostart(app: &tauri::App, link: &LinkApp) {
+    if link.settings().autostart_initialized || !autostart_allowed() {
+        return;
+    }
+    if app.autolaunch().enable().is_ok() {
+        link.update_settings(|s| s.autostart_initialized = true);
+    }
+}
+
+/// 창을 처음 닫을 때의 안내를 확인했다: 안내를 다시 보이지 않고 창을 숨긴다.
+#[tauri::command]
+fn close_hint_ack(app: tauri::State<PairApp>, handle: AppHandle) {
+    app.link.update_settings(|s| s.close_hint_seen = true);
+    app.link.close_hint_pending.store(false, Ordering::SeqCst);
+    hide_main(&handle);
+}
+
+fn hide_main(handle: &AppHandle) {
+    if let Some(p) = handle.try_state::<PairApp>() {
+        p.link.last_hide_ms.store(now_ms(), Ordering::SeqCst);
+    }
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.hide();
+    }
 }
 
 #[tauri::command]
@@ -342,12 +494,28 @@ fn show_main(handle: &AppHandle) {
 }
 
 /// 트레이·툴팁에 보일 한 줄 상태.
-fn tray_text(enabled: bool, status: Option<&LinkStatus>) -> String {
+fn tray_text(
+    enabled: bool,
+    starting: bool,
+    error: Option<&str>,
+    status: Option<&LinkStatus>,
+) -> String {
     if !enabled {
         return "상시 연결이 꺼져 있어요".into();
     }
+    if starting {
+        return if cfg!(target_os = "macos") {
+            "시작하는 중… (키체인 팝업이 뜨면 '항상 허용')".into()
+        } else {
+            "시작하는 중…".into()
+        };
+    }
     let Some(st) = status else {
-        return "연결을 준비하지 못했어요".into();
+        return if error.is_some() {
+            "연결을 시작하지 못했어요 (창에서 [다시 시도])".into()
+        } else {
+            "연결을 준비하지 못했어요".into()
+        };
     };
     if st.peers.is_empty() {
         return "등록된 폰이 없어요".into();
@@ -400,6 +568,19 @@ fn build_tray(app: &tauri::App) -> Result<MenuItem<tauri::Wry>, tauri::Error> {
                 show_main(t.app_handle());
             }
         });
+    // 맥: 메뉴 막대는 단색 "템플릿" 아이콘이어야 밝은/어두운 막대에서 모두 보인다.
+    #[cfg(target_os = "macos")]
+    {
+        match tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png")) {
+            Ok(img) => b = b.icon(img).icon_as_template(true),
+            Err(_) => {
+                if let Some(icon) = app.default_window_icon() {
+                    b = b.icon(icon.clone());
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         b = b.icon(icon.clone());
     }
@@ -407,252 +588,38 @@ fn build_tray(app: &tauri::App) -> Result<MenuItem<tauri::Wry>, tauri::Error> {
     Ok(status)
 }
 
-struct Exp {
-    identity: Mutex<Option<Identity>>,
-    adv: Mutex<Option<Advertiser>>,
-    peer: Mutex<Option<PeerServer>>,
-    /// 실험용 device_id: 앱 실행 시 한 번 만든 무작위 UUID v4. 메모리에만 두며 키와 무관하다.
-    device_id: String,
-    /// 광고·인증서에 쓰는 기기 이름. 기본값은 일반 이름(본명이 들어갈 수 있는 PC 이름은 쓰지 않는다).
-    name: Mutex<String>,
-}
-
-impl Default for Exp {
-    fn default() -> Self {
-        Self {
-            identity: Mutex::new(None),
-            adv: Mutex::new(None),
-            peer: Mutex::new(None),
-            device_id: random_device_id(),
-            name: Mutex::new(default_device_name()),
-        }
-    }
-}
-
-fn random_device_id() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("OS 난수 사용 불가");
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    lb_core::util::uuid_to_string(&b)
-}
-
-#[derive(Serialize)]
-struct CertReport {
-    fingerprint: String,
-    keystore: String,
-}
-
-/// 일반 이름 + 무작위 2자리(예: LinkBridge-PC-47). 컴퓨터 이름(COMPUTERNAME 등)은 쓰지 않는다.
-fn default_device_name() -> String {
-    let mut b = [0u8; 1];
-    getrandom::getrandom(&mut b).expect("OS 난수 사용 불가");
-    format!("LinkBridge-PC-{:02}", b[0] % 100)
-}
-
-fn device_name(st: &Exp) -> String {
-    st.name
-        .lock()
-        .map(|g| g.clone())
-        .unwrap_or_else(|_| "LinkBridge-PC".into())
-}
-
-/// 사용자가 입력한 이름 정리: 제어 문자 제거, 앞뒤 공백 제거, 32바이트(UTF-8 경계) 이내. 비면 None.
-fn clean_name(s: &str) -> Option<String> {
-    let t: String = s.chars().filter(|c| !c.is_control()).collect();
-    let t = lb_core::pairing::truncate_txt_name(t.trim()).to_string();
-    (!t.is_empty()).then_some(t)
-}
-
-/// 이름 칸 입력을 적용한다(비우면 기본값). 실제로 쓰이는 이름을 돌려준다.
-#[tauri::command]
-fn exp_set_device_name(st: tauri::State<Exp>, name: String) -> Result<String, String> {
-    let n = clean_name(&name).unwrap_or_else(default_device_name);
-    *st.name.lock().map_err(|e| e.to_string())? = n.clone();
-    Ok(n)
-}
-
-#[tauri::command]
-fn exp_generate_cert(st: tauri::State<Exp>) -> Result<CertReport, String> {
-    let name = device_name(&st);
-    let id = Identity::generate(&name)?;
-    // 저장만 성공으로 보지 않고 다시 읽어 같은 키(지문)인지 확인한다.
-    let keystore = match store::try_store(&id) {
-        Ok(()) => match store::try_load(&name) {
-            Ok(back) if back.fingerprint_hex() == id.fingerprint_hex() => {
-                "OS 보안 저장소에 저장하고 다시 읽어 지문 일치 확인 (맥 키체인/Windows 자격 증명 관리자, 실기기 첫 확인)".to_string()
-            }
-            Ok(_) => "보안 저장소에서 읽은 키의 지문이 다릅니다. 저장소를 믿을 수 없음".to_string(),
-            Err(e) => format!("저장은 됐다고 하나 다시 읽기 실패: {e} (재시작하면 키가 사라질 수 있음)"),
-        },
-        Err(e) => format!("보안 저장소 저장 실패: {e} (키는 메모리에만 있고 앱을 닫으면 사라집니다)"),
-    };
-    let rep = CertReport {
-        fingerprint: id.fingerprint_hex(),
-        keystore,
-    };
-    *st.identity.lock().map_err(|e| e.to_string())? = Some(id);
-    Ok(rep)
-}
-
-/// 같은 Wi-Fi에서 폰이 접속할 이 노트북의 주소(패킷은 보내지 않고 OS가 고르는 출발 주소만 본다).
-fn local_ip() -> String {
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.connect("192.0.2.1:9").map(|_| s))
-        .and_then(|s| s.local_addr())
-        .map(|a| a.ip().to_string())
-        .unwrap_or_else(|_| "알 수 없음".into())
-}
-
-fn take_identity(st: &Exp) -> Result<Identity, String> {
-    // (a)에서 만든 신원과 같은 키를 쓴다(지문이 mDNS 광고·서버·화면에서 모두 같게). 먼저 인증서를 만들어야 한다.
-    let g = st.identity.lock().map_err(|e| e.to_string())?;
-    g.as_ref()
-        .ok_or("먼저 (a)에서 인증서를 생성하세요")?
-        .duplicate(&device_name(st))
-}
-
-#[tauri::command]
-fn exp_peer_serve_start(
-    st: tauri::State<Exp>,
-    port: String,
-    allow_pin: String,
-) -> Result<String, String> {
-    let pin = peer::parse_pin_opt(&allow_pin)?;
-    let port: u16 = if port.trim().is_empty() {
-        0
-    } else {
-        port.trim().parse().map_err(|_| "포트는 숫자여야 합니다")?
-    };
-    let id = take_identity(&st)?;
-    let fp = id.fingerprint_hex();
-    // 같은 고정 포트로 다시 시작할 수 있게, 새로 bind하기 전에 이전 서버를 먼저 멈춘다(stop은 포트를 닫을 때까지 기다린다).
-    if let Some(old) = st.peer.lock().map_err(|e| e.to_string())?.take() {
-        old.stop();
-    }
-    let srv = PeerServer::start_opt(id, pin, port)?;
-    let msg = format!(
-        "접속 받기 시작: {}:{} (같은 Wi-Fi의 폰에서 접속). 이 서버 지문 앞 8자={}..., 허용 상대 지문={}",
-        local_ip(),
-        srv.port,
-        &fp[..8],
-        if pin.is_some() { "지정함" } else { "아무나(시험 전용)" }
-    );
-    *st.peer.lock().map_err(|e| e.to_string())? = Some(srv);
-    Ok(msg)
-}
-
-/// 접속 받기가 켜져 있으면 "IP:포트"(폰에 입력할 내 주소), 아니면 None.
-#[tauri::command]
-fn exp_my_address(st: tauri::State<Exp>) -> Result<Option<String>, String> {
-    Ok(st
-        .peer
-        .lock()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .map(|s| format!("{}:{}", local_ip(), s.port)))
-}
-
-#[tauri::command]
-fn exp_peer_serve_stop(st: tauri::State<Exp>) -> Result<String, String> {
-    if let Some(s) = st.peer.lock().map_err(|e| e.to_string())?.take() {
-        s.stop();
-    }
-    Ok("접속 받기 중지".into())
-}
-
-#[tauri::command]
-fn exp_peer_serve_log(st: tauri::State<Exp>) -> Result<Vec<String>, String> {
-    Ok(st
-        .peer
-        .lock()
-        .map_err(|e| e.to_string())?
-        .as_ref()
-        .map(|s| s.log())
-        .unwrap_or_default())
-}
-
-#[tauri::command]
-async fn exp_peer_connect(
-    st: tauri::State<'_, Exp>,
-    host: String,
-    port: String,
-    pin: String,
-) -> Result<String, String> {
-    let pin = peer::parse_pin_opt(&pin)?;
-    let port: u16 = port.trim().parse().map_err(|_| "포트는 숫자여야 합니다")?;
-    let addr: std::net::SocketAddr = format!("{}:{}", host.trim(), port)
-        .parse()
-        .map_err(|_| "주소 형식이 올바르지 않습니다(예: 192.168.0.12)")?;
-    let id = take_identity(&st)?;
-    tauri::async_runtime::spawn_blocking(move || peer::connect_opt(&id, addr, pin))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn exp_mtls_demo() -> Vec<String> {
-    tls::local_demo()
-}
-
-#[tauri::command]
-fn exp_mdns_start(st: tauri::State<Exp>) -> Result<String, String> {
-    let name = device_name(&st);
-    let g = st.identity.lock().map_err(|e| e.to_string())?;
-    let id = g.as_ref().ok_or("먼저 인증서를 생성하세요")?;
-    let platform = if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "windows"
-    };
-    // 아직 구현되지 않은 기능 비트는 켜지 않는다(features 비움, relay 꺼짐). 실험 앱은 페어링 전이라 m=pairing.
-    let params = TxtParams {
-        device_id: &st.device_id,
-        fp_hex: &id.fingerprint_hex(),
-        name: &name,
-        platform,
-        pairing: true,
-        features: &[],
-        relay_enabled: false,
-    };
-    let txt = build_txt(&params)?;
-    // 이전 광고는 새 광고를 등록하기 전에 먼저 정리한다(Drop이 unregister·shutdown).
-    let old = st.adv.lock().map_err(|e| e.to_string())?.take();
-    drop(old);
-    let adv = Advertiser::start_with(&params, 47810)?;
-    *st.adv.lock().map_err(|e| e.to_string())? = Some(adv);
-    let t = |k: &str| txt.get(k).map(String::as_str).unwrap_or("-");
-    Ok(format!(
-        "광고 시작 (_linkbridge._tcp, 포트 47810 표시용: 이 실험은 해당 포트에서 접속을 받지 않습니다). 실기기 미검증\nTXT id(device_id 앞 8자)={} m={} f={} p={}",
-        t("id"),
-        t("m"),
-        t("f"),
-        t("p")
-    ))
-}
-
-#[tauri::command]
-fn exp_mdns_stop(st: tauri::State<Exp>) -> Result<String, String> {
-    if let Some(a) = st.adv.lock().map_err(|e| e.to_string())?.take() {
-        a.stop();
-    }
-    Ok("광고 중지".into())
-}
-
-#[tauri::command]
-async fn exp_mdns_browse() -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| lb_net::mdns::browse(4))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
 /// 로그인 때 자동 시작으로 켜졌는지(창을 숨긴 채 시작한다).
 fn started_hidden() -> bool {
     std::env::args().any(|a| a == "--hidden")
 }
 
+/// 종료 요청을 막아야 하는지: 창을 숨긴 직후(1.5초 이내)의 "창이 없어짐" 종료만 막는다.
+/// 사용자가 직접 고른 종료(맥 Cmd+Q, 트레이 끝내기, 시스템 종료)는 통과시킨다.
+fn should_block_exit(
+    code: Option<i32>,
+    tray_ok: bool,
+    quitting: bool,
+    last_hide_ms: u64,
+    now: u64,
+) -> bool {
+    code.is_none()
+        && tray_ok
+        && !quitting
+        && last_hide_ms != 0
+        && now.saturating_sub(last_hide_ms) < 1500
+}
+
+/// 앱을 끝내는 정리: 등록 모드를 닫고 엔진을 멈춘다(연결 중인 폰에 BYE). 여러 번 불려도 안전하다.
+fn shutdown_all(handle: &AppHandle) {
+    if let Some(p) = handle.try_state::<PairApp>() {
+        p.link.quitting.store(true, Ordering::SeqCst);
+        p.cancel();
+        p.link.stop("shutdown");
+    }
+}
+
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // 같은 앱을 두 번 켜면 새로 뜨지 않고 기존 창을 보여 준다(포트·광고가 겹치지 않게 가장 먼저 등록).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
@@ -660,8 +627,10 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
-        ))
-        .manage(Exp::default())
+        ));
+    #[cfg(feature = "dev-tools")]
+    let builder = builder.manage(devtools::Exp::default());
+    let builder = builder
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -677,7 +646,14 @@ pub fn run() {
                 if p.link.tray_ok.load(Ordering::Relaxed) && !p.link.quitting.load(Ordering::SeqCst)
                 {
                     api.prevent_close();
-                    let _ = window.hide();
+                    if p.link.settings().close_hint_seen
+                        || p.link.close_hint_pending.swap(true, Ordering::SeqCst)
+                    {
+                        hide_main(handle);
+                    } else {
+                        // 처음 닫을 때 한 번: 창에서 안내를 보여 주고 [확인]을 누르면 숨긴다.
+                        let _ = handle.emit("close-hint", ());
+                    }
                 }
             }
         })
@@ -689,17 +665,14 @@ pub fn run() {
                 .and_then(|d| AppStore::open(d, Arc::new(OsSecrets)))
                 .map(Arc::new);
             let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
-            // 처음 실행이면 로그인 때 자동 시작을 켠다(설정에서 끌 수 있고, 한 번 정한 뒤에는 바꾸지 않는다).
-            if !link.settings().autostart_initialized {
-                let _ = app.autolaunch().enable();
-                link.update_settings(|s| s.autostart_initialized = true);
-            }
-            link.start(&store);
+            init_autostart(app, &link);
             app.manage(PairApp {
                 store,
                 session: Mutex::new(None),
                 link,
             });
+            // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
+            spawn_engine_start(app.handle());
             let handle = app.handle().clone();
             match build_tray(app) {
                 Ok(status_item) => {
@@ -712,15 +685,21 @@ pub fn run() {
                         .spawn(move || {
                             let mut last = String::new();
                             loop {
-                                std::thread::sleep(std::time::Duration::from_secs(2));
                                 let Some(p) = handle.try_state::<PairApp>() else {
+                                    std::thread::sleep(std::time::Duration::from_secs(2));
                                     continue;
                                 };
                                 if p.link.quitting.load(Ordering::SeqCst) {
                                     return;
                                 }
                                 let st = p.link.engine().map(|e| e.status());
-                                let text = tray_text(p.link.settings().link_enabled, st.as_ref());
+                                let err = p.link.error.lock().ok().and_then(|g| g.clone());
+                                let text = tray_text(
+                                    p.link.settings().link_enabled,
+                                    p.link.starting.load(Ordering::SeqCst),
+                                    err.as_deref(),
+                                    st.as_ref(),
+                                );
                                 if text != last {
                                     let _ = status_item.set_text(&text);
                                     if let Some(t) = handle.tray_by_id("main") {
@@ -728,6 +707,7 @@ pub fn run() {
                                     }
                                     last = text;
                                 }
+                                std::thread::sleep(std::time::Duration::from_secs(2));
                             }
                         })
                         .ok();
@@ -744,56 +724,150 @@ pub fn run() {
                 show_main(app.handle());
             }
             Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            pair_start,
-            pair_status,
-            pair_decide,
-            pair_cancel,
-            identity_status,
-            identity_reset,
-            devices_list,
-            device_remove,
-            link_status,
-            link_set_enabled,
-            link_dismiss_notice,
-            autostart_set,
-            exp_generate_cert,
-            exp_mtls_demo,
-            exp_peer_serve_start,
-            exp_peer_serve_stop,
-            exp_peer_serve_log,
-            exp_my_address,
-            exp_set_device_name,
-            exp_peer_connect,
-            exp_mdns_start,
-            exp_mdns_stop,
-            exp_mdns_browse
-        ])
+        });
+    #[cfg(not(feature = "dev-tools"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        pair_start,
+        pair_status,
+        pair_decide,
+        pair_cancel,
+        identity_status,
+        identity_reset,
+        devices_list,
+        device_remove,
+        link_status,
+        link_set_enabled,
+        link_retry,
+        link_dismiss_notice,
+        autostart_set,
+        close_hint_ack,
+        app_os,
+        dev_tools_enabled
+    ]);
+    #[cfg(feature = "dev-tools")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        pair_start,
+        pair_status,
+        pair_decide,
+        pair_cancel,
+        identity_status,
+        identity_reset,
+        devices_list,
+        device_remove,
+        link_status,
+        link_set_enabled,
+        link_retry,
+        link_dismiss_notice,
+        autostart_set,
+        close_hint_ack,
+        app_os,
+        dev_tools_enabled,
+        devtools::exp_generate_cert,
+        devtools::exp_mtls_demo,
+        devtools::exp_peer_serve_start,
+        devtools::exp_peer_serve_stop,
+        devtools::exp_peer_serve_log,
+        devtools::exp_my_address,
+        devtools::exp_set_device_name,
+        devtools::exp_peer_connect,
+        devtools::exp_mdns_start,
+        devtools::exp_mdns_stop,
+        devtools::exp_mdns_browse
+    ]);
+    let app = builder
         .build(tauri::generate_context!())
         .expect("앱 실행 오류");
     app.run(|handle, event| match event {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             if let Some(p) = handle.try_state::<PairApp>() {
-                // 창이 모두 닫혀 생기는 종료 요청(code 없음)은 막고 트레이에 남는다. 끝내기는 code가 있다.
-                if code.is_none()
-                    && p.link.tray_ok.load(Ordering::Relaxed)
-                    && !p.link.quitting.load(Ordering::SeqCst)
-                {
+                if should_block_exit(
+                    code,
+                    p.link.tray_ok.load(Ordering::Relaxed),
+                    p.link.quitting.load(Ordering::SeqCst),
+                    p.link.last_hide_ms.load(Ordering::SeqCst),
+                    now_ms(),
+                ) {
                     api.prevent_exit();
                     return;
                 }
-                p.link.quitting.store(true, Ordering::SeqCst);
-                p.cancel();
-                p.link.stop("shutdown");
             }
+            shutdown_all(handle);
         }
-        tauri::RunEvent::Exit => {
-            if let Some(p) = handle.try_state::<PairApp>() {
-                p.cancel();
-                p.link.stop("shutdown");
-            }
-        }
+        // 맥: 독(Dock)/Finder에서 앱을 다시 눌렀을 때(창이 숨어 있어도) 창을 연다.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => show_main(handle),
+        tauri::RunEvent::Exit => shutdown_all(handle),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mac_autostart_only_under_applications_folders() {
+        let home = Path::new("/Users/me");
+        assert!(autostart_path_ok(
+            Path::new("/Applications/LinkBridge.app/Contents/MacOS/lb"),
+            Some(home),
+            true
+        ));
+        assert!(autostart_path_ok(
+            Path::new("/Users/me/Applications/LinkBridge.app/Contents/MacOS/lb"),
+            Some(home),
+            true
+        ));
+        assert!(!autostart_path_ok(
+            Path::new("/Users/me/Downloads/LinkBridge.app/Contents/MacOS/lb"),
+            Some(home),
+            true
+        ));
+        assert!(!autostart_path_ok(
+            Path::new("/Volumes/LinkBridge/LinkBridge.app/Contents/MacOS/lb"),
+            Some(home),
+            true
+        ));
+        // 다른 사람의 Applications나 이름만 비슷한 폴더는 안 된다.
+        assert!(!autostart_path_ok(
+            Path::new("/Users/other/Applications/x"),
+            Some(home),
+            true
+        ));
+        assert!(!autostart_path_ok(
+            Path::new("/ApplicationsX/x"),
+            None,
+            true
+        ));
+        // 맥이 아니면 위치를 따지지 않는다.
+        assert!(autostart_path_ok(
+            Path::new("C:/Users/me/Downloads/x.exe"),
+            None,
+            false
+        ));
+    }
+
+    #[test]
+    fn exit_is_blocked_only_right_after_hiding_the_window() {
+        let now = 100_000;
+        // 창을 방금 숨긴 직후의 "창 없음" 종료 요청: 막는다.
+        assert!(should_block_exit(None, true, false, now - 100, now));
+        // Cmd+Q 같은 사용자가 고른 종료(숨긴 적 없거나 오래됨)는 통과.
+        assert!(!should_block_exit(None, true, false, 0, now));
+        assert!(!should_block_exit(None, true, false, now - 60_000, now));
+        // 끝내기(코드 있음)·종료 중·트레이 없음은 항상 통과.
+        assert!(!should_block_exit(Some(0), true, false, now - 100, now));
+        assert!(!should_block_exit(None, true, true, now - 100, now));
+        assert!(!should_block_exit(None, false, false, now - 100, now));
+    }
+
+    #[test]
+    fn tray_text_explains_waiting_and_failure() {
+        assert_eq!(
+            tray_text(false, false, None, None),
+            "상시 연결이 꺼져 있어요"
+        );
+        assert!(tray_text(true, true, None, None).starts_with("시작하는 중"));
+        assert!(tray_text(true, false, Some("x"), None).contains("다시 시도"));
+    }
 }

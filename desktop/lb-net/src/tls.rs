@@ -33,7 +33,11 @@ fn check_pin(end_entity: &CertificateDer<'_>, pin: &Option<[u8; 32]>) -> Result<
     if &fp == pin {
         Ok(())
     } else {
-        Err(Error::General("fingerprint mismatch".into()))
+        // 알림 종류가 "알 수 없는 인증 기관"(unknown_ca)이 되도록 인증서 오류로 돌려준다:
+        // 상대가 우리를 지웠을 때 받는 쪽이 이 알림으로 "해제됨"을 알아볼 수 있다(규격 4.7-5).
+        Err(Error::InvalidCertificate(
+            rustls::CertificateError::UnknownIssuer,
+        ))
     }
 }
 
@@ -186,7 +190,10 @@ impl ClientCertVerifier for AllowClientVerifier {
         if (self.allow)(&fp) {
             Ok(ClientCertVerified::assertion())
         } else {
-            Err(Error::General("fingerprint not registered".into()))
+            // 등록되지 않은(지운) 지문: TLS 알림 unknown_ca로 끊는다(규격 4.7-5, 11.1).
+            Err(Error::InvalidCertificate(
+                rustls::CertificateError::UnknownIssuer,
+            ))
         }
     }
     fn verify_tls12_signature(

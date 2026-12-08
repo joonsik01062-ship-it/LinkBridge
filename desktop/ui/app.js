@@ -7,7 +7,7 @@
   };
 
   // ───────── 기기 등록(페어링) ─────────
-  const platformName = { android: "안드로이드 폰", macos: "맥", windows: "Windows 노트북" };
+  const platformName = { android: "안드로이드 폰", macos: "맥(MacBook)", windows: "Windows 노트북" };
   const fmtTime = (s) => (s >= 60 ? Math.floor(s / 60) + "분 " + (s % 60) + "초" : s + "초");
   const p2 = (n) => String(n).padStart(2, "0");
   const fmtDate = (ms) => {
@@ -20,6 +20,7 @@
   const GENERIC = "문제가 생겼어요. 잠시 뒤 다시 해 보세요.";
   const MSG_LEFT = "다른 화면으로 가서 등록을 멈췄어요. 다시 시작해 주세요.";
 
+  let os = "other";          // mac | windows | other (Rust가 알려 준다)
   let lastLink = null;       // 마지막으로 읽은 상시 연결 상태
   let linkEnabled = true;    // 상시 연결 스위치(최근에 읽은 값)
   let pairTimer = null;
@@ -261,15 +262,15 @@
         const di = document.createElement("div"); di.className = "dev-info"; di.dataset.info = d.device_id;
         left.append(n, m, ds, di);
         const del = document.createElement("button");
-        del.className = "secondary"; del.textContent = "이 노트북에서 삭제";
+        del.className = "secondary"; del.textContent = "삭제";
         let armed = null;
         del.addEventListener("click", async () => {
           if (!armed) {
-            del.textContent = "정말 삭제 (한 번 더 누르세요)";
-            armed = setTimeout(() => { armed = null; del.textContent = "이 노트북에서 삭제"; }, 5000);
+            del.textContent = "한 번 더 눌러 삭제";
+            armed = setTimeout(() => { armed = null; del.textContent = "삭제"; }, 5000);
             return;
           }
-          clearTimeout(armed);
+          clearTimeout(armed); armed = null; del.textContent = "삭제";
           try {
             const r = await invoke("device_remove", { deviceId: d.device_id });
             showDevMsg(!r.removed ? "이미 지워진 기기예요."
@@ -279,7 +280,11 @@
           loadDevices();
           refreshLink();
         });
-        li.append(left, del);
+        const act = document.createElement("div"); act.className = "dev-actions";
+        const hint = document.createElement("span"); hint.className = "note";
+        hint.textContent = "이 노트북 목록에서 지우고 폰에도 해제를 알려요(폰이 꺼져 있으면 다시 연결될 때, 최대 30일).";
+        act.append(del, hint);
+        li.append(left, act);
         ul.appendChild(li);
       });
       renderDeviceStates();
@@ -293,29 +298,56 @@
 
   // ───────── 상시 연결 ─────────
   const showDevMsg = (t) => { $("dev-msg").textContent = t || ""; $("dev-msg").hidden = !t; };
-  const stateLabel = { connected: "🟢 연결됨", searching: "🟡 연결 중", connecting: "🟡 연결 중", disconnected: "⚪ 꺼져 있거나 못 찾음" };
+  const stateLabel = { connected: "🟢 연결됨", searching: "🟡 연결 중", connecting: "🟡 연결 중", disconnected: "⚪ 연결 안 됨", auth_failed: "⚪ 연결 안 됨" };
 
   function renderDeviceStates() {
     const info = lastLink;
+    let notUp = 0, total = 0;
     document.querySelectorAll("[data-state]").forEach((el) => {
       const id = el.dataset.state;
       const infoEl = document.querySelector('[data-info="' + id + '"]');
+      total++;
       let p = null;
       if (info && info.running && info.status) p = info.status.peers.find((x) => x.device_id === id) || null;
       if (!p) {
+        notUp++;
         el.textContent = stateLabel.disconnected;
-        infoEl.textContent = !info ? "" : !info.enabled ? "상시 연결이 꺼져 있어서 찾지 않아요. 위쪽 스위치를 켜 주세요."
-          : info.error ? "연결 기능을 켜지 못했어요." : "";
+        infoEl.textContent = !info ? "" : !info.enabled ? "이유: 상시 연결이 꺼져 있어요. 위쪽 스위치를 켜 주세요."
+          : info.starting ? "이유: 연결 기능을 시작하는 중이에요."
+          : info.error ? "이유: 연결 기능을 켜지 못했어요. 위쪽의 [다시 시도]를 눌러 보세요." : "이유: 아직 찾지 못했어요.";
         return;
       }
       el.textContent = stateLabel[p.state] || stateLabel.disconnected;
-      const parts = [p.text];
-      if (p.detail) parts.push(p.detail);
-      if (p.state !== "connected" && p.retry_in_secs != null && p.state === "disconnected") parts.push(p.retry_in_secs + "초 뒤에 다시 시도해요");
+      if (p.state !== "connected") notUp++;
+      const parts = [];
+      if (p.state === "connected") parts.push(p.text);
+      else parts.push("이유: " + (p.state === "auth_failed" ? (p.detail || p.text) : p.text));
+      if (p.state === "disconnected" && p.detail) parts.push(p.detail);
+      if (p.state === "disconnected" && p.retry_in_secs != null) parts.push(p.retry_in_secs + "초 뒤에 다시 시도해요");
       parts.push(p.last_connected_ms ? "마지막 연결 " + fmtDate(p.last_connected_ms) : "아직 연결한 적 없어요");
       if (p.peer_app_version) parts.push("폰 앱 버전 " + p.peer_app_version);
       infoEl.textContent = parts.join(" · ");
     });
+    $("check-box").hidden = !(total > 0 && notUp > 0 && info && info.enabled);
+    renderSummary(total, notUp);
+  }
+
+  // 화면 맨 위의 큰 한 줄 요약.
+  function renderSummary(total, notUp) {
+    const el = $("summary");
+    const info = lastLink;
+    let t = "상태를 확인하는 중…", k = "";
+    if (info) {
+      if (!info.enabled) { t = "⚪ 상시 연결이 꺼져 있어요"; k = "warn"; }
+      else if (info.starting) { t = "🟡 연결 기능을 시작하는 중이에요" + (document.body.dataset.os === "mac" ? " (키체인 팝업이 뜨면 '항상 허용')" : ""); }
+      else if (!info.running) { t = "⚪ 연결 기능을 켜지 못했어요"; k = "warn"; }
+      else if (total === 0) { t = "등록된 기기가 없어요. 아래에서 폰을 등록하세요"; }
+      else if (notUp === 0) { t = "🟢 폰 " + total + "대 모두 연결됨"; k = "ok"; }
+      else if (notUp === total) { t = "⚪ 연결 안 됨 · 이유와 확인할 것은 아래에 있어요"; k = "warn"; }
+      else { t = "🟢 " + (total - notUp) + "대 연결됨 · ⚪ " + notUp + "대 연결 안 됨"; }
+    }
+    el.textContent = t;
+    el.className = "summary" + (k ? " " + k : "");
   }
 
   function renderLink(info) {
@@ -326,12 +358,20 @@
     sw.checked = info.enabled;
     const peers = info.status ? info.status.peers : [];
     const n = peers.filter((p) => p.state === "connected").length;
-    $("link-state").textContent = !info.enabled ? "꺼짐" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
+    $("link-state").textContent = !info.enabled ? "꺼짐" : info.starting ? "시작하는 중…" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
+    const where = os === "mac" ? "화면 위쪽 메뉴 막대" : os === "windows" ? "트레이(작업 표시줄 구석)" : "알림 영역";
     $("link-text").textContent = info.enabled
-      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. 창을 닫아도 앱은 트레이(작업 표시줄 구석)에서 계속 켜져 있어요."
+      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. 창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요."
       : "꺼져 있어요. 폰을 찾지도, 이 노트북을 알리지도 않아요. 다시 켜면 자동으로 연결돼요.";
-    $("link-error").hidden = !info.error;
+    $("link-error").hidden = !info.error || info.starting;
     $("link-error").textContent = info.error || "";
+    $("link-retry").hidden = !(info.enabled && !info.running && !info.starting);
+    $("localnet-hint").hidden = !(info.status && info.status.local_network_hint);
+    // 등록은 상시 연결이 켜져 있을 때만(등록 직후 자동 연결되려면 필요).
+    const canPair = info.enabled;
+    $("pair-needlink").hidden = canPair;
+    $("pair-pre").hidden = !canPair;
+    if (!pairRunning && !pairStarting) $("pair-start").disabled = !canPair;
     $("link-notray").hidden = info.tray !== false;
     const box = $("link-notices");
     box.replaceChildren();
@@ -358,8 +398,12 @@
       au.disabled = true; au.checked = false;
       $("autostart-state").textContent = "이 컴퓨터에서는 확인할 수 없어요";
     } else {
-      au.disabled = false; au.checked = info.autostart;
+      au.disabled = info.autostart_ok === false && !info.autostart; au.checked = info.autostart;
       $("autostart-state").textContent = info.autostart ? "켜짐" : "꺼짐";
+    }
+    if (info.autostart_ok === false && !info.autostart) {
+      $("autostart-msg").textContent = info.autostart_hint || "";
+      $("autostart-msg").hidden = !info.autostart_hint;
     }
     renderDeviceStates();
   }
@@ -379,6 +423,21 @@
     try { await invoke("link_set_enabled", { enabled: on }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
     await refreshLink();
   });
+  $("link-retry").addEventListener("click", async () => {
+    $("link-retry").disabled = true;
+    try { await invoke("link_retry"); } catch (e) { $("link-error").textContent = plainErr(e, GENERIC); $("link-error").hidden = false; }
+    await refreshLink();
+    setTimeout(() => { $("link-retry").disabled = false; }, 1500);
+  });
+  // 처음 창을 닫을 때의 안내(앱은 꺼지지 않는다). [알겠어요]를 누르면 창을 숨긴다.
+  const closeHint = () => { $("dialog-close-hint").hidden = false; $("close-hint-ok").focus(); };
+  if (window.__TAURI__ && window.__TAURI__.event) {
+    window.__TAURI__.event.listen("close-hint", closeHint).catch(() => {});
+  }
+  $("close-hint-ok").addEventListener("click", async () => {
+    $("dialog-close-hint").hidden = true;
+    try { await invoke("close_hint_ack"); } catch (_) {}
+  });
   $("autostart").addEventListener("change", async (e) => {
     const on = e.target.checked;
     e.target.disabled = true;
@@ -389,6 +448,10 @@
   });
   refreshLink();
   setInterval(() => { if (!document.hidden) refreshLink(); }, 2000);
+
+  invoke("app_os").then((v) => { os = v; document.body.dataset.os = v; refreshLink(); }).catch(() => {});
+  // 개발자 실험 화면은 dev-tools 빌드에서만 보인다(릴리스에는 명령 자체가 없다).
+  invoke("dev_tools_enabled").then((on) => { $("exp").hidden = !on; }).catch(() => {});
 
   const root = document.documentElement;
   const saved = localStorage.getItem("lb-theme") || "auto";

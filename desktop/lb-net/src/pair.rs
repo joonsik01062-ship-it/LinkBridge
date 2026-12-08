@@ -268,14 +268,16 @@ pub fn is_private_addr(ip: IpAddr) -> bool {
     }
 }
 
-/// 이 노트북의 LAN 주소(패킷은 보내지 않고 OS가 고르는 출발 주소만 본다). 사설 주소가 아니면 `None`.
+/// 이 노트북의 LAN 주소. OS가 경로로 고른 출발 주소(패킷은 보내지 않는다)를 보되, 그 주소가 VPN·도커 같은
+/// 가상 인터페이스에 있으면 버리고 Wi-Fi/이더넷의 사설 IPv4를 고른다([`crate::netsel::pick_lan_ip`]).
 pub fn detect_local_ip() -> Option<IpAddr> {
-    std::net::UdpSocket::bind("0.0.0.0:0")
+    let route = std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|s| s.connect("192.0.2.1:9").map(|_| s))
         .and_then(|s| s.local_addr())
         .ok()
         .map(|a| a.ip())
-        .filter(|ip| is_private_addr(*ip))
+        .filter(|ip| is_private_addr(*ip));
+    crate::netsel::pick_lan_ip(&crate::netsel::list_ifaces(), route)
 }
 
 struct RingVerifier;
@@ -1515,9 +1517,8 @@ impl PairSession {
             return Err("이미 눌렀어요".into());
         }
         *d = Some(same);
-        if !same {
-            ui.decided = Some(false);
-        }
+        // 누른 즉시 표시한다: 작업 스레드가 결정을 가져간 뒤 `decided`를 채우기 전의 틈에 두 번째 누름이 통과하지 않게.
+        ui.decided = Some(same);
         Ok(())
     }
 
@@ -1567,6 +1568,10 @@ const PORT_ERR: &str = "폰이 접속할 네트워크 포트를 열지 못했어
 fn bind_listener(port: u16) -> Result<TcpListener, String> {
     if port != 0 {
         return TcpListener::bind(("0.0.0.0", port)).map_err(|_| PORT_ERR.to_string());
+    }
+    // 시험(cfg(test))은 고정 포트를 시도하지 않는다: 병렬 시험이 같은 47810을 두고 다투면 간헐 실패가 난다.
+    if cfg!(test) {
+        return TcpListener::bind(("0.0.0.0", 0)).map_err(|_| PORT_ERR.to_string());
     }
     TcpListener::bind(("0.0.0.0", PREFERRED_PORT))
         .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))

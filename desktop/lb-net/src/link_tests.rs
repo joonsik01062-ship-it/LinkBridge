@@ -57,6 +57,7 @@ struct Env {
 
 fn opts(timing: LinkTiming) -> LinkOptions {
     LinkOptions {
+        skip_preferred_port: true,
         advertise_mdns: false,
         browse_mdns: false,
         timing,
@@ -1008,7 +1009,8 @@ fn device_info_forgery_is_rejected() {
     let mut info = a.info();
     info.device_id = b.id_str.clone();
     w.send(MsgType::DeviceInfo, &Message::DeviceInfo(info));
-    assert_ne!(w.expect_error(), 0);
+    // 결정 C: 본문 device_id가 지문이 가리키는 기기와 다르면 형식 오류(1004)가 아니라 인증 실패(2001).
+    assert_eq!(w.expect_error(), ErrorCode::AuthFailed.code());
     assert!(w.wait_closed(5).is_some());
     // (2) 등록된 기기 B의 인증서로 접속해 A라고 주장한다(헤더·본문 모두 A).
     let mut w = Wire::connect_raw(
@@ -1312,6 +1314,9 @@ fn second_connection_from_the_same_device_replaces_the_first() {
     let mut w2 = connected(&env, &phone);
     assert_eq!(w1.wait_closed(5), Some(Some("duplicate".into())));
     assert_eq!(env.peer_state(&phone.id_str), LinkState::Connected);
+    // 닫히는 옛 연결이 새 연결의 상태 줄(detail)을 "다른 연결로 바뀌었어요"로 되살리지 않는다.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(env.engine.status().peers[0].detail.is_none());
     // 오래된(10초 넘은) 연결도 새 연결로 바뀐다.
     env.advance(20_000);
     let mut w3 = connected(&env, &phone);
@@ -1945,4 +1950,728 @@ fn devices_added_or_removed_while_running_are_picked_up() {
     let _w = connected(&env, &phone);
     // 로컬에서만 지우면(보류 없이) 목록에서 빠지고 이 기기의 지문은 더 받지 않는다.
     env.store.remove_device(&phone.id_str).unwrap();
+}
+
+// ───────────────────────── 수정 2차: 경합·유예·연결 단위 request_id ─────────────────────────
+
+fn short_hello_timing() -> LinkTiming {
+    LinkTiming {
+        first_byte: Duration::from_millis(700),
+        ..fast()
+    }
+}
+
+fn discover(env: &Env, phone: &Phone, addr: SocketAddr) {
+    let id8 = lb_core::txt::id_prefix(&phone.id_str).unwrap();
+    let fp16: String = phone.id.fingerprint_hex().chars().take(16).collect();
+    env.engine.sh.on_discovered(
+        &format!("{id8}._linkbridge._tcp.local."),
+        &id8,
+        &fp16,
+        vec![addr.ip()],
+        addr.port(),
+    );
+}
+
+/// 항목 1: UNPAIR와 연결 성립이 겹쳤다. 연결(DEVICE_INFO 대기 중)이 아직 등록되기 전에 우리가 지웠다 ->
+/// 등록 직후 저장소를 다시 보고 그 연결로 UNPAIR를 보내 ACK를 받는다(보류가 남지 않는다).
+#[test]
+fn unpair_racing_with_connection_setup_is_delivered_on_that_connection() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 3);
+    let mut w = Wire::connect(&env, &phone).unwrap();
+    // 노트북의 DEVICE_INFO가 왔다 = 연결 처리가 시작됐지만 아직 등록 전(폰의 DEVICE_INFO를 기다림).
+    w.recv_until(5, |m| matches!(m, Message::DeviceInfo(_)))
+        .unwrap();
+    let rep = env.engine.unpair(&phone.id_str).unwrap();
+    assert_eq!(
+        rep,
+        UnpairReport {
+            removed: true,
+            sent_now: false
+        },
+        "아직 등록된 연결이 없어 바로는 못 보낸다"
+    );
+    let seq = env.event_seq();
+    w.send(MsgType::DeviceInfo, &Message::DeviceInfo(phone.info()));
+    let (h, m) = w
+        .recv_until(5, |m| matches!(m, Message::Unpair(_)))
+        .expect("이 연결로 UNPAIR가 와야 한다");
+    let Message::Unpair(u) = m else {
+        unreachable!()
+    };
+    assert_eq!(u.key_epoch, 3);
+    w.send_resp(
+        MsgType::Unpair,
+        &Message::UnpairAck(UnpairAck {
+            unpair_id: u.unpair_id,
+            ok: true,
+            in_reply_to: h.request_id,
+        }),
+    );
+    env.wait_event(seq, 5, |e| matches!(e, LinkEvent::UnpairAcked { .. }));
+    assert!(env.store.pending_unpairs(1).unwrap().is_empty());
+}
+
+/// 항목 1: 상대가 먼저 우리를 지운 경우(보류 없음)에는 경합으로 성립한 연결을 접는다.
+#[test]
+fn removed_without_pending_while_connecting_closes_the_connection() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = Wire::connect(&env, &phone).unwrap();
+    w.recv_until(5, |m| matches!(m, Message::DeviceInfo(_)))
+        .unwrap();
+    env.store.remove_device(&phone.id_str).unwrap();
+    w.send(MsgType::DeviceInfo, &Message::DeviceInfo(phone.info()));
+    assert!(w.wait_closed(5).is_some());
+    env.wait_threads_zero();
+    env.engine.refresh();
+    assert!(env.engine.status().peers.is_empty());
+}
+
+/// 항목 2: 큰 쪽(노트북)의 10초 유예는 "마지막으로 발견된 시각"부터 센다.
+#[test]
+fn big_side_grace_counts_from_the_last_discovery_not_from_losing_the_peer() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, true); // 폰이 작다: 노트북은 큰 쪽
+    phone.register(&env.store, 1);
+    env.engine.refresh();
+    let srv = PhoneServer::start(&phone, env.my_fp);
+    // 폰이 한참(10초 넘게) 안 보이다가 돌아왔다.
+    env.advance(60_000);
+    discover(&env, &phone, srv.addr);
+    assert!(
+        srv.accept(&phone, 2).is_none(),
+        "방금 발견됐으니 큰 쪽은 바로 걸지 않는다"
+    );
+    env.advance(11_000);
+    let mut w = srv
+        .accept(&phone, 8)
+        .expect("발견 뒤 10초가 지나면 큰 쪽도 건다");
+    w.hello(&phone);
+}
+
+/// 항목 2: 저장된 마지막 주소로 직접 거는 것도 큰 쪽은 유예 뒤.
+#[test]
+fn big_side_last_addr_direct_dial_also_waits_for_the_grace() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, true);
+    phone.register(&env.store, 1);
+    let srv = PhoneServer::start(&phone, env.my_fp);
+    env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
+    env.advance(5_000);
+    assert!(srv.accept(&phone, 1).is_none());
+    env.advance(6_000);
+    assert!(srv.accept(&phone, 8).is_some());
+}
+
+/// 항목 3(결정 A): request_id는 연결 단위 단조 증가다. 다른(살아 있는) 연결의 진행이 새 연결을 막지 않는다.
+#[test]
+fn request_ids_are_per_connection_so_a_fresh_connection_with_small_ids_is_accepted() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w1 = connected(&env, &phone);
+    for i in 0..3 {
+        w1.send(
+            MsgType::Ping,
+            &Message::Ping(Ping {
+                nonce: format!("p{i}"),
+                ts: None,
+            }),
+        );
+        w1.recv_until(5, |m| matches!(m, Message::Pong(_))).unwrap();
+    }
+    // 두 번째 연결은 더 작은 번호(5)로 시작한다. 예전 기기 단위 검사에서는 1007로 거부됐다.
+    let seq = env.event_seq();
+    let mut w2 = Wire::connect(&env, &phone).unwrap();
+    w2.rid = 5;
+    w2.hello(&phone);
+    env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Connected { .. }));
+    assert_eq!(w1.wait_closed(5), Some(Some("duplicate".into())));
+}
+
+/// 항목 3/19: 연결이 끝나면 마지막으로 받아들인 값이 기기별 하한이 되고(재시작 뒤에도), 다음 연결의 시작 때만 비교한다.
+#[test]
+fn request_id_floor_persists_and_is_checked_only_at_connection_start() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    w.rid += 700_000;
+    w.send(
+        MsgType::Ping,
+        &Message::Ping(Ping {
+            nonce: "a".into(),
+            ts: None,
+        }),
+    );
+    w.recv_until(5, |m| matches!(m, Message::Pong(_))).unwrap();
+    let seq = env.event_seq();
+    let last = w.send(MsgType::Bye, &Message::Bye(Bye { reason: None }));
+    env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Closed { .. }));
+    assert_eq!(env.store.link_meta(&phone.id_str).last_rid, Some(last));
+    // 다음 연결이 하한 이하 번호로 시작하면 1007(연결은 유지), 하한보다 크면 통과.
+    let mut w2 = Wire::connect(&env, &phone).unwrap();
+    w2.rid = 5;
+    w2.send(MsgType::DeviceInfo, &Message::DeviceInfo(phone.info()));
+    assert_eq!(w2.expect_error(), ErrorCode::RequestIdReused.code());
+    w2.rid = last + 10;
+    let seq2 = env.event_seq();
+    w2.send(MsgType::DeviceInfo, &Message::DeviceInfo(phone.info()));
+    env.wait_event(seq2, 5, |e| matches!(e, LinkEvent::Connected { .. }));
+}
+
+/// 항목 4: 상대가 우리 인증서를 거절하는 TLS 알림을 보내면(상대가 이 노트북을 지웠다) 문자열 비교 없이
+/// 알아보고 "인증 실패/상대가 해제함" 상태와 알림을 만든다.
+#[test]
+fn peer_that_rejects_our_certificate_shows_unpaired_state_and_notice() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, false); // 노트북이 먼저 건다
+    phone.register(&env.store, 1);
+    // 이 폰은 노트북 지문을 모른다(지웠다): 다른 지문만 허용.
+    let srv = PhoneServer::start(&phone, [9u8; 32]);
+    env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let _ = srv.accept(&phone, 1);
+        let st = env.engine.status();
+        if st.peers[0].state == LinkState::AuthFailed {
+            assert!(st.peers[0].text.contains("해제"));
+            assert!(st.notices.iter().any(|n| n.kind == "peer_rejected"));
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "해제됨 상태가 되지 않음: {:?}",
+            st.peers
+        );
+    }
+}
+
+#[test]
+fn cert_rejection_is_recognized_by_error_type_not_text() {
+    use rustls::AlertDescription as A;
+    let mk = |a| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            rustls::Error::AlertReceived(a),
+        )
+    };
+    for a in [A::CertificateRequired, A::BadCertificate, A::UnknownCA] {
+        assert!(is_cert_rejection(&mk(a)));
+    }
+    assert!(!is_cert_rejection(&mk(A::HandshakeFailure)));
+    assert!(!is_cert_rejection(&std::io::Error::other("unknown ca")));
+}
+
+/// 항목 5: ACK 전송이 실패해도(연결이 이미 끊김) 알림·이벤트는 먼저 만들어진다.
+#[test]
+fn peer_unpair_notice_is_made_before_the_ack_even_if_the_ack_cannot_be_sent() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 2);
+    let seq = env.event_seq();
+    let mut w = Wire::connect(&env, &phone).unwrap();
+    let uid = random_uuid().unwrap();
+    unpair_frame(&mut w, &uid, 2);
+    let _ = w.sock.shutdown(std::net::Shutdown::Both);
+    drop(w);
+    env.wait_event(seq, 5, |e| matches!(e, LinkEvent::PeerUnpaired { .. }));
+    assert!(env
+        .engine
+        .status()
+        .notices
+        .iter()
+        .any(|n| n.kind == "peer_unpaired"));
+    assert!(!env.store.has_device(&phone.id_str).unwrap());
+}
+
+/// 항목 6(결정 E): 해제 보류 전달은 번호가 큰 쪽이어도 유예 없이 즉시 건다.
+#[test]
+fn pending_unpair_is_dialed_immediately_even_by_the_bigger_device_id() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, true); // 노트북이 큰 쪽
+    phone.register(&env.store, 6);
+    let srv = PhoneServer::start(&phone, env.my_fp);
+    env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
+    env.engine.unpair(&phone.id_str).unwrap();
+    // 가짜 시계는 한 번도 앞으로 가지 않았다: 유예가 있었다면 걸지 않는다.
+    let mut w = srv.accept(&phone, 8).expect("유예 없이 건다");
+    let (h, m) = w.recv().unwrap();
+    let Message::Unpair(u) = m else {
+        panic!("{m:?}")
+    };
+    assert_eq!(u.key_epoch, 6);
+    w.send_resp(
+        MsgType::Unpair,
+        &Message::UnpairAck(UnpairAck {
+            unpair_id: u.unpair_id,
+            ok: true,
+            in_reply_to: h.request_id,
+        }),
+    );
+    assert!(w.wait_closed(5).is_some());
+}
+
+/// 항목 6: 해제할 때 마지막 주소를 보류에 저장하고, 다시 시작한 엔진도 그 주소로 직접 건다.
+#[test]
+fn pending_unpair_keeps_the_last_address_and_a_restarted_engine_dials_it() {
+    let store = new_store("pend-addr");
+    store.load_or_create_identity("x").unwrap();
+    let env = env_with(store.clone(), fast());
+    let phone = Phone::ordered(&env.my_id, true);
+    phone.register(&env.store, 2);
+    let srv = PhoneServer::start(&phone, env.my_fp);
+    env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
+    // 연결되기 전에 지우되 주소는 알고 있다: 보류에 주소가 남는다.
+    let addr_text = srv.addr.to_string();
+    let p = store
+        .remove_device_with_unpair(&phone.id_str, 5)
+        .unwrap()
+        .unwrap();
+    assert_eq!(p.last_addr.as_deref(), Some(addr_text.as_str()));
+    drop(env);
+    // 새 엔진(재시작): 발견(mDNS) 없이 보류에 저장된 주소로 건다.
+    let env2 = env_with(store, fast());
+    let mut w = srv
+        .accept(&phone, 8)
+        .expect("저장된 주소로 직접 걸어 전달한다");
+    let (_, m) = w.recv().unwrap();
+    assert!(matches!(m, Message::Unpair(_)));
+    drop(env2);
+}
+
+/// 항목 9: 잠자기 복귀 판단(벽시계와 단조시계의 차이)과, 복귀하면 모든 연결을 닫고 재시도를 처음부터.
+#[test]
+fn resume_detector_flags_a_wall_clock_gap_over_five_seconds() {
+    let mut d = ResumeDetector::new(1_000_000, 0);
+    assert!(!d.check(1_000_100, 100));
+    assert!(!d.check(1_004_000, 4_000));
+    // 단조시계는 1초만 갔는데 벽시계는 30초 흘렀다 = 잠자기.
+    assert!(d.check(1_034_000, 5_000));
+    assert!(!d.check(1_034_100, 5_100));
+    // 벽시계를 뒤로 돌려도(시간 보정) 큰 차이면 깬 것으로 본다.
+    assert!(d.check(1_000_000, 5_200));
+}
+
+#[test]
+fn resuming_closes_all_connections_and_resets_the_retry_counter() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    let seq = env.event_seq();
+    env.engine.sh.resumed();
+    let (ev, _) = env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Closed { .. }));
+    let LinkEvent::Closed { reason, .. } = ev else {
+        unreachable!()
+    };
+    assert!(reason.contains("잠자기"));
+    assert!(w.wait_closed(5).is_some());
+    let st = env.engine.status();
+    assert_eq!(st.peers[0].attempts, 0);
+}
+
+/// 항목 7: 중복 정리로 닫히는 옛 연결이 새 연결의 detail을 되살리지 않는 것은 기존 시험
+/// (`second_connection_from_the_same_device_replaces_the_first`)에서 확인한다.
+/// 항목 13: 핸드셰이크 자리는 번호로 관리해 종류가 달라도 다른 접속의 자리를 지우지 않는다.
+#[test]
+fn handshake_slots_are_tracked_by_token_not_by_ip() {
+    let env = env();
+    let sh = &env.engine.sh;
+    let ip: IpAddr = "192.168.5.5".parse().unwrap();
+    let a = sh.begin_handshake(ip).unwrap();
+    let b = sh.begin_handshake(ip).unwrap();
+    assert!(sh.begin_handshake(ip).is_none(), "같은 IP 2개 상한");
+    assert!(sh.reclassify_handshake(b, ip, HsKind::Pair));
+    // a를 반납해도 b(페어링)는 그대로여야 한다: 다른 접속이 같은 IP로 페어링 자리를 또 얻을 수 없다.
+    sh.end_handshake(a);
+    let c = sh.begin_handshake(ip).unwrap();
+    assert!(!sh.reclassify_handshake(c, ip, HsKind::Pair));
+    sh.end_handshake(b);
+    sh.end_handshake(c);
+    assert!(sh.st().handshaking.is_empty());
+}
+
+#[test]
+fn silent_tcp_connection_is_cut_by_the_short_first_byte_limit() {
+    let env = env_with_timing_new("fb", short_hello_timing());
+    let tcp = TcpStream::connect_timeout(&env.addr, Duration::from_secs(2)).unwrap();
+    let t = Instant::now();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut b = [0u8; 8];
+    let mut tcp = tcp;
+    let r = tcp.read(&mut b);
+    assert!(matches!(r, Ok(0) | Err(_)));
+    assert!(
+        t.elapsed() < Duration::from_millis(2500),
+        "첫 바이트 제한(0.7초)이 핸드셰이크 제한(3초)보다 먼저 끊어야 한다: {:?}",
+        t.elapsed()
+    );
+    env.wait_threads_zero();
+    assert!(env.engine.sh.st().handshaking.is_empty());
+}
+
+fn env_with_timing_new(tag: &str, timing: LinkTiming) -> Env {
+    let store = new_store(tag);
+    store.load_or_create_identity("LinkBridge-PC-01").unwrap();
+    env_with(store, timing)
+}
+
+#[test]
+fn oversized_client_hello_is_refused() {
+    let env = env();
+    let mut tcp = TcpStream::connect_timeout(&env.addr, Duration::from_secs(2)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    // TLS 핸드셰이크 레코드 헤더(길이 20000)로 시작하는 커다란 ClientHello 흉내.
+    let mut junk = vec![0x16, 0x03, 0x01, 0x4e, 0x20, 0x01, 0x00, 0x4e, 0x1c];
+    junk.extend(std::iter::repeat_n(0u8, 20_000));
+    let _ = tcp.write_all(&junk);
+    let mut b = [0u8; 64];
+    let r = tcp.read(&mut b);
+    assert!(matches!(r, Ok(_) | Err(_)));
+    env.wait_threads_zero();
+    assert!(env.engine.sh.st().handshaking.is_empty());
+}
+
+/// 항목 14(결정 F): ERROR 프레임은 응답 비트를 켜고 in_reply_to를 담는다.
+#[test]
+fn error_frames_carry_the_response_bit_and_in_reply_to() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    let rid = w.send(
+        MsgType::Ping,
+        &Message::Ping(Ping {
+            nonce: "x".repeat(40),
+            ts: None,
+        }),
+    );
+    let (h, m) = w.recv_until(5, |m| matches!(m, Message::Error(_))).unwrap();
+    assert!(h.flags.is_response());
+    let Message::Error(e) = m else { unreachable!() };
+    assert_eq!(e.in_reply_to, rid);
+    assert_eq!(e.code, ErrorCode::Malformed.code());
+}
+
+/// 항목 14: 인증 전에 비치명 프레임만 계속 보내 연결을 끌 수 없다.
+#[test]
+fn preauth_loop_cannot_be_dragged_out_with_non_fatal_frames() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = Wire::connect(&env, &phone).unwrap();
+    let t = Instant::now();
+    for i in 0..12u64 {
+        let body = Message::Error(ErrorMsg {
+            code: ErrorCode::Internal.code(),
+            name: "x".into(),
+            message: "x".into(),
+            in_reply_to: 0,
+            fatal: false,
+            details: None,
+            ts: None,
+        })
+        .encode()
+        .unwrap();
+        let f = encode_frame(
+            MsgType::Error,
+            Flags::control(),
+            w.sender,
+            w.rid + 1 + i,
+            &body,
+        )
+        .unwrap();
+        w.send_raw(&f); // 서버가 끊은 뒤의 쓰기 오류는 무시한다.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(w.wait_closed(5).is_some());
+    assert!(t.elapsed() < Duration::from_secs(4));
+}
+
+/// 항목 14/결정 A 후속: 상대가 1007로 거절하면 우리 카운터를 크게 건너뛴다. 같은 연결에서 두 번째면 다시 등록 안내.
+#[test]
+fn request_id_rejection_by_the_peer_bumps_our_counter_then_asks_to_reregister() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    let before = env.engine.sh.ids.peek();
+    let err = |rid: u64| {
+        Message::Error(ErrorMsg::new(
+            ErrorCode::RequestIdReused,
+            rid,
+            "request id reused",
+        ))
+    };
+    w.send_resp(MsgType::Error, &err(1));
+    let end = Instant::now() + Duration::from_secs(5);
+    while env.engine.sh.ids.peek() < before + RID_JUMP {
+        assert!(Instant::now() < end, "카운터가 올라가지 않음");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    w.send_resp(MsgType::Error, &err(2));
+    assert!(w.wait_closed(5).is_some());
+    let end = Instant::now() + Duration::from_secs(5);
+    while !env.engine.status().peers[0]
+        .detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("다시 등록")
+    {
+        assert!(Instant::now() < end, "다시 등록 안내가 나오지 않음");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 항목 14: 인증 후에는 헤더 5초 한도가 없다(프레임 하나에 30초만) -> 느린 폰의 느리게 오는 헤더도 받는다.
+#[test]
+fn after_auth_a_slowly_arriving_header_is_accepted() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    w.rid += 1;
+    let rid = w.rid;
+    let body = Message::Ping(Ping {
+        nonce: "slow".into(),
+        ts: None,
+    })
+    .encode()
+    .unwrap();
+    let f = encode_frame(MsgType::Ping, Flags::control(), w.sender, rid, &body).unwrap();
+    w.send_raw(&f[..10]);
+    std::thread::sleep(Duration::from_millis(1300)); // 시험 설정의 인증 전 헤더 한도(0.8초)보다 길다
+    w.send_raw(&f[10..]);
+    w.recv_until(5, |m| matches!(m, Message::Pong(_))).unwrap();
+}
+
+/// 항목 16: 문자 경계 안전 자르기.
+#[test]
+fn truncate_bytes_never_splits_a_character() {
+    for n in 1..40 {
+        for max in 0..(n * 3 + 2) {
+            let mut s = format!("a{}", "가".repeat(n));
+            truncate_bytes(&mut s, max);
+            assert!(s.len() <= max);
+            assert!(std::str::from_utf8(s.as_bytes()).is_ok());
+        }
+    }
+    let mut s = "한글".to_string();
+    truncate_bytes(&mut s, 4);
+    assert_eq!(s, "한");
+}
+
+/// 항목 16: 한글 features로 300바이트 경계가 문자 중간에 걸려도(여러 길이) 연결이 정상 성립한다.
+#[test]
+fn hangul_features_crossing_the_300_byte_summary_boundary_do_not_panic() {
+    let env = env();
+    for extra in 0..4 {
+        let phone = Phone::new();
+        phone.register(&env.store, 1);
+        let mut info = phone.info();
+        info.app_version = "9".repeat(1 + extra);
+        info.features = (0..32)
+            .map(|i| format!("{}{}", "기능", "가".repeat(10 + i % 3)))
+            .collect();
+        let seq = env.event_seq();
+        let mut w = Wire::connect(&env, &phone).unwrap();
+        w.send(MsgType::DeviceInfo, &Message::DeviceInfo(info));
+        let (ev, _) = env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Connected { .. }));
+        let LinkEvent::Connected { summary, .. } = ev else {
+            unreachable!()
+        };
+        assert!(summary.len() <= 300);
+        let seq = env.event_seq();
+        w.send(MsgType::Bye, &Message::Bye(Bye { reason: None }));
+        env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Closed { .. }));
+    }
+    assert_eq!(env.engine.status().active_threads, 0);
+}
+
+/// 항목 16: 연결 처리 중 패닉이 나도 스레드 카운터·등록·"연결하는 중" 표시가 정리되고 다음 연결이 된다.
+struct PanicHandler;
+impl FrameHandler for PanicHandler {
+    fn on_frame(&self, _d: &str, _t: MsgType, _f: Flags, _r: u64, _m: &Message) -> bool {
+        panic!("시험용 패닉");
+    }
+}
+
+#[test]
+fn a_panic_in_a_connection_thread_releases_counters_and_state() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    env.engine.set_handler(Some(Arc::new(PanicHandler)));
+    let mut w = connected(&env, &phone);
+    let seq = env.event_seq();
+    // 핵심이 모르는 요청(클립보드 등)을 보내 처리기를 부른다.
+    w.send(
+        MsgType::ClipboardUpdate,
+        &Message::Other(MsgType::ClipboardUpdate, serde_json::json!({"x": 1})),
+    );
+    env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Closed { .. }));
+    assert!(w.wait_closed(5).is_some());
+    env.wait_threads_zero();
+    let st = env.engine.status();
+    assert_eq!(st.active_threads, 0);
+    assert_ne!(st.peers[0].state, LinkState::Connected);
+    assert_ne!(st.peers[0].state, LinkState::Connecting);
+    // 엔진은 멀쩡하다: 처리기를 떼면 다시 연결된다.
+    env.engine.set_handler(None);
+    let _w2 = connected(&env, &phone);
+}
+
+/// 항목 19: 정상 PING 속도 제한·잘못된 프레임 누적 정책.
+#[test]
+fn ping_limiter_and_bad_counter_rules() {
+    let mut l = PingLimiter::default();
+    for _ in 0..PING_MAX_IN_WINDOW {
+        assert!(l.allow(1_000));
+    }
+    assert!(!l.allow(1_001));
+    assert!(l.allow(1_000 + PING_WINDOW_MS)); // 창이 지나면 다시 받는다
+    let mut b = BadCounter::default();
+    for i in 0..(MAX_BAD_FRAMES - 1) {
+        assert!(!b.record(u64::from(i)));
+    }
+    assert!(b.record(100), "창 안에서 한도에 닿으면 끊는다");
+    let mut b = BadCounter::default();
+    for i in 0..(MAX_BAD_FRAMES - 1) {
+        assert!(!b.record(u64::from(i) * 10));
+    }
+    assert!(!b.record(BAD_WINDOW_MS + 1_000), "창이 지나면 다시 센다");
+}
+
+#[test]
+fn repeated_malformed_pings_and_ping_floods_end_the_connection() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    for _ in 0..(MAX_BAD_FRAMES + 2) {
+        w.send(
+            MsgType::Ping,
+            &Message::Ping(Ping {
+                nonce: "y".repeat(40),
+                ts: None,
+            }),
+        );
+    }
+    assert!(w.wait_closed(5).is_some(), "잘못된 PING 반복도 한도가 있다");
+    env.wait_threads_zero();
+    // 정상 PING 폭주(가짜 시계가 멈춰 있어 같은 창 안): 10개까지 답하고 이후는 잘못된 프레임으로 센다.
+    let phone2 = Phone::new();
+    phone2.register(&env.store, 1);
+    let mut w2 = connected(&env, &phone2);
+    for i in 0..(PING_MAX_IN_WINDOW + MAX_BAD_FRAMES as usize + 3) {
+        w2.send(
+            MsgType::Ping,
+            &Message::Ping(Ping {
+                nonce: format!("n{i}"),
+                ts: None,
+            }),
+        );
+    }
+    assert!(w2.wait_closed(5).is_some());
+}
+
+/// 항목 21: 광고 주소의 "순서"만 달라진 것은 변경이 아니다(백오프를 건너뛰지 않는다). 집합이 바뀌면 앞당긴다.
+#[test]
+fn address_order_change_alone_does_not_bypass_the_backoff_but_a_new_address_does() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, true);
+    phone.register(&env.store, 1);
+    env.engine.refresh();
+    let id8 = lb_core::txt::id_prefix(&phone.id_str).unwrap();
+    let fp16: String = phone.id.fingerprint_hex().chars().take(16).collect();
+    let a1: IpAddr = "192.168.7.20".parse().unwrap();
+    let a2: IpAddr = "192.168.7.21".parse().unwrap();
+    let call = |v: Vec<IpAddr>| {
+        env.engine
+            .sh
+            .on_discovered("x._linkbridge._tcp.local.", &id8, &fp16, v, 47810)
+    };
+    call(vec![a1, a2]);
+    let far = env.engine.sh.now() + 60_000;
+    let set_wait = || {
+        let mut st = env.engine.sh.st();
+        let p = st.peers.get_mut(&phone.id_str).unwrap();
+        p.attempts = 4;
+        p.next_attempt_ms = far;
+        p.dialing = true; // 시험 중 실제로 걸지 않게
+    };
+    set_wait();
+    call(vec![a2, a1]);
+    {
+        let st = env.engine.sh.st();
+        let p = &st.peers[&phone.id_str];
+        assert_eq!((p.attempts, p.next_attempt_ms), (4, far));
+    }
+    call(vec![a2, a1, "192.168.7.22".parse().unwrap()]);
+    let st = env.engine.sh.st();
+    let p = &st.peers[&phone.id_str];
+    assert_eq!(p.attempts, 0);
+    assert!(p.next_attempt_ms < far);
+}
+
+#[test]
+fn local_network_hint_rules() {
+    // 맥: 연결 없이 45초 이상 탐색했는데 한 번도 못 찾음.
+    assert!(needs_local_network_hint(
+        true,
+        Some(46_000),
+        false,
+        false,
+        true,
+        false
+    ));
+    assert!(!needs_local_network_hint(
+        true,
+        Some(10_000),
+        false,
+        false,
+        true,
+        false
+    ));
+    assert!(!needs_local_network_hint(
+        true,
+        Some(60_000),
+        true,
+        false,
+        true,
+        false
+    ));
+    assert!(!needs_local_network_hint(
+        true,
+        Some(60_000),
+        false,
+        true,
+        true,
+        false
+    ));
+    assert!(!needs_local_network_hint(
+        true,
+        Some(60_000),
+        false,
+        false,
+        false,
+        false
+    ));
+    assert!(!needs_local_network_hint(
+        false,
+        Some(60_000),
+        false,
+        false,
+        true,
+        false
+    ));
+    // mDNS 데몬 오류는 OS를 가리지 않고 안내한다.
+    assert!(needs_local_network_hint(
+        false, None, false, false, true, true
+    ));
 }

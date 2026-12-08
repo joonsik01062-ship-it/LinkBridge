@@ -6,7 +6,7 @@
 <title>LinkBridge</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-os="other">
 <div class="app">
   <nav class="list" aria-label="메뉴">
     <h1>LinkBridge</h1>
@@ -17,19 +17,43 @@
   <main class="detail">
     <section id="devices" class="view">
       <h2>기기</h2>
+      <p id="summary" class="summary" role="status" aria-live="polite">상태를 확인하는 중…</p>
+      <div id="dialog-close-hint" class="card modal" role="alertdialog" aria-labelledby="chh" hidden>
+        <h3 id="chh">창을 닫아도 앱은 꺼지지 않아요</h3>
+        <p>LinkBridge는 창을 닫으면 <span data-only="mac">화면 위쪽 <b>메뉴 막대</b></span><span data-only="windows">작업 표시줄 구석의 <b>트레이</b></span><span data-only="other">알림 영역</span>에 남아서 폰과 계속 연결돼요. 완전히 끝내려면 그 아이콘의 메뉴에서 <b>[끝내기]</b>를 누르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
+        <div class="row"><button id="close-hint-ok">알겠어요</button></div>
+      </div>
       <div class="card" id="link-card">
         <label class="switch-row">
           <input type="checkbox" id="link-switch" role="switch" disabled>
           <span class="switch-label"><b>상시 연결</b> <span id="link-state" class="note">확인하는 중…</span></span>
         </label>
-        <p class="note" id="link-text">등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 창을 닫아도 앱은 트레이(작업 표시줄 구석)에서 계속 켜져 있어요.</p>
+        <p class="note" id="link-text">등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요.</p>
         <p class="note warn" id="link-error" role="status" hidden></p>
+        <div class="row"><button id="link-retry" class="secondary" hidden>다시 시도</button></div>
         <p class="note warn" id="link-notray" hidden>이 컴퓨터에서는 트레이 아이콘을 만들지 못했어요. 그래서 창을 닫으면 앱이 끝나요.</p>
+        <details class="fw help" id="mac-help" data-only="mac">
+          <summary>맥에서 처음 실행할 때 (7가지)</summary>
+          <ol class="help-list">
+            <li><b>"확인되지 않은 개발자" 경고</b>: 이 앱은 Apple 공증을 받지 않았어요. 앱을 <b>Control 키를 누른 채 클릭 &gt; 열기</b>로 처음 한 번 열어 주세요. 막히면 <b>시스템 설정 &gt; 개인정보 보호 및 보안</b> 아래쪽의 <b>[그래도 열기]</b>를 누르세요.</li>
+            <li><b>응용 프로그램 폴더로 옮기기</b>: 다운로드 폴더에서 바로 쓰지 말고 앱을 <b>응용 프로그램</b> 폴더로 끌어다 놓으세요. 로그인 때 자동 시작도 그래야 켤 수 있어요.</li>
+            <li><b>키체인 팝업</b>: "LinkBridge가 키체인을 쓰려고 해요"가 뜨면 맥 로그인 암호를 넣고 <b>[항상 허용]</b>을 누르세요. [허용]만 누르면 앱을 켤 때마다 다시 물어요.</li>
+            <li><b>"로컬 네트워크" 허용</b>: 폰을 찾으려면 허용해야 해요. 놓쳤다면 <b>시스템 설정 &gt; 개인정보 보호 및 보안 &gt; 로컬 네트워크</b>에서 LinkBridge를 켜세요.</li>
+            <li><b>방화벽 팝업</b>: "들어오는 연결을 허용할까요?"가 뜨면 <b>[허용]</b>을 누르세요.</li>
+            <li><b>메뉴 막대 아이콘</b>: 창을 닫아도 화면 위쪽 메뉴 막대에 남아 폰과 계속 연결돼요. 완전히 끝내려면 아이콘 메뉴의 [끝내기] 또는 Cmd+Q.</li>
+            <li><b>자동 시작</b>: [설정]에서 켜면 시스템 설정 &gt; 일반 &gt; <b>로그인 항목</b>에 LinkBridge가 들어가요. 거기서 끌 수도 있어요.</li>
+          </ol>
+        </details>
+        <div class="notice" id="localnet-hint" role="status" data-only="mac" hidden>
+          <span><b>폰이 하나도 안 보여요.</b> 맥이 이 앱의 "로컬 네트워크" 접근을 막고 있을 수 있어요. <b>시스템 설정 &gt; 개인정보 보호 및 보안 &gt; 로컬 네트워크</b>에서 LinkBridge를 켜 주세요. 그래도 안 되면 아래 [폰 등록하기]의 <b>[코드로 등록]</b> 방법은 주소를 직접 입력하므로 이 허용 없이도 돼요.</span>
+        </div>
         <div id="link-notices"></div>
       </div>
       <div class="card" id="pair-card">
         <h3>폰 등록하기</h3>
         <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다려요.</p>
+        <p class="note" id="pair-pre">등록한 뒤 자동으로 연결되려면 <b>상시 연결</b>이 켜져 있어야 해요.</p>
+        <p class="note warn" id="pair-needlink" hidden>위쪽 <b>[상시 연결]</b>을 켜면 등록할 수 있어요. (꺼져 있으면 등록해도 폰과 연결되지 않아요)</p>
         <div id="id-broken" class="id-broken" hidden>
           <p class="warn"><b>이 노트북의 기기 정보가 불완전해요.</b> 보안 저장소가 초기화됐거나 파일이 손상됐을 수 있어요. 이 상태로는 폰을 등록할 수 없어요.</p>
           <button id="id-reset" class="danger">초기화하고 다시 시작</button>
@@ -83,10 +107,12 @@
         <details class="fw help">
           <summary>폰이 연결을 못 할 때</summary>
           <ul class="help-list">
+            <li data-only="mac">맥에서는 처음 실행할 때 <b>"로컬 네트워크" 허용 팝업</b>이 떠요. 허용하지 않았거나 놓쳤다면 <b>시스템 설정 &gt; 개인정보 보호 및 보안 &gt; 로컬 네트워크</b>에서 LinkBridge를 켜 주세요.</li>
+            <li data-only="mac">맥 <b>방화벽</b>이 켜져 있으면 "들어오는 연결을 허용할까요?" 팝업이 떠요. <b>[허용]</b>을 눌러 주세요. 놓쳤다면 <b>시스템 설정 &gt; 네트워크 &gt; 방화벽 &gt; 옵션</b>에서 LinkBridge를 <b>들어오는 연결 허용</b>으로 바꾸세요.</li>
             <li>폰과 이 노트북이 <b>같은 Wi-Fi(같은 공유기)</b>에 있는지 확인하세요. 모바일 데이터만 쓰는 폰은 연결할 수 없어요.</li>
             <li>카페·학교 같은 <b>공용 Wi-Fi</b>나, 공유기의 <b>기기 간 통신 차단(AP 격리·게스트 네트워크)</b>이 켜져 있으면 폰이 노트북을 찾지 못해요. 집·개인 공유기에서 해 보세요.</li>
             <li><b>VPN</b>을 켜 두면 화면의 주소가 실제 Wi-Fi 주소와 달라질 수 있어요. VPN을 끄고 [다시 등록하기]를 눌러 보세요.</li>
-            <li><b>Windows</b>는 방화벽이 폰의 접속을 막을 수 있어요. 아래 명령을 관리자 권한 명령 프롬프트에서 실행하면 같은 Wi-Fi(개인 네트워크)에서만 허용해요. 화면 주소 뒤의 숫자가 47810이 아니면 localport를 그 숫자로 바꾸세요.
+            <li data-only="windows"><b>Windows</b>는 방화벽이 폰의 접속을 막을 수 있어요. 아래 명령을 관리자 권한 명령 프롬프트에서 실행하면 같은 Wi-Fi(개인 네트워크)에서만 허용해요. 화면 주소 뒤의 숫자가 47810이 아니면 localport를 그 숫자로 바꾸세요.
               <pre class="out">netsh advfirewall firewall add rule name="LinkBridge pair" dir=in action=allow protocol=TCP localport=47810 profile=private remoteip=localsubnet</pre>
               끝나면 이렇게 지울 수 있어요.
               <pre class="out">netsh advfirewall firewall delete rule name="LinkBridge pair"</pre>
@@ -96,7 +122,18 @@
       </div>
       <div class="card">
         <h3>등록된 기기 <span class="note" id="dev-count"></span></h3>
-        <p class="note">🟢 연결됨 · 🟡 연결 중 · ⚪ 꺼져 있거나 못 찾음. 폰과 노트북이 같은 Wi-Fi에 있고 폰의 LinkBridge 앱이 켜져 있으면 자동으로 연결돼요. 파일 보내기 같은 기능은 아직 준비 중이에요.</p>
+        <p class="note">🟢 연결됨 · 🟡 연결 중 · ⚪ 연결 안 됨(이유가 아래에 한 줄로 나와요). 파일 보내기 같은 기능은 아직 준비 중이에요.</p>
+        <details id="check-box" class="fw help" hidden>
+          <summary>확인할 것 (⚪ 연결 안 됨일 때)</summary>
+          <ul class="help-list">
+            <li>폰의 LinkBridge 앱이 <b>켜져 있고</b>, 폰의 <b>상시 연결</b>도 켜져 있나요?</li>
+            <li>폰과 이 노트북이 <b>같은 Wi-Fi(같은 공유기)</b>에 있나요? 모바일 데이터만 쓰면 연결할 수 없어요.</li>
+            <li>VPN이나 공용·게스트 Wi-Fi(기기 간 통신 차단)를 쓰고 있다면 끄고 다시 해 보세요.</li>
+            <li>위의 <b>[상시 연결]</b>이 켜져 있나요?</li>
+            <li data-only="mac">맥: <b>시스템 설정 &gt; 개인정보 보호 및 보안 &gt; 로컬 네트워크</b>에서 LinkBridge가 켜져 있나요? 방화벽 팝업에서 [허용]을 눌렀나요?</li>
+            <li>"상대가 연결을 해제했어요"가 보이면 폰에서 이 노트북이 지워진 거예요. 이 노트북의 기기를 지우고 [폰 등록하기]로 다시 등록하세요.</li>
+          </ul>
+        </details>
         <ul id="dev-list" class="dev-list"></ul>
         <p id="dev-empty" class="note">아직 등록된 기기가 없어요.</p>
         <p id="dev-msg" class="note" role="status" hidden></p>
@@ -104,7 +141,6 @@
           <h3>해제 알림을 기다리는 폰</h3>
           <ul id="pending-list" class="dev-list"></ul>
         </div>
-        <p class="note">[이 노트북에서 삭제]를 누르면 이 노트북의 목록에서 지우고, 폰에도 "등록을 해제했어요"라고 알려요. 폰이 꺼져 있거나 다른 곳에 있으면 알림을 맡아 두었다가 폰이 다시 연결될 때 알려요(최대 30일). 그 사이 이 노트북은 그 폰의 연결을 받지 않아요.</p>
       </div>
     </section>
 
@@ -125,12 +161,12 @@
       </label>
       <label class="switch-row">
         <input type="checkbox" id="autostart" role="switch" disabled>
-        <span class="switch-label"><b>컴퓨터를 켜면 LinkBridge도 자동으로 시작</b> <span id="autostart-state" class="note"></span></span>
+        <span class="switch-label"><b><span data-only="mac">로그인할 때 LinkBridge 자동 시작 (시스템 설정 &gt; 일반 &gt; 로그인 항목)</span><span data-only="windows">컴퓨터를 켜면 LinkBridge도 자동으로 시작</span><span data-only="other">로그인할 때 LinkBridge 자동 시작</span></b> <span id="autostart-state" class="note"></span></span>
       </label>
-      <p class="note">켜 두면 로그인할 때 창 없이 트레이에서 조용히 시작해서 폰을 자동으로 찾아요. 앱을 완전히 끝내려면 트레이 아이콘 메뉴의 [끝내기]를 쓰세요(창의 X 버튼은 창만 숨겨요).</p>
+      <p class="note">켜 두면 로그인할 때 창 없이 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 조용히 시작해서 폰을 자동으로 찾아요. 앱을 완전히 끝내려면 그 아이콘 메뉴의 [끝내기]를 쓰세요(창의 X 버튼은 창만 숨겨요).</p>
       <p class="note warn" id="autostart-msg" role="status" hidden></p>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
-      <details id="exp">
+      <details id="exp" hidden>
         <summary>실험 (개발용) · 일반 등록은 [기기] 탭을 쓰세요</summary>
         <p class="note"><b>일반 등록은 [기기] 탭을 쓰세요.</b> 이 실험 화면은 개발자 확인용이에요.</p>
         <p class="note warn">1단계 기술 검증용입니다. 맥 키체인·방화벽·mDNS는 <b>실기기 미검증</b>입니다. 개인키는 화면에 표시하지 않습니다.</p>

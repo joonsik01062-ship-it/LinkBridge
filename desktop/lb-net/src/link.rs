@@ -4,7 +4,7 @@
 //!   `lb/1`은 여기서, `lb-pair/1`은 페어링 모드의 [`PairDoor`]로 넘긴다. 같은 포트·같은 mDNS 광고다.
 //! * **지문 고정 = 등록된 기기 목록**: 핸드셰이크 단계에서 목록에 없는 지문은 끊고(프레임을 읽지 않는다),
 //!   해제했고 UNPAIR가 아직 전달되지 않은(보류) 기기의 지문은 받아서 **첫 프레임으로 UNPAIR만** 보낸다.
-//! * **누가 먼저 거는가**(규격 4.6 "연결 시작 규칙"): `device_id`(16바이트)가 **작은 쪽**이 상대를 발견하는
+//! * **누가 먼저 거는가**(규격 3.3 "누가 먼저 거는가"): `device_id`(16바이트)가 **작은 쪽**이 상대를 발견하는
 //!   즉시 건다. **큰 쪽은 상대를 알고도 [`LinkTiming::dial_grace`](10초) 동안 연결이 없을 때만** 건다.
 //!   동시에 두 연결이 생기면 [`duplicate_winner`] 규칙으로 양쪽이 같은 연결을 남긴다.
 //! * 연결마다 스레드 하나, 모든 소켓에 핸드셰이크·헤더·본문·유휴 시간 제한과 읽기 한도, 스레드 상한이 있다.
@@ -13,6 +13,7 @@
 use crate::appstore::{AppStore, DeviceRecord, FpClass, PeerUnpairOutcome, PendingUnpair};
 use crate::cert::{spki_of_cert, Identity};
 use crate::mdns::{Advertiser, TxtParams};
+use crate::netsel;
 use crate::pair::{clean_peer_name, detect_local_ip, is_private_addr, MonotonicClock, PairDoor};
 use crate::tls::{client_config, lb_server_config, pair_server_config};
 use crate::{ALPN_LB, ALPN_PAIR, SERVICE_TYPE};
@@ -27,7 +28,7 @@ use lb_core::{
     util::uuid_to_bytes,
     version::negotiate,
 };
-use mdns_sd::{ServiceDaemon, ServiceEvent};
+use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent};
 use rustls::pki_types::ServerName;
 use rustls::server::Acceptor;
 use rustls::{ClientConnection, ServerConnection, StreamOwned};
@@ -35,6 +36,7 @@ use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc, Arc, Mutex, MutexGuard,
@@ -45,11 +47,26 @@ use std::time::{Duration, Instant};
 pub const PREFERRED_PORT: u16 = crate::pair::PREFERRED_PORT;
 /// 연결 처리 스레드 상한(들어온 연결 + 우리가 건 연결 합계). 넘는 새 접속은 TLS 전에 끊는다.
 pub const MAX_CONN_THREADS: usize = 24;
-/// ClientHello·TLS 핸드셰이크가 진행 중인 접속 상한과 같은 IP 상한(규격 1.4: `lb/1` 최대 4개).
+/// ClientHello·TLS 핸드셰이크가 진행 중인 접속 상한(종류를 가리기 전의 전체)과 같은 IP 상한.
+/// 규격 1.4 표와 같은 값(6개·같은 IP 2개)이다. 근거: 등록 기기가 최대 8대이고 각자 재연결·중복 연결이
+/// 겹칠 수 있으며, 슬롯을 오래 쥐는 접속은 첫 바이트 3초·핸드셰이크 10초 제한이 끊는다.
 const MAX_HANDSHAKING: usize = 6;
 const MAX_HANDSHAKING_PER_IP: usize = 2;
 /// 같은 포트로 오는 `lb-pair/1` 핸드셰이크 상한(규격 1.4: 최대 2개·같은 IP 1개).
 const MAX_PAIR_HANDSHAKING: usize = 2;
+/// ClientHello로 읽는 바이트 상한(규격 1.4). 정상 ClientHello는 1 KiB 안팎이며 이보다 크면 끊는다.
+pub const MAX_CLIENT_HELLO_BYTES: usize = 16 * 1024;
+/// 상대가 request_id를 거절했을 때 우리 카운터를 건너뛰는 크기.
+const RID_JUMP: u64 = 1 << 20;
+/// 정상 PING을 받아 주는 속도: 이 시간 안에 이 개수까지. 넘는 PING은 응답하지 않고 잘못된 프레임으로 센다.
+const PING_WINDOW_MS: u64 = 5_000;
+const PING_MAX_IN_WINDOW: usize = 10;
+/// 잘못된 프레임을 세는 창(이 시간이 지나면 처음부터 다시 센다).
+const BAD_WINDOW_MS: u64 = 60_000;
+/// 인증 전(DEVICE_INFO 이전)에 받아 줄 수 있는 비치명 프레임 수(그 이상이면 끊는다).
+const MAX_PREAUTH_FRAMES: u32 = 4;
+/// 벽시계와 단조시계의 차이가 이만큼 벌어지면 잠자기에서 깬 것으로 본다.
+const RESUME_GAP_MS: u64 = 5_000;
 /// 동시에 우리가 걸고 있는 연결 상한.
 const MAX_DIALS: usize = 8;
 /// 읽기 버퍼 상한: 헤더 + 데이터 프레임 최대 1 MiB + 한 번 읽은 덩어리 여유.
@@ -69,7 +86,10 @@ const MAX_NOTICES: usize = 16;
 pub struct LinkTiming {
     /// TLS 핸드셰이크(ClientHello 포함) 완료 제한.
     pub handshake: Duration,
-    /// 헤더 첫 바이트가 온 뒤 34바이트를 다 받는 제한.
+    /// 접속한 뒤 ClientHello의 첫 바이트가 오기까지의 제한(슬롯을 빈손으로 쥐는 접속을 빨리 끊는다).
+    pub first_byte: Duration,
+    /// 인증 전: 프레임 첫 바이트가 온 뒤 34바이트 헤더를 다 받는 제한. 인증 후에는 적용하지 않고
+    /// 프레임 하나 전체에 `body`(30초)만 적용한다(느린 폰 허용, 규격 1.4).
     pub header: Duration,
     /// 헤더를 받은 뒤 본문을 다 받는 제한(인증 전).
     pub preauth_body: Duration,
@@ -94,7 +114,7 @@ pub struct LinkTiming {
     pub stable_after: Duration,
     /// 내가 보낸 UNPAIR의 ACK를 기다리는 제한.
     pub unpair_ack: Duration,
-    /// 같은 기기와 두 연결이 사실상 동시에 생겼다고 보는 시간(규격 4.6 연결 시작 규칙).
+    /// 같은 기기와 두 연결이 사실상 동시에 생겼다고 보는 시간(규격 4.6-5 중복 연결 규칙, 3.3).
     pub duplicate_window: Duration,
     /// 이 노트북의 네트워크 주소가 바뀌었는지 보는 주기.
     pub net_check: Duration,
@@ -106,6 +126,7 @@ impl Default for LinkTiming {
     fn default() -> Self {
         LinkTiming {
             handshake: Duration::from_secs(10),
+            first_byte: Duration::from_secs(3),
             header: Duration::from_secs(5),
             preauth_body: Duration::from_secs(10),
             body: Duration::from_secs(30),
@@ -130,6 +151,9 @@ impl Default for LinkTiming {
 pub struct LinkOptions {
     /// 0이면 [`PREFERRED_PORT`]를 먼저 시도하고 안 되면 임의 포트. 0이 아니면 그 포트만.
     pub port: u16,
+    /// 시험 전용: `port`가 0이어도 고정 포트(47810)를 시도하지 않고 빈 임의 포트를 쓴다(병렬 시험 간 경합 방지).
+    #[cfg(any(test, feature = "open-pin-test"))]
+    pub skip_preferred_port: bool,
     /// mDNS 광고(`m=ready`, 페어링 모드면 `m=pairing`).
     pub advertise_mdns: bool,
     /// mDNS 탐색(등록된 기기가 연결돼 있지 않을 때만 켠다).
@@ -146,6 +170,8 @@ impl Default for LinkOptions {
     fn default() -> Self {
         LinkOptions {
             port: 0,
+            #[cfg(any(test, feature = "open-pin-test"))]
+            skip_preferred_port: false,
             advertise_mdns: true,
             browse_mdns: true,
             timing: LinkTiming::default(),
@@ -279,7 +305,106 @@ impl Heartbeat {
     }
 }
 
-/// 같은 기기와 연결이 둘이 됐을 때 남길 쪽(규격 4.6 연결 시작 규칙).
+/// 정상 PING 속도 제한(창 안에 최대 N개). 순수 규칙이라 시계 값만 받는다.
+#[derive(Debug, Default)]
+pub struct PingLimiter {
+    times: VecDeque<u64>,
+}
+
+impl PingLimiter {
+    /// 이 PING을 받아 줄지. 못 받으면 false(응답하지 않고 잘못된 프레임으로 센다).
+    pub fn allow(&mut self, now_ms: u64) -> bool {
+        while self
+            .times
+            .front()
+            .is_some_and(|t| now_ms.saturating_sub(*t) >= PING_WINDOW_MS)
+        {
+            self.times.pop_front();
+        }
+        if self.times.len() >= PING_MAX_IN_WINDOW {
+            return false;
+        }
+        self.times.push_back(now_ms);
+        true
+    }
+}
+
+/// 한 연결의 잘못된(비치명) 프레임 누적 정책: 60초 창 안에서 20개가 쌓이면 끊는다. 창이 지나면 다시 센다
+/// (오래 켜 둔 연결이 드문 오류로 언젠가 끊기지 않게, 폭주는 짧은 시간에 잡는다).
+#[derive(Debug, Default)]
+pub struct BadCounter {
+    count: u32,
+    window_start: u64,
+}
+
+impl BadCounter {
+    /// 잘못된 프레임 하나를 센다. 한도를 넘었으면 true(끊어야 함).
+    pub fn record(&mut self, now_ms: u64) -> bool {
+        if self.count == 0 || now_ms.saturating_sub(self.window_start) >= BAD_WINDOW_MS {
+            self.count = 0;
+            self.window_start = now_ms;
+        }
+        self.count += 1;
+        self.count >= MAX_BAD_FRAMES
+    }
+}
+
+/// 잠자기 복귀 판단: 벽시계가 흐른 시간과 단조시계가 흐른 시간의 차이가 `RESUME_GAP_MS`를 넘으면 true.
+#[derive(Debug)]
+pub struct ResumeDetector {
+    last_wall: u64,
+    last_mono: u64,
+}
+
+impl ResumeDetector {
+    pub fn new(wall_ms: u64, mono_ms: u64) -> Self {
+        ResumeDetector {
+            last_wall: wall_ms,
+            last_mono: mono_ms,
+        }
+    }
+
+    pub fn check(&mut self, wall_ms: u64, mono_ms: u64) -> bool {
+        // 벽시계가 뒤로 가도(시각 보정) 차이로 본다.
+        let dw = wall_ms as i128 - self.last_wall as i128;
+        let dm = mono_ms as i128 - self.last_mono as i128;
+        self.last_wall = wall_ms;
+        self.last_mono = mono_ms;
+        (dw - dm).unsigned_abs() > RESUME_GAP_MS as u128
+    }
+}
+
+/// 바이트 수 `max` 이내로 문자 경계에서 자른다(문자 중간을 자르면 패닉이 나는 `String::truncate` 대신).
+pub fn truncate_bytes(s: &mut String, max: usize) {
+    if s.len() <= max {
+        return;
+    }
+    let mut end = max;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+}
+
+/// 상대가 우리 인증서를 거절했다는 TLS 알림인지(상대가 우리를 지웠을 때): 문자열이 아니라 오류 형식으로 본다.
+pub fn is_cert_rejection(e: &std::io::Error) -> bool {
+    use rustls::AlertDescription as A;
+    let Some(inner) = e.get_ref() else {
+        return false;
+    };
+    matches!(
+        inner.downcast_ref::<rustls::Error>(),
+        Some(rustls::Error::AlertReceived(
+            A::CertificateRequired
+                | A::BadCertificate
+                | A::UnknownCA
+                | A::CertificateUnknown
+                | A::AccessDenied
+        ))
+    )
+}
+
+/// 같은 기기와 연결이 둘이 됐을 때 남길 쪽(규격 4.6-5 중복 연결 규칙, 3.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Winner {
     Old,
@@ -324,6 +449,8 @@ pub enum LinkState {
     Connected,
     /// 연결이 없다: 꺼져 있거나 못 찾음, 또는 재시도 대기.
     Disconnected,
+    /// 상대가 우리 인증서를 거절했다(상대가 이 노트북을 지웠을 가능성이 크다). 다시 등록해야 한다.
+    AuthFailed,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -355,7 +482,7 @@ pub struct PendingView {
 #[derive(Debug, Clone, Serialize)]
 pub struct Notice {
     pub id: u64,
-    /// peer_unpaired / version_mismatch
+    /// peer_unpaired / version_mismatch / peer_rejected
     pub kind: &'static str,
     pub device_id: String,
     pub name: String,
@@ -373,6 +500,8 @@ pub struct LinkStatus {
     pub pending_unpair: Vec<PendingView>,
     pub notices: Vec<Notice>,
     pub active_threads: usize,
+    /// 맥: 한참 찾았는데 등록한 폰이 하나도 안 보이거나 mDNS 오류가 났다. "로컬 네트워크" 허용을 안내한다.
+    pub local_network_hint: bool,
 }
 
 /// 시험·CLI·화면이 읽는 이벤트.
@@ -461,6 +590,14 @@ enum End {
     UnpairNoAck,
     /// 상대가 이미 해제된 기기로 재전송한 UNPAIR에 ACK만 했다.
     AckedOnly,
+    /// 상대가 TLS 단계에서 우리 인증서를 거절했다(상대가 이 노트북을 지웠을 수 있다).
+    PeerRejected,
+    /// 잠자기에서 깨어나 모든 연결을 닫고 다시 시작한다.
+    Resumed,
+    /// 우리가 상대의 연결 시작 전에 해제했다(경합): 연결을 접는다.
+    RemovedMeanwhile,
+    /// 상대가 우리 요청 번호를 계속 거절한다(카운터를 건너뛰어도): 다시 등록해야 한다.
+    RidRejected,
 }
 
 impl End {
@@ -491,6 +628,10 @@ impl End {
             End::UnpairDelivered => "해제를 상대에게 알렸어요".into(),
             End::UnpairNoAck => "해제 알림의 확인을 받지 못했어요".into(),
             End::AckedOnly => "이미 해제된 기기의 요청에 확인만 했어요".into(),
+            End::PeerRejected => "상대가 연결을 해제했어요. 다시 등록이 필요해요".into(),
+            End::Resumed => "잠자기에서 깨어나 다시 연결해요".into(),
+            End::RemovedMeanwhile => "이 기기를 지워서 연결을 닫았어요".into(),
+            End::RidRejected => "상대가 이 노트북의 요청 번호를 계속 거절해요. 폰에서 이 노트북을 지우고 다시 등록해 주세요.".into(),
         }
     }
 
@@ -554,12 +695,32 @@ impl Tls {
     }
 }
 
+/// 핸드셰이크 실패 종류.
+#[derive(Debug)]
+enum HsErr {
+    /// 상대가 우리 인증서를 거절하는 TLS 알림을 보냈다(상대가 우리를 지웠을 수 있다).
+    Rejected,
+    Other(#[allow(dead_code)] String),
+}
+
+impl From<String> for HsErr {
+    fn from(s: String) -> Self {
+        HsErr::Other(s)
+    }
+}
+
+impl From<&str> for HsErr {
+    fn from(s: &str) -> Self {
+        HsErr::Other(s.to_string())
+    }
+}
+
 /// TLS 핸드셰이크를 마감까지 진행한다(소켓 대기는 짧은 조각으로 나눠 중지 신호를 본다).
 fn drive_handshake<C, D>(
     tls: &mut StreamOwned<C, TcpStream>,
     deadline: Instant,
     stop: &AtomicBool,
-) -> Result<(), String>
+) -> Result<(), HsErr>
 where
     C: std::ops::DerefMut<Target = rustls::ConnectionCommon<D>>,
 {
@@ -574,14 +735,15 @@ where
         let t = left.min(SLICE);
         tls.sock
             .set_read_timeout(Some(t))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| HsErr::Other(e.to_string()))?;
         tls.sock
             .set_write_timeout(Some(t))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| HsErr::Other(e.to_string()))?;
         match tls.conn.complete_io(&mut tls.sock) {
             Ok(_) => {}
             Err(e) if is_timeout(&e) => {}
-            Err(e) => return Err(format!("핸드셰이크 실패: {e}")),
+            Err(e) if is_cert_rejection(&e) => return Err(HsErr::Rejected),
+            Err(e) => return Err(HsErr::Other(format!("핸드셰이크 실패: {e}"))),
         }
     }
     Ok(())
@@ -604,6 +766,9 @@ struct FrameIo {
     timing: LinkTiming,
     /// DEVICE_INFO 교환 뒤인지(본문 제한이 달라진다).
     authed: bool,
+    /// 이 연결에서 마지막으로 받아들인 request_id(연결 단위 단조 증가 검사, 규격 1.2). 연결 시작 때
+    /// 기기별 영속 하한으로 채운다.
+    rid_last: Option<u64>,
 }
 
 impl FrameIo {
@@ -615,7 +780,17 @@ impl FrameIo {
             hdr_at: None,
             timing,
             authed: false,
+            rid_last: None,
         }
+    }
+
+    /// 연결 단위 request_id 검사: 이 연결에서 앞서 받은 값(없으면 영속 하한)보다 커야 받아들인다.
+    fn rid_accept(&mut self, rid: u64) -> bool {
+        if self.rid_last.is_some_and(|l| rid <= l) {
+            return false;
+        }
+        self.rid_last = Some(rid);
+        true
     }
 
     fn try_extract(&mut self, state: ConnState) -> Result<Got, End> {
@@ -672,7 +847,13 @@ impl FrameIo {
                     return Err(End::Proto(ErrorCode::Timeout));
                 }
             } else if let Some(fs) = self.frame_start {
-                if now.duration_since(fs) > self.timing.header {
+                // 인증 전에는 헤더 34바이트를 5초 안에. 인증 후에는 헤더 한도 없이 프레임 하나에 30초만(규격 1.4).
+                let lim = if self.authed {
+                    self.timing.body
+                } else {
+                    self.timing.header
+                };
+                if now.duration_since(fs) > lim {
                     return Err(End::Proto(ErrorCode::Timeout));
                 }
             }
@@ -693,6 +874,7 @@ impl FrameIo {
                     self.rbuf.extend_from_slice(&tmp[..n]);
                 }
                 Err(e) if is_timeout(&e) => return Ok(Got::Nothing),
+                Err(e) if is_cert_rejection(&e) => return Err(End::PeerRejected),
                 Err(_) => return Err(End::Io),
             }
         }
@@ -711,9 +893,10 @@ impl FrameIo {
         Ok(rid)
     }
 
+    /// ERROR는 응답 비트를 켜고 `in_reply_to`를 담는다(대상 요청이 없으면 0, 규격 2.1.1).
     fn send_error(&mut self, sh: &Shared, code: ErrorCode, in_reply_to: u64) {
         let m = Message::Error(ErrorMsg::new(code, in_reply_to, code.name()));
-        let _ = self.send(sh, MsgType::Error, Flags::control(), &m);
+        let _ = self.send(sh, MsgType::Error, Flags::control().with_response(), &m);
     }
 
     fn send_bye(&mut self, sh: &Shared, reason: &str) {
@@ -740,6 +923,9 @@ struct ConnEntry {
     since_ms: u64,
     tx: mpsc::Sender<Cmd>,
     local_ip: Option<IpAddr>,
+    /// 상대 DEVICE_INFO의 session_nonce(로그 상관용, 화면에는 나가지 않는다).
+    #[allow(dead_code)]
+    session_nonce: String,
 }
 
 struct PeerRt {
@@ -757,7 +943,11 @@ struct PeerRt {
     connecting: u32,
     connected: Option<(u64, u64)>,
     detail: Option<String>,
-    last_rid: Option<u64>,
+    /// 마지막으로 mDNS로 이 기기를 본 시각. 큰 쪽의 10초 유예는 "마지막으로 발견된 시각"부터 센다.
+    discovered_at: Option<u64>,
+    /// 마지막 연결 시도에서 상대가 우리 인증서를 거절했다(상대가 지웠을 수 있음). 연결이 성립하면 풀린다.
+    rejected: bool,
+    rejected_noticed: bool,
     meta: crate::appstore::LinkMeta,
     /// 마지막으로 보낸 "버전이 맞지 않아요" 알림을 이미 냈는지(연결이 성립하면 다시 낼 수 있다).
     version_noticed: bool,
@@ -768,7 +958,8 @@ struct State {
     conns: HashMap<u64, ConnEntry>,
     discovered: HashMap<String, Vec<SocketAddr>>,
     fullnames: HashMap<String, String>,
-    handshaking: Vec<(IpAddr, HsKind)>,
+    handshaking: Vec<(u64, IpAddr, HsKind)>,
+    next_hs: u64,
     notices: VecDeque<Notice>,
     events: VecDeque<(u64, LinkEvent)>,
     next_event: u64,
@@ -776,6 +967,10 @@ struct State {
     advertising: bool,
     browsing: bool,
     last_sync_ms: Option<u64>,
+    /// 탐색을 시작한 시각(단조 ms)과 그 뒤로 등록 기기가 한 번이라도 보였는지, mDNS 데몬 오류가 있었는지.
+    browse_since_ms: Option<u64>,
+    found_since_browse: bool,
+    mdns_error: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -855,47 +1050,47 @@ impl Shared {
     }
 
     // ── 핸드셰이크 자리 ──
-    fn begin_handshake(&self, ip: IpAddr) -> bool {
+    /// 핸드셰이크 자리를 얻는다(전체 상한·같은 IP 상한). 반환한 번호로 종류 지정·반납을 한다.
+    fn begin_handshake(&self, ip: IpAddr) -> Option<u64> {
         let mut st = self.st();
-        let same = st.handshaking.iter().filter(|(i, _)| *i == ip).count();
+        let same = st.handshaking.iter().filter(|(_, i, _)| *i == ip).count();
         if st.handshaking.len() >= MAX_HANDSHAKING || same >= MAX_HANDSHAKING_PER_IP {
-            return false;
+            return None;
         }
-        st.handshaking.push((ip, HsKind::Unknown));
-        true
+        let n = st.next_hs;
+        st.next_hs += 1;
+        st.handshaking.push((n, ip, HsKind::Unknown));
+        Some(n)
     }
 
     /// ALPN을 알게 된 뒤 종류별 상한을 적용한다(`lb-pair/1`: 최대 2개·같은 IP 1개, 규격 1.4).
-    fn reclassify_handshake(&self, ip: IpAddr, kind: HsKind) -> bool {
+    fn reclassify_handshake(&self, token: u64, ip: IpAddr, kind: HsKind) -> bool {
         let mut st = self.st();
         if kind == HsKind::Pair {
             let pairs = st
                 .handshaking
                 .iter()
-                .filter(|(_, k)| *k == HsKind::Pair)
+                .filter(|(_, _, k)| *k == HsKind::Pair)
                 .count();
             let same = st
                 .handshaking
                 .iter()
-                .filter(|(i, k)| *i == ip && *k == HsKind::Pair)
+                .filter(|(_, i, k)| *i == ip && *k == HsKind::Pair)
                 .count();
             if pairs >= MAX_PAIR_HANDSHAKING || same >= 1 {
                 return false;
             }
         }
-        if let Some(e) = st
-            .handshaking
-            .iter_mut()
-            .find(|(i, k)| *i == ip && *k == HsKind::Unknown)
-        {
-            e.1 = kind;
+        if let Some(e) = st.handshaking.iter_mut().find(|(t, _, _)| *t == token) {
+            e.2 = kind;
         }
         true
     }
 
-    fn end_handshake(&self, ip: IpAddr) {
+    /// 번호로 자리를 반납한다(종류가 달라도 다른 접속의 자리를 지우지 않는다).
+    fn end_handshake(&self, token: u64) {
         let mut st = self.st();
-        if let Some(i) = st.handshaking.iter().position(|(x, _)| *x == ip) {
+        if let Some(i) = st.handshaking.iter().position(|(t, _, _)| *t == token) {
             st.handshaking.swap_remove(i);
         }
     }
@@ -973,7 +1168,9 @@ impl Shared {
                     connecting: 0,
                     connected: None,
                     detail: None,
-                    last_rid: None,
+                    discovered_at: None,
+                    rejected: false,
+                    rejected_noticed: false,
                     meta: metas.remove(&d.device_id).unwrap_or_default(),
                     version_noticed: false,
                 });
@@ -1004,13 +1201,27 @@ impl Shared {
                     connecting: 0,
                     connected: None,
                     detail: None,
-                    last_rid: None,
-                    meta: crate::appstore::LinkMeta::default(),
+                    discovered_at: None,
+                    rejected: false,
+                    rejected_noticed: false,
+                    meta: crate::appstore::LinkMeta {
+                        last_addr: p.last_addr.clone(),
+                        ..Default::default()
+                    },
                     version_noticed: false,
                 });
             e.name = p.name.clone();
             e.fp = fp;
-            e.pending_only = true;
+            if !e.pending_only {
+                // 방금 해제했다: 보류 전달은 유예·백오프 없이 바로 시도한다(규격 4.7-10).
+                e.pending_only = true;
+                e.attempts = 0;
+                e.next_attempt_ms = now;
+                e.rejected = false;
+                if e.meta.last_addr.is_none() {
+                    e.meta.last_addr = p.last_addr.clone();
+                }
+            }
         }
         let live: Vec<String> = st.conns.values().map(|c| c.device_id.clone()).collect();
         st.peers.retain(|id, p| {
@@ -1020,19 +1231,30 @@ impl Shared {
         st.last_sync_ms = Some(now);
     }
 
-    /// `request_id` 검사(규격 1.2): 기기별 마지막 처리값보다 큰 것만 받는다.
-    fn rid_ok(&self, device_id: &str, rid: u64) -> bool {
-        let mut st = self.st();
-        match st.peers.get_mut(device_id) {
-            Some(p) => {
-                if p.last_rid.is_some_and(|l| rid <= l) {
-                    false
-                } else {
-                    p.last_rid = Some(rid);
+    /// 연결 시작 때 쓰는 기기별 영속 하한(마지막으로 받아들인 request_id, 규격 1.2).
+    fn rid_floor(&self, device_id: &str) -> Option<u64> {
+        self.st().peers.get(device_id).and_then(|p| p.meta.last_rid)
+    }
+
+    /// 연결이 끝날 때 그 연결에서 받아들인 마지막 request_id를 기기별 하한에 올린다(내려가지 않는다).
+    fn commit_rid(&self, device_id: &str, last: Option<u64>) {
+        let Some(last) = last else { return };
+        let newer = {
+            let mut st = self.st();
+            match st.peers.get_mut(device_id) {
+                Some(p) if p.meta.last_rid.is_none_or(|l| last > l) => {
+                    p.meta.last_rid = Some(last);
                     true
                 }
+                _ => false,
             }
-            None => true,
+        };
+        if newer {
+            let _ = self.store.set_link_meta(device_id, |m| {
+                if m.last_rid.is_none_or(|l| last > l) {
+                    m.last_rid = Some(last);
+                }
+            });
         }
     }
 
@@ -1064,6 +1286,7 @@ impl Shared {
     }
 
     /// DEVICE_INFO 교환이 끝난 연결을 등록한다(규격 4.6-5). 같은 기기에 이미 연결이 있으면 규칙으로 남길 쪽을 정한다.
+    /// 반환: 이 연결을 남기면 true, 기존 연결을 남기려고 이 연결을 접어야 하면 false.
     fn register_conn(&self, e: ConnEntry) -> bool {
         let now = self.now();
         let window = self
@@ -1095,12 +1318,41 @@ impl Shared {
             p.connected = Some((id, now));
             p.detail = None;
             p.version_noticed = false;
+            p.rejected = false;
+            p.rejected_noticed = false;
         }
         true
     }
 
-    /// 연결이 끝났다. 백오프를 갱신한다.
-    fn deregister_conn(&self, conn_id: u64, device_id: &str, lasted_ms: u64, was_up: bool) {
+    /// 연결 등록 직후 저장소를 다시 확인한다(UNPAIR와 연결 성립의 경합). 그 사이 기기가 지워졌으면:
+    /// 보류가 있으면 이 연결로 UNPAIR를 보내 ACK를 받고, 없으면(상대가 먼저 해제 등) 연결을 접는다.
+    /// `LinkEngine::unpair`는 저장소를 먼저 고친 뒤 연결 목록을 보므로, 어느 순서로 겹쳐도 둘 중 하나는 이 사실을 본다.
+    fn recheck_registered(&self, device_id: &str, tx: &mpsc::Sender<Cmd>) {
+        if !matches!(self.store.has_device(device_id), Ok(false)) {
+            return;
+        }
+        let pending = self
+            .store
+            .pending_unpairs(self.wall_now())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|p| p.device_id == device_id);
+        let _ = match pending {
+            Some(p) => tx.send(Cmd::Unpair(p)),
+            None => tx.send(Cmd::Close(End::RemovedMeanwhile)),
+        };
+    }
+
+    /// 연결이 끝났다. 백오프를 갱신하고, 이 연결이 **지금의 연결**일 때만 끝난 이유(`detail`)를 남긴다
+    /// (중복 정리로 닫히는 옛 연결이 새 연결의 상태를 덮어쓰지 않게).
+    fn deregister_conn(
+        &self,
+        conn_id: u64,
+        device_id: &str,
+        lasted_ms: u64,
+        was_up: bool,
+        end: &End,
+    ) {
         let now = self.now();
         let t = self.opts.timing;
         let mut st = self.st();
@@ -1109,6 +1361,13 @@ impl Shared {
             if p.connected.map(|c| c.0) == Some(conn_id) {
                 p.connected = None;
                 p.since_ms = now;
+                p.detail = Some(end.text());
+                if matches!(end, End::Resumed | End::NetworkChanged) {
+                    // 잠자기·네트워크 전환으로 닫은 것은 실패가 아니다: 바로 다시 시도한다.
+                    p.attempts = 0;
+                    p.next_attempt_ms = now;
+                    return;
+                }
                 if was_up && lasted_ms >= t.duration_ms(t.stable_after) {
                     p.attempts = 0;
                 } else {
@@ -1127,6 +1386,31 @@ impl Shared {
     fn any_unconnected(&self) -> bool {
         let st = self.st();
         st.peers.values().any(|p| p.connected.is_none())
+    }
+
+    /// 상대가 TLS 단계에서 우리 인증서를 거절했다: 상태를 "인증 실패(상대가 해제함)"로 바꾸고 알림을 한 번 낸다.
+    fn mark_rejected(&self, device_id: &str) {
+        let (first, name) = {
+            let mut st = self.st();
+            match st.peers.get_mut(device_id) {
+                Some(p) if !p.pending_only => {
+                    p.rejected = true;
+                    let first = !p.rejected_noticed;
+                    p.rejected_noticed = true;
+                    (first, p.name.clone())
+                }
+                _ => (false, String::new()),
+            }
+        };
+        if first {
+            let name = clean_peer_name(&name);
+            self.push_notice(
+                "peer_rejected",
+                device_id,
+                &name,
+                format!("'{name}'이(가) 연결을 해제했어요. 다시 등록이 필요해요."),
+            );
+        }
     }
 
     /// 상대가 해제해서 기기를 지웠을 때의 정리.
@@ -1165,16 +1449,95 @@ impl LinkTiming {
 
 // ───────────────────────── 들어오는 접속 ─────────────────────────
 
-/// ClientHello를 읽어 ALPN으로 어느 설정을 쓸지 정한다. 읽는 양은 rustls가 제한한다.
+/// 연결 처리 스레드 자리: 얻으면 `threads`를 하나 올리고, 놓으면(스레드가 끝나거나 패닉으로 풀려도) 반드시 내린다.
+struct ThreadGuard(Arc<Shared>);
+
+impl ThreadGuard {
+    fn acquire(sh: &Arc<Shared>) -> Option<ThreadGuard> {
+        if sh.threads.fetch_add(1, Ordering::SeqCst) >= MAX_CONN_THREADS {
+            sh.threads.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(ThreadGuard(sh.clone()))
+    }
+}
+
+impl Drop for ThreadGuard {
+    fn drop(&mut self) {
+        self.0.threads.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 거는 중인 연결 자리(`dials`). 놓으면 반드시 내린다.
+struct DialGuard(Arc<Shared>);
+
+impl DialGuard {
+    fn acquire(sh: &Arc<Shared>) -> Option<DialGuard> {
+        if sh.dials.fetch_add(1, Ordering::SeqCst) >= MAX_DIALS {
+            sh.dials.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(DialGuard(sh.clone()))
+    }
+}
+
+impl Drop for DialGuard {
+    fn drop(&mut self) {
+        self.0.dials.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 핸드셰이크 자리 반납 가드.
+struct HsGuard {
+    sh: Arc<Shared>,
+    token: u64,
+}
+
+impl Drop for HsGuard {
+    fn drop(&mut self) {
+        self.sh.end_handshake(self.token);
+    }
+}
+
+/// "연결하는 중" 표시 가드: 패닉으로 풀려도 표시가 남지 않는다.
+struct ConnectingGuard<'a> {
+    sh: &'a Shared,
+    dev: String,
+}
+
+impl<'a> ConnectingGuard<'a> {
+    fn new(sh: &'a Shared, dev: &str) -> Self {
+        sh.set_connecting(dev, 1);
+        ConnectingGuard {
+            sh,
+            dev: dev.to_string(),
+        }
+    }
+}
+
+impl Drop for ConnectingGuard<'_> {
+    fn drop(&mut self) {
+        self.sh.set_connecting(&self.dev, -1);
+    }
+}
+
+/// ClientHello를 읽어 ALPN으로 어느 설정을 쓸지 정한다. 읽는 양은 [`MAX_CLIENT_HELLO_BYTES`]로 제한하고,
+/// 첫 바이트는 `first_byte`(짧게) 안에 와야 한다.
 fn read_client_hello(
     tcp: &mut TcpStream,
     deadline: Instant,
+    first_byte: Duration,
     stop: &AtomicBool,
 ) -> Result<rustls::server::Accepted, String> {
     let mut acc = Acceptor::default();
+    let start = Instant::now();
+    let mut total = 0usize;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err("중지".into());
+        }
+        if total == 0 && start.elapsed() > first_byte {
+            return Err("첫 바이트 시간 초과".into());
         }
         let left = deadline
             .checked_duration_since(Instant::now())
@@ -1184,47 +1547,57 @@ fn read_client_hello(
             .map_err(|e| e.to_string())?;
         match acc.read_tls(tcp) {
             Ok(0) => return Err("상대가 먼저 닫음".into()),
-            Ok(_) => match acc.accept() {
-                Ok(Some(a)) => return Ok(a),
-                Ok(None) => {}
-                Err(_) => return Err("ClientHello 오류".into()),
-            },
+            Ok(n) => {
+                total += n;
+                if total > MAX_CLIENT_HELLO_BYTES {
+                    return Err("ClientHello가 너무 커요".into());
+                }
+                match acc.accept() {
+                    Ok(Some(a)) => return Ok(a),
+                    Ok(None) => {}
+                    Err(_) => return Err("ClientHello 오류".into()),
+                }
+            }
             Err(e) if is_timeout(&e) => {}
             Err(e) => return Err(e.to_string()),
         }
     }
 }
 
-fn inbound(sh: &Arc<Shared>, tcp: TcpStream, ip: IpAddr, remote: SocketAddr) {
-    let r = inbound_handshake(sh, tcp, ip);
-    match r {
-        Ok((tls, kind)) => {
-            sh.end_handshake(ip);
-            match kind {
-                HsKind::Pair => dispatch_pair(sh, tls),
-                _ => {
-                    let Some(fp) = tls.peer_fp() else { return };
-                    let class = sh
-                        .store
-                        .classify_fp(&fp, sh.wall_now())
-                        .unwrap_or(FpClass::Unknown);
-                    run_conn(sh, tls, Role::Inbound, class, Some(remote), None);
-                }
-            }
+fn inbound(sh: &Arc<Shared>, tcp: TcpStream, token: u64, ip: IpAddr, remote: SocketAddr) {
+    // 자리는 핸드셰이크가 끝나면(성공이든 실패든, 패닉이든) 반납한다.
+    let guard = HsGuard {
+        sh: sh.clone(),
+        token,
+    };
+    let r = inbound_handshake(sh, tcp, token, ip);
+    drop(guard);
+    let Ok((tls, kind)) = r else { return };
+    match kind {
+        HsKind::Pair => dispatch_pair(sh, tls),
+        _ => {
+            let Some(fp) = tls.peer_fp() else { return };
+            let class = sh
+                .store
+                .classify_fp(&fp, sh.wall_now())
+                .unwrap_or(FpClass::Unknown);
+            run_conn(sh, tls, Role::Inbound, class, Some(remote), None);
         }
-        Err(_) => sh.end_handshake(ip),
     }
 }
 
 fn inbound_handshake(
     sh: &Arc<Shared>,
     mut tcp: TcpStream,
+    token: u64,
     ip: IpAddr,
-) -> Result<(Tls, HsKind), String> {
-    tcp.set_nonblocking(false).map_err(|e| e.to_string())?;
+) -> Result<(Tls, HsKind), HsErr> {
+    tcp.set_nonblocking(false)
+        .map_err(|e| HsErr::Other(e.to_string()))?;
     tcp.set_nodelay(true).ok();
-    let deadline = Instant::now() + sh.opts.timing.handshake;
-    let accepted = read_client_hello(&mut tcp, deadline, &sh.stop)?;
+    let t = sh.opts.timing;
+    let deadline = Instant::now() + t.handshake;
+    let accepted = read_client_hello(&mut tcp, deadline, t.first_byte, &sh.stop)?;
     let alpns: Vec<Vec<u8>> = accepted
         .client_hello()
         .alpn()
@@ -1237,12 +1610,12 @@ fn inbound_handshake(
     } else {
         return Err("지원하지 않는 ALPN".into());
     };
-    if !sh.reclassify_handshake(ip, kind) {
+    if !sh.reclassify_handshake(token, ip, kind) {
         return Err("핸드셰이크 상한".into());
     }
     let conn = accepted
         .into_connection(cfg)
-        .map_err(|_| "설정 오류".to_string())?;
+        .map_err(|_| HsErr::from("설정 오류"))?;
     // ClientHello를 읽는 동안 쓴 소켓을 그대로 TLS 스트림으로 넘긴다.
     let mut tls = StreamOwned::new(conn, tcp);
     drive_handshake(&mut tls, deadline, &sh.stop)?;
@@ -1250,8 +1623,8 @@ fn inbound_handshake(
         return Err("ALPN 불일치".into());
     }
     tls.sock
-        .set_write_timeout(Some(sh.opts.timing.write))
-        .map_err(|e| e.to_string())?;
+        .set_write_timeout(Some(t.write))
+        .map_err(|e| HsErr::Other(e.to_string()))?;
     Ok((Tls::Server(Box::new(tls)), kind))
 }
 
@@ -1279,25 +1652,26 @@ fn accept_loop(sh: Arc<Shared>, listener: TcpListener) {
                 if !sh.ip_ok(ip) {
                     continue; // 사설 주소가 아니면 TLS 전에 끊는다.
                 }
-                if sh.threads.fetch_add(1, Ordering::SeqCst) >= MAX_CONN_THREADS {
-                    sh.threads.fetch_sub(1, Ordering::SeqCst);
+                let Some(tg) = ThreadGuard::acquire(&sh) else {
                     continue;
-                }
-                if !sh.begin_handshake(ip) {
-                    sh.threads.fetch_sub(1, Ordering::SeqCst);
-                    continue;
-                }
+                };
+                let Some(token) = sh.begin_handshake(ip) else {
+                    continue; // tg가 놓이며 자리를 돌려준다.
+                };
                 let sh2 = sh.clone();
-                let spawned =
-                    std::thread::Builder::new()
-                        .name("lb-link-in".into())
-                        .spawn(move || {
-                            inbound(&sh2, tcp, ip, from);
-                            sh2.threads.fetch_sub(1, Ordering::SeqCst);
-                        });
-                if spawned.is_err() {
-                    sh.end_handshake(ip);
-                    sh.threads.fetch_sub(1, Ordering::SeqCst);
+                // 가드는 스레드로 옮겨 가 스레드가 끝나거나 패닉으로 풀릴 때 반드시 내려간다.
+                // 스레드를 못 만들면 클로저(와 가드)가 버려져 같은 효과다.
+                let r = std::thread::Builder::new()
+                    .name("lb-link-in".into())
+                    .spawn(move || {
+                        let _tg = tg;
+                        let _ = catch_unwind(AssertUnwindSafe(|| {
+                            inbound(&sh2, tcp, token, ip, from);
+                        }));
+                        sh2.end_handshake(token);
+                    });
+                if r.is_err() {
+                    sh.end_handshake(token);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1323,6 +1697,7 @@ struct ConnOutcome {
 }
 
 /// 핸드셰이크가 끝난 `lb/1` 연결을 끝까지 처리한다. 지문 분류에 따라 일반 연결·UNPAIR 전달·ACK 전용으로 나뉜다.
+/// 본문은 `catch_unwind`로 감싸 패닉이 나도 정리(등록 해제·카운터·표시)가 반드시 돈다.
 fn run_conn(
     sh: &Arc<Shared>,
     tls: Tls,
@@ -1342,25 +1717,26 @@ fn run_conn(
     let conn_id = sh.next_conn.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = mpsc::channel::<Cmd>();
     let mut up: Option<(String, u64)> = None; // (device_id, 성립 시각)
-    let end = match class {
+    let mut dev_for_cleanup: Option<String> = None;
+    let body = catch_unwind(AssertUnwindSafe(|| match &class {
         FpClass::Registered(rec) => {
-            sh.set_connecting(&rec.device_id, 1);
-            let end = session_normal(sh, &mut io, role, &rec, remote, &rx, tx, conn_id, &mut up);
-            sh.set_connecting(&rec.device_id, -1);
+            dev_for_cleanup = Some(rec.device_id.clone());
+            let _g = ConnectingGuard::new(sh, &rec.device_id);
+            let end = session_normal(sh, &mut io, role, rec, remote, &rx, tx, conn_id, &mut up);
             if up.is_none() {
-                finish_unestablished(sh, &rec, &end);
+                finish_unestablished(sh, rec, &end);
             }
             end
         }
         FpClass::PendingUnpair(p) => {
-            sh.set_connecting(&p.device_id, 1);
-            let end = session_deliver(sh, &mut io, &p);
-            sh.set_connecting(&p.device_id, -1);
-            end
+            let _g = ConnectingGuard::new(sh, &p.device_id);
+            session_deliver(sh, &mut io, p)
         }
-        FpClass::AckOnly(a) => session_ack_only(sh, &mut io, &a),
+        FpClass::AckOnly(a) => session_ack_only(sh, &mut io, a),
         FpClass::Unknown => End::Io,
-    };
+    }));
+    // 패닉이 났다면 연결을 비정상 종료로 정리한다(스레드 카운터·등록은 아래·가드가 처리).
+    let end = body.unwrap_or(End::Io);
     // 끝맺음: 보낼 수 있는 예의(ERROR/BYE)를 보내고 닫는다.
     match &end {
         End::Proto(c) => io.send_error(sh, *c, 0),
@@ -1370,19 +1746,23 @@ fn run_conn(
         }
         End::Replaced => io.send_bye(sh, "duplicate"),
         End::UnpairDelivered | End::UnpairNoAck => io.send_bye(sh, "unpair"),
+        End::Resumed | End::NetworkChanged => io.send_bye(sh, "shutdown"),
         _ => {}
     }
     io.tls.close();
     let established = up.is_some();
     if let Some((dev, since)) = up {
         let lasted = sh.now().saturating_sub(since);
-        sh.deregister_conn(conn_id, &dev, lasted, true);
+        sh.commit_rid(&dev, io.rid_last);
+        sh.deregister_conn(conn_id, &dev, lasted, true, &end);
         sh.push_event(LinkEvent::Closed {
             device_id: dev.clone(),
             reason: end.text(),
             by_peer_bye: end.by_peer_bye(),
         });
-        sh.set_detail(&dev, Some(end.text()));
+    } else if let Some(dev) = dev_for_cleanup {
+        // 성립하지 못했어도 이 연결에서 받아들인 request_id는 하한에 올린다.
+        sh.commit_rid(&dev, io.rid_last);
     }
     ConnOutcome { established }
 }
@@ -1399,6 +1779,10 @@ fn finish_unestablished(sh: &Shared, rec: &DeviceRecord, end: &End) {
         End::PeerError(ErrorCode::VersionUnsupported) => {
             Some("상대 앱이 우리 앱과 버전이 맞지 않는대요. 두 기기의 앱을 모두 최신으로 업데이트해 주세요.".to_string())
         }
+        End::PeerRejected => {
+            sh.mark_rejected(&rec.device_id);
+            None
+        }
         End::PeerBye(_) | End::Replaced | End::Stopped => None,
         _ => None,
     };
@@ -1407,18 +1791,25 @@ fn finish_unestablished(sh: &Shared, rec: &DeviceRecord, end: &End) {
     }
 }
 
-/// 첫 프레임을 기다린다(인증 전 유휴 제한). 중지 신호와 명령도 본다.
-fn wait_first(sh: &Shared, io: &mut FrameIo, state: ConnState) -> Result<(Header, Vec<u8>), End> {
-    let start = Instant::now();
+/// 첫 프레임을 기다린다(인증 전 유휴 제한). `deadline`은 인증 전 전체(여러 번 불려도 합계)의 마감이다.
+fn wait_first(
+    sh: &Shared,
+    io: &mut FrameIo,
+    state: ConnState,
+    deadline: Instant,
+) -> Result<(Header, Vec<u8>), End> {
     loop {
         if sh.stop.load(Ordering::Relaxed) {
             return Err(End::Stopped);
         }
         match io.poll(state)? {
             Got::Frame(h, p) => return Ok((h, p)),
-            Got::Skipped => {}
-            Got::Nothing => {
-                if io.frame_start.is_none() && start.elapsed() > sh.opts.timing.first_frame {
+            Got::Skipped | Got::Nothing => {
+                if io.frame_start.is_none() && Instant::now() > deadline {
+                    return Err(End::Proto(ErrorCode::Timeout));
+                }
+                if Instant::now() > deadline + sh.opts.timing.preauth_body {
+                    // 프레임을 조금씩 흘려 마감을 넘기려는 접속.
                     return Err(End::Proto(ErrorCode::Timeout));
                 }
             }
@@ -1450,18 +1841,27 @@ fn session_normal(
     ) {
         return e;
     }
+    // 연결 단위 request_id 검사: 연결이 시작될 때만 기기별 영속 하한과 비교한다(규격 1.2).
+    io.rid_last = sh.rid_floor(&dev);
     // 첫 프레임: DEVICE_INFO / UNPAIR / ERROR / BYE만 허용(규격 1.4).
+    // 인증 전 전체에 유휴 마감 하나와 비치명 프레임 수 한도를 둔다(비치명 프레임으로 무한히 끌 수 없다).
+    let pre_deadline = Instant::now() + sh.opts.timing.first_frame;
+    let mut pre_frames = 0u32;
     let mut state = ConnState::NormalFirstFrame;
     let info = loop {
-        let (h, payload) = match wait_first(sh, io, state) {
+        let (h, payload) = match wait_first(sh, io, state, pre_deadline) {
             Ok(x) => x,
             Err(e) => return e,
         };
         if h.sender_id != peer_id {
             return End::Proto(ErrorCode::AuthFailed);
         }
-        if !sh.rid_ok(&dev, h.request_id) {
+        if !io.rid_accept(h.request_id) {
             io.send_error(sh, ErrorCode::RequestIdReused, h.request_id);
+            pre_frames += 1;
+            if pre_frames > MAX_PREAUTH_FRAMES {
+                return End::Proto(ErrorCode::RateLimited);
+            }
             continue;
         }
         let t = MsgType::from_u16(h.msg_type).unwrap_or(MsgType::Error);
@@ -1477,6 +1877,7 @@ fn session_normal(
                     Ok(false) => state = ConnState::NormalPreDeviceInfo,
                     Err(e) => return e,
                 }
+                pre_frames += 1;
             }
             Message::Bye(b) => return End::PeerBye(b.reason),
             Message::Error(e) => {
@@ -1485,19 +1886,24 @@ fn session_normal(
                     return End::PeerError(code);
                 }
                 state = ConnState::NormalPreDeviceInfo;
+                pre_frames += 1;
             }
             _ => return End::Proto(ErrorCode::PreAuthType),
         }
+        if pre_frames > MAX_PREAUTH_FRAMES {
+            return End::Proto(ErrorCode::RateLimited);
+        }
     };
-    // DEVICE_INFO 검사: 발신자·기기 ID·버전.
+    // DEVICE_INFO 검사. 본문 device_id가 지문이 가리키는 기기와 다르면 형식 오류가 아니라 인증 실패(2001)다
+    // (규격 4.6-2). 그다음 형식·버전.
+    if crate::appstore::normalize_device_id(&info.device_id) != rec.device_id {
+        return End::Proto(ErrorCode::AuthFailed);
+    }
     if let Err(c) = info.validate(&peer_id) {
         if c == ErrorCode::VersionUnsupported {
             version_notice(sh, rec);
         }
         return End::Proto(c);
-    }
-    if crate::appstore::normalize_device_id(&info.device_id) != rec.device_id {
-        return End::Proto(ErrorCode::AuthFailed);
     }
     if negotiate((1, 1), (info.proto_min, info.proto_max)).is_err() {
         version_notice(sh, rec);
@@ -1519,11 +1925,12 @@ fn session_normal(
             .collect::<Vec<_>>()
             .join(",")
     );
-    summary.truncate(300);
+    truncate_bytes(&mut summary, 300);
     let dialer_is_me = role == Role::Outbound;
     let my_low = sh.my_low(&peer_id);
     let local_ip = io.tls.sock().local_addr().ok().map(|a| a.ip());
     let since = sh.now();
+    let tx2 = tx.clone();
     let entry = ConnEntry {
         id: conn_id,
         device_id: dev.clone(),
@@ -1531,11 +1938,14 @@ fn session_normal(
         since_ms: since,
         tx,
         local_ip,
+        session_nonce: info.session_nonce.clone(),
     };
     if !sh.register_conn(entry) {
         return End::Replaced;
     }
     *up = Some((dev.clone(), since));
+    // 등록 직후 다시 확인: 그 사이 우리가 이 기기를 지웠다면(경합) 이 연결로 UNPAIR를 보내거나 연결을 접는다.
+    sh.recheck_registered(&dev, &tx2);
     // 마지막 연결 정보 저장(주소는 건 연결이 성공한 주소, 들어온 연결은 광고된 주소를 따로 안다).
     let wall = sh.wall_now();
     let addr_text = (role == Role::Outbound)
@@ -1551,7 +1961,9 @@ fn session_normal(
         }
     });
     if let Some(p) = sh.st().peers.get_mut(&dev) {
+        let last_rid = p.meta.last_rid;
         p.meta = sh.store.link_meta(&dev);
+        p.meta.last_rid = p.meta.last_rid.max(last_rid);
     }
     sh.push_event(LinkEvent::Connected {
         device_id: dev.clone(),
@@ -1584,6 +1996,8 @@ fn version_notice(sh: &Shared, rec: &DeviceRecord) {
 }
 
 /// 상대가 보낸 UNPAIR를 처리하고 ACK한다(규격 4.7). 기기를 지웠으면 `Ok(true)`.
+/// 순서: 저장 -> 알림·이벤트(사용자가 먼저 알게) -> ACK 전송. ACK 전송이 실패해도(연결이 이미 끊김 등)
+/// 처리 결과는 그대로다: 상대가 같은 `unpair_id`를 다시 보내면 ACK만 다시 한다(4.7-7).
 fn handle_peer_unpair(
     sh: &Arc<Shared>,
     io: &mut FrameIo,
@@ -1596,20 +2010,20 @@ fn handle_peer_unpair(
         .store
         .apply_peer_unpair(&rec.device_id, u, sh.wall_now())
         .map_err(|_| End::Proto(ErrorCode::Internal))?;
-    // 처리(저장)가 끝난 뒤에 ACK한다.
+    let removed = match &out {
+        PeerUnpairOutcome::Removed(r) => {
+            sh.peer_unpaired(r);
+            true
+        }
+        PeerUnpairOutcome::Duplicate | PeerUnpairOutcome::Stale => false,
+    };
     let ack = Message::UnpairAck(UnpairAck {
         unpair_id: u.unpair_id.clone(),
         ok: true,
         in_reply_to: req_id,
     });
-    io.send(sh, MsgType::Unpair, Flags::control().with_response(), &ack)?;
-    match out {
-        PeerUnpairOutcome::Removed(r) => {
-            sh.peer_unpaired(&r);
-            Ok(true)
-        }
-        PeerUnpairOutcome::Duplicate | PeerUnpairOutcome::Stale => Ok(false),
-    }
+    let _ = io.send(sh, MsgType::Unpair, Flags::control().with_response(), &ack);
+    Ok(removed)
 }
 
 fn session_main(
@@ -1625,7 +2039,10 @@ fn session_main(
     let mut hb = Heartbeat::new(sh.now(), t.ping_interval, t.dead_after);
     // (보낸 UNPAIR의 unpair_id, request_id, 기다리는 마감 시각 ms)
     let mut awaiting: Option<(String, u64, u64)> = None;
-    let mut bad = 0u32;
+    let mut bad = BadCounter::default();
+    let mut pings = PingLimiter::default();
+    // 상대가 "요청 번호가 이미 쓰였다"(1007)로 우리 프레임을 거절한 횟수(이 연결).
+    let mut rid_rejected = 0u32;
     loop {
         if sh.stop.load(Ordering::Relaxed) {
             return End::Stopped;
@@ -1691,10 +2108,9 @@ fn session_main(
         if h.sender_id != peer_id {
             return End::Proto(ErrorCode::AuthFailed);
         }
-        if !sh.rid_ok(&dev, h.request_id) {
+        if !io.rid_accept(h.request_id) {
             io.send_error(sh, ErrorCode::RequestIdReused, h.request_id);
-            bad += 1;
-            if bad >= MAX_BAD_FRAMES {
+            if bad.record(sh.now()) {
                 return End::Proto(ErrorCode::RateLimited);
             }
             continue;
@@ -1710,8 +2126,7 @@ fn session_main(
             Ok(m) => m,
             Err(c) => {
                 io.send_error(sh, c, h.request_id);
-                bad += 1;
-                if bad >= MAX_BAD_FRAMES {
+                if bad.record(sh.now()) {
                     return End::Proto(ErrorCode::RateLimited);
                 }
                 continue;
@@ -1721,7 +2136,16 @@ fn session_main(
             Message::Ping(p) => {
                 if p.validate().is_err() {
                     io.send_error(sh, ErrorCode::Malformed, h.request_id);
-                    bad += 1;
+                    if bad.record(sh.now()) {
+                        return End::Proto(ErrorCode::RateLimited);
+                    }
+                    continue;
+                }
+                // 정상 PING도 속도 제한: 창 안에 너무 많으면 응답하지 않고 잘못된 프레임으로 센다.
+                if !pings.allow(sh.now()) {
+                    if bad.record(sh.now()) {
+                        return End::Proto(ErrorCode::RateLimited);
+                    }
                     continue;
                 }
                 hb.on_peer_ping(sh.now());
@@ -1747,6 +2171,15 @@ fn session_main(
                 let code = ErrorCode::from_code(e.code).unwrap_or(ErrorCode::Internal);
                 if e.fatal || code.is_fatal() {
                     return End::PeerError(code);
+                }
+                if code == ErrorCode::RequestIdReused {
+                    // 상대가 우리 번호를 이미 쓴 값으로 본다(백업 복원 등으로 우리 카운터가 되돌아갔을 수 있다):
+                    // 카운터를 크게 건너뛰어 다시 시도한다. 한 연결에서 두 번째면 다시 등록하도록 안내하고 끊는다.
+                    rid_rejected += 1;
+                    if rid_rejected >= 2 {
+                        return End::RidRejected;
+                    }
+                    let _ = sh.ids.bump_to(sh.ids.peek().saturating_add(RID_JUMP));
                 }
             }
             Message::DeviceInfo(_) => return End::Proto(ErrorCode::Malformed),
@@ -1775,8 +2208,7 @@ fn session_main(
             | Message::RelayKey(_)
             | Message::RelayKeyAck(_) => {
                 io.send_error(sh, ErrorCode::Malformed, h.request_id);
-                bad += 1;
-                if bad >= MAX_BAD_FRAMES {
+                if bad.record(sh.now()) {
                     return End::Proto(ErrorCode::RateLimited);
                 }
             }
@@ -1874,7 +2306,8 @@ fn session_ack_only(sh: &Arc<Shared>, io: &mut FrameIo, a: &crate::appstore::Ack
     let Some(peer_id) = uuid_to_bytes(&a.device_id) else {
         return End::Io;
     };
-    let (h, payload) = match wait_first(sh, io, ConnState::NormalFirstFrame) {
+    let deadline = Instant::now() + sh.opts.timing.first_frame;
+    let (h, payload) = match wait_first(sh, io, ConnState::NormalFirstFrame, deadline) {
         Ok(x) => x,
         Err(e) => return e,
     };
@@ -1920,7 +2353,10 @@ struct Target {
 }
 
 impl Shared {
-    /// 지금 걸어도 되는 기기 목록을 고르고 "거는 중"으로 표시한다. 규칙: 작은 쪽은 바로, 큰 쪽은 유예 뒤.
+    /// 지금 걸어도 되는 기기 목록을 고르고 "거는 중"으로 표시한다.
+    /// 규칙: 작은 쪽은 바로, 큰 쪽은 **마지막으로 발견된(또는 연결이 끊긴) 시각**부터 유예(10초) 뒤.
+    /// 마지막 주소(`last_addr`)로 직접 거는 것도 큰 쪽은 유예 뒤다. **해제 보류(UNPAIR 전달) 대상은 유예 없이**
+    /// 양쪽 모두 즉시 시도한다(규격 4.7-10).
     fn take_due_targets(&self) -> Vec<Target> {
         let now = self.now();
         let t = self.opts.timing;
@@ -1932,9 +2368,13 @@ impl Shared {
             if p.connected.is_some() || p.dialing || p.connecting > 0 || now < p.next_attempt_ms {
                 continue;
             }
-            if !self.my_low(&p.id_bytes) && now.saturating_sub(p.since_ms) < grace {
-                continue;
+            if !p.pending_only && !self.my_low(&p.id_bytes) {
+                let base = p.since_ms.max(p.discovered_at.unwrap_or(0));
+                if now.saturating_sub(base) < grace {
+                    continue;
+                }
             }
+            let local = *lock(&self.local_ip);
             let mut addrs: Vec<SocketAddr> = discovered.get(id).cloned().unwrap_or_default();
             if let Some(a) = p
                 .meta
@@ -1946,6 +2386,8 @@ impl Shared {
                     addrs.push(a);
                 }
             }
+            // IPv4·우리 LAN과 가까운 주소를 먼저(도커·VPN 대역은 뒤로).
+            addrs.sort_by_key(|a| (netsel::rank_addr(a.ip(), local), a.ip(), a.port()));
             addrs.truncate(4);
             if addrs.is_empty() {
                 continue;
@@ -1958,6 +2400,13 @@ impl Shared {
             });
         }
         out
+    }
+
+    /// 걸기를 접는다(자리 부족): "거는 중" 표시만 푼다.
+    fn undial(&self, device_id: &str) {
+        if let Some(p) = self.st().peers.get_mut(device_id) {
+            p.dialing = false;
+        }
     }
 
     fn dial_done(&self, device_id: &str, established: bool, err: Option<String>) {
@@ -2013,9 +2462,18 @@ fn dial(sh: &Arc<Shared>, tg: &Target) -> (bool, Option<String>) {
         };
         let mut tls = StreamOwned::new(conn, tcp);
         let deadline = Instant::now() + t.handshake;
-        if drive_handshake(&mut tls, deadline, &sh.stop).is_err()
-            || tls.conn.alpn_protocol() != Some(ALPN_LB)
-        {
+        match drive_handshake(&mut tls, deadline, &sh.stop) {
+            Err(HsErr::Rejected) => {
+                sh.mark_rejected(&tg.device_id);
+                return (false, None);
+            }
+            Err(HsErr::Other(_)) => {
+                last_err = Some("상대와 보안 연결을 맺지 못했어요. 폰에서 이 노트북을 지웠거나 다시 등록이 필요할 수 있어요.".to_string());
+                continue;
+            }
+            Ok(()) => {}
+        }
+        if tls.conn.alpn_protocol() != Some(ALPN_LB) {
             last_err = Some("상대와 보안 연결을 맺지 못했어요. 폰에서 이 노트북을 지웠거나 다시 등록이 필요할 수 있어요.".to_string());
             continue;
         }
@@ -2046,30 +2504,23 @@ fn dialer_loop(sh: Arc<Shared>) {
             last_ip_epoch_sync = Instant::now();
         }
         for tg in sh.take_due_targets() {
-            if sh.dials.fetch_add(1, Ordering::SeqCst) >= MAX_DIALS
-                || sh.threads.fetch_add(1, Ordering::SeqCst) >= MAX_CONN_THREADS
-            {
-                sh.dials.fetch_sub(1, Ordering::SeqCst);
-                // threads는 조건 평가 순서상 증가하지 않았을 수 있다: 증가했을 때만 되돌린다.
-                if sh.threads.load(Ordering::SeqCst) > MAX_CONN_THREADS {
-                    sh.threads.fetch_sub(1, Ordering::SeqCst);
-                }
-                sh.dial_done(&tg.device_id, true, None);
+            // 자리를 못 얻으면(상한) 이번 시도는 접고 표시를 푼다(성공으로 치지 않고 백오프도 올리지 않는다).
+            let (Some(dg), Some(tgd)) = (DialGuard::acquire(&sh), ThreadGuard::acquire(&sh)) else {
+                sh.undial(&tg.device_id);
                 continue;
-            }
+            };
             let sh2 = sh.clone();
             let id = tg.device_id.clone();
             let spawned = std::thread::Builder::new()
                 .name("lb-link-out".into())
                 .spawn(move || {
-                    let (ok, err) = dial(&sh2, &tg);
+                    // 가드는 패닉으로 풀려도 내려간다. 패닉이면 실패로 처리해 "거는 중" 표시를 푼다.
+                    let _g = (dg, tgd);
+                    let r = catch_unwind(AssertUnwindSafe(|| dial(&sh2, &tg)));
+                    let (ok, err) = r.unwrap_or((false, None));
                     sh2.dial_done(&tg.device_id, ok, err);
-                    sh2.dials.fetch_sub(1, Ordering::SeqCst);
-                    sh2.threads.fetch_sub(1, Ordering::SeqCst);
                 });
             if spawned.is_err() {
-                sh.dials.fetch_sub(1, Ordering::SeqCst);
-                sh.threads.fetch_sub(1, Ordering::SeqCst);
                 sh.dial_done(&id, false, None);
             }
         }
@@ -2105,24 +2556,32 @@ impl Shared {
                 })
                 .map(|(id, _)| id.clone());
             let Some(dev) = target else { return };
-            let socks: Vec<SocketAddr> = addrs
+            // 주소 순서는 광고마다 달라질 수 있다: 우선순위·값으로 정렬한 "집합"으로 비교한다.
+            let local = *lock(&self.local_ip);
+            let ips: Vec<IpAddr> = addrs.into_iter().filter(|ip| self.ip_ok(*ip)).collect();
+            let socks: Vec<SocketAddr> = netsel::sort_addrs(ips, local)
                 .into_iter()
-                .filter(|ip| self.ip_ok(*ip))
                 .map(|ip| SocketAddr::new(ip, port))
                 .collect();
             if socks.is_empty() {
                 return;
             }
-            let changed = st.discovered.get(&dev) != Some(&socks);
+            let changed = {
+                let old: Option<std::collections::BTreeSet<&SocketAddr>> =
+                    st.discovered.get(&dev).map(|v| v.iter().collect());
+                let new: std::collections::BTreeSet<&SocketAddr> = socks.iter().collect();
+                old.as_ref() != Some(&new)
+            };
             st.fullnames.insert(fullname.to_string(), dev.clone());
             st.discovered.insert(dev.clone(), socks.clone());
-            if changed {
-                // 새로 나타났거나 주소가 바뀌었다: 기다리던 재시도를 앞당긴다(IP 변경 대응).
-                if let Some(p) = st.peers.get_mut(&dev) {
-                    if p.connected.is_none() {
-                        p.attempts = 0;
-                        p.next_attempt_ms = now;
-                    }
+            st.found_since_browse = true;
+            if let Some(p) = st.peers.get_mut(&dev) {
+                // 큰 쪽의 유예는 "마지막으로 발견된 시각"부터 센다.
+                p.discovered_at = Some(now);
+                // 주소 집합이 실제로 바뀌었을 때만 대기 중인 재시도를 앞당긴다(순서만 다르면 백오프를 우회하지 않는다).
+                if changed && p.connected.is_none() {
+                    p.attempts = 0;
+                    p.next_attempt_ms = now;
                 }
             }
             (dev, socks[0], changed)
@@ -2146,6 +2605,9 @@ impl Shared {
         let mut st = self.st();
         if let Some(dev) = st.fullnames.remove(fullname) {
             st.discovered.remove(&dev);
+            if let Some(p) = st.peers.get_mut(&dev) {
+                p.discovered_at = None;
+            }
         }
     }
 
@@ -2157,43 +2619,106 @@ impl Shared {
         }
         *cur = new_ip;
         drop(cur);
+        self.reset_connections(Some(new_ip), End::NetworkChanged);
+        true
+    }
+
+    /// 잠자기에서 깨어났다: 모든 연결을 닫고 탐색 상태·재시도 횟수를 처음으로 돌린다(호출 뒤 광고·탐색은
+    /// 탐색 스레드가 다시 시작한다).
+    fn resumed(&self) {
+        self.reset_connections(None, End::Resumed);
+    }
+
+    /// `only_not_on`이 `Some(ip)`이면 로컬 주소가 `ip`와 다른 연결만, `None`이면 모든 연결을 닫는다.
+    fn reset_connections(&self, only_not_on: Option<Option<IpAddr>>, why: End) {
         let now = self.now();
         let mut st = self.st();
         for c in st.conns.values() {
-            if c.local_ip.is_some() && c.local_ip != new_ip {
-                let _ = c.tx.send(Cmd::Close(End::NetworkChanged));
+            let close = match only_not_on {
+                Some(ip) => c.local_ip.is_some() && c.local_ip != ip,
+                None => true,
+            };
+            if close {
+                let _ = c.tx.send(Cmd::Close(why.clone()));
             }
         }
         st.discovered.clear();
         st.fullnames.clear();
+        st.found_since_browse = false;
+        st.browse_since_ms = None;
         for p in st.peers.values_mut() {
-            if p.connected.is_none() {
+            p.discovered_at = None;
+            // 닫히는 연결이 있는 기기도 곧 끊기므로 처음부터 센다. 연결이 남는 기기(주소가 같은 쪽)는 건드리지 않는다.
+            let closing = match only_not_on {
+                Some(_) => p.connected.is_none(),
+                None => true,
+            };
+            if closing {
                 p.attempts = 0;
                 p.next_attempt_ms = now;
                 p.since_ms = now;
             }
         }
-        true
     }
+}
+
+/// 한 번도 못 찾은 채 이만큼 탐색하면 맥에서 "로컬 네트워크" 허용 안내를 띄운다.
+const LOCAL_NET_HINT_AFTER_MS: u64 = 45_000;
+
+/// 맥의 "로컬 네트워크" 허용 안내를 보일지(순수 규칙).
+pub fn needs_local_network_hint(
+    is_macos: bool,
+    browsing_ms: Option<u64>,
+    found_any: bool,
+    any_connected: bool,
+    has_registered: bool,
+    daemon_error: bool,
+) -> bool {
+    if any_connected || !has_registered {
+        return false;
+    }
+    if daemon_error {
+        return true;
+    }
+    is_macos && !found_any && browsing_ms.is_some_and(|ms| ms >= LOCAL_NET_HINT_AFTER_MS)
 }
 
 fn discovery_loop(sh: Arc<Shared>) {
     let o = &sh.opts;
     let mut adv: Option<(Advertiser, bool)> = None; // (광고, 광고한 pairing 값)
-    let mut browser: Option<(ServiceDaemon, mdns_sd::Receiver<ServiceEvent>)> = None;
+    type Browser = (
+        ServiceDaemon,
+        mdns_sd::Receiver<ServiceEvent>,
+        mdns_sd::Receiver<DaemonEvent>,
+    );
+    let mut browser: Option<Browser> = None;
     let mut next_adv_try = Instant::now();
     let mut next_browse_try = Instant::now();
     let mut next_net = Instant::now();
     *lock(&sh.local_ip) = detect_local_ip();
     let fp_hex = sh.id.fingerprint_hex();
+    // 잠자기 복귀 감지: 벽시계는 흐르고 단조시계는 서는(또는 반대) 차이를 본다. 시험의 가짜 시계와 무관하게 실제 시계를 쓴다.
+    let real_wall = |_: ()| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    };
+    let origin = Instant::now();
+    let mut resume = ResumeDetector::new(real_wall(()), 0);
     while !sh.stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(100));
-        if Instant::now() >= next_net {
+        let resumed = resume.check(real_wall(()), origin.elapsed().as_millis() as u64);
+        if resumed {
+            sh.resumed();
+        }
+        if resumed || Instant::now() >= next_net {
             next_net = Instant::now() + o.timing.net_check;
-            if sh.net_changed(detect_local_ip()) {
-                // 주소가 바뀌었다: 광고·탐색을 새 주소로 다시 시작한다.
+            let changed = sh.net_changed(detect_local_ip());
+            if changed || resumed {
+                // 주소가 바뀌었거나 잠자기에서 깼다: 광고·탐색을 새로 시작한다.
                 adv = None;
-                if let Some((d, _)) = browser.take() {
+                if let Some((d, _, _)) = browser.take() {
                     let _ = d.shutdown();
                 }
                 next_adv_try = Instant::now();
@@ -2228,17 +2753,38 @@ fn discovery_loop(sh: Arc<Shared>) {
         if o.browse_mdns {
             let want = sh.any_unconnected();
             if want && browser.is_none() && Instant::now() >= next_browse_try {
-                match ServiceDaemon::new().and_then(|d| d.browse(SERVICE_TYPE).map(|r| (d, r))) {
-                    Ok(b) => browser = Some(b),
+                let started = netsel::lan_daemon().and_then(|d| {
+                    let r = d.browse(SERVICE_TYPE).map_err(|e| e.to_string())?;
+                    let m = d.monitor().map_err(|e| e.to_string())?;
+                    Ok((d, r, m))
+                });
+                match started {
+                    Ok(b) => {
+                        let now = sh.now();
+                        let mut st = sh.st();
+                        st.browse_since_ms = Some(now);
+                        st.found_since_browse = false;
+                        st.mdns_error = false;
+                        drop(st);
+                        browser = Some(b);
+                    }
                     Err(_) => next_browse_try = Instant::now() + Duration::from_secs(5),
                 }
             } else if !want {
-                if let Some((d, _)) = browser.take() {
+                if let Some((d, _, _)) = browser.take() {
                     let _ = d.shutdown();
                 }
+                sh.st().browse_since_ms = None;
             }
             sh.st().browsing = browser.is_some();
-            if let Some((_, rx)) = &browser {
+            if let Some((_, rx, mon)) = &browser {
+                for _ in 0..32 {
+                    match mon.try_recv() {
+                        Ok(DaemonEvent::Error(_)) => sh.st().mdns_error = true,
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
                 for _ in 0..32 {
                     match rx.try_recv() {
                         Ok(ServiceEvent::ServiceResolved(info)) => {
@@ -2261,7 +2807,7 @@ fn discovery_loop(sh: Arc<Shared>) {
         }
     }
     drop(adv);
-    if let Some((d, _)) = browser.take() {
+    if let Some((d, _, _)) = browser.take() {
         let _ = d.shutdown();
     }
     let mut st = sh.st();
@@ -2284,10 +2830,13 @@ pub struct UnpairReport {
     pub sent_now: bool,
 }
 
-fn bind_listener(port: u16) -> Result<TcpListener, String> {
+fn bind_listener(port: u16, skip_preferred: bool) -> Result<TcpListener, String> {
     const ERR: &str = "폰이 접속할 네트워크 포트를 열지 못했어요. 보안 프로그램이나 다른 프로그램이 막고 있을 수 있어요.";
     if port != 0 {
         return TcpListener::bind(("0.0.0.0", port)).map_err(|_| ERR.to_string());
+    }
+    if skip_preferred {
+        return TcpListener::bind(("0.0.0.0", 0)).map_err(|_| ERR.to_string());
     }
     TcpListener::bind(("0.0.0.0", PREFERRED_PORT))
         .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
@@ -2336,7 +2885,11 @@ impl LinkEngine {
         });
         let lb_cfg = lb_server_config(&id, allow).map_err(|_| sec_err())?;
         let pair_cfg = pair_server_config(&id).map_err(|_| sec_err())?;
-        let listener = bind_listener(opts.port)?;
+        #[cfg(any(test, feature = "open-pin-test"))]
+        let skip_preferred = opts.skip_preferred_port;
+        #[cfg(not(any(test, feature = "open-pin-test")))]
+        let skip_preferred = false;
+        let listener = bind_listener(opts.port, skip_preferred)?;
         let net_err = || "네트워크 포트를 준비하지 못했어요.".to_string();
         listener.set_nonblocking(true).map_err(|_| net_err())?;
         let port = listener.local_addr().map_err(|_| net_err())?.port();
@@ -2369,6 +2922,7 @@ impl LinkEngine {
                 discovered: HashMap::new(),
                 fullnames: HashMap::new(),
                 handshaking: Vec::new(),
+                next_hs: 1,
                 notices: VecDeque::new(),
                 events: VecDeque::new(),
                 next_event: 1,
@@ -2376,6 +2930,9 @@ impl LinkEngine {
                 advertising: false,
                 browsing: false,
                 last_sync_ms: None,
+                browse_since_ms: None,
+                found_since_browse: false,
+                mdns_error: false,
             }),
             door: Mutex::new(None),
             handler: Mutex::new(None),
@@ -2511,6 +3068,8 @@ impl LinkEngine {
             .sh
             .store
             .set_link_meta(&id, |m| *m = Default::default());
+        // 연결돼 있으면 바로 UNPAIR를 보낸다. (연결이 성립하는 중이면 그 연결이 등록 직후 저장소를 다시 보고
+        // 스스로 UNPAIR를 보낸다: `Shared::recheck_registered`.)
         let sent_now = {
             let st = self.sh.st();
             st.conns
@@ -2519,6 +3078,17 @@ impl LinkEngine {
                 .is_some_and(|c| c.tx.send(Cmd::Unpair(p.clone())).is_ok())
         };
         self.sh.sync_targets();
+        // 보류 전달은 유예 없이 양쪽 모두 즉시 시도한다(규격 4.7-10): 대기·백오프를 처음으로.
+        let now = self.sh.now();
+        if let Some(pr) = self.sh.st().peers.get_mut(&id) {
+            if !sent_now {
+                pr.attempts = 0;
+                pr.next_attempt_ms = now;
+            }
+            if pr.meta.last_addr.is_none() {
+                pr.meta.last_addr = p.last_addr.clone();
+            }
+        }
         Ok(UnpairReport {
             removed: true,
             sent_now,
@@ -2551,7 +3121,18 @@ impl LinkEngine {
             })
             .collect();
         pending.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+        let any_connected = st.peers.values().any(|p| p.connected.is_some());
+        let has_registered = st.peers.values().any(|p| !p.pending_only);
+        let local_network_hint = needs_local_network_hint(
+            cfg!(target_os = "macos"),
+            st.browse_since_ms.map(|s| now.saturating_sub(s)),
+            st.found_since_browse,
+            any_connected,
+            has_registered,
+            st.mdns_error,
+        );
         LinkStatus {
+            local_network_hint,
             port: self.sh.port,
             advertising: st.advertising,
             browsing: st.browsing,
@@ -2607,6 +3188,11 @@ fn peer_view(id: &str, p: &PeerRt, now: u64, search_ms: u64) -> PeerView {
     let waiting_ms = now.saturating_sub(p.since_ms);
     let (state, text) = if p.connected.is_some() {
         (LinkState::Connected, "연결됨".to_string())
+    } else if p.rejected && !(p.connecting > 0 || p.dialing) {
+        (
+            LinkState::AuthFailed,
+            "상대가 연결을 해제했어요. 다시 등록이 필요해요".to_string(),
+        )
     } else if p.connecting > 0 || p.dialing {
         (LinkState::Connecting, "연결하는 중이에요".to_string())
     } else if waiting_ms < search_ms {

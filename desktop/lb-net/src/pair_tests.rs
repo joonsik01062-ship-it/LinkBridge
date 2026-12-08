@@ -175,6 +175,15 @@ impl Dev {
     }
 }
 
+/// 연결이 상대 쪽 정리와 겹쳐 끊긴 경우의 오류 종류(OS마다 문구가 달라 종류로 판단한다).
+fn is_transient_kind(k: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind as K;
+    matches!(
+        k,
+        K::ConnectionReset | K::ConnectionAborted | K::BrokenPipe | K::UnexpectedEof
+    )
+}
+
 struct Cli {
     tls: StreamOwned<rustls::ClientConnection, TcpStream>,
     rbuf: Vec<u8>,
@@ -195,19 +204,17 @@ impl Cli {
         pin: Option<[u8; 32]>,
         alpn: &[u8],
     ) -> Result<Cli, String> {
+        // 같은 IP의 미완료 핸드셰이크는 1개만 받으므로 앞 연결 정리와 겹쳐 끊기면 잠깐 뒤 다시 시도한다.
+        // 판단은 오류 문자열(OS마다 다름)이 아니라 io::ErrorKind로 한다(리눅스·맥·Windows 공통).
         let mut last = String::new();
-        for _ in 0..6 {
+        for _ in 0..8 {
             match Self::connect_alpn_once(addr, id, sender, pin, alpn) {
-                Err(e)
-                    if e.contains("reset")
-                        || e.contains("end of file")
-                        || e.contains("os error 10053")
-                        || e.contains("os error 10054") =>
-                {
+                Err((Some(kind), e)) if is_transient_kind(kind) => {
                     last = e;
                     std::thread::sleep(Duration::from_millis(60));
                 }
-                other => return other,
+                Err((_, e)) => return Err(e),
+                Ok(c) => return Ok(c),
             }
         }
         Err(last)
@@ -219,29 +226,31 @@ impl Cli {
         sender: [u8; 16],
         pin: Option<[u8; 32]>,
         alpn: &[u8],
-    ) -> Result<Cli, String> {
-        let tcp =
-            TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    ) -> Result<Cli, (Option<std::io::ErrorKind>, String)> {
+        let plain = |e: String| (None, e);
+        let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(3))
+            .map_err(|e| (Some(e.kind()), e.to_string()))?;
         tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         tcp.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
-        let cfg = client_config_inner(id, pin, &[&rustls::version::TLS13], vec![alpn.to_vec()])?;
+        let cfg = client_config_inner(id, pin, &[&rustls::version::TLS13], vec![alpn.to_vec()])
+            .map_err(plain)?;
         let name = rustls::pki_types::ServerName::try_from("linkbridge.local").unwrap();
-        let conn = ClientConnection::new(cfg, name).map_err(|e| e.to_string())?;
+        let conn = ClientConnection::new(cfg, name).map_err(|e| plain(e.to_string()))?;
         let mut tls = StreamOwned::new(conn, tcp);
         while tls.conn.is_handshaking() {
             tls.conn
                 .complete_io(&mut tls.sock)
-                .map_err(|e| format!("핸드셰이크 실패: {e}"))?;
+                .map_err(|e| (Some(e.kind()), format!("핸드셰이크 실패: {e}")))?;
         }
         if tls.conn.alpn_protocol() != Some(alpn) {
-            return Err("ALPN 불일치".into());
+            return Err(plain("ALPN 불일치".into()));
         }
         let cert = tls.conn.peer_certificates().unwrap()[0].clone();
-        let spki_existing = spki_of_cert(&cert)?;
+        let spki_existing = spki_of_cert(&cert).map_err(plain)?;
         let mut exporter = [0u8; 32];
         tls.conn
             .export_keying_material(&mut exporter, EXPORTER_LABEL.as_bytes(), None)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| plain(e.to_string()))?;
         Ok(Cli {
             tls,
             rbuf: vec![],

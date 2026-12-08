@@ -18,7 +18,10 @@ pub const MAX_DEVICES: usize = lb_core::pair_state::MAX_DEVICES;
 // 화면에 나가는 오류는 쉬운 말로만 쓴다(OS·serde 원문은 싣지 않는다).
 const ERR_STORE: &str =
     "앱 데이터 폴더를 읽거나 쓰지 못했어요. 폴더 권한과 남은 저장 공간을 확인해 주세요.";
-const ERR_SECRETS: &str = "보안 저장소(맥 키체인/Windows 자격 증명 관리자)를 쓰지 못했어요. 앱을 다시 켜 보고, 계속되면 컴퓨터를 다시 시작해 주세요.";
+#[cfg(target_os = "macos")]
+pub const ERR_SECRETS: &str = "키체인을 쓰지 못했어요. 키체인 팝업이 뜨면 암호를 넣고 '항상 허용'을 눌러 주세요. 팝업을 놓쳤다면 [다시 시도]를 눌러 보세요. 계속되면 맥을 다시 시작해 주세요.";
+#[cfg(not(target_os = "macos"))]
+pub const ERR_SECRETS: &str = "보안 저장소(Windows 자격 증명 관리자)를 쓰지 못했어요. [다시 시도]를 눌러 보고, 계속되면 컴퓨터를 다시 시작해 주세요.";
 const ERR_DEVICES_FILE: &str = "등록된 기기 목록 파일이 손상돼서 읽지 못했어요.";
 /// 신원이 반쪽인 상태(키만 없거나 파일만 없거나 손상). 화면은 [초기화하고 다시 시작]을 보인다.
 pub const ERR_IDENTITY_BROKEN: &str = "이 노트북의 기기 정보가 불완전해요(보안 저장소가 초기화됐거나 파일이 손상됐을 수 있어요). [초기화하고 다시 시작]을 눌러야 해요. 이때 등록한 기기도 모두 지워져요.";
@@ -169,6 +172,9 @@ pub struct PendingUnpair {
     /// 해제할 때 쓰던 key_epoch(상대의 현재 epoch보다 작으면 상대가 무시한다, 4.7-8).
     pub key_epoch: u32,
     pub created_at: u64,
+    /// 해제 직전에 알던 상대 주소(`ip:포트`). 상대가 다시 보이지 않아도 직접 걸어 전달해 본다(규격 4.7-10).
+    #[serde(default)]
+    pub last_addr: Option<String>,
 }
 
 /// 상대가 먼저 해제해 내가 지운 기기. 상대가 ACK를 못 받고 UNPAIR를 다시 보낼 때 접속해서 ACK만
@@ -198,6 +204,9 @@ struct DeviceFile {
     /// 처리한 `unpair_id`(hex 32자, 처음 본 시각 ms). 30일 보관(4.7-7).
     #[serde(default)]
     unpair_seen: Vec<(String, u64)>,
+    /// 목록에서는 지웠지만 보안 저장소의 비밀 삭제가 실패한 기기 ID. 다음 기회에 다시 지운다(내부 기록).
+    #[serde(default)]
+    orphan_secrets: Vec<String>,
 }
 
 /// 마지막 연결 정보(비밀 아님). 화면에 "마지막 연결 시각·상대 앱 버전"을 보이고 재연결 주소로 쓴다.
@@ -210,6 +219,9 @@ pub struct LinkMeta {
     /// 마지막으로 연결에 성공했거나 mDNS로 본 상대 서버 주소(`ip:포트`). 보조 시도용.
     #[serde(default)]
     pub last_addr: Option<String>,
+    /// 이 기기에서 마지막으로 받아들인 request_id(연결 시작 시에만 비교하는 영속 하한, 규격 1.2).
+    #[serde(default)]
+    pub last_rid: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -567,6 +579,11 @@ impl AppStore {
                 unpair_id: random_uuid()?,
                 key_epoch: removed.key_epoch,
                 created_at: now,
+                last_addr: self
+                    .read_link_meta()
+                    .peers
+                    .get(&id)
+                    .and_then(|m| m.last_addr.clone()),
             };
             f.pending_unpair
                 .retain(|x| normalize_device_id(&x.device_id) != id);
@@ -600,7 +617,8 @@ impl AppStore {
             f.revoked.drain(..extra);
         }
         self.write_devices(&f)?;
-        self.secrets.delete(&relay_secret_name(&id))?;
+        // 목록에서는 이미 지웠다. 비밀 삭제가 실패해도 오류로 올리지 않고(해제 알림을 막지 않도록) 내부에 기록해 둔다.
+        self.delete_secret_or_note(&id);
         Ok(Some((removed, pending_out)))
     }
 
@@ -636,6 +654,28 @@ impl AppStore {
             .collect())
     }
 
+    /// 기기 비밀을 지운다. 실패해도 오류로 올리지 않고 `orphan_secrets`에 적어 둔다(다음 정리 때 재시도).
+    /// 호출 시점에 `lock`을 쥐고 있어야 한다.
+    fn delete_secret_or_note(&self, id: &str) {
+        if self.secrets.delete(&relay_secret_name(id)).is_ok() {
+            return;
+        }
+        if let Ok(mut f) = self.read_devices() {
+            if !f.orphan_secrets.iter().any(|x| x == id) && f.orphan_secrets.len() < 64 {
+                f.orphan_secrets.push(id.to_string());
+                let _ = self.write_devices(&f);
+            }
+        }
+    }
+
+    /// 지우지 못한 기기 비밀이 남아 있으면 다시 지워 본다(시험·진단용 개수 반환).
+    pub fn orphan_secret_count(&self) -> usize {
+        self.guard()
+            .ok()
+            .and_then(|_g| self.read_devices().ok())
+            .map_or(0, |f| f.orphan_secrets.len())
+    }
+
     /// 상대가 ACK한 UNPAIR의 보류 기록을 지운다. 지웠으면 true.
     pub fn ack_pending_unpair(&self, unpair_id: &str) -> Result<bool, String> {
         let _g = self.guard()?;
@@ -654,6 +694,22 @@ impl AppStore {
     pub fn purge_expired(&self, now_ms: u64) -> Result<usize, String> {
         let _g = self.guard()?;
         let mut f = self.read_devices()?;
+        let before_orphans = f.orphan_secrets.len();
+        let still: Vec<String> = f
+            .orphan_secrets
+            .iter()
+            .filter(|id| {
+                // 그 사이 다시 등록된 기기의 비밀은 지우지 않는다.
+                let registered = f
+                    .devices
+                    .iter()
+                    .any(|d| normalize_device_id(&d.device_id) == **id);
+                !registered && self.secrets.delete(&relay_secret_name(id)).is_err()
+            })
+            .cloned()
+            .collect();
+        let orphans_changed = still.len() != before_orphans;
+        f.orphan_secrets = still;
         let n = f.pending_unpair.len() + f.ack_only.len() + f.unpair_seen.len();
         f.pending_unpair
             .retain(|p| now_ms.saturating_sub(p.created_at) < UNPAIR_KEEP_MS);
@@ -662,7 +718,7 @@ impl AppStore {
         f.unpair_seen
             .retain(|(_, t)| now_ms.saturating_sub(*t) < UNPAIR_KEEP_MS);
         let left = f.pending_unpair.len() + f.ack_only.len() + f.unpair_seen.len();
-        if left != n {
+        if left != n || orphans_changed {
             self.write_devices(&f)?;
         }
         Ok(n - left)
@@ -712,11 +768,14 @@ impl AppStore {
         let decision = log
             .on_receive(msg, cur.as_ref().map_or(0, |d| d.key_epoch), now_ms)
             .map_err(|_| "상대가 보낸 해제 요청의 형식이 올바르지 않아요.".to_string())?;
-        f.unpair_seen = log
+        let new_seen: Vec<(String, u64)> = log
             .entries()
             .iter()
             .map(|(k, t)| (id16_hex(k), *t))
             .collect();
+        // 오래된·반복된 UNPAIR로 파일을 계속 다시 쓰지 않는다: 기록이 바뀐 때만 쓴다.
+        let unseen_changed = new_seen != f.unpair_seen;
+        f.unpair_seen = new_seen;
         use lb_core::unpair::UnpairDecision as D;
         let out = match (decision, cur) {
             (D::Process, Some(rec)) => {
@@ -755,9 +814,11 @@ impl AppStore {
             (D::Process, None) | (D::DuplicateAckOnly, _) => PeerUnpairOutcome::Duplicate,
             (D::StaleAckOnly, _) => PeerUnpairOutcome::Stale,
         };
-        self.write_devices(&f)?;
+        if matches!(out, PeerUnpairOutcome::Removed(_)) || unseen_changed {
+            self.write_devices(&f)?;
+        }
         if matches!(out, PeerUnpairOutcome::Removed(_)) {
-            self.secrets.delete(&relay_secret_name(&id))?;
+            self.delete_secret_or_note(&id);
         }
         Ok(out)
     }
@@ -855,28 +916,47 @@ pub struct RequestIds {
 impl RequestIds {
     fn reserve_more(&self) -> Result<(), String> {
         let mut g = self.st.lock().map_err(|_| ERR_LOCK.to_string())?;
+        Self::reserve_locked(&self.path, &mut g)
+    }
+
+    fn reserve_locked(path: &Path, g: &mut (u64, u64)) -> Result<(), String> {
         let new_reserved = g.0.saturating_add(RESERVE_BLOCK);
         let bytes = serde_json::to_vec(&CounterFile {
             reserved: new_reserved,
         })
         .map_err(|_| ERR_STORE.to_string())?;
-        write_atomic(&self.path, &bytes, false)?;
+        write_atomic(path, &bytes, false)?;
         g.1 = new_reserved;
         Ok(())
     }
 
+    /// 다음 번호를 발급한다. 예약 확인과 발급을 한 잠금 안에서 해서 여러 스레드가 같은 번호를 받지 않는다.
     pub fn next(&self) -> Result<u64, String> {
-        let need_reserve = {
-            let g = self.st.lock().map_err(|_| ERR_LOCK.to_string())?;
-            g.0 >= g.1
-        };
-        if need_reserve {
-            self.reserve_more()?;
-        }
         let mut g = self.st.lock().map_err(|_| ERR_LOCK.to_string())?;
+        if g.0 >= g.1 {
+            Self::reserve_locked(&self.path, &mut g)?;
+        }
         let v = g.0;
         g.0 += 1;
         Ok(v)
+    }
+
+    /// 다음 번호를 `min_next` 이상으로 올린다(내려가지는 않는다). 상대가 "요청 번호가 이미 쓰였다"(1007)로
+    /// 계속 거절할 때(백업 복원 등으로 우리 카운터가 되돌아간 경우) 크게 건너뛰어 다시 시도하는 데 쓴다.
+    pub fn bump_to(&self, min_next: u64) -> Result<(), String> {
+        let mut g = self.st.lock().map_err(|_| ERR_LOCK.to_string())?;
+        if min_next > g.0 {
+            g.0 = min_next;
+        }
+        if g.0 >= g.1 {
+            Self::reserve_locked(&self.path, &mut g)?;
+        }
+        Ok(())
+    }
+
+    /// 다음에 줄 번호(시험·진단용).
+    pub fn peek(&self) -> u64 {
+        self.st.lock().map(|g| g.0).unwrap_or(0)
     }
 }
 
@@ -1270,5 +1350,150 @@ mod tests {
             let _ = s.set_link_meta(&id, |m| m.last_connected_ms = Some(1));
         }
         assert!(s.read_link_meta().peers.len() <= 64);
+    }
+
+    /// 삭제만 실패하는 보안 저장소(시험).
+    struct FailDelete {
+        inner: DirSecrets,
+        fail: std::sync::atomic::AtomicBool,
+    }
+    impl SecretBackend for FailDelete {
+        fn get(&self, n: &str) -> Result<Option<String>, String> {
+            self.inner.get(n)
+        }
+        fn set(&self, n: &str, v: &str) -> Result<(), String> {
+            self.inner.set(n, v)
+        }
+        fn delete(&self, n: &str) -> Result<(), String> {
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) && n.starts_with("relay-key") {
+                return Err(ERR_SECRETS.into());
+            }
+            self.inner.delete(n)
+        }
+    }
+
+    fn open_failing(dir: &Path) -> (AppStore, Arc<FailDelete>) {
+        let b = Arc::new(FailDelete {
+            inner: DirSecrets::new(dir.join("sec")).unwrap(),
+            fail: std::sync::atomic::AtomicBool::new(false),
+        });
+        (AppStore::open(dir, b.clone()).unwrap(), b)
+    }
+
+    #[test]
+    fn secret_delete_failure_does_not_block_unpair_and_is_retried_later() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let d = tmp("faildel");
+        let (s, b) = open_failing(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        b.fail.store(true, SeqCst);
+        // 보안 저장소 삭제가 실패해도 해제는 성공하고 보류가 만들어진다.
+        let p = s.remove_device_with_unpair(ID1, 10).unwrap().unwrap();
+        assert_eq!(p.device_id, ID1);
+        assert!(!s.has_device(ID1).unwrap());
+        assert_eq!(s.orphan_secret_count(), 1);
+        // 나중에 저장소가 살아나면 정리 때 다시 지운다.
+        b.fail.store(false, SeqCst);
+        s.purge_expired(11).unwrap();
+        assert_eq!(s.orphan_secret_count(), 0);
+        assert_eq!(s.relay_key(ID1).unwrap(), None);
+    }
+
+    #[test]
+    fn peer_unpair_with_failing_secret_delete_still_reports_removed() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let d = tmp("faildel2");
+        let (s, b) = open_failing(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        b.fail.store(true, SeqCst);
+        let msg = lb_core::message::Unpair {
+            reason: None,
+            unpair_id: random_uuid().unwrap(),
+            key_epoch: 1,
+        };
+        assert!(matches!(
+            s.apply_peer_unpair(ID1, &msg, 5).unwrap(),
+            PeerUnpairOutcome::Removed(_)
+        ));
+        assert!(!s.has_device(ID1).unwrap());
+        assert_eq!(s.orphan_secret_count(), 1);
+    }
+
+    #[test]
+    fn pending_unpair_remembers_the_last_address() {
+        let d = tmp("pendaddr");
+        let s = open(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        s.set_link_meta(ID1, |m| m.last_addr = Some("192.168.0.9:47810".into()))
+            .unwrap();
+        let p = s.remove_device_with_unpair(ID1, 7).unwrap().unwrap();
+        assert_eq!(p.last_addr.as_deref(), Some("192.168.0.9:47810"));
+        assert_eq!(
+            open(&d).pending_unpairs(8).unwrap()[0].last_addr.as_deref(),
+            Some("192.168.0.9:47810")
+        );
+    }
+
+    #[test]
+    fn repeated_old_unpair_does_not_rewrite_the_file() {
+        use lb_core::message::Unpair;
+        let d = tmp("norewrite");
+        let s = open(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        let uid = random_uuid().unwrap();
+        let msg = Unpair {
+            reason: None,
+            unpair_id: uid,
+            key_epoch: 1,
+        };
+        assert!(matches!(
+            s.apply_peer_unpair(ID1, &msg, 10).unwrap(),
+            PeerUnpairOutcome::Removed(_)
+        ));
+        let path = d.join("devices.json");
+        let before = (
+            std::fs::read(&path).unwrap(),
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        for t in 11..20 {
+            assert!(matches!(
+                s.apply_peer_unpair(ID1, &msg, t).unwrap(),
+                PeerUnpairOutcome::Duplicate
+            ));
+        }
+        let after = (
+            std::fs::read(&path).unwrap(),
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+        );
+        assert_eq!(before, after, "같은 UNPAIR 반복은 파일을 다시 쓰지 않는다");
+    }
+
+    #[test]
+    fn request_ids_are_unique_across_threads_and_can_be_bumped() {
+        let d = tmp("ridthr");
+        let s = open(&d);
+        let ids = Arc::new(s.request_ids().unwrap());
+        let mut hs = Vec::new();
+        for _ in 0..8 {
+            let ids = ids.clone();
+            hs.push(std::thread::spawn(move || {
+                (0..400).map(|_| ids.next().unwrap()).collect::<Vec<_>>()
+            }));
+        }
+        let mut all: Vec<u64> = hs.into_iter().flat_map(|h| h.join().unwrap()).collect();
+        let n = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), n, "발급 번호가 겹치면 안 된다");
+        let cur = ids.peek();
+        ids.bump_to(cur + 5_000_000).unwrap();
+        assert!(ids.next().unwrap() >= cur + 5_000_000);
+        // 내려가지는 않는다.
+        ids.bump_to(1).unwrap();
+        assert!(ids.next().unwrap() > cur + 5_000_000);
+        // 재시작 뒤에도 되돌아가지 않는다.
+        let top = ids.peek();
+        assert!(s.request_ids().unwrap().next().unwrap() >= top);
     }
 }

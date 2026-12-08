@@ -37,9 +37,40 @@ jobs:
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
-      # 서명 없음(코드 서명·공증 키를 쓰지 않는다)
-      - name: Tauri build (unsigned)
+      # 릴리스 빌드에는 개발자 전용 기능(dev-tools → open-pin-test: 상대 지문을 확인하지 않는 시험용 연결)이 없어야 한다.
+      - name: release graph must not contain open-pin-test / dev-tools
+        shell: bash
+        run: |
+          cargo tree -p linkbridge-desktop -e features --prefix none > /tmp/feat.txt
+          if grep -E 'open-pin-test|dev-tools' /tmp/feat.txt; then
+            echo "::error::릴리스 의존 그래프에 open-pin-test/dev-tools가 켜져 있습니다"; exit 1
+          fi
+          echo "ok: no open-pin-test in release feature graph"
+        working-directory: desktop
+      # 개발자 기능 없이 만든 UI/명령이 정상 컴파일되는지(기본 기능)와 dev-tools 빌드가 깨지지 않는지 함께 확인한다.
+      - name: cargo check (default and dev-tools)
+        shell: bash
+        run: |
+          cargo check -p linkbridge-desktop
+          cargo check -p linkbridge-desktop --features dev-tools
+        working-directory: desktop
+      # 코드 서명 키는 쓰지 않는다. 맥은 ad-hoc 서명("-", tauri.conf.json의 signingIdentity)만 한다(Apple Silicon은 서명이 없으면 실행 거부).
+      - name: Tauri build (ad-hoc signed on macOS, no notarization)
         run: npx --yes @tauri-apps/cli@2.13.0 build --bundles ${{ matrix.bundles }}
+        working-directory: desktop
+      - name: Verify ad-hoc signature and Info.plist (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          APP=target/release/bundle/macos/LinkBridge.app
+          codesign -dv --verbose=4 "$APP" 2>&1 | tee /tmp/codesign.txt
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          grep -q 'Signature=adhoc' /tmp/codesign.txt || echo "::warning::ad-hoc 서명이 아닙니다(Signature=adhoc 없음)"
+          plutil -p "$APP/Contents/Info.plist" > /tmp/plist.txt
+          cat /tmp/plist.txt
+          for k in NSLocalNetworkUsageDescription NSBonjourServices; do
+            grep -q "$k" /tmp/plist.txt || { echo "::error::Info.plist에 $k 가 없습니다"; exit 1; }
+          done
+          grep -q '_linkbridge._tcp' /tmp/plist.txt || { echo "::error::NSBonjourServices에 _linkbridge._tcp 가 없습니다"; exit 1; }
         working-directory: desktop
       - name: Zip .app (macOS)
         if: runner.os == 'macOS'
