@@ -39,7 +39,7 @@
 - 진행 중: 제작 부서가 core/(lb-core Rust 코어) 구현 → 끝나면 테스터 부서 검토 → 갤럭시 앱 뼈대
 
 ## 진행 상태 갱신 (2026-12-08)
-- [완료] 규격 초안 3, 기획서 v1.1, lb-core(Rust, 테스트 181개), 갤럭시 앱 뼈대(Kotlin, JVM 테스트 53개: PeerInteropTest 2개는 환경변수 LB_PEER_CLI가 있어야 실행, APK 빌드), 노트북 앱 뼈대(Tauri, lb-net 테스트 11개 이상 [최종 숫자는 desktop 수정이 끝난 뒤 갱신]), GitHub Actions 3종 성공(APK/맥/Windows 산출물 생성)
+- [완료] 규격 초안 3, 기획서 v1.1, lb-core(Rust, 테스트 108+ 단위/통합 전부 통과), 갤럭시 앱 뼈대(Kotlin, JVM 테스트 63개: PeerInteropTest 2개는 환경변수 LB_PEER_CLI가 있어야 실행(CI에서 실행됨, 로컬도 통과), APK 빌드), 노트북 앱 뼈대(Tauri, lb-net 테스트 기본 15개, open-pin-test 기능 켜면 26개), GitHub Actions 3종 성공(APK/맥/Windows 산출물 생성)
 - [수정 부서 첫 작업 완료] dedupe_names 성능 결함
 - [대기] 실기기 실험(설정→실험): Keystore P-256, mTLS, mDNS 상호 발견 — 사용자 실행 필요
 - [결정됨(사용자 승인)] Android TLS exporter: Conscrypt 번들. 실기기에서 폰↔Windows exporter 일치 확인(아래 '실기기 시험 결과')
