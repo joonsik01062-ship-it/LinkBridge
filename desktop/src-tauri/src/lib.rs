@@ -1,12 +1,35 @@
 //! Tauri 명령. 실제 로직은 lb-net(실험)과 lb-core에 있다. 개인키는 UI로 보내지 않는다.
-use lb_net::{cert::Identity, mdns::Advertiser, store, tls};
+use lb_net::{
+    cert::Identity,
+    mdns::{build_txt, Advertiser, TxtParams},
+    store, tls,
+};
 use serde::Serialize;
 use std::sync::Mutex;
 
-#[derive(Default)]
 struct Exp {
     identity: Mutex<Option<Identity>>,
     adv: Mutex<Option<Advertiser>>,
+    /// 실험용 device_id: 앱 실행 시 한 번 만든 무작위 UUID v4. 메모리에만 두며 키와 무관하다.
+    device_id: String,
+}
+
+impl Default for Exp {
+    fn default() -> Self {
+        Self {
+            identity: Mutex::new(None),
+            adv: Mutex::new(None),
+            device_id: random_device_id(),
+        }
+    }
+}
+
+fn random_device_id() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("OS 난수 사용 불가");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    lb_core::util::uuid_to_string(&b)
 }
 
 #[derive(Serialize)]
@@ -50,11 +73,29 @@ fn exp_mdns_start(st: tauri::State<Exp>) -> Result<String, String> {
     } else {
         "windows"
     };
-    let adv = Advertiser::start(&id.fingerprint_hex(), &device_name(), platform, 47810)?;
+    // 아직 구현되지 않은 기능 비트는 켜지 않는다(features 비움, relay 꺼짐). 실험 앱은 페어링 전이라 m=pairing.
+    let params = TxtParams {
+        device_id: &st.device_id,
+        fp_hex: &id.fingerprint_hex(),
+        name: &device_name(),
+        platform,
+        pairing: true,
+        features: &[],
+        relay_enabled: false,
+    };
+    let txt = build_txt(&params)?;
+    let adv = Advertiser::start_with(&params, 47810)?;
     if let Some(old) = st.adv.lock().map_err(|e| e.to_string())?.replace(adv) {
         old.stop();
     }
-    Ok("광고 시작 (_linkbridge._tcp, 포트 47810 표시용: 이 실험은 해당 포트에서 접속을 받지 않습니다). 실기기 미검증".into())
+    let t = |k: &str| txt.get(k).map(String::as_str).unwrap_or("-");
+    Ok(format!(
+        "광고 시작 (_linkbridge._tcp, 포트 47810 표시용: 이 실험은 해당 포트에서 접속을 받지 않습니다). 실기기 미검증\nTXT id(device_id 앞 8자)={} m={} f={} p={}",
+        t("id"),
+        t("m"),
+        t("f"),
+        t("p")
+    ))
 }
 
 #[tauri::command]
