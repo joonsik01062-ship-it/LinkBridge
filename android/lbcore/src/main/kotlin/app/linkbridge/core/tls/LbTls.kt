@@ -26,14 +26,19 @@ data class TlsResult(
     val alpn: String? = null,
     val peerFingerprintHex: String? = null,
     val detail: String? = null,
+    /** 규격 4.4 TLS exporter 32바이트(성공 시). 화면에는 [exporterTag]만 보인다. */
+    val exporter: ByteArray? = null,
 ) {
+    /** exporter SHA-256 앞 4바이트 hex(노트북과 대조용). */
+    val exporterTag: String? get() = exporter?.let { LbConscrypt.hashTag(it) }
+
     enum class Cause {
         OK, PIN_MISMATCH, BAD_PEER_CERT, ALPN_MISMATCH, PROTOCOL_VERSION, PEER_REJECTED, HANDSHAKE_FAILED,
         CONNECT_FAILED, TIMEOUT, OTHER,
     }
 
     val summary: String
-        get() = if (ok) "성공: $tlsVersion, ALPN=$alpn, 상대 지문 ${peerFingerprintHex?.take(8)}..."
+        get() = if (ok) "성공: $tlsVersion, ALPN=$alpn, 상대 지문 ${peerFingerprintHex?.take(8)}..., exporter 해시 앞4바이트=$exporterTag"
         else "실패(${cause.name}): ${detail ?: ""}"
 }
 
@@ -41,8 +46,11 @@ data class TlsResult(
  * TLS 1.3 상호 인증 + 지문 고정 + ALPN 시험 로직(규격 4.5). JVM 순수 코드: 기본 JSSE로 로컬 시험하고
  * 같은 코드를 안드로이드(Conscrypt)에서 쓴다. 프로토콜은 시험용 한 줄 핑퐁이다(LB 프레임과 무관).
  *
- * 실기기 미검증: Android Conscrypt에서 (1) TLS 1.3 상호 인증, (2) Keystore 키로 클라이언트 인증,
- * (3) SSLParameters.setApplicationProtocols 동작(API 29+)은 이 저장소에서 JVM 기본 JSSE로만 확인됨.
+ * TLS는 Conscrypt 소켓을 쓴다([LbConscrypt], exporter 때문). 시험은 JVM의 conscrypt-openjdk-uber로 한다.
+ * 실기기 미검증: Android Conscrypt(번들 conscrypt-android)에서 (1) TLS 1.3 상호 인증, (2) Keystore 키로 클라이언트 인증,
+ * (3) SSLParameters.setApplicationProtocols 동작, (4) exporter 호출은 이 저장소에서 JVM(Conscrypt uber)으로만 확인됨.
+ * (2) 주의: Android Keystore 개인키로 Conscrypt TLS 클라이언트 인증이 되는지 실기기 미검증.
+ * 실패하면 대체 경로(문서만, 구현 금지)는 android/OPEN_QUESTIONS.md "Keystore 클라이언트 인증 실패 시" 참고.
  */
 class LbTlsIdentity(val privateKey: PrivateKey, val cert: X509Certificate) {
     val spkiDer: ByteArray get() = cert.publicKey.encoded
@@ -56,7 +64,7 @@ object LbTls {
     private const val TIMEOUT_MS = 10_000
 
     private fun context(id: LbTlsIdentity, tm: PinnedTrustManager): SSLContext =
-        SSLContext.getInstance("TLS").apply {
+        SSLContext.getInstance("TLSv1.3", LbConscrypt.provider()).apply {
             init(arrayOf(SingleKeyManager(id.privateKey, arrayOf(id.cert))), arrayOf(tm), SecureRandom())
         }
 
@@ -158,7 +166,8 @@ object LbTls {
         return if (alpn == null) {
             TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨")
         } else {
-            TlsResult(true, TlsResult.Cause.OK, s.session.protocol, alpn, tm.lastPeerFingerprintHex)
+            val exp = runCatching { LbConscrypt.exportPairKey(s) }.getOrNull()
+            TlsResult(true, TlsResult.Cause.OK, s.session.protocol, alpn, tm.lastPeerFingerprintHex, exporter = exp)
         }
     }
 

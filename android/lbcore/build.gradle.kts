@@ -12,6 +12,10 @@ kotlin {
 }
 
 dependencies {
+    // Conscrypt API(TLS 1.3 exporter)만 컴파일에 쓴다. 실행 시에는 앱이 conscrypt-android를 번들하고(app/build.gradle.kts),
+    // JVM 단위 테스트는 아래 uber를 쓴다. 두 아티팩트의 org.conscrypt.Conscrypt API는 같다. 버전 근거는 OPEN_QUESTIONS 참고.
+    compileOnly("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
     testImplementation(kotlin("test"))
     // 테스트 벡터(JSON) 읽기 전용. 제품 코드에는 포함되지 않는다.
     testImplementation("org.json:json:20240303")

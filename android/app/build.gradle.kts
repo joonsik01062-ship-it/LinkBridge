@@ -33,6 +33,8 @@ android {
 
 dependencies {
     implementation(project(":lbcore"))
+    // TLS 1.3 exporter(규격 4.4)용 번들 Conscrypt. lbcore는 컴파일에만 uber를 참조한다.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

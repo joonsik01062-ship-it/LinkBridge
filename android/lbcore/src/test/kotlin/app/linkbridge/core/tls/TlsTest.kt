@@ -10,7 +10,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * 로컬호스트 mTLS 시험(기본 JSSE, Conscrypt 없음). 안드로이드 Conscrypt에서의 동작은 실기기 미검증.
+ * 로컬호스트 mTLS 시험(JVM의 Conscrypt uber 사용). 안드로이드 번들 Conscrypt·Keystore 키에서의 동작은 실기기 미검증.
  */
 class TlsTest {
     private val serverId = LbIdentityFactory.generateSoftware()
@@ -53,6 +53,11 @@ class TlsTest {
         assertEquals("lb/1", s.alpn)
         assertEquals(serverId.fingerprintHex, c.peerFingerprintHex)
         assertEquals(clientId.fingerprintHex, s.peerFingerprintHex)
+        // exporter: 양쪽이 같은 32바이트를 얻는다(규격 4.4)
+        assertNotNull(c.exporter); assertNotNull(s.exporter)
+        assertEquals(32, c.exporter!!.size)
+        assertTrue(c.exporter!!.contentEquals(s.exporter!!))
+        assertEquals(c.exporterTag, s.exporterTag)
     }
 
     @Test

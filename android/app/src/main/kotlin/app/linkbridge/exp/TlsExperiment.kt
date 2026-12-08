@@ -8,7 +8,8 @@ import kotlin.concurrent.thread
 /**
  * 실험 (d): TLS 1.3 상호 인증 + 지문 고정 + ALPN 시험 서버/클라이언트(로직은 lbcore의 [LbTls]).
  *
- * 실기기 미검증: lbcore는 JVM 기본 JSSE로만 시험했다. Android Conscrypt에서 (1) TLS 1.3 mTLS,
+ * 이제 TLS는 번들 Conscrypt(LbConscrypt.install, 앱 시작 시)로 돈다. 로그의 "exporter 해시 앞4바이트"를 노트북 쪽 값과 대조한다.
+ * 실기기 미검증(특히 Android Keystore 개인키 TLS 클라이언트 인증): lbcore는 JVM Conscrypt uber로만 시험했다. Android Conscrypt에서 (1) TLS 1.3 mTLS,
  * (2) Keystore 키로 클라이언트 인증, (3) ALPN(setApplicationProtocols, API 29+)이 되는지는
  * 실기기에서 처음 확인된다. 개인키·코드·클립보드 값은 다루지 않으며 결과에는 지문 앞 8자만 나온다.
  */
