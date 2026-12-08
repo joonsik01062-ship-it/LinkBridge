@@ -155,6 +155,84 @@ pub(crate) fn pair_server_config(id: &Identity) -> Result<Arc<ServerConfig>, Str
     Ok(Arc::new(c))
 }
 
+/// 상대 지문이 "허용 목록"(등록된 기기 등)에 있는지를 그때그때 묻는 클라이언트 인증서 검사(규격 1.4·4.5).
+/// 목록에 없는 지문은 핸드셰이크 단계에서 끊긴다(그 뒤 프레임을 읽지 않는다).
+pub(crate) type AllowFn = Arc<dyn Fn(&[u8; 32]) -> bool + Send + Sync>;
+
+struct AllowClientVerifier {
+    allow: AllowFn,
+    algs: WebPkiSupportedAlgorithms,
+}
+
+impl std::fmt::Debug for AllowClientVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AllowClientVerifier")
+    }
+}
+
+impl ClientCertVerifier for AllowClientVerifier {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _i: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, Error> {
+        let spki =
+            spki_of_cert(end_entity).map_err(|e| Error::General(format!("cert parse: {e}")))?;
+        let fp = lb_core::pairing::fingerprint(&spki);
+        if (self.allow)(&fp) {
+            Ok(ClientCertVerified::assertion())
+        } else {
+            Err(Error::General("fingerprint not registered".into()))
+        }
+    }
+    fn verify_tls12_signature(
+        &self,
+        _m: &[u8],
+        _c: &CertificateDer<'_>,
+        _d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        Err(Error::General("TLS 1.2 not allowed".into()))
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.algs)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algs.supported_schemes()
+    }
+    fn client_auth_mandatory(&self) -> bool {
+        true
+    }
+}
+
+/// 평상시 연결(ALPN `lb/1`) 서버 설정: 클라이언트 지문이 `allow`를 통과해야 한다. 세션 재개·티켓은 끈다
+/// (해제한 기기가 이전 세션으로 검사 없이 다시 들어오지 못하게).
+pub(crate) fn lb_server_config(id: &Identity, allow: AllowFn) -> Result<Arc<ServerConfig>, String> {
+    let p = provider();
+    let v = Arc::new(AllowClientVerifier {
+        allow,
+        algs: p.signature_verification_algorithms,
+    });
+    let mut c = ServerConfig::builder_with_provider(p)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| e.to_string())?
+        .with_client_cert_verifier(v)
+        .with_single_cert(id.rustls_chain(), id.rustls_key())
+        .map_err(|e| e.to_string())?;
+    c.alpn_protocols = vec![ALPN_LB.to_vec()];
+    c.send_tls13_tickets = 0;
+    c.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    Ok(Arc::new(c))
+}
+
 fn build_server_config(
     id: &Identity,
     pinned_client_fp: Option<[u8; 32]>,

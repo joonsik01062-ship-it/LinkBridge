@@ -4,6 +4,7 @@
 
 pub mod appstore;
 pub mod cert;
+pub mod link;
 pub mod mdns;
 pub mod pair;
 pub mod peer;

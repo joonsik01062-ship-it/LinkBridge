@@ -1,0 +1,119 @@
+//! (feature open-pin-test 필요: `cargo build -p lb-net --example link_cli --features open-pin-test`)
+//!
+//! 상시 연결(ALPN `lb/1`) 교차 시험용 명령줄. 안드로이드 <-> 이 서버 상호운용 시험에 쓴다.
+//!
+//! ```text
+//! link_cli serve --store-dir DIR [--host IP] [--port N] [--mdns] [--timeout-secs N]
+//! ```
+//! `--store-dir`는 `pair_cli`와 같은 형식이다(`pair_cli`로 먼저 등록한 같은 폴더를 쓴다).
+//! stdout에 한 줄씩 출력한다.
+//! ```text
+//! LISTEN <ip:포트>          접속을 받는 주소(--host가 없으면 127.0.0.1)
+//! FP <hex 64자>              이 서버(노트북)의 인증서 지문
+//! ID <device_id>             이 서버(노트북)의 기기 번호
+//! CONNECTED <device_id>      DEVICE_INFO 교환까지 끝나 연결이 성립했다
+//! INFO <상대 DEVICE_INFO 요약>
+//! PONG_OK                    우리가 보낸 PING에 PONG이 왔다
+//! UNPAIRED <device_id>       상대가 해제해서 기기를 지웠다
+//! UNPAIR_ACKED <device_id>   내 UNPAIR를 상대가 확인했다
+//! CLOSED <사유>              연결이 끝났다. 상대가 BYE로 끝냈으면 종료 코드 0, 그 밖의 끝남은 1
+//! FAILED <사유>              시작 실패(1) 또는 시간 초과(2)
+//! ```
+//! 시험이므로 루프백 접속을 허용하고(open-pin-test), mDNS 광고·탐색은 `--mdns`를 줄 때만 켠다.
+//! 비밀도 `--store-dir/secrets` 파일에 둔다(OS 보안 저장소 아님).
+use lb_net::appstore::{AppStore, DirSecrets};
+use lb_net::link::{LinkEngine, LinkEvent, LinkOptions};
+use std::io::Write;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn say(line: String) {
+    let mut o = std::io::stdout();
+    let _ = writeln!(o, "{line}");
+    let _ = o.flush();
+}
+
+fn arg(a: &[String], name: &str) -> Option<String> {
+    a.iter()
+        .position(|x| x == name)
+        .and_then(|i| a.get(i + 1))
+        .cloned()
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    let usage =
+        "사용법: link_cli serve --store-dir DIR [--host IP] [--port N] [--mdns] [--timeout-secs N]";
+    if a.get(1).map(String::as_str) != Some("serve") {
+        eprintln!("{usage}");
+        std::process::exit(64);
+    }
+    let Some(dir) = arg(&a, "--store-dir").map(std::path::PathBuf::from) else {
+        eprintln!("{usage}");
+        std::process::exit(64);
+    };
+    let host = arg(&a, "--host").unwrap_or_else(|| "127.0.0.1".into());
+    if host.parse::<std::net::IpAddr>().is_err() {
+        eprintln!("--host는 IP 주소여야 해요.");
+        std::process::exit(64);
+    }
+    let mdns = a.iter().any(|x| x == "--mdns");
+    let timeout = Duration::from_secs(
+        arg(&a, "--timeout-secs")
+            .map(|t| t.parse().expect("--timeout-secs"))
+            .unwrap_or(300),
+    );
+    let secrets = DirSecrets::new(dir.join("secrets")).expect("비밀 폴더");
+    let store = Arc::new(AppStore::open(&dir, Arc::new(secrets)).expect("저장소"));
+    let opts = LinkOptions {
+        port: arg(&a, "--port")
+            .map(|p| p.parse().expect("--port"))
+            .unwrap_or(0),
+        advertise_mdns: mdns,
+        browse_mdns: mdns,
+        allow_loopback: true,
+        ..LinkOptions::default()
+    };
+    let engine = match LinkEngine::start(store, opts) {
+        Ok(e) => e,
+        Err(e) => {
+            say(format!("FAILED {e}"));
+            std::process::exit(1);
+        }
+    };
+    say(format!("LISTEN {host}:{}", engine.port()));
+    say(format!("FP {}", engine.fingerprint_hex()));
+    say(format!("ID {}", engine.device_id()));
+    let end = Instant::now() + timeout;
+    let mut seq = engine.events_since(u64::MAX).1;
+    loop {
+        let (events, next) = engine.events_since(seq);
+        seq = next;
+        for e in events {
+            match e {
+                LinkEvent::Connected { device_id, summary } => {
+                    say(format!("CONNECTED {device_id}"));
+                    say(format!("INFO {summary}"));
+                }
+                LinkEvent::PongOk { .. } => say("PONG_OK".into()),
+                LinkEvent::PeerUnpaired { device_id } => say(format!("UNPAIRED {device_id}")),
+                LinkEvent::UnpairAcked { device_id } => say(format!("UNPAIR_ACKED {device_id}")),
+                LinkEvent::Closed {
+                    reason,
+                    by_peer_bye,
+                    ..
+                } => {
+                    say(format!("CLOSED {reason}"));
+                    engine.shutdown("shutdown");
+                    std::process::exit(if by_peer_bye { 0 } else { 1 });
+                }
+            }
+        }
+        if Instant::now() > end {
+            say("FAILED 시간 초과".into());
+            engine.shutdown("shutdown");
+            std::process::exit(2);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}

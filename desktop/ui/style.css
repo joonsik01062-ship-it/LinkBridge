@@ -62,4 +62,16 @@ code.big { font-size:15px; }
 .dev-list li { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; padding:8px 0; border-top:1px solid var(--bd); }
 .dev-list li:first-child { border-top:0; }
 .dev-list .dn { font-weight:600; } .dev-list .dm { color:var(--mut); font-size:13px; }
+.switch-row { display:flex; gap:12px; align-items:center; cursor:pointer; margin:4px 0; }
+.switch-row input[type=checkbox] { appearance:none; -webkit-appearance:none; width:44px; height:24px; border-radius:12px; background:var(--bd); position:relative; flex:none; cursor:pointer; padding:0; border:0; transition:background .15s; }
+.switch-row input[type=checkbox]::after { content:""; position:absolute; top:3px; left:3px; width:18px; height:18px; border-radius:50%; background:#fff; transition:left .15s; }
+.switch-row input[type=checkbox]:checked { background:var(--ok); }
+.switch-row input[type=checkbox]:checked::after { left:23px; }
+.switch-row input[type=checkbox]:disabled { opacity:.5; cursor:not-allowed; }
+.switch-row input[type=checkbox]:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+.dev-state { font-weight:600; margin-top:2px; }
+.dev-info { color:var(--mut); font-size:13px; }
+.dev-list li > div:first-child { flex:1; min-width:220px; }
+.notice { border:1px solid var(--warn); border-radius:8px; padding:8px 12px; margin:8px 0; display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.notice span { flex:1; min-width:200px; }
 [hidden] { display:none !important; }

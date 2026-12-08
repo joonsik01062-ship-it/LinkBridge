@@ -1,9 +1,9 @@
-# LinkBridge 노트북 앱 (맥·Windows 공용, Tauri 2) - 1단계 뼈대
+# LinkBridge 노트북 앱 (맥·Windows 공용, Tauri 2)
 
 ## 구조
 - `ui/` 바닐라 HTML/CSS/JS(빌드 단계 없음). 좌측 목록(기기/전송/설정) + 우측 상세, 다크/라이트, 한국어. 동작하지 않는 기능은 "준비 중"으로 비활성 표시.
 - `lb-net/` Tauri 무관 Rust 크레이트: 자체서명 P-256 인증서(rcgen)와 지문(SPKI DER SHA-256, lb-core 사용), keyring 저장 시도, rustls 1.3 지문 고정 mTLS(ALPN `lb/1`), mdns-sd 광고·탐색. `cargo test -p lb-net`로 검증(`--features open-pin-test`도 통과).
-- `src-tauri/` Tauri 앱(설정 > 실험 화면에서 호출하는 실험용 명령들). `../core`(lb-core)와 `lb-net`에 의존.
+- `src-tauri/` Tauri 앱: 트레이 상주·자동 시작·단일 실행·상시 연결 시작과 화면 명령, 설정 > 실험 화면의 실험용 명령들. `../core`(lb-core)와 `lb-net`에 의존.
 
 ## 기기 등록(페어링, 기존 기기 역할)
 노트북이 페어링 모드를 켜고 코드·QR을 보여 주면, 폰(새 기기)이 연결해 숫자 6자리(SAS)를 맞춰 보고 등록한다(규격 4장).
@@ -11,8 +11,8 @@
 - 코드: `lb-net/src/pair.rs`(ALPN `lb-pair/1` 서버, 규칙은 전부 `lb_core::pair_state::PairingMode`가 강제), `lb-net/src/appstore.rs`(저장), `src-tauri/src/lib.rs`(`pair_start/pair_status/pair_decide/pair_cancel/devices_list/device_remove`), `ui/`.
 - 모드는 사용자가 켠 동안만 포트를 연다(47810 우선, 안 되면 임의). 120초가 지나거나, 코드가 모드 전체에서 5번 틀리거나, 완료·실패·취소(그만하기, 다른 탭으로 이동, 창 닫기, 앱 종료)하면 바로 포트와 mDNS 광고(`m=pairing`)를 닫고 코드를 버린다. 연결은 PAIR_REQUEST를 보낸 진행 중 1개(나머지는 ERR_PAIR_BUSY, 요청 전 연결은 새 연결이 밀어냄, PAIR_REQUEST 전 유휴 5초, 핸드셰이크 중 연결 2개·같은 IP 1개), 8대여도 이미 등록한 폰의 다시 등록은 허용, 사설 주소(10/8, 172.16/12, 192.168/16, 169.254/16, IPv6 ULA·링크로컬)에서 온 연결만 받는다. **IPv6 수신은 아직 하지 않는다**(IPv4 `0.0.0.0`만 연다, 판정 함수만 IPv6 주소를 안다).
 - 보안: 상대 공개키가 TLS 인증서 키와 다르면 거부, 코드 증거에 TLS exporter가 묶여 있어 다른 연결로 옮겨 쓸 수 없음, 서명은 `verify_peer_confirm` 한 곳에서만 검증, 양쪽 확인이 끝나도 '대기'이고 **RELAY_KEY(32바이트 난수)에 대한 폰의 `ok:true` 응답을 받은 뒤에만** 저장한다(응답 없음·거절·끊김이면 아무것도 저장하지 않고 실패로 알림). 페어링 연결은 PAIR_*/RELAY_KEY/ERROR/BYE 외에는 처리하지 않는다(그 밖의 유형은 ERR_PRE_AUTH_TYPE).
-- 저장 위치: 목록(이름·종류·공개키·지문·key_epoch·등록 시각·삭제 기록)은 앱 데이터 폴더의 `devices.json`, 이 기기의 키·기기별 `relay_key`는 OS 보안 저장소(맥 키체인/Windows 자격 증명 관리자). 삭제는 **이 노트북에서만** 지우고 key_epoch 하한(`revoked`)을 남긴다. 상대에게 해제(UNPAIR)를 알리는 기능은 아직 없고 화면에도 그렇게 적혀 있다(폰에서도 지워야 함). 신원이 반쪽이면 화면에서 [초기화하고 다시 시작](2단계 확인, 등록 기기도 지워짐).
-- 지금 안 되는 것: UNPAIR 전송, RELAY_KEY 재전송(`lb/1` 구현 뒤 과제. 지금은 응답을 못 받으면 저장 없이 실패), 평상시 `lb/1` 연결 서버, 백업 복원 감지(규격 1.2). `desktop/OPEN_QUESTIONS.md` 참고.
+- 저장 위치: 목록(이름·종류·공개키·지문·key_epoch·등록 시각·삭제 기록)은 앱 데이터 폴더의 `devices.json`, 이 기기의 키·기기별 `relay_key`는 OS 보안 저장소(맥 키체인/Windows 자격 증명 관리자). 삭제는 목록에서 지우고 key_epoch 하한(`revoked`)을 남기며, 상대 폰에 해제(UNPAIR)를 알린다(꺼져 있으면 30일 보류, 아래 '상시 연결'). 신원이 반쪽이면 화면에서 [초기화하고 다시 시작](2단계 확인, 등록 기기도 지워짐).
+- 지금 안 되는 것: 백업 복원 감지(규격 1.2), IPv6 수신. RELAY_KEY 재전송은 불필요로 확정(규격 4.8). `desktop/OPEN_QUESTIONS.md` 참고.
 
 ### 시험용 명령줄 `pair_cli` (안드로이드 상호운용 시험)
 ```
@@ -21,10 +21,35 @@ pair_cli serve [--store-dir DIR] [--host IP] [--port N] [--mdns] [--timeout-secs
 ```
 페어링 모드를 켜고 stdout에 한 줄씩 출력한다: `CODE <16자>`, `ADDR <ip:포트>`, `FP <hex64>`, (SAS가 나오면) `SAS <6자리>` — SAS는 자동으로 "같아요" 처리 — 성공하면 `PAIRED <device_id>` 후 종료 코드 0, 실패는 `FAILED <사유>`(종료 1), 시간 초과 `FAILED 시간 초과`(종료 2, 기본 300초). 기본 주소는 127.0.0.1이고 루프백 연결을 받는다(시험 전용이라 feature `open-pin-test` 필요, 제품 앱은 이 옵션을 쓰지 않는다). 저장소는 `--store-dir`(없으면 임시 폴더)이며 비밀도 그 폴더의 파일에 둔다(OS 보안 저장소 아님).
 
+## 상시 연결(ALPN `lb/1`)과 앱 상주
+앱을 켜면 사용자가 버튼을 누르지 않아도 등록된 폰을 같은 Wi-Fi에서 찾아 연결하고, 끊기면 알아서 다시 연결한다(규격 3·4.6·4.7·8·11장).
+- 코드: `lb-net/src/link.rs`(엔진 `LinkEngine`), `lb-net/src/link_tests.rs`(47개), `appstore.rs`(보류 UNPAIR·ACK 전용·마지막 연결 기록 `links.json`), `src-tauri/src/lib.rs`(트레이·자동 시작·단일 실행·명령), `ui/`.
+- **한 포트, ALPN 분기(규격 3.1)**: 엔진이 포트(47810 우선, 안 되면 임의)를 평상시 계속 열어 두고 TLS ClientHello의 ALPN을 보고 `lb/1`은 엔진이, `lb-pair/1`은 등록 모드(`PairSession::start_attached`+`LinkEngine::attach_pairing`)로 넘긴다. 등록 모드가 아닐 때의 `lb-pair/1`은 ERR_PAIR_NOT_IN_MODE(2007). 엔진이 꺼져 있으면(스위치 끔) 등록은 예전처럼 자기 포트를 연다. 통합이냐 최소 변경이냐는 규격이 우선이라 통합으로 갔다(이유는 `OPEN_QUESTIONS.md` D-1).
+- **지문 고정**: `lb/1` 핸드셰이크에서 클라이언트 지문이 등록 목록에 없으면 프레임을 읽지 않고 끊는다. 예외는 UNPAIR를 보류 중인 기기와 "ACK 전용"으로 30일 기억하는 기기(첫 프레임 UNPAIR만 처리, 4.7). DEVICE_INFO의 device_id는 지문에 매핑된 기기와 같아야 한다(다르면 2001).
+- **누가 먼저 거는가(규격 3.3 확정)**: `device_id`가 더 작은 기기가 상대를 발견하는 즉시 건다. 큰 기기는 10초 동안 연결이 안 생길 때만 예비로 건다. 폰 쪽 구현도 같아야 한다.
+- **하트비트**: 15초마다 PING, 45초 동안 아무 프레임도 없거나 PING에 응답이 없으면 끊김. 폰이 화면 꺼짐으로 PING 간격을 늘리면(30초 이상) 따른다(최대 120초, 끊김 판단은 3배).
+- **재연결**: 1초부터 2배씩 최대 60초, ±20% 무작위, 30초 넘게 유지된 연결 뒤에는 처음부터. mDNS가 바뀐 주소를 알려 주면 바로 시도. 노트북의 IP가 바뀌면 연결을 닫고 mDNS를 다시 시작. 마지막으로 성공한 주소로의 직접 시도가 보조.
+- **중복 연결**: 새 연결이 이긴다. 10초 안에 서로 건 교차 연결이면 작은 `device_id`가 건 연결을 남긴다.
+- **상태**: 기기마다 찾는 중/연결 중/연결됨/끊김. 화면에는 🟢 연결됨, 🟡 연결 중, ⚪ 꺼져 있거나 못 찾음(처음 15초는 연결 중으로 보인다).
+- **mDNS**: 평상시 `m=ready`로 광고, 등록 모드면 `m=pairing`. 등록된 기기가 하나라도 연결돼 있지 않을 때만 탐색한다.
+- **한도(pair.rs 이상으로 엄격)**: 연결 스레드 24, 핸드셰이크 중 6개·같은 IP 2개, 아웃바운드 8개, 사설 주소만 받음, 인증 전 프레임 16 KiB 한도·유휴 제한·잘못된 프레임 20개면 종료. 스레드는 연결이 끝나면 모두 정리된다(시험에서 `active_threads()==0` 확인).
+- **UNPAIR(4.7)**: [이 노트북에서 삭제]는 목록에서 지우고, 폰이 연결돼 있으면 UNPAIR를 보내 ACK를 받으면 끝, 꺼져 있으면 30일 동안 보류했다가 폰이 다시 접속하거나(핸드셰이크는 받고 첫 프레임으로 UNPAIR만 보냄) 주소를 알면 노트북이 걸어서 전달한다. 받은 UNPAIR는 `unpair_id` 중복 제거·`key_epoch` 바인딩(오래된 것은 ACK만)으로 처리하고 화면에 "해제했어요" 알림을 띄운다.
+- **RELAY_KEY 재전송은 만들지 않았다(불필요)**: 저장이 `ok:true` 응답 뒤에만 일어나므로 다시 보낼 대상이 없다. 근거는 규격 4.8.
+- **상주(src-tauri)**: 트레이 아이콘(열기 / 연결 상태 한 줄 / 끝내기). 창의 X는 창만 숨기고(열려 있던 등록 모드는 끝냄) 끝내기는 트레이 메뉴에서만. 두 번째 실행은 기존 창을 보여 준다(`tauri-plugin-single-instance`). 로그인 자동 시작은 처음 실행 때 기본 켬이고 설정에서 끌 수 있다(`tauri-plugin-autostart`, 자동 시작은 `--hidden`으로 창 없이 트레이에서 시작). 트레이를 못 만든 환경(리눅스에서 인디케이터 라이브러리 없음 등)에서는 창을 숨기지 않고 닫으면 종료한다. 설정은 앱 데이터 폴더 `settings.json`(`link_enabled`, `autostart_initialized`).
+- **화면**: 기기 탭 맨 위 [상시 연결] 스위치(끄면 연결·탐색·광고를 모두 멈추고 연결 중인 폰에 BYE `bg_off`), 기기마다 상태·마지막 연결·폰 앱 버전·설명, 해제 알림 대기 중인 폰 목록, 알림 카드(상대가 해제함·버전 불일치). 설정 탭에 [컴퓨터를 켜면 자동 시작] 스위치. 아직 안 되는 기능은 "준비 중"으로 비활성.
+
+### 시험용 명령줄 `link_cli` (안드로이드 상시 연결 상호운용 시험)
+```
+cargo build -p lb-net --example link_cli --features open-pin-test
+link_cli serve --store-dir DIR [--host IP] [--port N] [--mdns] [--timeout-secs N]
+```
+`--store-dir`은 `pair_cli`와 같은 형식이다(`pair_cli`로 등록한 폴더를 그대로 쓴다. `pair_cli`는 등록 뒤에도 그 폴더를 지우지 않는다). 상시 연결 서버를 켜고 stdout에 한 줄씩 출력한다: `LISTEN <ip:포트>`, `FP <hex64>`, `ID <device_id>`, 연결이 성립하면 `CONNECTED <device_id>`와 `INFO <상대 DEVICE_INFO 요약>`, 우리가 보낸 PING에 PONG이 오면 `PONG_OK`, 상대가 해제하면 `UNPAIRED <id>`, 연결이 끝나면 `CLOSED <사유>`. **상대가 BYE로 끝냈으면 종료 코드 0**, 그 밖의 끊김은 1, 시작 실패 `FAILED <사유>`는 1, 시간 초과 `FAILED 시간 초과`는 2(기본 300초). 루프백 접속을 허용하는 시험 전용(`open-pin-test`)이며 mDNS는 `--mdns`를 줄 때만 켠다.
+
 ## 개발
 ```
 cd desktop
-cargo test -p lb-net                      # 어디서나(GUI 라이브러리 불필요)
+cargo test --workspace                    # 어디서나(리눅스는 webkit2gtk 필요: Tauri 크레이트까지 빌드)
+cargo test -p lb-net --features open-pin-test   # 시험 전용 경로까지
 npx @tauri-apps/cli@2.13.0 dev            # 맥/Windows에서 앱 실행
 ```
 리눅스에서 Tauri를 빌드하려면 libwebkit2gtk-4.1-dev, libgtk-3-dev 등이 필요합니다.

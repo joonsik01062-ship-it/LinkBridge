@@ -2,19 +2,134 @@
 use lb_net::{
     appstore::{AppStore, IdentityState, OsSecrets},
     cert::Identity,
+    link::{LinkEngine, LinkOptions, LinkState, LinkStatus},
     mdns::{build_txt, Advertiser, TxtParams},
     pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
     peer::{self, PeerServer},
     store, tls,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
     store: Result<Arc<AppStore>, String>,
     session: Mutex<Option<PairSession>>,
+    link: LinkApp,
+}
+
+/// 앱 설정(앱 데이터 폴더의 settings.json). 비밀은 없다.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+struct Settings {
+    /// 상시 연결(자동으로 폰을 찾고 연결). 기본 켜짐.
+    link_enabled: bool,
+    /// 로그인 때 자동 시작을 처음 한 번 켰는지(처음 실행 때만 기본값을 적용한다).
+    autostart_initialized: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            link_enabled: true,
+            autostart_initialized: false,
+        }
+    }
+}
+
+/// 상시 연결 엔진과 설정. 엔진은 앱이 켜져 있는 동안(창이 숨어 있어도) 계속 돈다.
+struct LinkApp {
+    engine: Mutex<Option<Arc<LinkEngine>>>,
+    settings: Mutex<Settings>,
+    settings_path: Option<PathBuf>,
+    /// 엔진을 못 켰을 때의 쉬운 설명.
+    error: Mutex<Option<String>>,
+    /// 트레이 아이콘이 실제로 만들어졌는지. 없으면 창을 닫을 때 숨기지 않고 종료한다(앱이 안 보이게 남지 않도록).
+    tray_ok: AtomicBool,
+    quitting: AtomicBool,
+}
+
+impl LinkApp {
+    fn new(settings_path: Option<PathBuf>) -> Self {
+        let settings = settings_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
+            .unwrap_or_default();
+        LinkApp {
+            engine: Mutex::new(None),
+            settings: Mutex::new(settings),
+            settings_path,
+            error: Mutex::new(None),
+            tray_ok: AtomicBool::new(false),
+            quitting: AtomicBool::new(false),
+        }
+    }
+
+    fn engine(&self) -> Option<Arc<LinkEngine>> {
+        self.engine.lock().ok().and_then(|g| g.clone())
+    }
+
+    fn settings(&self) -> Settings {
+        self.settings.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
+        let Ok(mut g) = self.settings.lock() else {
+            return;
+        };
+        f(&mut g);
+        if let (Some(p), Ok(b)) = (&self.settings_path, serde_json::to_vec_pretty(&*g)) {
+            let tmp = p.with_extension("json.tmp");
+            if std::fs::write(&tmp, b).is_ok() {
+                let _ = std::fs::rename(&tmp, p);
+            }
+        }
+    }
+
+    /// 켜져 있어야 하면 엔진을 켠다(이미 켜져 있으면 그대로).
+    fn start(&self, store: &Result<Arc<AppStore>, String>) {
+        if !self.settings().link_enabled {
+            return;
+        }
+        let Ok(mut g) = self.engine.lock() else {
+            return;
+        };
+        if g.is_some() {
+            return;
+        }
+        let r = match store {
+            Ok(s) => LinkEngine::start(s.clone(), LinkOptions::default()),
+            Err(e) => Err(e.clone()),
+        };
+        match r {
+            Ok(e) => {
+                *g = Some(Arc::new(e));
+                if let Ok(mut er) = self.error.lock() {
+                    *er = None;
+                }
+            }
+            Err(e) => {
+                if let Ok(mut er) = self.error.lock() {
+                    *er = Some(e);
+                }
+            }
+        }
+    }
+
+    /// 엔진을 멈춘다(연결 중인 폰에는 BYE 사유를 알린다). 포트·광고·탐색이 모두 닫힌다.
+    fn stop(&self, reason: &str) {
+        let old = self.engine.lock().ok().and_then(|mut g| g.take());
+        if let Some(e) = old {
+            e.shutdown(reason);
+        }
+    }
 }
 
 impl PairApp {
@@ -26,6 +141,9 @@ impl PairApp {
         let old = self.session.lock().ok().and_then(|mut g| g.take());
         if let Some(s) = old {
             s.cancel();
+        }
+        if let Some(e) = self.link.engine() {
+            e.detach_pairing();
         }
     }
 }
@@ -51,11 +169,20 @@ async fn pair_start(app: tauri::State<'_, PairApp>) -> Result<PairInfo, String> 
             old.cancel();
         }
     }
-    let (session, info) = tauri::async_runtime::spawn_blocking(move || {
-        PairSession::start(store, PairOptions::default())
+    // 상시 연결이 켜져 있으면 같은 포트를 쓴다(규격 3.1: 한 포트, ALPN으로 구분). 꺼져 있으면 등록용 포트를 따로 연다.
+    let engine = app.link.engine();
+    let eng2 = engine.clone();
+    let (session, info) = tauri::async_runtime::spawn_blocking(move || match eng2 {
+        Some(e) => {
+            PairSession::start_attached(store, PairOptions::default(), e.port(), e.advertising())
+        }
+        None => PairSession::start(store, PairOptions::default()),
     })
     .await
     .map_err(|_| ERR_INTERNAL.to_string())??;
+    if let Some(e) = &engine {
+        e.attach_pairing(session.door());
+    }
     *app.session.lock().map_err(|_| ERR_INTERNAL.to_string())? = Some(session);
     Ok(info)
 }
@@ -107,13 +234,177 @@ fn identity_status(app: tauri::State<PairApp>) -> Result<IdentityState, String> 
 #[tauri::command]
 fn identity_reset(app: tauri::State<PairApp>) -> Result<(), String> {
     app.cancel();
-    app.store()?.reset_all()
+    app.link.stop("shutdown");
+    let r = app.store()?.reset_all();
+    app.link.start(&app.store);
+    r
 }
 
-/// 이 노트북의 목록에서만 지운다. 상대 폰에 해제(UNPAIR)를 알리는 기능은 아직 없다.
+/// 삭제 결과: `sent_now`면 폰에 해제를 바로 알렸고, 아니면 폰이 다시 연결될 때(최대 30일) 알려 준다.
+#[derive(Serialize)]
+struct RemoveResult {
+    removed: bool,
+    sent_now: bool,
+}
+
+/// 이 노트북의 목록에서 지우고 폰에 해제(UNPAIR)를 알린다. 폰이 꺼져 있으면 30일 동안 보류했다가 다시 연결될 때 알린다.
 #[tauri::command]
-fn device_remove(app: tauri::State<PairApp>, device_id: String) -> Result<bool, String> {
-    app.store()?.remove_device(&device_id)
+fn device_remove(app: tauri::State<PairApp>, device_id: String) -> Result<RemoveResult, String> {
+    if let Some(e) = app.link.engine() {
+        let r = e.unpair(&device_id)?;
+        return Ok(RemoveResult {
+            removed: r.removed,
+            sent_now: r.sent_now,
+        });
+    }
+    // 상시 연결이 꺼져 있어도 지우는 것은 된다. 해제 알림은 보류로 남고 상시 연결을 켜면 전해진다.
+    let held = app
+        .store()?
+        .remove_device_with_unpair(&device_id, now_ms())?
+        .is_some();
+    Ok(RemoveResult {
+        removed: held,
+        sent_now: false,
+    })
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 화면에 보여 줄 상시 연결 전체 상태.
+#[derive(Serialize)]
+struct LinkInfo {
+    /// 사용자가 켠 스위치.
+    enabled: bool,
+    /// 엔진이 실제로 돌고 있는지.
+    running: bool,
+    /// 켜지 못한 이유(쉬운 말).
+    error: Option<String>,
+    status: Option<LinkStatus>,
+    /// 로그인 때 자동 시작(OS 설정을 직접 읽은 값).
+    autostart: Option<bool>,
+    /// 트레이 아이콘이 있는지(없으면 창을 닫으면 앱이 종료된다).
+    tray: bool,
+}
+
+#[tauri::command]
+fn link_status(app: tauri::State<PairApp>, handle: AppHandle) -> LinkInfo {
+    LinkInfo {
+        enabled: app.link.settings().link_enabled,
+        running: app.link.engine().is_some(),
+        error: app.link.error.lock().ok().and_then(|g| g.clone()),
+        status: app.link.engine().map(|e| e.status()),
+        autostart: handle.autolaunch().is_enabled().ok(),
+        tray: app.link.tray_ok.load(Ordering::Relaxed),
+    }
+}
+
+/// 상시 연결 스위치. 끄면 연결·탐색·광고를 모두 멈춘다(연결 중인 폰에는 종료 사유를 알린다).
+#[tauri::command]
+fn link_set_enabled(app: tauri::State<PairApp>, enabled: bool) -> Result<(), String> {
+    app.link.update_settings(|s| s.link_enabled = enabled);
+    if enabled {
+        app.link.start(&app.store);
+    } else {
+        app.cancel();
+        app.link.stop("bg_off");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn autostart_set(handle: AppHandle, enabled: bool) -> Result<bool, String> {
+    let m = handle.autolaunch();
+    let r = if enabled { m.enable() } else { m.disable() };
+    r.map_err(|_| "로그인할 때 자동으로 켜는 설정을 바꾸지 못했어요.".to_string())?;
+    m.is_enabled()
+        .map_err(|_| "설정이 바뀌었는지 확인하지 못했어요.".to_string())
+}
+
+#[tauri::command]
+fn link_dismiss_notice(app: tauri::State<PairApp>, id: u64) {
+    if let Some(e) = app.link.engine() {
+        e.dismiss_notice(id);
+    }
+}
+
+/// 창을 다시 보여 준다(트레이 메뉴·두 번째 실행).
+fn show_main(handle: &AppHandle) {
+    if let Some(w) = handle.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// 트레이·툴팁에 보일 한 줄 상태.
+fn tray_text(enabled: bool, status: Option<&LinkStatus>) -> String {
+    if !enabled {
+        return "상시 연결이 꺼져 있어요".into();
+    }
+    let Some(st) = status else {
+        return "연결을 준비하지 못했어요".into();
+    };
+    if st.peers.is_empty() {
+        return "등록된 폰이 없어요".into();
+    }
+    let n = st
+        .peers
+        .iter()
+        .filter(|p| p.state == LinkState::Connected)
+        .count();
+    if n > 0 {
+        format!("폰 {n}대 연결됨")
+    } else {
+        "폰을 찾는 중이에요".into()
+    }
+}
+
+fn build_tray(app: &tauri::App) -> Result<MenuItem<tauri::Wry>, tauri::Error> {
+    let open = MenuItem::with_id(app, "open", "LinkBridge 열기", true, None::<&str>)?;
+    let status = MenuItem::with_id(
+        app,
+        "status",
+        "연결 상태를 확인하는 중…",
+        false,
+        None::<&str>,
+    )?;
+    let quit = MenuItem::with_id(app, "quit", "끝내기", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&open, &status, &sep, &quit])?;
+    let mut b = TrayIconBuilder::with_id("main")
+        .tooltip("LinkBridge")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|h, e| match e.id().as_ref() {
+            "open" => show_main(h),
+            "quit" => {
+                if let Some(p) = h.try_state::<PairApp>() {
+                    p.link.quitting.store(true, Ordering::SeqCst);
+                }
+                h.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|t, e| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = e
+            {
+                show_main(t.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(status)
 }
 
 struct Exp {
@@ -355,20 +646,103 @@ async fn exp_mdns_browse() -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// 로그인 때 자동 시작으로 켜졌는지(창을 숨긴 채 시작한다).
+fn started_hidden() -> bool {
+    std::env::args().any(|a| a == "--hidden")
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
+        // 같은 앱을 두 번 켜면 새로 뜨지 않고 기존 창을 보여 준다(포트·광고가 겹치지 않게 가장 먼저 등록).
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .manage(Exp::default())
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let handle = window.app_handle();
+                let Some(p) = handle.try_state::<PairApp>() else {
+                    return;
+                };
+                // 창을 닫아도 앱은 트레이에 남아 연결을 유지한다. 열려 있던 등록 모드는 끝낸다(코드 폐기, 규격 4.3).
+                // 트레이가 없으면(만들지 못함) 숨기면 다시 열 방법이 없으므로 그냥 종료한다.
+                p.cancel();
+                if p.link.tray_ok.load(Ordering::Relaxed) && !p.link.quitting.load(Ordering::SeqCst)
+                {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
-            let store = app
-                .path()
-                .app_data_dir()
-                .map_err(|_| "앱 데이터 폴더를 찾지 못했어요.".to_string())
+            let data_dir = app.path().app_data_dir().ok();
+            let store = data_dir
+                .clone()
+                .ok_or_else(|| "앱 데이터 폴더를 찾지 못했어요.".to_string())
                 .and_then(|d| AppStore::open(d, Arc::new(OsSecrets)))
                 .map(Arc::new);
+            let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
+            // 처음 실행이면 로그인 때 자동 시작을 켠다(설정에서 끌 수 있고, 한 번 정한 뒤에는 바꾸지 않는다).
+            if !link.settings().autostart_initialized {
+                let _ = app.autolaunch().enable();
+                link.update_settings(|s| s.autostart_initialized = true);
+            }
+            link.start(&store);
             app.manage(PairApp {
                 store,
                 session: Mutex::new(None),
+                link,
             });
+            let handle = app.handle().clone();
+            match build_tray(app) {
+                Ok(status_item) => {
+                    if let Some(p) = handle.try_state::<PairApp>() {
+                        p.link.tray_ok.store(true, Ordering::Relaxed);
+                    }
+                    // 트레이의 연결 상태 줄을 2초마다 갱신한다(앱이 끝나면 멈춘다).
+                    std::thread::Builder::new()
+                        .name("lb-tray".into())
+                        .spawn(move || {
+                            let mut last = String::new();
+                            loop {
+                                std::thread::sleep(std::time::Duration::from_secs(2));
+                                let Some(p) = handle.try_state::<PairApp>() else {
+                                    continue;
+                                };
+                                if p.link.quitting.load(Ordering::SeqCst) {
+                                    return;
+                                }
+                                let st = p.link.engine().map(|e| e.status());
+                                let text = tray_text(p.link.settings().link_enabled, st.as_ref());
+                                if text != last {
+                                    let _ = status_item.set_text(&text);
+                                    if let Some(t) = handle.tray_by_id("main") {
+                                        let _ = t.set_tooltip(Some(format!("LinkBridge: {text}")));
+                                    }
+                                    last = text;
+                                }
+                            }
+                        })
+                        .ok();
+                }
+                Err(_) => {
+                    // 트레이를 못 만들면(예: 리눅스에 인디케이터 라이브러리가 없음) 창을 숨기지 않는다.
+                }
+            }
+            let tray_ok = app
+                .try_state::<PairApp>()
+                .is_some_and(|p| p.link.tray_ok.load(Ordering::Relaxed));
+            // 자동 시작(--hidden)이면 트레이에서만 보이게 시작한다. 트레이가 없으면 창을 보여 준다.
+            if !(started_hidden() && tray_ok) {
+                show_main(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -380,6 +754,10 @@ pub fn run() {
             identity_reset,
             devices_list,
             device_remove,
+            link_status,
+            link_set_enabled,
+            link_dismiss_notice,
+            autostart_set,
             exp_generate_cert,
             exp_mtls_demo,
             exp_peer_serve_start,
@@ -394,15 +772,28 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("앱 실행 오류");
-    app.run(|handle, event| {
-        // 앱 종료·창 닫기: 페어링 모드를 즉시 끝낸다(코드 폐기, 규격 4.3).
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
+    app.run(|handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
             if let Some(p) = handle.try_state::<PairApp>() {
+                // 창이 모두 닫혀 생기는 종료 요청(code 없음)은 막고 트레이에 남는다. 끝내기는 code가 있다.
+                if code.is_none()
+                    && p.link.tray_ok.load(Ordering::Relaxed)
+                    && !p.link.quitting.load(Ordering::SeqCst)
+                {
+                    api.prevent_exit();
+                    return;
+                }
+                p.link.quitting.store(true, Ordering::SeqCst);
                 p.cancel();
+                p.link.stop("shutdown");
             }
         }
+        tauri::RunEvent::Exit => {
+            if let Some(p) = handle.try_state::<PairApp>() {
+                p.cancel();
+                p.link.stop("shutdown");
+            }
+        }
+        _ => {}
     });
 }

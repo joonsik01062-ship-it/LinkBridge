@@ -655,6 +655,15 @@ impl Conn {
                 Err(e) => return Err(format!("핸드셰이크 실패: {e}")),
             }
         }
+        Conn::from_handshaken(sh, tls)
+    }
+
+    /// 핸드셰이크가 끝난 연결에서 ALPN·피어 인증서·exporter를 확인하고 연결을 만든다.
+    /// (같은 포트의 `lb/1` 서버가 ALPN으로 나눠 넘긴 연결도 여기로 온다.)
+    fn from_handshaken(
+        sh: &Shared,
+        tls: StreamOwned<ServerConnection, TcpStream>,
+    ) -> Result<Conn, String> {
         if tls.conn.alpn_protocol() != Some(ALPN_PAIR) {
             return Err("ALPN lb-pair/1 아님".into());
         }
@@ -1083,9 +1092,13 @@ const MSG_SAVE_FAILED: &str = "폰은 확인했지만 이 노트북에 등록 �
 fn serve(sh: &Arc<Shared>, tcp: TcpStream, ip: IpAddr) {
     let hs = Conn::handshake(sh, tcp);
     sh.end_handshake(ip);
-    let Ok(mut c) = hs else {
+    let Ok(c) = hs else {
         return;
     };
+    serve_conn(sh, c);
+}
+
+fn serve_conn(sh: &Arc<Shared>, mut c: Conn) {
     // 슬롯 확인: 모드가 아니면 2007, 이미 진행 중이면 2009. 아직 요청 안 한 연결은 밀어낸다.
     match sh.claim_slot() {
         Ok(t) => c.token = t,
@@ -1160,6 +1173,51 @@ fn serve(sh: &Arc<Shared>, tcp: TcpStream, ip: IpAddr) {
 
 // ───────────────────────── 세션(모드 하나) ─────────────────────────
 
+/// 같은 포트에 얹는 모드(`lb/1` 서버가 접속을 ALPN으로 나눠 넘긴다).
+struct Attach {
+    port: u16,
+    mdns_on: bool,
+}
+
+/// 연결 서버가 `lb-pair/1` 접속을 넘겨 주는 문. 세션을 살려 두지 않고(약한 참조처럼 쓰지 않고)
+/// 상태만 공유한다. 모드가 끝난 뒤에 넘어온 접속은 슬롯 확인에서 2007로 거절된다.
+#[derive(Clone)]
+pub struct PairDoor(Arc<Shared>);
+
+impl PairDoor {
+    /// 모드가 아직 켜져 있는지(`m=pairing` 광고 판단용).
+    pub fn is_active(&self) -> bool {
+        self.0.mode().is_active()
+    }
+
+    /// 핸드셰이크를 마친 `lb-pair/1` 연결을 받아 처리 스레드를 띄운다. 동시 TCP 연결 상한을 넘으면
+    /// 그냥 끊는다. 반환: 받았는지.
+    pub(crate) fn offer(&self, tls: StreamOwned<ServerConnection, TcpStream>) -> bool {
+        let sh = &self.0;
+        if sh.stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        if sh.conns.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
+            sh.conns.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        let sh2 = sh.clone();
+        let spawned = std::thread::Builder::new()
+            .name("lb-pair-conn".into())
+            .spawn(move || {
+                if let Ok(c) = Conn::from_handshaken(&sh2, tls) {
+                    serve_conn(&sh2, c);
+                }
+                sh2.conns.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            sh.conns.fetch_sub(1, Ordering::SeqCst);
+            return false;
+        }
+        true
+    }
+}
+
 /// 페어링 모드 하나. 만들면 모드가 켜지고(코드 생성·포트 열기·mDNS 광고), 끝나거나 [`cancel`](Self::cancel)·
 /// 드롭하면 모두 정리된다. 같은 값으로 다시 시작할 수 없다(새 코드는 새 세션).
 pub struct PairSession {
@@ -1194,6 +1252,51 @@ impl PairSession {
         mode_clock: Arc<dyn Clock + Send + Sync>,
         wall_clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<(Self, PairInfo), String> {
+        Self::start_inner(store, opts, mode_clock, wall_clock, None)
+    }
+
+    /// 평상시 연결(`lb/1`) 서버가 이미 열어 둔 같은 포트에 얹어 모드를 켠다(규격 3.1: 같은 포트, ALPN으로 구분).
+    /// 이 세션은 포트를 직접 열거나 mDNS를 광고하지 않는다: 접속은 [`PairSession::door`]로 넘겨받고,
+    /// 광고(`m=pairing`)는 연결 서버가 바꾼다. `opts.port`·`advertise_mdns`는 무시한다.
+    pub fn start_attached(
+        store: Arc<AppStore>,
+        opts: PairOptions,
+        port: u16,
+        mdns_on: bool,
+    ) -> Result<(Self, PairInfo), String> {
+        Self::start_inner(
+            store,
+            opts,
+            Arc::new(MonotonicClock::new()),
+            Arc::new(SystemClock),
+            Some(Attach { port, mdns_on }),
+        )
+    }
+
+    /// 시험용: [`start_attached`](Self::start_attached)에 가짜 시계를 쓴다.
+    pub fn start_attached_with_clock(
+        store: Arc<AppStore>,
+        opts: PairOptions,
+        port: u16,
+        mdns_on: bool,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<(Self, PairInfo), String> {
+        Self::start_inner(
+            store,
+            opts,
+            clock.clone(),
+            clock,
+            Some(Attach { port, mdns_on }),
+        )
+    }
+
+    fn start_inner(
+        store: Arc<AppStore>,
+        opts: PairOptions,
+        mode_clock: Arc<dyn Clock + Send + Sync>,
+        wall_clock: Arc<dyn Clock + Send + Sync>,
+        attach: Option<Attach>,
+    ) -> Result<(Self, PairInfo), String> {
         let (id, my_id_str, my_name) = store.load_or_create_identity(&default_device_name())?;
         let id = Arc::new(id);
         // 8대여도 모드는 시작할 수 있다(이미 등록한 폰의 다시 등록은 허용). 새 폰은 PAIR_REQUEST에서 2008.
@@ -1206,10 +1309,16 @@ impl PairSession {
         let code = encode_code(&rand_bytes::<10>()?);
         let tls_cfg =
             pair_server_config(&id).map_err(|_| "보안 연결을 준비하지 못했어요.".to_string())?;
-        let listener = bind_listener(opts.port)?;
         let net_err = || "네트워크 포트를 준비하지 못했어요.".to_string();
-        listener.set_nonblocking(true).map_err(|_| net_err())?;
-        let port = listener.local_addr().map_err(|_| net_err())?.port();
+        let (listener, port) = match &attach {
+            Some(a) => (None, a.port),
+            None => {
+                let l = bind_listener(opts.port)?;
+                l.set_nonblocking(true).map_err(|_| net_err())?;
+                let port = l.local_addr().map_err(|_| net_err())?.port();
+                (Some(l), port)
+            }
+        };
 
         let shared_clock = SharedClock(mode_clock);
         let wall = SharedClock(wall_clock);
@@ -1224,7 +1333,7 @@ impl PairSession {
         } else {
             Platform::Windows
         };
-        let adv = if opts.advertise_mdns {
+        let adv = if attach.is_none() && opts.advertise_mdns {
             let params = TxtParams {
                 device_id: &my_id_str,
                 fp_hex: &fp_hex,
@@ -1256,7 +1365,7 @@ impl PairSession {
             fp: fp_hex,
             expires_at: exp_secs,
             qr_svg: qr_svg(&payload)?,
-            mdns: adv.is_some(),
+            mdns: adv.is_some() || attach.as_ref().is_some_and(|a| a.mdns_on),
             at_limit: count >= lb_core::pair_state::MAX_DEVICES,
         };
 
@@ -1297,15 +1406,22 @@ impl PairSession {
             handshaking: Mutex::new(Vec::new()),
             wall,
         });
-        let sh2 = sh.clone();
-        let handle = std::thread::Builder::new()
-            .name("lb-pair-accept".into())
-            .spawn(move || accept_loop(sh2, listener, adv))
-            .map_err(|_| "등록 서버를 시작하지 못했어요.".to_string())?;
+        let handle = match listener {
+            Some(listener) => {
+                let sh2 = sh.clone();
+                Some(
+                    std::thread::Builder::new()
+                        .name("lb-pair-accept".into())
+                        .spawn(move || accept_loop(sh2, listener, adv))
+                        .map_err(|_| "등록 서버를 시작하지 못했어요.".to_string())?,
+                )
+            }
+            None => None,
+        };
         Ok((
             PairSession {
                 sh,
-                accept: Mutex::new(Some(handle)),
+                accept: Mutex::new(handle),
             },
             info,
         ))
@@ -1420,6 +1536,11 @@ impl PairSession {
         while self.sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// 같은 포트 방식(`start_attached`)에서 연결 서버에 넘겨 줄 문.
+    pub fn door(&self) -> PairDoor {
+        PairDoor(self.sh.clone())
     }
 
     /// 지금 처리 중인 TCP 연결 수(시험용 관찰).

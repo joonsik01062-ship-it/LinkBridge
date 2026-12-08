@@ -20,6 +20,8 @@
   const GENERIC = "문제가 생겼어요. 잠시 뒤 다시 해 보세요.";
   const MSG_LEFT = "다른 화면으로 가서 등록을 멈췄어요. 다시 시작해 주세요.";
 
+  let lastLink = null;       // 마지막으로 읽은 상시 연결 상태
+  let linkEnabled = true;    // 상시 연결 스위치(최근에 읽은 값)
   let pairTimer = null;
   let pairRunning = false;   // 모드가 켜져 있음(서버가 코드를 열어 둔 상태)
   let pairStarting = false;  // pair_start 응답을 기다리는 중
@@ -112,7 +114,9 @@
       msg = st.peer_name ? "'" + st.peer_name + "'과(와) 연결 중이에요. 숫자를 비교해 주세요." : "숫자를 비교해 주세요.";
     } else if (st.state === "finishing") msg = "폰의 마지막 확인을 기다리는 중이에요… (확인이 끝나기 전에는 저장하지 않아요)";
     else if (st.state === "done" && st.result) {
-      msg = st.result.message + "\n지금은 등록만 돼요. 연결과 파일 보내기는 아직 만들지 않았어요.";
+      msg = st.result.message + "\n" + (linkEnabled
+        ? "같은 Wi-Fi에서 폰이 켜져 있으면 곧 자동으로 연결돼요."
+        : "위쪽 [상시 연결] 스위치를 켜면 폰과 자동으로 연결돼요.");
       kind = "ok";
     } else if (st.state === "failed" && st.result) { msg = st.result.message; kind = "err"; }
     setMsg(msg, kind);
@@ -130,7 +134,17 @@
   };
 
   async function pollPair() {
-    try { renderStatus(await invoke("pair_status")); } catch (e) { setMsg("상태를 읽지 못했어요.", "err"); }
+    try {
+      const st = await invoke("pair_status");
+      // 모드가 켜져 있어야 하는데 서버에 없다 = 창을 닫거나 상시 연결을 꺼서 멈췄다.
+      if (st === null && pairRunning) {
+        pairStop(true);
+        showStartMsg("등록이 멈췄어요(창을 닫았거나 연결 설정이 바뀌었어요). 다시 시작해 주세요.");
+        $("pair-start").textContent = "다시 등록하기";
+        return;
+      }
+      renderStatus(st);
+    } catch (e) { setMsg("상태를 읽지 못했어요.", "err"); }
   }
 
   // 코드 4-4-4-4를 4글자 묶음으로 나눠, 줄이 바뀔 때 묶음 단위로 바뀌게 한다.
@@ -243,7 +257,9 @@
         const n = document.createElement("div"); n.className = "dn"; n.textContent = d.name;
         const m = document.createElement("div"); m.className = "dm";
         m.textContent = (platformName[d.platform] || d.platform) + " · 등록 " + fmtDate(d.paired_at) + " · 기기 확인 번호 " + d.fp.slice(0, 8);
-        left.append(n, m);
+        const ds = document.createElement("div"); ds.className = "dev-state"; ds.dataset.state = d.device_id;
+        const di = document.createElement("div"); di.className = "dev-info"; di.dataset.info = d.device_id;
+        left.append(n, m, ds, di);
         const del = document.createElement("button");
         del.className = "secondary"; del.textContent = "이 노트북에서 삭제";
         let armed = null;
@@ -254,12 +270,19 @@
             return;
           }
           clearTimeout(armed);
-          try { await invoke("device_remove", { deviceId: d.device_id }); } catch (e) { m.textContent = "삭제하지 못했어요. " + plainErr(e, ""); }
+          try {
+            const r = await invoke("device_remove", { deviceId: d.device_id });
+            showDevMsg(!r.removed ? "이미 지워진 기기예요."
+              : r.sent_now ? "'" + d.name + "'을(를) 지웠고, 폰에도 해제를 알렸어요."
+              : "'" + d.name + "'을(를) 지웠어요. 폰이 지금 연결돼 있지 않아서, 폰이 다시 연결될 때 해제를 알려요(최대 30일).");
+          } catch (e) { m.textContent = "삭제하지 못했어요. " + plainErr(e, ""); }
           loadDevices();
+          refreshLink();
         });
         li.append(left, del);
         ul.appendChild(li);
       });
+      renderDeviceStates();
     } catch (e) {
       ul.replaceChildren();
       $("dev-empty").hidden = false;
@@ -267,6 +290,105 @@
     }
   }
   loadDevices();
+
+  // ───────── 상시 연결 ─────────
+  const showDevMsg = (t) => { $("dev-msg").textContent = t || ""; $("dev-msg").hidden = !t; };
+  const stateLabel = { connected: "🟢 연결됨", searching: "🟡 연결 중", connecting: "🟡 연결 중", disconnected: "⚪ 꺼져 있거나 못 찾음" };
+
+  function renderDeviceStates() {
+    const info = lastLink;
+    document.querySelectorAll("[data-state]").forEach((el) => {
+      const id = el.dataset.state;
+      const infoEl = document.querySelector('[data-info="' + id + '"]');
+      let p = null;
+      if (info && info.running && info.status) p = info.status.peers.find((x) => x.device_id === id) || null;
+      if (!p) {
+        el.textContent = stateLabel.disconnected;
+        infoEl.textContent = !info ? "" : !info.enabled ? "상시 연결이 꺼져 있어서 찾지 않아요. 위쪽 스위치를 켜 주세요."
+          : info.error ? "연결 기능을 켜지 못했어요." : "";
+        return;
+      }
+      el.textContent = stateLabel[p.state] || stateLabel.disconnected;
+      const parts = [p.text];
+      if (p.detail) parts.push(p.detail);
+      if (p.state !== "connected" && p.retry_in_secs != null && p.state === "disconnected") parts.push(p.retry_in_secs + "초 뒤에 다시 시도해요");
+      parts.push(p.last_connected_ms ? "마지막 연결 " + fmtDate(p.last_connected_ms) : "아직 연결한 적 없어요");
+      if (p.peer_app_version) parts.push("폰 앱 버전 " + p.peer_app_version);
+      infoEl.textContent = parts.join(" · ");
+    });
+  }
+
+  function renderLink(info) {
+    lastLink = info;
+    linkEnabled = info.enabled;
+    const sw = $("link-switch");
+    sw.disabled = false;
+    sw.checked = info.enabled;
+    const peers = info.status ? info.status.peers : [];
+    const n = peers.filter((p) => p.state === "connected").length;
+    $("link-state").textContent = !info.enabled ? "꺼짐" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
+    $("link-text").textContent = info.enabled
+      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. 창을 닫아도 앱은 트레이(작업 표시줄 구석)에서 계속 켜져 있어요."
+      : "꺼져 있어요. 폰을 찾지도, 이 노트북을 알리지도 않아요. 다시 켜면 자동으로 연결돼요.";
+    $("link-error").hidden = !info.error;
+    $("link-error").textContent = info.error || "";
+    $("link-notray").hidden = info.tray !== false;
+    const box = $("link-notices");
+    box.replaceChildren();
+    ((info.status && info.status.notices) || []).forEach((nt) => {
+      const d = document.createElement("div"); d.className = "notice"; d.setAttribute("role", "status");
+      const t = document.createElement("span"); t.textContent = nt.text;
+      const b = document.createElement("button"); b.className = "secondary"; b.textContent = "확인";
+      b.addEventListener("click", async () => { try { await invoke("link_dismiss_notice", { id: nt.id }); } catch (_) {} refreshLink(); loadDevices(); });
+      d.append(t, b); box.appendChild(d);
+    });
+    const pend = (info.status && info.status.pending_unpair) || [];
+    $("pending-box").hidden = pend.length === 0;
+    const pl = $("pending-list"); pl.replaceChildren();
+    pend.forEach((x) => {
+      const li = document.createElement("li");
+      const l = document.createElement("div");
+      const nm = document.createElement("div"); nm.className = "dn"; nm.textContent = x.name;
+      const mm = document.createElement("div"); mm.className = "dm";
+      mm.textContent = "지웠어요. 폰이 다시 연결되면 해제를 알려요(최대 30일).";
+      l.append(nm, mm); li.appendChild(l); pl.appendChild(li);
+    });
+    const au = $("autostart");
+    if (info.autostart === null || info.autostart === undefined) {
+      au.disabled = true; au.checked = false;
+      $("autostart-state").textContent = "이 컴퓨터에서는 확인할 수 없어요";
+    } else {
+      au.disabled = false; au.checked = info.autostart;
+      $("autostart-state").textContent = info.autostart ? "켜짐" : "꺼짐";
+    }
+    renderDeviceStates();
+  }
+
+  let linkBusy = false;
+  async function refreshLink() {
+    if (linkBusy) return;
+    linkBusy = true;
+    try { renderLink(await invoke("link_status")); }
+    catch (_) { $("link-state").textContent = "앱에서만 볼 수 있어요"; }
+    linkBusy = false;
+  }
+  $("link-switch").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    if (!on && (pairRunning || pairStarting)) pairStop(true);
+    try { await invoke("link_set_enabled", { enabled: on }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    await refreshLink();
+  });
+  $("autostart").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    e.target.disabled = true;
+    $("autostart-msg").hidden = true;
+    try { await invoke("autostart_set", { enabled: on }); }
+    catch (err) { $("autostart-msg").textContent = plainErr(err, GENERIC); $("autostart-msg").hidden = false; }
+    await refreshLink();
+  });
+  refreshLink();
+  setInterval(() => { if (!document.hidden) refreshLink(); }, 2000);
 
   const root = document.documentElement;
   const saved = localStorage.getItem("lb-theme") || "auto";

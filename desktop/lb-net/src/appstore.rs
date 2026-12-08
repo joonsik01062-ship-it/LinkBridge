@@ -157,12 +157,91 @@ pub struct RevokedRecord {
 /// 삭제 기록 보관 상한(오래된 것부터 버림). 한 기기당 하나이고 아주 작다.
 const MAX_REVOKED: usize = 64;
 
+/// 내가 해제한 기기에 아직 전하지 못한 UNPAIR(규격 4.7 "보류"). 상대가 확인(ACK)하거나 30일이
+/// 지나면 지운다. 비밀(중계 키)은 담지 않는다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingUnpair {
+    pub device_id: String,
+    pub name: String,
+    /// 해제한 기기의 인증서 지문(hex 64자). 이 지문의 연결에는 첫 프레임으로 UNPAIR만 보낸다.
+    pub fp: String,
+    pub unpair_id: String,
+    /// 해제할 때 쓰던 key_epoch(상대의 현재 epoch보다 작으면 상대가 무시한다, 4.7-8).
+    pub key_epoch: u32,
+    pub created_at: u64,
+}
+
+/// 상대가 먼저 해제해 내가 지운 기기. 상대가 ACK를 못 받고 UNPAIR를 다시 보낼 때 접속해서 ACK만
+/// 받을 수 있게 30일 동안 지문을 기억한다(규격 4.7-7: 같은 `unpair_id`는 ACK만 다시).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AckOnlyPeer {
+    pub device_id: String,
+    pub name: String,
+    pub fp: String,
+    pub at: u64,
+}
+
+/// 보류·기록 보관 기간(30일, 규격 4.7).
+pub const UNPAIR_KEEP_MS: u64 = lb_core::unpair::UNPAIR_RETENTION_MS;
+const MAX_PENDING: usize = 32;
+
 #[derive(Serialize, Deserialize, Default)]
 struct DeviceFile {
     version: u32,
     devices: Vec<DeviceRecord>,
     #[serde(default)]
     revoked: Vec<RevokedRecord>,
+    #[serde(default)]
+    pending_unpair: Vec<PendingUnpair>,
+    #[serde(default)]
+    ack_only: Vec<AckOnlyPeer>,
+    /// 처리한 `unpair_id`(hex 32자, 처음 본 시각 ms). 30일 보관(4.7-7).
+    #[serde(default)]
+    unpair_seen: Vec<(String, u64)>,
+}
+
+/// 마지막 연결 정보(비밀 아님). 화면에 "마지막 연결 시각·상대 앱 버전"을 보이고 재연결 주소로 쓴다.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkMeta {
+    #[serde(default)]
+    pub last_connected_ms: Option<u64>,
+    #[serde(default)]
+    pub app_version: Option<String>,
+    /// 마지막으로 연결에 성공했거나 mDNS로 본 상대 서버 주소(`ip:포트`). 보조 시도용.
+    #[serde(default)]
+    pub last_addr: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct LinkMetaFile {
+    #[serde(default)]
+    peers: std::collections::BTreeMap<String, LinkMeta>,
+}
+
+/// 받은 지문이 무엇인지(`lb/1` 연결의 첫 판정).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FpClass {
+    Registered(Box<DeviceRecord>),
+    /// 내가 해제했고 UNPAIR가 아직 전달되지 않은 기기.
+    PendingUnpair(Box<PendingUnpair>),
+    /// 상대가 먼저 해제한 기기(재전송 ACK 전용).
+    AckOnly(Box<AckOnlyPeer>),
+    Unknown,
+}
+
+/// 받은 UNPAIR 처리 결과.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerUnpairOutcome {
+    /// 새 해제: 기기를 지웠다(지운 기록).
+    Removed(Box<DeviceRecord>),
+    /// 같은 `unpair_id` 재전송: ACK만.
+    Duplicate,
+    /// 현재 epoch보다 오래된 해제: 아무것도 지우지 않고 ACK만.
+    Stale,
+}
+
+fn id16_hex(id: &[u8; 16]) -> String {
+    lb_core::util::hex_encode(id)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -338,8 +417,7 @@ impl AppStore {
             Ok(b) => serde_json::from_slice(&b).map_err(|_| ERR_DEVICES_FILE.to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DeviceFile {
                 version: 1,
-                devices: vec![],
-                revoked: vec![],
+                ..DeviceFile::default()
             }),
             Err(_) => Err(ERR_STORE.into()),
         }
@@ -424,6 +502,11 @@ impl AppStore {
         // 새 기록이 하한을 이어받으므로 삭제 기록은 정리한다.
         f.revoked
             .retain(|r| normalize_device_id(&r.device_id) != rec.device_id);
+        // 다시 등록했으면 옛 해제 보류·ACK 전용 기록은 의미가 없다(새 epoch가 더 크다).
+        f.pending_unpair
+            .retain(|r| normalize_device_id(&r.device_id) != rec.device_id);
+        f.ack_only
+            .retain(|r| normalize_device_id(&r.device_id) != rec.device_id);
         f.devices.push(rec);
         if let Err(e) = self.write_devices(&f) {
             match old_secret {
@@ -441,8 +524,30 @@ impl AppStore {
 
     /// 로컬에서만 삭제한다(UNPAIR 프레임은 보내지 않는다). 목록에서 먼저 빼며 `key_epoch` 하한을
     /// 삭제 기록으로 남기고(다시 등록해도 번호가 되돌아가지 않게), 그다음 중계 키를 지운다.
+    /// 상대에게 해제를 알려야 하는 일반 삭제는 [`remove_device_with_unpair`](Self::remove_device_with_unpair).
     pub fn remove_device(&self, device_id: &str) -> Result<bool, String> {
         let _g = self.guard()?;
+        Ok(self.remove_inner(device_id, None)?.is_some())
+    }
+
+    /// 삭제하고 상대에게 전할 UNPAIR를 보류로 남긴다(규격 4.7-1·3). 반환: 보류 기록(없는 기기면 None).
+    /// 상대가 온라인이면 호출 측이 바로 보내고 ACK를 받으면 [`ack_pending_unpair`](Self::ack_pending_unpair)로 지운다.
+    pub fn remove_device_with_unpair(
+        &self,
+        device_id: &str,
+        now_ms: u64,
+    ) -> Result<Option<PendingUnpair>, String> {
+        let _g = self.guard()?;
+        Ok(self
+            .remove_inner(device_id, Some(now_ms))?
+            .and_then(|(_, p)| p))
+    }
+
+    fn remove_inner(
+        &self,
+        device_id: &str,
+        pending_at: Option<u64>,
+    ) -> Result<Option<(DeviceRecord, Option<PendingUnpair>)>, String> {
         let id = normalize_device_id(device_id);
         let mut f = self.read_devices()?;
         let Some(pos) = f
@@ -450,14 +555,35 @@ impl AppStore {
             .iter()
             .position(|d| normalize_device_id(&d.device_id) == id)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let removed = f.devices.remove(pos);
+        let mut pending_out = None;
+        if let Some(now) = pending_at {
+            let p = PendingUnpair {
+                device_id: id.clone(),
+                name: removed.name.clone(),
+                fp: removed.fp.to_ascii_lowercase(),
+                unpair_id: random_uuid()?,
+                key_epoch: removed.key_epoch,
+                created_at: now,
+            };
+            f.pending_unpair
+                .retain(|x| normalize_device_id(&x.device_id) != id);
+            f.pending_unpair.push(p.clone());
+            if f.pending_unpair.len() > MAX_PENDING {
+                let extra = f.pending_unpair.len() - MAX_PENDING;
+                f.pending_unpair.drain(..extra);
+            }
+            f.ack_only
+                .retain(|x| normalize_device_id(&x.device_id) != id);
+            pending_out = Some(p);
+        }
         let floor = Self::epoch_floor(
             &DeviceFile {
                 version: 1,
-                devices: vec![],
                 revoked: f.revoked.clone(),
+                ..DeviceFile::default()
             },
             &id,
         )
@@ -475,7 +601,208 @@ impl AppStore {
         }
         self.write_devices(&f)?;
         self.secrets.delete(&relay_secret_name(&id))?;
+        Ok(Some((removed, pending_out)))
+    }
+
+    /// 지문이 무엇인지. 등록 기기 > 보류 UNPAIR 대상 > ACK 전용 순서로 찾는다(만료된 보류는 제외).
+    pub fn classify_fp(&self, fp: &[u8; 32], now_ms: u64) -> Result<FpClass, String> {
+        let _g = self.guard()?;
+        let hex = lb_core::util::hex_encode(fp);
+        let f = self.read_devices()?;
+        if let Some(d) = f.devices.iter().find(|d| d.fp.eq_ignore_ascii_case(&hex)) {
+            return Ok(FpClass::Registered(Box::new(d.clone())));
+        }
+        if let Some(p) = f.pending_unpair.iter().find(|p| {
+            p.fp.eq_ignore_ascii_case(&hex) && now_ms.saturating_sub(p.created_at) < UNPAIR_KEEP_MS
+        }) {
+            return Ok(FpClass::PendingUnpair(Box::new(p.clone())));
+        }
+        if let Some(a) = f.ack_only.iter().find(|a| {
+            a.fp.eq_ignore_ascii_case(&hex) && now_ms.saturating_sub(a.at) < UNPAIR_KEEP_MS
+        }) {
+            return Ok(FpClass::AckOnly(Box::new(a.clone())));
+        }
+        Ok(FpClass::Unknown)
+    }
+
+    /// 만료되지 않은 보류 UNPAIR 목록.
+    pub fn pending_unpairs(&self, now_ms: u64) -> Result<Vec<PendingUnpair>, String> {
+        let _g = self.guard()?;
+        Ok(self
+            .read_devices()?
+            .pending_unpair
+            .into_iter()
+            .filter(|p| now_ms.saturating_sub(p.created_at) < UNPAIR_KEEP_MS)
+            .collect())
+    }
+
+    /// 상대가 ACK한 UNPAIR의 보류 기록을 지운다. 지웠으면 true.
+    pub fn ack_pending_unpair(&self, unpair_id: &str) -> Result<bool, String> {
+        let _g = self.guard()?;
+        let mut f = self.read_devices()?;
+        let before = f.pending_unpair.len();
+        f.pending_unpair
+            .retain(|p| !p.unpair_id.eq_ignore_ascii_case(unpair_id));
+        if f.pending_unpair.len() == before {
+            return Ok(false);
+        }
+        self.write_devices(&f)?;
         Ok(true)
+    }
+
+    /// 30일 지난 보류·ACK 전용·`unpair_id` 기록을 정리한다. 지운 개수를 돌려준다.
+    pub fn purge_expired(&self, now_ms: u64) -> Result<usize, String> {
+        let _g = self.guard()?;
+        let mut f = self.read_devices()?;
+        let n = f.pending_unpair.len() + f.ack_only.len() + f.unpair_seen.len();
+        f.pending_unpair
+            .retain(|p| now_ms.saturating_sub(p.created_at) < UNPAIR_KEEP_MS);
+        f.ack_only
+            .retain(|a| now_ms.saturating_sub(a.at) < UNPAIR_KEEP_MS);
+        f.unpair_seen
+            .retain(|(_, t)| now_ms.saturating_sub(*t) < UNPAIR_KEEP_MS);
+        let left = f.pending_unpair.len() + f.ack_only.len() + f.unpair_seen.len();
+        if left != n {
+            self.write_devices(&f)?;
+        }
+        Ok(n - left)
+    }
+
+    /// 상대가 보낸 UNPAIR를 규격 4.7의 규칙(`unpair_id` 중복 제거, `key_epoch` 바인딩)으로 처리한다.
+    /// `device_id`는 이 연결의 지문이 가리키는 기기. 새 해제면 기기를 지우고(중계 키 포함, epoch 하한은 남김)
+    /// 재전송 ACK용으로 지문을 30일 보관한다. 보류 UNPAIR는 만들지 않는다(상대가 이미 안다).
+    pub fn apply_peer_unpair(
+        &self,
+        device_id: &str,
+        msg: &lb_core::message::Unpair,
+        now_ms: u64,
+    ) -> Result<PeerUnpairOutcome, String> {
+        let id = normalize_device_id(device_id);
+        let out = self.apply_peer_unpair_locked(&id, msg, now_ms)?;
+        if matches!(out, PeerUnpairOutcome::Removed(_)) {
+            let _ = self.set_link_meta(&id, |m| *m = LinkMeta::default());
+        }
+        Ok(out)
+    }
+
+    fn apply_peer_unpair_locked(
+        &self,
+        id: &str,
+        msg: &lb_core::message::Unpair,
+        now_ms: u64,
+    ) -> Result<PeerUnpairOutcome, String> {
+        let _g = self.guard()?;
+        let id = id.to_string();
+        let mut f = self.read_devices()?;
+        let cur = f
+            .devices
+            .iter()
+            .find(|d| normalize_device_id(&d.device_id) == id)
+            .cloned();
+        let mut log = lb_core::unpair::UnpairLog::restore(
+            &f.unpair_seen
+                .iter()
+                .filter_map(|(h, t)| {
+                    lb_core::util::hex_decode(h)
+                        .and_then(|b| <[u8; 16]>::try_from(b).ok())
+                        .map(|b| (b, *t))
+                })
+                .collect::<Vec<_>>(),
+        );
+        let decision = log
+            .on_receive(msg, cur.as_ref().map_or(0, |d| d.key_epoch), now_ms)
+            .map_err(|_| "상대가 보낸 해제 요청의 형식이 올바르지 않아요.".to_string())?;
+        f.unpair_seen = log
+            .entries()
+            .iter()
+            .map(|(k, t)| (id16_hex(k), *t))
+            .collect();
+        use lb_core::unpair::UnpairDecision as D;
+        let out = match (decision, cur) {
+            (D::Process, Some(rec)) => {
+                let pos = f
+                    .devices
+                    .iter()
+                    .position(|d| normalize_device_id(&d.device_id) == id);
+                if let Some(pos) = pos {
+                    f.devices.remove(pos);
+                }
+                let floor = Self::epoch_floor(&f, &id).max(rec.key_epoch);
+                f.revoked
+                    .retain(|r| normalize_device_id(&r.device_id) != id);
+                f.revoked.push(RevokedRecord {
+                    device_id: id.clone(),
+                    key_epoch: floor,
+                    revoked_at: now_ms,
+                });
+                if f.revoked.len() > MAX_REVOKED {
+                    let extra = f.revoked.len() - MAX_REVOKED;
+                    f.revoked.drain(..extra);
+                }
+                f.pending_unpair
+                    .retain(|p| normalize_device_id(&p.device_id) != id);
+                f.ack_only
+                    .retain(|a| normalize_device_id(&a.device_id) != id);
+                f.ack_only.push(AckOnlyPeer {
+                    device_id: id.clone(),
+                    name: rec.name.clone(),
+                    fp: rec.fp.to_ascii_lowercase(),
+                    at: now_ms,
+                });
+                PeerUnpairOutcome::Removed(Box::new(rec))
+            }
+            // 등록 기록이 없는데 처음 보는 UNPAIR(ACK 전용 연결 등): 지울 것이 없다. ACK만.
+            (D::Process, None) | (D::DuplicateAckOnly, _) => PeerUnpairOutcome::Duplicate,
+            (D::StaleAckOnly, _) => PeerUnpairOutcome::Stale,
+        };
+        self.write_devices(&f)?;
+        if matches!(out, PeerUnpairOutcome::Removed(_)) {
+            self.secrets.delete(&relay_secret_name(&id))?;
+        }
+        Ok(out)
+    }
+
+    fn read_link_meta(&self) -> LinkMetaFile {
+        std::fs::read(self.dir.join("links.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// 기기의 마지막 연결 정보(없으면 비어 있음).
+    pub fn link_meta(&self, device_id: &str) -> LinkMeta {
+        let Ok(_g) = self.guard() else {
+            return LinkMeta::default();
+        };
+        self.read_link_meta()
+            .peers
+            .get(&normalize_device_id(device_id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// 마지막 연결 정보를 고친다. 바뀐 게 없으면 파일을 쓰지 않는다.
+    pub fn set_link_meta(
+        &self,
+        device_id: &str,
+        f: impl FnOnce(&mut LinkMeta),
+    ) -> Result<(), String> {
+        let _g = self.guard()?;
+        let id = normalize_device_id(device_id);
+        let mut file = self.read_link_meta();
+        let old = file.peers.get(&id).cloned().unwrap_or_default();
+        let mut new = old.clone();
+        f(&mut new);
+        if new == old {
+            return Ok(());
+        }
+        // 등록되지 않은 기기의 정보는 쌓지 않는다(상한 겸용).
+        if file.peers.len() >= 64 && !file.peers.contains_key(&id) {
+            return Ok(());
+        }
+        file.peers.insert(id, new);
+        let bytes = serde_json::to_vec_pretty(&file).map_err(|_| ERR_STORE.to_string())?;
+        write_atomic(&self.dir.join("links.json"), &bytes, false)
     }
 
     /// 기기의 중계 마스터 키(32바이트). 호출 측은 로그에 남기지 않는다.
@@ -817,5 +1144,131 @@ mod tests {
         // 재시작(저장된 예약 상한 뒤부터)
         let b = s.request_ids().unwrap();
         assert!(b.next().unwrap() > last);
+    }
+
+    const ID1: &str = "11111111-1111-4111-8111-111111111111";
+    const MONTH: u64 = 30 * 24 * 3600 * 1000;
+
+    fn fp_bytes() -> [u8; 32] {
+        [0xab; 32]
+    }
+
+    #[test]
+    fn unpair_is_held_for_30_days_and_survives_reopen() {
+        let d = tmp("pend");
+        let s = open(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        let p = s.remove_device_with_unpair(ID1, 1000).unwrap().unwrap();
+        assert_eq!((p.key_epoch, p.created_at), (1, 1000));
+        assert!(!s.has_device(ID1).unwrap());
+        assert!(s.remove_device_with_unpair(ID1, 1000).unwrap().is_none());
+        let s2 = open(&d);
+        assert_eq!(s2.pending_unpairs(2000).unwrap().len(), 1);
+        assert!(matches!(
+            s2.classify_fp(&fp_bytes(), 2000).unwrap(),
+            FpClass::PendingUnpair(_)
+        ));
+        // 30일이 지나면 목록에서 빠지고 지문도 모르는 것이 된다.
+        assert!(s2.pending_unpairs(1000 + MONTH + 1).unwrap().is_empty());
+        assert!(matches!(
+            s2.classify_fp(&fp_bytes(), 1000 + MONTH + 1).unwrap(),
+            FpClass::Unknown
+        ));
+        assert_eq!(s2.purge_expired(1000 + MONTH + 1).unwrap(), 1);
+        assert!(!s2.ack_pending_unpair(&p.unpair_id).unwrap());
+    }
+
+    #[test]
+    fn ack_clears_the_pending_and_registering_again_drops_it() {
+        let d = tmp("ack");
+        let s = open(&d);
+        s.add_device(rec(ID1), &[1u8; 32]).unwrap();
+        let p = s.remove_device_with_unpair(ID1, 5).unwrap().unwrap();
+        assert!(s.ack_pending_unpair(&p.unpair_id).unwrap());
+        assert!(s.pending_unpairs(6).unwrap().is_empty());
+        // 다시 등록하면 옛 보류가 새 등록을 지우지 못하게 사라진다.
+        let mut r2 = rec(ID1);
+        r2.key_epoch = 2;
+        s.add_device(r2, &[1u8; 32]).unwrap();
+        let p2 = s.remove_device_with_unpair(ID1, 7).unwrap().unwrap();
+        let mut r3 = rec(ID1);
+        r3.key_epoch = 3;
+        s.add_device(r3, &[1u8; 32]).unwrap();
+        assert!(s.pending_unpairs(8).unwrap().is_empty());
+        assert!(matches!(
+            s.classify_fp(&fp_bytes(), 8).unwrap(),
+            FpClass::Registered(_)
+        ));
+        let _ = p2;
+    }
+
+    #[test]
+    fn peer_unpair_removes_dedupes_and_ignores_stale_epochs() {
+        use lb_core::message::Unpair;
+        let d = tmp("peer");
+        let s = open(&d);
+        let mut r = rec(ID1);
+        r.key_epoch = 4;
+        s.add_device(r, &[1u8; 32]).unwrap();
+        let uid = random_uuid().unwrap();
+        let msg = |id: &str, e: u32| Unpair {
+            reason: None,
+            unpair_id: id.into(),
+            key_epoch: e,
+        };
+        // 낮은 epoch: 무시(ACK는 호출 측이 한다).
+        assert!(matches!(
+            s.apply_peer_unpair(ID1, &msg(&uid, 3), 10).unwrap(),
+            PeerUnpairOutcome::Stale
+        ));
+        assert!(s.has_device(ID1).unwrap());
+        // 같은 id의 재전송: 이미 본 것이다.
+        assert!(matches!(
+            s.apply_peer_unpair(ID1, &msg(&uid, 4), 11).unwrap(),
+            PeerUnpairOutcome::Duplicate
+        ));
+        assert!(s.has_device(ID1).unwrap());
+        let uid2 = random_uuid().unwrap();
+        assert!(matches!(
+            s.apply_peer_unpair(ID1, &msg(&uid2, 4), 12).unwrap(),
+            PeerUnpairOutcome::Removed(_)
+        ));
+        assert!(!s.has_device(ID1).unwrap());
+        assert!(s.relay_key(ID1).unwrap().is_none());
+        assert_eq!(s.next_key_epoch(ID1).unwrap(), 5);
+        // 상대가 이미 아는 해제라 보류는 만들지 않고, ACK 전용으로 30일 기억한다.
+        assert!(s.pending_unpairs(13).unwrap().is_empty());
+        assert!(matches!(
+            s.classify_fp(&fp_bytes(), 13).unwrap(),
+            FpClass::AckOnly(_)
+        ));
+        assert!(matches!(
+            s.classify_fp(&fp_bytes(), 13 + MONTH + 1).unwrap(),
+            FpClass::Unknown
+        ));
+        // 형식이 틀린 id는 오류.
+        assert!(s.apply_peer_unpair(ID1, &msg("nope", 1), 14).is_err());
+    }
+
+    #[test]
+    fn link_meta_is_stored_per_device_with_a_cap() {
+        let d = tmp("meta");
+        let s = open(&d);
+        assert_eq!(s.link_meta(ID1), LinkMeta::default());
+        s.set_link_meta(ID1, |m| {
+            m.last_connected_ms = Some(9);
+            m.app_version = Some("1.2".into());
+        })
+        .unwrap();
+        let m = open(&d).link_meta(ID1);
+        assert_eq!(
+            (m.last_connected_ms, m.app_version.as_deref()),
+            (Some(9), Some("1.2"))
+        );
+        for i in 0..80u8 {
+            let id = format!("00000000-0000-4000-8000-0000000000{i:02x}");
+            let _ = s.set_link_meta(&id, |m| m.last_connected_ms = Some(1));
+        }
+        assert!(s.read_link_meta().peers.len() <= 64);
     }
 }

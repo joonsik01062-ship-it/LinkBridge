@@ -17,7 +17,16 @@
   <main class="detail">
     <section id="devices" class="view">
       <h2>기기</h2>
-      <p class="status"><span class="dot off"></span>아직 연결 기능이 없어요. 등록한 기기는 아래에 보여요.</p>
+      <div class="card" id="link-card">
+        <label class="switch-row">
+          <input type="checkbox" id="link-switch" role="switch" disabled>
+          <span class="switch-label"><b>상시 연결</b> <span id="link-state" class="note">확인하는 중…</span></span>
+        </label>
+        <p class="note" id="link-text">등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 창을 닫아도 앱은 트레이(작업 표시줄 구석)에서 계속 켜져 있어요.</p>
+        <p class="note warn" id="link-error" role="status" hidden></p>
+        <p class="note warn" id="link-notray" hidden>이 컴퓨터에서는 트레이 아이콘을 만들지 못했어요. 그래서 창을 닫으면 앱이 끝나요.</p>
+        <div id="link-notices"></div>
+      </div>
       <div class="card" id="pair-card">
         <h3>폰 등록하기</h3>
         <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다려요.</p>
@@ -32,7 +41,7 @@
         </div>
         <div id="pair-startbox">
           <button id="pair-start">폰 등록 시작</button>
-          <p class="note">등록 중에는 다른 탭으로 가지 마세요. 다른 탭으로 가면 등록이 멈춰요.</p>
+          <p class="note">등록 중에는 다른 탭으로 가지 마세요. 다른 탭으로 가거나 창을 닫으면 등록이 멈춰요.</p>
         </div>
         <p id="pair-running" class="pair-running" hidden>등록하는 중이에요…</p>
         <p id="pair-startmsg" class="note warn" hidden></p>
@@ -87,10 +96,15 @@
       </div>
       <div class="card">
         <h3>등록된 기기 <span class="note" id="dev-count"></span></h3>
-        <p class="note">지금은 등록만 돼요. 연결과 파일 보내기는 아직 만들지 않았어요.</p>
+        <p class="note">🟢 연결됨 · 🟡 연결 중 · ⚪ 꺼져 있거나 못 찾음. 폰과 노트북이 같은 Wi-Fi에 있고 폰의 LinkBridge 앱이 켜져 있으면 자동으로 연결돼요. 파일 보내기 같은 기능은 아직 준비 중이에요.</p>
         <ul id="dev-list" class="dev-list"></ul>
         <p id="dev-empty" class="note">아직 등록된 기기가 없어요.</p>
-        <p class="note">[이 노트북에서 삭제]는 이 노트북의 목록에서만 지워요. 삭제했다고 폰에 알려 주는 기능은 아직 없어서 폰은 이 노트북을 계속 등록된 기기로 알고 있어요. 그래서 <b>폰에서도 이 노트북을 지워야</b> 옛 등록과 새 등록이 섞이지 않고 깨끗하게 다시 등록돼요.</p>
+        <p id="dev-msg" class="note" role="status" hidden></p>
+        <div id="pending-box" hidden>
+          <h3>해제 알림을 기다리는 폰</h3>
+          <ul id="pending-list" class="dev-list"></ul>
+        </div>
+        <p class="note">[이 노트북에서 삭제]를 누르면 이 노트북의 목록에서 지우고, 폰에도 "등록을 해제했어요"라고 알려요. 폰이 꺼져 있거나 다른 곳에 있으면 알림을 맡아 두었다가 폰이 다시 연결될 때 알려요(최대 30일). 그 사이 이 노트북은 그 폰의 연결을 받지 않아요.</p>
       </div>
     </section>
 
@@ -109,6 +123,12 @@
           <option value="dark">다크</option>
         </select>
       </label>
+      <label class="switch-row">
+        <input type="checkbox" id="autostart" role="switch" disabled>
+        <span class="switch-label"><b>컴퓨터를 켜면 LinkBridge도 자동으로 시작</b> <span id="autostart-state" class="note"></span></span>
+      </label>
+      <p class="note">켜 두면 로그인할 때 창 없이 트레이에서 조용히 시작해서 폰을 자동으로 찾아요. 앱을 완전히 끝내려면 트레이 아이콘 메뉴의 [끝내기]를 쓰세요(창의 X 버튼은 창만 숨겨요).</p>
+      <p class="note warn" id="autostart-msg" role="status" hidden></p>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp">
         <summary>실험 (개발용) · 일반 등록은 [기기] 탭을 쓰세요</summary>

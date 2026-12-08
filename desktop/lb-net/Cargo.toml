@@ -38,5 +38,9 @@ required-features = ["open-pin-test"]
 name = "pair_cli"
 required-features = ["open-pin-test"]
 
+[[example]]
+name = "link_cli"
+required-features = ["open-pin-test"]
+
 [lints.rust]
 unsafe_code = "forbid"

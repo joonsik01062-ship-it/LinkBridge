@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "LinkBridge", "width": 960, "height": 640, "minWidth": 720, "minHeight": 480 }
+      { "label": "main", "title": "LinkBridge", "visible": false, "width": 960, "height": 640, "minWidth": 720, "minHeight": 480 }
     ],
     "security": {
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
