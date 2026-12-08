@@ -69,7 +69,11 @@ fun ExperimentScreen(onBack: () -> Unit) {
     fun work(title: String, body: () -> Unit) {
         scope.launch {
             withContext(Dispatchers.IO) {
-                runCatching(body).onFailure { log("$title 실패: ${it.javaClass.simpleName}") }
+                runCatching(body).onFailure {
+                    // 키가 없는 경우처럼 안내용으로 만든 문구는 보이게 한다(비밀 값은 담지 않는 것만 error()로 던진다).
+                    val hint = if (it is IllegalStateException && it.message?.startsWith("키가 없어요") == true) " - ${it.message}" else ""
+                    log("$title 실패: ${it.javaClass.simpleName}$hint")
+                }
             }
         }
     }
