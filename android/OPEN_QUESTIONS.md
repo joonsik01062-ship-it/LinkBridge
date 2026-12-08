@@ -24,6 +24,14 @@
 8. **`ACCESS_WIFI_STATE` 생략**: 규격 3.3 표는 안드로이드에 `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `INTERNET`, `ACCESS_NETWORK_STATE`를 적었다. 규칙("쓰지 않는 권한은 넣지 않음")에 따라 코드가 실제로 쓰는 `INTERNET`, `CHANGE_WIFI_MULTICAST_STATE`, `NEARBY_WIFI_DEVICES`(neverForLocation)만 선언했다. NSD·MulticastLock이 `ACCESS_WIFI_STATE` 없이 되는지 [실기기] 확인. 안 되면 그때 추가한다.
 9. **NSD 서비스 타입 끝 점**: 규격 3.1도 [검증 필요]. 실험은 `_linkbridge._tcp.`(끝 점 있음)로 등록·탐색하고, 발견 시 돌아오는 `serviceType` 원문을 결과에 찍는다.
 
+## [규격] 초안 4 수정 반영(수정 부서, 2026-12) - Rust 코어(core/OPEN_QUESTIONS 23~34)를 Kotlin lbcore에 같게 옮김
+규격이 모호한 곳은 추측하지 않고 Rust 코어가 택한 안전한 쪽을 따랐다. 벡터는 `core/tests/vectors`의 같은 JSON을 읽는다(`Draft4VectorsTest`, 복사본 없음).
+10. **제품 코드용 엄격 JSON 파서 추가(`Json.kt`)**: 의존성을 늘리지 않으려고 직접 구현했다(중복 키 거부·선행 0 거부·UTF-8 검증·재귀 128 한도·숫자 원문 보존). 안드로이드 `org.json`은 느슨하고 JVM 단위 시험에서는 쓸 수 없다. 숫자 원문을 보존하므로 `50.0`은 정수 필드로 받지 않는다(Rust `as_u64`와 같음). **차이 1건**: 정수가 아닌 숫자의 직렬화는 원문 그대로 내보낸다(Rust는 `1e3`을 `1000.0`으로 다시 쓴다). 설정 값의 16 KiB 한도(`value_within_limit`)를 잴 때 부동소수 표기가 있으면 바이트 수가 Rust와 다를 수 있다. 필요한 결정: 값에 부동소수를 허용할지(규격 13.2는 값 형식을 JSON이라고만 함).
+11. **serde의 "형식 오류 > 필드 없음" 순서를 흉내냄**: Rust는 필드를 키 이름 사전순으로 읽고 형식 오류는 즉시, 필수 필드 없음(1006)은 맨 끝에 판단한다. `Fields`가 같은 순서로 읽는다. 서로 다른 필드에 오류가 둘 이상일 때의 코드도 Rust와 같다. 규격에는 이 우선순위가 없다(1.4 표는 "필수 필드 없음"과 "형식 오류"만 구분).
+12. **`FileOffer` 외 메시지는 아직 `Message.Other`**: 이번 범위(DEVICE_INFO·FILE_OFFER·FILE_ACCEPT·TRANSFER_COMPLETE·0x0601·0x0602·0x0610)만 구조체로 옮겼다. 나머지 유형은 본문이 JSON 객체인지만 확인한다. `FILE_ACCEPT`의 `have_bitmap` 내용 검사(비트맵 길이 등)는 `bitmap.rs` 포팅(TV-14, 후순위)과 함께 한다.
+13. **사용량(`Usage.kt`)은 6.5의 계산 부분만**: 월 키·예약·분할·환급·소형 계수. `ERROR.details` 변환(`to_details`)과 서버 시각 보정 시계는 연결 루프 단계에서 한다. 시계는 `LbClock`(에포크 ms, Long).
+14. **대소문자 접기의 유니코드 버전**: `Filename.caseFoldFull`은 Rust와 같은 방식(코드포인트별 소문자→대문자→소문자)이지만 JDK 21의 유니코드 표(15.0)를 쓴다. Rust 쪽 `char::to_lowercase`의 유니코드 버전과 다르면 아주 새 문자에서 접기 결과가 갈릴 수 있다. 벡터에는 `ß`·`ẞ` 등 오래된 문자만 있어 영향이 없다. 폴더 이름 충돌 판정에만 쓰이므로 위험은 낮다.
+
 ## [후순위] 이번에 하지 않은 것
 - TV-04(uint64 JSON·중복 키), TV-11(중계 암호), TV-12(파일명), TV-13~15(오퍼·비트맵·사용량), TV-17(페어링 상태기계)와 `Verified` 서명 검증 구조: 입력 벡터 파일은 있으나 이번 지시(헤더·오류·SAS·증거·지문·서명 대상)에 포함되지 않아 미포팅. 나머지는 다음 단계에서 같은 방식(`VectorsTest`)으로 추가.
 - 파일 이름 검증, 연결 루프(타임아웃·슬로우로리스 방어), 페어링 UI·QR 스캔, 포그라운드 서비스.

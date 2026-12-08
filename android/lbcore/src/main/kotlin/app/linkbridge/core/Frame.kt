@@ -32,6 +32,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     SMS_SEND_RESULT(0x0424),
     SCREEN_START_REQUEST(0x0501), SCREEN_START_ACCEPT(0x0502), SCREEN_STOP(0x0503),
     SCREEN_STATUS(0x0504), SCREEN_DATA(0x0505, true),
+    // 규격 2.1(초안 4): 설정 동기화·기기 상태. 인증 전에는 어느 상태에서도 허용하지 않는다(ConnState.allows).
+    SETTINGS_SYNC(0x0601), SETTINGS_SYNC_RESULT(0x0602), DEVICE_STATUS(0x0610),
     EXT_MESSAGE(0x0F01);
 
     companion object {
