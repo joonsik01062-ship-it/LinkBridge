@@ -19,12 +19,35 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
+      # PeerInteropTest(폰 쪽 TLS <-> 노트북 rustls 상호운용)가 건너뛰어지지 않도록 peer_cli를 먼저 만든다
+      - name: Rust 툴체인
+        if: steps.chk.outputs.has == 'true'
+        run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4.2.3
+        if: steps.chk.outputs.has == 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-lbnet-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: cargo-lbnet-${{ runner.os }}-
+      - name: peer_cli 빌드
+        if: steps.chk.outputs.has == 'true'
+        run: cargo build -p lb-net --example peer_cli
+        working-directory: desktop
+      - name: peer_cli 존재 확인
+        if: steps.chk.outputs.has == 'true'
+        run: test -x desktop/target/debug/examples/peer_cli
       - name: 테스트 + 디버그 빌드
         if: steps.chk.outputs.has == 'true'
         run: |
           chmod +x ./gradlew
           ./gradlew test assembleDebug
         working-directory: android
+        env:
+          LB_PEER_CLI: ${{ github.workspace }}/desktop/target/debug/examples/peer_cli
       - uses: actions/upload-artifact@v4.6.2
         if: steps.chk.outputs.has == 'true'
         with:

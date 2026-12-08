@@ -39,13 +39,13 @@
 - 진행 중: 제작 부서가 core/(lb-core Rust 코어) 구현 → 끝나면 테스터 부서 검토 → 갤럭시 앱 뼈대
 
 ## 진행 상태 갱신 (2026-12-08)
-- [완료] 규격 초안 3, 기획서 v1.1, lb-core(Rust, 테스트 162개), 갤럭시 앱 뼈대(Kotlin, 테스트 25개, APK 빌드), 노트북 앱 뼈대(Tauri, mTLS 테스트 8개), GitHub Actions 3종 성공(APK/맥/Windows 산출물 생성)
+- [완료] 규격 초안 3, 기획서 v1.1, lb-core(Rust, 테스트 181개), 갤럭시 앱 뼈대(Kotlin, JVM 테스트 53개: PeerInteropTest 2개는 환경변수 LB_PEER_CLI가 있어야 실행, APK 빌드), 노트북 앱 뼈대(Tauri, lb-net 테스트 11개 이상 [최종 숫자는 desktop 수정이 끝난 뒤 갱신]), GitHub Actions 3종 성공(APK/맥/Windows 산출물 생성)
 - [수정 부서 첫 작업 완료] dedupe_names 성능 결함
 - [대기] 실기기 실험(설정→실험): Keystore P-256, mTLS, mDNS 상호 발견 — 사용자 실행 필요
-- [결정 필요] Android TLS exporter: Conscrypt 번들(추천) vs 규격에서 제거
+- [결정됨(사용자 승인)] Android TLS exporter: Conscrypt 번들. 실기기에서 폰↔Windows exporter 일치 확인(아래 '실기기 시험 결과')
 - [규격에 추가됨, 사용자 승인 대기] (2026-12-08, 프로토콜 초안 4 / 기획서 5.1·8.3) 연결 품질 기록(12장), 설정 동기화(13장, SETTINGS_SYNC), 마지막 동기화 시간·DEVICE_STATUS·연결 끊김 알림(14장), 폴더 전송·드래그 앤 드롭(5.8~5.9), 로컬 SQLite(15장), 맥 전용/모든 기기 모드(16장), Firebase 규칙 초안(firebase/)·콘솔 안내(docs/FIREBASE-SETUP.md). 수치는 전부 초기값. 기존 확정과 부딪히는 6건은 docs/OPEN_QUESTIONS_SPEC.md에 있고 임시로 안전한 쪽을 택함
 - [규격 단계 배정(제안)] 0단계 추가분=lb-core 순수 규칙+TV-19~22 / 1단계=Firebase 규칙 시험·게시, SQLite 기반, 모드 첫 실행 질문, 기기 상태 메시지 / 2단계=폴더 전송·드래그 앤 드롭·전송 기록·품질 전송 통계 / 3단계=설정 동기화 최소판·사진 표 / 4단계=알림 규칙 동기화·차단 건수 표 / 5단계=기기 상태·마지막 동기화 화면·끊김 알림 / 6단계=튜닝·점검
-- [미구현] 실제 페어링, 파일 전송, 클립보드, 사진, 알림, 이어하기, 전화·문자, 화면 공유, 대시보드, Firebase 중계 클라이언트, firebase/ 보안 규칙의 콘솔 시험·게시(규칙은 에뮬레이터 시험 13개 통과, 콘솔 미게시), Firebase 앱 등록(패키지 app.linkbridge, google-services.json — 사용자가 docs/FIREBASE-SETUP.md대로 진행)
+- [미구현] 실제 페어링, 파일 전송, 클립보드, 사진, 알림, 이어하기, 전화·문자, 화면 공유, 대시보드, Firebase 중계 클라이언트, firebase/ 보안 규칙의 콘솔 시험·게시(규칙은 에뮬레이터 시험 20개 통과, 콘솔 미게시), Firebase 앱 등록(패키지 app.linkbridge, google-services.json — 사용자가 docs/FIREBASE-SETUP.md대로 진행)
 - [조직 현실] 부서마다 에이전트 1개가 8개 영역을 점검(전문 AI 8명을 따로 띄우지는 않음)
 
 ## 진행 상태 갱신 (2026-12-08, 수정 부서 2차)
@@ -73,7 +73,7 @@
 - Windows: 앱 첫 실행 팝업만으로는 폰→노트북 들어오는 연결이 안 됨(시간 초과). 네트워크 프로필 공용/개인과 규칙이 맞지 않았음. 'netsh advfirewall firewall add rule ... localport=5962'로 해결. 앱 설치본 제품화 시 설치기가 방화벽 규칙을 만들어야 함(과제).
 - 사용자 안내 교훈: 새 빌드는 Actions 실행 기록 직접 링크로 제공(옛 빌드 오설치 방지), 시험 순서는 '키 만들기'가 항상 첫 단계.
 노트북 mTLS 시험 서버/클라이언트: desktop/lb-net/src/peer.rs, 상호운용 시험: android PeerInteropTest(LB_PEER_CLI 환경변수), desktop/lb-net/examples/peer_cli.rs.
-다음 후보: (1) mDNS 상호 발견 시험, (2) 실제 페어링 UI/SAS 흐름, (3) 파일 전송, (4) Firebase 릴레이 설정(docs/FIREBASE-SETUP.md).
+다음 후보: (1) 실제 페어링 UI/SAS 흐름, (2) 파일 전송, (3) Firebase 릴레이 설정(docs/FIREBASE-SETUP.md). (mDNS 상호 발견은 아래 '추가'에서 확인됨.) 아래 '미완료 과제'도 함께 볼 것.
 
 ## 실기기 시험 추가 (2026-12-08)
 - mDNS 상호 발견: 폰이 노트북을 발견(NSD), 노트북 탐색에도 폰 주소가 나타남(사용자 확인). 폰은 광고와 탐색을 한 버튼으로 함께 시작한다.
@@ -81,3 +81,15 @@
 - 버그 수정: 권한 요청 콜백이 재구성 때 사라져(pending이 remember 아님) 버튼이 반응하지 않음(c324ec9). 설정 탭 권한 버튼도 같은 코드.
 - 버그 수정: CI가 빌드마다 디버그 서명 키를 새로 만들어 덮어쓰기 설치가 실패("앱이 설치되지 않음") → android/app/debug.keystore 고정(2ff7486). 이제 새 빌드는 기존 앱 위에 덮어써진다(고정 키 첫 설치만 삭제 후 설치). 배포 서명은 별도.
 - 교훈: 안내 전에 확인되지 않은 "덮어써집니다" 같은 말을 하지 말 것.
+
+## 설치 서명 안내 (시험 빌드)
+시험용 APK는 저장소의 고정 디버그 키(`android/app/debug.keystore`)로 서명한다. 이 키로 서명된 빌드를 처음 설치할 때만, 예전에 깔린 (다른 키로 서명된) 앱이 있으면 삭제한 뒤 설치한다. 같은 키로 서명된 이후 빌드는 삭제 없이 덮어쓰기 설치가 된다. 이 키는 공개돼 있으므로 배포용이 아니며, 배포 서명은 별도로 만든다.
+
+## 미완료 과제 (제품화 전에 필요)
+- 시험 전용 '열린 핀'(상대 지문을 미리 고정하지 않는 접속) 기능을 제품 코드에서 분리한다.
+- 제품 빌드에서 실험용 명령(`exp_*`)을 제거한다.
+- 릴리스 빌드는 arm64만 포함하고 코드 축소를 적용한다(약 5.4MB 추정, 실기기 미검증). 배포 서명은 시험용 고정 디버그 키와 별도로 만든다.
+- Windows 설치기가 방화벽 규칙(TCP 5962, UDP 5353, 개인 네트워크, 로컬 서브넷)을 만들고, 제거 시 지운다.
+- 폴더 전송을 구현할 때 `rel_path` 검사와 심볼릭 링크를 따라간 최종 경로 검사(규격 3012)는 필수다.
+- 폰이 상시 실행될 때 `MulticastLock`과 `bindProcessToNetwork`(Wi-Fi 고정) 범위를 다시 설계한다. 지금은 실험 화면 동안만 Wi-Fi에 고정한다.
+- 번들 Conscrypt를 전역 Provider 1순위로 넣는 것(`insertProviderAt(…, 1)`)이 Firebase 등 앱의 다른 TLS 사용에 영향을 주는지 시험한다.

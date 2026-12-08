@@ -1,4 +1,13 @@
 target/
 
+# Firebase 앱 설정(android/app/ 에 둘 파일, 올리지 않는다)
+google-services.json
+
 # 시험 빌드용 고정 디버그 서명 키(공개 가능, 배포용 아님)
 !android/app/debug.keystore
+
+# firebase/tests 시험 산출물
+node_modules/
+firebase/tests/.tmp-rules.json
+firebase/tests/database-debug.log
+firebase/tests/firebase-debug.log
