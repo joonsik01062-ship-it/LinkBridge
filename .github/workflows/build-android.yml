@@ -35,7 +35,7 @@ jobs:
           restore-keys: cargo-lbnet-${{ runner.os }}-
       - name: peer_cli 빌드
         if: steps.chk.outputs.has == 'true'
-        run: cargo build -p lb-net --example peer_cli
+        run: cargo build -p lb-net --example peer_cli --features open-pin-test
         working-directory: desktop
       - name: peer_cli 존재 확인
         if: steps.chk.outputs.has == 'true'
