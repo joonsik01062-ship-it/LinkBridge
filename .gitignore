@@ -1,1 +1,4 @@
 target/
+
+# 시험 빌드용 고정 디버그 서명 키(공개 가능, 배포용 아님)
+!android/app/debug.keystore

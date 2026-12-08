@@ -21,6 +21,17 @@ android {
         buildConfigField("String", "BUILD_ID", "\"$buildId\"")
     }
 
+    // 시험 빌드의 서명 키를 저장소에 고정한다. CI가 빌드마다 새 키를 만들면 설치된 앱 위에 덮어쓰기가 거부되기 때문이다.
+    // 디버그 전용 키(공개 가능, 배포용 아님). 배포 서명은 따로 만든다.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false // 1단계 뼈대: 릴리스 서명·축소는 배포 단계에서 정한다
