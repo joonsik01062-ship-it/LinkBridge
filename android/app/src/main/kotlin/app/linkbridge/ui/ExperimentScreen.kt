@@ -85,6 +85,7 @@ fun ExperimentScreen(onBack: () -> Unit) {
     ) {
         Row { TextButton(onClick = onBack) { Text(stringResource(R.string.exp_back)) } }
         Text(stringResource(R.string.exp_title), style = MaterialTheme.typography.headlineSmall)
+        Text("빌드 ${app.linkbridge.BuildConfig.BUILD_ID}", style = MaterialTheme.typography.labelLarge)
         Text(stringResource(R.string.exp_banner), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 
         // (a)
