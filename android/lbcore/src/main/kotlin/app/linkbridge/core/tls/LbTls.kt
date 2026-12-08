@@ -68,9 +68,17 @@ object LbTls {
             init(arrayOf(SingleKeyManager(id.privateKey, arrayOf(id.cert))), arrayOf(tm), SecureRandom())
         }
 
+    /**
+     * ALPN은 SSLParameters가 아니라 Conscrypt API로 직접 설정한다. 안드로이드 번들 Conscrypt에서
+     * SSLParameters.applicationProtocols 경유가 무시되는 것이 실기기 시험(루프백 ALPN 협상 안 됨)에서 드러났다.
+     */
+    private fun applyAlpn(s: SSLSocket, alpn: List<String>) {
+        require(org.conscrypt.Conscrypt.isConscrypt(s)) { "Conscrypt 소켓이 아님" }
+        org.conscrypt.Conscrypt.setApplicationProtocols(s, alpn.toTypedArray())
+    }
+
     private fun params(base: SSLParameters, alpn: List<String>, server: Boolean): SSLParameters = base.apply {
         protocols = arrayOf("TLSv1.3") // 1.2 이하 거부
-        applicationProtocols = alpn.toTypedArray()
         if (server) needClientAuth = true // 클라이언트 인증서 필수(상호 인증)
     }
 
@@ -104,6 +112,7 @@ object LbTls {
                 val s = context(identity, tm).socketFactory.createSocket(it, null, it.port, true) as SSLSocket
                 s.useClientMode = false
                 s.sslParameters = params(s.sslParameters, alpn, server = true)
+                applyAlpn(s, alpn)
                 return try {
                     s.startHandshake()
                     val r = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
@@ -145,6 +154,7 @@ object LbTls {
             val s = context(identity, tm).socketFactory.createSocket(it, host, port, true) as SSLSocket
             s.useClientMode = true
             s.sslParameters = params(s.sslParameters, alpn, server = false)
+            applyAlpn(s, alpn)
             return try {
                 s.startHandshake()
                 val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
@@ -162,7 +172,7 @@ object LbTls {
     }
 
     private fun success(s: SSLSocket, tm: PinnedTrustManager): TlsResult {
-        val alpn = s.applicationProtocol?.takeIf { it.isNotEmpty() }
+        val alpn = org.conscrypt.Conscrypt.getApplicationProtocol(s)?.takeIf { it.isNotEmpty() }
         return if (alpn == null) {
             TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨")
         } else {
