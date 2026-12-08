@@ -35,12 +35,18 @@ class PinnedTrustManager(pinsHex: Set<String>?) : X509ExtendedTrustManager() {
     var lastPeerFingerprintHex: String? = null
         private set
 
+    /** 마지막으로 받은 상대 인증서의 공개키(SPKI DER). 페어링에서 "PAIR 공개키 == TLS 키" 대조에 쓴다. */
+    @Volatile
+    var lastPeerSpki: ByteArray? = null
+        private set
+
     private fun check(chain: Array<X509Certificate>?) {
         if (chain.isNullOrEmpty()) throw BadPeerCertException("empty chain")
         val spki = chain[0].publicKey.encoded ?: throw BadPeerCertException("no key")
         if (!Pairing.isP256Spki(spki)) throw BadPeerCertException("not P-256 SPKI")
         val fp = Pairing.fingerprintHex(spki)
         lastPeerFingerprintHex = fp
+        lastPeerSpki = spki.copyOf()
         if (pins != null && fp !in pins) throw PinMismatchException(fp)
     }
 

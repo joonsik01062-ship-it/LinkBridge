@@ -49,11 +49,17 @@ class NsdExperiment(
         private val experimentDeviceId: String by lazy { java.util.UUID.randomUUID().toString() }
     }
 
-    fun start(fp16: String?, deviceName: String, port: Int) {
+    /** [advertise]가 false면 광고 없이 탐색만 한다(기기 등록 화면: 내가 남에게 보일 필요가 없다). */
+    fun start(fp16: String?, deviceName: String, port: Int, advertise: Boolean = true) {
         if (running) return
         running = true
         lock = wifi.createMulticastLock("lb-nsd").apply { setReferenceCounted(false); acquire() }
         log("MulticastLock 획득")
+        if (advertise) register(fp16, deviceName, port)
+        startDiscovery()
+    }
+
+    private fun register(fp16: String?, deviceName: String, port: Int) {
         val id8 = Txt.idPrefix(experimentDeviceId)!!
         val info = NsdServiceInfo().apply {
             serviceName = Txt.instanceName(experimentDeviceId)!!
@@ -73,6 +79,9 @@ class NsdExperiment(
             override fun onUnregistrationFailed(i: NsdServiceInfo, code: Int) = post { log("광고 해제 실패: 코드 $code") }
         }
         nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, reg)
+    }
+
+    private fun startDiscovery() {
         disc = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(t: String) = post { log("탐색 시작: $t") }
             override fun onStartDiscoveryFailed(t: String, code: Int) = post { log("탐색 시작 실패: 코드 $code") }

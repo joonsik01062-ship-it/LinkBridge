@@ -35,7 +35,7 @@
 
 ## [후순위] 이번에 하지 않은 것
 - TV-04(uint64 JSON·중복 키), TV-11(중계 암호), TV-12(파일명), TV-13~15(오퍼·비트맵·사용량), TV-17(페어링 상태기계)와 `Verified` 서명 검증 구조: 입력 벡터 파일은 있으나 이번 지시(헤더·오류·SAS·증거·지문·서명 대상)에 포함되지 않아 미포팅. 나머지는 다음 단계에서 같은 방식(`VectorsTest`)으로 추가.
-- 파일 이름 검증, 연결 루프(타임아웃·슬로우로리스 방어), 페어링 UI·QR 스캔, 포그라운드 서비스.
+- 파일 이름 검증, 연결 루프(타임아웃·슬로우로리스 방어 중 페어링 연결 외의 것), 포그라운드 서비스. (페어링 UI·QR 스캔은 아래 '기기 등록'에서 구현함)
 
 ## [실기기] 실험 화면 항목(모두 실기기 미검증, 이 저장소의 시험은 JVM 기본 JSSE까지)
 | 항목 | 확인할 것 | 성공 기준 |
@@ -65,3 +65,30 @@ Android Keystore 개인키(꺼낼 수 없는 키 핸들)로 번들 Conscrypt의 
 3. Keystore 키 대신 **앱 보관 키**: 앱이 P-256 키쌍을 소프트웨어로 생성하고 개인키를 Keystore의 AES-GCM 래핑 키로 암호화해 앱 전용 저장소에 둠(실행 시 메모리에 복호). 규격 4.2의 "하드웨어 보관 기대"를 낮추는 변경이라 규격 개정과 위협 모델 재검토가 필요하다(루팅/메모리 덤프에 약해짐).
 4. exporter만 Conscrypt, 나머지 TLS는 플랫폼 JSSE: 같은 연결에서 exporter를 못 얻으므로 불가(exporter는 TLS를 맺은 스택에서만 나온다). 기록용으로만 둔다.
 어느 경로든 규격(4.2 키, 4.4 exporter)과 어긋나면 규격 팀과 상의한 뒤 결정한다.
+
+## 기기 등록(새 기기 역할, 제작 부서, 2026-12-08)
+구현: `lbcore` `PairClient`(PairClient.kt)·`PairMessages.kt`·`PairVerify.kt`(`TlsBoundKey.bind`·`verifyPeerConfirm`/`VerifiedConfirm`)·`PairQr.kt`·`PairStore.kt`(`EncryptedFileStore`·`RequestIdCounter`), 앱 `pair/`(Keystore 키·AES 상자·ViewModel)·`ui/PairScreens.kt`. 시험: JVM `PairClientTest`(31, 실제 TLS 1.3 루프백 위 시험용 기존 기기)·`PairQrTest`·`PairVerifyTest`·`EncryptedFileStoreTest`, 상호운용 `PairInteropTest`(`LB_PAIR_CLI`, 노트북 `pair_cli`와 SAS 일치·등록 확인).
+
+### [규격] 모호해서 정한 것
+27. **저장 시점(4.4 vs 4.8)**: 4.4는 "양쪽 서명 검증 뒤 공개키 고정 저장", 4.8은 "RELAY_KEY는 저장 후 ok 응답". 구현은 **RELAY_KEY까지 받아 검증한 뒤 한 번에 저장**(공개키+중계 키+epoch)하고 그 뒤 `ok:true`를 보낸다. RELAY_KEY가 안 오면(시간 초과·끊김) 저장하지 않고 실패로 끝낸다(코드는 1회용이라 새 코드로 다시 해야 함). 규격은 "RELAY_KEY를 못 받으면 다음 `lb/1` 연결에서 기존 기기가 다시 보낸다"고 하지만 `lb/1` 클라이언트가 아직 없어 그 경로를 쓸 수 없다. 규격 확정 필요: 서명 직후 저장(+중계 키는 나중에)으로 할지.
+28. **RELAY_KEY가 PAIR_CONFIRM 검증 전에 오면**: 1.4 표대로면 허용 목록 밖이라 1009인데 4.8은 `ERR_AUTH_FAILED`라고 한다. 구현은 4.8(2001)을 따른다(프레임 허용 목록은 Rust `ConnState`와 같은 표를 쓰고 이 한 경우만 예외).
+29. **허용 목록 안이지만 순서가 틀린 프레임**(예: 기다리는 PAIR_ACCEPT 자리에 PAIR_REVEAL): 규격에 코드가 없어 `ERR_MALFORMED`(1004)로 처리하고 연결을 닫는다. Rust 상태기계는 2007을 쓰는 곳이 있다.
+30. **request_id 검사**: 상대 프레임은 연결 안에서 request_id가 처음 값 이후 **엄격히 커져야** 한다(아니면 1007로 중단). 규격의 "발신 기기별 마지막 처리값 영속 저장"은 `lb/1` 수신 구현 때 한다. 내 쪽 request_id는 영속 단조 카운터(`RequestIdCounter`, 1000개 예약)로 보낸다. 롤백·복원 감지(재페어링 강제)는 아직 없다.
+31. **QR `exp` 검사**: `now > exp+60`이면 만료. 규격에 없는 추가 검사로 `exp > now+120+60`이면 시계 불일치(`CLOCK_SKEW`)로 거절한다(코드 사용 시간 120초 + 오차 60초보다 먼 미래의 exp는 시계 오류). 필요 없으면 지울 것. `lb` 필드가 없는 JSON은 "LinkBridge QR 아님"으로 본다.
+32. **주소 규칙**: QR의 `host`와 수동 입력은 **사설 IP 리터럴만**(10/8, 172.16/12, 192.168/16, 169.254/16, IPv6 ULA fc00::/7·링크로컬 fe80::/10). 이름(DNS/mDNS 호스트명)·zone id(`%wlan0`)·루프백은 거절한다. IPv6 링크로컬은 scope id가 없어 실제로는 연결이 안 될 수 있다(실기기 미확인). 수동 입력은 **포트 필수**(규격의 선호 포트 47810은 기본값으로 쓰지 않음: 포트가 바뀔 수 있다).
+33. **SAS 60초 시작점**: "코드 증거 통과 시점"을 새 기기는 상대의 `nonce_b`(PAIR_REVEAL)를 받은 순간으로 잡았다. 상대 쪽 시계와 몇 백 ms 어긋날 수 있다.
+34. **내 PAIR_CONFIRM 전에 상대 CONFIRM이 오는 경우**를 허용한다(상대 사용자가 먼저 눌렀을 때). 상대가 `sas_ok:false`면 즉시 2005로 끝낸다. "같아요"를 누르지 않고 취소/화면 이탈하면 `sas_ok:false`가 아니라 `BYE(reason=user_quit)`를 보낸다(사용자가 "달라요"를 누른 것으로 상대가 오해하지 않게). 상대(Rust)가 BYE를 어떻게 다루는지는 상호운용 시험에서 취소 경로는 확인하지 않았다.
+35. **지문 고정 없는 수동 경로의 `fp_existing`**: 연결에서 실제 받은 상대 인증서 SPKI의 지문을 그대로 쓴다(4.3). 화면의 "지문 앞 8자"는 표시용이다.
+36. **기기 8대 상한**: 새 기기(폰) 쪽에서도 이미 8대 저장되어 있고 상대가 새 기기면 2008로 거절한다(같은 device_id 재등록은 허용). 규격 4.7은 기존 기기 쪽 규칙만 적었다.
+37. **같은 기기 재등록의 epoch 규칙**: 4.8을 그대로 적용한다(저장된 epoch보다 작으면 2001, 같은 epoch에 다른 키면 2001, 큰 epoch면 교체). 폰에서 옛 기록을 지우지 않고 다시 등록하면 상대가 epoch를 올려 보내야 성공한다.
+38. **저장 파일 복구**: 저장 파일을 못 읽으면(Keystore 키 분실·변조) 1.2 복원 정책대로 **빈 상태로 시작**하고 옛 파일을 `.bad`로 옮기며 화면에 알린다. Keystore가 일시적으로 실패하는 드문 경우에도 같은 처리가 되므로(데이터는 `.bad`에 남음) 일시 오류와 영구 분실을 구별하는 방법이 필요하다(실기기 미확인).
+39. **`LbTls.connectSession`**: 핸드셰이크만 하고 소켓을 넘기는 새 API(기존 `connect`의 HELLO 핑퐁은 시험용이라 페어링에 쓸 수 없다). `PinnedTrustManager`에 `lastPeerSpki`를 추가했다. 서버 쪽 `acceptSession`은 `internal`(시험 전용).
+
+### [실기기] 확인 못 한 것(모두 JVM·루프백까지만 확인)
+- Google 코드 스캐너(`play-services-code-scanner:16.1.0`)가 실제 QR을 읽는지, 모듈이 아직 안 내려받아진 기기에서 어떻게 실패하는지(코드는 실패 시 "코드로 등록"을 안내). 카메라 권한은 선언하지 않았다.
+- Android Keystore 키(`lb_device_p256`, StrongBox→TEE)로 PAIR_CONFIRM 서명이 되는지(JCA `SHA256withECDSA` 서명 DER→r||s)와 번들 Conscrypt TLS가 이 키로 클라이언트 인증을 하는지. 실험 화면에서는 같은 방식이 확인됐지만 이 별칭·이 코드 경로는 처음 쓴다.
+- `KeystoreSecretBox`(AES-256-GCM, 별칭 `lb_store_aes`)와 `EncryptedFileStore`가 실기기에서 저장·복구되는지.
+- 실제 Wi-Fi에서 노트북(맥/Windows)과의 연결·mDNS `m=pairing` 발견·`NEARBY_WIFI_DEVICES` 권한 대화상자, 등록·검색 동안 Wi-Fi 고정(`bindProcessToNetwork`)이 필요한지.
+- Compose 화면(홈·코드 입력·진행·SAS·결과·등록 목록)은 빌드만 확인했고 실행해 보지 않았다(화면 회전·뒤로가기·권한 거부 처리는 코드로만 확인). ViewModel(`AndroidViewModel`)이 액티비티 재생성에서 유지되는지.
+- 상호운용은 JVM Conscrypt(uber) ↔ Rust(rustls) 루프백이다. 맥과의 연결은 해 본 적 없다.
+- `UNPAIR` 전송은 없다: 등록된 기기를 지우면 **이 폰에서만** 지워지고 상대에게 알리지 않는다(화면에도 그렇게 적었다).

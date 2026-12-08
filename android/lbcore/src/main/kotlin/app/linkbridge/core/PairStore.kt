@@ -1,0 +1,259 @@
+package app.linkbridge.core
+
+import java.io.File
+import java.security.SecureRandom
+import java.util.Base64
+
+/** 등록(페어링)된 상대 기기. 중계 키는 담지 않는다(화면·로그에 새지 않도록 [StoredPeer]에만 있다). */
+class PairedDevice(
+    val deviceId: String,
+    val name: String,
+    val platform: Platform,
+    /** 상대 공개키(SPKI DER). 공개 정보다. */
+    val spki: ByteArray,
+    val pairedAtMs: Long,
+    val keyEpoch: Long,
+) {
+    val fingerprintHex: String get() = Pairing.fingerprintHex(spki)
+}
+
+/** 저장 단위. [relayKey]는 비밀이므로 `toString`에 넣지 않는다. */
+class StoredPeer(val device: PairedDevice, val relayKey: ByteArray) {
+    override fun toString() = "StoredPeer(${device.deviceId}, epoch=${device.keyEpoch})"
+}
+
+/** 저장소 쓰기·읽기 실패(디스크·키 문제). */
+class StoreException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
+
+/** 등록 기기 저장소 규약. 구현은 relay_key를 평문으로 디스크에 남기지 않아야 한다. */
+interface PairStore {
+    /** 등록 기기 목록(중계 키 없음). */
+    fun list(): List<PairedDevice>
+
+    fun find(deviceId: String): StoredPeer?
+
+    /** 새로 저장하거나(같은 device_id면 교체) 실패하면 [StoreException]. 8대 상한은 호출 측이 본다. */
+    fun save(peer: StoredPeer)
+
+    /** 로컬에서만 삭제한다(UNPAIR 프레임 전송은 아직 없다). 지웠으면 true. */
+    fun remove(deviceId: String): Boolean
+}
+
+/** 페어링 기기 수 상한(규격 4.7). */
+const val MAX_PAIRED_DEVICES = 8
+
+/** 4.8의 `key_epoch` 규칙. 받을 수 있으면 null, 거부면 사유 코드. */
+object RelayKeyRules {
+    fun check(stored: StoredPeer?, epoch: Long, key: ByteArray): ErrorCode? {
+        if (epoch < 1) return ErrorCode.ERR_MALFORMED // 0은 무효(첫 값은 1)
+        val cur = stored ?: return null
+        return when {
+            epoch < cur.device.keyEpoch -> ErrorCode.ERR_AUTH_FAILED
+            epoch == cur.device.keyEpoch && !Bytes.constantTimeEquals(cur.relayKey, key) -> ErrorCode.ERR_AUTH_FAILED
+            else -> null // 같은 epoch·같은 키는 재전송, 더 큰 epoch는 교체
+        }
+    }
+}
+
+/**
+ * 영속 단조 request_id 카운터(규격 1.2): "1000개 앞까지 미리 예약해 저장". 재시작하면 예약분 뒤부터 쓴다(건너뜀 허용).
+ * [persistReserved]는 새 예약 상한을 디스크에 저장한다(실패하면 예외 -> 호출 측이 연결을 중단).
+ */
+class RequestIdCounter(reservedUpTo: Long, private val persistReserved: (Long) -> Unit) {
+    private var cur = reservedUpTo
+    private var limit = reservedUpTo
+
+    @Synchronized
+    fun next(): Long {
+        if (cur + 1 > limit) {
+            val newLimit = cur + RESERVE
+            persistReserved(newLimit) // 먼저 저장하고 나서 쓴다
+            limit = newLimit
+        }
+        cur += 1
+        return cur
+    }
+
+    companion object {
+        const val RESERVE = 1000L
+    }
+}
+
+/** 파일 전체를 감싸는 암호화(키는 구현이 보관: 앱은 Android Keystore AES-GCM). */
+interface SecretBox {
+    fun seal(plain: ByteArray): ByteArray
+
+    /** 변조·키 불일치면 예외. */
+    fun open(blob: ByteArray): ByteArray
+}
+
+/**
+ * 앱 전용 파일에 기기 ID·request_id 예약 상한·등록 기기(공개키와 중계 키)를 **통째로 암호화**해 저장한다.
+ * 중계 키는 디스크에 평문으로 남지 않는다. 쓰기는 임시 파일 -> 이름 바꾸기로 원자적이다.
+ * 파일을 읽지 못하면(키가 없어졌거나 변조) 규격 1.2의 복원 정책에 따라 **빈 상태로 시작**하고 [wasReset]을 true로 한다
+ * (옛 파일은 `.bad`로 옮겨 둔다).
+ */
+class EncryptedFileStore(private val file: File, private val box: SecretBox, private val clock: () -> Long = System::currentTimeMillis) :
+    PairStore {
+    private val peers = LinkedHashMap<String, StoredPeer>()
+    private var deviceIdValue: String? = null
+    private var reserved: Long = 0
+
+    /** 시작할 때 저장 파일을 읽지 못해 목록을 비웠는지(화면에 알린다). */
+    @Volatile
+    var wasReset: Boolean = false
+        private set
+
+    init {
+        load()
+    }
+
+    @Synchronized
+    private fun load() {
+        if (!file.exists()) return
+        try {
+            val blob = file.readBytes()
+            if (blob.size < MAGIC.size || !blob.copyOf(MAGIC.size).contentEquals(MAGIC)) throw StoreException("형식 오류")
+            val plain = box.open(blob.copyOfRange(MAGIC.size, blob.size))
+            parse(plain)
+        } catch (e: Exception) {
+            peers.clear(); deviceIdValue = null; reserved = 0
+            runCatching { file.renameTo(File(file.path + ".bad")) }
+            wasReset = true
+        }
+    }
+
+    private fun parse(plain: ByteArray) {
+        val o = Json.parseObject(plain)
+        if ((o["v"] as? Json.Num)?.asU64() != 1uL) throw StoreException("버전")
+        deviceIdValue = (o["device_id"] as? Json.Str)?.v?.takeIf { uuidOrNull(it) != null }
+        reserved = (o["req_reserved"] as? Json.Num)?.asU64()?.toLong() ?: 0
+        for (p in (o["peers"] as? Json.Arr)?.items ?: emptyList()) {
+            val po = p as? Json.Obj ?: throw StoreException("peer")
+            val id = (po["device_id"] as? Json.Str)?.v ?: throw StoreException("id")
+            if (uuidOrNull(id) == null) throw StoreException("id")
+            val spki = Base64.getDecoder().decode((po["public_key"] as? Json.Str)?.v ?: throw StoreException("key"))
+            if (!Pairing.isP256Spki(spki)) throw StoreException("spki")
+            val key = Base64.getDecoder().decode((po["relay_key"] as? Json.Str)?.v ?: throw StoreException("rk"))
+            if (key.size != 32) throw StoreException("rk")
+            val platform = Platform.entries.firstOrNull { it.wire == (po["platform"] as? Json.Str)?.v } ?: throw StoreException("platform")
+            peers[id] = StoredPeer(
+                PairedDevice(
+                    id, (po["name"] as? Json.Str)?.v ?: "", platform, spki,
+                    (po["paired_at"] as? Json.Num)?.asU64()?.toLong() ?: 0,
+                    (po["key_epoch"] as? Json.Num)?.asU64()?.toLong() ?: 0,
+                ),
+                key,
+            )
+        }
+    }
+
+    private fun serialize(): ByteArray {
+        val arr = peers.values.map { sp ->
+            val d = sp.device
+            Json.Obj(
+                linkedMapOf(
+                    "device_id" to Json.Str(d.deviceId),
+                    "name" to Json.Str(d.name),
+                    "platform" to Json.Str(d.platform.wire),
+                    "public_key" to Json.Str(Base64.getEncoder().encodeToString(d.spki)),
+                    "paired_at" to Json.num(d.pairedAtMs),
+                    "key_epoch" to Json.num(d.keyEpoch),
+                    "relay_key" to Json.Str(Base64.getEncoder().encodeToString(sp.relayKey)),
+                ),
+            )
+        }
+        val root = LinkedHashMap<String, Json>()
+        root["v"] = Json.num(1L)
+        deviceIdValue?.let { root["device_id"] = Json.Str(it) }
+        root["req_reserved"] = Json.num(reserved)
+        root["peers"] = Json.Arr(arr)
+        return Json.Obj(root).toBytes()
+    }
+
+    /** 실패하면 [StoreException]. 메모리 상태는 쓰기 전에 바꾸지 않는다(호출부가 복구). */
+    private fun flush() {
+        try {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.path + ".tmp")
+            tmp.writeBytes(MAGIC + box.seal(serialize()))
+            if (!tmp.renameTo(file)) {
+                // 일부 파일시스템은 덮어쓰기 이름 바꾸기를 못 한다.
+                file.delete()
+                if (!tmp.renameTo(file)) throw StoreException("저장 파일을 바꾸지 못함")
+            }
+        } catch (e: StoreException) {
+            throw e
+        } catch (e: Exception) {
+            throw StoreException("저장 실패", e)
+        }
+    }
+
+    /** 이 기기의 device_id(UUID v4). 없으면 만들어 저장한다. */
+    @Synchronized
+    fun deviceId(): String {
+        deviceIdValue?.let { return it }
+        val id = java.util.UUID.randomUUID().toString()
+        val prev = deviceIdValue
+        deviceIdValue = id
+        try {
+            flush()
+        } catch (e: StoreException) {
+            deviceIdValue = prev
+            throw e
+        }
+        return id
+    }
+
+    @Synchronized
+    fun requestIdCounter(): RequestIdCounter = RequestIdCounter(reserved) { newLimit ->
+        synchronized(this) {
+            val prev = reserved
+            reserved = newLimit
+            try {
+                flush()
+            } catch (e: StoreException) {
+                reserved = prev
+                throw e
+            }
+        }
+    }
+
+    @Synchronized
+    override fun list(): List<PairedDevice> = peers.values.map { it.device }
+
+    @Synchronized
+    override fun find(deviceId: String): StoredPeer? = peers[deviceId]
+
+    @Synchronized
+    override fun save(peer: StoredPeer) {
+        val prev = peers[peer.device.deviceId]
+        peers[peer.device.deviceId] = peer
+        try {
+            flush()
+        } catch (e: StoreException) {
+            if (prev == null) peers.remove(peer.device.deviceId) else peers[peer.device.deviceId] = prev
+            throw e
+        }
+    }
+
+    @Synchronized
+    override fun remove(deviceId: String): Boolean {
+        val prev = peers.remove(deviceId) ?: return false
+        try {
+            flush()
+        } catch (e: StoreException) {
+            peers[deviceId] = prev
+            throw e
+        }
+        return true
+    }
+
+    /** 새로 등록하는 시각을 맞추기 위한 현재 시각(주입 가능). */
+    fun now(): Long = clock()
+
+    companion object {
+        private val MAGIC = "LBS1".toByteArray(Charsets.US_ASCII)
+        fun randomBytes(n: Int) = ByteArray(n).also { SecureRandom().nextBytes(it) }
+    }
+}

@@ -8,6 +8,7 @@
       - INTERNET: 시험용 TLS 소켓(실험 화면)
       - CHANGE_WIFI_MULTICAST_STATE: mDNS 수신용 MulticastLock(실험 화면 NSD)
       - NEARBY_WIFI_DEVICES(API 33+): NSD 광고·탐색. 위치 추정에 쓰지 않음(neverForLocation)
+      - 카메라 권한은 넣지 않는다: QR은 Google 코드 스캐너(Play 서비스)가 자기 화면에서 읽는다
       실기기 미검증: ACCESS_WIFI_STATE가 NSD/MulticastLock에 추가로 필요한지는 실기기에서 확인(OPEN_QUESTIONS).
     -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -29,6 +30,11 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.LinkBridge">
+        <!-- QR 스캐너 모듈(Google Play 서비스)을 앱 설치 때 미리 받아 두도록 요청한다. 못 받아도 '코드로 등록'은 된다. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize"

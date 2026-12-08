@@ -34,30 +34,6 @@ enum class ConnStatus(val text: Int, val dot: Color) {
 }
 
 @Composable
-fun DevicesScreen() {
-    // 연결 기능이 아직 없으므로 항상 NONE. 연결된 척 하지 않는다.
-    val status = ConnStatus.NONE
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineMedium)
-        Card(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spacer(Modifier.size(12.dp).background(status.dot, CircleShape))
-                Spacer(Modifier.size(12.dp))
-                Text(stringResource(status.text), style = MaterialTheme.typography.bodyLarge)
-            }
-        }
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.devices_connect_hint), style = MaterialTheme.typography.bodyMedium)
-                Button(onClick = {}, enabled = false) {
-                    Text("${stringResource(R.string.devices_connect_phone)} · ${stringResource(R.string.not_ready)}")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun TransferScreen() {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(stringResource(R.string.transfer_title), style = MaterialTheme.typography.headlineMedium)

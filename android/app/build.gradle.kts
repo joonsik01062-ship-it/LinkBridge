@@ -79,6 +79,9 @@ dependencies {
     implementation(project(":lbcore"))
     // TLS 1.3 exporter(규격 4.4)용 번들 Conscrypt. lbcore는 컴파일에만 uber를 참조한다.
     implementation("org.conscrypt:conscrypt-android:2.10.0")
+    // QR 스캔(규격 4.3): Google 코드 스캐너. 카메라 권한이 필요 없다(스캔 화면은 Google Play 서비스가 연다).
+    // 안내: 기기에 Play 서비스가 없거나 모듈이 아직 내려받아지지 않았으면 실패하므로 앱은 코드 직접 입력으로 안내한다.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

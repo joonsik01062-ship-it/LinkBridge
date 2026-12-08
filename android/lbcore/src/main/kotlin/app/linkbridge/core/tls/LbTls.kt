@@ -63,7 +63,7 @@ object LbTls {
     private const val HELLO = "LB-TLS-TEST"
     private const val TIMEOUT_MS = 10_000
 
-    private fun context(id: LbTlsIdentity, tm: PinnedTrustManager): SSLContext =
+    internal fun context(id: LbTlsIdentity, tm: PinnedTrustManager): SSLContext =
         SSLContext.getInstance("TLSv1.3", LbConscrypt.provider()).apply {
             init(arrayOf(SingleKeyManager(id.privateKey, arrayOf(id.cert))), arrayOf(tm), SecureRandom())
         }
@@ -72,13 +72,13 @@ object LbTls {
      * ALPN은 SSLParameters가 아니라 Conscrypt API로 직접 설정한다. 안드로이드 번들 Conscrypt에서
      * SSLParameters.applicationProtocols 경유가 무시되는 것이 실기기 시험(루프백 ALPN 협상 안 됨)에서 드러났다.
      */
-    private fun applyAlpn(s: SSLSocket, alpn: List<String>) {
+    internal fun applyAlpn(s: SSLSocket, alpn: List<String>) {
         require(org.conscrypt.Conscrypt.isConscrypt(s)) { "Conscrypt 소켓이 아님" }
         org.conscrypt.Conscrypt.setApplicationProtocols(s, alpn.toTypedArray())
         runCatching { s.sslParameters = s.sslParameters.also { it.applicationProtocols = alpn.toTypedArray() } }
     }
 
-    private fun params(base: SSLParameters, alpn: List<String>, server: Boolean): SSLParameters = base.apply {
+    internal fun params(base: SSLParameters, alpn: List<String>, server: Boolean): SSLParameters = base.apply {
         protocols = arrayOf("TLSv1.3") // 1.2 이하 거부
         if (server) needClientAuth = true // 클라이언트 인증서 필수(상호 인증)
     }
@@ -180,13 +180,96 @@ object LbTls {
         }
     }
 
+    /**
+     * 핸드셰이크만 끝낸 연결(페어링용). [connect]와 달리 시험용 HELLO 핑퐁을 하지 않고 소켓을 호출 측에 넘긴다.
+     * ALPN 합의를 확인하기 전에는 1바이트도 읽거나 쓰지 않는다. 실패하면 소켓을 닫고 [TlsSessionResult.failure]를 채운다.
+     * [onOpen]은 원시 소켓이 만들어진 직후 불린다(다른 스레드에서 취소하려고 닫을 수 있게 하는 용도).
+     */
+    fun connectSession(
+        host: String,
+        port: Int,
+        identity: LbTlsIdentity,
+        pinsHex: Set<String>?,
+        alpn: List<String>,
+        timeoutMs: Int = TIMEOUT_MS,
+        onOpen: (java.io.Closeable) -> Unit = {},
+    ): TlsSessionResult {
+        val tm = PinnedTrustManager(pinsHex)
+        val raw = Socket()
+        onOpen(raw)
+        try {
+            raw.connect(InetSocketAddress(host, port), timeoutMs)
+        } catch (e: SocketTimeoutException) {
+            runCatching { raw.close() }
+            return TlsSessionResult(null, TlsResult(false, TlsResult.Cause.TIMEOUT, detail = "연결 시간 초과"))
+        } catch (e: Exception) {
+            runCatching { raw.close() }
+            return TlsSessionResult(null, TlsResult(false, TlsResult.Cause.CONNECT_FAILED, detail = e.javaClass.simpleName))
+        }
+        var s: SSLSocket? = null
+        try {
+            raw.soTimeout = timeoutMs
+            s = context(identity, tm).socketFactory.createSocket(raw, host, port, true) as SSLSocket
+            s.useClientMode = true
+            s.sslParameters = params(s.sslParameters, alpn, server = false)
+            applyAlpn(s, alpn)
+            s.startHandshake()
+            return finishSession(s, tm)
+        } catch (e: Exception) {
+            runCatching { s?.close() }
+            runCatching { raw.close() }
+            return TlsSessionResult(null, classify(e, tm))
+        }
+    }
+
+    /** 서버 쪽 핸드셰이크(시험용). 이미 accept한 [raw] 소켓을 TLS 서버로 올린다. */
+    internal fun acceptSession(
+        raw: Socket,
+        identity: LbTlsIdentity,
+        pinsHex: Set<String>?,
+        alpn: List<String>,
+        timeoutMs: Int = TIMEOUT_MS,
+    ): TlsSessionResult {
+        val tm = PinnedTrustManager(pinsHex)
+        var s: SSLSocket? = null
+        try {
+            raw.soTimeout = timeoutMs
+            s = context(identity, tm).socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket
+            s.useClientMode = false
+            s.sslParameters = params(s.sslParameters, alpn, server = true)
+            applyAlpn(s, alpn)
+            s.startHandshake()
+            return finishSession(s, tm)
+        } catch (e: Exception) {
+            runCatching { s?.close() }
+            runCatching { raw.close() }
+            return TlsSessionResult(null, classify(e, tm))
+        }
+    }
+
+    private fun finishSession(s: SSLSocket, tm: PinnedTrustManager): TlsSessionResult {
+        val alpn = negotiatedAlpn(s)
+        val spki = tm.lastPeerSpki
+        val exp = runCatching { LbConscrypt.exportPairKey(s) }.getOrNull()
+        if (alpn == null) {
+            val r = alpnFailure(s, tm)
+            runCatching { s.close() }
+            return TlsSessionResult(null, r)
+        }
+        if (spki == null || exp == null) {
+            runCatching { s.close() }
+            return TlsSessionResult(null, TlsResult(false, TlsResult.Cause.OTHER, detail = "상대 키 또는 exporter를 얻지 못함"))
+        }
+        return TlsSessionResult(TlsSession(s, spki, exp, alpn), null)
+    }
+
     private class AlpnGateFailure(val result: TlsResult) : RuntimeException()
 
     /** 핸드셰이크 직후 호출: ALPN이 합의됐으면 null, 아니면 실패 결과(데이터 송수신 전에 중단). */
     private fun alpnGate(s: SSLSocket, tm: PinnedTrustManager): TlsResult? =
         if (negotiatedAlpn(s) == null) alpnFailure(s, tm) else null
 
-    private fun negotiatedAlpn(s: SSLSocket): String? =
+    internal fun negotiatedAlpn(s: SSLSocket): String? =
         listOf(
             runCatching { org.conscrypt.Conscrypt.getApplicationProtocol(s) }.getOrNull(),
             runCatching { s.applicationProtocol }.getOrNull(),
@@ -258,3 +341,21 @@ object LbIdentityFactory {
         }.generateKeyPair(),
     )
 }
+
+/** 핸드셰이크가 끝나고 ALPN이 합의된 연결. [exporter]는 규격 4.4의 32바이트 채널 바인딩 값이다. 비밀이므로 로그에 남기지 않는다. */
+class TlsSession(
+    val socket: SSLSocket,
+    /** 상대가 TLS로 제시한 인증서의 공개키(SPKI DER). */
+    val peerSpki: ByteArray,
+    val exporter: ByteArray,
+    val alpn: String,
+) : AutoCloseable {
+    val peerFingerprint: ByteArray get() = Pairing.fingerprint(peerSpki)
+    val peerFingerprintHex: String get() = Pairing.fingerprintHex(peerSpki)
+    override fun close() {
+        runCatching { socket.close() }
+    }
+}
+
+/** [session]이 있으면 성공, 아니면 [failure]에 원인이 있다. */
+class TlsSessionResult(val session: TlsSession?, val failure: TlsResult?)

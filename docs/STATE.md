@@ -93,3 +93,9 @@
 - 폴더 전송을 구현할 때 `rel_path` 검사와 심볼릭 링크를 따라간 최종 경로 검사(규격 3012)는 필수다.
 - 폰이 상시 실행될 때 `MulticastLock`과 `bindProcessToNetwork`(Wi-Fi 고정) 범위를 다시 설계한다. 지금은 실험 화면 동안만 Wi-Fi에 고정한다.
 - 번들 Conscrypt를 전역 Provider 1순위로 넣는 것(`insertProviderAt(…, 1)`)이 Firebase 등 앱의 다른 TLS 사용에 영향을 주는지 시험한다.
+
+## 진행 상태 갱신 (2026-12-08, 제작 부서: 갤럭시 '새 기기' 등록)
+- [완료·JVM까지] 갤럭시 앱에서 새 기기 역할의 기기 등록: 앱 '기기' 탭에 [QR로 등록](Google 코드 스캐너, 카메라 권한 없음)·[코드로 등록](IP:포트+16자)·[주변에서 찾기](mDNS `m=pairing`), 진행 단계·SAS 6자리(같아요/달라요)·결과·등록된 기기 목록(이 폰에서만 지우기, UNPAIR 전송은 아직 없다고 화면에 표시). lbcore `PairClient`가 lb-pair/1 → PAIR_REQUEST/ACCEPT(공개키==TLS 키, p256, 8대 상한) → PAIR_REVEAL(코드 증거) → commit_b 대조 → SAS(exporter 포함) → PAIR_CONFIRM 서명·상대 서명 검증(`verifyPeerConfirm` 한 곳, 검증 실패면 저장 안 함) → RELAY_KEY 저장 후 ok 응답. 등록 기기 저장은 Keystore AES로 파일 전체를 암호화(중계 키 평문 저장 없음).
+- [시험] android JVM 126개(기존 63 + 새 63: PairClientTest 31, PairQrTest 10, PairVerifyTest 11, EncryptedFileStoreTest 8, PairInteropTest 3), 환경변수 LB_PEER_CLI·LB_PAIR_CLI가 있으면 모두 실행(없으면 5개 건너뜀). `PairInteropTest`는 노트북 `pair_cli serve`(Rust)와 QR 경로·수동 경로 모두 등록 성공·SAS 양쪽 일치·틀린 코드 거부를 확인(JVM Conscrypt 루프백). CI(build-android.yml)가 pair_cli를 만들어 LB_PAIR_CLI를 넘긴다.
+- [실기기 미확인] QR 스캐너 동작, Keystore 키 서명, 실제 Wi-Fi·mDNS 발견, 화면 동작(회전·뒤로가기·권한 거부). 자세한 목록과 규격 모호점 13건은 `android/OPEN_QUESTIONS.md` '기기 등록' 절(27~39번).
+- [아직 없음] 등록 뒤의 `lb/1` 연결·재연결 인증, UNPAIR 전송, 기기 상태 표시(연결됨 등), 중계 클라이언트. 등록만 되고 "연결"은 되지 않는다.

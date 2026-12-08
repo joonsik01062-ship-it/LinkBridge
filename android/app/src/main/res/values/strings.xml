@@ -20,6 +20,69 @@
     <string name="devices_title">기기</string>
     <string name="devices_connect_phone">QR 스캔하기</string>
     <string name="devices_connect_hint">노트북 앱에서 \'폰 연결\'을 누르면 QR이 나와요. 폰에서 그 QR을 스캔해 연결해요.</string>
+
+    <!-- 기기 등록(페어링, 새 기기 역할) -->
+    <string name="pair_card_title">기기 등록</string>
+    <string name="pair_card_desc">노트북(맥·Windows)에서 \'폰 연결\'을 누르면 QR과 코드가 나와요. 같은 Wi-Fi에서 아래 방법 중 하나로 등록해요.</string>
+    <string name="pair_btn_qr">QR로 등록</string>
+    <string name="pair_btn_code">코드로 등록</string>
+    <string name="pair_scan_unavailable">QR 스캐너를 쓸 수 없어요. \'코드로 등록\'을 눌러 노트북 화면의 주소(IP:포트)와 코드를 직접 입력해 주세요.</string>
+    <string name="pair_nearby_title">주변에서 찾기</string>
+    <string name="pair_nearby_desc">노트북에서 \'폰 연결\'을 켜 두면 여기에 나타나요. 고른 뒤 코드를 입력해요.</string>
+    <string name="pair_nearby_start">주변 기기 찾기</string>
+    <string name="pair_nearby_stop">찾기 끄기</string>
+    <string name="pair_nearby_searching">찾는 중이에요. 노트북에서 \'폰 연결\'을 눌러 두세요.</string>
+    <string name="pair_nearby_pick">선택</string>
+    <string name="pair_nearby_denied">\'근처 Wi-Fi 기기\' 권한이 꺼져 있어서 찾을 수 없어요. 앱 설정에서 켜거나, \'코드로 등록\'에서 직접 입력해 주세요.</string>
+    <string name="pair_nearby_fail">주변 기기 찾기를 시작하지 못했어요. \'코드로 등록\'에서 직접 입력해 주세요.</string>
+    <string name="pair_registered_title">등록된 기기</string>
+    <string name="pair_registered_empty">아직 등록된 기기가 없어요.</string>
+    <string name="pair_registered_note">지금은 등록만 돼요. 연결·파일 보내기 같은 기능은 아직 없어요.</string>
+    <string name="pair_registered_row">%1$s · 지문 앞 8자 %2$s · %3$s 등록</string>
+    <string name="pair_delete">지우기</string>
+    <string name="pair_delete_title">이 폰에서 지울까요?</string>
+    <string name="pair_delete_msg">이 폰의 목록에서만 지워요. 상대 기기에는 알리지 않아요(해제 알림 기능은 아직 없어요). 노트북 앱에서도 따로 지워 주세요.</string>
+    <string name="pair_store_unavailable">이 폰의 보안 저장소를 읽지 못했어요. 앱을 다시 켜 보세요.</string>
+    <string name="pair_store_reset">저장된 기기 정보를 읽을 수 없어서 목록을 비웠어요. 필요한 기기는 다시 등록해 주세요.</string>
+    <string name="pair_dismiss">닫기</string>
+    <string name="pair_platform_android">안드로이드</string>
+    <string name="pair_platform_macos">맥</string>
+    <string name="pair_platform_windows">Windows</string>
+
+    <string name="pair_manual_title">코드로 등록</string>
+    <string name="pair_manual_desc">노트북 화면에 나온 주소(IP:포트)와 코드 16글자를 입력해요. QR이 안 될 때 쓰는 방법이에요.</string>
+    <string name="pair_addr_label">주소 (예: 192.168.0.12:47810)</string>
+    <string name="pair_code_label">코드 16글자 (예: Q7K2-9XMD-4P8R-ZT3V)</string>
+    <string name="pair_err_addr">주소 모양이 맞지 않아요. 같은 Wi-Fi의 IP와 포트를 \'192.168.0.12:47810\'처럼 입력해 주세요.</string>
+    <string name="pair_err_code">코드가 16글자가 아니거나 쓸 수 없는 글자가 있어요. 노트북 화면의 코드를 다시 확인해 주세요.</string>
+    <string name="pair_manual_connect">연결하기</string>
+    <string name="pair_manual_warn">QR 없이 연결하면 다음 화면의 숫자 비교가 더 중요해요. 숫자가 다르면 꼭 \'달라요\'를 누르세요.</string>
+    <string name="pair_back">뒤로</string>
+    <string name="pair_cancel">취소</string>
+
+    <string name="pair_running_title">등록하는 중이에요</string>
+    <string name="pair_step_connect">연결하는 중</string>
+    <string name="pair_step_request">상대 기기에 등록 요청</string>
+    <string name="pair_step_code">코드 확인</string>
+    <string name="pair_step_sas">숫자 비교</string>
+    <string name="pair_step_confirm">서로 확인</string>
+    <string name="pair_step_save">이 폰에 저장</string>
+    <string name="pair_running_hint">화면을 닫거나 뒤로 가면 등록이 취소돼요.</string>
+
+    <string name="pair_sas_title">숫자를 비교해 주세요</string>
+    <string name="pair_sas_desc">노트북 화면의 6자리 숫자와 똑같은가요? 한 글자라도 다르면 \'달라요\'를 누르세요.</string>
+    <string name="pair_sas_peer">상대 기기: %1$s (지문 앞 8자 %2$s)</string>
+    <string name="pair_sas_left">남은 시간 %1$d초</string>
+    <string name="pair_sas_same">같아요</string>
+    <string name="pair_sas_diff">달라요</string>
+    <string name="pair_sas_waiting">상대 기기의 확인을 기다리는 중이에요…</string>
+
+    <string name="pair_ok_title">등록했어요</string>
+    <string name="pair_ok_msg">이 폰에 기기 정보와 인터넷 전달용 보안 키를 저장했어요. 연결·파일 보내기는 아직 만들지 않았어요.</string>
+    <string name="pair_ok_msg_noack">이 폰에는 저장했지만 마지막 응답을 보내기 전에 연결이 끊겼어요. 상대 기기에 등록돼 있는지 확인해 주세요.</string>
+    <string name="pair_fail_title">등록하지 못했어요</string>
+    <string name="pair_fail_hint">코드는 한 번만 쓸 수 있어요. 노트북에서 \'폰 연결\'을 다시 눌러 새 코드로 시작해 주세요.</string>
+    <string name="pair_done">확인</string>
     <string name="not_ready">준비 중</string>
     <string name="devices_empty">연결된 기기가 없어요.</string>
 
@@ -31,7 +94,7 @@
     <!-- 설정 탭 -->
     <string name="settings_title">설정</string>
     <string name="settings_features">기능</string>
-    <string name="settings_dev">개발자</string>
+    <string name="settings_dev">개발용</string>
     <string name="settings_experiment">실험 화면</string>
     <string name="settings_experiment_desc">키·인증서·기기 검색·TLS를 실기기에서 시험해요. 실기기 미검증.</string>
     <string name="perm_status_label">권한: %1$s</string>
