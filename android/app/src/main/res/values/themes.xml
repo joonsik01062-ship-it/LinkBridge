@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LinkBridge" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 시스템 다크/라이트를 따르는 기본 테마(의존성 없이). 액션바는 Compose 화면이 직접 그리므로 끈다. -->
+    <style name="Theme.LinkBridge" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
 </resources>

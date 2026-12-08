@@ -32,9 +32,37 @@ android {
         }
     }
 
+    // 릴리스 서명 키는 저장소에 두지 않는다. 필요할 때만 -Plb.release.storeFile=... -Plb.release.storePassword=...
+    // -Plb.release.keyAlias=... -Plb.release.keyPassword=... 로 넘긴다. debug.keystore(공개 키)로는 릴리스에 서명할 수 없다.
+    val relStore = providers.gradleProperty("lb.release.storeFile").orNull
+    if (relStore != null) {
+        val f = file(relStore)
+        if (f.name == "debug.keystore" || f.canonicalFile == file("debug.keystore").canonicalFile) {
+            throw GradleException("릴리스는 debug.keystore로 서명할 수 없어요. 별도 키를 -Plb.release.storeFile 로 지정하세요.")
+        }
+        signingConfigs.create("release") {
+            storeFile = f
+            storePassword = providers.gradleProperty("lb.release.storePassword").orNull
+            keyAlias = providers.gradleProperty("lb.release.keyAlias").orNull
+            keyPassword = providers.gradleProperty("lb.release.keyPassword").orNull
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false // 1단계 뼈대: 릴리스 서명·축소는 배포 단계에서 정한다
+            // 미검증: 릴리스 APK(축소·arm64 전용)는 실기기에서 실행해 보지 않았다.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            ndk { abiFilters += "arm64-v8a" }
+            // 키 속성이 없으면 서명 없는 APK가 나온다(그대로는 설치 불가).
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+    // 어떤 경로로든 release가 debug 서명 설정을 가리키면 빌드를 막는다.
+    afterEvaluate {
+        if (buildTypes.getByName("release").signingConfig == signingConfigs.getByName("debug")) {
+            throw GradleException("release 빌드 타입이 debug 서명 설정을 쓰고 있어요. 별도 릴리스 키를 쓰세요.")
         }
     }
     compileOptions {

@@ -14,7 +14,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,21 +52,44 @@ fun SettingsScreen(onOpenExperiment: () -> Unit) {
                 }
             }
         }
+        item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+        item {
+            Text(
+                stringResource(R.string.about_line, app.linkbridge.BuildConfig.BUILD_ID),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
+        }
     }
 }
 
 /**
  * 기능 스위치 한 줄. [FeatureSpec.available]이 false이면 비활성 + '준비 중'(동작하는 척 하지 않음).
- * true가 되면 켤 때 그 기능의 권한만 요청하고, 허용돼야 켜진다.
+ * true가 되면 켤 때 그 기능의 권한만 요청하고, 허용돼야 켜진다. 거부되면 이유와 '앱 설정 열기'를 보인다.
+ * 특수 접근(알림 접근·접근성·화면 캡처)이 필요한 기능은 그 접근이 실제로 허용돼 있을 때만 '켜짐'이 된다.
  */
 @Composable
 private fun FeatureRow(f: FeatureSpec) {
     val ctx = LocalContext.current
     val request = rememberPermissionRequester()
-    var checked by remember { mutableStateOf(false) }
+    var wantOn by rememberSaveable(f.id) { mutableStateOf(false) }
+    var denied by rememberSaveable(f.id) { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     val perms = f.permissions(Build.VERSION.SDK_INT)
-    val permsGranted = run { tick; ctx.hasPermissions(perms) } // 권한 대화상자 뒤 다시 읽기
+
+    // 설정 앱에서 돌아왔을 때(ON_RESUME) 권한 상태를 다시 읽는다.
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    val permsGranted = run { tick; ctx.hasPermissions(perms) }
+    val specialOk = run { tick; ctx.specialAccessGranted(f.special) }
+    // 권한이 회수되면 저장된 '켜짐'도 꺼진 것으로 본다(권한 없이 켜짐이 되지 않게).
+    val checked = f.available && wantOn && permsGranted && specialOk
+    val showDenied = f.available && denied && !(permsGranted && specialOk)
+
     val permText = when {
         f.special != SpecialAccess.NONE -> R.string.perm_special
         perms.isEmpty() -> R.string.perm_none
@@ -68,27 +97,45 @@ private fun FeatureRow(f: FeatureSpec) {
         else -> R.string.perm_needed
     }
     Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(f.title), style = MaterialTheme.typography.bodyLarge)
-                Text(stringResource(f.desc), style = MaterialTheme.typography.bodySmall)
-                val extra = if (f.lanOnly) " · ${stringResource(R.string.lan_only)}" else ""
-                Text(
-                    stringResource(R.string.perm_status_label, stringResource(permText)) + extra,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                if (!f.available) {
-                    Text(stringResource(R.string.not_ready), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(f.title), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(f.desc), style = MaterialTheme.typography.bodySmall)
+                    val extra = if (f.lanOnly) stringResource(R.string.lan_only) else ""
+                    if (f.available) {
+                        val perm = stringResource(R.string.perm_status_label, stringResource(permText))
+                        Text(if (extra.isEmpty()) perm else "$perm · $extra", style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        // 아직 못 쓰는 기능에는 '권한: 필요함'을 보이지 않는다.
+                        Text(
+                            if (extra.isEmpty()) stringResource(R.string.not_ready) else "${stringResource(R.string.not_ready)} · $extra",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
+                Switch(
+                    checked = checked,
+                    enabled = f.available,
+                    onCheckedChange = { on ->
+                        if (!f.available) return@Switch // 방어: 준비 중 기능은 켜지지 않는다
+                        if (!on) { wantOn = false; return@Switch }
+                        denied = false
+                        request(perms) { granted ->
+                            tick++
+                            val special = ctx.specialAccessGranted(f.special)
+                            wantOn = granted && special
+                            denied = !(granted && special)
+                        }
+                    },
+                )
             }
-            Switch(
-                checked = checked,
-                enabled = f.available,
-                onCheckedChange = { on ->
-                    if (!on) checked = false
-                    else request(perms) { granted -> checked = granted; tick++ }
-                },
-            )
+            if (showDenied) {
+                val reason = if (!specialOk && permsGranted) R.string.perm_special_missing else R.string.perm_denied_reason
+                Text(stringResource(reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
+                OutlinedButton(onClick = { ctx.openAppSettings() }) { Text(stringResource(R.string.perm_open_settings)) }
+            }
         }
     }
 }

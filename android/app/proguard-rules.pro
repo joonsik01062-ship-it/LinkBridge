@@ -1,0 +1,26 @@
+# 릴리스(축소) 빌드용 규칙. 실기기 미검증.
+
+# 번들 Conscrypt: JNI·리플렉션으로 내부 클래스를 부른다(TLS 1.3 exporter, ALPN).
+-keep class org.conscrypt.** { *; }
+-keepclassmembers class org.conscrypt.** { native <methods>; }
+-dontwarn org.conscrypt.**
+
+# JNI(네이티브) 메서드 이름은 바꾸지 않는다.
+-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }
+
+# lbcore의 TLS 코드는 Conscrypt를 리플렉션으로 설치·호출한다.
+-keep class app.linkbridge.core.tls.** { *; }
+
+# Compose: 런타임이 쓰는 어노테이션·시그니처 정보 유지(라이브러리가 자체 규칙도 제공).
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations
+-keep class androidx.compose.runtime.** { *; }
+-dontwarn androidx.compose.**
+
+# Kotlin 메타데이터(리플렉션) 유지
+-keep class kotlin.Metadata { *; }
+-dontwarn kotlin.**
+
+# 시스템·테스트용 선택 클래스 경고 무시
+-dontwarn javax.naming.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

@@ -91,7 +91,11 @@ class NsdExperiment(
                 log("resolve 실패 ${i.serviceName}: 코드 $code"); resolving = false; resolveNext()
             }
             override fun onServiceResolved(i: NsdServiceInfo) = post {
-                val host = if (Build.VERSION.SDK_INT >= 34) i.hostAddresses.firstOrNull()?.hostAddress else i.host?.hostAddress
+                // 같은 Wi-Fi에서 접속하기 쉬운 IPv4를 우선한다(fe80: 같은 IPv6 링크로컬 주소는 접속이 잘 안 된다).
+                val host = if (Build.VERSION.SDK_INT >= 34) {
+                    val all = i.hostAddresses
+                    (all.firstOrNull { a -> a is java.net.Inet4Address } ?: all.firstOrNull())?.hostAddress
+                } else i.host?.hostAddress
                 val txt = i.attributes.mapValues { (_, v) -> v?.toString(Charsets.UTF_8) ?: "" }
                 peers[i.serviceName] = PeerRow(i.serviceName, host, i.port, txt, i.serviceName == myName)
                 publish(); resolving = false; resolveNext()

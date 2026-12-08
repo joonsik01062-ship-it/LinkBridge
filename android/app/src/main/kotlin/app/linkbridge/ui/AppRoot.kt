@@ -4,9 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -23,8 +23,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import app.linkbridge.R
 
 private enum class Tab(val label: Int, val icon: ImageVector) {
-    DEVICES(R.string.tab_devices, Icons.Filled.Share),
-    TRANSFER(R.string.tab_transfer, Icons.Filled.Menu),
+    DEVICES(R.string.tab_devices, Icons.Filled.Phone),
+    TRANSFER(R.string.tab_transfer, Icons.AutoMirrored.Filled.Send),
     SETTINGS(R.string.tab_settings, Icons.Filled.Settings),
 }
 
@@ -33,6 +33,8 @@ private enum class Tab(val label: Int, val icon: ImageVector) {
 fun AppRoot() {
     var tab by rememberSaveable { mutableStateOf(Tab.DEVICES) }
     var inExperiment by rememberSaveable { mutableStateOf(false) }
+    // 입력 칸과 결과 로그는 탭을 옮겨도 남도록 여기서 들고 있는다(서버·광고는 화면을 나가면 꺼진다).
+    val exp = rememberSaveable(saver = ExperimentState.Saver) { ExperimentState() }
 
     BackHandler(enabled = inExperiment) { inExperiment = false }
 
@@ -55,7 +57,7 @@ fun AppRoot() {
                 Tab.DEVICES -> DevicesScreen()
                 Tab.TRANSFER -> TransferScreen()
                 Tab.SETTINGS ->
-                    if (inExperiment) ExperimentScreen(onBack = { inExperiment = false })
+                    if (inExperiment) ExperimentScreen(state = exp, onBack = { inExperiment = false })
                     else SettingsScreen(onOpenExperiment = { inExperiment = true })
             }
         }
