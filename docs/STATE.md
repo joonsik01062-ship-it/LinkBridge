@@ -43,6 +43,7 @@
 - [수정 부서 첫 작업 완료] dedupe_names 성능 결함
 - [대기] 실기기 실험(설정→실험): Keystore P-256, mTLS, mDNS 상호 발견 — 사용자 실행 필요
 - [결정 필요] Android TLS exporter: Conscrypt 번들(추천) vs 규격에서 제거
-- [규격에 아직 없음] 연결 품질 기록, 설정 동기화, 마지막 동기화 시간·연결 끊김 알림, 드래그 앤 드롭, 폴더 전송, SQLite 기록, 맥 전용/모든 기기 모드 화면
-- [미구현] 실제 페어링, 파일 전송, 클립보드, 사진, 알림, 이어하기, 전화·문자, 화면 공유, 대시보드, Firebase 중계 클라이언트, firebase/ 보안 규칙, Firebase 앱 등록(패키지 app.linkbridge, google-services.json)
+- [규격에 추가됨, 사용자 승인 대기] (2026-12-08, 프로토콜 초안 4 / 기획서 5.1·8.3) 연결 품질 기록(12장), 설정 동기화(13장, SETTINGS_SYNC), 마지막 동기화 시간·DEVICE_STATUS·연결 끊김 알림(14장), 폴더 전송·드래그 앤 드롭(5.8~5.9), 로컬 SQLite(15장), 맥 전용/모든 기기 모드(16장), Firebase 규칙 초안(firebase/)·콘솔 안내(docs/FIREBASE-SETUP.md). 수치는 전부 초기값. 기존 확정과 부딪히는 6건은 docs/OPEN_QUESTIONS_SPEC.md에 있고 임시로 안전한 쪽을 택함
+- [규격 단계 배정(제안)] 0단계 추가분=lb-core 순수 규칙+TV-19~22 / 1단계=Firebase 규칙 시험·게시, SQLite 기반, 모드 첫 실행 질문, 기기 상태 메시지 / 2단계=폴더 전송·드래그 앤 드롭·전송 기록·품질 전송 통계 / 3단계=설정 동기화 최소판·사진 표 / 4단계=알림 규칙 동기화·차단 건수 표 / 5단계=기기 상태·마지막 동기화 화면·끊김 알림 / 6단계=튜닝·점검
+- [미구현] 실제 페어링, 파일 전송, 클립보드, 사진, 알림, 이어하기, 전화·문자, 화면 공유, 대시보드, Firebase 중계 클라이언트, firebase/ 보안 규칙 시험(초안 database.rules.json만 있음, 에뮬레이터 미실행·콘솔 미게시), Firebase 앱 등록(패키지 app.linkbridge, google-services.json — 사용자가 docs/FIREBASE-SETUP.md대로 진행)
 - [조직 현실] 부서마다 에이전트 1개가 8개 영역을 점검(전문 AI 8명을 따로 띄우지는 않음)
