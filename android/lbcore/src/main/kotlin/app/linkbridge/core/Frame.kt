@@ -1,0 +1,168 @@
+package app.linkbridge.core
+
+import java.nio.ByteBuffer
+
+/** 규격 1장: 34바이트 고정 헤더, 크기 제한, 수신 검사 순서(1.4), 데이터 앞머리(1.5). */
+object Frame {
+    val MAGIC = byteArrayOf(0x4C, 0x42)
+    const val VERSION = 1
+    const val HEADER_LEN = 34
+    const val CONTROL_MAX = 64 * 1024L
+    const val DATA_MAX = 1024 * 1024L
+    const val PREAUTH_MAX = 16 * 1024L
+    const val DATA_PRELUDE_LEN = 56
+    const val MAX_CHUNK_DATA = (DATA_MAX - DATA_PRELUDE_LEN).toInt() // 1,048,520
+    const val FLAG_DATA = 0b001
+    const val FLAG_RESPONSE = 0b010
+    private const val FLAG_MASK = 0b011 // 비트2~7 예약: 보낼 때 0, 받을 때 무시
+}
+
+/** 메시지 유형(규격 2.1). */
+enum class MsgType(val value: Int, val isData: Boolean = false) {
+    PING(0x0001), PONG(0x0002), DEVICE_INFO(0x0003), ERROR(0x0004), BYE(0x0005),
+    PAIR_REQUEST(0x0101), PAIR_ACCEPT(0x0102), PAIR_REJECT(0x0103), PAIR_CONFIRM(0x0104),
+    UNPAIR(0x0105), RELAY_KEY(0x0106), PAIR_REVEAL(0x0107),
+    FILE_OFFER(0x0201), FILE_ACCEPT(0x0202), FILE_DATA(0x0203, true), CHUNK_ACK(0x0204),
+    TRANSFER_COMPLETE(0x0205), TRANSFER_CANCEL(0x0206), TRANSFER_PAUSE(0x0207),
+    TRANSFER_RESUME(0x0208), TRANSFER_STATUS(0x0209), FILE_END(0x020A),
+    CLIPBOARD_UPDATE(0x0301), PAGE_HANDOFF(0x0302), PAGE_HANDOFF_ACK(0x0303),
+    NOTIFICATION(0x0401), NOTIFICATION_DISMISS(0x0402), NOTIFICATION_REPLY(0x0403),
+    CALL_STATE(0x0410), CALL_ACTION(0x0411), CALL_DIAL(0x0412),
+    SMS_LIST_REQUEST(0x0420), SMS_LIST(0x0421), SMS_NEW(0x0422), SMS_SEND(0x0423),
+    SMS_SEND_RESULT(0x0424),
+    SCREEN_START_REQUEST(0x0501), SCREEN_START_ACCEPT(0x0502), SCREEN_STOP(0x0503),
+    SCREEN_STATUS(0x0504), SCREEN_DATA(0x0505, true),
+    EXT_MESSAGE(0x0F01);
+
+    companion object {
+        private val byValue = entries.associateBy { it.value }
+        fun fromValue(v: Int): MsgType? = byValue[v]
+    }
+}
+
+/** 연결의 인증 상태(규격 1.4 표). */
+enum class ConnState {
+    PAIRING_PRE_AUTH, PAIRING_CONFIRMED, NORMAL_FIRST_FRAME, NORMAL_PRE_DEVICE_INFO, AUTHENTICATED;
+
+    val isPreAuth: Boolean get() = this != AUTHENTICATED
+
+    fun allows(t: MsgType): Boolean = when (this) {
+        PAIRING_PRE_AUTH -> t in PAIRING_SET
+        PAIRING_CONFIRMED -> t in PAIRING_SET || t == MsgType.RELAY_KEY
+        NORMAL_FIRST_FRAME -> t == MsgType.DEVICE_INFO || t == MsgType.ERROR || t == MsgType.BYE || t == MsgType.UNPAIR
+        NORMAL_PRE_DEVICE_INFO -> t == MsgType.DEVICE_INFO || t == MsgType.ERROR || t == MsgType.BYE
+        AUTHENTICATED -> true
+    }
+
+    private companion object {
+        val PAIRING_SET = setOf(
+            MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_REVEAL,
+            MsgType.PAIR_CONFIRM, MsgType.ERROR, MsgType.BYE,
+        )
+    }
+}
+
+/** 프로토콜 오류. [needMore]가 있으면 오류가 아니라 "바이트가 더 필요"다. */
+class FrameException(val error: ErrorCode) : Exception(error.name)
+
+/** 바이트가 모자랄 때(오류 아님). */
+class IncompleteException(val needed: Int) : Exception("incomplete: $needed")
+
+/** 헤더 파싱 결과. [requestId]는 uint64를 부호 없는 의미로 담은 Long(문자열은 [requestIdString]). */
+class Header(
+    val flags: Int,
+    val msgType: Int,
+    val senderId: ByteArray,
+    val requestId: Long,
+    val length: Long,
+) {
+    val isData: Boolean get() = (flags and Frame.FLAG_DATA) != 0
+    val isResponse: Boolean get() = (flags and Frame.FLAG_RESPONSE) != 0
+    val requestIdString: String get() = java.lang.Long.toUnsignedString(requestId)
+
+    fun encode(): ByteArray {
+        require(senderId.size == 16) { "sender_id는 16바이트" }
+        val b = ByteBuffer.allocate(Frame.HEADER_LEN) // 기본 빅엔디언
+        b.put(Frame.MAGIC).put(Frame.VERSION.toByte())
+        b.put((flags and 0b011).toByte()) // 예약 비트는 항상 0으로 보낸다(8장 9항)
+        b.putShort(msgType.toShort())
+        b.put(senderId)
+        b.putLong(requestId)
+        b.putInt(length.toInt()) // uint32
+        return b.array()
+    }
+
+    /**
+     * 1.4 단계 3~4. 본문을 읽기 전에 호출한다. 실패 시 [FrameException].
+     * 길이 검사가 유형 검사보다 먼저다.
+     */
+    fun validate(state: ConnState): MsgType {
+        val chMax = if (isData) Frame.DATA_MAX else Frame.CONTROL_MAX
+        val max = if (state.isPreAuth) minOf(chMax, Frame.PREAUTH_MAX) else chMax
+        if (length > max) throw FrameException(ErrorCode.ERR_FRAME_TOO_LARGE)
+        val t = MsgType.fromValue(msgType)
+        if (state.isPreAuth && (t == null || !state.allows(t))) {
+            throw FrameException(ErrorCode.ERR_PRE_AUTH_TYPE)
+        }
+        if (t == null) throw FrameException(ErrorCode.ERR_UNKNOWN_TYPE)
+        if (t.isData != isData) throw FrameException(ErrorCode.ERR_MALFORMED)
+        return t
+    }
+
+    companion object {
+        /**
+         * 1.4 단계 1~2. magic은 도착한 바이트만으로 즉시 확인한다(34바이트를 기다리지 않음).
+         * 모자라면 [IncompleteException], 오류면 [FrameException].
+         */
+        fun decode(buf: ByteArray): Header {
+            for (i in 0 until 2) {
+                if (buf.size > i && buf[i] != Frame.MAGIC[i]) throw FrameException(ErrorCode.ERR_BAD_MAGIC)
+            }
+            if (buf.size < Frame.HEADER_LEN) throw IncompleteException(Frame.HEADER_LEN - buf.size)
+            if ((buf[2].toInt() and 0xff) != Frame.VERSION) throw FrameException(ErrorCode.ERR_VERSION_UNSUPPORTED)
+            val bb = ByteBuffer.wrap(buf)
+            val flags = buf[3].toInt() and 0b011 // 예약 비트 무시
+            val type = bb.getShort(4).toInt() and 0xffff
+            val sender = buf.copyOfRange(6, 22)
+            val rid = bb.getLong(22)
+            val len = bb.getInt(30).toLong() and 0xffffffffL
+            return Header(flags, type, sender, rid, len)
+        }
+    }
+}
+
+/** 데이터 프레임 본문(1.5). */
+class DataBody(
+    val transferId: ByteArray,
+    val fileIndex: Long,
+    val chunkIndex: Long,
+    val chunkSha256: ByteArray,
+    val data: ByteArray,
+) {
+    /** 해시가 전부 0이면 "생략"(직접 경로에서만 허용, 5.3). */
+    val hashOmitted: Boolean get() = chunkSha256.all { it == 0.toByte() }
+
+    fun encode(): ByteArray {
+        require(transferId.size == 16 && chunkSha256.size == 32)
+        if (data.size > Frame.MAX_CHUNK_DATA) throw FrameException(ErrorCode.ERR_FRAME_TOO_LARGE)
+        val b = ByteBuffer.allocate(Frame.DATA_PRELUDE_LEN + data.size)
+        b.put(transferId).putInt(fileIndex.toInt()).putInt(chunkIndex.toInt()).put(chunkSha256).put(data)
+        return b.array()
+    }
+
+    companion object {
+        /** 56바이트 미만이면 ERR_MALFORMED(1004), 본문이 1 MiB 초과면 ERR_FRAME_TOO_LARGE(1003). */
+        fun parse(body: ByteArray): DataBody {
+            if (body.size < Frame.DATA_PRELUDE_LEN) throw FrameException(ErrorCode.ERR_MALFORMED)
+            if (body.size.toLong() > Frame.DATA_MAX) throw FrameException(ErrorCode.ERR_FRAME_TOO_LARGE)
+            val bb = ByteBuffer.wrap(body)
+            return DataBody(
+                transferId = body.copyOfRange(0, 16),
+                fileIndex = bb.getInt(16).toLong() and 0xffffffffL,
+                chunkIndex = bb.getInt(20).toLong() and 0xffffffffL,
+                chunkSha256 = body.copyOfRange(24, 56),
+                data = body.copyOfRange(56, body.size),
+            )
+        }
+    }
+}

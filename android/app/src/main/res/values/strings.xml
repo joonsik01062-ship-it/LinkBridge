@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LinkBridge</string>
+
+    <!-- 하단 탭 -->
+    <string name="tab_devices">기기</string>
+    <string name="tab_transfer">전송</string>
+    <string name="tab_settings">설정</string>
+
+    <!-- 연결 상태(규격 11.1·부록 D). 지금은 \'페어링된 기기 없음\'만 실제로 쓰인다. -->
+    <string name="status_none">페어링된 기기가 없어요. 맥에서 \'폰 연결\'을 누르고 QR을 스캔해 주세요.</string>
+    <string name="status_direct">같은 Wi-Fi로 연결됨</string>
+    <string name="status_relay">인터넷으로 연결됨 · 이번 달 %1$s/9GB, %2$d일 뒤 초기화(한국 시간)</string>
+    <string name="status_searching">기기를 찾고 있어요...</string>
+    <string name="status_peer_off">상대 기기가 꺼져 있거나 앱이 닫혀 있어요. 앱을 켜 보세요.</string>
+    <string name="status_auth_failed">이 기기를 확인할 수 없어요. 다시 페어링해 주세요.</string>
+    <string name="status_isolated">같은 Wi-Fi인데 기기를 못 찾아요. 공유기의 \'기기 간 격리\'나 게스트 Wi-Fi 설정을 확인하거나, 인터넷 중계를 쓰세요.</string>
+
+    <!-- 기기 탭 -->
+    <string name="devices_title">기기</string>
+    <string name="devices_connect_phone">폰 연결(QR 스캔)</string>
+    <string name="devices_connect_hint">맥이나 Windows 노트북 화면의 QR을 스캔해 연결해요.</string>
+    <string name="not_ready">준비 중</string>
+    <string name="devices_empty">연결된 기기가 없어요.</string>
+
+    <!-- 전송 탭 -->
+    <string name="transfer_title">전송</string>
+    <string name="transfer_empty">아직 전송한 파일이 없어요.</string>
+    <string name="transfer_send_file">파일 보내기</string>
+
+    <!-- 설정 탭 -->
+    <string name="settings_title">설정</string>
+    <string name="settings_features">기능</string>
+    <string name="settings_dev">개발자</string>
+    <string name="settings_experiment">실험 화면</string>
+    <string name="settings_experiment_desc">키·인증서·기기 검색·TLS를 실기기에서 시험해요. 실기기 미검증.</string>
+    <string name="perm_status_label">권한: %1$s</string>
+    <string name="perm_granted">허용됨</string>
+    <string name="perm_needed">필요함</string>
+    <string name="perm_none">필요 없음</string>
+    <string name="perm_special">설정 화면에서 허용 필요</string>
+    <string name="lan_only">같은 Wi-Fi만</string>
+
+    <string name="feature_file">파일 전송</string>
+    <string name="feature_file_desc">기기끼리 파일을 주고받아요.</string>
+    <string name="feature_clipboard">클립보드</string>
+    <string name="feature_clipboard_desc">공유 메뉴와 빠른 설정 타일로 보내요.</string>
+    <string name="feature_notification">알림 전달</string>
+    <string name="feature_notification_desc">폰 알림을 노트북에 보여 줘요. 인증번호·은행 알림은 항상 막아요.</string>
+    <string name="feature_sms">문자</string>
+    <string name="feature_sms_desc">노트북에서 문자를 보내고 답장해요.</string>
+    <string name="feature_call">전화</string>
+    <string name="feature_call_desc">전화 알림을 받고 받기·거절, 노트북에서 걸기를 해요.</string>
+    <string name="feature_screen">화면 공유(보기만)</string>
+    <string name="feature_screen_desc">폰 화면을 맥에서 보기만 해요. 시작할 때마다 허용 창이 떠요.</string>
+    <string name="feature_handoff">작업 이어하기</string>
+    <string name="feature_handoff_desc">지금 열린 페이지 주소만 보내요. 자동 읽기는 선택 기능이에요.</string>
+    <string name="feature_photo">사진 동기화</string>
+    <string name="feature_photo_desc">맥이 연결되면 사진을 원본 그대로 모아서 보내요.</string>
+    <string name="feature_background">백그라운드 상시 연결</string>
+    <string name="feature_background_desc">앱을 닫아도 연결을 유지해요. 켜져 있는 동안 알림이 보여요.</string>
+    <string name="feature_relay">인터넷 중계</string>
+    <string name="feature_relay_desc">같은 Wi-Fi가 아닐 때 파일·클립보드·알림·문자를 중계해요.</string>
+
+    <!-- 실험 화면 -->
+    <string name="exp_title">실험 화면</string>
+    <string name="exp_banner">실기기 미검증: 아래 시험은 실제 갤럭시에서만 결과를 확인할 수 있어요. 결과 화면 캡처를 남겨 주세요.</string>
+    <string name="exp_back">뒤로</string>
+    <string name="exp_a_title">(a) Keystore P-256 키와 서명</string>
+    <string name="exp_a_create">키 만들기(StrongBox → TEE)</string>
+    <string name="exp_a_sign">서명 시험</string>
+    <string name="exp_a_delete">키 지우기</string>
+    <string name="exp_b_title">(b) 자체서명 인증서와 지문</string>
+    <string name="exp_b_make">인증서 만들기·지문 보기</string>
+    <string name="exp_c_title">(c) 기기 검색(NSD, _linkbridge._tcp)</string>
+    <string name="exp_c_start">광고·탐색 시작</string>
+    <string name="exp_c_stop">중지</string>
+    <string name="exp_c_empty">찾은 기기가 없어요.</string>
+    <string name="exp_c_self">이 기기</string>
+    <string name="exp_d_title">(d) TLS 1.3 상호 인증(ALPN lb/1)</string>
+    <string name="exp_d_server_start">시험 서버 시작</string>
+    <string name="exp_d_server_stop">서버 중지</string>
+    <string name="exp_d_loopback">내 기기 안에서 서버↔클라이언트 시험</string>
+    <string name="exp_d_wrongpin">잘못된 지문으로 거부되는지 시험</string>
+    <string name="exp_d_wrongalpn">ALPN 불일치 시험</string>
+    <string name="exp_d_connect">상대 서버에 접속</string>
+    <string name="exp_d_host">상대 주소(IP)</string>
+    <string name="exp_d_port">포트</string>
+    <string name="exp_d_pin">상대 지문(hex 64자)</string>
+    <string name="exp_d_allow_pin">서버가 허용할 상대 지문(비우면 모두 허용, 시험 전용)</string>
+    <string name="exp_log_title">결과</string>
+    <string name="exp_log_clear">지우기</string>
+    <string name="exp_perm_denied">근처 Wi-Fi 기기 권한이 필요해요. 허용한 뒤 다시 눌러 주세요.</string>
+</resources>

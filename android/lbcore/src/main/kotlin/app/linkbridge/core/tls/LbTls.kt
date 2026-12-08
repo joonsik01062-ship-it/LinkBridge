@@ -1,0 +1,208 @@
+package app.linkbridge.core.tls
+
+import app.linkbridge.core.Pairing
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLParameters
+import javax.net.ssl.SSLSocket
+
+/** 테스트 연결 결과. 사용자 화면용 [summary]와 원인 분류 [cause]. 비밀값은 담지 않는다. */
+data class TlsResult(
+    val ok: Boolean,
+    val cause: Cause,
+    val tlsVersion: String? = null,
+    val alpn: String? = null,
+    val peerFingerprintHex: String? = null,
+    val detail: String? = null,
+) {
+    enum class Cause {
+        OK, PIN_MISMATCH, BAD_PEER_CERT, ALPN_MISMATCH, PROTOCOL_VERSION, PEER_REJECTED, HANDSHAKE_FAILED,
+        CONNECT_FAILED, TIMEOUT, OTHER,
+    }
+
+    val summary: String
+        get() = if (ok) "성공: $tlsVersion, ALPN=$alpn, 상대 지문 ${peerFingerprintHex?.take(8)}..."
+        else "실패(${cause.name}): ${detail ?: ""}"
+}
+
+/**
+ * TLS 1.3 상호 인증 + 지문 고정 + ALPN 시험 로직(규격 4.5). JVM 순수 코드: 기본 JSSE로 로컬 시험하고
+ * 같은 코드를 안드로이드(Conscrypt)에서 쓴다. 프로토콜은 시험용 한 줄 핑퐁이다(LB 프레임과 무관).
+ *
+ * 실기기 미검증: Android Conscrypt에서 (1) TLS 1.3 상호 인증, (2) Keystore 키로 클라이언트 인증,
+ * (3) SSLParameters.setApplicationProtocols 동작(API 29+)은 이 저장소에서 JVM 기본 JSSE로만 확인됨.
+ */
+class LbTlsIdentity(val privateKey: PrivateKey, val cert: X509Certificate) {
+    val spkiDer: ByteArray get() = cert.publicKey.encoded
+    val fingerprintHex: String get() = Pairing.fingerprintHex(spkiDer)
+}
+
+object LbTls {
+    const val ALPN_NORMAL = "lb/1"
+    const val ALPN_PAIR = "lb-pair/1"
+    private const val HELLO = "LB-TLS-TEST"
+    private const val TIMEOUT_MS = 10_000
+
+    private fun context(id: LbTlsIdentity, tm: PinnedTrustManager): SSLContext =
+        SSLContext.getInstance("TLS").apply {
+            init(arrayOf(SingleKeyManager(id.privateKey, arrayOf(id.cert))), arrayOf(tm), SecureRandom())
+        }
+
+    private fun params(base: SSLParameters, alpn: List<String>, server: Boolean): SSLParameters = base.apply {
+        protocols = arrayOf("TLSv1.3") // 1.2 이하 거부
+        applicationProtocols = alpn.toTypedArray()
+        if (server) needClientAuth = true // 클라이언트 인증서 필수(상호 인증)
+    }
+
+    /**
+     * 서버 한 번 받기: 클라이언트가 HELLO를 보내면 "OK <상대 지문 앞 8자>"를 돌려준다.
+     * [pinsHex]가 null이면 상대 지문 아무거나 받고(캡처), 아니면 고정 목록만 허용.
+     */
+    class Server(
+        private val identity: LbTlsIdentity,
+        private val pinsHex: Set<String>?,
+        private val alpn: List<String> = listOf(ALPN_NORMAL),
+        port: Int = 0,
+        bindAddress: String? = null,
+    ) : AutoCloseable {
+        private val ss: ServerSocket = ServerSocket().apply {
+            reuseAddress = true
+            bind(if (bindAddress == null) InetSocketAddress(port) else InetSocketAddress(bindAddress, port))
+        }
+        val port: Int get() = ss.localPort
+
+        /** 연결 하나를 처리하고 결과를 돌려준다(블로킹). 닫히면 CONNECT_FAILED. */
+        fun acceptOnce(): TlsResult {
+            val tm = PinnedTrustManager(pinsHex)
+            val raw = try {
+                ss.accept()
+            } catch (e: Exception) {
+                return TlsResult(false, TlsResult.Cause.CONNECT_FAILED, detail = e.javaClass.simpleName)
+            }
+            raw.use {
+                it.soTimeout = TIMEOUT_MS
+                val s = context(identity, tm).socketFactory.createSocket(it, null, it.port, true) as SSLSocket
+                s.useClientMode = false
+                s.sslParameters = params(s.sslParameters, alpn, server = true)
+                return try {
+                    s.startHandshake()
+                    val r = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
+                    val line = r.readLine()
+                    val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
+                    if (line != HELLO) throw SSLException("unexpected hello")
+                    w.write("OK ${tm.lastPeerFingerprintHex?.take(8)}\n"); w.flush()
+                    success(s, tm)
+                } catch (e: Exception) {
+                    classify(e, tm)
+                } finally {
+                    runCatching { s.close() }
+                }
+            }
+        }
+
+        override fun close() = ss.close()
+    }
+
+    /** 클라이언트: 접속해 핸드셰이크 후 HELLO를 보내고 서버의 "OK"까지 확인한다(TLS 1.3은 서버의 클라이언트 인증 실패가 첫 읽기에서 드러난다). */
+    fun connect(
+        host: String,
+        port: Int,
+        identity: LbTlsIdentity,
+        pinsHex: Set<String>?,
+        alpn: List<String> = listOf(ALPN_NORMAL),
+    ): TlsResult {
+        val tm = PinnedTrustManager(pinsHex)
+        val raw = Socket()
+        try {
+            raw.connect(InetSocketAddress(host, port), TIMEOUT_MS)
+        } catch (e: SocketTimeoutException) {
+            return TlsResult(false, TlsResult.Cause.TIMEOUT, detail = "연결 시간 초과")
+        } catch (e: Exception) {
+            return TlsResult(false, TlsResult.Cause.CONNECT_FAILED, detail = e.javaClass.simpleName)
+        }
+        raw.use {
+            it.soTimeout = TIMEOUT_MS
+            val s = context(identity, tm).socketFactory.createSocket(it, host, port, true) as SSLSocket
+            s.useClientMode = true
+            s.sslParameters = params(s.sslParameters, alpn, server = false)
+            return try {
+                s.startHandshake()
+                val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
+                w.write("$HELLO\n"); w.flush()
+                val line = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8)).readLine()
+                    ?: throw SSLException("server closed")
+                if (!line.startsWith("OK")) throw SSLException("unexpected reply")
+                success(s, tm)
+            } catch (e: Exception) {
+                classify(e, tm)
+            } finally {
+                runCatching { s.close() }
+            }
+        }
+    }
+
+    private fun success(s: SSLSocket, tm: PinnedTrustManager): TlsResult {
+        val alpn = s.applicationProtocol?.takeIf { it.isNotEmpty() }
+        return if (alpn == null) {
+            TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨")
+        } else {
+            TlsResult(true, TlsResult.Cause.OK, s.session.protocol, alpn, tm.lastPeerFingerprintHex)
+        }
+    }
+
+    internal fun classify(e: Throwable, tm: PinnedTrustManager): TlsResult {
+        val chain = generateSequence(e) { it.cause }.toList()
+        val pin = chain.firstOrNull { it is PinMismatchException } as PinMismatchException?
+        val msg = chain.mapNotNull { it.message }.joinToString(" | ").lowercase()
+        val (cause, detail) = when {
+            pin != null -> TlsResult.Cause.PIN_MISMATCH to "상대 지문 ${pin.peerFingerprintHex.take(8)}...이 고정 목록에 없음"
+            chain.any { it is BadPeerCertException } -> TlsResult.Cause.BAD_PEER_CERT to "상대 인증서 키가 P-256이 아님"
+            e is SocketTimeoutException -> TlsResult.Cause.TIMEOUT to "시간 초과"
+            "no_application_protocol" in msg || "no application protocol" in msg || "alpn" in msg ->
+                TlsResult.Cause.ALPN_MISMATCH to "ALPN 불일치(상대가 ${LbTls.ALPN_NORMAL}/${LbTls.ALPN_PAIR} 중 다른 것을 씀)"
+            "protocol_version" in msg || "protocol version" in msg || "no appropriate protocol" in msg ->
+                TlsResult.Cause.PROTOCOL_VERSION to "TLS 1.3이 아닌 연결"
+            "certificate_required" in msg || "bad_certificate" in msg || "unknown_ca" in msg ||
+                "certificate_unknown" in msg || "handshake_failure" in msg || "received fatal alert" in msg ->
+                TlsResult.Cause.PEER_REJECTED to "상대가 연결을 거절함(지문 불일치·인증서 없음 등)"
+            e is SSLHandshakeException -> TlsResult.Cause.HANDSHAKE_FAILED to e.javaClass.simpleName
+            else -> TlsResult.Cause.OTHER to e.javaClass.simpleName
+        }
+        return TlsResult(false, cause, peerFingerprintHex = tm.lastPeerFingerprintHex, detail = detail)
+    }
+}
+
+/** 인증서+키를 한 번에 만드는 도우미(소프트웨어 키용. Keystore 키는 앱에서 같은 [SelfSignedCert.build]를 쓴다). */
+object LbIdentityFactory {
+    fun fromKeyPair(kp: java.security.KeyPair, nowMs: Long = System.currentTimeMillis()): LbTlsIdentity {
+        val serial = ByteArray(16).also { SecureRandom().nextBytes(it); it[0] = (it[0].toInt() and 0x7f).toByte() }
+        val der = SelfSignedCert.build(
+            spkiDer = kp.public.encoded,
+            commonName = "LinkBridge",
+            notBeforeMs = nowMs - 24L * 3600_000,
+            notAfterMs = nowMs + 100L * 365 * 24 * 3600_000,
+            serial = serial,
+        ) { tbs ->
+            java.security.Signature.getInstance("SHA256withECDSA").run { initSign(kp.private); update(tbs); sign() }
+        }
+        return LbTlsIdentity(kp.private, SelfSignedCert.parse(der))
+    }
+
+    fun generateSoftware(): LbTlsIdentity = fromKeyPair(
+        java.security.KeyPairGenerator.getInstance("EC").apply {
+            initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+        }.generateKeyPair(),
+    )
+}
