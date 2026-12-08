@@ -4,7 +4,7 @@
 
 ```
 npm install        # firebase-tools, @firebase/rules-unit-testing 설치 (node_modules는 git 제외)
-npm test           # 규칙 사본 생성(자리표시자 -> 시험용 UID) + 에뮬레이터 실행 + 시험 13개
+npm test           # 규칙 사본 생성(자리표시자 -> 시험용 UID) + 에뮬레이터 실행 + 시험 20개
 ```
 
 - `prepare-rules.js`가 `../database.rules.json`의 `__OWNER_UID__`를 `owner-uid-test`로 바꾼 사본 `.tmp-rules.json`을 만든다(원본은 그대로).

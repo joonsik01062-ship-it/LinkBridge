@@ -12,6 +12,9 @@ const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 const uuidKey = (k) => `${k}.matches(/${UUID}/)`;
 const uuidVal = (p) => `newData.isString() && newData.val().matches(/${UUID}/)`;
 const num = (min, max) => `newData.isNumber() && newData.val() >= ${min} && newData.val() <= ${max}`;
+const FILE_CAP = 9900000000;   // 9,000,000,000 x 1.1 (규격 6.5)
+const SMALL_BYTES_CAP = 110000000; // 100,000,000 x 1.1
+const SMALL_MSG_CAP = 33000;   // 30,000 x 1.1
 const incr = (max, step) =>
   `newData.isNumber() && newData.val() >= 0 && newData.val() <= ${max} && newData.val() - (data.exists() ? data.val() : 0) <= ${step}`;
 
@@ -47,10 +50,10 @@ const rules = {
           presence: {
             '.read': O,
             '.write': O,
-            '.validate': "newData.hasChildren(['online', 'last_seen', 'relay_uid'])",
+            '.validate': "newData.hasChildren(['online', 'last_seen'])",
             online: { '.validate': 'newData.isBoolean()' },
             last_seen: { '.validate': 'newData.isNumber()' },
-            relay_uid: { '.validate': 'newData.isString() && newData.val() === auth.uid' },
+            relay_uid: { '.validate': 'newData.isString() && newData.val().length >= 1 && newData.val().length <= 128' }, // 호환 필드: 선택
             $other: { '.validate': false },
           },
           peers: {
@@ -65,7 +68,7 @@ const rules = {
               '.validate': "$msg_key.matches(/^-[A-Za-z0-9_-]{19}$/) && newData.hasChildren(['from', 'exp', 'ke', 'n', 'ct'])",
               from: { '.validate': uuidVal() },
               exp: { '.validate': 'newData.isNumber() && newData.val() > 0 && newData.val() <= now + 90000000' },
-              ke: { '.validate': num(1, 2147483647) },
+              ke: { '.validate': num(1, 4294967295) },
               n: { '.validate': 'newData.isString() && newData.val().length === 16' },
               ct: { '.validate': 'newData.isString() && newData.val().length > 0 && newData.val().length <= 90000' },
               $other: { '.validate': false },
@@ -91,6 +94,7 @@ const rules = {
             $other: { '.validate': false },
           },
           avail: {
+            '.read': O, // 받는 쪽이 avail 상위를 listen (청크 상위 read는 계속 금지)
             $fi: {
               '.read': O,
               '.write': O,
@@ -111,6 +115,7 @@ const rules = {
             },
           },
           ack: {
+            '.read': O, // 보내는 쪽이 ack 상위를 listen
             $fi: {
               '.read': O,
               '.write': O,
@@ -122,29 +127,43 @@ const rules = {
           $other: { '.validate': false },
         },
       },
+      index: {
+        // 받는 기기별 고아 transfer 색인. 청크를 포함하지 않아 listen해도 데이터가 내려오지 않는다.
+        $did: {
+          '.validate': uuidKey('$did'),
+          '.read': O,
+          $tid: {
+            '.write': `${O} && (!data.exists() || !newData.exists())`,
+            '.validate': `${uuidKey('$tid')} && newData.hasChildren(['created']) && newData.parent().parent().parent().child('transfers').child($tid).child('meta/to').val() === $did`,
+            created: { '.validate': 'newData.isNumber() && newData.val() > now - 172800000 && newData.val() <= now + 600000' },
+            $other: { '.validate': false },
+          },
+        },
+      },
       usage: {
         $ym: {
           '.validate': monthRule,
           '.read': O,
           file: {
             '.write': O,
-            reserved_bytes: { '.validate': incr(100000000000, 2200000000) },
-            down_bytes: { '.validate': incr(100000000000, 2200000000) },
+            reserved_bytes: { '.validate': incr(FILE_CAP, 2200000000) },
+            down_bytes: { '.validate': incr(FILE_CAP, 2200000000) },
+            up_bytes: { '.validate': incr(FILE_CAP, 2200000000) }, // 기록용(한도 판정에 쓰지 않음)
             $other: { '.validate': false },
           },
           small: {
             '.write': O,
-            msg_count: { '.validate': incr(10000000, 30000) },
-            bytes: { '.validate': incr(100000000000, 100000000) },
+            msg_count: { '.validate': incr(SMALL_MSG_CAP, 30000) },
+            bytes: { '.validate': incr(SMALL_BYTES_CAP, 100000000) },
             $other: { '.validate': false },
           },
           devices: {
             $did: {
               '.validate': uuidKey('$did'),
               '.write': O,
-              reserved_bytes: { '.validate': incr(100000000000, 2200000000) },
-              down_bytes: { '.validate': incr(100000000000, 2200000000) },
-              msg_count: { '.validate': incr(10000000, 30000) },
+              reserved_bytes: { '.validate': incr(FILE_CAP, 2200000000) },
+              down_bytes: { '.validate': incr(FILE_CAP, 2200000000) },
+              msg_count: { '.validate': incr(SMALL_MSG_CAP, 30000) },
               $other: { '.validate': false },
             },
           },

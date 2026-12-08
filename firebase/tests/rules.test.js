@@ -209,10 +209,118 @@ test('13 구조: 목록 읽기(transfers, chunks 상위) 거부, 형식 오류 �
   await bad(db(owner).ref(`v1/transfers/${T1}`).get());
   await bad(db(owner).ref(`v1/transfers/${T1}/chunks`).get());
   await bad(db(owner).ref('v1/devices/not-a-uuid/presence').set({ online: true, last_seen: 1, relay_uid: OWNER }));
-  await bad(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true, last_seen: 1, relay_uid: 'other-uid' }));
   await bad(db(owner).ref(`v1/devices/${DA}/inbox/abc`).set(msg()));
   await bad(db(owner).ref(`v1/devices/${DA}/inbox/${PUSH}`).set(msg({ exp: Date.now() + 10 * 86400000 })));
   await bad(db(owner).ref(`v1/devices/${DA}/inbox/${PUSH}`).set(msg({ n: 'short' })));
   await bad(db(owner).ref('v1/projects').set(1));
   await bad(db(owner).ref('v1/unknown').set(1));
+});
+
+test('14 (a) ack/avail 상위 listen 허용, 청크 상위·transfer 상위 read 거부', async () => {
+  await reset();
+  await ok(db(owner).ref(`v1/transfers/${T1}/meta`).set(meta()));
+  await ok(db(owner).ref(`v1/transfers/${T1}/chunks/0_0`).set(chunk()));
+  await ok(db(owner).ref(`v1/transfers/${T1}/avail/0`).set({ last: 0, up: Date.now() }));
+  await ok(db(owner).ref(`v1/transfers/${T1}/ack/0`).set({ through: 0 }));
+  await ok(db(owner).ref(`v1/transfers/${T1}/avail`).get());
+  await ok(db(owner).ref(`v1/transfers/${T1}/ack`).get());
+  await ok(db(owner).ref(`v1/transfers/${T1}/chunks/0_0`).get());
+  await bad(db(owner).ref(`v1/transfers/${T1}/chunks`).get());
+  await bad(db(owner).ref(`v1/transfers/${T1}`).get());
+  await bad(db(other).ref(`v1/transfers/${T1}/avail`).get());
+  await bad(db(other).ref(`v1/transfers/${T1}/ack`).get());
+});
+test('15 (b) 색인: 목록 listen, 청크 미포함, meta와 동시 생성, 삭제, 거부', async () => {
+  await reset();
+  const T2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const mk = (t, o = {}) => ({ [`v1/transfers/${t}/meta`]: meta(o), [`v1/index/${DB}/${t}`]: { created: Date.now() } });
+  await ok(db(owner).ref().update(mk(T1)));
+  await ok(db(owner).ref().update(mk(T2)));
+  await ok(db(owner).ref(`v1/transfers/${T1}/chunks/0_0`).set(chunk({ ct: 'x'.repeat(5000) })));
+  const snap = await db(owner).ref(`v1/index/${DB}`).get();
+  await ok(Promise.resolve());
+  assert.deepStrictEqual(Object.keys(snap.val()).sort(), [T1, T2].sort());
+  assert.ok(!JSON.stringify(snap.val()).includes('xxxx'), '색인에 청크가 섞이면 안 됨');
+  assert.deepStrictEqual(Object.keys(snap.val()[T1]), ['created']);
+  await ok(db(owner).ref(`v1/index/${DB}/${T1}`).get());
+  // meta 없이 / to가 다른 기기인 색인 거부
+  const T3 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  await bad(db(owner).ref(`v1/index/${DB}/${T3}`).set({ created: Date.now() }));
+  await bad(db(owner).ref().update({ [`v1/transfers/${T3}/meta`]: meta(), [`v1/index/${DA}/${T3}`]: { created: Date.now() } }));
+  // 형식/덮어쓰기/추가 필드
+  await bad(db(owner).ref(`v1/index/${DB}/${T1}`).set({ created: Date.now() })); // 덮어쓰기 금지
+  await bad(db(owner).ref().update({ [`v1/transfers/${T3}/meta`]: meta(), [`v1/index/${DB}/${T3}`]: { created: Date.now(), x: 1 } }));
+  await bad(db(owner).ref().update({ [`v1/transfers/${T3}/meta`]: meta(), [`v1/index/${DB}/${T3}`]: { created: Date.now() - 3 * 86400000 } }));
+  await bad(db(owner).ref(`v1/index/not-a-uuid/${T3}`).set({ created: Date.now() }));
+  // 다른 UID 거부
+  await bad(db(other).ref(`v1/index/${DB}`).get());
+  await bad(db(other).ref(`v1/index/${DB}/${T1}`).remove());
+  await bad(db(anon).ref(`v1/index/${DB}`).get());
+  await bad(db(owner).ref('v1/index').get()); // 상위 목록은 거부
+  // transfer 삭제와 함께 색인 삭제, 재삭제는 허용(변화 없음) / transfer 재삭제는 거부(멱등: 앱이 성공으로 취급)
+  await ok(db(owner).ref().update({ [`v1/transfers/${T1}`]: null, [`v1/index/${DB}/${T1}`]: null }));
+  await ok(db(owner).ref(`v1/index/${DB}/${T2}`).remove());
+  await bad(db(owner).ref(`v1/transfers/${T1}`).remove());
+  const left = await db(owner).ref(`v1/index/${DB}`).get();
+  assert.strictEqual(left.exists(), false);
+});
+test('16 (c) presence: relay_uid 없어도 허용, 있으면 문자열 길이 상한', async () => {
+  await reset();
+  await ok(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true, last_seen: Date.now() }));
+  await ok(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: false, last_seen: 1, relay_uid: 'x'.repeat(128) }));
+  await bad(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true, last_seen: 1, relay_uid: 'x'.repeat(129) }));
+  await bad(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true, last_seen: 1, relay_uid: 5 }));
+  await bad(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true }));
+  await bad(db(owner).ref(`v1/devices/${DA}/presence`).set({ online: true, last_seen: 1, extra: 1 }));
+});
+test('17 (d) 월 상한: 초과 거부, 정상 범위 허용(1회 증가 상한 유지)', async () => {
+  await reset();
+  const ym = kstYm();
+  const f = `v1/usage/${ym}/file`;
+  const step = 2200000000;
+  for (const v of [step, 2 * step, 3 * step, 4 * step, 9900000000]) await ok(db(owner).ref(`${f}/reserved_bytes`).set(v));
+  await bad(db(owner).ref(`${f}/reserved_bytes`).set(9900000001));
+  await bad(db(owner).ref(`${f}/reserved_bytes`).set(9900000000 + step)); // 상한 초과(증가량은 범위 안)
+  await ok(db(owner).ref(`${f}/down_bytes`).set(step));
+  await bad(db(owner).ref(`${f}/down_bytes`).set(step + 9900000001));
+  await ok(db(owner).ref(`${f}/reserved_bytes`).set(8000000000)); // 반환(감소)은 허용
+  await ok(db(owner).ref(`v1/usage/${ym}/small/bytes`).set(110000000 - 10000000)); // 증가 1억 이하
+  await ok(db(owner).ref(`v1/usage/${ym}/small/bytes`).set(110000000));
+  await bad(db(owner).ref(`v1/usage/${ym}/small/bytes`).set(110000001));
+  await ok(db(owner).ref(`v1/usage/${ym}/small/msg_count`).set(30000));
+  await ok(db(owner).ref(`v1/usage/${ym}/small/msg_count`).set(33000));
+  await bad(db(owner).ref(`v1/usage/${ym}/small/msg_count`).set(33001));
+  await ok(db(owner).ref(`v1/usage/${ym}/devices/${DA}/msg_count`).set(30000));
+  await bad(db(owner).ref(`v1/usage/${ym}/devices/${DA}/msg_count`).set(63001));
+  await bad(db(owner).ref(`v1/usage/${ym}/devices/${DA}/reserved_bytes`).set(9900000001));
+});
+test('18 (e) ke: u32 최대까지 허용, 초과·0 거부', async () => {
+  await reset();
+  await ok(db(owner).ref(`v1/devices/${DA}/inbox/${PUSH}`).set(msg({ ke: 4294967295 })));
+  const P2 = '-Oabcdefghij1234568_';
+  await ok(db(owner).ref(`v1/devices/${DA}/inbox/${P2}`).set(msg({ ke: 2147483648 })));
+  await bad(db(owner).ref(`v1/devices/${DA}/inbox/-Oabcdefghij1234569_`).set(msg({ ke: 4294967296 })));
+  await bad(db(owner).ref(`v1/devices/${DA}/inbox/-Oabcdefghij123456a_`).set(msg({ ke: 0 })));
+});
+test('19 (f) usage file.up_bytes: 허용, 음수 거부', async () => {
+  await reset();
+  const ym = kstYm();
+  await ok(db(owner).ref(`v1/usage/${ym}/file/up_bytes`).set(1000));
+  await ok(db(owner).ref(`v1/usage/${ym}/file`).update({ reserved_bytes: 10, down_bytes: 5, up_bytes: 2000 }));
+  await bad(db(owner).ref(`v1/usage/${ym}/file/up_bytes`).set(-1));
+  await bad(db(owner).ref(`v1/usage/${ym}/file/up_bytes`).set(2200002001));
+  await bad(db(other).ref(`v1/usage/${ym}/file/up_bytes`).set(1));
+});
+test('20 (g)(h) created 범위 경계, 멱등 재작성/재삭제는 거부(앱이 성공 취급)', async () => {
+  await reset();
+  const T2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  await ok(db(owner).ref(`v1/transfers/${T1}/meta`).set(meta({ created: Date.now() - 47 * 3600e3 })));
+  await bad(db(owner).ref(`v1/transfers/${T2}/meta`).set(meta({ created: Date.now() - 49 * 3600e3 })));
+  await bad(db(owner).ref(`v1/transfers/${T2}/meta`).set(meta({ created: Date.now() + 11 * 60e3 })));
+  await ok(db(owner).ref(`v1/transfers/${T2}/meta`).set(meta({ created: Date.now() + 5 * 60e3 })));
+  await bad(db(owner).ref(`v1/transfers/${T2}/meta`).set(meta())); // 이미 있는 meta 재작성
+  await ok(db(owner).ref(`v1/devices/${DA}/inbox/${PUSH}`).set(msg()));
+  await bad(db(owner).ref(`v1/devices/${DA}/inbox/${PUSH}`).set(msg())); // 이미 있는 inbox 재작성
+  await ok(db(owner).ref(`v1/transfers/${T2}`).remove());
+  await bad(db(owner).ref(`v1/transfers/${T2}`).remove()); // 이미 지운 transfer 재삭제
 });

@@ -720,37 +720,40 @@ TXT는 평문으로 같은 네트워크 누구나 읽는다. 민감정보를 넣
 ```
 /v1/
   devices/{device_id}/
-    presence            { online: true, last_seen: <서버시각>, relay_uid: "..." }
+    presence            { online: true, last_seen: <서버시각>, relay_uid: "..."(선택, 호환 필드) }
     peers/{peer_uid}    true        ← **호환용 경로**(v1 앱은 쓰지 않음, 규칙은 허용만 하고 판정에 쓰지 않음, 6.2)
     inbox/{msg_key}/    { from: <device_id>, exp: <ms>, ke: <key_epoch>, n: "<Base64: 12바이트 무작위 nonce>", ct: "<Base64: 암호화된 프레임>" }
   transfers/{transfer_id}/
-    meta/               { from, to, total_size, chunk_size, chunk_count, created }
-    avail/{file_index}  { last: <올린 마지막 chunk_index>, up: <서버시각> }   ← 받는 쪽이 listen(작은 노드)
+    meta/               { from, to, total_size, chunk_size, chunk_count, created }   ← created: Unix epoch 밀리초
+    avail/{file_index}  { last: <올린 마지막 chunk_index>, up: <서버시각> }   ← 받는 쪽이 `avail` 노드를 listen(작은 노드)
     chunks/{file_index}_{chunk_index}/  { salt: "<Base64: 16바이트, 전송 시도마다 새 값>", ct: "<Base64: 암호화된 FILE_DATA 본문>" }
-    ack/{file_index}    { through: <누적 ACK chunk_index> }   ← 보내는 쪽이 listen(작은 노드)
+    ack/{file_index}    { through: <누적 ACK chunk_index> }   ← 보내는 쪽이 `ack` 노드를 listen(작은 노드)
+  index/{to_device_id}/{transfer_id}   { created: <meta.created와 같은 값> }   ← 받는 기기용 정리 색인(청크 없음, 가벼움)
   usage/{yyyy-mm}/                  ← 월은 한국 시간(KST) 기준(6.5)
-    file/                { reserved_bytes: N, down_bytes: N }                 ← 파일 중계(월 9 GB 한도)
+    file/                { reserved_bytes: N, down_bytes: N, up_bytes: N(기록용) }                 ← 파일 중계(월 9 GB 한도)
     small/               { msg_count: N, bytes: N }                            ← 소형 메시지(별도 상한)
     devices/{device_id}/ { reserved_bytes, down_bytes, msg_count }             ← 기기별 참고용
   projects/               (확장 여지: 6.8)
 ```
 - 위 `{device_id}`는 전체 UUID. 목록 조회를 막기 위해 보안 규칙으로 다른 사람의 inbox 읽기를 금지한다.
-- **표기 규칙(초안 4, `firebase/database.rules.json`과 일치)**: 경로의 `device_id`·`transfer_id`는 **소문자 표준 UUID 문자열**이다. `meta`의 `total_size`·`chunk_size`·`chunk_count`·`created`, `avail`·`ack`의 숫자, `usage`의 바이트 값은 **JSON 숫자**(2^53 미만)로 저장한다. 1.6의 "uint64는 십진 문자열" 규칙은 **프레임 JSON**에만 적용하고 DB 노드에는 적용하지 않는다(규칙이 문자열을 숫자로 비교할 수 없어 한도를 검증할 수 없기 때문). `ke`·`from`·`exp`·`n`·`ct`는 위 형식 그대로, `presence.relay_uid`는 **로그인한 계정의 UID**(규칙이 로그인 UID와 같은지만 검사)다. **기기 주인 판정에는 쓰지 않는다**(같은 계정 안에서는 기기를 구분하지 못한다, 6.2). `peers`는 6.3 호환 필드로 남아 있을 뿐 앱이 쓰지 않고 규칙도 판정에 쓰지 않는다. **청크 키 `{file_index}_{chunk_index}`의 `chunk_index` 자릿수는 `chunk_count`의 자릿수 이하**여야 한다(규칙이 문자열을 숫자로 비교하지 못해 자릿수까지만 강제, 번호 < `chunk_count`는 앱이 검사한다, `firebase/README.md` 3장 4번).
+- **표기 규칙(초안 4, `firebase/database.rules.json`과 일치)**: 경로의 `device_id`·`transfer_id`는 **소문자 표준 UUID 문자열**이다. `meta`의 `total_size`·`chunk_size`·`chunk_count`·`created`, `avail`·`ack`의 숫자, `usage`의 바이트 값은 **JSON 숫자**(2^53 미만)로 저장한다. 1.6의 "uint64는 십진 문자열" 규칙은 **프레임 JSON**에만 적용하고 DB 노드에는 적용하지 않는다(규칙이 문자열을 숫자로 비교할 수 없어 한도를 검증할 수 없기 때문). `ke`는 1~4,294,967,295(u32 최대), `meta.created`·`index.created`는 **Unix epoch 밀리초**이며 서버 시각 기준 **현재 -48시간 ~ +10분**만 허용된다(범위 밖이면 거부, 앱은 `.info/serverTimeOffset`으로 보정한 값을 쓴다). `from`·`exp`·`n`·`ct`는 위 형식 그대로, `presence.relay_uid`는 **선택 호환 필드**(없어도 허용, 있으면 1~128자 문자열만 검사)다. **기기 주인 판정에는 쓰지 않는다**(같은 계정 안에서는 기기를 구분하지 못한다, 6.2). `peers`는 6.3 호환 필드로 남아 있을 뿐 앱이 쓰지 않고 규칙도 판정에 쓰지 않는다. **청크 키 `{file_index}_{chunk_index}`의 `chunk_index` 자릿수는 `chunk_count`의 자릿수 이하**여야 한다(규칙이 문자열을 숫자로 비교하지 못해 자릿수까지만 강제, 번호 < `chunk_count`는 앱이 검사한다, `firebase/README.md` 3장 4번).
 - `inbox/{msg_key}`: 푸시 키(시간순). `ke`(RELAY_KEY epoch, 평문)와 `n`(제어 프레임용 12바이트 무작위 nonce, 평문)을 함께 쓰고, `ct`는 4~6.7의 방식으로 암호화한 **프레임 전체(헤더 34바이트 + 본문)**를 Base64로 쓴 값이다. `exp`는 만료 시각(에포크 ms): 알림 5분, 클립보드 10분, 그 외 소형 메시지 1시간, `FILE_OFFER`/`FILE_ACCEPT` 24시간(초기값). 받는 기기는 처리 후 **즉시 삭제**한다. 만료된 것은 처리하지 않고 삭제만 한다.
+- `index/{to_device_id}/{transfer_id}`: **meta와 같은 update(멀티 경로)로 함께 만든다**(규칙이 `meta.to`가 그 `to_device_id`와 같을 때만 허용). 삭제는 `transfers/{id}` 삭제와 함께 한다(고아가 남으면 받는 기기가 정리 때 지움). 색인은 `created`만 갖고 청크를 포함하지 않아 **받는 기기가 `index/{자기 device_id}`를 listen·조회해도 청크 데이터가 내려오지 않는다**. 읽기는 `index/{device_id}` 노드부터 가능하고 `index` 전체는 거부된다.
 - 제어 메시지의 최대 크기 64 KiB(1.3)는 중계에서도 같다.
 
 ### 6.4 조각 올림 -> 수신 저장 -> 즉시 삭제
 **삭제 주체는 "받는 기기"로 확정**한다. 보내는 기기는 올리고 `ack`만 본다.
 
-1. 보내는 쪽: `transfers/{id}/meta` 기록 + 받는 쪽 `inbox`에 `FILE_OFFER` 프레임 올림. **보내는 쪽은 `transfers/` 전체나 `transfers/{id}` 상위를 listen하지 않고, `transfers/{id}/ack`와 자기 `inbox`만 listen한다**(상위를 listen하면 청크 데이터가 보내는 쪽으로 다시 내려와 다운로드 대역폭이 낭비된다). **상위 listen 금지는 보안 규칙이 강제한다**: `/v1`, `transfers`, `transfers/{id}`, `chunks` 상위의 읽기는 거부되고 `chunks/{키}` 노드 하나씩만 읽을 수 있다(`firebase/README.md` 2장).
-2. 받는 쪽: 수락 -> `FILE_ACCEPT`를 보내는 쪽 inbox에 올림. 받는 쪽은 `avail`(작은 노드)을 listen하고, 새 청크가 올라왔다고 알리면 해당 `chunks/{file_index}_{chunk_index}` 노드만 **개별 조회**한다(`chunks/` 전체를 listen하지 않는다. 다시 listen하면 남은 청크를 중복으로 내려받을 수 있으므로).
+1. 보내는 쪽: `transfers/{id}/meta` 기록 + 받는 쪽 `inbox`에 `FILE_OFFER` 프레임 올림. **보내는 쪽은 `transfers/` 전체나 `transfers/{id}` 상위를 listen하지 않고, `transfers/{id}/ack`(노드 전체 listen 가능)와 자기 `inbox`만 listen한다**. 받는 쪽도 meta를 만들 때 `index/{받는 기기}/{id}`를 같은 update로 올린다(상위를 listen하면 청크 데이터가 보내는 쪽으로 다시 내려와 다운로드 대역폭이 낭비된다). **상위 listen 금지는 보안 규칙이 강제한다**: `/v1`, `transfers`, `transfers/{id}`, `chunks` 상위의 읽기는 거부되고(`ack`·`avail` 상위 노드는 읽기 허용) `chunks/{키}` 노드 하나씩만 읽을 수 있다(`firebase/README.md` 2장).
+2. 받는 쪽: 수락 -> `FILE_ACCEPT`를 보내는 쪽 inbox에 올림. 받는 쪽은 `transfers/{id}/avail`(작은 노드)을 listen하고, 새 청크가 올라왔다고 알리면 해당 `chunks/{file_index}_{chunk_index}` 노드만 **개별 조회**한다(`chunks/` 전체를 listen하지 않는다. 다시 listen하면 남은 청크를 중복으로 내려받을 수 있으므로).
 3. 보내는 쪽: **사용량 예약**(6.5)을 통과한 뒤 청크를 `chunks/{...}`에 올리고(노드마다 이 **전송 시도**의 `salt`를 함께 쓴다) `avail`을 갱신한다. 올려두고 아직 받는 쪽이 지우지 않은 청크는 **최대 8개**(= **중계 윈도우**).
 4. 받는 쪽: 청크를 내려받아 AES-GCM 태그와 SHA-256 확인 -> 로컬 임시 파일에 저장 -> **재개 비트맵을 디스크에 기록** -> 그 청크 노드를 **삭제** -> **누적 ACK**: 연속으로 받은 청크가 4개 늘어날 때마다(그리고 파일의 마지막 청크 때) `ack/{file_index}.through`를 갱신. 처리 순서는 반드시 "저장 -> 비트맵 기록 -> 노드 삭제 -> ACK"이다.
 5. 보내는 쪽: `ack`를 보고 윈도우를 앞으로 민다(`through`까지는 다 받은 것으로 본다).
 6. 파일 완료 후 받는 쪽이 전체 SHA-256 검증 -> `TRANSFER_COMPLETE`를 보내는 쪽 inbox로 -> **받는 쪽이 `transfers/{id}` 전체를 삭제**한다.
 - 취소: 보내는 쪽은 `TRANSFER_CANCEL`을 inbox로 보내고 받는 쪽이 `transfers/{id}`를 삭제한다. **취소·삭제는 소유 UID(= 로그인 계정)면 어느 기기든 규칙상 가능하다**(같은 계정이라 규칙은 보내는 쪽과 받는 쪽을 구분하지 않는다, 6.2). "삭제는 받는 쪽이, 보내는 쪽은 자기 청크만"은 **앱 규칙**이며 DB 규칙이 강제하지 않는다. 한 기기의 버그가 남의 전송을 지우지 않게 앱이 지킨다.
+- **멱등성**: 이미 있는 `meta`·`inbox` 항목을 다시 쓰거나 이미 지운 `transfers/{id}`를 다시 지우면 규칙이 `permission_denied`로 거부한다. **앱은 이 거부를 오류로 취급하지 않고 성공으로 본다**(재시도·이중 삭제에 안전). 단 `meta`·`inbox` 재작성 거부는 "이미 같은 내용이 있다"는 확인이 앞서야 하며, 그 외 거부는 오류다.
 - **삭제 실패·이중 수신·ACK 후 크래시** 규칙은 11.3.
-- **조각 정리 규칙**: 받는 기기는 **앱 시작 때**와 **그 뒤 6시간마다**, 자기가 `to`인 `transfers/*/meta.created`가 **24시간** 지난 것과 만료된 inbox 항목을 삭제한다(서버 측 자동 삭제는 쓰지 않는다. Cloud Functions 쓰지 않음, 미확정). 받는 기기가 오래 꺼져 있으면 그 사이 남은 조각은 다음 시작 때 지워지며 그 동안의 저장·다운로드 비용은 없다(저장 용량 기준 비용 **[검증 필요]**).
+- **조각 정리 규칙**: 받는 기기는 **앱 시작 때**와 **그 뒤 6시간마다**, **자기 색인 `index/{자기 device_id}`를 읽어** `created`가 **24시간** 지난 transfer(`transfers/{id}` 전체와 그 색인 항목을 함께 삭제)와 만료된 inbox 항목을 삭제한다(`transfers` 목록은 규칙상 읽을 수 없으므로 색인으로만 찾는다)(서버 측 자동 삭제는 쓰지 않는다. Cloud Functions 쓰지 않음, 미확정). 받는 기기가 오래 꺼져 있으면 그 사이 남은 조각은 다음 시작 때 지워지며 그 동안의 저장·다운로드 비용은 없다(저장 용량 기준 비용 **[검증 필요]**).
 
 **조각 크기 수치**
 | 항목 | v1 기본값 | 근거/비고 |
@@ -768,8 +771,8 @@ TXT는 평문으로 같은 네트워크 누구나 읽는다. 민감정보를 넣
 - **한도 판정 기준은 `reserved_bytes`(보내는 기기가 청크를 올리기 전에 하는 예약)**이고, **받는 기기가 보고한 `down_bytes`로 보정**한다. 청크 노드를 읽을 때 받는 기기가 내려받는 바이트(Base64 4/3 팽창·JSON 키 오버헤드 포함, RTDB는 다운로드 대역폭이 과금·한도 기준이라는 가정 **[검증 필요]**)를 센다.
   - 두 카운터 모두 **+10% 가산 계수**를 곱한다(프로토콜·키 이름·재시도 오버헤드 보정, **초기값**, Firebase 콘솔 값과 대조 실험 후 조정, 기획서 실험표).
   - **보정된 사용량** `used = max(reserved_bytes, down_bytes)`. `down_bytes`가 더 크면(예약보다 많이 내려받은 경우) `down_bytes`를 쓴다. **새 예약을 하기 전에 `reserved_bytes`를 `used`까지 끌어올린 뒤** 그 위에 새 예약량을 더한다. `remaining_bytes`(= 9,000,000,000 − `used`)와 아래 80% 경고, 한도 판정은 모두 이 보정값(`used`) 기준이다.
-  - 업로드(up) 바이트는 기록하되(참고) 한도 판정에는 쓰지 않는다.
-- **사용량 예약(청크 올리기 전)**: 보내는 기기는 청크를 올리기 **전에** 자기 몫을 예약한다. 예약 단위는 **5 MB(십진) 블록**이며, 현재 블록을 다 쓰면 다음 블록을 트랜잭션으로 예약한다. 트랜잭션은 `used + 블록 x 1.10`(`used`는 위의 보정값)이 한도(9,000,000,000)를 넘으면 실패하고 `ERR_RELAY_QUOTA`로 이어진다. 전송이 끝나거나 취소되면 쓰지 않은 예약분을 **반환**(값 감소, 음수 증가, 배치)한다. 규칙은 **감소를 허용하고 0 미만을 금지하며 1회 증가량에 상한**을 둔다(파일 바이트 2,200,000,000, 소형 바이트 100,000,000, `msg_count` 30,000). 월 키 `usage/{yyyy-mm}`는 **KST 기준 현재 달 -1 ~ +1**만 쓸 수 있다(6.5 "월 키는 앞으로만"과 함께, 한 번에 5 MB 블록 단위 예약이므로 증가 상한 안이다). **반환은 전송별로 정확해야 한다**: 한 전송이 예약한 가산량(올림 포함)의 합을 넘겨 돌려주지 않으며, 그 전송의 미사용 원본 바이트를 모두 반환하면 반환 합계가 그 전송이 예약한 가산량과 정확히 같다(작게 나눠 여러 번 반환해도 호출마다 올림이 누적되어서는 안 된다).
+  - 업로드(up) 바이트는 `usage/{yyyy-mm}/file/up_bytes`에 기록하되(참고, 음수 금지) 한도 판정에는 쓰지 않는다.
+- **사용량 예약(청크 올리기 전)**: 보내는 기기는 청크를 올리기 **전에** 자기 몫을 예약한다. 예약 단위는 **5 MB(십진) 블록**이며, 현재 블록을 다 쓰면 다음 블록을 트랜잭션으로 예약한다. 트랜잭션은 `used + 블록 x 1.10`(`used`는 위의 보정값)이 한도(9,000,000,000)를 넘으면 실패하고 `ERR_RELAY_QUOTA`로 이어진다. 전송이 끝나거나 취소되면 쓰지 않은 예약분을 **반환**(값 감소, 음수 증가, 배치)한다. 규칙은 **감소를 허용하고 0 미만을 금지하며 1회 증가량에 상한**을 둔다(파일 바이트 2,200,000,000, 소형 바이트 100,000,000, `msg_count` 30,000). 규칙은 **월 합계 상한**도 강제한다: 파일 `reserved_bytes`·`down_bytes`·`up_bytes` 9,900,000,000(= 9,000,000,000 x 1.1), 소형 `bytes` 110,000,000(= 100 MB x 1.1), `msg_count` 33,000(= 30,000 x 1.1). 1.1은 앱의 +10% 가산 계수 여유다. **앱이 이 규칙 상한에 걸려 쓰기가 거부되면 비정상 오류가 아니라 정상 한도 도달로 취급해 `ERR_RELAY_QUOTA`로 처리한다**(상한 쓰기 거부 = 한도 초과). 월 키 `usage/{yyyy-mm}`는 **KST 기준 현재 달 -1 ~ +1**만 쓸 수 있다(6.5 "월 키는 앞으로만"과 함께, 한 번에 5 MB 블록 단위 예약이므로 증가 상한 안이다). **반환은 전송별로 정확해야 한다**: 한 전송이 예약한 가산량(올림 포함)의 합을 넘겨 돌려주지 않으며, 그 전송의 미사용 원본 바이트를 모두 반환하면 반환 합계가 그 전송이 예약한 가산량과 정확히 같다(작게 나눠 여러 번 반환해도 호출마다 올림이 누적되어서는 안 된다).
 - **반영 주기**: 사용량 카운터는 **청크마다 올리지 않는다.** 각 기기가 로컬에 누적하고 **5 MB 쌓이거나 30초가 지나면 1회 트랜잭션**으로 반영한다(`down_bytes`, 예약 반환, `small` 카운터 포함). 앱 종료 때도 한 번 반영한다. 오프라인 중 센 값은 재접속 때 합산한다. 동시성은 트랜잭션으로 처리.
 - **월 경계는 한국 시간(KST, UTC+9) 기준**: `usage/{yyyy-mm}`의 월은 KST다(KST는 서머타임 없음). 기기 시계 오차를 피하려고 월 판정에는 Firebase 서버 시각(`.info/serverTimeOffset`)을 쓴다. 초기화 시각 `reset_at`은 다음 달 1일 00:00 KST의 에포크 ms. **월 키는 앞으로만 간다**: 기기가 이미 본 가장 큰 월보다 이전 월로 계산되는 시각(시계가 거꾸로 감, `serverTimeOffset` 오류, 수동 조작)은 **무시**하고 이미 본 최대 월을 계속 쓴다. 따라서 시계를 지난달로 되돌렸다 되돌려도 사용량이 초기화되지 않는다.
 - 제어 메시지(JSON)도 `small` 카운터에 센다. 정확한 Firebase 청구량과 완전히 같지 않으므로 Firebase 콘솔의 값이 최종 기준이며, 앱 카운트와의 차이를 점검하는 것을 테스트 항목으로 둔다.

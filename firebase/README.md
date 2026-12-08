@@ -1,6 +1,6 @@
 # firebase/ - Realtime Database 보안 규칙 (고정 계정 방식)
 
-- 상태: 규칙은 **Firebase 에뮬레이터(`firebase-tools` + `@firebase/rules-unit-testing`)에서 시험 13개 통과**(실행 방법: `tests/README.md`). **실제 콘솔(운영 DB)에서는 아직 시험하지 않았다**(콘솔 규칙 시험 화면은 `docs/FIREBASE-SETUP.md` 5단계).
+- 상태: 규칙은 **Firebase 에뮬레이터(`firebase-tools` + `@firebase/rules-unit-testing`)에서 시험 20개 통과**(실행 방법: `tests/README.md`). **실제 콘솔(운영 DB)에서는 아직 시험하지 않았다**(콘솔 규칙 시험 화면은 `docs/FIREBASE-SETUP.md` 5단계).
 - 근거: `protocol/LB-PROTOCOL-v1.md` 6장(경로 구조 6.3, 삭제 6.4, 사용량 6.5, 보안 6.7). 경로 구조는 6.3 그대로이고 **권한 모델만 단순화**했다.
 - 대상: 프로젝트 `linkbridge-233ce`, DB `https://linkbridge-233ce-default-rtdb.asia-southeast1.firebasedatabase.app`. 콘솔에서 하는 일은 `docs/FIREBASE-SETUP.md`.
 - Cloud Functions 없이 앱과 규칙만으로 동작한다(서버 쪽 함수 없음).
@@ -10,7 +10,7 @@
 - 사용자가 콘솔에서 **이메일/비밀번호 계정 1개**를 만들고, 모든 기기(폰, 노트북)가 이 계정으로 로그인한다. 익명 로그인은 끈다.
 - 규칙은 **그 계정의 UID만** 허용한다: `auth != null && auth.uid === '__OWNER_UID__'`. `database.rules.json`의 `__OWNER_UID__`를 콘솔에서 복사한 실제 UID로 바꿔 게시한다(저장소 파일에는 UID를 쓰지 않는다).
 - 다른 UID(다른 계정, 옛 익명 계정), 로그인 안 한 사람은 모든 경로에서 읽기·쓰기가 거부된다.
-- **기기 구분은 앱 안의 기기 ID와 종단 암호화(6.7)로 한다.** 같은 계정이므로 규칙은 "어느 기기가 썼는지"를 검사하지 않는다. 이전의 `peers`(허용 UID 목록) 기반 판정과 `presence.relay_uid` 주인 판정은 쓰지 않는다. (`peers`·`relay_uid` 경로와 필드는 6.3 호환을 위해 남겨 두었으며, `relay_uid`는 로그인한 UID와 같아야 한다.)
+- **기기 구분은 앱 안의 기기 ID와 종단 암호화(6.7)로 한다.** 같은 계정이므로 규칙은 "어느 기기가 썼는지"를 검사하지 않는다. 이전의 `peers`(허용 UID 목록) 기반 판정과 `presence.relay_uid` 주인 판정은 쓰지 않는다. (`peers`·`relay_uid` 경로와 필드는 6.3 호환을 위해 남겨 두었다. `relay_uid`는 선택이며 있으면 1~128자 문자열만 검사한다.)
 - **분실 기기 차단**: 콘솔에서 그 계정의 비밀번호를 바꾼다. 이미 발급된 로그인 토큰은 최대 약 1시간 유효하다(Firebase 토큰 수명). 즉시 차단이 필요하면 콘솔에서 해당 사용자의 세션 폐기/계정 비활성화 후 재활성화를 한다 **[검증 필요: 콘솔 메뉴 이름]**. 앱 쪽 키 교체(`ke` 증가, 4.8)와 함께 쓴다.
 - 앱이 쓸 로그인은 이메일/비밀번호다. 비밀번호는 각 기기에서 앱이 한 번 물어본다.
 
@@ -20,17 +20,20 @@
 |---|---|---|---|
 | 루트, `/v1` | 금지 | 금지 | 기본 거부. `/v1/transfers`, `/v1/transfers/{id}`, `chunks` 상위 읽기도 거부(실수로 상위를 listen해 청크가 통째로 내려오는 것을 막음) |
 | `devices/$did` | | | `$did`는 소문자 UUID |
-| `devices/$did/presence` | 소유 UID | 소유 UID | `online`(불리언), `last_seen`(숫자), `relay_uid`(= 로그인 UID). 다른 필드 금지 |
+| `devices/$did/presence` | 소유 UID | 소유 UID | `online`(불리언), `last_seen`(숫자), `relay_uid`(선택, 1~128자 문자열). 다른 필드 금지 |
 | `devices/$did/peers/$uid` | 소유 UID | 소유 UID | 값 `true`, 키 길이 1~128. **개수 상한은 규칙에 없음**(아래 3장) |
-| `devices/$did/inbox/$key` | 소유 UID(inbox 단위) | 만들기와 지우기만(덮어쓰기 금지) | 키는 푸시 키 형식, `from`(UUID), `exp`(0 초과, 현재+25시간 이하), `ke`(1~2^31-1), `n`(16자), `ct`(1~90,000자) |
+| `devices/$did/inbox/$key` | 소유 UID(inbox 단위) | 만들기와 지우기만(덮어쓰기 금지) | 키는 푸시 키 형식, `from`(UUID), `exp`(0 초과, 현재+25시간 이하), `ke`(1~4,294,967,295 = u32 최대), `n`(16자), `ct`(1~90,000자) |
 | `transfers/$tid` | 금지(상위) | 지우기만(전체 삭제) | `$tid`는 소문자 UUID |
 | `transfers/$tid/meta` | 소유 UID | 만들기와 지우기만 | `from`, `to`(서로 다른 UUID), `total_size` 0~2,000,000,000, `chunk_size` 65,536~524,288, `chunk_count` 0~4,194,304, `created`(현재 -48시간 ~ +10분). 파일 이름 필드 없음 |
-| `transfers/$tid/avail/$fi` | 소유 UID | 소유 UID | `$fi`는 1~3자리 숫자, `last`는 0 이상 `meta.chunk_count` 미만, `up` 숫자 |
+| `transfers/$tid/avail`, `avail/$fi` | 소유 UID(**`avail` 노드 상위 listen 가능**) | 소유 UID(`$fi`) | `$fi`는 1~3자리 숫자, `last`는 0 이상 `meta.chunk_count` 미만, `up` 숫자 |
 | `transfers/$tid/chunks/$ck` | 소유 UID(**노드 하나씩만**) | 소유 UID(덮어쓰기·지우기 허용) | **같은 transfer의 `meta`가 있어야 함**(없거나 지워졌으면 거부). 키 `{파일}_{청크}`, 청크 번호 **자릿수가 `chunk_count`의 자릿수 이하**, `salt` 24자, `ct` 1~1,000,000자 |
-| `transfers/$tid/ack/$fi` | 소유 UID | 소유 UID | `through`는 -1 이상 `meta.chunk_count` 미만 |
+| `transfers/$tid/ack`, `ack/$fi` | 소유 UID(**`ack` 노드 상위 listen 가능**) | 소유 UID(`$fi`) | `through`는 -1 이상 `meta.chunk_count` 미만 |
+| `index/$did/$tid` | 소유 UID(`index/$did` 노드부터, **목록 listen 가능**. `index` 전체는 거부) | 만들기와 지우기만 | 받는 기기별 정리 색인 `{created}`(meta.created와 같은 범위). **같은 update에서 `transfers/$tid/meta.to`가 `$did`와 같을 때만** 생성 가능. 청크를 포함하지 않아 listen해도 청크가 내려오지 않는다 |
 | `usage/$ym` | 소유 UID | 아래 | `$ym`는 `yyyy-mm`이면서 **한국 시간 기준 현재 달 -1 ~ +1**(규칙의 `now`와 월별 시각 표로 비교) |
-| `usage/$ym/file`, `small`, `devices/$did` | | 소유 UID | 값은 숫자, **0 이상**, 월 상한 이내, **한 번에 늘 수 있는 양 상한**(파일 바이트 2,200,000,000, `msg_count` 30,000, 소형 바이트 100,000,000). 처음 쓰는 값도 같은 상한. **줄이는 것(반환)은 허용**(0 미만만 금지) |
+| `usage/$ym/file`, `small`, `devices/$did` | | 소유 UID | 값은 숫자, **0 이상**, **월 상한 이내**(파일 `reserved_bytes`·`down_bytes`·`up_bytes`(기록용) 9,900,000,000, 소형 `bytes` 110,000,000, `msg_count` 33,000, 아래 수치 이유 참고), **한 번에 늘 수 있는 양 상한**(파일 바이트 2,200,000,000, `msg_count` 30,000, 소형 바이트 100,000,000). 처음 쓰는 값도 같은 상한. **줄이는 것(반환)은 허용**(0 미만만 금지) |
 | `projects` | 금지 | 금지 | 6.8 예약 |
+
+**월 상한 수치의 이유**: 규격 6.5의 앱 한도는 파일 9 GB(십진 9,000,000,000), 소형 100 MB·30,000건이다. 앱은 여기에 +10% 가산 계수를 곱해 세므로(reserved_bytes에 이미 가산된 값이 쌓임) 규칙 상한은 **한도 x 1.1**(9,900,000,000 / 110,000,000 / 33,000)로 둔다. 앱 한도 판정이 먼저 작동하고, 규칙은 앱이 고장·우회될 때의 마지막 안전망이다(예전 100 GB·1천만 건은 실제로 아무것도 막지 못했다). **앱이 이 상한에 걸려 쓰기가 거부되면 정상 한도 오류(`ERR_RELAY_QUOTA`)로 처리한다**(규격 6.5). 1회 증가 상한은 그대로 유지한다.
 
 규칙이 막은 5가지 결함(연구개발 점검)과 대응:
 
@@ -50,9 +53,10 @@
 6. **`peers` 개수 상한은 규칙에 없다**(`numChildren` 미지원). 앱이 16개 이하로 관리한다.
 7. **월 키 표는 2035-12까지** 들어 있다(`tests/gen-rules.js`의 `LAST`). 그 전에 규칙을 다시 생성해 게시해야 한다. 시작 월은 2026-11이다.
 8. 사용량 한도 판정, 80% 경고, 월 경계는 앱 로직이다(6.5).
-9. DB의 숫자 필드는 JSON 숫자(2^53 미만)다(6.3 표기 규칙).
-10. App Check는 켜지 않는다(콘솔 안내 참고).
+9. **이미 있는 `meta`·`inbox` 재작성과 이미 지운 `transfers/{id}` 재삭제는 `permission_denied`다**(규격 6.4 멱등: 앱이 성공으로 취급). 규칙이 "있었는지"를 알려주지 않으므로 앱이 판단한다.
+10. DB의 숫자 필드는 JSON 숫자(2^53 미만)다(6.3 표기 규칙).
+11. App Check는 켜지 않는다(콘솔 안내 참고).
 
 ## 4. 시험 (에뮬레이터)
 
-`tests/README.md` 참고. 13개 시험이 허용(소유 UID 정상 흐름, 이전·다음 달 사용량)과 거부(다른 UID, 로그아웃, 크기 상한, 청크 키, 삭제된 transfer, 음수, 월 키, 증가 상한, 목록 읽기)를 함께 확인한다. 규칙을 바꾸면 전부 다시 통과시킨 뒤에만 콘솔에 게시한다.
+`tests/README.md` 참고. 20개 시험이 허용(소유 UID 정상 흐름, 이전·다음 달 사용량, `ack`·`avail` 상위 listen, 색인 listen·삭제, `relay_uid` 없는 presence, `ke` u32 최대, `up_bytes`, 월 상한 경계)과 거부(다른 UID, 로그아웃, 크기 상한, 청크 키, 삭제된 transfer, 음수, 월 키, 증가 상한, 월 상한 초과, 청크 상위·목록 읽기, 멱등 재작성·재삭제)를 함께 확인한다. 규칙을 바꾸면 전부 다시 통과시킨 뒤에만 콘솔에 게시한다.
