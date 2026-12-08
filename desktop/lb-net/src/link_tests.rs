@@ -339,9 +339,14 @@ impl Wire {
                 .checked_duration_since(Instant::now())
                 .filter(|d| !d.is_zero())
                 .ok_or("timeout")?;
-            self.sock
+            // 맥은 상대가 이미 닫은 소켓에 읽기 시간 제한을 걸면 InvalidInput(EINVAL)을 돌려준다: 닫힘으로 본다.
+            if self
+                .sock
                 .set_read_timeout(Some(left.min(Duration::from_millis(200))))
-                .unwrap();
+                .is_err()
+            {
+                return Err("closed".into());
+            }
             let mut tmp = [0u8; 4096];
             match self.io.read(&mut tmp) {
                 Ok(0) => return Err("closed".into()),
@@ -454,6 +459,18 @@ impl PhoneServer {
                     let mut tls = StreamOwned::new(conn, tcp);
                     while tls.conn.is_handshaking() {
                         if tls.conn.complete_io(&mut tls.sock).is_err() {
+                            // 알림을 보낸 뒤 바로 닫으면 Windows/맥은 RST로 알림을 지워 버린다(상대가 읽기 전에).
+                            // 보낸 쪽을 먼저 닫고(FIN) 상대가 읽을 시간을 준다.
+                            let _ = tls.sock.shutdown(std::net::Shutdown::Write);
+                            let _ = tls.sock.set_read_timeout(Some(Duration::from_millis(300)));
+                            let mut sink = [0u8; 512];
+                            let until = Instant::now() + Duration::from_secs(1);
+                            while Instant::now() < until {
+                                match std::io::Read::read(&mut tls.sock, &mut sink) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {}
+                                }
+                            }
                             return None;
                         }
                     }
@@ -2177,7 +2194,9 @@ fn peer_unpair_notice_is_made_before_the_ack_even_if_the_ack_cannot_be_sent() {
     let mut w = Wire::connect(&env, &phone).unwrap();
     let uid = random_uuid().unwrap();
     unpair_frame(&mut w, &uid, 2);
-    let _ = w.sock.shutdown(std::net::Shutdown::Both);
+    // 보낸 쪽만 닫고(FIN) 잠깐 둔다: 바로 양쪽을 닫으면 Windows가 RST로 아직 안 읽힌 UNPAIR를 지운다(시험의 경합).
+    let _ = w.sock.shutdown(std::net::Shutdown::Write);
+    std::thread::sleep(Duration::from_millis(300));
     drop(w);
     env.wait_event(seq, 5, |e| matches!(e, LinkEvent::PeerUnpaired { .. }));
     assert!(env
