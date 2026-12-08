@@ -116,12 +116,15 @@ object LbTls {
                 applyAlpn(s, alpn)
                 return try {
                     s.startHandshake()
+                    alpnGate(s, tm)?.let { throw AlpnGateFailure(it) } // 합의 안 된 연결로는 1바이트도 안 읽고 안 쓴다
                     val r = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8))
                     val line = r.readLine()
                     val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
                     if (line != HELLO) throw SSLException("unexpected hello")
                     w.write("OK ${tm.lastPeerFingerprintHex?.take(8)}\n"); w.flush()
                     success(s, tm)
+                } catch (g: AlpnGateFailure) {
+                    g.result
                 } catch (e: Exception) {
                     classify(e, tm)
                 } finally {
@@ -158,18 +161,39 @@ object LbTls {
             applyAlpn(s, alpn)
             return try {
                 s.startHandshake()
+                alpnGate(s, tm)?.let { throw AlpnGateFailure(it) } // 합의 안 된 연결로는 1바이트도 안 읽고 안 쓴다
                 val w = OutputStreamWriter(s.outputStream, Charsets.UTF_8)
                 w.write("$HELLO\n"); w.flush()
                 val line = BufferedReader(InputStreamReader(s.inputStream, Charsets.UTF_8)).readLine()
                     ?: throw SSLException("server closed")
                 if (!line.startsWith("OK")) throw SSLException("unexpected reply")
                 success(s, tm)
+            } catch (g: AlpnGateFailure) {
+                g.result
             } catch (e: Exception) {
                 classify(e, tm)
             } finally {
                 runCatching { s.close() }
             }
         }
+    }
+
+    private class AlpnGateFailure(val result: TlsResult) : RuntimeException()
+
+    /** 핸드셰이크 직후 호출: ALPN이 합의됐으면 null, 아니면 실패 결과(데이터 송수신 전에 중단). */
+    private fun alpnGate(s: SSLSocket, tm: PinnedTrustManager): TlsResult? =
+        if (negotiatedAlpn(s) == null) alpnFailure(s, tm) else null
+
+    private fun negotiatedAlpn(s: SSLSocket): String? =
+        listOf(
+            runCatching { org.conscrypt.Conscrypt.getApplicationProtocol(s) }.getOrNull(),
+            runCatching { s.applicationProtocol }.getOrNull(),
+            runCatching { s.handshakeApplicationProtocol }.getOrNull(),
+        ).firstOrNull { !it.isNullOrEmpty() }
+
+    private fun alpnFailure(s: SSLSocket, tm: PinnedTrustManager): TlsResult {
+        val diag = "소켓=${s.javaClass.simpleName}, 암호=${s.session.cipherSuite}"
+        return TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨, 데이터 교환 전에 중단 [$diag]")
     }
 
     private fun success(s: SSLSocket, tm: PinnedTrustManager): TlsResult {
