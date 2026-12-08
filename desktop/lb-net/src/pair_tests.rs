@@ -198,7 +198,12 @@ impl Cli {
         let mut last = String::new();
         for _ in 0..6 {
             match Self::connect_alpn_once(addr, id, sender, pin, alpn) {
-                Err(e) if e.contains("reset") || e.contains("end of file") => {
+                Err(e)
+                    if e.contains("reset")
+                        || e.contains("end of file")
+                        || e.contains("os error 10053")
+                        || e.contains("os error 10054") =>
+                {
                     last = e;
                     std::thread::sleep(Duration::from_millis(60));
                 }
