@@ -74,6 +74,8 @@ pub struct PairingMode<C: Clock> {
     sas_since: u64,
     local_ok: bool,
     peer_ok: bool,
+    /// 이번 PAIR_REQUEST가 이미 등록된 기기의 교체(다시 등록)인지. 교체는 8대여도 허용하고 기기 수를 늘리지 않는다.
+    replacing: bool,
 }
 
 impl<C: Clock> PairingMode<C> {
@@ -89,6 +91,7 @@ impl<C: Clock> PairingMode<C> {
             sas_since: 0,
             local_ok: false,
             peer_ok: false,
+            replacing: false,
         }
     }
 
@@ -106,6 +109,7 @@ impl<C: Clock> PairingMode<C> {
         self.failures = 0;
         self.local_ok = false;
         self.peer_ok = false;
+        self.replacing = false;
         Ok(())
     }
 
@@ -192,17 +196,29 @@ impl<C: Clock> PairingMode<C> {
     /// 보내고 새 기기의 PAIR_REVEAL을 기다린다.
     /// (TLS 키와 다르면 `bind_pair_key`가 `AuthFailed`를 돌려주므로 이 함수에 도달하지 않는다.
     /// 호출 측은 연결을 닫고 `on_connection_closed`를 부른다. 코드 실패 횟수에는 세지 않는다.)
-    pub fn on_pair_request(&mut self, _key: &TlsBoundKey) -> Result<(), ErrorCode> {
+    pub fn on_pair_request(&mut self, key: &TlsBoundKey) -> Result<(), ErrorCode> {
+        self.on_pair_request_for(key, false)
+    }
+
+    /// [`on_pair_request`](Self::on_pair_request)와 같지만, 요청한 `device_id`가 **이미 등록된 기기**
+    /// (다시 등록 = 교체)이면 `replaces_existing`을 `true`로 넘긴다. 교체는 8대여도 허용하고
+    /// 기기 수를 늘리지 않는다. 새 기기이고 이미 8대면 `DeviceLimit`(2008)이다(규격 4.7).
+    pub fn on_pair_request_for(
+        &mut self,
+        _key: &TlsBoundKey,
+        replaces_existing: bool,
+    ) -> Result<(), ErrorCode> {
         if let Some(e) = self.check_timeouts() {
             return Err(e);
         }
         if self.stage != Stage::Connected {
             return Err(ErrorCode::PairNotInMode);
         }
-        if self.paired_count >= MAX_DEVICES {
+        if !replaces_existing && self.paired_count >= MAX_DEVICES {
             self.finish(EndReason::DeviceLimit);
             return Err(ErrorCode::DeviceLimit);
         }
+        self.replacing = replaces_existing;
         self.stage = Stage::AwaitingReveal;
         Ok(())
     }
@@ -253,7 +269,9 @@ impl<C: Clock> PairingMode<C> {
 
     fn evaluate(&mut self) -> Progress {
         if self.local_ok && self.peer_ok {
-            self.paired_count = self.paired_count.saturating_add(1);
+            if !self.replacing {
+                self.paired_count = self.paired_count.saturating_add(1);
+            }
             self.finish(EndReason::Completed);
             Progress::Completed
         } else {

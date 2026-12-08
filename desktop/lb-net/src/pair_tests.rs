@@ -27,6 +27,7 @@ fn fast() -> Timing {
         handshake: Duration::from_secs(3),
         header: Duration::from_millis(800),
         body: Duration::from_secs(2),
+        first_request: Duration::from_secs(3),
         idle: Duration::from_secs(3),
         ack: Duration::from_secs(2),
         write: Duration::from_secs(2),
@@ -58,7 +59,6 @@ fn add_old_devices(store: &AppStore, n: usize) {
                     fp: "00".repeat(32),
                     key_epoch: 1,
                     paired_at: 1,
-                    relay_key_acked: true,
                 },
                 &[9u8; 32],
             )
@@ -186,7 +186,29 @@ struct Cli {
 }
 
 impl Cli {
+    /// 서버는 같은 IP의 미완료 핸드셰이크를 1개만 받으므로, 바로 앞 연결의 정리와 겹쳐 끊기면
+    /// (reset/EOF) 잠깐 뒤 다시 시도한다. 인증서·ALPN 거부 같은 다른 실패는 그대로 돌려준다.
     fn connect_alpn(
+        addr: SocketAddr,
+        id: &Identity,
+        sender: [u8; 16],
+        pin: Option<[u8; 32]>,
+        alpn: &[u8],
+    ) -> Result<Cli, String> {
+        let mut last = String::new();
+        for _ in 0..6 {
+            match Self::connect_alpn_once(addr, id, sender, pin, alpn) {
+                Err(e) if e.contains("reset") || e.contains("end of file") => {
+                    last = e;
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                other => return other,
+            }
+        }
+        Err(last)
+    }
+
+    fn connect_alpn_once(
         addr: SocketAddr,
         id: &Identity,
         sender: [u8; 16],
@@ -495,7 +517,6 @@ fn full_success_with(e: &Env, dev: Dev, pin: Option<[u8; 32]>) -> ((Dev, [u8; 32
     let st = e.wait_state("done", 5);
     let r = st.result.unwrap();
     assert!(r.ok, "{r:?}");
-    assert!(r.warning.is_none(), "{r:?}");
     ((run.dev, key), epoch)
 }
 
@@ -514,7 +535,6 @@ fn full_flow_manual_path_without_pin() {
     assert_eq!(d.fp, dev.id.fingerprint_hex());
     assert_eq!(STANDARD.decode(&d.spki).unwrap(), dev.id.spki_der);
     assert_eq!(d.key_epoch, 1);
-    assert!(d.relay_key_acked);
     assert_eq!(e.store.relay_key(&d.device_id).unwrap(), Some(key));
     // 모드는 끝났고 포트는 닫힌다.
     assert!(e.session.is_ended());
@@ -551,21 +571,164 @@ fn repairing_same_device_replaces_record_and_raises_epoch() {
 }
 
 #[test]
-fn missing_relay_key_ack_registers_device_but_warns() {
+fn delete_then_reregister_keeps_epoch_rising_and_device_id_is_case_normalized() {
     let e = env();
+    let (dev, _) = full_success(&e, None);
+    let id = dev.id_str.clone();
+    // 다시 등록 -> epoch 2
+    let e2 = start_env(e.store.clone(), fast(), true, 5_000_000);
+    let (dev, _) = full_success_with(&e2, dev, None).0;
+    assert_eq!(e.store.devices().unwrap()[0].key_epoch, 2);
+    // 대문자 ID로 지워도 지워지고 하한(2)이 남는다.
+    assert!(e.store.remove_device(&id.to_uppercase()).unwrap());
+    assert!(e.store.devices().unwrap().is_empty());
+    assert_eq!(e.store.revoked().unwrap()[0].key_epoch, 2);
+    // 다시 등록하면 3(하한+1): 폰이 옛 epoch를 기억해도 작아지지 않는다. PAIR_REQUEST는 대문자 ID로.
+    let e3 = start_env(e.store.clone(), fast(), true, 9_000_000);
+    let upper = Dev {
+        id_str: id.to_uppercase(),
+        id: dev.id,
+        id_bytes: dev.id_bytes,
+    };
+    let (_, epoch) = full_success_with(&e3, upper, None);
+    assert_eq!(epoch, 3);
+    let l = e.store.devices().unwrap();
+    assert_eq!(l.len(), 1);
+    assert_eq!(l[0].key_epoch, 3);
+    assert_eq!(l[0].device_id, id, "소문자로 저장");
+    assert!(e.store.revoked().unwrap().is_empty());
+}
+
+/// SAS까지 마치고 서버의 RELAY_KEY를 받은 상태(아직 응답하지 않음).
+fn to_relay_key(e: &Env) -> (Run, Header, u32, [u8; 32]) {
     let mut run = drive(e.addr, Dev::new(), &e.code(), None, Fault::default()).unwrap();
     e.wait_state("sas", 5);
-    let eid = existing_id(&e);
+    let eid = existing_id(e);
     e.session.decide_sas(true).unwrap();
     run.send_confirm(&eid);
     run.recv_server_confirm(&eid);
-    let _ = run.recv_relay_key(false); // 응답하지 않고
-    drop(run); // 닫는다
-    let st = e.wait_state("done", 8);
+    let (h, m) = run.cli.recv().expect("RELAY_KEY");
+    let Message::RelayKey(rk) = m else {
+        panic!("RELAY_KEY 아님")
+    };
+    let key = rk.key_bytes().unwrap();
+    (run, h, rk.key_epoch, key)
+}
+
+impl Run {
+    fn send_ack(&mut self, in_reply_to: u64, ok: bool) {
+        self.cli.rid += 1;
+        let rid = self.cli.rid;
+        self.cli.send_at(
+            rid,
+            MsgType::RelayKey,
+            Flags::control().with_response(),
+            &Message::RelayKeyAck(RelayKeyAck { ok, in_reply_to }),
+        );
+    }
+}
+
+/// 실패한 등록: 아무것도 저장하지 않았고(목록·인터넷 중계 준비 값·삭제 기록) 화면 문구에 원문이 없다.
+fn assert_nothing_saved(e: &Env, dev_id: &str, key: &[u8; 32]) -> PairResult {
+    let st = e.wait_state("failed", 8);
     let r = st.result.unwrap();
+    assert!(!r.ok);
+    assert!(r.device.is_none());
+    assert!(e.store.devices().unwrap().is_empty(), "저장되면 안 됨");
+    assert_eq!(
+        e.store.relay_key(dev_id).unwrap(),
+        None,
+        "중계 비밀도 남기면 안 됨"
+    );
+    assert!(e.store.revoked().unwrap().is_empty());
+    let json = serde_json::to_string(&e.session.status()).unwrap();
+    assert!(!json.contains(&STANDARD.encode(key)));
+    assert!(!json.contains("detail"), "내부 원인은 화면용 JSON에 없다");
+    assert!(
+        !r.message.chars().any(|c| c.is_ascii_digit()),
+        "숫자 오류코드 없음: {}",
+        r.message
+    );
+    assert!(
+        r.message.contains("아무것도 저장하지 않았어요"),
+        "{}",
+        r.message
+    );
+    r
+}
+
+#[test]
+fn nothing_is_saved_until_the_phone_acks_relay_key() {
+    let e = env();
+    let (mut run, h, epoch, key) = to_relay_key(&e);
+    assert_eq!(epoch, 1);
+    // 응답 전: 저장 없음, 화면은 마무리 대기 상태.
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(e.store.devices().unwrap().is_empty());
+    assert_eq!(e.store.relay_key(&run.dev.id_str).unwrap(), None);
+    assert_eq!(e.session.status().state, "finishing");
+    run.send_ack(h.request_id, true);
+    let r = e.wait_state("done", 5).result.unwrap();
     assert!(r.ok);
-    assert!(r.warning.is_some());
-    assert!(!e.store.devices().unwrap()[0].relay_key_acked);
+    assert_eq!(e.store.devices().unwrap().len(), 1);
+    assert_eq!(e.store.relay_key(&run.dev.id_str).unwrap(), Some(key));
+}
+
+#[test]
+fn closing_without_relay_key_ack_saves_nothing() {
+    let e = env();
+    let (run, _h, _ep, key) = to_relay_key(&e);
+    let id = run.dev.id_str.clone();
+    drop(run);
+    let r = assert_nothing_saved(&e, &id, &key);
+    assert!(r.message.contains("확인해 주지 않아서"));
+    assert!(r.detail.is_some());
+}
+
+#[test]
+fn silence_after_relay_key_times_out_and_saves_nothing() {
+    let e = env();
+    let (run, _h, _ep, key) = to_relay_key(&e); // 연결은 열어 둔 채 가만히 있는다(ack 2초)
+    let id = run.dev.id_str.clone();
+    assert_nothing_saved(&e, &id, &key);
+    drop(run);
+}
+
+#[test]
+fn relay_key_ack_false_saves_nothing() {
+    let e = env();
+    let (mut run, h, _ep, key) = to_relay_key(&e);
+    run.send_ack(h.request_id, false);
+    let id = run.dev.id_str.clone();
+    let r = assert_nothing_saved(&e, &id, &key);
+    assert!(r.message.contains("받지 못했다고"));
+}
+
+#[test]
+fn error_or_wrong_reply_to_relay_key_saves_nothing() {
+    let e = env();
+    let (mut run, h, _ep, key) = to_relay_key(&e);
+    let id = run.dev.id_str.clone();
+    run.send_ack(h.request_id + 999, true); // 다른 요청에 대한 응답
+    assert_nothing_saved(&e, &id, &key);
+    drop(run);
+    let e = env();
+    let (mut run, h, _ep, key) = to_relay_key(&e);
+    let id = run.dev.id_str.clone();
+    run.cli.send(
+        MsgType::Error,
+        &Message::Error(ErrorMsg::new(ErrorCode::AuthFailed, h.request_id, "x")),
+    );
+    assert_nothing_saved(&e, &id, &key);
+}
+
+#[test]
+fn cancel_while_waiting_for_ack_saves_nothing() {
+    let e = env();
+    let (run, _h, _ep, _key) = to_relay_key(&e);
+    e.session.cancel();
+    assert!(e.store.devices().unwrap().is_empty());
+    assert_eq!(e.store.relay_key(&run.dev.id_str).unwrap(), None);
 }
 
 // ───────────────────────── 코드 시도·만료 ─────────────────────────
@@ -1075,6 +1238,8 @@ fn idle_tcp_connections_are_bounded_and_do_not_block_a_real_client() {
     std::thread::sleep(Duration::from_millis(200));
     assert!(e.session.active_connections() <= MAX_CONNS);
     drop(idle);
+    // 아직 받지 못한 대기열 연결이 정리될 시간을 준다(같은 IP의 핸드셰이크는 1개씩만 처리한다).
+    std::thread::sleep(Duration::from_millis(400));
     e.wait_idle_conns();
     full_success(&e, None);
 }
@@ -1190,7 +1355,7 @@ fn slow_body_is_cut_by_body_limit() {
 #[test]
 fn silent_connection_is_cut_by_idle_limit() {
     let mut t = fast();
-    t.idle = Duration::from_millis(700);
+    t.first_request = Duration::from_millis(700);
     let e = env_with(0, t, true);
     let mut cli = Cli::connect(e.addr, &Dev::new(), None).unwrap();
     assert_eq!(cli.expect_error(), 1010);
@@ -1271,13 +1436,254 @@ fn reveal_with_wrong_direction_fields_is_malformed_and_not_counted() {
 // ───────────────────────── 기기 상한·정보 ─────────────────────────
 
 #[test]
-fn device_limit_blocks_start() {
+fn eight_devices_still_start_and_a_new_phone_gets_2008() {
     let store = new_store("lim");
     add_old_devices(&store, 8);
-    let err = PairSession::start(store, test_opts(fast(), true))
+    let e = start_env(store, fast(), true, 1_000_000);
+    assert!(e.info.at_limit);
+    let r = drive(e.addr, Dev::new(), &e.code(), None, Fault::default());
+    assert_eq!(r.err().unwrap(), "ERR 2008");
+    let st = e.wait_state("failed", 5);
+    let r = st.result.unwrap();
+    assert!(r.message.contains("8대"));
+    assert!(!r.message.contains("2008"));
+    assert_eq!(e.store.devices().unwrap().len(), 8);
+}
+
+#[test]
+fn eight_devices_allow_re_registering_the_same_device_id() {
+    let store = new_store("lim2");
+    add_old_devices(&store, 7);
+    let dev = Dev::new();
+    store
+        .add_device(
+            DeviceRecord {
+                device_id: dev.id_str.to_uppercase(),
+                name: "옛 이름".into(),
+                platform: "android".into(),
+                spki: "AA==".into(),
+                fp: "00".repeat(32),
+                key_epoch: 1,
+                paired_at: 1,
+            },
+            &[9u8; 32],
+        )
+        .unwrap();
+    assert_eq!(store.device_count().unwrap(), 8);
+    let e = start_env(store, fast(), true, 1_000_000);
+    let ((_, key), epoch) = full_success_with(&e, dev, None);
+    assert_eq!(epoch, 2);
+    assert_eq!(
+        e.store.device_count().unwrap(),
+        8,
+        "교체는 기기 수를 늘리지 않는다"
+    );
+    let d = e
+        .store
+        .devices()
+        .unwrap()
+        .into_iter()
+        .find(|d| d.name == "시험 폰")
+        .unwrap();
+    assert_eq!(e.store.relay_key(&d.device_id).unwrap(), Some(key));
+}
+
+#[test]
+fn broken_identity_start_fails_with_plain_message() {
+    let store = new_store("broken");
+    store.load_or_create_identity("PC").unwrap();
+    let dir = tmpdir("broken2");
+    // 보안 저장소를 비운 같은 폴더를 새로 연다.
+    let s2 = Arc::new(
+        AppStore::open(&dir, Arc::new(DirSecrets::new(dir.join("sec")).unwrap())).unwrap(),
+    );
+    std::fs::write(
+        dir.join("self.json"),
+        br#"{"version":1,"device_id":"5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b","name":"PC"}"#,
+    )
+    .unwrap();
+    let err = PairSession::start(s2, test_opts(fast(), true))
         .err()
         .unwrap();
-    assert!(err.contains("8대"), "{err}");
+    assert_eq!(err, ERR_IDENTITY_BROKEN);
+}
+
+// ───────────────────────── 점유·소유권·시계·이름 ─────────────────────────
+
+#[test]
+fn clean_peer_name_strips_hidden_characters_and_cuts_on_char_boundary() {
+    assert_eq!(clean_peer_name("  철수\u{0007}의 폰\n "), "철수의 폰");
+    // 방향 제어·제로폭·줄/문단 구분 제거
+    let evil = "A\u{202E}B\u{202A}\u{202B}\u{202C}\u{202D}\u{2066}\u{2067}\u{2068}\u{2069}C\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}D\u{FEFF}E\u{2028}F\u{2029}G";
+    assert_eq!(clean_peer_name(evil), "ABCDEFG");
+    assert_eq!(clean_peer_name("\u{200B}\u{202E} "), "이름 없는 기기");
+    // 64바이트를 문자 경계에서 자른다(한글 3바이트 x 22 = 66 -> 21자 63바이트).
+    let long = "가".repeat(22);
+    let c = clean_peer_name(&long);
+    assert_eq!(c.len(), 63);
+    assert!(long.starts_with(&c));
+    let emoji = "😀".repeat(20); // 4바이트 x 16 = 64
+    assert_eq!(clean_peer_name(&emoji).len(), 64);
+    // 자른 끝의 공백은 남기지 않는다.
+    let sp = format!("{}{}", "a".repeat(63), " b");
+    assert_eq!(clean_peer_name(&sp), "a".repeat(63));
+}
+
+#[test]
+fn hostile_name_in_request_is_cleaned_in_status_and_store() {
+    let e = env();
+    let dev = Dev::new();
+    let mut cli = Cli::connect(e.addr, &dev, None).unwrap();
+    let req = Message::PairRequest(PairRequest {
+        device_id: dev.id_str.clone(),
+        name: "\u{202E}폰\u{200B}A".into(),
+        platform: Platform::Android,
+        public_key: STANDARD.encode(&dev.id.spki_der),
+        key_alg: KeyAlg::P256,
+        relay_uid: None,
+        ts: None,
+    });
+    cli.send(MsgType::PairRequest, &req);
+    let _ = cli.recv().unwrap();
+    let st = e.wait_state("checking", 5);
+    assert_eq!(st.peer_name.as_deref(), Some("폰A"));
+}
+
+#[test]
+fn stale_connection_cannot_change_the_mode_of_a_newer_one() {
+    let e = env();
+    let sh = e.session.sh.clone();
+    let a = sh.claim_slot().unwrap();
+    // 아직 PAIR_REQUEST를 안 보낸 A는 새 연결 B에게 밀린다.
+    let b = sh.claim_slot().unwrap();
+    assert_ne!(a, b);
+    assert_eq!(sh.mode().stage(), Stage::Connected);
+    // 늦게 정리하는 A는 모드를 건드리지 못한다.
+    sh.release_slot(a);
+    assert_eq!(sh.mode().stage(), Stage::Connected, "남의 연결 상태를 바꿈");
+    assert_eq!(sh.owner.load(Ordering::SeqCst), b);
+    // 소유자 B가 닫으면 대기로 돌아간다.
+    sh.release_slot(b);
+    assert_eq!(sh.mode().stage(), Stage::Listening);
+    // 요청을 보낸 연결은 밀리지 않는다(BUSY).
+    let c = sh.claim_slot().unwrap();
+    sh.mark_requested(c).unwrap();
+    assert_eq!(sh.claim_slot().unwrap_err(), ErrorCode::PairBusy);
+    assert_eq!(sh.owner.load(Ordering::SeqCst), c);
+}
+
+#[test]
+fn connection_that_never_sends_a_request_is_evicted_by_a_real_phone() {
+    let e = env();
+    let mut stray = Cli::connect(e.addr, &Dev::new(), None).unwrap(); // TLS까지만, 요청 없음
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(e.session.status().state, "connected");
+    full_success(&e, None); // 진짜 폰이 들어와 끝까지 등록된다.
+    assert!(e.session.status().other_attempts >= 1);
+    // 밀려난 연결은 닫혔다.
+    stray.expect_closed();
+}
+
+#[test]
+fn busy_and_eviction_are_counted_for_the_screen() {
+    let e = env();
+    let d1 = Dev::new();
+    let mut c1 = Cli::connect(e.addr, &d1, None).unwrap();
+    request(&mut c1, &d1, &d1.id.spki_der);
+    let _ = c1.recv().unwrap();
+    assert_eq!(e.session.status().other_attempts, 0);
+    let mut c2 = Cli::connect(e.addr, &Dev::new(), None).unwrap();
+    assert_eq!(c2.expect_error(), 2009);
+    assert_eq!(e.session.status().other_attempts, 1);
+}
+
+#[test]
+fn no_request_within_first_request_limit_is_cut_quickly_even_if_idle_is_long() {
+    let mut t = fast();
+    t.first_request = Duration::from_millis(500);
+    t.idle = Duration::from_secs(30);
+    let e = env_with(0, t, true);
+    let start = Instant::now();
+    let mut cli = Cli::connect(e.addr, &Dev::new(), None).unwrap();
+    assert_eq!(cli.expect_error(), 1010);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert_eq!(Timing::default().first_request, Duration::from_secs(5));
+    e.wait_idle_conns();
+    assert_eq!(e.session.status().state, "listening");
+}
+
+#[test]
+fn only_one_unfinished_handshake_per_ip_and_a_real_client_gets_in_afterwards() {
+    let e = env();
+    let mut stall = TcpStream::connect(e.addr).unwrap(); // TLS를 시작하지 않는 연결
+    let end = Instant::now() + Duration::from_secs(5);
+    while e.session.active_connections() < 1 {
+        assert!(Instant::now() < end, "연결이 받아지지 않음");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut second = TcpStream::connect(e.addr).unwrap();
+    second
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let mut b = [0u8; 8];
+    // 같은 IP의 두 번째 미완료 연결은 곧바로 끊긴다.
+    assert!(matches!(second.read(&mut b), Ok(0) | Err(_)));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(e.session.active_connections(), 1);
+    drop(second);
+    let _ = stall.write_all(&[0]);
+    drop(stall);
+    e.wait_idle_conns();
+    full_success(&e, None);
+}
+
+#[test]
+fn mode_time_uses_the_mode_clock_not_the_wall_clock() {
+    let store = new_store("clk");
+    let mode_now = Arc::new(AtomicU64::new(1_000));
+    let wall_now = Arc::new(AtomicU64::new(5_000_000));
+    let (session, info) = PairSession::start_with_clocks(
+        store.clone(),
+        test_opts(fast(), true),
+        Arc::new(FakeClock(mode_now.clone())),
+        Arc::new(FakeClock(wall_now.clone())),
+    )
+    .unwrap();
+    assert_eq!(info.expires_at, 5_000 + 120, "만료 표시는 벽시계");
+    // 벽시계가 크게 뒤로 가도 모드는 그대로.
+    wall_now.store(0, Ordering::SeqCst);
+    let st = session.status();
+    assert_eq!(st.state, "listening");
+    assert_eq!(st.mode_remaining_secs, 120);
+    // 모드 시계가 120초 흐르면 만료.
+    mode_now.fetch_add(120_000, Ordering::SeqCst);
+    assert_eq!(session.status().state, "failed");
+    let m = MonotonicClock::new();
+    let a = m.now_ms();
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(m.now_ms() >= a + 25);
+}
+
+#[test]
+fn user_visible_notices_mention_other_devices_may_have_sent_wrong_codes() {
+    let e = env();
+    assert_eq!(wrong_code_attempt(&e), "ERR 2003");
+    e.wait_idle_conns();
+    let n = e.session.status().notice.unwrap();
+    assert!(
+        n.contains("다른 기기가 틀린 코드를 보냈을 수도 있어요"),
+        "{n}"
+    );
+    for _ in 0..4 {
+        wrong_code_attempt(&e);
+        e.wait_idle_conns();
+    }
+    let m = e.wait_state("failed", 5).result.unwrap().message;
+    assert!(
+        m.contains("다른 기기가 틀린 코드를 보냈을 수도 있어요"),
+        "{m}"
+    );
+    assert!(!m.contains("페어링"), "{m}");
 }
 
 #[test]

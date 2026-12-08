@@ -866,6 +866,34 @@ fn p_device_limit_not_updated_after_completion() {
 }
 
 #[test]
+fn p_eight_devices_allow_replacing_an_existing_one_but_reject_a_new_one() {
+    // 8대여도 모드는 시작할 수 있고, 이미 등록된 기기의 교체는 허용하며 기기 수를 늘리지 않는다(규격 4.7).
+    let (_c, mut m) = mode(0, 8);
+    m.start().unwrap();
+    m.open_connection().unwrap();
+    m.on_pair_request_for(&bound(), true).unwrap();
+    m.on_code_proof(true).unwrap();
+    m.on_local_sas_decision(true).unwrap();
+    assert_eq!(m.on_peer_confirm(good_peer()).unwrap(), Progress::Completed);
+    assert_eq!(m.paired_count(), 8, "교체는 기기 수를 늘리지 않는다");
+    // 새 기기는 2008, 모드 종료.
+    m.start().unwrap();
+    m.open_connection().unwrap();
+    assert_eq!(
+        m.on_pair_request_for(&bound(), false).unwrap_err(),
+        ErrorCode::DeviceLimit
+    );
+    assert_eq!(m.end_reason(), Some(EndReason::DeviceLimit));
+    // 교체 표시는 다음 모드로 넘어가지 않는다: 새 모드의 일반 요청은 다시 8대 검사를 받는다.
+    m.start().unwrap();
+    m.open_connection().unwrap();
+    assert_eq!(
+        m.on_pair_request(&bound()).unwrap_err(),
+        ErrorCode::DeviceLimit
+    );
+}
+
+#[test]
 fn p_confirm_before_sas_stage_and_replays() {
     let (_c, mut m) = mode(0, 0);
     m.start().unwrap();

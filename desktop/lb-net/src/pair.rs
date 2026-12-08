@@ -6,9 +6,15 @@
 //!   값(`VerifiedConfirm`)만 상태기계에 넘어가고, 상태기계가 "완료"를 말하기 전에는 아무것도 저장하지 않는다.
 //! * 페어링 연결은 PAIR_*/RELAY_KEY/ERROR/BYE 외 어떤 프레임도 처리하지 않는다(1.4 화이트리스트).
 //! * 모든 연결은 스레드 하나, 핸드셰이크·헤더·본문·유휴 시간 제한, 프레임 크기 한도(16 KiB)를 가진다.
+//!   핸드셰이크 중인 연결은 따로(동시 [`MAX_HANDSHAKING`]개, 같은 IP 1개) 세고, 슬롯을 잡았지만 아직
+//!   PAIR_REQUEST를 보내지 않은 연결은 새 연결이 밀어낼 수 있다(규격 4.3의 "동시 1개"는 PAIR_REQUEST를
+//!   보낸 진행 중 연결에 대한 것). 슬롯 소유권은 토큰으로 가려 자기 연결만 모드에 "끊김"을 알린다.
+//! * **저장 시점**: 양쪽 PAIR_CONFIRM 검증이 끝나도 아직 '대기' 상태이고, 폰이 RELAY_KEY에 `ok:true`로 응답한
+//!   **뒤에만** 기기를 확정 저장한다(규격 4.1·4.8). 응답이 없거나 `ok:false`이거나 연결이 끊기면 아무것도
+//!   남기지 않고(인터넷 중계 준비 값 포함) 실패로 끝낸다.
 //! * 코드·중계 키·개인키는 로그나 상태(UI로 나가는 값)에 넣지 않는다. 코드는 화면에 보여 주려고
-//!   [`PairInfo`]에만 한 번 담긴다.
-use crate::appstore::{default_device_name, AppStore, DeviceRecord};
+//!   [`PairInfo`]에만 한 번 담긴다. 화면에 나가는 오류 문구에는 OS·serde 원문이나 오류 숫자를 싣지 않는다.
+use crate::appstore::{default_device_name, AppStore, DeviceRecord, ERR_IDENTITY_BROKEN};
 use crate::cert::{spki_of_cert, verify_p256, Identity};
 use crate::mdns::{Advertiser, TxtParams};
 use crate::tls::pair_server_config;
@@ -40,7 +46,7 @@ use serde::Serialize;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 use std::time::{Duration, Instant};
@@ -49,6 +55,8 @@ use std::time::{Duration, Instant};
 pub const PREFERRED_PORT: u16 = 47810;
 /// 동시에 열어 두는 TCP 연결 상한(진행 중 1개 + 즉시 거절용 몇 개). 넘으면 그냥 끊는다.
 const MAX_CONNS: usize = 4;
+/// TLS 핸드셰이크가 끝나지 않은 연결 상한(슬롯과 별도). 같은 IP는 1개만.
+pub const MAX_HANDSHAKING: usize = 2;
 /// 제어 프레임 읽기 버퍼 상한(인증 전 본문 16 KiB + 헤더 + 여유).
 const RBUF_CAP: usize = 34 + 16 * 1024 + 4096;
 /// 소켓 읽기·쓰기 대기 조각. 중지 신호·모드 만료·사용자 결정을 이 간격으로 확인한다.
@@ -65,7 +73,10 @@ pub struct Timing {
     pub header: Duration,
     /// 헤더를 받은 뒤 본문을 다 받는 제한.
     pub body: Duration,
-    /// 프레임 없이 유휴(사람이 기다리는 SAS 단계는 제외).
+    /// PAIR_REQUEST(첫 프레임)가 올 때까지의 유휴. 규격 1.4 표의 30초보다 짧게 5초로 둬서, 연결만 열고
+    /// 가만히 있는 기기가 슬롯을 오래 잡지 못하게 한다.
+    pub first_request: Duration,
+    /// 첫 프레임 뒤 프레임 없이 유휴(사람이 기다리는 SAS 단계는 제외).
     pub idle: Duration,
     /// RELAY_KEY 응답을 기다리는 제한.
     pub ack: Duration,
@@ -79,6 +90,7 @@ impl Default for Timing {
             handshake: Duration::from_secs(10),
             header: Duration::from_secs(5),
             body: Duration::from_secs(10),
+            first_request: Duration::from_secs(5),
             idle: Duration::from_secs(30),
             ack: Duration::from_secs(10),
             write: Duration::from_secs(5),
@@ -130,8 +142,10 @@ pub struct PairInfo {
     /// 코드를 쓸 수 있는 마지막 시각(에포크 초).
     pub expires_at: u64,
     pub qr_svg: String,
-    /// mDNS 광고가 켜졌는지(꺼져도 QR·주소 입력으로 페어링할 수 있다).
+    /// 자동 찾기(mDNS) 광고가 켜졌는지(꺼져도 QR·주소 입력으로 등록할 수 있다).
     pub mdns: bool,
+    /// 이미 8대가 등록돼 있는지. 이때는 새 폰은 거절되고 이미 등록한 폰을 다시 등록하는 것만 된다.
+    pub at_limit: bool,
 }
 
 impl std::fmt::Debug for PairInfo {
@@ -150,7 +164,6 @@ pub struct DeviceView {
     pub fp: String,
     pub key_epoch: u32,
     pub paired_at: u64,
-    pub relay_key_acked: bool,
 }
 
 impl From<&DeviceRecord> for DeviceView {
@@ -162,7 +175,6 @@ impl From<&DeviceRecord> for DeviceView {
             fp: d.fp.clone(),
             key_epoch: d.key_epoch,
             paired_at: d.paired_at,
-            relay_key_acked: d.relay_key_acked,
         }
     }
 }
@@ -173,8 +185,9 @@ pub struct PairResult {
     pub message: String,
     /// 실패했을 때 규격 오류 코드(화면에는 숫자를 보이지 않는다, 상세용).
     pub code: Option<u16>,
-    /// 성공했지만 알려 줄 것이 있을 때(예: 중계 키 전달 확인 못 함).
-    pub warning: Option<String>,
+    /// 실패 원인의 내부 설명(시험·진단용). UI로 나가는 JSON에는 싣지 않는다.
+    #[serde(skip)]
+    pub detail: Option<String>,
     pub device: Option<DeviceView>,
 }
 
@@ -197,6 +210,8 @@ pub struct PairStatus {
     pub peer_name: Option<String>,
     /// 연결 하나가 실패했지만 모드는 계속될 때의 안내.
     pub notice: Option<String>,
+    /// 다른 기기가 접속을 시도해 거절(이미 진행 중)되거나 아직 요청 안 한 연결을 밀어낸 횟수.
+    pub other_attempts: u32,
     pub result: Option<PairResult>,
 }
 
@@ -209,6 +224,32 @@ struct SharedClock(Arc<dyn Clock + Send + Sync>);
 impl Clock for SharedClock {
     fn now_ms(&self) -> u64 {
         self.0.now_ms()
+    }
+}
+
+/// 단조 시계: 시스템 시각을 바꾸거나 시각 동기화가 일어나도 뒤로 가거나 건너뛰지 않는다.
+/// 페어링 모드의 120초·SAS 60초는 이 시계로 센다(화면·QR의 만료 시각처럼 사람에게 보이는 시각만 벽시계).
+pub struct MonotonicClock {
+    origin: Instant,
+}
+
+impl MonotonicClock {
+    pub fn new() -> Self {
+        MonotonicClock {
+            origin: Instant::now(),
+        }
+    }
+}
+
+impl Default for MonotonicClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clock for MonotonicClock {
+    fn now_ms(&self) -> u64 {
+        self.origin.elapsed().as_millis() as u64
     }
 }
 
@@ -247,7 +288,8 @@ impl SigVerifier for RingVerifier {
 
 fn rand_bytes<const N: usize>() -> Result<[u8; N], String> {
     let mut b = [0u8; N];
-    getrandom::getrandom(&mut b).map_err(|e| format!("난수 생성 실패: {e}"))?;
+    getrandom::getrandom(&mut b)
+        .map_err(|_| "이 컴퓨터에서 무작위 값을 만들지 못했어요.".to_string())?;
     Ok(b)
 }
 
@@ -258,15 +300,30 @@ fn is_timeout(e: &std::io::Error) -> bool {
     )
 }
 
-/// 새 기기가 보낸 이름 정리: 제어 문자 제거, 앞뒤 공백 제거, 64바이트(UTF-8 경계) 이내.
-fn clean_peer_name(s: &str) -> String {
-    let t: String = s.chars().filter(|c| !c.is_control()).collect();
+/// 이름에서 지울 문자: 제어 문자(Cc), 방향 제어(U+202A~202E, 2066~2069), 제로폭(200B~200F, FEFF),
+/// 줄·문단 구분(2028, 2029). 화면에서 글자 순서를 뒤집거나 보이지 않는 글자로 속이는 것을 막는다.
+fn is_hidden_name_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{FEFF}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+}
+
+/// 새 기기가 보낸 이름 정리: 위 숨은 문자 제거, 앞뒤 공백 제거, 64바이트 이내(문자 경계에서 자름).
+pub fn clean_peer_name(s: &str) -> String {
+    let t: String = s.chars().filter(|c| !is_hidden_name_char(*c)).collect();
     let t = t.trim();
     let mut end = t.len().min(64);
     while !t.is_char_boundary(end) {
         end -= 1;
     }
-    let t = &t[..end];
+    let t = t[..end].trim();
     if t.is_empty() {
         "이름 없는 기기".into()
     } else {
@@ -296,7 +353,8 @@ pub fn qr_payload(
 }
 
 fn qr_svg(payload: &str) -> Result<String, String> {
-    let qr = qrcode::QrCode::new(payload.as_bytes()).map_err(|e| format!("QR 생성 실패: {e}"))?;
+    let qr = qrcode::QrCode::new(payload.as_bytes())
+        .map_err(|_| "QR 그림을 만들지 못했어요.".to_string())?;
     let svg = qr
         .render::<qrcode::render::svg::Color<'_>>()
         .min_dimensions(240, 240)
@@ -314,7 +372,7 @@ fn qr_svg(payload: &str) -> Result<String, String> {
 fn notice_for(code: ErrorCode, failures: u32) -> Option<String> {
     Some(match code {
         ErrorCode::PairCodeInvalid => format!(
-            "코드가 맞지 않았어요 ({failures}/{MAX_CODE_FAILURES}번 틀림). 폰에서 코드를 다시 확인해 주세요."
+            "코드가 맞지 않았어요 ({failures}/{MAX_CODE_FAILURES}번 틀림). 폰에서 코드를 다시 확인해 주세요. 다른 기기가 틀린 코드를 보냈을 수도 있어요."
         ),
         ErrorCode::AuthFailed => {
             "폰의 보안 정보가 맞지 않아 연결을 거부했어요. 처음부터 다시 시도해 주세요.".into()
@@ -352,22 +410,22 @@ fn end_message(reason: EndReason) -> &'static str {
         EndReason::Completed => "등록이 끝났어요.",
         EndReason::UserCancelled => "취소했어요.",
         EndReason::CodeAttemptsExceeded => {
-            "코드가 5번 틀려서 안전을 위해 멈췄어요. 새 코드로 다시 시작해 주세요."
+            "코드가 5번 틀려서 안전을 위해 멈췄어요. 다른 기기가 틀린 코드를 보냈을 수도 있어요. [다시 등록하기]로 새 코드를 만들어 주세요."
         }
         EndReason::Expired => {
-            "시간(2분)이 지나서 끝났어요. [페어링 시작]을 눌러 새 코드로 다시 해 주세요."
+            "시간(2분)이 지나서 끝났어요. [다시 등록하기]를 눌러 새 코드로 다시 해 주세요."
         }
         EndReason::SasMismatch => {
             "숫자가 달라서 취소했어요. 주변에 낯선 기기가 없는지 확인하고 처음부터 다시 해 주세요."
         }
         EndReason::UserRejected => "연결을 거절해서 끝났어요.",
         EndReason::SasTimeout => {
-            "1분 안에 숫자를 확인하지 못해서 끝났어요. 새 코드로 다시 시작해 주세요."
+            "1분 안에 숫자를 확인하지 못해서 끝났어요. [다시 등록하기]로 새 코드를 만들어 주세요."
         }
         EndReason::DeviceLimit => {
-            "기기는 8대까지 등록할 수 있어요. 안 쓰는 기기를 삭제한 뒤 다시 해 주세요."
+            "기기는 8대까지 등록할 수 있어요. 새 폰을 등록하려면 안 쓰는 기기를 삭제한 뒤 [다시 등록하기]를 눌러 주세요. 이미 등록한 폰을 다시 등록하는 것은 8대여도 돼요."
         }
-        EndReason::ConnectionLost => "폰과 연결이 끊겨서 멈췄어요. 새 코드로 다시 시작해 주세요.",
+        EndReason::ConnectionLost => "폰과 연결이 끊겨서 멈췄어요. [다시 등록하기]로 새 코드를 만들어 주세요.",
         EndReason::AuthFailed => "상대 기기를 확인하지 못해서 취소했어요. 처음부터 다시 해 주세요.",
     }
 }
@@ -385,6 +443,8 @@ enum End {
     Io,
     /// 중지·취소.
     Stopped,
+    /// 아직 PAIR_REQUEST를 보내지 않았는데 새 연결이 슬롯을 가져갔다.
+    Evicted,
 }
 
 impl End {
@@ -408,6 +468,16 @@ struct Conn {
     peer_id: Option<[u8; 16]>,
     peer_spki: Vec<u8>,
     exporter: [u8; EXPORTER_LEN],
+    /// 이 연결이 가진 슬롯 토큰(0이면 없음). 모드에 "끊김"을 알릴 수 있는 것은 소유자뿐이다.
+    token: u64,
+}
+
+/// 페어링 슬롯: 한 번에 한 연결만 가진다.
+#[derive(Default)]
+struct Slot {
+    token: u64,
+    /// PAIR_REQUEST를 보냈는지(보냈다면 "진행 중"이라 밀어낼 수 없다).
+    requested: bool,
 }
 
 struct UiState {
@@ -443,9 +513,82 @@ struct Shared {
     decision: Mutex<Option<bool>>,
     stop: AtomicBool,
     conns: AtomicUsize,
+    /// 슬롯(잠금 순서: slot -> mode -> ui).
+    slot: Mutex<Slot>,
+    /// 현재 슬롯 토큰(잠금 없이 읽는 사본).
+    owner: AtomicU64,
+    next_token: AtomicU64,
+    other_attempts: AtomicU32,
+    /// TLS 핸드셰이크 중인 연결의 상대 IP.
+    handshaking: Mutex<Vec<IpAddr>>,
+    /// 사람에게 보이는 시각(등록 시각)용 벽시계. 모드 시간은 `clock`(단조)으로 센다.
+    wall: SharedClock,
 }
 
 impl Shared {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// 핸드셰이크 시작 자리를 얻는다: 동시 [`MAX_HANDSHAKING`]개, 같은 IP는 1개.
+    fn begin_handshake(&self, ip: IpAddr) -> bool {
+        let mut v = self.handshaking.lock().unwrap_or_else(|e| e.into_inner());
+        if v.len() >= MAX_HANDSHAKING || v.contains(&ip) {
+            return false;
+        }
+        v.push(ip);
+        true
+    }
+
+    fn end_handshake(&self, ip: IpAddr) {
+        let mut v = self.handshaking.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = v.iter().position(|x| *x == ip) {
+            v.swap_remove(i);
+        }
+    }
+
+    /// 핸드셰이크를 마친 연결이 슬롯을 얻는다. 아직 PAIR_REQUEST를 안 보낸 연결은 밀어낸다.
+    fn claim_slot(&self) -> Result<u64, ErrorCode> {
+        let mut slot = self.slot();
+        let mut m = self.mode();
+        let _ = m.poll();
+        let evict = m.stage() == Stage::Connected && slot.token != 0 && !slot.requested;
+        if evict {
+            self.other_attempts.fetch_add(1, Ordering::SeqCst);
+        } else if let Err(code) = m.open_connection() {
+            if code == ErrorCode::PairBusy {
+                self.other_attempts.fetch_add(1, Ordering::SeqCst);
+            }
+            return Err(code);
+        }
+        let t = self.next_token.fetch_add(1, Ordering::SeqCst) + 1;
+        slot.token = t;
+        slot.requested = false;
+        self.owner.store(t, Ordering::SeqCst);
+        Ok(t)
+    }
+
+    /// PAIR_REQUEST를 보냈음을 표시한다. 그 사이 밀려났으면 `Evicted`.
+    fn mark_requested(&self, token: u64) -> Result<(), End> {
+        let mut slot = self.slot();
+        if slot.token != token {
+            return Err(End::Evicted);
+        }
+        slot.requested = true;
+        Ok(())
+    }
+
+    /// 슬롯을 놓는다. 소유자일 때만 모드에 연결 끊김을 알린다(남의 연결 상태를 건드리지 않는다).
+    fn release_slot(&self, token: u64) {
+        let mut slot = self.slot();
+        if token != 0 && slot.token == token {
+            slot.token = 0;
+            slot.requested = false;
+            self.owner.store(0, Ordering::SeqCst);
+            self.mode().on_connection_closed();
+        }
+    }
+
     fn mode(&self) -> std::sync::MutexGuard<'_, PairingMode<SharedClock>> {
         self.mode.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -537,6 +680,7 @@ impl Conn {
             peer_id: None,
             peer_spki,
             exporter,
+            token: 0,
         })
     }
 
@@ -662,6 +806,9 @@ impl Conn {
             } else if sh.stop.load(Ordering::Relaxed) {
                 return Err(End::Stopped);
             }
+            if sh.owner.load(Ordering::SeqCst) != self.token {
+                return Err(End::Evicted);
+            }
             if let Some(f) = self.poll_frame(sh, state)? {
                 return Ok(f);
             }
@@ -685,17 +832,17 @@ fn unexpected(m: &Message) -> End {
     }
 }
 
-/// 페어링이 끝나 저장된 결과.
-struct Registered {
+/// 양쪽 확인이 끝났지만 아직 **저장하지 않은** 등록 대기분. 폰의 RELAY_KEY 응답(`ok:true`) 뒤에만 저장한다.
+struct Pending {
     rec: DeviceRecord,
     relay_key: [u8; 32],
 }
 
 /// PAIR_REQUEST부터 양쪽 확인·저장까지.
-fn pair_flow(sh: &Shared, c: &mut Conn) -> Result<Registered, End> {
+fn pair_flow(sh: &Shared, c: &mut Conn) -> Result<Pending, End> {
     let idle = sh.timing.idle;
-    // 1. PAIR_REQUEST
-    let (h, msg) = c.read_frame(sh, ConnState::PairingPreAuth, idle, true)?;
+    // 1. PAIR_REQUEST(첫 프레임은 짧은 유휴 제한)
+    let (h, msg) = c.read_frame(sh, ConnState::PairingPreAuth, sh.timing.first_request, true)?;
     let Message::PairRequest(req) = msg else {
         return Err(unexpected(&msg));
     };
@@ -713,7 +860,15 @@ fn pair_flow(sh: &Shared, c: &mut Conn) -> Result<Registered, End> {
         Platform::Macos => "macos",
         Platform::Windows => "windows",
     };
-    sh.mode().on_pair_request(&bound).map_err(End::Proto)?;
+    // 이미 등록된 기기의 다시 등록(교체)은 8대여도 허용한다. 새 기기가 8대째를 넘으면 2008.
+    let known = sh
+        .store
+        .has_device(&uuid_to_string(&new_id))
+        .map_err(|_| End::Proto(ErrorCode::Internal))?;
+    sh.mark_requested(c.token)?;
+    sh.mode()
+        .on_pair_request_for(&bound, known)
+        .map_err(End::Proto)?;
     sh.ui().peer_name = Some(peer_name.clone());
 
     // 2. PAIR_ACCEPT(커밋만 싣는다)
@@ -855,110 +1010,131 @@ fn pair_flow(sh: &Shared, c: &mut Conn) -> Result<Registered, End> {
         }
     }
 
-    // 5. 양쪽 확인 완료: 이제야 저장한다(성공했을 때만).
+    // 5. 양쪽 확인 완료. 아직 저장하지 않는다: 폰이 RELAY_KEY를 받았다고 응답한 뒤에만 저장한다.
     sh.ui().finishing = true;
     let relay_key: [u8; 32] = rand_bytes().map_err(|_| End::Proto(ErrorCode::Internal))?;
-    let prev = sh
+    let device_id = uuid_to_string(&new_id);
+    let key_epoch = sh
         .store
-        .devices()
-        .ok()
-        .and_then(|v| v.into_iter().find(|d| d.device_id == req.device_id));
+        .next_key_epoch(&device_id)
+        .map_err(|_| End::Proto(ErrorCode::Internal))?;
     let rec = DeviceRecord {
-        device_id: uuid_to_string(&new_id),
+        device_id,
         name: peer_name,
         platform: peer_platform.into(),
         spki: STANDARD.encode(&spki_new),
         fp: fingerprint_hex(&spki_new),
-        key_epoch: prev.map(|d| d.key_epoch.saturating_add(1)).unwrap_or(1),
-        paired_at: sh.clock.now_ms(),
-        relay_key_acked: false,
+        key_epoch,
+        paired_at: sh.wall.now_ms(),
     };
-    if let Err(e) = sh.store.add_device(rec.clone(), &relay_key) {
-        sh.ui().result = Some(PairResult {
-            ok: false,
-            message: format!("등록 정보를 저장하지 못했어요: {e}"),
-            code: Some(ErrorCode::Internal.code()),
-            warning: None,
-            device: None,
-        });
-        return Err(End::Proto(ErrorCode::Internal));
-    }
-    Ok(Registered { rec, relay_key })
+    Ok(Pending { rec, relay_key })
 }
 
-/// RELAY_KEY를 보내고 응답을 확인한다(4.8). 성공하면 `Ok`.
-fn deliver_relay_key(sh: &Shared, c: &mut Conn, reg: &Registered) -> Result<(), String> {
+/// RELAY_KEY 응답을 못 받은 이유.
+enum AckFail {
+    /// 응답 없음·시간 초과·연결 끊김.
+    NoAnswer(String),
+    /// 폰이 받지 않았다고 응답함(`ok:false`, ERROR 등).
+    Refused(String),
+    Stopped,
+}
+
+/// RELAY_KEY를 보내고 응답을 확인한다(4.8). `ok:true`(in_reply_to 일치)일 때만 `Ok`.
+fn deliver_relay_key(sh: &Shared, c: &mut Conn, p: &Pending) -> Result<(), AckFail> {
     let msg = Message::RelayKey(RelayKey {
-        key_epoch: reg.rec.key_epoch,
-        relay_key: b64_encode(&reg.relay_key),
+        key_epoch: p.rec.key_epoch,
+        relay_key: b64_encode(&p.relay_key),
     });
     let rid = c
         .send(sh, MsgType::RelayKey, Flags::control(), &msg)
-        .map_err(|_| "RELAY_KEY를 보내지 못함".to_string())?;
+        .map_err(|_| AckFail::NoAnswer("RELAY_KEY를 보내지 못함".into()))?;
     let (_h, reply) = c
         .read_frame(sh, ConnState::PairingConfirmed, sh.timing.ack, false)
         .map_err(|e| match e {
-            End::Quiet(c) | End::Proto(c) => format!("상대 응답 오류({c})"),
-            End::Io => "상대가 응답 없이 연결을 닫음".into(),
-            End::Stopped => "중지됨".into(),
+            End::Quiet(c) | End::Proto(c) => {
+                AckFail::NoAnswer(format!("응답 대기 중 오류 {}", c.code()))
+            }
+            End::Io => AckFail::NoAnswer("상대가 응답 없이 연결을 닫음".into()),
+            End::Stopped | End::Evicted => AckFail::Stopped,
         })?;
     match reply {
         Message::RelayKeyAck(a) if a.ok && a.in_reply_to == rid => Ok(()),
-        Message::RelayKeyAck(_) => Err("상대가 중계 키를 받지 않았다고 응답함".into()),
-        Message::Error(e) => Err(format!("상대가 오류로 응답함({})", e.code)),
-        _ => Err("예상과 다른 응답".into()),
+        Message::RelayKeyAck(a) if a.ok => Err(AckFail::Refused("in_reply_to 불일치".into())),
+        Message::RelayKeyAck(_) => Err(AckFail::Refused("ok:false".into())),
+        Message::Error(e) => Err(AckFail::Refused(format!("상대 ERROR {}", e.code))),
+        _ => Err(AckFail::Refused("예상과 다른 응답".into())),
     }
 }
 
-fn serve(sh: &Arc<Shared>, tcp: TcpStream) {
-    let Ok(mut c) = Conn::handshake(sh, tcp) else {
+fn fail_result(message: &str, code: Option<ErrorCode>, detail: Option<String>) -> PairResult {
+    PairResult {
+        ok: false,
+        message: message.into(),
+        code: code.map(|c| c.code()),
+        detail,
+        device: None,
+    }
+}
+
+const MSG_NO_ACK: &str = "폰이 등록의 마지막 단계(인터넷 중계 준비)를 확인해 주지 않아서 등록하지 않았어요. 아무것도 저장하지 않았어요. 폰에 이 노트북이 남아 있으면 폰에서 지운 뒤 [다시 등록하기]를 눌러 주세요.";
+const MSG_REFUSED: &str = "폰이 인터넷 중계 준비를 받지 못했다고 알려 와서 등록하지 않았어요. 아무것도 저장하지 않았어요. 폰에 이 노트북이 남아 있으면 폰에서 지운 뒤 [다시 등록하기]를 눌러 주세요.";
+const MSG_SAVE_FAILED: &str = "폰은 확인했지만 이 노트북에 등록 정보를 저장하지 못했어요. 폰의 기기 목록에 이 노트북이 남아 있으면 폰에서 지운 뒤 [다시 등록하기]를 눌러 주세요.";
+
+fn serve(sh: &Arc<Shared>, tcp: TcpStream, ip: IpAddr) {
+    let hs = Conn::handshake(sh, tcp);
+    sh.end_handshake(ip);
+    let Ok(mut c) = hs else {
         return;
     };
-    // 연결 자리 확인: 모드가 아니면 2007, 이미 진행 중이면 2009. 이 연결은 모드 상태를 바꾸지 않는다.
-    let opened = sh.mode().open_connection();
-    if let Err(code) = opened {
-        c.send_error(sh, code, 0);
-        c.close();
-        return;
+    // 슬롯 확인: 모드가 아니면 2007, 이미 진행 중이면 2009. 아직 요청 안 한 연결은 밀어낸다.
+    match sh.claim_slot() {
+        Ok(t) => c.token = t,
+        Err(code) => {
+            c.send_error(sh, code, 0);
+            c.close();
+            return;
+        }
     }
     let flow = pair_flow(sh, &mut c);
     match flow {
-        Ok(reg) => {
-            let ack = deliver_relay_key(sh, &mut c, &reg);
-            let mut rec = reg.rec.clone();
-            let mut warning = None;
-            match ack {
-                Ok(()) => {
-                    if sh.store.mark_relay_key_acked(&rec.device_id).is_ok() {
-                        rec.relay_key_acked = true;
+        Ok(p) => {
+            let result = match deliver_relay_key(sh, &mut c, &p) {
+                Ok(()) => match sh.store.add_device(p.rec.clone(), &p.relay_key) {
+                    Ok(()) => {
+                        let _ = c.send(
+                            sh,
+                            MsgType::Bye,
+                            Flags::control(),
+                            &Message::Bye(lb_core::message::Bye {
+                                reason: Some("paired".into()),
+                            }),
+                        );
+                        PairResult {
+                            ok: true,
+                            message: format!("'{}'을(를) 등록했어요.", p.rec.name),
+                            code: None,
+                            detail: None,
+                            device: Some(DeviceView::from(&p.rec)),
+                        }
                     }
+                    Err(e) => fail_result(MSG_SAVE_FAILED, Some(ErrorCode::Internal), Some(e)),
+                },
+                Err(AckFail::NoAnswer(d)) => {
+                    fail_result(MSG_NO_ACK, Some(ErrorCode::Timeout), Some(d))
                 }
-                Err(why) => {
-                    warning = Some(format!(
-                        "기기는 등록됐지만 인터넷 중계용 보안 키를 폰이 받았는지 확인하지 못했어요({why}). 같은 Wi-Fi에서는 정상 사용할 수 있어요. 인터넷으로 보내기를 쓰려면 폰을 삭제하고 다시 등록해 주세요."
-                    ));
+                Err(AckFail::Refused(d)) => {
+                    fail_result(MSG_REFUSED, Some(ErrorCode::AuthFailed), Some(d))
                 }
-            }
-            let _ = c.send(
-                sh,
-                MsgType::Bye,
-                Flags::control(),
-                &Message::Bye(lb_core::message::Bye {
-                    reason: Some("paired".into()),
-                }),
-            );
-            let mut ui = sh.ui();
-            ui.result = Some(PairResult {
-                ok: true,
-                message: format!("'{}'을(를) 등록했어요.", rec.name),
-                code: None,
-                warning,
-                device: Some(DeviceView::from(&rec)),
-            });
+                Err(AckFail::Stopped) => {
+                    fail_result(end_message(EndReason::UserCancelled), None, None)
+                }
+            };
+            sh.ui().result = Some(result);
         }
         Err(end) => {
             match &end {
                 End::Proto(code) => c.send_error(sh, *code, 0),
+                End::Evicted => c.send_error(sh, ErrorCode::PairBusy, 0),
                 End::Stopped => {
                     let _ = c.send(
                         sh,
@@ -977,7 +1153,8 @@ fn serve(sh: &Arc<Shared>, tcp: TcpStream) {
         }
     }
     // 코드 증거 통과 전에 끊기면 모드는 계속(대기), 통과 뒤면 모드가 끝난다(상태기계가 판단).
-    sh.mode().on_connection_closed();
+    // 슬롯 소유자일 때만 알린다.
+    sh.release_slot(c.token);
     c.close();
 }
 
@@ -991,36 +1168,54 @@ pub struct PairSession {
 }
 
 impl PairSession {
-    /// 시스템 시계로 시작.
+    /// 모드 시간은 단조 시계, 화면에 보이는 시각은 시스템 시계로 시작.
     pub fn start(store: Arc<AppStore>, opts: PairOptions) -> Result<(Self, PairInfo), String> {
-        Self::start_with_clock(store, opts, Arc::new(SystemClock))
+        Self::start_with_clocks(
+            store,
+            opts,
+            Arc::new(MonotonicClock::new()),
+            Arc::new(SystemClock),
+        )
     }
 
+    /// 시험용: 한 시계를 모드 시간과 화면 시각에 함께 쓴다.
     pub fn start_with_clock(
         store: Arc<AppStore>,
         opts: PairOptions,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<(Self, PairInfo), String> {
+        Self::start_with_clocks(store, opts, clock.clone(), clock)
+    }
+
+    /// `mode_clock`: 120초·SAS 60초를 세는 시계(단조여야 한다). `wall_clock`: QR 만료·등록 시각.
+    pub fn start_with_clocks(
+        store: Arc<AppStore>,
+        opts: PairOptions,
+        mode_clock: Arc<dyn Clock + Send + Sync>,
+        wall_clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<(Self, PairInfo), String> {
         let (id, my_id_str, my_name) = store.load_or_create_identity(&default_device_name())?;
         let id = Arc::new(id);
+        // 8대여도 모드는 시작할 수 있다(이미 등록한 폰의 다시 등록은 허용). 새 폰은 PAIR_REQUEST에서 2008.
         let count = store.device_count()?;
-        if count >= lb_core::pair_state::MAX_DEVICES {
-            return Err(end_message(EndReason::DeviceLimit).into());
-        }
-        let my_id = uuid_to_bytes(&my_id_str).ok_or("저장된 기기 ID가 UUID 형식이 아님")?;
+        let my_id = uuid_to_bytes(&my_id_str).ok_or_else(|| ERR_IDENTITY_BROKEN.to_string())?;
         let host = opts.host.or_else(detect_local_ip).ok_or(
             "같은 Wi-Fi 주소를 찾지 못했어요. 노트북이 Wi-Fi(또는 같은 공유기)에 연결돼 있는지 확인해 주세요.",
         )?;
 
         let code = encode_code(&rand_bytes::<10>()?);
-        let tls_cfg = pair_server_config(&id)?;
+        let tls_cfg =
+            pair_server_config(&id).map_err(|_| "보안 연결을 준비하지 못했어요.".to_string())?;
         let listener = bind_listener(opts.port)?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let net_err = || "네트워크 포트를 준비하지 못했어요.".to_string();
+        listener.set_nonblocking(true).map_err(|_| net_err())?;
+        let port = listener.local_addr().map_err(|_| net_err())?.port();
 
-        let shared_clock = SharedClock(clock);
+        let shared_clock = SharedClock(mode_clock);
+        let wall = SharedClock(wall_clock);
         let mut mode = PairingMode::new(shared_clock.clone(), count);
-        mode.start().map_err(|e| e.name().to_string())?;
+        mode.start()
+            .map_err(|_| "등록 모드를 시작하지 못했어요.".to_string())?;
         let started_ms = shared_clock.now_ms();
         let fp_hex = id.fingerprint_hex();
 
@@ -1048,11 +1243,12 @@ impl PairSession {
             None
         };
 
-        let exp_secs = started_ms / 1000 + PAIR_MODE_MS / 1000;
+        let exp_secs = wall.now_ms() / 1000 + PAIR_MODE_MS / 1000;
         let host_s = host.to_string();
         let payload = qr_payload(&my_id_str, &fp_hex, &host_s, port, &code, exp_secs);
         let info = PairInfo {
-            code_display: lb_core::pairing::display_code(&code).ok_or("코드 표기 오류")?,
+            code_display: lb_core::pairing::display_code(&code)
+                .ok_or_else(|| "코드를 만들지 못했어요.".to_string())?,
             addr: SocketAddr::new(host, port).to_string(),
             host: host_s,
             port,
@@ -1061,6 +1257,7 @@ impl PairSession {
             expires_at: exp_secs,
             qr_svg: qr_svg(&payload)?,
             mdns: adv.is_some(),
+            at_limit: count >= lb_core::pair_state::MAX_DEVICES,
         };
 
         let ids = store.request_ids()?;
@@ -1093,12 +1290,18 @@ impl PairSession {
             decision: Mutex::new(None),
             stop: AtomicBool::new(false),
             conns: AtomicUsize::new(0),
+            slot: Mutex::new(Slot::default()),
+            owner: AtomicU64::new(0),
+            next_token: AtomicU64::new(0),
+            other_attempts: AtomicU32::new(0),
+            handshaking: Mutex::new(Vec::new()),
+            wall,
         });
         let sh2 = sh.clone();
         let handle = std::thread::Builder::new()
             .name("lb-pair-accept".into())
             .spawn(move || accept_loop(sh2, listener, adv))
-            .map_err(|e| format!("스레드 시작 실패: {e}"))?;
+            .map_err(|_| "등록 서버를 시작하지 못했어요.".to_string())?;
         Ok((
             PairSession {
                 sh,
@@ -1149,7 +1352,7 @@ impl PairSession {
                             ok: false,
                             message: end_message(r).into(),
                             code: reason_code(r).or(ui.last_error).map(|c| c.code()),
-                            warning: None,
+                            detail: None,
                             device: None,
                         }),
                     )
@@ -1172,6 +1375,7 @@ impl PairSession {
             max_failures: MAX_CODE_FAILURES,
             peer_name: ui.peer_name.clone(),
             notice: ui.notice.clone(),
+            other_attempts: sh.other_attempts.load(Ordering::SeqCst),
             result,
         }
     }
@@ -1237,13 +1441,15 @@ impl Drop for PairSession {
     }
 }
 
+const PORT_ERR: &str = "폰이 접속할 네트워크 포트를 열지 못했어요. 보안 프로그램이나 다른 프로그램이 막고 있을 수 있어요.";
+
 fn bind_listener(port: u16) -> Result<TcpListener, String> {
     if port != 0 {
-        return TcpListener::bind(("0.0.0.0", port)).map_err(|e| format!("포트 열기 실패: {e}"));
+        return TcpListener::bind(("0.0.0.0", port)).map_err(|_| PORT_ERR.to_string());
     }
     TcpListener::bind(("0.0.0.0", PREFERRED_PORT))
         .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
-        .map_err(|e| format!("포트 열기 실패: {e}"))
+        .map_err(|_| PORT_ERR.to_string())
 }
 
 fn accept_loop(sh: Arc<Shared>, listener: TcpListener, adv: Option<Advertiser>) {
@@ -1259,8 +1465,15 @@ fn accept_loop(sh: Arc<Shared>, listener: TcpListener, adv: Option<Advertiser>) 
                     drop(tcp);
                     continue;
                 }
+                let ip = from.ip();
+                // 핸드셰이크 중인 연결은 슬롯과 따로 센다(동시 2개, 같은 IP 1개).
+                if !sh.begin_handshake(ip) {
+                    drop(tcp);
+                    continue;
+                }
                 if sh.conns.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
                     sh.conns.fetch_sub(1, Ordering::SeqCst);
+                    sh.end_handshake(ip);
                     drop(tcp);
                     continue;
                 }
@@ -1268,11 +1481,12 @@ fn accept_loop(sh: Arc<Shared>, listener: TcpListener, adv: Option<Advertiser>) 
                 let spawned = std::thread::Builder::new()
                     .name("lb-pair-conn".into())
                     .spawn(move || {
-                        serve(&sh2, tcp);
+                        serve(&sh2, tcp, ip);
                         sh2.conns.fetch_sub(1, Ordering::SeqCst);
                     });
                 if spawned.is_err() {
                     sh.conns.fetch_sub(1, Ordering::SeqCst);
+                    sh.end_handshake(ip);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {

@@ -1,6 +1,6 @@
 //! Tauri 명령. 실제 로직은 lb-net(실험)과 lb-core에 있다. 개인키는 UI로 보내지 않는다.
 use lb_net::{
-    appstore::{AppStore, OsSecrets},
+    appstore::{AppStore, IdentityState, OsSecrets},
     cert::Identity,
     mdns::{build_txt, Advertiser, TxtParams},
     pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
@@ -30,17 +30,19 @@ impl PairApp {
     }
 }
 
+const ERR_INTERNAL: &str = "앱 안에서 문제가 생겼어요. 앱을 다시 켜 주세요.";
+
 /// 페어링 모드를 켠다. 이미 켜져 있으면 새로 만들지 않는다(코드·시간 초기화 방지, 규격 4.3):
 /// 끝난 모드만 새 코드로 다시 시작할 수 있다.
 #[tauri::command]
 async fn pair_start(app: tauri::State<'_, PairApp>) -> Result<PairInfo, String> {
     let store = app.store()?;
     {
-        let mut g = app.session.lock().map_err(|e| e.to_string())?;
+        let mut g = app.session.lock().map_err(|_| ERR_INTERNAL.to_string())?;
         if let Some(s) = g.as_ref() {
             if !s.is_ended() {
                 return Err(
-                    "이미 페어링이 진행 중이에요. 끝나거나 [그만하기]를 누른 뒤 다시 시작하세요"
+                    "이미 등록이 진행 중이에요. 끝나거나 [그만하기]를 누른 뒤 다시 시작하세요"
                         .into(),
                 );
             }
@@ -53,8 +55,8 @@ async fn pair_start(app: tauri::State<'_, PairApp>) -> Result<PairInfo, String> 
         PairSession::start(store, PairOptions::default())
     })
     .await
-    .map_err(|e| e.to_string())??;
-    *app.session.lock().map_err(|e| e.to_string())? = Some(session);
+    .map_err(|_| ERR_INTERNAL.to_string())??;
+    *app.session.lock().map_err(|_| ERR_INTERNAL.to_string())? = Some(session);
     Ok(info)
 }
 
@@ -63,7 +65,7 @@ fn pair_status(app: tauri::State<PairApp>) -> Result<Option<PairStatus>, String>
     Ok(app
         .session
         .lock()
-        .map_err(|e| e.to_string())?
+        .map_err(|_| ERR_INTERNAL.to_string())?
         .as_ref()
         .map(|s| s.status()))
 }
@@ -73,9 +75,9 @@ fn pair_status(app: tauri::State<PairApp>) -> Result<Option<PairStatus>, String>
 fn pair_decide(app: tauri::State<PairApp>, same: bool) -> Result<(), String> {
     app.session
         .lock()
-        .map_err(|e| e.to_string())?
+        .map_err(|_| ERR_INTERNAL.to_string())?
         .as_ref()
-        .ok_or_else(|| "페어링이 진행 중이 아니에요".to_string())?
+        .ok_or_else(|| "등록이 진행 중이 아니에요".to_string())?
         .decide_sas(same)
 }
 
@@ -93,6 +95,19 @@ fn devices_list(app: tauri::State<PairApp>) -> Result<Vec<DeviceView>, String> {
         .iter()
         .map(DeviceView::from)
         .collect())
+}
+
+/// 이 노트북의 신원 상태: fresh(처음) / ready / broken(초기화해야 함).
+#[tauri::command]
+fn identity_status(app: tauri::State<PairApp>) -> Result<IdentityState, String> {
+    app.store()?.identity_state()
+}
+
+/// 이 노트북의 신원과 등록된 기기를 모두 지운다(반쪽 상태 복구). 진행 중인 등록은 먼저 끈다.
+#[tauri::command]
+fn identity_reset(app: tauri::State<PairApp>) -> Result<(), String> {
+    app.cancel();
+    app.store()?.reset_all()
 }
 
 /// 이 노트북의 목록에서만 지운다. 상대 폰에 해제(UNPAIR)를 알리는 기능은 아직 없다.
@@ -347,7 +362,7 @@ pub fn run() {
             let store = app
                 .path()
                 .app_data_dir()
-                .map_err(|e| e.to_string())
+                .map_err(|_| "앱 데이터 폴더를 찾지 못했어요.".to_string())
                 .and_then(|d| AppStore::open(d, Arc::new(OsSecrets)))
                 .map(Arc::new);
             app.manage(PairApp {
@@ -361,6 +376,8 @@ pub fn run() {
             pair_status,
             pair_decide,
             pair_cancel,
+            identity_status,
+            identity_reset,
             devices_list,
             device_remove,
             exp_generate_cert,

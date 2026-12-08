@@ -17,12 +17,26 @@
   <main class="detail">
     <section id="devices" class="view">
       <h2>기기</h2>
-      <p class="status"><span class="dot off"></span>연결된 기기 없음 (연결 상태 표시는 준비 중)</p>
+      <p class="status"><span class="dot off"></span>아직 연결 기능이 없어요. 등록한 기기는 아래에 보여요.</p>
       <div class="card" id="pair-card">
         <h3>폰 등록하기</h3>
-        <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다리고, 이 화면을 벗어나거나 앱을 끄면 바로 멈춰요.</p>
-        <button id="pair-start">페어링 시작</button>
+        <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다려요.</p>
+        <div id="id-broken" class="id-broken" hidden>
+          <p class="warn"><b>이 노트북의 기기 정보가 불완전해요.</b> 보안 저장소가 초기화됐거나 파일이 손상됐을 수 있어요. 이 상태로는 폰을 등록할 수 없어요.</p>
+          <button id="id-reset" class="danger">초기화하고 다시 시작</button>
+          <div id="id-reset-confirm" hidden>
+            <p class="warn"><b>정말 초기화할까요?</b> 이 노트북의 기기 정보와 <b>등록한 기기가 모두 지워져요.</b> 폰에도 이 노트북이 남아 있으니 폰에서도 이 노트북을 지워 주세요. 되돌릴 수 없어요.</p>
+            <div class="row"><button id="id-reset-yes" class="danger">네, 모두 지우고 다시 시작</button><button id="id-reset-no" class="secondary">취소</button></div>
+          </div>
+          <p id="id-reset-msg" class="note" role="status"></p>
+        </div>
+        <div id="pair-startbox">
+          <button id="pair-start">폰 등록 시작</button>
+          <p class="note">등록 중에는 다른 탭으로 가지 마세요. 다른 탭으로 가면 등록이 멈춰요.</p>
+        </div>
+        <p id="pair-running" class="pair-running" hidden>등록하는 중이에요…</p>
         <p id="pair-startmsg" class="note warn" hidden></p>
+        <p id="pair-limit" class="note warn" hidden>이미 8대가 등록돼 있어요. 새 폰은 등록되지 않고, 이미 등록한 폰을 다시 등록하는 것만 돼요.</p>
         <div id="pair-run" hidden>
           <ol class="steps pair-steps" id="pair-steps">
             <li data-s="wait">폰을 기다리는 중</li>
@@ -34,33 +48,49 @@
           <div id="pair-wait" class="pair-wait">
             <div class="pair-qr" id="pair-qr" role="img" aria-label="폰으로 찍는 QR 코드"></div>
             <div class="pair-info">
-              <p><b>방법 1. QR로 등록</b> (제일 쉬워요)<br>폰의 LinkBridge 앱에서 <b>기기 추가</b>를 누르고 이 QR을 찍어 주세요.</p>
-              <p><b>방법 2. 코드를 직접 입력</b><br>QR이 안 되면 폰에 아래 코드와 주소를 입력하세요.</p>
+              <p><b>방법 1. QR로 등록</b> (제일 쉬워요)<br>폰 LinkBridge 앱의 <b>[기기] 탭</b>에서 <b>[QR로 등록]</b>을 누르고 이 QR을 찍어 주세요.</p>
+              <p><b>방법 2. 코드로 등록</b><br>QR이 안 되면 폰 LinkBridge 앱의 <b>[기기] 탭</b>에서 <b>[코드로 등록]</b>을 누르고 아래 주소와 코드를 입력하세요.</p>
               <div class="pair-code" id="pair-code" aria-label="등록 코드">-</div>
-              <p>주소 <code id="pair-addr">-</code></p>
+              <p>주소 <code id="pair-addr" class="big">-</code></p>
+              <p class="note">이 주소는 이 노트북이 지금 쓰는 네트워크의 주소예요. 폰이 같은 Wi-Fi(같은 공유기)에 있어야 해요. VPN을 켜 두면 다른 주소가 보일 수 있어요. 그러면 VPN을 끄고 다시 시작하세요.</p>
               <p class="note" id="pair-mdns"></p>
               <p class="pair-time">코드 사용 가능 시간 <b id="pair-time">-</b></p>
             </div>
           </div>
+          <p id="pair-other" class="note warn" role="status" hidden>다른 기기가 접속을 시도하고 있어요. 내 폰이 아니라면 주의하세요. 숫자가 다르면 [달라요]를 누르세요.</p>
           <div id="pair-sas-box" class="pair-sas-box" hidden>
-            <p><b>폰 화면에도 같은 숫자 6개가 떠 있는지 확인하세요.</b><br>숫자가 같을 때만 [같아요]를 누르세요. 다르거나 모르는 기기가 끼어든 것 같으면 [달라요]를 누르세요.</p>
-            <div class="pair-sas" id="pair-sas" aria-live="polite">------</div>
-            <div class="row">
+            <p><b>폰 화면에도 같은 숫자 6개가 떠 있는지 확인하세요.</b><br>숫자가 같을 때만 [같아요]를 누르세요. 다르거나 모르는 기기가 끼어든 것 같으면 [달라요]를 누르세요. 노트북과 폰에서 누르는 순서는 상관없어요. 폰에서도 [같아요]를 누를 때까지 기다려요.</p>
+            <div class="pair-sas" id="pair-sas" aria-live="polite">--- ---</div>
+            <div class="row sas-row">
               <button id="pair-same" disabled>같아요</button>
               <button id="pair-diff" class="danger" disabled>달라요</button>
               <span class="note" id="pair-sas-time"></span>
             </div>
-            <p class="note" id="pair-sas-wait" hidden>폰에서도 [같아요]를 누르면 등록이 끝나요. 잠시 기다려 주세요.</p>
+            <p class="note" id="pair-sas-wait" hidden>나는 [같아요]를 눌렀어요. 폰에서도 [같아요]를 누르면 등록이 끝나요. 잠시 기다려 주세요.</p>
           </div>
           <p id="pair-msg" class="pair-msg" role="status"></p>
           <div class="row"><button id="pair-cancel" class="secondary">그만하기</button></div>
         </div>
+        <details class="fw help">
+          <summary>폰이 연결을 못 할 때</summary>
+          <ul class="help-list">
+            <li>폰과 이 노트북이 <b>같은 Wi-Fi(같은 공유기)</b>에 있는지 확인하세요. 모바일 데이터만 쓰는 폰은 연결할 수 없어요.</li>
+            <li>카페·학교 같은 <b>공용 Wi-Fi</b>나, 공유기의 <b>기기 간 통신 차단(AP 격리·게스트 네트워크)</b>이 켜져 있으면 폰이 노트북을 찾지 못해요. 집·개인 공유기에서 해 보세요.</li>
+            <li><b>VPN</b>을 켜 두면 화면의 주소가 실제 Wi-Fi 주소와 달라질 수 있어요. VPN을 끄고 [다시 등록하기]를 눌러 보세요.</li>
+            <li><b>Windows</b>는 방화벽이 폰의 접속을 막을 수 있어요. 아래 명령을 관리자 권한 명령 프롬프트에서 실행하면 같은 Wi-Fi(개인 네트워크)에서만 허용해요. 화면 주소 뒤의 숫자가 47810이 아니면 localport를 그 숫자로 바꾸세요.
+              <pre class="out">netsh advfirewall firewall add rule name="LinkBridge pair" dir=in action=allow protocol=TCP localport=47810 profile=private remoteip=localsubnet</pre>
+              끝나면 이렇게 지울 수 있어요.
+              <pre class="out">netsh advfirewall firewall delete rule name="LinkBridge pair"</pre>
+              <span class="note">같은 형식의 명령(포트 5962)은 실제 기기에서 확인했어요. 포트 47810은 아직 실제 기기에서 확인하지 못했어요. 네트워크가 '공용'이면 규칙이 적용되지 않으니 집 네트워크만 '개인'으로 바꾸세요.</span></li>
+          </ul>
+        </details>
       </div>
       <div class="card">
         <h3>등록된 기기 <span class="note" id="dev-count"></span></h3>
+        <p class="note">지금은 등록만 돼요. 연결과 파일 보내기는 아직 만들지 않았어요.</p>
         <ul id="dev-list" class="dev-list"></ul>
         <p id="dev-empty" class="note">아직 등록된 기기가 없어요.</p>
-        <p class="note">[이 노트북에서 삭제]는 이 노트북의 목록에서만 지워요. 상대 폰에 해제 알림은 아직 보내지 않아요(준비 중). 그래서 폰에서도 이 노트북을 직접 지워 주세요.</p>
+        <p class="note">[이 노트북에서 삭제]는 이 노트북의 목록에서만 지워요. 삭제했다고 폰에 알려 주는 기능은 아직 없어서 폰은 이 노트북을 계속 등록된 기기로 알고 있어요. 그래서 <b>폰에서도 이 노트북을 지워야</b> 옛 등록과 새 등록이 섞이지 않고 깨끗하게 다시 등록돼요.</p>
       </div>
     </section>
 
@@ -81,7 +111,8 @@
       </label>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp">
-        <summary>실험 (개발용)</summary>
+        <summary>실험 (개발용) · 일반 등록은 [기기] 탭을 쓰세요</summary>
+        <p class="note"><b>일반 등록은 [기기] 탭을 쓰세요.</b> 이 실험 화면은 개발자 확인용이에요.</p>
         <p class="note warn">1단계 기술 검증용입니다. 맥 키체인·방화벽·mDNS는 <b>실기기 미검증</b>입니다. 개인키는 화면에 표시하지 않습니다.</p>
         <div class="card">
           <h3>시험 순서</h3>
