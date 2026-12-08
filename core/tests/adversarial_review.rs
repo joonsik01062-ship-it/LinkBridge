@@ -2096,3 +2096,53 @@ fn u_warning_exact_threshold() {
     u.try_reserve(1_000_000_000).unwrap();
     assert!(!u.take_warning());
 }
+
+/// 수정 전 방식(매번 1부터 다시 시도, 키 재계산)의 기준 구현. 결과 동일성 확인용.
+fn dedupe_reference(names: &[String]) -> Vec<String> {
+    let mut used = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for n in names {
+        let mut cand = n.clone();
+        let mut i = 2u32;
+        while used.contains(&collision_key(&cand)) {
+            cand = with_suffix(n, i);
+            i += 1;
+        }
+        used.insert(collision_key(&cand));
+        out.push(cand);
+    }
+    out
+}
+
+#[test]
+fn n_dedupe_matches_reference_on_mixed_names() {
+    let base = [
+        "a", "A", "ß", "SS", "ss", "e\u{301}", "\u{e9}", "a (2)", "a.txt", "A.TXT",
+    ];
+    let mut names: Vec<String> = Vec::new();
+    for round in 0..6 {
+        for b in base {
+            names.push(b.to_string());
+            if round % 2 == 0 {
+                names.push("x".repeat(255));
+            }
+        }
+    }
+    names.push(format!("{}.{}", "k".repeat(250), "abcd"));
+    names.push(format!("{}.{}", "K".repeat(250), "abcd"));
+    assert_eq!(dedupe_names(&names), dedupe_reference(&names));
+}
+
+#[test]
+fn n_dedupe_2000_same_names_perf() {
+    for name in ["a".repeat(255), "é".repeat(127)] {
+        let names: Vec<String> = (0..2000).map(|_| name.clone()).collect();
+        let t = std::time::Instant::now();
+        let r = dedupe_names(&names);
+        let el = t.elapsed();
+        assert_eq!(r.len(), 2000);
+        let uniq: std::collections::HashSet<_> = r.iter().map(|s| collision_key(s)).collect();
+        assert_eq!(uniq.len(), 2000);
+        assert!(el.as_secs_f64() < 3.0, "2000개 dedupe {el:?} (3초 초과)");
+    }
+}

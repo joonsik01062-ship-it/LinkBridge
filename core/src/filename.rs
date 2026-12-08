@@ -1,7 +1,7 @@
 //! 파일명 검증·정규화(규격 5.7).
 
 use crate::error::ErrorCode;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
 pub const MAX_NAME_BYTES: usize = 255;
@@ -160,6 +160,10 @@ pub fn with_suffix(name: &str, n: u32) -> String {
 /// `İ`->`i̇`, `ſ`->`s`, 켈빈 기호->`k`, `ς`->`σ` 등 한 글자가 여러 글자가 되는 접기를 포함한다. `ı`는 접지 않는다.
 /// 결과는 다시 NFC로 정규화한다.
 pub fn case_fold_full(s: &str) -> String {
+    // ASCII는 접기 결과가 ASCII 소문자이고 이미 NFC다(빠른 경로, 결과 동일).
+    if s.is_ascii() {
+        return s.to_ascii_lowercase();
+    }
     // 점 없는 `ı`(U+0131)는 대문자 `I`로 올라갔다 `i`로 내려오므로 따로 둔다(CaseFolding.txt의
     // `ı`는 T 항목뿐이라 접히지 않는다). 이것을 빼면 모든 코드포인트의 접기 동치류가 Python
     // `str.casefold()`와 같다(Unicode 15.1 기준으로 검증).
@@ -181,23 +185,37 @@ pub fn case_fold_full(s: &str) -> String {
 
 /// 비교용 키: NFC -> 전체 대소문자 접기 -> NFC.
 pub fn collision_key(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
     case_fold_full(&name.nfc().collect::<String>())
 }
 
 /// 같은 offer 안에서 NFC+대소문자 접기 결과가 같은 이름을 `이름 (2)`, `(3)`...으로 바꾼다.
 /// 입력은 이미 [`sanitize_filename`]을 통과한 이름이어야 한다. 순서대로 앞 이름이 우선.
+///
+/// 사용된 키는 늘기만 하므로, 같은 원본 이름이 다시 나오면 지난번에 쓴 접미사 번호부터
+/// 이어서 찾아도 결과가 같다(번호별 접미사 이름의 키를 매번 다시 계산하지 않는다).
 pub fn dedupe_names(names: &[String]) -> Vec<String> {
-    let mut used: HashSet<String> = HashSet::new();
+    let mut used: HashSet<String> = HashSet::with_capacity(names.len());
+    // 원본 이름 -> 다음에 시도할 접미사 번호(그보다 작은 번호는 이미 쓰였음).
+    let mut next: HashMap<&str, u32> = HashMap::new();
     let mut out = Vec::with_capacity(names.len());
     for n in names {
-        let mut cand = n.clone();
-        let mut i = 2u32;
-        while used.contains(&collision_key(&cand)) {
-            cand = with_suffix(n, i);
-            i += 1;
+        let key = collision_key(n);
+        if used.insert(key) {
+            out.push(n.clone());
+            continue;
         }
-        used.insert(collision_key(&cand));
-        out.push(cand);
+        let i = next.entry(n.as_str()).or_insert(2);
+        loop {
+            let cand = with_suffix(n, *i);
+            *i += 1;
+            if used.insert(collision_key(&cand)) {
+                out.push(cand);
+                break;
+            }
+        }
     }
     out
 }
