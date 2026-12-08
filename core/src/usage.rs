@@ -222,12 +222,27 @@ impl<C: Clock> MonthlyUsage<C> {
     /// 저장된 값에서 복원. 월 키가 형식에 안 맞으면(`yyyy-mm`) 저장값을 버리고 새로 시작한다.
     /// 저장된 월이 현재 달보다 이전이면 다음 호출에서 초기화되고, 이후(미래)이면 그 월을 "이미
     /// 본 최대 월"로 유지한다.
-    pub fn restore(clock: C, month: &str, reserved_bytes: u64, down_bytes: u64) -> Self {
+    ///
+    /// 파일 카운터(`reserved_bytes`·`down_bytes`, DB `usage/{월}/file`), 소형 카운터(`small_bytes` =
+    /// `usage/{월}/small/bytes`, `small_count` = `.../small/msg_count`), 80% 경고를 이미 냈는지(`warned`,
+    /// 로컬 저장)를 모두 복원한다. 월 키가 잘못되면 일곱 값 모두 버린다.
+    pub fn restore(
+        clock: C,
+        month: &str,
+        reserved_bytes: u64,
+        down_bytes: u64,
+        small_bytes: u64,
+        small_count: u64,
+        warned: bool,
+    ) -> Self {
         let mut u = Self::new(clock);
         if let Some(m) = parse_month(month) {
             u.month = m;
             u.reserved_bytes = reserved_bytes;
             u.down_bytes = down_bytes;
+            u.small_bytes = small_bytes;
+            u.small_count = small_count;
+            u.warned = warned;
         }
         u
     }

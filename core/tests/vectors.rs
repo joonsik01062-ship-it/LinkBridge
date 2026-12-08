@@ -804,9 +804,9 @@ fn tv15_scenarios() {
 fn usage_restore_from_old_month_resets() {
     let clock = ManualClock::new(1_800_000_000_000);
     let key = kst_month_key(1_800_000_000_000);
-    let mut u = MonthlyUsage::restore(&clock, &key, 1234, 99);
+    let mut u = MonthlyUsage::restore(&clock, &key, 1234, 99, 0, 0, false);
     assert_eq!(u.reserved_bytes(), 1234);
-    let mut old = MonthlyUsage::restore(&clock, "2000-01", 8_000_000_000, 99);
+    let mut old = MonthlyUsage::restore(&clock, "2000-01", 8_000_000_000, 99, 0, 0, false);
     assert_eq!(old.reserved_bytes(), 0);
     assert_eq!(old.remaining_bytes(), FILE_LIMIT_BYTES);
 }

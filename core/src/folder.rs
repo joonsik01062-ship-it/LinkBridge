@@ -65,11 +65,16 @@ struct DirNode {
 impl DirNode {
     /// 같은 이름이 이미 있으면 `이름 (2)`, `(3)`...을 붙여 유일한 최종 이름을 돌려준다.
     /// 파일은 확장자 앞, 폴더는 이름 끝에 붙인다.
-    fn unique(&mut self, san: &str, is_file: bool) -> String {
-        if self.used.insert(collision_key(san)) {
+    fn unique(&mut self, node: usize, san: &str, is_file: bool, log: &mut Undo) -> String {
+        let key = collision_key(san);
+        if self.used.insert(key.clone()) {
+            log.ops.push(NodeOp::Used(node, key));
             return san.to_string();
         }
-        let slot = self.next.entry((is_file, san.to_string())).or_insert(2);
+        let nk = (is_file, san.to_string());
+        log.ops
+            .push(NodeOp::Next(node, nk.clone(), self.next.get(&nk).copied()));
+        let slot = self.next.entry(nk).or_insert(2);
         loop {
             let cand = if is_file {
                 with_suffix(san, *slot)
@@ -77,11 +82,34 @@ impl DirNode {
                 with_suffix_no_ext(san, *slot)
             };
             *slot += 1;
-            if self.used.insert(collision_key(&cand)) {
+            let key = collision_key(&cand);
+            if self.used.insert(key.clone()) {
+                log.ops.push(NodeOp::Used(node, key));
                 return cand;
             }
         }
     }
+}
+
+/// 이름 공간 변경 하나(되돌리기용).
+enum NodeOp {
+    /// `used`에 새로 넣은 키.
+    Used(usize, String),
+    /// `next`의 이전 값(없었으면 `None`).
+    Next(usize, (bool, String), Option<u32>),
+    /// `dirs`에 새로 넣은 키.
+    Dir(usize, String),
+}
+
+/// 한 파트를 추가하는 동안의 변경 기록. 실패하면 이것만 거꾸로 되돌린다(전체 복제 없음).
+struct Undo {
+    ops: Vec<NodeOp>,
+    arena_len: usize,
+    files_seen: u64,
+    size_seen: u64,
+    file_anc: Vec<String>,
+    dirs_raw: Vec<String>,
+    dirs_anc: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -205,16 +233,66 @@ impl FolderAssembly {
         offer: &FileOffer,
         transfer_id: [u8; 16],
     ) -> Result<ValidatedOffer, ErrorCode> {
-        let mut work = self.clone();
-        let r = work.add_inner(offer, transfer_id)?;
-        *self = work;
-        Ok(r)
+        let mut log = Undo {
+            ops: Vec::new(),
+            arena_len: self.arena.len(),
+            files_seen: self.files_seen,
+            size_seen: self.size_seen,
+            file_anc: Vec::new(),
+            dirs_raw: Vec::new(),
+            dirs_anc: Vec::new(),
+        };
+        let r = self.add_inner(offer, transfer_id, &mut log);
+        if r.is_err() {
+            self.rollback(log);
+        }
+        r
+    }
+
+    /// `add_inner`가 실패하기 전까지의 변경을 되돌린다.
+    fn rollback(&mut self, log: Undo) {
+        for op in log.ops.into_iter().rev() {
+            // 새로 만든 노드(`arena_len` 이후)는 아래에서 통째로 잘라 낸다.
+            match op {
+                NodeOp::Used(n, k) => {
+                    if n < log.arena_len {
+                        self.arena[n].used.remove(&k);
+                    }
+                }
+                NodeOp::Next(n, k, old) => {
+                    if n < log.arena_len {
+                        match old {
+                            Some(v) => self.arena[n].next.insert(k, v),
+                            None => self.arena[n].next.remove(&k),
+                        };
+                    }
+                }
+                NodeOp::Dir(n, k) => {
+                    if n < log.arena_len {
+                        self.arena[n].dirs.remove(&k);
+                    }
+                }
+            }
+        }
+        self.arena.truncate(log.arena_len);
+        self.files_seen = log.files_seen;
+        self.size_seen = log.size_seen;
+        for k in &log.file_anc {
+            self.file_anc.remove(k);
+        }
+        for k in &log.dirs_raw {
+            self.dirs_raw.remove(k);
+        }
+        for k in &log.dirs_anc {
+            self.dirs_anc.remove(k);
+        }
     }
 
     fn add_inner(
         &mut self,
         offer: &FileOffer,
         transfer_id: [u8; 16],
+        log: &mut Undo,
     ) -> Result<ValidatedOffer, ErrorCode> {
         let bad = ErrorCode::InconsistentOffer;
         let info = offer.folder.as_ref().ok_or(bad)?;
@@ -298,7 +376,9 @@ impl FolderAssembly {
                 if self.dirs_raw.contains(&a) {
                     return Err(bad);
                 }
-                self.file_anc.insert(a);
+                if self.file_anc.insert(a.clone()) {
+                    log.file_anc.push(a);
+                }
             }
         }
         for c in &dirs {
@@ -313,8 +393,13 @@ impl FolderAssembly {
             if anc.iter().any(|a| self.dirs_raw.contains(a)) {
                 return Err(bad);
             }
-            self.dirs_raw.insert(p);
-            self.dirs_anc.extend(anc);
+            self.dirs_raw.insert(p.clone());
+            log.dirs_raw.push(p);
+            for a in anc {
+                if self.dirs_anc.insert(a.clone()) {
+                    log.dirs_anc.push(a);
+                }
+            }
         }
 
         // 합계(④): 즉시 초과 또는 마지막 파트에서 불일치.
@@ -332,7 +417,7 @@ impl FolderAssembly {
         let mut saved_paths = Vec::with_capacity(files.len());
         let mut renamed = Vec::with_capacity(files.len());
         for (f, c) in offer.files.iter().zip(&files) {
-            let fin = self.place(c, false);
+            let fin = self.place(c, false, log);
             let p = fin.join("/");
             if p.len() > MAX_REL_PATH_BYTES {
                 return Err(ErrorCode::FolderLimit);
@@ -342,7 +427,7 @@ impl FolderAssembly {
         }
         let mut saved_dirs = Vec::with_capacity(dirs.len());
         for c in &dirs {
-            let p = self.place(c, true).join("/");
+            let p = self.place(c, true, log).join("/");
             if p.len() > MAX_REL_PATH_BYTES {
                 return Err(ErrorCode::FolderLimit);
             }
@@ -379,25 +464,26 @@ impl FolderAssembly {
     }
 
     /// 경로를 트리에 놓고 최종 구성요소를 돌려준다. 폴더 이름이 바뀌면 그 아래도 같이 바뀐다.
-    fn place(&mut self, c: &Comps, leaf_is_dir: bool) -> Vec<String> {
+    fn place(&mut self, c: &Comps, leaf_is_dir: bool, log: &mut Undo) -> Vec<String> {
         let mut node = 0usize;
         let mut out = Vec::with_capacity(c.san.len());
         let last = c.san.len() - 1;
         for (i, (raw, san)) in c.raw.iter().zip(&c.san).enumerate() {
             if i == last && !leaf_is_dir {
-                out.push(self.arena[node].unique(san, true));
+                out.push(self.arena[node].unique(node, san, true, log));
                 break;
             }
             if let Some((name, child)) = self.arena[node].dirs.get(raw).cloned() {
                 out.push(name);
                 node = child;
             } else {
-                let name = self.arena[node].unique(san, false);
+                let name = self.arena[node].unique(node, san, false, log);
                 let child = self.arena.len();
                 self.arena.push(DirNode::default());
                 self.arena[node]
                     .dirs
                     .insert(raw.clone(), (name.clone(), child));
+                log.ops.push(NodeOp::Dir(node, raw.clone()));
                 out.push(name);
                 node = child;
             }

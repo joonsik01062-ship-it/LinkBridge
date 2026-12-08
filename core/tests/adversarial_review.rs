@@ -1949,7 +1949,7 @@ fn u_overflow_inputs() {
     assert_eq!(with_surcharge(u64::MAX), u64::MAX);
     assert_eq!(with_surcharge(0), 0);
     assert_eq!(with_surcharge(1), 2); // 1.1 -> 올림 2: 1바이트가 2바이트로 과금(규격 확인)
-    let mut u = MonthlyUsage::restore(&c, "2026-12", u64::MAX, u64::MAX);
+    let mut u = MonthlyUsage::restore(&c, "2026-12", u64::MAX, u64::MAX, 0, 0, false);
     assert!(u.try_reserve(1).is_err());
     u.record_download(u64::MAX);
     // 이 전송이 잡은 적 없는 예약분은 환급하지 않는다(다른 전송의 예약을 깎지 않음).
@@ -2025,7 +2025,7 @@ fn u_clock_regression_resets_quota() {
 fn u_restore_future_month_and_garbage() {
     let c = ManualClock::new(kst_ms(2026, 12, 15, 12, 0, 0, 0));
     // 저장된 월이 미래면 그 월을 "이미 본 최대 월"로 유지하고 값도 보존한다(월은 되돌아가지 않음).
-    let mut u = MonthlyUsage::restore(&c, "2027-01", 8_900_000_000, 0);
+    let mut u = MonthlyUsage::restore(&c, "2027-01", 8_900_000_000, 0, 0, 0, false);
     assert_eq!(u.month(), "2027-01");
     assert_eq!(u.reserved_bytes(), 8_900_000_000);
     // 쓰레기 월 문자열은 무시하고 현재 월로 새로 시작한다.
@@ -2037,14 +2037,14 @@ fn u_restore_future_month_and_garbage() {
         "２０２６-１２",
         "2026-1",
     ] {
-        let mut g = MonthlyUsage::restore(&c, bad, 5, 5);
+        let mut g = MonthlyUsage::restore(&c, bad, 5, 5, 5, 5, true);
         assert_eq!(g.month(), "2026-12", "{bad:?}");
         assert_eq!(g.reserved_bytes(), 0, "{bad:?}");
     }
     // 과거 월은 첫 사용 시 초기화
-    let mut old = MonthlyUsage::restore(&c, "2026-11", 8_000_000_000, 1);
+    let mut old = MonthlyUsage::restore(&c, "2026-11", 8_000_000_000, 1, 1, 1, true);
     assert_eq!(old.reserved_bytes(), 0);
-    let mut u = MonthlyUsage::restore(&c, "2026-12", 9_000_000_001, 0);
+    let mut u = MonthlyUsage::restore(&c, "2026-12", 9_000_000_001, 0, 0, 0, false);
     assert_eq!(u.remaining_bytes(), 0);
 }
 

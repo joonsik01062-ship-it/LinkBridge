@@ -606,6 +606,9 @@ fn tv26_usage_split() {
             &month,
             c["reserved"].as_u64().unwrap(),
             c["down"].as_u64().unwrap(),
+            0,
+            0,
+            false,
         );
         let before = u.reserved_bytes();
         let mut res = Reservation::new();

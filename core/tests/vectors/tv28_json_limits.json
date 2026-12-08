@@ -1,0 +1,19 @@
+{
+ "id": "TV-28",
+ "description": "제어 프레임 JSON 파서 한도(규격 1.6은 중첩 깊이·숫자 범위를 정하지 않아 Rust(serde_json 기본 재귀 한도)의 실제 동작을 고정한 것, core/OPEN_QUESTIONS.md 35·36). nested_objects: {\"a\":{\"a\":...1...}} 를 depth단계로 만든 본문(최상위 객체가 1단계, 객체·배열 모두 1단계씩 센다). nested_array_in_object: {\"a\":[[...[]...]]} 에서 배열 depth개(전체 깊이 depth+1). 깊이 127까지 허용, 128부터 거부(1004 ERR_MALFORMED). raw: 본문 문자열 그대로. 숫자: f64 범위를 넘는 지수(1e400)는 1004, 범위 안 지수 표기(1E2, 1e308)는 허용, 0.1e-400은 0.0으로 허용.",
+ "cases": [
+  {"name": "objects_126", "kind": "nested_objects", "depth": 126, "expect": "ok"},
+  {"name": "objects_127", "kind": "nested_objects", "depth": 127, "expect": "ok"},
+  {"name": "objects_128", "kind": "nested_objects", "depth": 128, "expect": "malformed"},
+  {"name": "objects_130", "kind": "nested_objects", "depth": 130, "expect": "malformed"},
+  {"name": "array_in_object_126", "kind": "nested_array_in_object", "depth": 126, "expect": "ok"},
+  {"name": "array_in_object_127", "kind": "nested_array_in_object", "depth": 127, "expect": "malformed"},
+  {"name": "array_in_object_130", "kind": "nested_array_in_object", "depth": 130, "expect": "malformed"},
+  {"name": "toplevel_array_is_not_object", "kind": "raw", "body": "[[1]]", "expect": "malformed"},
+  {"name": "exp_overflow", "kind": "raw", "body": "{\"a\":1e400}", "expect": "malformed"},
+  {"name": "exp_overflow_negative", "kind": "raw", "body": "{\"a\":-1e400}", "expect": "malformed"},
+  {"name": "exp_capital_in_range", "kind": "raw", "body": "{\"a\":1E2}", "expect": "ok"},
+  {"name": "exp_max_in_range", "kind": "raw", "body": "{\"a\":1e308}", "expect": "ok"},
+  {"name": "exp_underflow_is_zero", "kind": "raw", "body": "{\"a\":0.1e-400}", "expect": "ok"}
+ ]
+}
