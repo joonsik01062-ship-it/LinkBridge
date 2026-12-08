@@ -1,37 +1,20 @@
 package app.linkbridge.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.linkbridge.R
-
-/** 연결 상태 6종(규격 11.1) + 아직 페어링된 기기가 없는 상태. 지금은 NONE만 쓴다(연결 기능 미구현). */
-enum class ConnStatus(val text: Int, val dot: Color) {
-    NONE(R.string.status_none, Color(0xFF9E9E9E)),
-    DIRECT(R.string.status_direct, Color(0xFF2E7D32)),
-    SEARCHING(R.string.status_searching, Color(0xFF9E9E9E)),
-    PEER_OFF(R.string.status_peer_off, Color(0xFF9E9E9E)),
-    AUTH_FAILED(R.string.status_auth_failed, Color(0xFFC62828)),
-    ISOLATED(R.string.status_isolated, Color(0xFFF9A825)),
-}
 
 @Composable
 fun TransferScreen() {

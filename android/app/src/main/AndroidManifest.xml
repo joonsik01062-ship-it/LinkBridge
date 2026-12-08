@@ -5,19 +5,19 @@
     <!--
       사용하는 권한만 선언한다(규격 10.4). 알림 접근·SMS·전화·접근성·화면 캡처·사진 권한은
       해당 기능이 실제로 구현될 때 그 기능과 함께 추가한다(지금은 모두 '준비 중').
-      - INTERNET: 시험용 TLS 소켓(실험 화면)
-      - CHANGE_WIFI_MULTICAST_STATE: mDNS 수신용 MulticastLock(실험 화면 NSD)
+      - INTERNET: 같은 Wi-Fi의 노트북과 TLS 연결(상시 연결 리스너·발신, 등록, 실험 화면). 인터넷 서버로는 나가지 않는다
+      - CHANGE_WIFI_MULTICAST_STATE: mDNS 수신용 MulticastLock(상시 연결 서비스의 기기 찾기, 실험 화면 NSD). 찾는 동안·화면이 켜진 동안만 잡는다
       - NEARBY_WIFI_DEVICES(API 33+): NSD 광고·탐색. 위치 추정에 쓰지 않음(neverForLocation)
       - FOREGROUND_SERVICE + FOREGROUND_SERVICE_CONNECTED_DEVICE: 상시 연결 서비스(유형 connectedDevice). 이 유형의 선행 권한으로
         CHANGE_WIFI_MULTICAST_STATE를 쓴다. dataSync 유형은 Android 15에서 6시간 제한이 있어 쓰지 않는다.
       - POST_NOTIFICATIONS(API 33+): 서비스 알림 표시. 거부해도 연결은 되고 알림만 안 보인다.
-      - RECEIVE_BOOT_COMPLETED: 재부팅 뒤 상시 연결 다시 켜기
+      - RECEIVE_BOOT_COMPLETED: 재부팅 뒤 상시 연결 다시 켜기(앱 업데이트 뒤 재시작은 MY_PACKAGE_REPLACED 수신으로, 별도 권한이 필요 없다)
       - REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: 배터리 절약 제외 요청 창을 띄우기 위해(스토어 정책 제한 있음, 직접 설치 전제)
       - 카메라 권한은 넣지 않는다: QR은 Google 코드 스캐너(Play 서비스)가 자기 화면에서 읽는다
       실기기 미검증: ACCESS_WIFI_STATE가 NSD/MulticastLock에 추가로 필요한지는 실기기에서 확인(OPEN_QUESTIONS).
     -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 실험 화면에서 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 와이파이에 묶기 위해 -->
+    <!-- 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 소켓을 와이파이 네트워크에 묶고, 와이파이 변화를 지켜보기 위해(상시 연결 서비스·실험 화면) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -68,6 +68,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

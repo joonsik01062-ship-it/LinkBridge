@@ -22,12 +22,22 @@ class PendingUnpair(
     /** 지울 때 그 기기에 대해 가지고 있던 RELAY_KEY epoch. */
     val keyEpoch: Long,
     val createdMs: Long,
+    /** 지울 때 알던 상대의 마지막 주소(`host:port`). 보류 UNPAIR를 이쪽에서 직접 걸 때 쓴다(규격 4.7-10). 없을 수 있다. */
+    val lastAddr: String? = null,
 ) {
     val fingerprintHex: String get() = Pairing.fingerprintHex(spki)
 }
 
-/** 마지막 연결 시각과 상대 앱 버전(화면 표시용, 저장은 디스크에 암호화). */
-data class ConnectedMeta(val lastConnectedMs: Long, val appVersion: String?)
+/**
+ * 상대의 UNPAIR를 받아 지운 뒤 30일 동안 기억하는 "ACK 전용" 기록(규격 4.7-9). 상대가 ACK를 못 받아 같은 UNPAIR를 다시 보내러
+ * 와도(핸드셰이크는 받아 준다) 첫 프레임 UNPAIR에 ACK만 하고 닫는다. 그 밖의 프레임에는 ERR_NOT_PAIRED(2002).
+ */
+class AckOnlyPeer(val deviceId: String, val spki: ByteArray, val unpairId: String, val createdMs: Long) {
+    val fingerprintHex: String get() = Pairing.fingerprintHex(spki)
+}
+
+/** 마지막 연결 시각과 상대 앱 버전(화면 표시용), 마지막으로 연결에 성공한 주소 `host:port`(3.3의 직접 시도용). 디스크에는 암호화돼 저장된다. */
+data class ConnectedMeta(val lastConnectedMs: Long, val appVersion: String?, val lastAddr: String? = null)
 
 /** 받은 UNPAIR를 어떻게 처리했는지(4.7.6~4.7.8). 어느 경우든 ACK는 보낸다. */
 enum class ReceivedUnpair {
@@ -51,11 +61,14 @@ enum class ReceivedUnpair {
 interface LinkStateStore {
     fun pendingUnpairs(): List<PendingUnpair>
 
+    /** ACK 전용으로 기억 중인 기기(4.7-9, 30일). */
+    fun ackOnlyPeers(): List<AckOnlyPeer>
+
     /**
      * 등록 기기를 지우고(= 지문·중계 키 폐기) 보류 UNPAIR를 남긴다(4.7.1·4.7.3). 한 번에 저장한다.
      * 등록돼 있지 않으면 null. 실패하면 [app.linkbridge.core.StoreException].
      */
-    fun beginUnpair(deviceId: String, unpairId: String, nowMs: Long): PendingUnpair?
+    fun beginUnpair(deviceId: String, unpairId: String, nowMs: Long, lastAddr: String? = null): PendingUnpair?
 
     /** ACK를 받았다: 보류 기록을 지운다. */
     fun markUnpairDelivered(unpairId: String)
@@ -67,7 +80,7 @@ interface LinkStateStore {
     fun purgeExpired(nowMs: Long)
 
     /** 연결이 성립했거나 끝났다. 디스크에는 [appVersion]이 바뀌었거나 마지막 저장 후 60초가 지났을 때만 쓴다. */
-    fun recordConnected(deviceId: String, atMs: Long, appVersion: String?)
+    fun recordConnected(deviceId: String, atMs: Long, appVersion: String?, lastAddr: String? = null)
 
     fun lastConnected(deviceId: String): ConnectedMeta?
 }

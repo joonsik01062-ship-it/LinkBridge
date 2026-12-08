@@ -106,7 +106,8 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
                 s.check()
                 devices = s.list()
                 pending = s.pendingUnpairs().map { PendingView(it.deviceId, it.name, it.createdMs) }
-                LinkRuntime.onPeersChanged(app, devices.size)
+                // 아직 못 전한 해제(보류)가 있는 동안에도 서비스를 유지해 이쪽에서 직접 전달을 시도한다(규격 4.7-10).
+                LinkRuntime.onPeersChanged(app, devices.size + pending.size)
                 storeWasReset = s.wasReset
                 storeUnavailable = false
             } catch (e: Exception) {
@@ -193,14 +194,16 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
                 client = null
                 unbindWifi()
             }
-            finish(outcome)
+            finish(outcome, target)
         }
     }
 
-    private fun finish(o: PairOutcome) {
+    private fun finish(o: PairOutcome, target: PairTarget) {
         sas = null
         when (o) {
             is PairOutcome.Success -> {
+                // 방금 접속한 host:port를 연결 후보로 넘긴다(mDNS를 기다리지 않고 바로 걸어 본다).
+                LinkRuntime.hintAddress(o.peer.deviceId, target.host, target.port)
                 result = ResultInfo(
                     true, app.getString(R.string.pair_ok_title),
                     app.getString(if (o.ackSent) R.string.pair_ok_msg else R.string.pair_ok_msg_noack), o.peer.name,

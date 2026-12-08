@@ -305,6 +305,9 @@ object LbTls {
 
     internal fun classify(e: Throwable, tm: PinnedTrustManager): TlsResult {
         val chain = generateSequence(e) { it.cause }.toList()
+        // 핀 불일치·인증서 형식·시간 초과는 예외 **타입**으로 판정한다(신뢰할 수 있는 분류). 나머지(ALPN·프로토콜 버전·상대의 거절 알림)는
+        // JSSE/Conscrypt가 타입으로 구분해 주지 않아 메시지 문자열을 본다: 이 부분은 **원인 안내용 힌트일 뿐**이고 보안 판단에는 쓰이지 않는다
+        // (연결 허용 여부는 PinnedTrustManager와 ALPN 게이트가 정한다). 라이브러리가 문구를 바꾸면 OTHER/HANDSHAKE_FAILED로 떨어질 뿐이다.
         val pin = chain.firstOrNull { it is PinMismatchException } as PinMismatchException?
         val msg = chain.mapNotNull { it.message }.joinToString(" | ").lowercase()
         val (cause, detail) = when {

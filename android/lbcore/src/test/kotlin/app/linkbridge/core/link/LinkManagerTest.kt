@@ -395,7 +395,7 @@ class LinkManagerTest {
         awaitState(peer, LinkState.CONNECTED)
         val raw2 = inbound(m, peer)
         val bye = raw1.readUntil(MsgType.BYE)
-        assertEquals("replaced", bye.str("reason"), "4.6.5: 새 연결을 우선하고 이전 연결을 닫는다")
+        assertEquals("duplicate", bye.str("reason"), "4.6.5: 새 연결을 우선하고 이전 연결을 닫는다")
         assertTrue(raw1.waitClosed())
         Thread.sleep(100)
         assertEquals(LinkState.CONNECTED, state(peer))
@@ -500,6 +500,7 @@ class LinkManagerTest {
         m.start(autoTick = false)
         m.unpair(peer.deviceId)
         ts.store.markUnpairDelivered(ts.store.pendingUnpairs().single().unpairId)
+        m.refreshPeers()
         val (a, b) = socketPair()
         val raw = Raw(b).also { raws += it }
         Thread { m.onInbound(PlainChannel(a), peer.fingerprintHex) }.apply { isDaemon = true }.start()

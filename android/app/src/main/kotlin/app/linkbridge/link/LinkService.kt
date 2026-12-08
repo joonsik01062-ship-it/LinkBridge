@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.linkbridge.MainActivity
@@ -18,10 +20,13 @@ import app.linkbridge.core.link.LinkState
 /**
  * 상시 연결 포그라운드 서비스(유형 connectedDevice). 알림은 1개이고 연결 상태를 보여주며 '끄기' 버튼이 있다.
  * 알림을 허용하지 않아도 서비스는 돈다(알림만 안 보인다). 실기기 미검증: 서비스가 오래 살아남는지, 제조사 절전 정책.
+ *
+ * 메인 스레드 규칙: 엔진을 만들고 끄는 일(키·포트·소켓·BYE)은 [LinkRuntime]의 작업 스레드에서 한다. 이 서비스는 시작·끝 요청만 넘기고
+ * 알림을 다룬다. 서비스 인스턴스마다 세대 번호([gen])를 받아, 옛 인스턴스의 늦은 작업이 새 엔진을 끄거나 상태 훅을 덮어쓰지 못하게 한다.
  */
 class LinkService : Service() {
     private var lastText: String? = null
-    @Volatile private var destroyed = false
+    @Volatile private var gen = -1
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -39,26 +44,31 @@ class LinkService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             // 사용자가 알림의 '끄기'를 눌렀다: 설정도 꺼 둔다(다시 켜기 전에는 부팅·앱 시작에도 켜지지 않는다).
+            // BYE를 보내고 소켓을 닫는 정리는 작업 스레드에서 하고, 정리가 끝난 뒤 이 서비스를 멈춘다(메인 스레드를 막지 않는다).
             LinkRuntime.setAlwaysOn(this, false)
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf()
             return START_NOT_STICKY
         }
-        val text = statusText(LinkRuntime.snapshot)
+        // 시스템이 서비스를 다시 만들며 intent 없이 부른 경우(START_STICKY)에도 같은 경로로 시작한다.
+        val text = getString(R.string.link_notif_starting)
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, build(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         } catch (e: Exception) {
-            // 시스템이 지금은 포그라운드로 못 올리게 했다. 앱을 열면 다시 켠다.
+            // 시스템이 지금은 포그라운드로 못 올리게 했다(부팅 직후·백그라운드). 앱을 열면 [다시 시도]로 켠다.
+            LinkRuntime.reportForegroundFailed()
             stopSelf()
             return START_NOT_STICKY
         }
         lastText = text
-        LinkRuntime.snapshotHook = { s -> update(statusText(s)) }
-        val app = application
-        Thread({
-            if (!LinkRuntime.startEngine(app)) stopSelf()
-            else if (destroyed) LinkRuntime.stopEngine("shutdown") // 시작 도중 서비스가 끝난 경우
-        }, "lb-link-start").start()
+        val g = LinkRuntime.newGeneration()
+        gen = g
+        LinkRuntime.setHook(g) { s -> update(statusText(s)) }
+        LinkRuntime.startEngineAsync(application, g) {
+            // 몇 번 다시 시도해도 시작하지 못했다: 알림을 걷고 서비스를 끝낸다(화면에 '시작하지 못했어요' 카드가 뜬다).
+            Handler(Looper.getMainLooper()).post {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
         return START_STICKY
     }
 
@@ -71,9 +81,12 @@ class LinkService : Service() {
     private fun statusText(s: LinkSnapshot): String {
         val connected = s.peers.filter { it.state == LinkState.CONNECTED }
         return when {
+            !s.running -> getString(R.string.link_notif_starting)
             connected.size == 1 -> getString(R.string.link_notif_connected, connected[0].name)
             connected.size > 1 -> getString(R.string.link_notif_connected_n, connected.size)
-            s.running && !s.networkAvailable -> getString(R.string.link_notif_no_wifi)
+            s.peers.isEmpty() && s.pending.isNotEmpty() -> getString(R.string.link_notif_delivering)
+            s.peers.isEmpty() -> getString(R.string.link_notif_no_peers) // 등록된 노트북이 없다(찾는 중이 아니다)
+            !s.networkAvailable -> getString(R.string.link_notif_no_wifi)
             else -> getString(R.string.link_notif_searching)
         }
     }
@@ -91,6 +104,7 @@ class LinkService : Service() {
             .setSmallIcon(R.drawable.ic_stat_link)
             .setContentTitle(getString(R.string.link_notif_title))
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\n" + getString(R.string.link_notif_stop_hint)))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -103,9 +117,12 @@ class LinkService : Service() {
     }
 
     override fun onDestroy() {
-        destroyed = true
-        LinkRuntime.snapshotHook = null
-        LinkRuntime.stopEngine("shutdown")
+        // 소켓·BYE 정리는 작업 스레드가 한다. 이 인스턴스가 아직 최신 세대일 때만 엔진을 끈다.
+        val g = gen
+        if (g >= 0) {
+            LinkRuntime.clearHook(g)
+            LinkRuntime.onServiceDestroyed(g)
+        }
         super.onDestroy()
     }
 

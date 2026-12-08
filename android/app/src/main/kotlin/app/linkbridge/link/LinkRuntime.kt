@@ -1,8 +1,10 @@
 package app.linkbridge.link
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
 import androidx.compose.runtime.getValue
@@ -12,6 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.linkbridge.BuildConfig
 import app.linkbridge.core.Platform
+import app.linkbridge.core.StoreUnavailableException
+import app.linkbridge.core.link.Endpoint
+import app.linkbridge.core.link.LinkClock
 import app.linkbridge.core.link.LinkListener
 import app.linkbridge.core.link.LinkManager
 import app.linkbridge.core.link.LinkServer
@@ -22,12 +27,26 @@ import app.linkbridge.core.link.UnpairOutcome
 import app.linkbridge.pair.AppServices
 import app.linkbridge.pair.DeviceIdentityKey
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 상시 연결의 앱 전체 창구. 서비스([LinkService])가 켜져 있는 동안 [Engine] 하나(매니저·리스너·NSD·네트워크 감시)를 돌리고,
- * 화면은 [snapshot]을 읽는다. 서비스는 "상시 연결 켜짐 + 등록된 기기 있음"일 때만 켠다.
+ * 화면은 [snapshot]을 읽는다. 서비스는 "상시 연결 켜짐 + (등록된 기기 또는 아직 못 전한 해제)가 있음"일 때만 켠다.
+ *
+ * 스레드 규칙(오류팀 B 5·1):
+ * - 엔진을 만들고(Keystore 키·저장소·포트 바인딩) 끄는(BYE 쓰기·소켓 닫기) 일은 모두 **직렬 작업 스레드 [ops]** 에서 한다.
+ *   메인 스레드는 절대 소켓을 쓰거나 닫지 않는다. 시작·끄기 요청은 [ops]에 줄을 서므로 "끄기→켜기"를 빠르게 눌러도 순서가 지켜진다.
+ * - [engine]은 @Volatile이라 읽기(화면·[running])는 잠금이 없다. 쓰는 쪽은 [ops] 스레드 하나뿐이다.
+ * - [generation]은 서비스 시작·끄기마다 오른다. 옛 서비스 인스턴스의 지연된 시작/끝내기 작업은 세대가 달라 아무것도 하지 않는다
+ *   ("옛 서비스가 새 엔진을 끄는" 경합 방지). 상태 갱신 훅([setHook])도 세대별로 하나만 인정한다.
  */
 object LinkRuntime {
+    /** 서비스를 시작하지 못한 이유(화면의 실패 카드). */
+    enum class StartFailure { KEYSTORE, PORT, FOREGROUND, OTHER }
+
     /** 화면용 상태(엔진이 꺼져 있으면 EMPTY). */
     var snapshot by mutableStateOf(LinkSnapshot.EMPTY)
         private set
@@ -41,27 +60,110 @@ object LinkRuntime {
     var startBlocked by mutableStateOf(false)
         private set
 
+    /** 몇 번 다시 시도했는데도 엔진을 시작하지 못했다. 화면이 "시작하지 못했어요 [다시 시도]"를 보인다. */
+    var startFailure by mutableStateOf<StartFailure?>(null)
+        private set
+
     /** 등록 목록이 엔진 안에서 바뀌었다(상대가 해제). 화면이 목록을 다시 읽는 신호. */
     var peersVersion by mutableIntStateOf(0)
         private set
 
-    @Volatile var snapshotHook: ((LinkSnapshot) -> Unit)? = null
-    private val lock = Any()
-    private var engine: Engine? = null
+    private val ops = ScheduledThreadPoolExecutor(1) { r -> Thread(r, "lb-link-ops").apply { isDaemon = true } }
+    @Volatile private var engine: Engine? = null
+    private val generation = AtomicInteger(0)
+    @Volatile private var wantRunning = false
+    private var hook: ((LinkSnapshot) -> Unit)? = null
+    private var hookGen = -1
+    private val hookLock = Any()
+
+    /** 등록 직후 알게 된 상대 주소(엔진이 아직 없으면 시작할 때 넣는다). */
+    private val addressHints = ConcurrentHashMap<String, Endpoint>()
+
+    @Volatile var running: Boolean = false
+        private set
 
     fun init(ctx: Context) { alwaysOn = LinkPrefs.alwaysOn(ctx) }
 
-    /** 상시 연결이 켜져 있고 등록된 기기가 있으면 서비스를 켠다(앱 시작·부팅·기기 등록 직후). */
-    fun ensureStarted(ctx: Context) {
+    // ───────────── 서비스 쪽 창구 ─────────────
+
+    /** 새 서비스 시작 요청이 왔다. 이 세대 번호를 들고 있다가 시작·상태 훅·끝내기에 쓴다. */
+    internal fun newGeneration(): Int { wantRunning = true; return generation.incrementAndGet() }
+
+    internal fun setHook(gen: Int, h: (LinkSnapshot) -> Unit) = synchronized(hookLock) { hook = h; hookGen = gen }
+    internal fun clearHook(gen: Int) = synchronized(hookLock) { if (hookGen == gen) { hook = null; hookGen = -1 } }
+
+    /**
+     * 엔진을 시작한다(직렬 작업 스레드). 실패하면 2·4·8·16초 간격으로 몇 번 다시 시도하고(부팅 직후 Keystore가 아직 준비되지 않았을 때 등),
+     * 계속 실패하면 [startFailure]에 이유를 남기고 서비스를 끈다([onGaveUp]). 그 사이 끄기·새 시작이 있었으면(세대가 달라짐) 아무것도 하지 않는다.
+     */
+    internal fun startEngineAsync(app: Application, gen: Int, onGaveUp: () -> Unit) {
+        ops.execute { runStart(app, gen, 0, onGaveUp) }
+    }
+
+    private fun runStart(app: Application, gen: Int, attempt: Int, onGaveUp: () -> Unit) {
+        if (gen != generation.get() || !wantRunning) return // 그 사이 끄기/새 시작
+        if (engine != null) return
+        val e = Engine(app)
+        try {
+            e.open() // Keystore 키·저장소·포트 바인딩: 잠금 밖, 메인 스레드 밖
+            e.start()
+        } catch (t: Throwable) {
+            runCatching { e.stop(null) } // 만들다 만 소켓·NSD·네트워크 감시를 모두 정리한다
+            val f = when (t) {
+                is StoreUnavailableException -> StartFailure.KEYSTORE
+                is java.security.GeneralSecurityException, is java.security.ProviderException -> StartFailure.KEYSTORE
+                is java.net.SocketException -> StartFailure.PORT
+                else -> if (t.javaClass.name.contains("Keystore", true) || t.cause is java.security.GeneralSecurityException) StartFailure.KEYSTORE else StartFailure.OTHER
+            }
+            if (attempt < RETRY_MAX) {
+                ops.schedule({ runStart(app, gen, attempt + 1, onGaveUp) }, 2L shl attempt, TimeUnit.SECONDS)
+            } else {
+                startFailure = f
+                wantRunning = false
+                onGaveUp()
+            }
+            return
+        }
+        engine = e
+        running = true
+        startFailure = null
+        startBlocked = false
+        applyHints(e)
+    }
+
+    /** 목록에 이미 있는 기기의 주소 힌트만 넣고 지운다(아직 목록에 없으면 다음 [applyHints]까지 남긴다). */
+    private fun applyHints(e: Engine) {
+        for ((id, ep) in addressHints) if (e.manager.hintAddress(id, ep.host, ep.port)) addressHints.remove(id)
+    }
+
+    /** 서비스가 끝났다(시스템이 끄거나 서비스가 스스로 멈춤). 그 세대가 아직 최신일 때만 엔진을 끈다. */
+    internal fun onServiceDestroyed(gen: Int) {
+        ops.execute { if (gen == generation.get()) stopEngineNow("shutdown") }
+    }
+
+    /** 서비스 시작 자체(startForeground)가 막혔다. */
+    internal fun reportForegroundFailed() {
+        wantRunning = false
+        startFailure = StartFailure.FOREGROUND
+    }
+
+    // ───────────── 화면·부팅 쪽 창구 ─────────────
+
+    /** 상시 연결이 켜져 있고 할 일(등록 기기·보류 해제)이 있으면 서비스를 켠다(앱 시작·부팅·업데이트 뒤·기기 등록 직후). [force]는 "다시 시도". */
+    fun ensureStarted(ctx: Context, force: Boolean = false) {
         val app = ctx.applicationContext
         alwaysOn = LinkPrefs.alwaysOn(app)
         if (!alwaysOn || !LinkPrefs.hasPeers(app)) return
+        if (force) startFailure = null
+        if (startFailure != null && !force) return // 실패 카드의 [다시 시도]를 누르기 전에는 계속 두드리지 않는다
+        wantRunning = true
         try {
             ContextCompat.startForegroundService(app, Intent(app, LinkService::class.java))
             startBlocked = false
         } catch (e: Exception) {
             // 백그라운드에서는 시스템이 포그라운드 서비스 시작을 막을 수 있다(예: ForegroundServiceStartNotAllowedException).
             startBlocked = true
+            wantRunning = false
         }
     }
 
@@ -69,50 +171,62 @@ object LinkRuntime {
         val app = ctx.applicationContext
         LinkPrefs.setAlwaysOn(app, on)
         alwaysOn = on
-        if (on) ensureStarted(app) else stopAll(app, "bg_off")
+        if (on) ensureStarted(app, force = true) else stopAll(app, "bg_off")
     }
 
-    /** 등록된 기기 수가 바뀌었다. 0이면 서비스를 끄고, 처음 생기면 켠다. 이미 돌고 있으면 목록만 다시 읽힌다. */
+    /**
+     * 할 일(등록 기기 + 아직 못 전한 해제)의 수가 바뀌었다. 0이면 서비스를 끄고, 처음 생기면 켠다. 이미 돌고 있으면 목록만 다시 읽힌다.
+     * 마지막 기기를 지웠는데 상대가 오프라인이라 해제가 보류로 남았으면 [count]가 0이 아니므로 서비스를 유지해 직접 전달을 시도한다.
+     */
     fun onPeersChanged(ctx: Context, count: Int) {
         val app = ctx.applicationContext
         LinkPrefs.setHasPeers(app, count > 0)
         if (count == 0) { stopAll(app, "bg_off"); return }
-        val e = synchronized(lock) { engine }
-        if (e != null) e.manager.refreshPeers() else ensureStarted(app)
+        val e = engine
+        if (e != null) ops.execute { engine?.let { it.manager.refreshPeers(); applyHints(it) } } else ensureStarted(app)
     }
 
-    fun stopAll(ctx: Context, reason: String?) {
+    /** 끈다: BYE를 보내고 소켓을 닫는 일은 작업 스레드에서, 서비스는 그 정리가 끝난 뒤에 멈춘다(메인 스레드를 막지 않는다). */
+    fun stopAll(ctx: Context, reason: String?, then: (() -> Unit)? = null) {
         val app = ctx.applicationContext
-        runCatching { app.stopService(Intent(app, LinkService::class.java)) }
-        stopEngine(reason)
-    }
-
-    /** 서비스 스레드에서 부른다(키·파일 접근이 있다). 실패하면 false. */
-    fun startEngine(app: Application): Boolean = synchronized(lock) {
-        if (engine != null) return true
-        try {
-            engine = Engine(app).also { it.start() }
-            true
-        } catch (e: Exception) {
-            engine = null
-            false
+        wantRunning = false
+        generation.incrementAndGet() // 이전 서비스 인스턴스의 지연 작업을 무효로
+        ops.execute {
+            try {
+                stopEngineNow(reason)
+            } finally {
+                runCatching { app.stopService(Intent(app, LinkService::class.java)) }
+                then?.invoke()
+            }
         }
     }
 
-    fun stopEngine(reason: String?) {
-        val e = synchronized(lock) { engine.also { engine = null } } ?: return
-        e.stop(reason)
-        snapshot = LinkSnapshot.EMPTY
-        snapshotHook?.invoke(LinkSnapshot.EMPTY)
+    /** 작업 스레드에서만 부른다. 예외가 나도 상태를 EMPTY로 되돌린다. */
+    private fun stopEngineNow(reason: String?) {
+        val e = engine
+        engine = null
+        running = false
+        try {
+            e?.stop(reason)
+        } finally {
+            snapshot = LinkSnapshot.EMPTY
+            synchronized(hookLock) { hook }?.let { runCatching { it(LinkSnapshot.EMPTY) } }
+        }
     }
 
-    val running: Boolean get() = synchronized(lock) { engine != null }
+    /** 등록(페어링) 직후 알게 된 상대 주소(host:port)를 연결 후보로 넣는다. mDNS를 기다리지 않고 바로 걸어 본다. */
+    fun hintAddress(deviceId: String, host: String, port: Int) {
+        val id = deviceId.lowercase()
+        addressHints[id] = Endpoint(host, port)
+        if (engine != null) ops.execute { engine?.let { applyHints(it) } } // 목록에 아직 없으면 refreshPeers 뒤에 들어간다
+    }
 
     /**
-     * 등록 기기를 지우고 상대에게 알린다(블로킹: 연결돼 있으면 확인까지 몇 초). 엔진이 꺼져 있으면 보류로만 남긴다.
+     * 등록 기기를 지우고 상대에게 알린다(블로킹: 연결돼 있으면 확인까지 최대 10초). 호출 스레드는 백그라운드여야 한다.
+     * 엔진이 꺼져 있으면 보류로만 남긴다(이 경우 서비스는 [onPeersChanged]가 켠다).
      */
     fun unpair(app: Application, deviceId: String): UnpairOutcome {
-        val e = synchronized(lock) { engine }
+        val e = engine
         if (e != null) return e.manager.unpair(deviceId)
         return try {
             val s = AppServices.store(app)
@@ -123,60 +237,97 @@ object LinkRuntime {
         }
     }
 
+    private const val RETRY_MAX = 4
+
+    /**
+     * 엔진 본체. 생성자는 아무것도 열지 않고, [open]이 순서대로 연다. 중간에 실패하면 [stop]이 열린 것만 모두 닫는다
+     * (포트·소켓·NSD·네트워크 감시가 새지 않게).
+     */
     private class Engine(val app: Application) : LinkListener {
-        val store = AppServices.store(app).also { it.check() }
-        val identity = DeviceIdentityKey.identity()
-        val deviceId = store.deviceId()
         private val pm = app.getSystemService(PowerManager::class.java)
-        val net = NetWatcher(app) { available -> manager.onNetworkChanged(available) }
-        val manager: LinkManager = LinkManager(
-            deviceId = deviceId,
-            store = store,
-            state = store,
-            requestIds = store.requestIdCounter(),
-            localInfo = {
-                LinkManager.deviceInfo(
-                    deviceId, AppServices.deviceName(app), Platform.ANDROID, "Android ${Build.VERSION.RELEASE}", BuildConfig.VERSION_NAME,
-                )
-            },
-            connector = TlsLinkConnector(identity) { s -> net.bind(s) },
-            listener = this,
-            // 화면이 꺼졌거나 Doze면 PING 간격을 늘린다(규격: 60초 이상). 화면이 켜져 있으면 15초/45초.
-            pingPolicy = { if (pm.isInteractive && !pm.isDeviceIdleMode) PingPolicy.ACTIVE else PingPolicy.IDLE },
-        )
-        val server = LinkServer(identity, store, store, manager)
-        val nsd = NsdLink(
-            app, deviceId, identity.fingerprintHex.take(16), AppServices.deviceName(app), server.port,
-            onEndpoint = { id, fp, host, port -> manager.onEndpoint(id, fp, host, port) },
-        )
+        lateinit var store: app.linkbridge.core.EncryptedFileStore
+        lateinit var manager: LinkManager
+        private var net: NetWatcher? = null
+        private var server: LinkServer? = null
+        private var nsd: NsdLink? = null
+        private var screenReceiver: BroadcastReceiver? = null
+        @Volatile private var autoStopPosted = false
+
+        fun open() {
+            store = AppServices.store(app).also { it.check() }
+            val identity = DeviceIdentityKey.identity()
+            val deviceId = store.deviceId()
+            val netw = NetWatcher(app) { available -> if (::manager.isInitialized) manager.onNetworkChanged(available) }.also { net = it }
+            manager = LinkManager(
+                deviceId = deviceId,
+                store = store,
+                state = store,
+                requestIds = store.requestIdCounter(),
+                localInfo = {
+                    LinkManager.deviceInfo(
+                        deviceId, AppServices.deviceName(app), Platform.ANDROID, "Android ${Build.VERSION.RELEASE}", BuildConfig.VERSION_NAME,
+                    )
+                },
+                connector = TlsLinkConnector(identity) { s -> netw.bind(s) },
+                listener = this,
+                // 깊은 잠 동안에도 흐르는 시계(규격 4.6-6의 45초 판정이 잠든 사이에도 지나가게).
+                clock = LinkClock { android.os.SystemClock.elapsedRealtime() },
+                // 화면이 꺼졌거나 Doze면 PING 간격을 늘린다(규격: 60초 이상). 화면이 켜져 있으면 15초/45초.
+                pingPolicy = { if (pm.isInteractive && !pm.isDeviceIdleMode) PingPolicy.ACTIVE else PingPolicy.IDLE },
+            )
+            val srv = LinkServer(identity, store, store, manager).also { server = it }
+            nsd = NsdLink(
+                app, deviceId, identity.fingerprintHex.take(16), AppServices.deviceName(app), srv.port,
+                onEndpoint = { id, fp, host, port -> manager.onEndpoint(id, fp, host, port) },
+            )
+        }
 
         fun start() {
             manager.start()
-            server.start()
-            net.start()
-            nsd.start()
+            server!!.start()
+            net!!.start()
+            nsd!!.start()
+            val rcv = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) { nsd?.setScreenOn(i.action == Intent.ACTION_SCREEN_ON) }
+            }
+            screenReceiver = rcv
+            ContextCompat.registerReceiver(
+                app, rcv, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) },
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            nsd?.setScreenOn(pm.isInteractive)
         }
 
+        /** 열린 것만 모두 닫는다(어느 단계에서 실패했든). 각 단계의 예외가 다음 단계를 막지 않는다. */
         fun stop(reason: String?) {
-            runCatching { net.stop() }
-            runCatching { nsd.stop() }
-            runCatching { manager.stop(reason) }
-            runCatching { server.close() }
+            screenReceiver?.let { runCatching { app.unregisterReceiver(it) } }; screenReceiver = null
+            runCatching { net?.stop() }
+            runCatching { nsd?.stop() }
+            if (::manager.isInitialized) runCatching { manager.stop(reason) }
+            runCatching { server?.close() }
         }
 
         override fun onSnapshot(snapshot: LinkSnapshot) {
             LinkRuntime.snapshot = snapshot
-            LinkRuntime.snapshotHook?.invoke(snapshot)
+            synchronized(hookLock) { hook }?.let { runCatching { it(snapshot) } }
+            // 마지막 기기를 지웠고 보류 해제도 모두 전달됐으면 할 일이 없으니 서비스를 끈다.
+            if (snapshot.running && snapshot.peers.isEmpty() && snapshot.pending.isEmpty() && !autoStopPosted) {
+                autoStopPosted = true
+                LinkPrefs.setHasPeers(app, false)
+                stopAll(app, "bg_off")
+            }
         }
 
-        override fun onDiscoveryNeeded(needed: Boolean) { nsd.setDiscovering(needed) }
+        override fun onDiscoveryNeeded(needed: Boolean) { nsd?.setDiscovering(needed) }
+
+        override fun onDiscoveryRestart() { nsd?.restartDiscovery() }
 
         override fun onRemovedByPeer(name: String) {
             LinkRuntime.removedNotice = name
-            val n = runCatching { store.list().size }.getOrDefault(0)
+            val n = runCatching { store.list().size + store.pendingUnpairs().size }.getOrDefault(0)
             LinkPrefs.setHasPeers(app, n > 0)
             LinkRuntime.peersVersion++
-            if (n == 0) Thread { LinkRuntime.stopAll(app, null) }.start()
+            if (n == 0) stopAll(app, null)
         }
     }
 }

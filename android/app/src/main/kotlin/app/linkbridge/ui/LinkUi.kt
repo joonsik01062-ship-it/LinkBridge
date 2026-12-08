@@ -37,6 +37,7 @@ import app.linkbridge.R
 import app.linkbridge.core.PairedDevice
 import app.linkbridge.core.link.AuthHint
 import app.linkbridge.core.link.LinkState
+import app.linkbridge.core.link.PeerEndReason
 import app.linkbridge.core.link.PeerView
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
@@ -91,7 +92,7 @@ fun LinkBanners(hasPeers: Boolean, onOpenBattery: () -> Unit) {
     val ctx = LocalContext.current
     val tick = rememberResumeTick()
     val request = rememberPermissionRequester()
-    var notifAsked by remember { mutableStateOf(false) }
+    var notifDenied by remember { mutableIntStateOf(LinkPrefs.notifDenied(ctx)) }
     val alwaysOn = LinkRuntime.alwaysOn
 
     LinkRuntime.removedNotice?.let { name ->
@@ -106,19 +107,35 @@ fun LinkBanners(hasPeers: Boolean, onOpenBattery: () -> Unit) {
         }
         return
     }
-    if (LinkRuntime.startBlocked) {
+    LinkRuntime.startFailure?.let { f ->
+        val reason = when (f) {
+            LinkRuntime.StartFailure.KEYSTORE -> R.string.link_start_failed_keystore
+            LinkRuntime.StartFailure.PORT -> R.string.link_start_failed_port
+            LinkRuntime.StartFailure.FOREGROUND -> R.string.link_start_failed_fg
+            LinkRuntime.StartFailure.OTHER -> R.string.link_start_failed_other
+        }
+        NoticeCard(stringResource(R.string.link_start_failed_title), stringResource(reason), error = true) {
+            Button(onClick = { LinkRuntime.ensureStarted(ctx, force = true) }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_retry)) }
+        }
+    }
+    if (LinkRuntime.startBlocked && LinkRuntime.startFailure == null) {
         NoticeCard(stringResource(R.string.link_off_title), stringResource(R.string.link_start_blocked), error = true) {
-            Button(onClick = { LinkRuntime.ensureStarted(ctx) }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_turn_on)) }
+            Button(onClick = { LinkRuntime.ensureStarted(ctx, force = true) }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_turn_on)) }
         }
     }
     val notifOk = run { tick; ctx.notificationsAllowed() }
     if (!notifOk) {
-        NoticeCard(stringResource(R.string.link_notif_perm_title), stringResource(R.string.link_notif_perm_desc)) {
+        val desc = stringResource(R.string.link_notif_perm_desc) +
+            if (notifDenied == 1) "\n" + stringResource(R.string.link_notif_perm_denied_once) else ""
+        NoticeCard(stringResource(R.string.link_notif_perm_title), desc) {
             Button(onClick = {
-                notifAsked = true
                 request(listOf(Manifest.permission.POST_NOTIFICATIONS)) { granted ->
-                    // 두 번 거부하면 시스템 창이 더 안 뜬다: 이때는 앱 설정으로 보낸다.
-                    if (!granted) ctx.openAppSettings()
+                    if (!granted) {
+                        // 첫 거부에는 안내 문구만 보인다. 두 번째 거부부터는 시스템이 창을 더 안 띄우므로 앱 설정을 연다.
+                        notifDenied += 1
+                        LinkPrefs.setNotifDenied(ctx, notifDenied)
+                        if (notifDenied >= 2) ctx.openAppSettings()
+                    }
                 }
             }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_notif_perm_allow)) }
             OutlinedButton(onClick = { ctx.openAppSettings() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.perm_open_settings)) }
@@ -144,21 +161,38 @@ fun DeviceStatusCard(
 ) {
     val alwaysOn = LinkRuntime.alwaysOn
     val state = view?.state ?: LinkState.OFF
-    val statusText = when (state) {
-        LinkState.CONNECTED -> R.string.link_state_connected
-        LinkState.CONNECTING -> R.string.link_state_connecting
-        LinkState.NOT_FOUND -> R.string.link_state_notfound
-        LinkState.OFF -> R.string.link_state_off
+    val authBad = state != LinkState.CONNECTED && view != null && view.authHint != AuthHint.NONE
+    val statusText = when {
+        authBad -> R.string.link_state_auth_failed
+        else -> when (state) {
+            LinkState.CONNECTED -> R.string.link_state_connected
+            LinkState.CONNECTING -> R.string.link_state_connecting
+            LinkState.NOT_FOUND -> R.string.link_state_notfound
+            LinkState.OFF -> R.string.link_state_off
+        }
     }
+    val peerEnd: Int? = when (view?.peerEndReason) {
+        PeerEndReason.USER_QUIT_OR_SHUTDOWN -> R.string.link_peer_end_quit
+        PeerEndReason.BG_OFF -> R.string.link_peer_end_bgoff
+        PeerEndReason.UNPAIR -> R.string.link_peer_end_unpair
+        else -> null
+    }
+    // 연결 안 됨은 ⚪ + 이유 한 줄(노트북 화면과 같은 방식).
     val hint: Int? = when {
         state == LinkState.CONNECTED -> null
-        view?.authHint == AuthHint.WRONG_IDENTITY -> R.string.link_hint_wrong_identity
         view?.authHint == AuthHint.PEER_REJECTS_US -> R.string.link_hint_rejects
-        state == LinkState.OFF -> if (!alwaysOn) R.string.link_hint_off else R.string.link_hint_starting
+        view?.authHint == AuthHint.WRONG_IDENTITY -> R.string.link_hint_wrong_identity
+        state == LinkState.OFF -> when {
+            !alwaysOn -> R.string.link_hint_off
+            LinkRuntime.startFailure != null || LinkRuntime.startBlocked -> R.string.link_hint_start_failed
+            else -> R.string.link_hint_starting
+        }
         !networkAvailable -> R.string.link_hint_nowifi
+        peerEnd != null -> peerEnd
         state == LinkState.NOT_FOUND -> R.string.link_hint_notfound
         else -> null
     }
+    var helpOpen by remember { mutableStateOf(false) }
     val last = view?.lastConnectedMs
     val lastText = when {
         state == LinkState.CONNECTED -> stringResource(R.string.link_last_now)
@@ -176,7 +210,18 @@ fun DeviceStatusCard(
                     "$platformLabel · ${d.fingerprintHex.take(8)}",
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                hint?.let {
+                    Text(
+                        stringResource(it), style = MaterialTheme.typography.bodySmall,
+                        color = if (authBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (state == LinkState.NOT_FOUND && networkAvailable) {
+                    TextButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.minTouch()) {
+                        Text(stringResource(if (helpOpen) R.string.link_help_hide else R.string.link_help_show))
+                    }
+                    if (helpOpen) Text(stringResource(R.string.link_help_body), style = MaterialTheme.typography.bodySmall)
+                }
             }
             if (removing) {
                 Text(stringResource(R.string.link_deleting), style = MaterialTheme.typography.bodySmall)

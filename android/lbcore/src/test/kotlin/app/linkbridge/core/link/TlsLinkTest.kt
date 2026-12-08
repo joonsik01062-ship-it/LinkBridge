@@ -167,6 +167,7 @@ class TlsLinkTest {
         laptop.start() // 노트북이 켜지고 폰에 연결해 온다(자기는 아직 폰이 등록돼 있다고 믿는다)
         laptop.tellAddress(phone)
         waitUntil(what = "보류 UNPAIR 전달") { laptop.ts.store.list().isEmpty() }
+        waitUntil(what = "화면 알림") { laptop.removed.isNotEmpty() } // 저장소 반영과 알림은 다른 순간이다
         assertEquals(listOf("phone"), laptop.removed.toList())
         waitUntil(what = "보류 해제") { phone.ts.store.pendingUnpairs().isEmpty() }
         assertNull(phone.snap.peers.firstOrNull())

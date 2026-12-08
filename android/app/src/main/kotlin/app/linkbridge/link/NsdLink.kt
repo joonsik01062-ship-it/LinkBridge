@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * 상시 연결용 NSD(`_linkbridge._tcp.`): 내 서비스를 계속 알리고(m=ready), 찾는 일은 [setDiscovering]으로 켜고 끈다.
- * 연결된 동안은 찾기를 멈추고, 끊기면 다시 찾는다. MulticastLock은 실행하는 동안 잡는다.
+ * 연결된 동안은 찾기를 멈추고, 끊기면 다시 찾는다. MulticastLock은 **찾는 동안이고 화면이 켜져 있을 때만** 잡는다(연결됨·화면 꺼짐에서는
+ * 풀어 배터리를 아낀다). 화면이 꺼진 동안 새 광고를 못 받을 수 있다는 점과 실제 배터리 효과는 실기기에서 확인해야 한다.
  * 찾은 서비스는 하나씩 해석해 TXT `id`·`fp`와 주소를 [onEndpoint]로 넘긴다(신뢰 판단은 TLS 지문 고정이 한다).
  *
  * 모든 상태는 단일 스레드 실행기에서만 만진다. 실기기 미검증: 광고 수신, 서비스 해석 속도, 절전 중 동작, 삼성 기기에서의 동작.
@@ -38,18 +39,47 @@ class NsdLink(
     private var disc: NsdManager.DiscoveryListener? = null
     private var running = false
     private var wantDiscovery = false
+    private var screenOn = true
     private val queue = ArrayDeque<NsdServiceInfo>()
     private var resolving = false
     private var resolveToken = 0
     private val myId8 = Txt.idPrefix(deviceId)
 
-    fun start() = post { if (running) return@post; running = true; acquireLock(); register(); if (wantDiscovery) startDiscovery() }
+    fun start() = post {
+        if (running) return@post
+        running = true
+        // 광고 등록과 탐색은 서로 막지 않는다: 하나가 예외를 내도 다른 하나는 계속한다.
+        runCatching { register() }.onFailure { log("광고 예외") }
+        runCatching { if (wantDiscovery) startDiscovery() }
+    }
 
     fun setDiscovering(on: Boolean) = post {
         wantDiscovery = on
         if (!running) return@post
         if (on && disc == null) startDiscovery()
         if (!on && disc != null) stopDiscovery()
+        updateLock()
+    }
+
+    /** 화면 켜짐/꺼짐. 꺼지면 MulticastLock을 풀고, 켜지면 찾는 중일 때 다시 잡는다. */
+    fun setScreenOn(on: Boolean) = post { screenOn = on; updateLock() }
+
+    /** 탐색을 처음부터 다시 시작한다(주소를 버렸거나 인증서가 안 맞는 광고를 만났을 때). 찾고 있지 않으면 아무것도 하지 않는다. */
+    fun restartDiscovery() = post {
+        if (!running || !wantDiscovery) return@post
+        stopDiscovery()
+        runCatching { exec.schedule({ post { if (running && wantDiscovery && disc == null) startDiscovery() } }, 500, TimeUnit.MILLISECONDS) }
+    }
+
+    private fun updateLock() {
+        val need = running && wantDiscovery && screenOn
+        if (need && lock == null) runCatching { acquireLock() }.onFailure { log("MulticastLock 예외") }
+        if (!need) releaseLock()
+    }
+
+    private fun releaseLock() {
+        runCatching { lock?.release() }
+        lock = null
     }
 
     /** 광고·탐색을 멈추고 잠금을 풀고 스레드를 끝낸다. */
@@ -59,8 +89,7 @@ class NsdLink(
             stopDiscovery()
             runCatching { reg?.let { nsd.unregisterService(it) } }
             reg = null
-            runCatching { lock?.release() }
-            lock = null
+            releaseLock()
         }
         exec.shutdown() // 위 작업은 끝까지 실행된다
     }
@@ -113,6 +142,7 @@ class NsdLink(
             override fun onServiceLost(i: NsdServiceInfo) {}
         }
         disc = l
+        updateLock() // 찾는 동안에만 잠금을 잡는다(실패해도 탐색은 계속 시도한다)
         runCatching { nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { disc = null }
     }
 
@@ -121,6 +151,7 @@ class NsdLink(
         disc = null
         queue.clear(); resolving = false; resolveToken++
         runCatching { nsd.stopServiceDiscovery(d) }
+        updateLock()
     }
 
     @Suppress("DEPRECATION")

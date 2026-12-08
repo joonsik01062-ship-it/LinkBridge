@@ -255,6 +255,9 @@ class LinkSessionTest {
     fun idlePolicyUsesLongerIntervalsAndTimeouts() {
         policy = PingPolicy.IDLE
         val r = established()
+        val first = r.raw.readUntil(MsgType.PING) // 첫 PING은 정책과 상관없이 교환 직후
+        r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(first.str("nonce")!!), "in_reply_to" to jstr(first.rid.toString())), response = true)
+        waitUntil(what = "PONG 처리") { r.hooks.pongs.isNotEmpty() }
         clock.advance(40_000)
         Thread.sleep(80)
         assertNull(r.raw.read(150), "화면 꺼짐(60초 간격)이면 40초에는 PING이 없다")
@@ -268,20 +271,104 @@ class LinkSessionTest {
     }
 
     @Test
-    fun staleWakeSendsPingBeforeGivingUp() {
-        // 깊은 잠에서 깨어나 한꺼번에 시간이 흘렀다: 곧바로 끊지 말고 PING 한 번에 응답할 기회를 준다.
+    fun wakingFromDeepSleepDetectsADeadConnectionAtOnce() {
+        // 깊은 잠에서 깨어 시계가 한꺼번에 흘렀고(가짜 시계) 상대는 아무것도 안 보냈다: 다음 깨움에서 곧바로 끊김으로 판정한다.
         val r = established()
+        r.raw.readUntil(MsgType.PING)
         clock.advance(300_000)
+        val e = r.end(2000)
+        assertEquals(EndKind.PING_TIMEOUT, e.kind)
+    }
+
+    @Test
+    fun wakingFromDeepSleepKeepsAConnectionWhoseAnswerIsAlreadyWaiting() {
+        // 시계가 흘렀어도 소켓에 PONG이 이미 와 있으면 살아 있는 연결이다(읽어 본 뒤에 판정한다).
+        val r = established()
         val ping = r.raw.readUntil(MsgType.PING)
         r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(ping.str("nonce")!!), "in_reply_to" to jstr(ping.rid.toString())), response = true)
+        clock.advance(300_000)
         waitUntil(what = "PONG 처리") { r.hooks.pongs.isNotEmpty() }
+        Thread.sleep(80)
         assertFalse(r.result.isDone)
         r.session.close()
     }
 
     @Test
+    fun firstPingIsSentRightAfterDeviceInfoExchange() {
+        val r = established()
+        val ping = r.raw.readUntil(MsgType.PING, 1000) // 시계를 흘리지 않았는데도 나간다
+        assertNotNull(ping.str("nonce"))
+        r.session.close()
+    }
+
+    @Test
+    fun unansweredPingEndsTheConnectionEvenIfOtherFramesKeepComing() {
+        // 결정 D: 미응답 PING이 있고 45초가 지나면, 다른 프레임(상대 PING)이 계속 와도 끊는다.
+        val r = established()
+        r.raw.readUntil(MsgType.PING)
+        for (i in 1..4) {
+            clock.advance(12_000)
+            r.raw.sendJson(MsgType.PING, obj("nonce" to jstr("x$i")))
+            if (r.result.isDone) break
+            Thread.sleep(40)
+        }
+        assertEquals(EndKind.PING_TIMEOUT, r.end(3000).kind)
+    }
+
+    @Test
+    fun slowPeerPingGapStretchesOurIntervalAndDeadline() {
+        // 상대 PING 간격이 60초이면 우리도 60초 간격, 끊김 판정은 180초(규격 4.6-6).
+        val r = established()
+        val first = r.raw.readUntil(MsgType.PING)
+        r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(first.str("nonce")!!), "in_reply_to" to jstr(first.rid.toString())), response = true)
+        r.raw.sendJson(MsgType.PING, obj("nonce" to jstr("a1"))); r.raw.readUntil(MsgType.PONG)
+        clock.advance(60_000)
+        r.raw.sendJson(MsgType.PING, obj("nonce" to jstr("a2"))); r.raw.readUntil(MsgType.PONG)
+        val second = r.raw.readUntil(MsgType.PING) // 간격이 늘기 전에 나간 PING에는 답한다
+        r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(second.str("nonce")!!), "in_reply_to" to jstr(second.rid.toString())), response = true)
+        waitUntil(what = "PONG 처리") { r.hooks.pongs.size >= 2 }
+        clock.advance(20_000)
+        Thread.sleep(80)
+        assertNull(r.raw.read(150), "간격이 60초로 늘었으니 20초 뒤에는 우리 PING이 없다")
+        val h = Heartbeat(0, 15_000, 45_000)
+        h.onPeerPing(0); h.onPeerPing(60_000)
+        assertEquals(60_000, h.intervalMs); assertEquals(180_000, h.deadAfterMs)
+        r.session.close()
+    }
+
+    @Test
+    fun errorFramesCarryTheResponseBitAndInReplyTo() {
+        val r = rig()
+        r.raw.readUntil(MsgType.DEVICE_INFO)
+        r.raw.sendRawBytes(byteArrayOf(0x47))
+        val err = r.raw.readUntil(MsgType.ERROR)
+        assertTrue(err.isResponse, "결정 F: ERROR는 응답 비트")
+        assertEquals("0", err.str("in_reply_to"), "대상 요청이 없으면 0")
+    }
+
+    @Test
+    fun writeWatchdogClosesAConnectionWhosePeerStopsReading() {
+        // 상대가 읽지 않아 쓰기가 막히면 tick 스레드의 워치독이 닫는다(쓰기 시간 제한).
+        val r = established()
+        r.raw.readUntil(MsgType.PING)
+        r.raw.sock.setReceiveBufferSize(1024)
+        // 큰 UNPAIR를 더 이상 읽지 않는 상대에게 계속 보내 TCP 버퍼를 채운다.
+        val big = Thread {
+            repeat(2000) {
+                if (r.result.isDone) return@Thread
+                r.session.sendUnpair(UnpairMsg(java.util.UUID.randomUUID().toString(), 1, "x".repeat(60_000)))
+            }
+        }.apply { isDaemon = true; start() }
+        waitUntil(10_000, "쓰기가 막힘") { clock.advance(1); r.session.closeIfWriteStuck(0) || r.result.isDone }
+        assertTrue(r.end(3000).kind != EndKind.PING_TIMEOUT)
+        big.interrupt()
+    }
+
+    @Test
     fun anyFrameCountsAsLiveness() {
         val r = established()
+        val first = r.raw.readUntil(MsgType.PING) // 첫 PING은 교환 직후 곧바로 나간다
+        r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(first.str("nonce")!!), "in_reply_to" to jstr(first.rid.toString())), response = true)
         for (i in 1..5) {
             clock.advance(10_000)
             r.raw.sendJson(MsgType.PING, obj("nonce" to jstr("n$i"))) // 상대 PING도 살아 있다는 증거

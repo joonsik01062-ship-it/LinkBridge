@@ -42,7 +42,9 @@ interface LinkSessionHooks {
  * - 양쪽이 연결 직후 DEVICE_INFO를 먼저 보낸다. 받는 쪽은 첫 프레임으로 DEVICE_INFO 또는 UNPAIR를 받을 수 있다(4.7).
  * - 프레임 허용 목록은 [ConnState]를 그대로 쓴다(Rust `core/src/frame.rs`와 같다). DEVICE_INFO 교환 뒤에도 이 단계에서
  *   협상된 기능이 없으므로 알려진 다른 유형은 ERR_UNKNOWN_TYPE(1005, 연결 유지)으로 답하고 본문은 버린다(8장 4항).
- * - request_id는 보낸 기기별로 늘어나야 한다(1.2). 마지막으로 처리한 값은 [lastPeerRid]로 매니저가 이어 받아 둔다.
+ * - request_id는 **연결 단위로** 늘어나야 한다(1.2, 교차 연결 결정): 연결 시작 때 기기별 하한([initialPeerRid])과 한 번 비교하고,
+ *   그 뒤에는 이 연결 안에서만 단조 증가를 본다. 마지막으로 처리한 값은 [lastPeerRid]로 매니저가 하한으로 이어 받아 둔다.
+ * - ERROR 프레임은 응답 비트를 켜고 `in_reply_to`에 대상 request_id를 싣는다(대상이 없으면 "0").
  * - 시간 판단은 [clock]만 쓴다(가짜 시계 시험). 헤더·본문 수신 제한만 실제 시간이다(슬로우로리스 방어).
  */
 class LinkSession(
@@ -60,9 +62,11 @@ class LinkSession(
     /** 있으면 "보류 UNPAIR 전달" 연결: 첫 프레임으로 UNPAIR만 보내고 ACK를 기다린다(4.7.3). */
     private val delivery: PendingUnpair? = null,
     initialPeerRid: ULong? = null,
+    /** 있으면 "ACK 전용" 연결(규격 4.7-9): 이미 해제를 받은 기기가 같은 UNPAIR를 다시 보내러 온 것. ACK만 하고 닫는다. */
+    private val ackOnly: AckOnlyPeer? = null,
 ) {
     private val myId = Bytes.uuidToBytes(localDeviceId)
-    private val peerIdBytes: ByteArray? = peer?.let { Bytes.uuidToBytes(it.deviceId) }
+    private val peerIdBytes: ByteArray? = (peer?.deviceId ?: delivery?.deviceId ?: ackOnly?.deviceId)?.let { Bytes.uuidToBytes(it) }
     private val writeLock = ReentrantLock()
     private val closeRequested = AtomicBoolean(false)
 
@@ -90,10 +94,19 @@ class LinkSession(
     /** 이 세션이 만들어진 시각(매니저가 "새 연결 우선"을 판단하는 데 쓴다). */
     val createdMs: Long = clock.nowMs()
 
-    // PING/PONG 상태(읽기 스레드 전용)
-    private var lastRxAt = createdMs
-    private var lastPingAt = createdMs
-    private val outstandingPings = HashMap<ULong, Pair<String, Long>>()
+    // PING/PONG 상태(읽기 스레드 전용). 미응답 PING은 하나만 추적한다.
+    private val heartbeat = Heartbeat(createdMs, policy().intervalMs, policy().timeoutMs)
+
+    /** 쓰기가 시작된 시각([clock] 기준, 0이면 쓰는 중이 아님). 쓰기가 막힌 연결을 다른 스레드가 알아보는 데 쓴다. */
+    @Volatile private var writeStartedAt = 0L
+
+    /** 쓰기가 [limitMs] 넘게 끝나지 않으면 연결을 닫고 true(tick 스레드의 워치독, 규격 1.4 쓰기 시간 제한). */
+    fun closeIfWriteStuck(limitMs: Long): Boolean {
+        val t = writeStartedAt
+        if (t == 0L || clock.nowMs() - t < limitMs) return false
+        close(null)
+        return true
+    }
 
     /** 인증 뒤에 잘못된(비치명) 프레임이 이만큼 쌓이면 끊는다(Rust `MAX_BAD_FRAMES`와 같다). */
     private var badFrames = 0
@@ -104,6 +117,7 @@ class LinkSession(
 
     private class InFrame(val header: Header, val type: MsgType, val payload: ByteArray)
 
+    /** 헤더·본문 수신 제한만 실제 시간(슬로우로리스 방어)이다. 그 밖의 판단은 모두 [clock]이다. */
     private fun mono() = System.nanoTime() / 1_000_000
 
     // ───────────────────────── 보내기 ─────────────────────────
@@ -114,16 +128,22 @@ class LinkSession(
         try {
             val rid = requestIds.next()
             val h = Header(if (response) Frame.FLAG_RESPONSE else 0, type.value, myId, rid, body.size.toLong())
-            channel.output.write(h.encode() + body)
-            channel.output.flush()
+            writeStartedAt = clock.nowMs().coerceAtLeast(1)
+            try {
+                channel.output.write(h.encode() + body)
+                channel.output.flush()
+            } finally {
+                writeStartedAt = 0
+            }
             return rid
         } finally {
             writeLock.unlock()
         }
     }
 
+    /** ERROR는 응답 비트를 켜고 `in_reply_to`를 싣는다(대상 요청이 없으면 0, 결정 F). */
     private fun trySendError(code: ErrorCode, inReplyTo: Long, message: String) {
-        runCatching { send(MsgType.ERROR, errorBody(code, inReplyTo, message)) }
+        runCatching { send(MsgType.ERROR, errorBody(code, inReplyTo, message), response = true) }
     }
 
     /**
@@ -165,11 +185,14 @@ class LinkSession(
                 // ACK 대기 등록을 쓰기보다 먼저 한다(응답이 아주 빨리 와도 놓치지 않게).
                 ackWaits[rid.toULong()] = AckWait(msg.unpairId, fut)
                 try {
+                    writeStartedAt = clock.nowMs().coerceAtLeast(1)
                     channel.output.write(Header(0, MsgType.UNPAIR.value, myId, rid, body.size.toLong()).encode() + body)
                     channel.output.flush()
                 } catch (e: IOException) {
                     ackWaits.remove(rid.toULong())
                     throw e
+                } finally {
+                    writeStartedAt = 0
                 }
             } finally {
                 writeLock.unlock()
@@ -227,7 +250,7 @@ class LinkSession(
         } catch (e: FrameException) {
             if (e.error == ErrorCode.ERR_UNKNOWN_TYPE && !preAuth) {
                 skip(h.length, bodyDeadline())
-                lastRxAt = clock.nowMs()
+                heartbeat.onRx(clock.nowMs())
                 trySendError(ErrorCode.ERR_UNKNOWN_TYPE, h.requestId, "unknown type")
                 return null
             }
@@ -241,13 +264,13 @@ class LinkSession(
         val rid = h.requestId.toULong()
         val last = lastRid
         if (last != null && rid <= last) {
-            lastRxAt = clock.nowMs()
+            heartbeat.onRx(clock.nowMs())
             trySendError(ErrorCode.ERR_REQUEST_ID_REUSED, h.requestId, "request_id reused")
             return null
         }
         lastRid = rid
         lastPeerRid = rid
-        lastRxAt = clock.nowMs()
+        heartbeat.onRx(clock.nowMs())
         return InFrame(h, type, body)
     }
 
@@ -266,7 +289,11 @@ class LinkSession(
     /** 끝날 때까지 돌고 이유를 돌려준다. 어떤 경우에도 채널을 닫는다. */
     fun run(): LinkEnd {
         try {
-            return if (delivery != null) runDelivery(delivery) else runNormal()
+            return when {
+                delivery != null -> runDelivery(delivery)
+                ackOnly != null -> runAckOnly(ackOnly)
+                else -> runNormal()
+            }
         } catch (e: FrameException) {
             if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
             trySendError(e.error, lastPeerRid?.toLong() ?: 0, "frame error")
@@ -291,8 +318,7 @@ class LinkSession(
     private fun runNormal(): LinkEnd {
         sendDeviceInfo()
         val startedAt = clock.nowMs()
-        lastRxAt = startedAt
-        lastPingAt = startedAt
+        heartbeat.onRx(startedAt)
         while (true) {
             if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
             val now = clock.nowMs()
@@ -302,32 +328,43 @@ class LinkSession(
                 if (left <= 0) return LinkEnd(EndKind.HANDSHAKE_TIMEOUT, ErrorCode.ERR_TIMEOUT)
                 wait = minOf(wait, left)
             } else {
-                val pol = policy()
-                // 끊김 판정: 마지막 수신 뒤 timeout을 넘겼고, 그 뒤에 보낸 PING이 응답 없이 PING_GRACE_MS 이상 지났다.
-                if (now - lastRxAt > pol.timeoutMs && lastPingAt > lastRxAt && now - lastPingAt >= PING_GRACE_MS) {
-                    return LinkEnd(EndKind.PING_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+                heartbeat.setPolicy(policy())
+                // 끊김: 마지막 수신이 판단 시간을 넘었거나, 보낸 PING의 응답이 그 시간 넘게 없다(다른 프레임이 와도 PONG이 없으면 끊는다).
+                // 깊은 잠에서 깨어 시계가 한꺼번에 흘렀을 때, 소켓에 이미 도착해 있는 프레임(PONG 등)부터 읽어 보고 판정한다
+                // (살아 있는 연결을 오판하지 않게). 단 이 확인은 연속 [DRAIN_MAX]개까지만: 무관한 프레임을 계속 보내 판정을 미루는 것을 막는다.
+                if (heartbeat.isDead(now)) {
+                    if (drained++ >= DRAIN_MAX) return LinkEnd(EndKind.PING_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+                    val f = readFrame(1, state) ?: return LinkEnd(EndKind.PING_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+                    handleGuarded(f)?.let { return it }
+                    continue
                 }
-                if (now - lastPingAt >= pol.intervalMs) sendPing(now)
-                wait = minOf(wait, maxOf(1, lastPingAt + pol.intervalMs - now))
+                drained = 0
+                if (heartbeat.pingDue(now)) sendPing(now) // 첫 PING은 DEVICE_INFO 교환 직후 곧바로
+                wait = minOf(wait, heartbeat.nextWakeMs(clock.nowMs()))
             }
             val f = readFrame(wait, state) ?: continue
-            try {
-                handle(f)?.let { return it }
-            } catch (e: FrameException) {
-                // 인증 전 오류와 치명적 코드는 연결을 끝낸다. 인증 뒤의 가벼운 형식 오류는 그 요청만 거절하고 유지한다(7장).
-                if (!isEstablished || e.error.fatal) throw e
-                trySendError(e.error, f.header.requestId, "rejected")
-                if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
-            }
+            handleGuarded(f)?.let { return it }
+        }
+    }
+
+    private var drained = 0
+
+    private fun handleGuarded(f: InFrame): LinkEnd? {
+        try {
+            return handle(f)
+        } catch (e: FrameException) {
+            // 인증 전 오류와 치명적 코드는 연결을 끝낸다. 인증 뒤의 가벼운 형식 오류는 그 요청만 거절하고 유지한다(7장).
+            if (!isEstablished || e.error.fatal) throw e
+            trySendError(e.error, f.header.requestId, "rejected")
+            if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
+            return null
         }
     }
 
     private fun sendPing(now: Long) {
         val nonce = Bytes.toHex(ByteArray(4).also { random.nextBytes(it) }) // 8자
         val rid = send(MsgType.PING, PingMsg(nonce).toBytes())
-        outstandingPings[rid.toULong()] = nonce to now
-        if (outstandingPings.size > 8) outstandingPings.remove(outstandingPings.keys.minOrNull())
-        lastPingAt = now
+        heartbeat.onPingSent(now, nonce, rid.toULong())
     }
 
     private fun handle(f: InFrame): LinkEnd? {
@@ -352,8 +389,7 @@ class LinkSession(
                 peerInfo = info
                 establishedAtMs = clock.nowMs()
                 state = ConnState.AUTHENTICATED
-                lastRxAt = clock.nowMs()
-                lastPingAt = lastRxAt
+                heartbeat.onRx(clock.nowMs())
                 hooks.onEstablished(this, info)
                 return null
             }
@@ -361,18 +397,17 @@ class LinkSession(
             MsgType.PING -> {
                 if (h.isResponse) throw FrameException(ErrorCode.ERR_MALFORMED)
                 val ping = PingMsg.parse(f.payload)
+                heartbeat.onPeerPing(clock.nowMs())
                 send(MsgType.PONG, PongMsg(ping.nonce, h.requestId.toULong()).toBytes(), response = true)
                 return null
             }
             MsgType.PONG -> {
                 if (!h.isResponse) throw FrameException(ErrorCode.ERR_MISSING_FIELD)
                 val pong = PongMsg.parse(f.payload)
-                val sent = outstandingPings[pong.inReplyTo]
-                if (sent == null || sent.first != pong.nonce) return null // 보낸 적 없는 PING에 대한 응답은 버린다(2.1.1)
-                // 같은 PING 또는 그보다 오래된 미응답 PING은 모두 해소됐다.
-                outstandingPings.keys.removeAll { it <= pong.inReplyTo }
-                lastRttMs = clock.nowMs() - sent.second
-                hooks.onPong(this, lastRttMs)
+                // 보낸 적 없는 PING·nonce/in_reply_to 불일치 응답은 응답으로 치지 않는다(2.1.1, 4.6-6).
+                val rtt = heartbeat.onPong(pong.nonce, pong.inReplyTo, clock.nowMs()) ?: return null
+                lastRttMs = rtt
+                hooks.onPong(this, rtt)
                 return null
             }
             else -> {
@@ -417,7 +452,7 @@ class LinkSession(
     private fun runDelivery(p: PendingUnpair): LinkEnd {
         val rid = send(MsgType.UNPAIR, UnpairMsg(p.unpairId, p.keyEpoch, "unpair").toBytes())
         val startedAt = clock.nowMs()
-        val total = timeouts.unpairAckMs * 2
+        val total = timeouts.unpairAckMs // 규격 4.7-10: 10초 안에 ACK가 없으면 닫고 보류는 유지한다
         while (true) {
             if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
             val left = total - (clock.nowMs() - startedAt)
@@ -444,10 +479,28 @@ class LinkSession(
         }
     }
 
-    companion object {
-        /** 끊김 판정 전, 마지막 PING에 응답할 시간. */
-        const val PING_GRACE_MS = 10_000L
-        const val MAX_BAD_FRAMES = 20
+    /**
+     * ACK 전용 연결(규격 4.7-9): 첫 프레임이 UNPAIR(요청)이면 ACK만 보내고 닫는다. 그 밖의 프레임은 ERR_NOT_PAIRED(2002)로 닫는다.
+     * 이 기기는 이미 상대를 지웠으므로 상대의 어떤 요청도 처리하지 않는다.
+     */
+    private fun runAckOnly(a: AckOnlyPeer): LinkEnd {
+        val startedAt = clock.nowMs()
+        while (true) {
+            if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
+            val left = timeouts.preAuthIdleMs - (clock.nowMs() - startedAt)
+            if (left <= 0) return LinkEnd(EndKind.HANDSHAKE_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+            val f = readFrame(minOf(left, timeouts.pollMaxMs), ConnState.NORMAL_FIRST_FRAME) ?: continue
+            if (f.type != MsgType.UNPAIR || f.header.isResponse) throw FrameException(ErrorCode.ERR_NOT_PAIRED)
+            val m = UnpairMsg.parse(f.payload)
+            send(MsgType.UNPAIR, UnpairAckMsg(m.unpairId, true, f.header.requestId.toULong()).toBytes(), response = true)
+            return LinkEnd(EndKind.ACKED_ONLY, detail = a.deviceId)
+        }
+    }
+
+    companion object {        const val MAX_BAD_FRAMES = 20
+
+        /** 끊김으로 판정하기 전에 소켓에 쌓인 프레임을 확인하는 최대 횟수. */
+        const val DRAIN_MAX = 32
 
         /** 버전 협상(8장 1항). 겹치는 가장 높은 값, 없으면 null. */
         fun negotiate(aMin: Long, aMax: Long, bMin: Long, bMax: Long): Long? {

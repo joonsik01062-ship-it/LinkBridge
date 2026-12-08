@@ -1,5 +1,6 @@
 package app.linkbridge.core
 
+import app.linkbridge.core.link.AckOnlyPeer
 import app.linkbridge.core.link.ConnectedMeta
 import app.linkbridge.core.link.LinkStateStore
 import app.linkbridge.core.link.MAX_SEEN_UNPAIR
@@ -117,6 +118,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     private val peers = LinkedHashMap<String, StoredPeer>()
     private val pending = LinkedHashMap<String, PendingUnpair>() // unpair_id -> 보류
     private val seenUnpair = LinkedHashMap<String, Long>() // unpair_id -> 처음 본 시각
+    private val ackOnly = LinkedHashMap<String, AckOnlyPeer>() // device_id -> ACK 전용(4.7-9)
     private val meta = HashMap<String, ConnectedMeta>() // device_id -> 마지막 연결
     private val metaFlushed = HashMap<String, Long>() // device_id -> 디스크에 쓴 시각
     private var deviceIdValue: String? = null
@@ -159,7 +161,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     }
 
     private fun reset() {
-        peers.clear(); pending.clear(); seenUnpair.clear(); meta.clear(); metaFlushed.clear(); deviceIdValue = null; reserved = 0
+        peers.clear(); pending.clear(); seenUnpair.clear(); ackOnly.clear(); meta.clear(); metaFlushed.clear(); deviceIdValue = null; reserved = 0
         runCatching { file.renameTo(File(file.path + ".bad")) }
         wasReset = true
         loaded = true
@@ -201,7 +203,14 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
                 uid, (po["device_id"] as? Json.Str)?.v?.lowercase() ?: throw StoreException("pdev"),
                 PeerName.display((po["name"] as? Json.Str)?.v ?: ""), platform, spki,
                 (po["key_epoch"] as? Json.Num)?.asU64()?.toLong() ?: 0, (po["created"] as? Json.Num)?.asU64()?.toLong() ?: 0,
+                (po["last_addr"] as? Json.Str)?.v,
             )
+        }
+        for (p in (o["ack_only"] as? Json.Arr)?.items ?: emptyList()) {
+            val po = p as? Json.Obj ?: throw StoreException("ackonly")
+            val id = (po["device_id"] as? Json.Str)?.v?.lowercase() ?: throw StoreException("aoid")
+            val spki = Base64.getDecoder().decode((po["public_key"] as? Json.Str)?.v ?: throw StoreException("aokey"))
+            ackOnly[id] = AckOnlyPeer(id, spki, (po["unpair_id"] as? Json.Str)?.v ?: throw StoreException("aouid"), (po["created"] as? Json.Num)?.asU64()?.toLong() ?: 0)
         }
         for (p in (o["seen_unpair"] as? Json.Arr)?.items ?: emptyList()) {
             val po = p as? Json.Obj ?: throw StoreException("seen")
@@ -210,7 +219,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         for (p in (o["peer_meta"] as? Json.Arr)?.items ?: emptyList()) {
             val po = p as? Json.Obj ?: throw StoreException("meta")
             val id = (po["device_id"] as? Json.Str)?.v?.lowercase() ?: throw StoreException("mid")
-            meta[id] = ConnectedMeta((po["last_connected"] as? Json.Num)?.asU64()?.toLong() ?: 0, (po["app_version"] as? Json.Str)?.v)
+            meta[id] = ConnectedMeta((po["last_connected"] as? Json.Num)?.asU64()?.toLong() ?: 0, (po["app_version"] as? Json.Str)?.v, (po["last_addr"] as? Json.Str)?.v)
         }
     }
 
@@ -241,6 +250,16 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
                         "unpair_id" to Json.Str(u.unpairId), "device_id" to Json.Str(u.deviceId), "name" to Json.Str(u.name),
                         "platform" to Json.Str(u.platform.wire), "public_key" to Json.Str(Base64.getEncoder().encodeToString(u.spki)),
                         "key_epoch" to Json.num(u.keyEpoch), "created" to Json.num(u.createdMs),
+                    ).also { m -> u.lastAddr?.let { m["last_addr"] = Json.Str(it) } },
+                )
+            },
+        )
+        root["ack_only"] = Json.Arr(
+            ackOnly.values.map { a ->
+                Json.Obj(
+                    linkedMapOf(
+                        "device_id" to Json.Str(a.deviceId), "public_key" to Json.Str(Base64.getEncoder().encodeToString(a.spki)),
+                        "unpair_id" to Json.Str(a.unpairId), "created" to Json.num(a.createdMs),
                     ),
                 )
             },
@@ -250,6 +269,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
             meta.map { (id, m) ->
                 val o = linkedMapOf<String, Json>("device_id" to Json.Str(id), "last_connected" to Json.num(m.lastConnectedMs))
                 m.appVersion?.let { o["app_version"] = Json.Str(it) }
+                m.lastAddr?.let { o["last_addr"] = Json.Str(it) }
                 Json.Obj(o)
             },
         )
@@ -291,13 +311,20 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         return id
     }
 
+    private var counter: RequestIdCounter? = null
+
+    /**
+     * 이 저장소의 request_id 카운터(저장소당 하나). 여러 번 불러도 같은 객체를 돌려준다: 카운터가 둘이면 같은 예약 구간에서 같은
+     * 번호를 두 번 쓸 수 있다. 예약 상한은 줄어들지 않는다(`max`).
+     */
     @Synchronized
     fun requestIdCounter(): RequestIdCounter {
         ensureLoaded()
+        counter?.let { return it }
         return RequestIdCounter(reserved) { newLimit ->
             synchronized(this) {
                 val prev = reserved
-                reserved = newLimit
+                reserved = maxOf(reserved, newLimit)
                 try {
                     flush()
                 } catch (e: StoreException) {
@@ -305,7 +332,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
                     throw e
                 }
             }
-        }
+        }.also { counter = it }
     }
 
     @Synchronized
@@ -326,13 +353,16 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         val key = peer.device.deviceId.lowercase()
         val prev = peers[key]
         val prevPending = LinkedHashMap(pending)
+        val prevAck = LinkedHashMap(ackOnly)
         peers[key] = peer
         pending.values.removeAll { it.deviceId == key } // 다시 등록했으면 예전 해제 알림은 필요 없다
+        ackOnly.remove(key)
         try {
             flush()
         } catch (e: StoreException) {
             if (prev == null) peers.remove(key) else peers[key] = prev
             pending.clear(); pending.putAll(prevPending)
+            ackOnly.clear(); ackOnly.putAll(prevAck)
             throw e
         }
     }
@@ -359,24 +389,30 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         return pending.values.toList()
     }
 
+    @Synchronized
+    override fun ackOnlyPeers(): List<AckOnlyPeer> {
+        ensureLoaded()
+        return ackOnly.values.toList()
+    }
+
     /** 메모리 상태를 되돌릴 수 있게 복사해 두고, 저장에 실패하면 되돌린다. */
     private inline fun <T> transactional(block: () -> T): T {
-        val sp = LinkedHashMap(peers); val sn = LinkedHashMap(pending); val ss = LinkedHashMap(seenUnpair)
+        val sp = LinkedHashMap(peers); val sn = LinkedHashMap(pending); val ss = LinkedHashMap(seenUnpair); val sa = LinkedHashMap(ackOnly)
         try {
             return block().also { flush() }
         } catch (e: Exception) {
-            peers.clear(); peers.putAll(sp); pending.clear(); pending.putAll(sn); seenUnpair.clear(); seenUnpair.putAll(ss)
+            peers.clear(); peers.putAll(sp); pending.clear(); pending.putAll(sn); seenUnpair.clear(); seenUnpair.putAll(ss); ackOnly.clear(); ackOnly.putAll(sa)
             throw e
         }
     }
 
     @Synchronized
-    override fun beginUnpair(deviceId: String, unpairId: String, nowMs: Long): PendingUnpair? {
+    override fun beginUnpair(deviceId: String, unpairId: String, nowMs: Long, lastAddr: String?): PendingUnpair? {
         ensureLoaded()
         val key = deviceId.lowercase()
         val sp = peers[key] ?: return null
         val d = sp.device
-        val u = PendingUnpair(unpairId.lowercase(), key, d.name, d.platform, d.spki, d.keyEpoch, nowMs)
+        val u = PendingUnpair(unpairId.lowercase(), key, d.name, d.platform, d.spki, d.keyEpoch, nowMs, lastAddr)
         return transactional {
             peers.remove(key)
             pending.values.removeAll { it.deviceId == key } // 같은 기기의 옛 보류는 새 것으로 바꾼다
@@ -408,6 +444,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
             if (keyEpoch < cur.device.keyEpoch) return@transactional ReceivedUnpair.STALE_ACK_ONLY
             peers.remove(key)
             meta.remove(key)
+            ackOnly[key] = AckOnlyPeer(key, cur.device.spki, id, nowMs) // 4.7-9: 30일 동안 같은 UNPAIR 재전송에 ACK만 한다
             ReceivedUnpair.REMOVED
         }
     }
@@ -417,18 +454,20 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         ensureLoaded()
         val a = pending.values.removeAll { nowMs - it.createdMs >= UNPAIR_RETENTION_MS }
         val b = seenUnpair.values.removeAll { nowMs - it >= UNPAIR_RETENTION_MS }
-        if (a || b) runCatching { flush() }
+        val c = ackOnly.values.removeAll { nowMs - it.createdMs >= UNPAIR_RETENTION_MS }
+        if (a || b || c) runCatching { flush() }
     }
 
     @Synchronized
-    override fun recordConnected(deviceId: String, atMs: Long, appVersion: String?) {
+    override fun recordConnected(deviceId: String, atMs: Long, appVersion: String?, lastAddr: String?) {
         ensureLoaded()
         val key = deviceId.lowercase()
         val prev = meta[key]
         val ver = appVersion ?: prev?.appVersion
-        meta[key] = ConnectedMeta(atMs, ver)
+        val addr = lastAddr ?: prev?.lastAddr
+        meta[key] = ConnectedMeta(atMs, ver, addr)
         val flushedAt = metaFlushed[key]
-        if (prev?.appVersion == ver && flushedAt != null && atMs - flushedAt < 60_000) return
+        if (prev?.appVersion == ver && prev?.lastAddr == addr && flushedAt != null && atMs - flushedAt < 60_000) return
         if (runCatching { flush() }.isSuccess) metaFlushed[key] = atMs
     }
 
