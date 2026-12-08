@@ -75,6 +75,7 @@ object LbTls {
     private fun applyAlpn(s: SSLSocket, alpn: List<String>) {
         require(org.conscrypt.Conscrypt.isConscrypt(s)) { "Conscrypt 소켓이 아님" }
         org.conscrypt.Conscrypt.setApplicationProtocols(s, alpn.toTypedArray())
+        runCatching { s.sslParameters = s.sslParameters.also { it.applicationProtocols = alpn.toTypedArray() } }
     }
 
     private fun params(base: SSLParameters, alpn: List<String>, server: Boolean): SSLParameters = base.apply {
@@ -172,9 +173,15 @@ object LbTls {
     }
 
     private fun success(s: SSLSocket, tm: PinnedTrustManager): TlsResult {
-        val alpn = org.conscrypt.Conscrypt.getApplicationProtocol(s)?.takeIf { it.isNotEmpty() }
+        // 여러 경로로 읽어 어느 쪽이 되는지 로그에 남긴다(실기기 진단용, 비밀 값 없음).
+        val viaConscrypt = runCatching { org.conscrypt.Conscrypt.getApplicationProtocol(s) }.getOrNull()
+        val viaJdk = runCatching { s.applicationProtocol }.getOrNull()
+        val viaHandshake = runCatching { s.handshakeApplicationProtocol }.getOrNull()
+        val alpn = listOf(viaConscrypt, viaJdk, viaHandshake).firstOrNull { !it.isNullOrEmpty() }
         return if (alpn == null) {
-            TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨")
+            val diag = "소켓=${s.javaClass.simpleName}, 프로바이더=${s.session.javaClass.simpleName}, " +
+                "암호=${s.session.cipherSuite}, 읽기: conscrypt=$viaConscrypt jdk=$viaJdk handshake=$viaHandshake"
+            TlsResult(false, TlsResult.Cause.ALPN_MISMATCH, s.session.protocol, null, tm.lastPeerFingerprintHex, "ALPN 협상 안 됨 [$diag]")
         } else {
             val exp = runCatching { LbConscrypt.exportPairKey(s) }.getOrNull()
             TlsResult(true, TlsResult.Cause.OK, s.session.protocol, alpn, tm.lastPeerFingerprintHex, exporter = exp)
