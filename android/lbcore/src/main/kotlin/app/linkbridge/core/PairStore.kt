@@ -1,5 +1,11 @@
 package app.linkbridge.core
 
+import app.linkbridge.core.link.ConnectedMeta
+import app.linkbridge.core.link.LinkStateStore
+import app.linkbridge.core.link.MAX_SEEN_UNPAIR
+import app.linkbridge.core.link.PendingUnpair
+import app.linkbridge.core.link.ReceivedUnpair
+import app.linkbridge.core.link.UNPAIR_RETENTION_MS
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
@@ -107,8 +113,12 @@ class SecretBoxCorruptException(msg: String, cause: Throwable? = null) : Excepti
  * 모든 호출이 [StoreUnavailableException]을 던지며, 다음 호출 때 다시 읽어 본다(쓰기도 막아 기존 데이터를 덮어쓰지 않는다).
  */
 class EncryptedFileStore(private val file: File, private val box: SecretBox, private val clock: () -> Long = System::currentTimeMillis) :
-    PairStore {
+    PairStore, LinkStateStore {
     private val peers = LinkedHashMap<String, StoredPeer>()
+    private val pending = LinkedHashMap<String, PendingUnpair>() // unpair_id -> 보류
+    private val seenUnpair = LinkedHashMap<String, Long>() // unpair_id -> 처음 본 시각
+    private val meta = HashMap<String, ConnectedMeta>() // device_id -> 마지막 연결
+    private val metaFlushed = HashMap<String, Long>() // device_id -> 디스크에 쓴 시각
     private var deviceIdValue: String? = null
     private var reserved: Long = 0
 
@@ -149,7 +159,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     }
 
     private fun reset() {
-        peers.clear(); deviceIdValue = null; reserved = 0
+        peers.clear(); pending.clear(); seenUnpair.clear(); meta.clear(); metaFlushed.clear(); deviceIdValue = null; reserved = 0
         runCatching { file.renameTo(File(file.path + ".bad")) }
         wasReset = true
         loaded = true
@@ -181,6 +191,27 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
                 key,
             )
         }
+        // 상시 연결 상태(없어도 된다: 이전 버전 파일은 이 키가 없다)
+        for (p in (o["pending_unpair"] as? Json.Arr)?.items ?: emptyList()) {
+            val po = p as? Json.Obj ?: throw StoreException("pending")
+            val spki = Base64.getDecoder().decode((po["public_key"] as? Json.Str)?.v ?: throw StoreException("pkey"))
+            val platform = Platform.entries.firstOrNull { it.wire == (po["platform"] as? Json.Str)?.v } ?: throw StoreException("pplatform")
+            val uid = (po["unpair_id"] as? Json.Str)?.v ?: throw StoreException("pid")
+            pending[uid] = PendingUnpair(
+                uid, (po["device_id"] as? Json.Str)?.v?.lowercase() ?: throw StoreException("pdev"),
+                PeerName.display((po["name"] as? Json.Str)?.v ?: ""), platform, spki,
+                (po["key_epoch"] as? Json.Num)?.asU64()?.toLong() ?: 0, (po["created"] as? Json.Num)?.asU64()?.toLong() ?: 0,
+            )
+        }
+        for (p in (o["seen_unpair"] as? Json.Arr)?.items ?: emptyList()) {
+            val po = p as? Json.Obj ?: throw StoreException("seen")
+            seenUnpair[(po["id"] as? Json.Str)?.v ?: throw StoreException("sid")] = (po["t"] as? Json.Num)?.asU64()?.toLong() ?: 0
+        }
+        for (p in (o["peer_meta"] as? Json.Arr)?.items ?: emptyList()) {
+            val po = p as? Json.Obj ?: throw StoreException("meta")
+            val id = (po["device_id"] as? Json.Str)?.v?.lowercase() ?: throw StoreException("mid")
+            meta[id] = ConnectedMeta((po["last_connected"] as? Json.Num)?.asU64()?.toLong() ?: 0, (po["app_version"] as? Json.Str)?.v)
+        }
     }
 
     private fun serialize(): ByteArray {
@@ -203,6 +234,25 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         deviceIdValue?.let { root["device_id"] = Json.Str(it) }
         root["req_reserved"] = Json.num(reserved)
         root["peers"] = Json.Arr(arr)
+        root["pending_unpair"] = Json.Arr(
+            pending.values.map { u ->
+                Json.Obj(
+                    linkedMapOf(
+                        "unpair_id" to Json.Str(u.unpairId), "device_id" to Json.Str(u.deviceId), "name" to Json.Str(u.name),
+                        "platform" to Json.Str(u.platform.wire), "public_key" to Json.Str(Base64.getEncoder().encodeToString(u.spki)),
+                        "key_epoch" to Json.num(u.keyEpoch), "created" to Json.num(u.createdMs),
+                    ),
+                )
+            },
+        )
+        root["seen_unpair"] = Json.Arr(seenUnpair.map { (id, t) -> Json.Obj(linkedMapOf("id" to Json.Str(id), "t" to Json.num(t))) })
+        root["peer_meta"] = Json.Arr(
+            meta.map { (id, m) ->
+                val o = linkedMapOf<String, Json>("device_id" to Json.Str(id), "last_connected" to Json.num(m.lastConnectedMs))
+                m.appVersion?.let { o["app_version"] = Json.Str(it) }
+                Json.Obj(o)
+            },
+        )
         return Json.Obj(root).toBytes()
     }
 
@@ -275,11 +325,14 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
         ensureLoaded()
         val key = peer.device.deviceId.lowercase()
         val prev = peers[key]
+        val prevPending = LinkedHashMap(pending)
         peers[key] = peer
+        pending.values.removeAll { it.deviceId == key } // 다시 등록했으면 예전 해제 알림은 필요 없다
         try {
             flush()
         } catch (e: StoreException) {
             if (prev == null) peers.remove(key) else peers[key] = prev
+            pending.clear(); pending.putAll(prevPending)
             throw e
         }
     }
@@ -296,6 +349,93 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
             throw e
         }
         return true
+    }
+
+    // ───────────── 상시 연결 상태(LinkStateStore) ─────────────
+
+    @Synchronized
+    override fun pendingUnpairs(): List<PendingUnpair> {
+        ensureLoaded()
+        return pending.values.toList()
+    }
+
+    /** 메모리 상태를 되돌릴 수 있게 복사해 두고, 저장에 실패하면 되돌린다. */
+    private inline fun <T> transactional(block: () -> T): T {
+        val sp = LinkedHashMap(peers); val sn = LinkedHashMap(pending); val ss = LinkedHashMap(seenUnpair)
+        try {
+            return block().also { flush() }
+        } catch (e: Exception) {
+            peers.clear(); peers.putAll(sp); pending.clear(); pending.putAll(sn); seenUnpair.clear(); seenUnpair.putAll(ss)
+            throw e
+        }
+    }
+
+    @Synchronized
+    override fun beginUnpair(deviceId: String, unpairId: String, nowMs: Long): PendingUnpair? {
+        ensureLoaded()
+        val key = deviceId.lowercase()
+        val sp = peers[key] ?: return null
+        val d = sp.device
+        val u = PendingUnpair(unpairId.lowercase(), key, d.name, d.platform, d.spki, d.keyEpoch, nowMs)
+        return transactional {
+            peers.remove(key)
+            pending.values.removeAll { it.deviceId == key } // 같은 기기의 옛 보류는 새 것으로 바꾼다
+            pending[u.unpairId] = u
+            meta.remove(key)
+            u
+        }
+    }
+
+    @Synchronized
+    override fun markUnpairDelivered(unpairId: String) {
+        ensureLoaded()
+        if (pending.remove(unpairId.lowercase()) != null) {
+            runCatching { flush() } // 실패해도 보류가 남을 뿐이다(다음에 다시 ACK를 받으면 지워진다)
+        }
+    }
+
+    @Synchronized
+    override fun applyReceivedUnpair(peerDeviceId: String, unpairId: String, keyEpoch: Long, nowMs: Long): ReceivedUnpair {
+        ensureLoaded()
+        val id = unpairId.lowercase()
+        val key = peerDeviceId.lowercase()
+        return transactional {
+            seenUnpair.values.removeAll { nowMs - it >= UNPAIR_RETENTION_MS }
+            if (seenUnpair.containsKey(id)) return@transactional ReceivedUnpair.DUPLICATE_ACK_ONLY
+            if (seenUnpair.size >= MAX_SEEN_UNPAIR) seenUnpair.entries.minByOrNull { it.value }?.let { seenUnpair.remove(it.key) }
+            seenUnpair[id] = nowMs
+            val cur = peers[key] ?: return@transactional ReceivedUnpair.NOT_REGISTERED
+            if (keyEpoch < cur.device.keyEpoch) return@transactional ReceivedUnpair.STALE_ACK_ONLY
+            peers.remove(key)
+            meta.remove(key)
+            ReceivedUnpair.REMOVED
+        }
+    }
+
+    @Synchronized
+    override fun purgeExpired(nowMs: Long) {
+        ensureLoaded()
+        val a = pending.values.removeAll { nowMs - it.createdMs >= UNPAIR_RETENTION_MS }
+        val b = seenUnpair.values.removeAll { nowMs - it >= UNPAIR_RETENTION_MS }
+        if (a || b) runCatching { flush() }
+    }
+
+    @Synchronized
+    override fun recordConnected(deviceId: String, atMs: Long, appVersion: String?) {
+        ensureLoaded()
+        val key = deviceId.lowercase()
+        val prev = meta[key]
+        val ver = appVersion ?: prev?.appVersion
+        meta[key] = ConnectedMeta(atMs, ver)
+        val flushedAt = metaFlushed[key]
+        if (prev?.appVersion == ver && flushedAt != null && atMs - flushedAt < 60_000) return
+        if (runCatching { flush() }.isSuccess) metaFlushed[key] = atMs
+    }
+
+    @Synchronized
+    override fun lastConnected(deviceId: String): ConnectedMeta? {
+        ensureLoaded()
+        return meta[deviceId.lowercase()]
     }
 
     /** 새로 등록하는 시각을 맞추기 위한 현재 시각(주입 가능). */

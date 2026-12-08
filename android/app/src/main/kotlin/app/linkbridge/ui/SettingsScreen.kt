@@ -34,12 +34,13 @@ import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 
 @Composable
-fun SettingsScreen(onOpenExperiment: () -> Unit) {
+fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {}) {
     LazyColumn(
         Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
+        item { AlwaysOnCard(onOpenBattery) }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
         items(Features.all, key = { it.id }) { FeatureRow(it) }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
@@ -136,6 +137,30 @@ private fun FeatureRow(f: FeatureSpec) {
                 Text(stringResource(reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
                 OutlinedButton(onClick = { ctx.openAppSettings() }) { Text(stringResource(R.string.perm_open_settings)) }
             }
+        }
+    }
+}
+
+/** 상시 연결 스위치(기본 켜짐). 끄면 서비스와 알림이 사라지고 연결도 모두 끊긴다(상대에게는 BYE로 알린다). */
+@Composable
+private fun AlwaysOnCard(onOpenBattery: () -> Unit) {
+    val ctx = LocalContext.current
+    val hasPeers = app.linkbridge.link.LinkPrefs.hasPeers(ctx)
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.link_settings_title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.link_settings_switch), style = MaterialTheme.typography.bodyLarge)
+                }
+                Switch(
+                    checked = app.linkbridge.link.LinkRuntime.alwaysOn,
+                    onCheckedChange = { app.linkbridge.link.LinkRuntime.setAlwaysOn(ctx, it) },
+                )
+            }
+            Text(stringResource(R.string.link_settings_desc), style = MaterialTheme.typography.bodySmall)
+            if (!hasPeers) Text(stringResource(R.string.link_settings_nopeers), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onOpenBattery, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_battery_button)) }
         }
     }
 }

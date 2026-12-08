@@ -59,6 +59,7 @@ import app.linkbridge.core.HostPort
 import app.linkbridge.core.PairStage
 import app.linkbridge.core.PairedDevice
 import app.linkbridge.core.Platform
+import app.linkbridge.link.LinkRuntime
 import app.linkbridge.pair.PairViewModel
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -75,7 +76,7 @@ private tailrec fun Context.findActivity(): ComponentActivity? = when (this) {
 
 /** 기기 탭: 기기 등록(새 기기 역할)과 등록된 기기 목록. 화면을 벗어나면 진행 중인 등록·검색을 정리한다. */
 @Composable
-fun DevicesScreen() {
+fun DevicesScreen(onOpenBattery: () -> Unit = {}) {
     val ctx = LocalContext.current
     val activity = remember(ctx) { ctx.findActivity() } ?: return
     val vm = remember(activity) { ViewModelProvider(activity)[PairViewModel::class.java] }
@@ -97,7 +98,7 @@ fun DevicesScreen() {
     }
 
     when (vm.screen) {
-        PairViewModel.Screen.HOME -> PairHome(vm)
+        PairViewModel.Screen.HOME -> PairHome(vm, onOpenBattery)
         PairViewModel.Screen.MANUAL -> PairManual(vm)
         PairViewModel.Screen.RUNNING -> PairRunning(vm)
         PairViewModel.Screen.SAS -> PairSas(vm)
@@ -106,7 +107,6 @@ fun DevicesScreen() {
 }
 
 /** 눌러야 하는 작은 버튼의 최소 터치 영역(48dp). */
-private fun Modifier.minTouch(): Modifier = this.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
 
 private fun platformLabel(p: Platform): Int = when (p) {
     Platform.ANDROID -> R.string.pair_platform_android
@@ -115,7 +115,7 @@ private fun platformLabel(p: Platform): Int = when (p) {
 }
 
 @Composable
-private fun PairHome(vm: PairViewModel) {
+private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
     val ctx = LocalContext.current
     val request = rememberPermissionRequester()
     var nearbyDenied by remember { mutableStateOf(false) }
@@ -149,6 +149,20 @@ private fun PairHome(vm: PairViewModel) {
                 Column(Modifier.padding(12.dp)) {
                     Text(stringResource(R.string.pair_store_unavailable), style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { vm.refreshDevices() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_store_retry)) }
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LinkBanners(hasPeers = vm.devices.isNotEmpty(), onOpenBattery = onOpenBattery)
+                vm.removeNotice?.let { msg ->
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(msg, style = MaterialTheme.typography.bodyMedium)
+                            TextButton(onClick = { vm.removeNotice = null }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_dismiss)) }
+                        }
+                    }
                 }
             }
         }
@@ -213,27 +227,24 @@ private fun PairHome(vm: PairViewModel) {
             item { Text(stringResource(R.string.pair_registered_empty), style = MaterialTheme.typography.bodyMedium) }
         } else {
             items(vm.devices, key = { it.deviceId }) { d ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                stringResource(
-                                    R.string.pair_registered_row, stringResource(platformLabel(d.platform)),
-                                    d.fingerprintHex.take(8), SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(d.pairedAtMs)),
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(onClick = { deleting = d }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_delete)) }
-                    }
-                }
+                val snap = LinkRuntime.snapshot
+                val view = snap.peers.firstOrNull { it.deviceId.equals(d.deviceId, ignoreCase = true) }
+                DeviceStatusCard(
+                    d, view, snap.networkAvailable, d.deviceId in vm.removing,
+                    stringResource(platformLabel(d.platform)), onDelete = { deleting = d },
+                )
             }
             item { Text(stringResource(R.string.pair_registered_note), style = MaterialTheme.typography.bodySmall) }
         }
+        // 지웠지만 상대에게 아직 못 알린 기기(보류됨). 엔진이 돌면 엔진의 값, 아니면 저장소의 값.
+        val pend = if (LinkRuntime.snapshot.running) LinkRuntime.snapshot.pending else vm.pending
+        if (pend.isNotEmpty()) {
+            items(pend, key = { "pending-" + it.deviceId }) { p -> PendingUnpairRow(p.name) }
+        }
         item { Spacer(Modifier.height(16.dp)) }
     }
+
+    LaunchedEffect(LinkRuntime.peersVersion) { vm.refreshDevices() }
 
     deleting?.let { d ->
         AlertDialog(

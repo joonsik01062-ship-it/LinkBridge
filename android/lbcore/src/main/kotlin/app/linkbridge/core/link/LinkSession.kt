@@ -1,0 +1,460 @@
+package app.linkbridge.core.link
+
+import app.linkbridge.core.Bytes
+import app.linkbridge.core.ConnState
+import app.linkbridge.core.DeviceInfo
+import app.linkbridge.core.ErrorCode
+import app.linkbridge.core.Frame
+import app.linkbridge.core.FrameException
+import app.linkbridge.core.Header
+import app.linkbridge.core.Message
+import app.linkbridge.core.MsgType
+import app.linkbridge.core.PairChannel
+import app.linkbridge.core.PairedDevice
+import app.linkbridge.core.RequestIdCounter
+import app.linkbridge.core.errorBody
+import app.linkbridge.core.reasonBody
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+
+/** 세션이 매니저에게 알리는 것. 모두 세션의 읽기 스레드에서 불린다. */
+interface LinkSessionHooks {
+    /** DEVICE_INFO 교환이 끝났다(상대 정보 검증 통과). */
+    fun onEstablished(session: LinkSession, info: DeviceInfo) {}
+
+    /** 상대의 UNPAIR를 받았다. 저장소 처리(중복 제거·epoch·삭제)를 하고 결과를 돌려준다. ACK는 세션이 보낸다. */
+    fun onUnpair(session: LinkSession, msg: UnpairMsg): ReceivedUnpair
+
+    /** PONG을 받았다([rttMs]는 가짜 시계 기준일 수 있다). */
+    fun onPong(session: LinkSession, rttMs: Long) {}
+}
+
+/**
+ * `lb/1` 연결 하나(규격 1.4, 2.2, 4.6, 4.7). TLS 지문 고정을 통과한 채널 위에서 DEVICE_INFO 교환, PING/PONG, BYE, UNPAIR를
+ * 처리한다. [run]은 블로킹이므로 전용 스레드에서 부르고, 어떤 경우에도 채널(소켓)을 닫고 끝난다.
+ *
+ * - 양쪽이 연결 직후 DEVICE_INFO를 먼저 보낸다. 받는 쪽은 첫 프레임으로 DEVICE_INFO 또는 UNPAIR를 받을 수 있다(4.7).
+ * - 프레임 허용 목록은 [ConnState]를 그대로 쓴다(Rust `core/src/frame.rs`와 같다). DEVICE_INFO 교환 뒤에도 이 단계에서
+ *   협상된 기능이 없으므로 알려진 다른 유형은 ERR_UNKNOWN_TYPE(1005, 연결 유지)으로 답하고 본문은 버린다(8장 4항).
+ * - request_id는 보낸 기기별로 늘어나야 한다(1.2). 마지막으로 처리한 값은 [lastPeerRid]로 매니저가 이어 받아 둔다.
+ * - 시간 판단은 [clock]만 쓴다(가짜 시계 시험). 헤더·본문 수신 제한만 실제 시간이다(슬로우로리스 방어).
+ */
+class LinkSession(
+    private val channel: PairChannel,
+    private val localDeviceId: String,
+    /** 이 연결의 상대(등록된 기기). 보류 UNPAIR 전달 연결이면 null. */
+    val peer: PairedDevice?,
+    val outgoing: Boolean,
+    private val requestIds: RequestIdCounter,
+    private val localInfo: () -> DeviceInfo,
+    private val clock: LinkClock,
+    private val policy: () -> PingPolicy,
+    private val timeouts: LinkTimeouts,
+    private val hooks: LinkSessionHooks,
+    /** 있으면 "보류 UNPAIR 전달" 연결: 첫 프레임으로 UNPAIR만 보내고 ACK를 기다린다(4.7.3). */
+    private val delivery: PendingUnpair? = null,
+    initialPeerRid: ULong? = null,
+) {
+    private val myId = Bytes.uuidToBytes(localDeviceId)
+    private val peerIdBytes: ByteArray? = peer?.let { Bytes.uuidToBytes(it.deviceId) }
+    private val writeLock = ReentrantLock()
+    private val closeRequested = AtomicBoolean(false)
+
+    @Volatile private var closeReason: String? = null
+    private val random = SecureRandom()
+
+    private var state = ConnState.NORMAL_FIRST_FRAME
+    private var lastRid: ULong? = initialPeerRid
+
+    @Volatile var peerInfo: DeviceInfo? = null
+        private set
+
+    @Volatile var establishedAtMs: Long = 0
+        private set
+
+    val isEstablished: Boolean get() = peerInfo != null
+
+    /** 마지막으로 처리한 상대 request_id(다음 연결이 이어 받는다). */
+    @Volatile var lastPeerRid: ULong? = initialPeerRid
+        private set
+
+    @Volatile var lastRttMs: Long = -1
+        private set
+
+    /** 이 세션이 만들어진 시각(매니저가 "새 연결 우선"을 판단하는 데 쓴다). */
+    val createdMs: Long = clock.nowMs()
+
+    // PING/PONG 상태(읽기 스레드 전용)
+    private var lastRxAt = createdMs
+    private var lastPingAt = createdMs
+    private val outstandingPings = HashMap<ULong, Pair<String, Long>>()
+
+    /** 인증 뒤에 잘못된(비치명) 프레임이 이만큼 쌓이면 끊는다(Rust `MAX_BAD_FRAMES`와 같다). */
+    private var badFrames = 0
+
+    private class AckWait(val unpairId: String, val future: CompletableFuture<Boolean>)
+
+    private val ackWaits = ConcurrentHashMap<ULong, AckWait>()
+
+    private class InFrame(val header: Header, val type: MsgType, val payload: ByteArray)
+
+    private fun mono() = System.nanoTime() / 1_000_000
+
+    // ───────────────────────── 보내기 ─────────────────────────
+
+    /** 프레임 하나를 보낸다. 다른 스레드와 겹치지 않게 잠금을 잡는다. 보낸 request_id를 돌려준다. */
+    private fun send(type: MsgType, body: ByteArray, response: Boolean = false): Long {
+        writeLock.lock()
+        try {
+            val rid = requestIds.next()
+            val h = Header(if (response) Frame.FLAG_RESPONSE else 0, type.value, myId, rid, body.size.toLong())
+            channel.output.write(h.encode() + body)
+            channel.output.flush()
+            return rid
+        } finally {
+            writeLock.unlock()
+        }
+    }
+
+    private fun trySendError(code: ErrorCode, inReplyTo: Long, message: String) {
+        runCatching { send(MsgType.ERROR, errorBody(code, inReplyTo, message)) }
+    }
+
+    /**
+     * 연결을 닫는다(다른 스레드에서 불러도 된다). [reason]이 있으면 먼저 BYE를 보내 본다(권장 값: `user_quit`, `bg_off`,
+     * `shutdown`, `unpair`; 2.2). 잠금이 잡혀 있으면(쓰기가 막힌 연결) BYE를 포기하고 바로 닫는다.
+     */
+    fun close(reason: String? = null) {
+        if (!closeRequested.compareAndSet(false, true)) return
+        closeReason = reason ?: "local"
+        if (reason != null && writeLock.tryLock(200, TimeUnit.MILLISECONDS)) {
+            try {
+                runCatching {
+                    val rid = requestIds.next()
+                    val body = reasonBody(reason)
+                    channel.output.write(Header(0, MsgType.BYE.value, myId, rid, body.size.toLong()).encode() + body)
+                    channel.output.flush()
+                }
+            } finally {
+                writeLock.unlock()
+            }
+        }
+        runCatching { channel.close() }
+    }
+
+    /**
+     * UNPAIR를 보낸다(4.7.2). DEVICE_INFO 교환이 끝난 연결에서만 쓴다. 상대의 ACK(`ok:true`)가 오면 true로 끝나고,
+     * 연결이 끝나거나 [timeouts]의 ACK 제한이 지나면 false. 호출 스레드를 막지 않고 Future를 돌려준다.
+     */
+    fun sendUnpair(msg: UnpairMsg): CompletableFuture<Boolean> {
+        val fut = CompletableFuture<Boolean>()
+        if (!isEstablished || closeRequested.get()) {
+            fut.complete(false); return fut
+        }
+        try {
+            writeLock.lock()
+            try {
+                val rid = requestIds.next()
+                val body = msg.toBytes()
+                // ACK 대기 등록을 쓰기보다 먼저 한다(응답이 아주 빨리 와도 놓치지 않게).
+                ackWaits[rid.toULong()] = AckWait(msg.unpairId, fut)
+                try {
+                    channel.output.write(Header(0, MsgType.UNPAIR.value, myId, rid, body.size.toLong()).encode() + body)
+                    channel.output.flush()
+                } catch (e: IOException) {
+                    ackWaits.remove(rid.toULong())
+                    throw e
+                }
+            } finally {
+                writeLock.unlock()
+            }
+        } catch (e: Exception) {
+            fut.complete(false)
+        }
+        return fut.orTimeout(timeouts.unpairAckMs, TimeUnit.MILLISECONDS).exceptionally { false }
+    }
+
+    // ───────────────────────── 읽기 ─────────────────────────
+
+    private fun readExact(buf: ByteArray, off: Int, len: Int, deadlineMono: Long) {
+        var p = 0
+        while (p < len) {
+            val left = deadlineMono - mono()
+            if (left <= 0) throw FrameException(ErrorCode.ERR_TIMEOUT)
+            channel.setReadTimeout(left.coerceIn(1, Int.MAX_VALUE.toLong()).toInt())
+            val n = try {
+                channel.input.read(buf, off + p, len - p)
+            } catch (e: SocketTimeoutException) {
+                throw FrameException(ErrorCode.ERR_TIMEOUT)
+            }
+            if (n < 0) throw EofException()
+            p += n
+        }
+    }
+
+    private class EofException : IOException("EOF")
+
+    /**
+     * 프레임 하나를 읽는다(1.4 순서: magic 즉시 확인 -> 길이 -> 허용 유형 -> 본문 -> request_id). [waitMs] 안에 첫 바이트가
+     * 오지 않으면 null(타이머를 다시 보라는 뜻). 모르는 유형(인증 후)은 본문을 버리고 1005를 보낸 뒤 null.
+     */
+    private fun readFrame(waitMs: Long, st: ConnState): InFrame? {
+        val hdr = ByteArray(Frame.HEADER_LEN)
+        channel.setReadTimeout(waitMs.coerceIn(1, Int.MAX_VALUE.toLong()).toInt())
+        val first = try {
+            channel.input.read()
+        } catch (e: SocketTimeoutException) {
+            return null
+        }
+        if (first < 0) throw EofException()
+        hdr[0] = first.toByte()
+        if (hdr[0] != Frame.MAGIC[0]) throw FrameException(ErrorCode.ERR_BAD_MAGIC) // 34바이트를 기다리지 않는다
+        val preAuth = st.isPreAuth
+        val hdrDeadline = mono() + (if (preAuth) timeouts.preAuthHeaderMs else timeouts.frameMs)
+        readExact(hdr, 1, 1, hdrDeadline)
+        if (hdr[1] != Frame.MAGIC[1]) throw FrameException(ErrorCode.ERR_BAD_MAGIC)
+        readExact(hdr, 2, Frame.HEADER_LEN - 2, hdrDeadline)
+        val h = Header.decode(hdr)
+        val bodyDeadline = { mono() + (if (preAuth) timeouts.preAuthBodyMs else timeouts.frameMs) }
+        val type = try {
+            h.validate(st) // 길이는 본문을 읽기 전에, 인증 전 허용 유형도 여기서
+        } catch (e: FrameException) {
+            if (e.error == ErrorCode.ERR_UNKNOWN_TYPE && !preAuth) {
+                skip(h.length, bodyDeadline())
+                lastRxAt = clock.nowMs()
+                trySendError(ErrorCode.ERR_UNKNOWN_TYPE, h.requestId, "unknown type")
+                return null
+            }
+            throw e
+        }
+        val body = ByteArray(h.length.toInt())
+        readExact(body, 0, body.size, bodyDeadline())
+        // 보낸 기기는 이 연결의 상대여야 한다.
+        peerIdBytes?.let { if (!it.contentEquals(h.senderId)) throw FrameException(ErrorCode.ERR_AUTH_FAILED) }
+        // 직접 경로: 상대 request_id는 늘어나야 한다(1.2). 어긋나면 그 프레임만 버린다.
+        val rid = h.requestId.toULong()
+        val last = lastRid
+        if (last != null && rid <= last) {
+            lastRxAt = clock.nowMs()
+            trySendError(ErrorCode.ERR_REQUEST_ID_REUSED, h.requestId, "request_id reused")
+            return null
+        }
+        lastRid = rid
+        lastPeerRid = rid
+        lastRxAt = clock.nowMs()
+        return InFrame(h, type, body)
+    }
+
+    private fun skip(n: Long, deadlineMono: Long) {
+        val buf = ByteArray(8192)
+        var left = n
+        while (left > 0) {
+            val chunk = minOf(left, buf.size.toLong()).toInt()
+            readExact(buf, 0, chunk, deadlineMono)
+            left -= chunk
+        }
+    }
+
+    // ───────────────────────── 본 흐름 ─────────────────────────
+
+    /** 끝날 때까지 돌고 이유를 돌려준다. 어떤 경우에도 채널을 닫는다. */
+    fun run(): LinkEnd {
+        try {
+            return if (delivery != null) runDelivery(delivery) else runNormal()
+        } catch (e: FrameException) {
+            if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
+            trySendError(e.error, lastPeerRid?.toLong() ?: 0, "frame error")
+            val kind = if (e.error == ErrorCode.ERR_TIMEOUT && !isEstablished) EndKind.HANDSHAKE_TIMEOUT else EndKind.PROTOCOL
+            return LinkEnd(kind, e.error)
+        } catch (e: IOException) {
+            return if (closeRequested.get()) LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason) else LinkEnd(EndKind.IO, detail = e.javaClass.simpleName)
+        } catch (e: Exception) {
+            // 메시지에 비밀이 섞일 수 있어 종류만 남긴다.
+            return if (closeRequested.get()) LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason) else LinkEnd(EndKind.IO, ErrorCode.ERR_INTERNAL, detail = e.javaClass.simpleName)
+        } finally {
+            runCatching { channel.close() }
+            for ((_, w) in ackWaits) w.future.complete(false)
+            ackWaits.clear()
+        }
+    }
+
+    private fun sendDeviceInfo() {
+        send(MsgType.DEVICE_INFO, Message.encode(localInfo()))
+    }
+
+    private fun runNormal(): LinkEnd {
+        sendDeviceInfo()
+        val startedAt = clock.nowMs()
+        lastRxAt = startedAt
+        lastPingAt = startedAt
+        while (true) {
+            if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
+            val now = clock.nowMs()
+            var wait = timeouts.pollMaxMs
+            if (!isEstablished) {
+                val left = timeouts.preAuthIdleMs - (now - startedAt)
+                if (left <= 0) return LinkEnd(EndKind.HANDSHAKE_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+                wait = minOf(wait, left)
+            } else {
+                val pol = policy()
+                // 끊김 판정: 마지막 수신 뒤 timeout을 넘겼고, 그 뒤에 보낸 PING이 응답 없이 PING_GRACE_MS 이상 지났다.
+                if (now - lastRxAt > pol.timeoutMs && lastPingAt > lastRxAt && now - lastPingAt >= PING_GRACE_MS) {
+                    return LinkEnd(EndKind.PING_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+                }
+                if (now - lastPingAt >= pol.intervalMs) sendPing(now)
+                wait = minOf(wait, maxOf(1, lastPingAt + pol.intervalMs - now))
+            }
+            val f = readFrame(wait, state) ?: continue
+            try {
+                handle(f)?.let { return it }
+            } catch (e: FrameException) {
+                // 인증 전 오류와 치명적 코드는 연결을 끝낸다. 인증 뒤의 가벼운 형식 오류는 그 요청만 거절하고 유지한다(7장).
+                if (!isEstablished || e.error.fatal) throw e
+                trySendError(e.error, f.header.requestId, "rejected")
+                if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
+            }
+        }
+    }
+
+    private fun sendPing(now: Long) {
+        val nonce = Bytes.toHex(ByteArray(4).also { random.nextBytes(it) }) // 8자
+        val rid = send(MsgType.PING, PingMsg(nonce).toBytes())
+        outstandingPings[rid.toULong()] = nonce to now
+        if (outstandingPings.size > 8) outstandingPings.remove(outstandingPings.keys.minOrNull())
+        lastPingAt = now
+    }
+
+    private fun handle(f: InFrame): LinkEnd? {
+        val h = f.header
+        when (f.type) {
+            MsgType.BYE -> return LinkEnd(EndKind.PEER_BYE, peerReason = byeReason(f.payload))
+            MsgType.ERROR -> {
+                val code = app.linkbridge.core.parseErrorCode(f.payload)
+                if (peerErrorIsFatal(f.payload)) return LinkEnd(EndKind.PEER_ERROR, code)
+                if (state == ConnState.NORMAL_FIRST_FRAME) state = ConnState.NORMAL_PRE_DEVICE_INFO
+                return null
+            }
+            MsgType.DEVICE_INFO -> {
+                if (isEstablished) {
+                    trySendError(ErrorCode.ERR_MALFORMED, h.requestId, "duplicate DEVICE_INFO")
+                    if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
+                    return null
+                }
+                if (h.isResponse) throw FrameException(ErrorCode.ERR_MALFORMED)
+                val info = Message.decode(MsgType.DEVICE_INFO, f.payload) as DeviceInfo
+                checkPeerInfo(info, h)
+                peerInfo = info
+                establishedAtMs = clock.nowMs()
+                state = ConnState.AUTHENTICATED
+                lastRxAt = clock.nowMs()
+                lastPingAt = lastRxAt
+                hooks.onEstablished(this, info)
+                return null
+            }
+            MsgType.UNPAIR -> return handleUnpair(f)
+            MsgType.PING -> {
+                if (h.isResponse) throw FrameException(ErrorCode.ERR_MALFORMED)
+                val ping = PingMsg.parse(f.payload)
+                send(MsgType.PONG, PongMsg(ping.nonce, h.requestId.toULong()).toBytes(), response = true)
+                return null
+            }
+            MsgType.PONG -> {
+                if (!h.isResponse) throw FrameException(ErrorCode.ERR_MISSING_FIELD)
+                val pong = PongMsg.parse(f.payload)
+                val sent = outstandingPings[pong.inReplyTo]
+                if (sent == null || sent.first != pong.nonce) return null // 보낸 적 없는 PING에 대한 응답은 버린다(2.1.1)
+                // 같은 PING 또는 그보다 오래된 미응답 PING은 모두 해소됐다.
+                outstandingPings.keys.removeAll { it <= pong.inReplyTo }
+                lastRttMs = clock.nowMs() - sent.second
+                hooks.onPong(this, lastRttMs)
+                return null
+            }
+            else -> {
+                // 협상된 기능이 아직 없다: 알려진 유형은 처리하지 않는다. 데이터 프레임과 응답 프레임은 말없이 버리고,
+                // 요청에는 5003(지원 안 함)으로 답한다(노트북 쪽과 같다). 연결은 유지한다.
+                if (!f.type.isData && !h.isResponse) {
+                    trySendError(ErrorCode.ERR_FEATURE_UNSUPPORTED, h.requestId, "not negotiated")
+                    if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
+                }
+                return null
+            }
+        }
+    }
+
+    /** 상대 DEVICE_INFO 검증(2.2, 4.6.2, 8장). 실패하면 [FrameException](치명적 오류를 보내고 끊는다). */
+    private fun checkPeerInfo(info: DeviceInfo, h: Header) {
+        info.validate(h.senderId) // device_id == sender_id, proto_min <= proto_max, session_nonce, chunk_size_max
+        peer?.let { if (!it.deviceId.equals(info.deviceId, ignoreCase = true)) throw FrameException(ErrorCode.ERR_AUTH_FAILED) }
+        val l = localInfo()
+        if (negotiate(l.protoMin, l.protoMax, info.protoMin, info.protoMax) == null) throw FrameException(ErrorCode.ERR_VERSION_UNSUPPORTED)
+    }
+
+    private fun handleUnpair(f: InFrame): LinkEnd? {
+        val h = f.header
+        if (h.isResponse) {
+            // 우리가 보낸 UNPAIR의 ACK
+            val ack = app.linkbridge.core.link.UnpairAckMsg.parse(f.payload)
+            val w = ackWaits[ack.inReplyTo] ?: return null
+            if (!w.unpairId.equals(ack.unpairId, ignoreCase = true)) return null
+            ackWaits.remove(ack.inReplyTo)
+            w.future.complete(ack.ok)
+            return null
+        }
+        val msg = UnpairMsg.parse(f.payload)
+        val verdict = hooks.onUnpair(this, msg)
+        // 처리 결과와 상관없이 ACK는 보낸다(4.7.6~4.7.8).
+        runCatching { send(MsgType.UNPAIR, UnpairAckMsg(msg.unpairId, true, h.requestId.toULong()).toBytes(), response = true) }
+        return LinkEnd(EndKind.UNPAIRED_BY_PEER, unpair = verdict)
+    }
+
+    /** 보류 UNPAIR 전달(4.7.3): 첫 프레임으로 UNPAIR만 보내고 ACK를 기다린다. DEVICE_INFO는 보내지 않는다. */
+    private fun runDelivery(p: PendingUnpair): LinkEnd {
+        val rid = send(MsgType.UNPAIR, UnpairMsg(p.unpairId, p.keyEpoch, "unpair").toBytes())
+        val startedAt = clock.nowMs()
+        val total = timeouts.unpairAckMs * 2
+        while (true) {
+            if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
+            val left = total - (clock.nowMs() - startedAt)
+            if (left <= 0) return LinkEnd(EndKind.HANDSHAKE_TIMEOUT, ErrorCode.ERR_TIMEOUT)
+            val f = readFrame(minOf(left, timeouts.pollMaxMs), ConnState.NORMAL_FIRST_FRAME) ?: continue
+            when (f.type) {
+                MsgType.BYE -> return LinkEnd(EndKind.PEER_BYE, peerReason = byeReason(f.payload))
+                MsgType.ERROR -> if (peerErrorIsFatal(f.payload)) return LinkEnd(EndKind.PEER_ERROR, app.linkbridge.core.parseErrorCode(f.payload))
+                MsgType.DEVICE_INFO -> {} // 상대가 먼저 보낸 DEVICE_INFO는 무시한다(이 연결은 해제 알림 전용)
+                MsgType.UNPAIR -> {
+                    if (!f.header.isResponse) {
+                        // 서로 지운 경우: 상대의 UNPAIR에도 ACK만 한다(이쪽은 이미 그 기기를 지웠다).
+                        val m = UnpairMsg.parse(f.payload)
+                        send(MsgType.UNPAIR, UnpairAckMsg(m.unpairId, true, f.header.requestId.toULong()).toBytes(), response = true)
+                        continue
+                    }
+                    val ack = UnpairAckMsg.parse(f.payload)
+                    if (ack.inReplyTo == rid.toULong() && ack.unpairId.equals(p.unpairId, ignoreCase = true)) {
+                        return LinkEnd(if (ack.ok) EndKind.UNPAIR_DELIVERED else EndKind.PROTOCOL, detail = "ack ok=${ack.ok}")
+                    }
+                }
+                else -> throw FrameException(ErrorCode.ERR_PRE_AUTH_TYPE)
+            }
+        }
+    }
+
+    companion object {
+        /** 끊김 판정 전, 마지막 PING에 응답할 시간. */
+        const val PING_GRACE_MS = 10_000L
+        const val MAX_BAD_FRAMES = 20
+
+        /** 버전 협상(8장 1항). 겹치는 가장 높은 값, 없으면 null. */
+        fun negotiate(aMin: Long, aMax: Long, bMin: Long, bMax: Long): Long? {
+            if (aMin > aMax || bMin > bMax) return null
+            val hi = minOf(aMax, bMax)
+            val lo = maxOf(aMin, bMin)
+            return if (hi >= lo) hi else null
+        }
+    }
+}

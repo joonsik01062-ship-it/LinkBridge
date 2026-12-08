@@ -99,7 +99,7 @@
 - [시험] android JVM 126개(기존 63 + 새 63: PairClientTest 31, PairQrTest 10, PairVerifyTest 11, EncryptedFileStoreTest 8, PairInteropTest 3), 환경변수 LB_PEER_CLI·LB_PAIR_CLI가 있으면 모두 실행(없으면 5개 건너뜀). `PairInteropTest`는 노트북 `pair_cli serve`(Rust)와 QR 경로·수동 경로 모두 등록 성공·SAS 양쪽 일치·틀린 코드 거부를 확인(JVM Conscrypt 루프백). CI(build-android.yml)가 pair_cli를 만들어 LB_PAIR_CLI를 넘긴다.
 - [실기기 미확인] QR 스캐너 동작, Keystore 키 서명, 실제 Wi-Fi·mDNS 발견, 화면 동작(회전·뒤로가기·권한 거부). 자세한 목록과 규격 모호점 13건은 `android/OPEN_QUESTIONS.md` '기기 등록' 절(27~39번).
 - [수정 반영·안드로이드, 2026-12] 오류·테스터·UI/UX 검토 반영: (1) 저장소는 손상(태그 불일치·키 없음)만 초기화하고 일시 오류는 데이터를 유지한 채 "잠시 후 다시 시도"(`StoreUnavailableException`), (2) 상대 이름 정리(제어·방향 제어·제로폭 제거, 64바이트 문자 경계)와 폰 이름은 모델명 기반 일반 이름, (3) 문구를 "노트북 앱의 [기기] 탭에서 [폰 등록 시작]"으로 통일하고 8대 상한·코드 2분·방화벽·스캐너 실패 안내 추가, (4) 숫자 비교 뒤로가기 확인창·uiMode/fontScale·스크롤·48dp·등록일 시각 표기. 정책은 그대로: 저장은 RELAY_KEY 검증 후 ok 응답 시점, 검증 전 RELAY_KEY는 2001, 같은 device_id 재등록 허용·신규 8대 초과는 2008. 자세한 내용은 `android/OPEN_QUESTIONS.md` 38·40~45번. 공용 ErrorCode 문구(규격 벡터)에 옛 용어가 남은 곳은 규격 쪽 정리 필요.
-- [아직 없음] 등록 뒤의 `lb/1` 연결·재연결 인증, UNPAIR 전송, 기기 상태 표시(연결됨 등), 중계 클라이언트. 등록만 되고 "연결"은 되지 않는다.
+- [갱신] 등록 뒤 `lb/1` 연결·UNPAIR·상태 표시는 아래 '상시 연결(안드로이드)' 절에서 구현. 중계 클라이언트는 아직 없다.
 
 ## 노트북 기기 등록(기존 기기 역할) 구현 (2026-12-08, 제작 부서·노트북)
 - [구현·리눅스 시험 통과] `desktop/lb-net/src/pair.rs`(ALPN `lb-pair/1` 서버: 코드 16자 CSPRNG, 사설 주소만, PAIR_REQUEST 키==TLS 키 검사, commit_b 커밋-공개, 코드 증거(TLS exporter 바인딩), SAS, PAIR_CONFIRM 서명(`verify_peer_confirm`), 양쪽 확인 뒤에만 저장, RELAY_KEY 전송·응답 확인), `appstore.rs`(기기 목록·중계 키·request_id 카운터·신원 영속), `examples/pair_cli.rs`(안드로이드 상호운용 시험용 `pair_cli serve`), Tauri 명령 6개와 `기기` 탭 UI('폰 등록하기' 카드, 등록된 기기 목록·로컬 삭제). 규칙은 `core/pair_state.rs`의 `PairingMode`가 강제(120초·전역 5회·동시 1개·코드 1회용·SAS 60초·기기 8대).
@@ -139,3 +139,11 @@
 
 - **고정 운영 규칙(사용자 지시, 2026-12-08)**: 각 단계 제작이 끝나면 **자동으로 오류팀·테스터팀이 확인 → 수정팀이 수정 → 재검증**까지 진행한다(사용자 승인 대기 없이). **맥 문제는 이번 갤럭시↔노트북에서 겪은 문제와 같거나 비슷한 것이 없는지 미리 점검**한다: docs/CROSSPLATFORM-CHECKLIST.md를 검토자에게 항상 넘긴다.
 - **인력 운용(사용자 지시, 2026-12-08)**: 팀·팀원은 많으니 메인이 필요한 만큼 알아서 충분히 투입한다(검토를 여러 방법·여러 에이전트로 병행, 중요 결과는 교차 확인). 비용 때문에 검토를 줄이지 않는다.
+
+## 상시 연결 lb/1 구현 (2026-12-08, 제작 부서·안드로이드)
+- [구현·JVM까지] `android/lbcore/.../link/`: LinkSession(mTLS lb/1 한 연결: DEVICE_INFO 교환·검증, PING/PONG 15/45초·화면 꺼짐 60/180초, BYE, 첫 프레임 UNPAIR 예외, 허용 프레임 화이트리스트, 5003·20회 상한), LinkManager(등록 기기별 상태기계 🟢/🟡/⚪, 지수 백오프 1~60초·지터, 동시 연결 규칙, 네트워크 변화 재연결), LinkServer(`lb/1` 리스너, 선호 포트 47810 -> 임의 포트, 등록+보류 기기 지문만 허용), UNPAIR 보내기·받기·ACK·30일 중복 제거·epoch 규칙·보류 전달(`EncryptedFileStore`에 저장). `LbTls`에 lb/1 수신(ALPN)·소켓 바인더 추가.
+- [구현·빌드까지] `android/app`: 포그라운드 서비스 `LinkService`(유형 connectedDevice, 알림 1개·채널 "연결 상태"·'끄기' 버튼), 앱 시작·BOOT_COMPLETED 때 자동 시작(`LinkRuntime.ensureStarted`), NSD 광고+탐색 계속(`NsdLink`, 연결되면 탐색 멈춤·끊기면 재개, MulticastLock), Wi-Fi 변화 감시(`NetWatcher`), 배터리 최적화 제외 안내 화면, 설정의 상시 연결 스위치(기본 켜짐), '기기' 탭 상태·마지막 연결·상대 앱 버전·지우기(보류됨 표시)·알림 거부 안내. 규격에 없는 기능 스위치는 모두 비활성 "준비 중".
+- [시험] android JVM 234개(lbcore 링크 계층: LinkSessionTest 43·LinkManagerTest 29·TlsLinkTest 9·LinkStateStoreTest 12·LinkDuplicateTest 4 등), 실패 0, 5+1개 건너뜀(LB_*_CLI 없음). `LinkInteropTest`(Kotlin 클라이언트 <-> Rust `link_cli serve`)는 코드만 작성, **`link_cli`가 아직 없어 실행 못 함**. CI는 `link_cli`를 만들고 `LB_LINK_CLI`를 넘긴다(예제가 없으면 CI 단계가 실패하므로 노트북 쪽이 먼저 들어와야 함).
+- [가정] '누가 먼저 거나'는 규격에 없어 노트북 link.rs와 같게 가정(작은 device_id가 먼저, 큰 쪽 10초 뒤 같이, 10초 안 겹치면 작은 쪽이 건 연결 유지). 규격 문장 확정 필요.
+- [확인 못 함·실기기] Doze·화면 꺼짐 유지, 포그라운드 서비스 생존, 부팅 자동 시작, 삼성 절전 정책, NSD 광고 수신, 알림 권한 거부 화면, 배터리 요청 창. 자세한 목록과 모호점 46~54번은 `android/OPEN_QUESTIONS.md`.
+- [한계] 등록된 기기가 0대가 되면 서비스를 끄므로, 마지막 기기를 지울 때 상대가 오프라인이었다면 그 해제 알림은 앱이 다시 켜질 때까지 전달되지 않는다(화면에 적음).

@@ -26,7 +26,10 @@ import app.linkbridge.core.PairTarget
 import app.linkbridge.core.PairedDevice
 import app.linkbridge.core.QrParseException
 import app.linkbridge.exp.NsdExperiment
+import app.linkbridge.core.link.PendingView
+import app.linkbridge.core.link.UnpairOutcome
 import app.linkbridge.exp.PeerRow
+import app.linkbridge.link.LinkRuntime
 import kotlin.concurrent.thread
 
 /** 기기 등록 화면의 상태와 동작(화면 회전·액티비티 재생성에도 유지된다). 화면을 떠나면 [leave]로 정리한다. */
@@ -51,6 +54,17 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var devices by mutableStateOf<List<PairedDevice>>(emptyList())
         private set
+    /** 지웠지만 상대에게 아직 못 알린 기기(저장소 기준). 엔진이 돌고 있으면 화면은 엔진의 값을 쓴다. */
+    var pending by mutableStateOf<List<PendingView>>(emptyList())
+        private set
+
+    /** 지우는 중인 기기(상대에게 알리는 동안 몇 초 걸린다). */
+    var removing by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** 지운 뒤 결과 안내(전달됨/보류됨). */
+    var removeNotice by mutableStateOf<String?>(null)
+
     var storeWasReset by mutableStateOf(false)
         private set
     var notice by mutableStateOf<String?>(null)
@@ -91,6 +105,8 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
                 val s = AppServices.store(app)
                 s.check()
                 devices = s.list()
+                pending = s.pendingUnpairs().map { PendingView(it.deviceId, it.name, it.createdMs) }
+                LinkRuntime.onPeersChanged(app, devices.size)
                 storeWasReset = s.wasReset
                 storeUnavailable = false
             } catch (e: Exception) {
@@ -270,13 +286,27 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ───────────── 등록 기기 ─────────────
 
-    /** 이 폰에서만 지운다. 상대 기기에는 알리지 않는다(UNPAIR 프레임 전송은 아직 없다). */
+    /**
+     * 이 폰에서 지우고 상대에게 등록 해제(UNPAIR)를 보낸다. 상대가 연결돼 있으면 확인까지 받고, 아니면 '보류됨'으로 남겨
+     * 상대가 다시 연결될 때 전달한다(최대 30일). 결과는 [removeNotice]에 정직하게 적는다.
+     */
     fun removeDevice(id: String) {
+        val name = devices.firstOrNull { it.deviceId == id }?.name ?: ""
+        removing = removing + id
         thread(isDaemon = true) {
             try {
-                AppServices.store(app).remove(id)
+                val outcome = LinkRuntime.unpair(app, id)
+                removeNotice = when (outcome) {
+                    UnpairOutcome.DELIVERED -> app.getString(R.string.link_unpair_delivered, name)
+                    UnpairOutcome.PENDING -> app.getString(R.string.link_unpair_pending, name) +
+                        if (LinkRuntime.running) "" else " " + app.getString(R.string.link_pending_engine_off)
+                    UnpairOutcome.STORE_FAILED -> app.getString(R.string.link_unpair_failed)
+                    UnpairOutcome.NOT_REGISTERED -> null
+                }
             } catch (e: Exception) {
                 storeUnavailable = true
+            } finally {
+                removing = removing - id
             }
             refreshDevices()
         }

@@ -55,10 +55,7 @@ object Features {
                 else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             },
         ),
-        FeatureSpec(
-            "background", R.string.feature_background, R.string.feature_background_desc, available = false,
-            permissions = { sdk -> if (sdk >= Build.VERSION_CODES.TIRAMISU) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList() },
-        ),
+        FeatureSpec("pagepush", R.string.feature_pagepush, R.string.feature_pagepush_desc, available = false),
         FeatureSpec("relay", R.string.feature_relay, R.string.feature_relay_desc, available = false),
     )
 }

@@ -193,11 +193,14 @@ object LbTls {
         alpn: List<String>,
         timeoutMs: Int = TIMEOUT_MS,
         onOpen: (java.io.Closeable) -> Unit = {},
+        /** 접속 전에 소켓을 특정 네트워크(예: Wi-Fi)에 묶는 데 쓴다(안드로이드 `Network.bindSocket`). */
+        binder: (Socket) -> Unit = {},
     ): TlsSessionResult {
         val tm = PinnedTrustManager(pinsHex)
         val raw = Socket()
         onOpen(raw)
         try {
+            binder(raw)
             raw.connect(InetSocketAddress(host, port), timeoutMs)
         } catch (e: SocketTimeoutException) {
             runCatching { raw.close() }
@@ -222,8 +225,11 @@ object LbTls {
         }
     }
 
-    /** 서버 쪽 핸드셰이크(시험용). 이미 accept한 [raw] 소켓을 TLS 서버로 올린다. */
-    internal fun acceptSession(
+    /**
+     * 서버 쪽 핸드셰이크. 이미 accept한 [raw] 소켓을 TLS 서버로 올린다(상시 연결 리스너와 시험이 쓴다).
+     * [pinsHex]가 null이면 아무 지문이나 받는다(페어링 전용). 실패하면 [raw]도 닫는다.
+     */
+    fun acceptSession(
         raw: Socket,
         identity: LbTlsIdentity,
         pinsHex: Set<String>?,
