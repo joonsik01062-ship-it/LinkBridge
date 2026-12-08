@@ -47,8 +47,15 @@ fn device_name() -> String {
 #[tauri::command]
 fn exp_generate_cert(st: tauri::State<Exp>) -> Result<CertReport, String> {
     let id = Identity::generate(&device_name())?;
+    // 저장만 성공으로 보지 않고 다시 읽어 같은 키(지문)인지 확인한다.
     let keystore = match store::try_store(&id) {
-        Ok(()) => "OS 보안 저장소에 저장 시도 성공 (실기기 미검증: 맥 키체인/Windows 자격 증명 관리자에서 확인 필요)".to_string(),
+        Ok(()) => match store::try_load(&device_name()) {
+            Ok(back) if back.fingerprint_hex() == id.fingerprint_hex() => {
+                "OS 보안 저장소에 저장하고 다시 읽어 지문 일치 확인 (맥 키체인/Windows 자격 증명 관리자, 실기기 첫 확인)".to_string()
+            }
+            Ok(_) => "보안 저장소에서 읽은 키의 지문이 다릅니다. 저장소를 믿을 수 없음".to_string(),
+            Err(e) => format!("저장은 됐다고 하나 다시 읽기 실패: {e} (재시작하면 키가 사라질 수 있음)"),
+        },
         Err(e) => format!("보안 저장소 저장 실패: {e} (키는 메모리에만 있고 앱을 닫으면 사라집니다)"),
     };
     let rep = CertReport {

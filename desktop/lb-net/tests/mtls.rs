@@ -161,3 +161,47 @@ fn txt_record_follows_spec() {
     assert_ne!(&e[..8], &fp[..8]);
     assert_eq!(e, experimental_device_id(fp));
 }
+
+/// ALPN을 아예 보내지 않는 클라이언트: rustls 서버는 핸드셰이크를 허용하지만 우리 코드는 데이터를 읽기 전에 거부해야 한다.
+#[test]
+fn client_without_alpn_rejected_before_any_data() {
+    let s = Identity::generate("s").unwrap();
+    let c = Identity::generate("c").unwrap();
+    let cfg =
+        client_config_versions(&c, s.fingerprint(), &[&rustls::version::TLS13], vec![]).unwrap();
+    let (cr, sr) = run(&s, c.fingerprint(), &c, cfg);
+    assert_eq!(
+        sr,
+        Err("ALPN not lb/1".to_string()),
+        "서버는 데이터 읽기 전에 거부: {sr:?}"
+    );
+    assert!(cr.is_err(), "{cr:?}");
+}
+
+/// ALPN 없는 서버에 접속한 클라이언트는 데이터를 보내지 않고 거부해야 한다.
+#[test]
+fn server_without_alpn_rejected_by_client() {
+    use std::io::Read;
+    use std::sync::Arc;
+    let s = Identity::generate("s").unwrap();
+    let c = Identity::generate("c").unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let mut scfg = (*server_config(&s, c.fingerprint()).unwrap()).clone();
+    scfg.alpn_protocols = vec![];
+    let scfg = Arc::new(scfg);
+    let h = std::thread::spawn(move || {
+        let (tcp, _) = l.accept().unwrap();
+        tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .ok();
+        let conn = rustls::ServerConnection::new(scfg).unwrap();
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        let mut buf = [0u8; 16];
+        // 클라이언트가 거부하면 데이터 없이 닫힌다(0바이트 또는 오류).
+        tls.read(&mut buf).unwrap_or(0)
+    });
+    let cfg = client_config(&c, s.fingerprint()).unwrap();
+    let cr = client_call(addr, cfg, "secret");
+    assert!(cr.is_err(), "{cr:?}");
+    assert_eq!(h.join().unwrap(), 0, "서버는 어떤 데이터도 받지 못해야 함");
+}

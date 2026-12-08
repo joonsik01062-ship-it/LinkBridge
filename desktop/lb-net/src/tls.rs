@@ -176,6 +176,15 @@ pub fn serve_once(listener: TcpListener, cfg: Arc<ServerConfig>) -> Result<Strin
         .ok();
     let conn = ServerConnection::new(cfg).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(conn, tcp);
+    // 핸드셰이크를 먼저 끝내고 ALPN 합의를 확인한 뒤에야 데이터를 읽는다(합의 안 된 연결은 1바이트도 안 읽음).
+    while tls.conn.is_handshaking() {
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|e| e.to_string())?;
+    }
+    if tls.conn.alpn_protocol() != Some(ALPN_LB) {
+        return Err("ALPN not lb/1".into());
+    }
     let mut buf = [0u8; 256];
     let n = tls.read(&mut buf).map_err(|e| e.to_string())?;
     let peer = tls
@@ -185,9 +194,6 @@ pub fn serve_once(listener: TcpListener, cfg: Arc<ServerConfig>) -> Result<Strin
         .and_then(|c| spki_of_cert(c).ok())
         .map(|s| lb_core::pairing::fingerprint_hex(&s))
         .ok_or("no peer cert")?;
-    if tls.conn.alpn_protocol() != Some(ALPN_LB) {
-        return Err("ALPN not lb/1".into());
-    }
     let msg = String::from_utf8_lossy(&buf[..n]).to_string();
     tls.write_all(format!("echo:{msg}").as_bytes())
         .map_err(|e| e.to_string())?;
@@ -210,6 +216,15 @@ pub fn client_call(
     let name = ServerName::try_from("linkbridge.local").map_err(|e| e.to_string())?;
     let conn = ClientConnection::new(cfg, name).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(conn, tcp);
+    // 서버가 ALPN lb/1에 합의했는지 확인한 뒤에야 데이터를 보낸다.
+    while tls.conn.is_handshaking() {
+        tls.conn
+            .complete_io(&mut tls.sock)
+            .map_err(|e| e.to_string())?;
+    }
+    if tls.conn.alpn_protocol() != Some(ALPN_LB) {
+        return Err("ALPN not lb/1".into());
+    }
     tls.write_all(msg.as_bytes()).map_err(|e| e.to_string())?;
     tls.flush().map_err(|e| e.to_string())?;
     let mut out = Vec::new();
