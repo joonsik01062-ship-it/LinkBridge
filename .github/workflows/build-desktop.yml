@@ -1,0 +1,55 @@
+name: build-desktop
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest   # Apple Silicon
+            bundles: app,dmg
+          - os: windows-latest
+            bundles: msi,nsis
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup toolchain install stable --profile minimal
+      # 첫 단계: core 테스트
+      - name: core cargo test
+        run: cargo test
+        working-directory: core
+      - name: lb-net cargo test
+        run: cargo test -p lb-net
+        working-directory: desktop
+      - uses: actions/setup-node@v4.4.0
+        with:
+          node-version: '22'
+      # 서명 없음(코드 서명·공증 키를 쓰지 않는다)
+      - name: Tauri build (unsigned)
+        run: npx --yes @tauri-apps/cli@2.13.0 build --bundles ${{ matrix.bundles }}
+        working-directory: desktop
+      - name: Zip .app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p out
+          ditto -c -k --keepParent target/release/bundle/macos/LinkBridge.app out/LinkBridge-macos-app.zip
+          cp target/release/bundle/dmg/*.dmg out/
+        working-directory: desktop
+      - name: Collect installers (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          mkdir -p out
+          cp target/release/bundle/msi/*.msi out/
+          cp target/release/bundle/nsis/*.exe out/
+        working-directory: desktop
+      - uses: actions/upload-artifact@v4.6.2
+        with:
+          name: linkbridge-desktop-${{ runner.os }}
+          path: desktop/out/*
+          if-no-files-found: error

@@ -1,0 +1,33 @@
+name: build-android
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: android/ 존재 확인
+        id: chk
+        run: |
+          if [ -f android/gradlew ]; then echo "has=true" >> "$GITHUB_OUTPUT"; else echo "has=false" >> "$GITHUB_OUTPUT"; echo "android/gradlew 없음: 건너뜀"; fi
+      - uses: actions/setup-java@v4.7.1
+        if: steps.chk.outputs.has == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 테스트 + 디버그 빌드
+        if: steps.chk.outputs.has == 'true'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew test assembleDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4.6.2
+        if: steps.chk.outputs.has == 'true'
+        with:
+          name: app-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,0 +1,28 @@
+:root { --bg:#fff; --bg2:#f2f4f7; --fg:#1b1f24; --mut:#667085; --acc:#2e6ee6; --bd:#d8dce2; --ok:#1a9e55; --warn:#b45309; }
+:root[data-theme="dark"] { --bg:#16191d; --bg2:#1f2328; --fg:#e6e8eb; --mut:#98a2b3; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] { --bg:#16191d; --bg2:#1f2328; --fg:#e6e8eb; --mut:#98a2b3; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+.app { display:grid; grid-template-columns:200px 1fr; height:100vh; }
+.list { background:var(--bg2); border-right:1px solid var(--bd); padding:16px 10px; display:flex; flex-direction:column; gap:4px; }
+.list h1 { font-size:17px; margin:0 8px 12px; }
+.nav { text-align:left; background:none; border:0; color:var(--fg); padding:9px 10px; border-radius:8px; font:inherit; cursor:pointer; }
+.nav.active { background:var(--acc); color:#fff; }
+.detail { padding:24px 28px; overflow:auto; }
+h2 { margin:0 0 12px; font-size:20px; }
+h3 { margin:0 0 8px; font-size:15px; }
+button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--bd); background:var(--acc); color:#fff; cursor:pointer; }
+button:disabled { background:var(--bg2); color:var(--mut); cursor:not-allowed; }
+.card { border:1px solid var(--bd); border-radius:10px; padding:14px; margin:14px 0; background:var(--bg2); }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+.placeholder { border:2px dashed var(--bd); border-radius:10px; width:200px; height:200px; display:grid; place-items:center; color:var(--mut); }
+.placeholder.big { width:auto; height:70px; font-size:28px; letter-spacing:.3em; }
+.note { color:var(--mut); font-size:13px; } .warn { color:var(--warn); }
+.status { display:flex; align-items:center; gap:8px; }
+.dot { width:10px; height:10px; border-radius:50%; background:var(--mut); display:inline-block; }
+.out { background:var(--bg); border:1px solid var(--bd); border-radius:8px; padding:8px; min-height:2em; white-space:pre-wrap; word-break:break-all; font-size:12px; }
+code { word-break:break-all; font-size:12px; }
+summary { cursor:pointer; font-weight:600; margin:14px 0 4px; }
+select { font:inherit; padding:6px; background:var(--bg); color:var(--fg); border:1px solid var(--bd); border-radius:6px; }

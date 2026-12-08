@@ -1,0 +1,274 @@
+//! 지문 고정 mTLS: TLS 1.3 전용, ALPN `lb/1`. 인증서 체인/이름은 보지 않고 SPKI 지문만 본다.
+use crate::{
+    cert::{spki_of_cert, Identity},
+    ALPN_LB,
+};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::{ring, CryptoProvider, WebPkiSupportedAlgorithms};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
+use rustls::{
+    ClientConfig, ClientConnection, DigitallySignedStruct, DistinguishedName, Error, ServerConfig,
+    ServerConnection, SignatureScheme, StreamOwned,
+};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+
+#[allow(deprecated)] // 구형 키교환 그룹만 쓰는 provider(Android 상호운용·PQ 미사용 결정)
+fn provider() -> Arc<CryptoProvider> {
+    Arc::new(ring::default_provider())
+}
+
+fn check_pin(end_entity: &CertificateDer<'_>, pin: &[u8; 32]) -> Result<(), Error> {
+    let spki = spki_of_cert(end_entity).map_err(|e| Error::General(format!("cert parse: {e}")))?;
+    let fp = lb_core::pairing::fingerprint(&spki);
+    // 상수 시간 비교까지는 불필요(공개값)이나 단순 비교로 충분.
+    if &fp == pin {
+        Ok(())
+    } else {
+        Err(Error::General("fingerprint mismatch".into()))
+    }
+}
+
+#[derive(Debug)]
+struct PinVerifier {
+    pin: [u8; 32],
+    algs: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for PinVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        check_pin(end_entity, &self.pin)?;
+        Ok(ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _m: &[u8],
+        _c: &CertificateDer<'_>,
+        _d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        Err(Error::General("TLS 1.2 not allowed".into()))
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.algs)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algs.supported_schemes()
+    }
+}
+
+#[derive(Debug)]
+struct PinClientVerifier {
+    pin: [u8; 32],
+    algs: WebPkiSupportedAlgorithms,
+}
+
+impl ClientCertVerifier for PinClientVerifier {
+    fn root_hint_subjects(&self) -> &[DistinguishedName] {
+        &[]
+    }
+    fn verify_client_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _i: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, Error> {
+        check_pin(end_entity, &self.pin)?;
+        Ok(ClientCertVerified::assertion())
+    }
+    fn verify_tls12_signature(
+        &self,
+        _m: &[u8],
+        _c: &CertificateDer<'_>,
+        _d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        Err(Error::General("TLS 1.2 not allowed".into()))
+    }
+    fn verify_tls13_signature(
+        &self,
+        m: &[u8],
+        c: &CertificateDer<'_>,
+        d: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(m, c, d, &self.algs)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algs.supported_schemes()
+    }
+    fn client_auth_mandatory(&self) -> bool {
+        true
+    }
+}
+
+/// `pinned_client_fp`: 접속을 허용할 상대(클라이언트) 지문.
+pub fn server_config(
+    id: &Identity,
+    pinned_client_fp: [u8; 32],
+) -> Result<Arc<ServerConfig>, String> {
+    let p = provider();
+    let v = Arc::new(PinClientVerifier {
+        pin: pinned_client_fp,
+        algs: p.signature_verification_algorithms,
+    });
+    let mut c = ServerConfig::builder_with_provider(p)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| e.to_string())?
+        .with_client_cert_verifier(v)
+        .with_single_cert(id.rustls_chain(), id.rustls_key())
+        .map_err(|e| e.to_string())?;
+    c.alpn_protocols = vec![ALPN_LB.to_vec()];
+    Ok(Arc::new(c))
+}
+
+pub fn client_config(
+    id: &Identity,
+    pinned_server_fp: [u8; 32],
+) -> Result<Arc<ClientConfig>, String> {
+    client_config_versions(
+        id,
+        pinned_server_fp,
+        &[&rustls::version::TLS13],
+        vec![ALPN_LB.to_vec()],
+    )
+}
+
+/// 시험용: 버전·ALPN을 바꿔 서버가 거부하는지 확인.
+pub fn client_config_versions(
+    id: &Identity,
+    pinned_server_fp: [u8; 32],
+    versions: &[&'static rustls::SupportedProtocolVersion],
+    alpn: Vec<Vec<u8>>,
+) -> Result<Arc<ClientConfig>, String> {
+    let p = provider();
+    let v = Arc::new(PinVerifier {
+        pin: pinned_server_fp,
+        algs: p.signature_verification_algorithms,
+    });
+    let mut c = ClientConfig::builder_with_provider(p)
+        .with_protocol_versions(versions)
+        .map_err(|e| e.to_string())?
+        .dangerous()
+        .with_custom_certificate_verifier(v)
+        .with_client_auth_cert(id.rustls_chain(), id.rustls_key())
+        .map_err(|e| e.to_string())?;
+    c.alpn_protocols = alpn;
+    Ok(Arc::new(c))
+}
+
+/// 서버 1회 수락: 핸드셰이크 후 한 줄을 읽어 "echo:<줄>"로 답한다.
+/// 반환: 접속한 상대 지문(성공 시) 또는 오류 문구.
+pub fn serve_once(listener: TcpListener, cfg: Arc<ServerConfig>) -> Result<String, String> {
+    let (tcp, _) = listener.accept().map_err(|e| e.to_string())?;
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok();
+    let conn = ServerConnection::new(cfg).map_err(|e| e.to_string())?;
+    let mut tls = StreamOwned::new(conn, tcp);
+    let mut buf = [0u8; 256];
+    let n = tls.read(&mut buf).map_err(|e| e.to_string())?;
+    let peer = tls
+        .conn
+        .peer_certificates()
+        .and_then(|c| c.first())
+        .and_then(|c| spki_of_cert(c).ok())
+        .map(|s| lb_core::pairing::fingerprint_hex(&s))
+        .ok_or("no peer cert")?;
+    if tls.conn.alpn_protocol() != Some(ALPN_LB) {
+        return Err("ALPN not lb/1".into());
+    }
+    let msg = String::from_utf8_lossy(&buf[..n]).to_string();
+    tls.write_all(format!("echo:{msg}").as_bytes())
+        .map_err(|e| e.to_string())?;
+    tls.flush().ok();
+    tls.conn.send_close_notify();
+    tls.flush().ok();
+    Ok(peer)
+}
+
+/// 클라이언트: 접속해 문자열 전송, 서버 응답 반환.
+pub fn client_call(
+    addr: std::net::SocketAddr,
+    cfg: Arc<ClientConfig>,
+    msg: &str,
+) -> Result<String, String> {
+    let tcp = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .ok();
+    let name = ServerName::try_from("linkbridge.local").map_err(|e| e.to_string())?;
+    let conn = ClientConnection::new(cfg, name).map_err(|e| e.to_string())?;
+    let mut tls = StreamOwned::new(conn, tcp);
+    tls.write_all(msg.as_bytes()).map_err(|e| e.to_string())?;
+    tls.flush().map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let mut buf = [0u8; 256];
+    loop {
+        match tls.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => out.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => {
+                if out.is_empty() {
+                    return Err(e.to_string());
+                }
+                break;
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("no response (connection refused by peer?)".into());
+    }
+    Ok(String::from_utf8_lossy(&out).to_string())
+}
+
+/// 같은 프로세스 로컬호스트 시연. 결과를 한국어 줄 목록으로.
+pub fn local_demo() -> Vec<String> {
+    let mut log = Vec::new();
+    let (a, b) = match (
+        Identity::generate("LB-server"),
+        Identity::generate("LB-client"),
+    ) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return vec!["인증서 생성 실패".into()],
+    };
+    log.push(format!("서버 지문 {}", a.fingerprint_hex()));
+    log.push(format!("클라이언트 지문 {}", b.fingerprint_hex()));
+    let cases: [(&str, [u8; 32]); 2] = [
+        ("지문 일치", a.fingerprint()),
+        ("지문 불일치(임의 값)", [7u8; 32]),
+    ];
+    for (label, pin) in cases {
+        let res = (|| -> Result<String, String> {
+            let l = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+            let addr = l.local_addr().map_err(|e| e.to_string())?;
+            let scfg = server_config(&a, b.fingerprint())?;
+            let h = std::thread::spawn(move || serve_once(l, scfg));
+            let r = client_call(addr, client_config(&b, pin)?, "hello");
+            let s = h.join().map_err(|_| "thread panic".to_string())?;
+            r.map(|x| {
+                format!(
+                    "{x} (서버가 본 상대: {})",
+                    s.unwrap_or_else(|e| format!("오류 {e}"))
+                )
+            })
+        })();
+        match res {
+            Ok(x) => log.push(format!("[{label}] 성공: {x}")),
+            Err(e) => log.push(format!("[{label}] 거부/실패: {e}")),
+        }
+    }
+    log.push("로컬호스트 한정 시험. 방화벽·실제 네트워크는 실기기 미검증".into());
+    log
+}

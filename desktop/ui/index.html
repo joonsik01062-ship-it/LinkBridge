@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LinkBridge</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <nav class="list" aria-label="메뉴">
+    <h1>LinkBridge</h1>
+    <button class="nav active" data-view="devices">기기</button>
+    <button class="nav" data-view="transfers">전송</button>
+    <button class="nav" data-view="settings">설정</button>
+  </nav>
+  <main class="detail">
+    <section id="devices" class="view">
+      <h2>기기</h2>
+      <p class="status"><span class="dot off"></span>연결된 기기 없음 (연결 상태 표시는 준비 중)</p>
+      <button id="pair-btn">폰 연결</button>
+      <div id="pair-panel" hidden>
+        <div class="card">
+          <h3>1. QR 코드</h3>
+          <div class="placeholder" aria-label="QR 표시 자리">QR 표시 자리</div>
+          <p class="note">준비 중: 폰 연결(페어링)은 아직 동작하지 않습니다. 이 화면은 자리만 보여 줍니다.</p>
+        </div>
+        <div class="card">
+          <h3>2. 확인 숫자 6자리</h3>
+          <div class="placeholder big" aria-label="확인 숫자 자리">- - - - - -</div>
+          <div class="row">
+            <button disabled>같아요 (준비 중)</button>
+            <button disabled>달라요 (준비 중)</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="transfers" class="view" hidden>
+      <h2>전송</h2>
+      <p class="note">준비 중: 파일 보내기·받기는 2단계에서 만듭니다.</p>
+      <button disabled>파일 보내기 (준비 중)</button>
+    </section>
+
+    <section id="settings" class="view" hidden>
+      <h2>설정</h2>
+      <label class="row"><span>테마</span>
+        <select id="theme">
+          <option value="auto">시스템 설정 따름</option>
+          <option value="light">라이트</option>
+          <option value="dark">다크</option>
+        </select>
+      </label>
+      <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
+      <details id="exp">
+        <summary>실험 (개발용)</summary>
+        <p class="note warn">1단계 기술 검증용입니다. 맥 키체인·방화벽·mDNS는 <b>실기기 미검증</b>입니다. 개인키는 화면에 표시하지 않습니다.</p>
+        <div class="card">
+          <h3>(a) 인증서 · 지문</h3>
+          <button id="x-cert">자체서명 P-256 인증서 생성</button>
+          <p>지문(SPKI DER SHA-256): <code id="x-fp">-</code></p>
+          <p id="x-ks" class="note"></p>
+        </div>
+        <div class="card">
+          <h3>(b) mDNS (_linkbridge._tcp)</h3>
+          <div class="row">
+            <button id="x-adv">광고 시작</button>
+            <button id="x-advstop">광고 중지</button>
+            <button id="x-browse">4초간 탐색</button>
+          </div>
+          <pre id="x-mdns" class="out"></pre>
+        </div>
+        <div class="card">
+          <h3>(c) mTLS 1.3 (지문 고정, ALPN lb/1)</h3>
+          <button id="x-mtls">로컬호스트 서버/클라이언트 실행</button>
+          <pre id="x-tls" class="out"></pre>
+        </div>
+      </details>
+    </section>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
