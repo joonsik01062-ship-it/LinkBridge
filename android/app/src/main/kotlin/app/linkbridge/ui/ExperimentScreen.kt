@@ -65,6 +65,16 @@ fun ExperimentScreen(onBack: () -> Unit) {
 
     DisposableEffect(Unit) { onDispose { nsd.stop(); tls.stopServer() } }
 
+    // 모바일 데이터가 켜져 있어도 같은 와이파이의 기기로 가는 통신이 모바일 쪽으로 가지 않도록, 이 화면에 있는 동안만 와이파이에 묶는다.
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        val wifi = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+        if (wifi == null) log("와이파이 네트워크를 찾지 못함(와이파이에 연결돼 있는지 확인)")
+        else log(if (cm.bindProcessToNetwork(wifi)) "이 화면의 통신을 와이파이로 고정함" else "와이파이 고정 실패(기본 네트워크 그대로 사용)")
+        onDispose { cm.bindProcessToNetwork(null) }
+    }
+
     /** 백그라운드 스레드에서 실행하고 예외는 종류만 기록한다(메시지에 비밀이 섞일 수 있어 원문 생략). */
     fun work(title: String, body: () -> Unit) {
         scope.launch {

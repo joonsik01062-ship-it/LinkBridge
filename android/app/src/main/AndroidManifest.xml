@@ -11,6 +11,8 @@
       실기기 미검증: ACCESS_WIFI_STATE가 NSD/MulticastLock에 추가로 필요한지는 실기기에서 확인(OPEN_QUESTIONS).
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 실험 화면에서 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 와이파이에 묶기 위해 -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
