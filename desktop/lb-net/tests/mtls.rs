@@ -213,9 +213,9 @@ fn peer_server_and_connect_agree_on_exporter() {
     let s = Identity::generate("s").unwrap();
     let c = Identity::generate("c").unwrap();
     let sfp = s.fingerprint();
-    let srv = PeerServer::start(s, None, 0).unwrap();
+    let srv = PeerServer::start(s, c.fingerprint(), 0).unwrap();
     let addr: std::net::SocketAddr = ([127, 0, 0, 1], srv.port).into();
-    let out = connect(&c, addr, Some(sfp)).unwrap();
+    let out = connect(&c, addr, sfp).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     let log = srv.log();
     let tag = |t: &str| {
@@ -231,6 +231,6 @@ fn peer_server_and_connect_agree_on_exporter() {
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(tag(&out), tag(&log[0]), "exporter 불일치: {out} / {log:?}");
     // 잘못된 서버 지문이면 클라이언트가 거부
-    assert!(connect(&c, addr, Some([1u8; 32])).is_err());
+    assert!(connect(&c, addr, [1u8; 32]).is_err());
     srv.stop();
 }

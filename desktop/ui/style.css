@@ -5,7 +5,8 @@
 }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
-.app { display:grid; grid-template-columns:200px 1fr; height:100vh; }
+.app { display:grid; grid-template-columns:minmax(120px,200px) minmax(0,1fr); height:100vh; min-width:420px; }
+@media (max-width:560px) { .app { grid-template-columns:96px minmax(0,1fr); min-width:0; } .list h1 { font-size:14px; } .detail { padding:14px 12px; } }
 .list { background:var(--bg2); border-right:1px solid var(--bd); padding:16px 10px; display:flex; flex-direction:column; gap:4px; }
 .list h1 { font-size:17px; margin:0 8px 12px; }
 .nav { text-align:left; background:none; border:0; color:var(--fg); padding:9px 10px; border-radius:8px; font:inherit; cursor:pointer; }
@@ -22,7 +23,11 @@ button:disabled { background:var(--bg2); color:var(--mut); cursor:not-allowed; }
 .note { color:var(--mut); font-size:13px; } .warn { color:var(--warn); }
 .status { display:flex; align-items:center; gap:8px; }
 .dot { width:10px; height:10px; border-radius:50%; background:var(--mut); display:inline-block; }
-.out { background:var(--bg); border:1px solid var(--bd); border-radius:8px; padding:8px; min-height:2em; white-space:pre-wrap; word-break:break-all; font-size:12px; }
+.out { max-height:240px; overflow:auto; background:var(--bg); border:1px solid var(--bd); border-radius:8px; padding:8px; min-height:2em; white-space:pre-wrap; word-break:break-all; font-size:12px; }
 code { word-break:break-all; font-size:12px; }
 summary { cursor:pointer; font-weight:600; margin:14px 0 4px; }
 select { font:inherit; padding:6px; background:var(--bg); color:var(--fg); border:1px solid var(--bd); border-radius:6px; }
+.steps { margin:6px 0; padding-left:22px; } .steps li.done .stat { color:var(--ok); } .stat { color:var(--mut); font-size:13px; margin-left:6px; }
+.card.inner { background:var(--bg); margin:8px 0; }
+input { font:inherit; padding:6px 8px; background:var(--bg); color:var(--fg); border:1px solid var(--bd); border-radius:6px; max-width:100%; }
+.fw summary { font-weight:500; }

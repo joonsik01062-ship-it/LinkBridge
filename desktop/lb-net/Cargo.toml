@@ -22,5 +22,13 @@ keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["linux-native"] }
 
+[features]
+# 지문을 비우면 아무 상대나 허용하는 시험 전용 경로(Option 핀). 제품 빌드는 켜지 않는다.
+open-pin-test = []
+
+[[example]]
+name = "peer_cli"
+required-features = ["open-pin-test"]
+
 [lints.rust]
 unsafe_code = "forbid"

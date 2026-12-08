@@ -95,7 +95,14 @@ impl Advertiser {
         daemon.register(info).map_err(|e| e.to_string())?;
         Ok(Self { daemon, fullname })
     }
+    /// 광고를 멈춘다(Drop과 같은 동작이라 호출을 잊어도 정리된다).
     pub fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Advertiser {
+    fn drop(&mut self) {
         let _ = self.daemon.unregister(&self.fullname);
         let _ = self.daemon.shutdown();
     }
@@ -124,4 +131,29 @@ pub fn browse(secs: u64) -> Result<Vec<String>, String> {
     }
     let _ = daemon.shutdown();
     Ok(found.into_values().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// stop을 부르지 않고 놓아도(Drop) 멈추지 않고 정리된다.
+    #[test]
+    fn advertiser_drop_without_stop_does_not_hang() {
+        let id = experimental_device_id(&"ab".repeat(32));
+        let p = TxtParams {
+            device_id: &id,
+            fp_hex: &"ab".repeat(32),
+            name: "t",
+            platform: "windows",
+            pairing: false,
+            features: &[],
+            relay_enabled: false,
+        };
+        if let Ok(a) = Advertiser::start_with(&p, 47811) {
+            let t = Instant::now();
+            drop(a);
+            assert!(t.elapsed() < Duration::from_secs(3));
+        }
+    }
 }

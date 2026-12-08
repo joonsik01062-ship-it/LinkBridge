@@ -18,7 +18,7 @@
     <section id="devices" class="view">
       <h2>기기</h2>
       <p class="status"><span class="dot off"></span>연결된 기기 없음 (연결 상태 표시는 준비 중)</p>
-      <button id="pair-btn">폰 연결</button>
+      <button id="pair-btn" disabled title="준비 중: 폰 연결(페어링)은 아직 동작하지 않습니다">폰 연결 (준비 중)</button>
       <div id="pair-panel" hidden>
         <div class="card">
           <h3>1. QR 코드</h3>
@@ -56,6 +56,18 @@
         <summary>실험 (개발용)</summary>
         <p class="note warn">1단계 기술 검증용입니다. 맥 키체인·방화벽·mDNS는 <b>실기기 미검증</b>입니다. 개인키는 화면에 표시하지 않습니다.</p>
         <div class="card">
+          <h3>시험 순서</h3>
+          <ol class="steps">
+            <li id="st1"><b>① (a) 인증서 만들기</b> <span class="stat" id="st1s">아직 안 함</span></li>
+            <li id="st2"><b>② (b) 광고 시작</b> 또는 <b>(d) 접속 받기 시작</b></li>
+            <li id="st3"><b>③ 폰에서 접속</b> (폰 앱의 설정 → 실험 (d))</li>
+          </ol>
+          <label class="row"><span>이 노트북 이름</span>
+            <input id="x-name" placeholder="비우면 기본 이름(LinkBridge-PC-숫자)" maxlength="32" size="30">
+          </label>
+          <p class="note">폰 화면과 같은 Wi-Fi의 다른 기기에 보이는 이름입니다. 컴퓨터 이름(본명이 들어갈 수 있음)은 쓰지 않습니다. 인증서를 만들기 전에 정하세요.</p>
+        </div>
+        <div class="card">
           <h3>(a) 인증서 · 지문</h3>
           <button id="x-cert">자체서명 P-256 인증서 생성</button>
           <p>지문(SPKI DER SHA-256): <code id="x-fp">-</code></p>
@@ -64,10 +76,11 @@
         <div class="card">
           <h3>(b) mDNS (_linkbridge._tcp)</h3>
           <div class="row">
-            <button id="x-adv">광고 시작</button>
+            <button id="x-adv" class="needcert" disabled>광고 시작</button>
             <button id="x-advstop">광고 중지</button>
             <button id="x-browse">4초간 탐색</button>
           </div>
+          <p class="note needcert-msg">먼저 (a)에서 인증서를 만들어야 광고를 시작할 수 있습니다.</p>
           <pre id="x-mdns" class="out"></pre>
         </div>
         <div class="card">
@@ -78,23 +91,37 @@
         <div class="card">
           <h3>(d) 폰과 연결 시험 (같은 Wi-Fi, mTLS 1.3)</h3>
           <p class="note">폰 앱의 설정 → 실험 (d)와 짝으로 씁니다. 결과의 <b>exporter 해시</b>가 폰과 같아야 합니다.</p>
+          <div class="card inner" id="p-myaddr-card">
+            <h3>내 주소</h3>
+            <div class="row"><code id="p-myaddr">접속 받기를 시작하면 여기에 나옵니다</code>
+              <button id="p-copy" disabled>복사</button></div>
+            <p class="note">폰의 실험 (d)에서 이 IP와 포트를 입력합니다. 같은 Wi-Fi여야 합니다.</p>
+          </div>
           <p><b>A. 이 노트북이 받기</b></p>
           <div class="row">
             <input id="p-sport" placeholder="포트(비우면 자동)" size="14">
             <input id="p-spin" placeholder="허용할 폰 지문 hex 64자(비우면 아무나)" size="34">
           </div>
           <div class="row">
-            <button id="p-sstart">접속 받기 시작</button>
+            <button id="p-sstart" class="needcert" disabled>접속 받기 시작</button>
             <button id="p-sstop">중지</button>
           </div>
+          <p class="note needcert-msg">먼저 (a)에서 인증서를 만들어야 접속 받기를 시작할 수 있습니다.</p>
           <pre id="p-slog" class="out"></pre>
+          <details class="fw">
+            <summary>Windows에서 폰이 접속이 안 될 때</summary>
+            <p class="note">Windows 방화벽이 들어오는 연결을 막을 수 있습니다. 관리자 권한 명령 프롬프트(또는 PowerShell)에서 아래를 실행하면 같은 Wi-Fi(개인 네트워크)의 TCP 5962만 허용합니다. 포트를 직접 정했다면 localport 숫자를 그 포트로 바꾸세요.</p>
+            <pre class="out">netsh advfirewall firewall add rule name="LinkBridge test" dir=in action=allow protocol=TCP localport=5962 profile=private remoteip=localsubnet</pre>
+            <p class="note">시험이 끝나면 규칙을 지웁니다.</p>
+            <pre class="out">netsh advfirewall firewall delete rule name="LinkBridge test"</pre>
+          </details>
           <p><b>B. 폰 서버에 접속</b> (폰에서 '시험 서버 시작'을 먼저 누르세요)</p>
           <div class="row">
             <input id="p-host" placeholder="폰 IP (예: 192.168.0.12)" size="22">
             <input id="p-port" placeholder="포트" size="8">
             <input id="p-pin" placeholder="폰 지문 hex 64자(비우면 아무나)" size="34">
           </div>
-          <button id="p-connect">폰 서버에 접속</button>
+          <button id="p-connect" class="needcert" disabled>폰 서버에 접속</button>
           <pre id="p-clog" class="out"></pre>
         </div>
       </details>

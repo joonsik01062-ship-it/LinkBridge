@@ -124,11 +124,19 @@ pub fn server_config(
     id: &Identity,
     pinned_client_fp: [u8; 32],
 ) -> Result<Arc<ServerConfig>, String> {
-    server_config_opt(id, Some(pinned_client_fp))
+    server_config_inner(id, Some(pinned_client_fp))
 }
 
-/// `None`이면 어떤 클라이언트 지문이든 받는다(폰 연결 시험 전용).
+/// `None`이면 어떤 클라이언트 지문이든 받는다(폰 연결 시험 전용, feature `open-pin-test`).
+#[cfg(feature = "open-pin-test")]
 pub fn server_config_opt(
+    id: &Identity,
+    pinned_client_fp: Option<[u8; 32]>,
+) -> Result<Arc<ServerConfig>, String> {
+    server_config_inner(id, pinned_client_fp)
+}
+
+pub(crate) fn server_config_inner(
     id: &Identity,
     pinned_client_fp: Option<[u8; 32]>,
 ) -> Result<Arc<ServerConfig>, String> {
@@ -166,11 +174,21 @@ pub fn client_config_versions(
     versions: &[&'static rustls::SupportedProtocolVersion],
     alpn: Vec<Vec<u8>>,
 ) -> Result<Arc<ClientConfig>, String> {
-    client_config_opt(id, Some(pinned_server_fp), versions, alpn)
+    client_config_inner(id, Some(pinned_server_fp), versions, alpn)
 }
 
-/// `None`이면 어떤 서버 지문이든 받는다(폰 연결 시험 전용).
+/// `None`이면 어떤 서버 지문이든 받는다(폰 연결 시험 전용, feature `open-pin-test`).
+#[cfg(feature = "open-pin-test")]
 pub fn client_config_opt(
+    id: &Identity,
+    pinned_server_fp: Option<[u8; 32]>,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+    alpn: Vec<Vec<u8>>,
+) -> Result<Arc<ClientConfig>, String> {
+    client_config_inner(id, pinned_server_fp, versions, alpn)
+}
+
+pub(crate) fn client_config_inner(
     id: &Identity,
     pinned_server_fp: Option<[u8; 32]>,
     versions: &[&'static rustls::SupportedProtocolVersion],

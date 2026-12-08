@@ -70,8 +70,54 @@ impl Identity {
     }
 }
 
-/// 인증서 DER에서 SPKI DER 추출.
+/// 인증서 DER에서 SPKI DER 추출. 규격 4.2: 인증서 뒤에 남는 바이트가 없어야 하고,
+/// SPKI는 P-256 형식(91바이트, 고정 접두 + 비압축 점)이어야 한다. 아니면 오류.
 pub fn spki_of_cert(cert_der: &[u8]) -> Result<Vec<u8>, String> {
-    let (_, c) = x509_parser::parse_x509_certificate(cert_der).map_err(|e| e.to_string())?;
-    Ok(c.tbs_certificate.subject_pki.raw.to_vec())
+    let (rest, c) = x509_parser::parse_x509_certificate(cert_der).map_err(|e| e.to_string())?;
+    if !rest.is_empty() {
+        return Err(format!("인증서 뒤에 남는 바이트 {}개", rest.len()));
+    }
+    let spki = c.tbs_certificate.subject_pki.raw;
+    if !lb_core::pairing::is_p256_spki(spki) {
+        return Err(format!(
+            "공개키가 P-256 SPKI(91바이트) 형식이 아님(길이 {})",
+            spki.len()
+        ));
+    }
+    Ok(spki.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_generated_cert() {
+        let id = Identity::generate("t").unwrap();
+        assert_eq!(spki_of_cert(&id.cert_der).unwrap(), id.spki_der);
+    }
+
+    #[test]
+    fn rejects_trailing_bytes_garbage_and_empty() {
+        let id = Identity::generate("t").unwrap();
+        let mut extra = id.cert_der.clone();
+        extra.push(0);
+        assert!(spki_of_cert(&extra).unwrap_err().contains("남는 바이트"));
+        assert!(spki_of_cert(&[]).is_err());
+        assert!(spki_of_cert(&[0x30, 0x03, 0x01, 0x01, 0x00]).is_err());
+        let mut cut = id.cert_der.clone();
+        cut.truncate(cut.len() / 2);
+        assert!(spki_of_cert(&cut).is_err());
+    }
+
+    #[test]
+    fn rejects_non_p256_key() {
+        // P-384 키 인증서: x509로는 파싱되지만 P-256 SPKI(91바이트)가 아니다.
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384);
+        let Ok(key) = key else { return }; // ring 구성이 P-384 생성을 지원하지 않으면 건너뜀
+        let params = CertificateParams::new(Vec::<String>::new()).unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let e = spki_of_cert(cert.der()).unwrap_err();
+        assert!(e.contains("P-256"), "{e}");
+    }
 }
