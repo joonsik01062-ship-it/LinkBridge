@@ -88,13 +88,13 @@ object PairAddress {
 
 /** QR 읽기 실패 이유(화면 문구는 [message]). */
 enum class QrError(val message: String) {
-    NOT_LINKBRIDGE("LinkBridge QR이 아니에요. 노트북 앱의 '폰 연결' 화면에 나온 QR을 스캔해 주세요."),
+    NOT_LINKBRIDGE("LinkBridge QR이 아니에요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 누르면 나오는 QR을 스캔해 주세요."),
     UNSUPPORTED("이 QR은 이 앱 버전이 모르는 형식이에요. 두 기기의 앱을 모두 최신으로 맞춰 주세요."),
-    MALFORMED("QR 내용이 올바르지 않아요. 노트북에서 QR을 새로 만들어 다시 스캔해 주세요."),
-    EXPIRED("QR이 만료됐어요. 노트북에서 '폰 연결'을 다시 눌러 새 QR을 스캔해 주세요."),
+    MALFORMED("QR 내용이 올바르지 않아요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 눌러 새 QR을 스캔해 주세요."),
+    EXPIRED("QR이 만료됐어요(코드는 2분 동안만 돼요). 노트북 앱의 [기기] 탭에서 [다시 등록하기]를 눌러 새 QR을 스캔해 주세요."),
     CLOCK_SKEW("두 기기의 시계가 서로 많이 달라요. 날짜·시간을 자동으로 맞추고 다시 시도해 주세요."),
-    NOT_PRIVATE_ADDRESS("같은 Wi-Fi(사설 주소)가 아닌 주소라서 연결하지 않아요."),
-    BAD_CODE("QR 안의 코드가 올바르지 않아요. 노트북에서 QR을 새로 만들어 다시 스캔해 주세요."),
+    NOT_PRIVATE_ADDRESS("같은 Wi-Fi가 아닌 주소예요. 폰과 노트북이 같은 Wi-Fi에 연결돼 있는지 확인하고 새 QR을 찍어 주세요."),
+    BAD_CODE("QR 안의 코드가 올바르지 않아요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 눌러 새 QR을 스캔해 주세요."),
 }
 
 class QrParseException(val reason: QrError) : Exception(reason.name)

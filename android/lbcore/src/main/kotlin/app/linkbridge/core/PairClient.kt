@@ -31,18 +31,46 @@ enum class PairStage {
     CONNECTING, REQUESTING, PROVING_CODE, CONFIRM_SAS, WAITING_PEER, RECEIVING_KEY, SAVING, DONE,
 }
 
-/** 오류 코드로 표현되지 않는 이 기기 쪽 실패. */
+/** 오류 코드로 표현되지 않는 이 기기 쪽 실패. 안내 문구는 "노트북 앱의 [기기] 탭에서 [폰 등록 시작]" 용어를 쓴다. */
 enum class PairFailKind(val message: String) {
     CODE_FORMAT("코드 모양이 올바르지 않아요. 16글자(예: Q7K2-9XMD-4P8R-ZT3V)를 다시 확인해 주세요."),
-    CONNECT_FAILED("상대 기기에 연결하지 못했어요. 두 기기가 같은 Wi-Fi인지, 주소와 포트가 맞는지 확인해 주세요."),
-    HANDSHAKE_FAILED("보안 연결을 맺지 못했어요. 노트북에서 '폰 연결'을 다시 눌러 새로 시작해 주세요."),
-    CONNECTION_LOST("연결이 끊겼어요. 노트북에서 '폰 연결'을 다시 눌러 새로 시작해 주세요."),
+    CONNECT_FAILED(
+        "노트북에 연결하지 못했어요. 폰과 노트북이 같은 Wi-Fi인지, 주소와 포트가 맞는지 확인해 주세요. " +
+            "노트북 화면에 새 코드가 아직 나와 있는지도 봐 주세요(2분이 지나면 멈춰요). " +
+            "그래도 안 되면 노트북 방화벽이 막고 있을 수 있어요(노트북 앱의 폰 등록 카드 아래 '폰이 연결을 못 할 때' 도움말을 보세요).",
+    ),
+    HANDSHAKE_FAILED("보안 연결을 맺지 못했어요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 다시 눌러 새로 시작해 주세요."),
+    CONNECTION_LOST("연결이 끊겼어요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 다시 눌러 새로 시작해 주세요."),
     STORE_FAILED("이 폰에 기기 정보를 저장하지 못했어요. 저장 공간을 확인한 뒤 새 코드로 다시 시도해 주세요."),
+    STORE_UNAVAILABLE("이 폰의 보안 저장소를 지금은 읽지 못했어요. 저장된 기기 정보는 그대로예요. 잠시 후 다시 시도해 주세요."),
     SIGN_FAILED("이 폰의 보안 키로 서명하지 못했어요. 앱을 다시 켜고 새 코드로 다시 시도해 주세요."),
 }
 
+/** 등록 중에 보이는 오류 문구(공용 [ErrorCode.userMessage]는 규격 벡터와 같아야 해서 등록 화면용 문구를 따로 둔다). */
+object PairTexts {
+    const val DEVICE_LIMIT_PHONE =
+        "이 폰에는 노트북을 8대까지 등록할 수 있어요. 안 쓰는 노트북은 [기기] 목록에서 지워 주세요."
+
+    fun forCode(code: ErrorCode, detail: String? = null): String = when (code) {
+        ErrorCode.ERR_AUTH_FAILED ->
+            "상대 기기를 확인하지 못했어요. 노트북에서 이 폰을 지우고 폰에서도 노트북을 지운 뒤, 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 눌러 다시 등록해 보세요."
+        ErrorCode.ERR_NOT_PAIRED ->
+            "상대가 등록을 해제했어요. 계속 쓰려면 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 눌러 다시 등록해 주세요."
+        ErrorCode.ERR_PAIR_TIMEOUT ->
+            "시간이 지나 등록이 끝났어요(코드는 2분, 숫자 비교는 1분 동안만 돼요). 노트북 앱의 [기기] 탭에서 [다시 등록하기]를 눌러 새로 시작해 주세요."
+        ErrorCode.ERR_PAIR_NOT_IN_MODE ->
+            "노트북이 아직 폰 등록을 기다리고 있지 않아요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 먼저 눌러 주세요. 코드는 2분 동안만 쓸 수 있어요."
+        ErrorCode.ERR_DEVICE_LIMIT ->
+            if (detail == "store full") DEVICE_LIMIT_PHONE
+            else "노트북에는 폰을 8대까지 등록할 수 있어요. 안 쓰는 폰은 노트북에서 삭제해 주세요."
+        ErrorCode.ERR_PAIR_REJECTED ->
+            "노트북에서 등록이 거절됐어요. 노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 눌러 새 코드로 다시 시도해 주세요."
+        else -> code.userMessage
+    }
+}
+
 class PairFailure(val code: ErrorCode?, val kind: PairFailKind?, val stage: PairStage, val detail: String? = null) {
-    val message: String get() = code?.userMessage ?: kind?.message ?: ErrorCode.ERR_INTERNAL.userMessage
+    val message: String get() = code?.let { PairTexts.forCode(it, detail) } ?: kind?.message ?: ErrorCode.ERR_INTERNAL.userMessage
     override fun toString() = "PairFailure(${code ?: kind}, stage=$stage, ${detail ?: ""})"
 }
 
@@ -347,7 +375,7 @@ class PairClient(
 
         // ① PAIR_REQUEST
         setStage(PairStage.REQUESTING, l)
-        w.send(MsgType.PAIR_REQUEST, PairRequestMsg(deviceId, deviceName, Platform.ANDROID, mySpki, clockMs()).toBytes())
+        w.send(MsgType.PAIR_REQUEST, PairRequestMsg(deviceId, PeerName.sanitize(deviceName).ifEmpty { "Android" }, Platform.ANDROID, mySpki, clockMs()).toBytes())
 
         // ② PAIR_ACCEPT 검증
         val af = expectFrame(w, MsgType.PAIR_ACCEPT)
@@ -358,8 +386,14 @@ class PairClient(
         w.peerId = peerIdBytes
         // 공개키는 TLS 인증서 공개키와 같아야 한다(4.2). 다르면 연결을 끊는다.
         val peerKey = TlsBoundKey.bind(accept.spki, ch.peerSpki)
-        val existing = store.find(accept.deviceId.lowercase())
-        if (existing == null && store.list().size >= MAX_PAIRED_DEVICES) throw fail(ErrorCode.ERR_DEVICE_LIMIT, "store full")
+        // 같은 device_id 재등록은 허용(소문자 UUID로 비교), 새 기기는 8대까지(2008)
+        val existing: StoredPeer?
+        try {
+            existing = store.find(accept.deviceId.lowercase())
+            if (existing == null && store.list().size >= MAX_PAIRED_DEVICES) throw fail(ErrorCode.ERR_DEVICE_LIMIT, "store full")
+        } catch (e: StoreUnavailableException) {
+            throw failKind(PairFailKind.STORE_UNAVAILABLE, e.javaClass.simpleName)
+        }
         val peerSpki = peerKey.spki
 
         // ③ PAIR_REVEAL(nonce_a, 코드 증거)
@@ -444,7 +478,8 @@ class PairClient(
             store.save(StoredPeer(paired, rk.relayKey))
         } catch (e: Exception) {
             runCatching { w.send(MsgType.RELAY_KEY, relayKeyAckBody(false, kf.header.requestId), response = true) }
-            throw Abort(PairFailure(null, PairFailKind.STORE_FAILED, stage, e.javaClass.simpleName))
+            val kind = if (e is StoreUnavailableException) PairFailKind.STORE_UNAVAILABLE else PairFailKind.STORE_FAILED
+            throw Abort(PairFailure(null, kind, stage, e.javaClass.simpleName))
         }
         val ackSent = try {
             w.send(MsgType.RELAY_KEY, relayKeyAckBody(true, kf.header.requestId), response = true)

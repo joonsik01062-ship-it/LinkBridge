@@ -81,7 +81,7 @@ Android Keystore 개인키(꺼낼 수 없는 키 핸들)로 번들 Conscrypt의 
 35. **지문 고정 없는 수동 경로의 `fp_existing`**: 연결에서 실제 받은 상대 인증서 SPKI의 지문을 그대로 쓴다(4.3). 화면의 "지문 앞 8자"는 표시용이다.
 36. **기기 8대 상한**: 새 기기(폰) 쪽에서도 이미 8대 저장되어 있고 상대가 새 기기면 2008로 거절한다(같은 device_id 재등록은 허용). 규격 4.7은 기존 기기 쪽 규칙만 적었다.
 37. **같은 기기 재등록의 epoch 규칙**: 4.8을 그대로 적용한다(저장된 epoch보다 작으면 2001, 같은 epoch에 다른 키면 2001, 큰 epoch면 교체). 폰에서 옛 기록을 지우지 않고 다시 등록하면 상대가 epoch를 올려 보내야 성공한다.
-38. **저장 파일 복구**: 저장 파일을 못 읽으면(Keystore 키 분실·변조) 1.2 복원 정책대로 **빈 상태로 시작**하고 옛 파일을 `.bad`로 옮기며 화면에 알린다. Keystore가 일시적으로 실패하는 드문 경우에도 같은 처리가 되므로(데이터는 `.bad`에 남음) 일시 오류와 영구 분실을 구별하는 방법이 필요하다(실기기 미확인).
+38. **저장 파일 복구 — 결정됨(검토 부서 반영)**: **손상만 초기화**한다(AEAD 태그 불일치·Keystore 키 없음/무효화·형식 오류 -> 빈 상태로 시작, 옛 파일은 `.bad`, 화면에 알림). Keystore 일시 오류·IO 오류는 **초기화하지 않고** `StoreUnavailableException`으로 올린다: 파일은 그대로, 쓰기도 막혀 덮어쓰지 않으며, 화면은 "잠시 후 다시 시도"와 [다시 시도] 버튼을 보이고 다음 호출 때 다시 읽는다(시험 `transientKeystoreErrorKeepsDataAndRetries`, `transientIoErrorKeepsData`, `missingKeyIsCorruptNotTransient`). 분류는 `KeystoreSecretBox.open`이 한다(AEADBadTagException·키 없음·UnrecoverableKey·KeyPermanentlyInvalidated -> 손상, 나머지 -> 일시). **[실기기 미확인]** 실제 Keystore가 일시 실패 때 어떤 예외를 던지는지(`BadPaddingException`으로 오는 기기가 있으면 손상으로 오분류될 수 있다), 부팅 직후 잠금 상태에서의 동작.
 39. **`LbTls.connectSession`**: 핸드셰이크만 하고 소켓을 넘기는 새 API(기존 `connect`의 HELLO 핑퐁은 시험용이라 페어링에 쓸 수 없다). `PinnedTrustManager`에 `lastPeerSpki`를 추가했다. 서버 쪽 `acceptSession`은 `internal`(시험 전용).
 
 ### [실기기] 확인 못 한 것(모두 JVM·루프백까지만 확인)
@@ -92,3 +92,11 @@ Android Keystore 개인키(꺼낼 수 없는 키 핸들)로 번들 Conscrypt의 
 - Compose 화면(홈·코드 입력·진행·SAS·결과·등록 목록)은 빌드만 확인했고 실행해 보지 않았다(화면 회전·뒤로가기·권한 거부 처리는 코드로만 확인). ViewModel(`AndroidViewModel`)이 액티비티 재생성에서 유지되는지.
 - 상호운용은 JVM Conscrypt(uber) ↔ Rust(rustls) 루프백이다. 맥과의 연결은 해 본 적 없다.
 - `UNPAIR` 전송은 없다: 등록된 기기를 지우면 **이 폰에서만** 지워지고 상대에게 알리지 않는다(화면에도 그렇게 적었다).
+
+### 검토 부서 반영 (수정 부서·안드로이드, 2026-12)
+40. **저장 정책 — 결정됨**: RELAY_KEY 수신·검증 뒤 ok 응답 시점에 저장(위 27번 유지, 노트북도 같은 정책). RELAY_KEY가 PAIR_CONFIRM 검증 전에 오면 `ERR_AUTH_FAILED`(2001, 28번 유지). 8대 규칙: 같은 device_id 재등록은 허용, 새 기기는 2008(36번 유지). device_id 비교는 모두 소문자 UUID로 정규화한다(저장소 `find`·`save`·`remove`와 파일 읽기 모두).
+41. **상대 이름 규칙(화면 표시용, `PeerName`)**: 제어 문자(Cc), 방향 제어(U+202A–202E, 2066–2069), 제로폭·방향 표식(200B–200F, FEFF), 2028·2029를 지우고 앞뒤 공백을 자른 뒤 UTF-8 64바이트를 문자(서로게이트 쌍) 경계에서 자른다. 비면 "(이름 없음)". PAIR_ACCEPT 파싱 때, 저장 파일을 읽을 때, 주변 기기 목록(TXT `n`)에 적용한다. 화면 텍스트는 줄 수를 제한한다(maxLines). 보안 판단에는 쓰지 않는다. 이 폰이 보내는 이름은 설정의 기기 이름(`Settings.Global.device_name`, 본명이 들어갈 수 있음)을 읽지 않고 `PeerName.phoneGenericName`(삼성은 "Galaxy 모델명", 그 밖은 모델명)으로 만든다. **노트북과 맞출 점**: 같은 규칙(같은 문자 집합·64바이트·문자 경계)을 노트북도 쓰는지, 노트북이 폰에 보이는 이름도 같은 규칙으로 보내는지.
+42. **용어**: 노트북 버튼 [폰 등록 시작](재시작 [다시 등록하기]), 노트북 탭 [기기]. 폰 화면·QR 오류·`PairFailKind`·등록 중 오류 문구는 이 용어로 맞췄다. 공용 `ErrorCode.userMessage`는 `core/tests/vectors/error_codes.json`(규격)과 같아야 해서(VectorsTest) 건드리지 않고, 등록 화면 전용 문구를 `PairTexts.forCode`에 두었다(2001·2002·2006·2007·2008·2004). **규격 쪽에 요청**: 2001·2002·2006·2007·2008과 4006·4007의 공용 문구에 아직 '폰 연결'·'맥에서'가 남아 있다. 규격 문구가 바뀌면 `PairTexts`를 지우고 `ErrorCode`만 쓰게 단순화할 수 있다.
+43. **'지문 앞 8자' -> '기기 확인 번호'**: 숫자 비교 화면에서는 접어 두고(눌러서 펼침) 등록 기기 목록에서는 작은 글씨로 보인다. 보안 수단이 아니다(4.3).
+44. **숫자 비교 화면 뒤로가기**: "등록을 그만할까요?" 확인창. "같아요/달라요"를 이미 눌러 상대를 기다리는 중에는 확인 없이 취소(BYE)된다.
+45. **[실기기 미확인] 이번 화면 수정**: 48dp 터치 영역, configChanges에 uiMode·fontScale 추가(다크 모드·글자 크기 변경 때 등록이 끊기지 않는지), PairRunning 스크롤, 등록일 'yyyy-MM-dd HH:mm', 스캐너 실패 힌트(Google Play 서비스 없는 폰). 모두 JVM으로는 확인할 수 없다.

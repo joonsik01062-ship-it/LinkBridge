@@ -72,7 +72,7 @@ class PairAcceptMsg(
             f.done()
             if (alg != "p256") throw malformed()
             if (uuidOrNull(id!!) == null) throw malformed()
-            return PairAcceptMsg(id, name!!, platform!!, pk!!, commit!!)
+            return PairAcceptMsg(id, PeerName.display(name!!), platform!!, pk!!, commit!!)
         }
     }
 }

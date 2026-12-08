@@ -13,7 +13,10 @@ import app.linkbridge.core.HostPort
 import app.linkbridge.core.Pairing
 import app.linkbridge.core.PairAddress
 import app.linkbridge.core.PairClient
+import app.linkbridge.core.PairFailKind
 import app.linkbridge.core.PairFailure
+import app.linkbridge.core.PeerName
+import app.linkbridge.core.StoreUnavailableException
 import app.linkbridge.core.PrivateAddr
 import app.linkbridge.core.PairListener
 import app.linkbridge.core.PairOutcome
@@ -52,6 +55,10 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
         private set
     var notice by mutableStateOf<String?>(null)
 
+    /** 저장소를 일시적으로 읽지 못했다(데이터는 그대로). 화면이 '다시 시도'를 보인다. */
+    var storeUnavailable by mutableStateOf(false)
+        private set
+
     // 코드로 등록 입력칸
     var addrInput by mutableStateOf("")
     var codeInput by mutableStateOf("")
@@ -82,10 +89,13 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
         thread(isDaemon = true) {
             try {
                 val s = AppServices.store(app)
+                s.check()
                 devices = s.list()
                 storeWasReset = s.wasReset
+                storeUnavailable = false
             } catch (e: Exception) {
-                notice = app.getString(R.string.pair_store_unavailable)
+                // 일시 오류: 목록은 그대로 두고(초기화하지 않음) 다시 시도하게 한다.
+                storeUnavailable = true
             }
         }
     }
@@ -158,6 +168,8 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
                         this@PairViewModel.screen = Screen.SAS
                     }
                 })
+            } catch (e: StoreUnavailableException) {
+                PairOutcome.Failure(PairFailure(null, PairFailKind.STORE_UNAVAILABLE, stage, e.javaClass.simpleName))
             } catch (e: Exception) {
                 // 종류만 남긴다(메시지에 비밀이 섞일 수 있다)
                 PairOutcome.Failure(PairFailure(ErrorCode.ERR_INTERNAL, null, stage, e.javaClass.simpleName))
@@ -252,7 +264,7 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
         val host = r.host ?: return null
         if (!PrivateAddr.isPrivateLiteral(host)) return null
         if (r.port !in 1..65535) return null
-        val name = r.txt["n"]?.takeIf { it.isNotBlank() } ?: r.name
+        val name = PeerName.display(r.txt["n"]?.takeIf { it.isNotBlank() } ?: r.name)
         return NearbyRow(name, host, r.port, r.txt["p"] ?: "", r.name)
     }
 
@@ -264,7 +276,7 @@ class PairViewModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 AppServices.store(app).remove(id)
             } catch (e: Exception) {
-                notice = app.getString(R.string.pair_store_unavailable)
+                storeUnavailable = true
             }
             refreshDevices()
         }

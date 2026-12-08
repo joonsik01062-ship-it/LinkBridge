@@ -27,7 +27,20 @@ class SoftBox(private val key: ByteArray = ByteArray(32).also { SecureRandom().n
 
     override fun open(blob: ByteArray): ByteArray {
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, blob.copyOf(12))) }
-        return c.doFinal(blob, 12, blob.size - 12)
+        return try {
+            c.doFinal(blob, 12, blob.size - 12)
+        } catch (e: javax.crypto.AEADBadTagException) {
+            throw SecretBoxCorruptException("태그 불일치", e) // 앱의 KeystoreSecretBox와 같은 분류
+        }
+    }
+}
+
+/** [failures]번까지는 일시 오류(Keystore 일시 실패 흉내)를 내고 그 뒤에는 [inner]로 연다. */
+class FlakyBox(private val inner: SecretBox, var failures: Int, private val error: () -> Exception = { java.security.ProviderException("keystore busy") }) : SecretBox {
+    override fun seal(plain: ByteArray) = inner.seal(plain)
+    override fun open(blob: ByteArray): ByteArray {
+        if (failures > 0) { failures--; throw error() }
+        return inner.open(blob)
     }
 }
 
@@ -95,6 +108,48 @@ class EncryptedFileStoreTest {
         val s4 = EncryptedFileStore(File(dir, "other.bin"), SoftBox())
         assertTrue(s4.wasReset); assertEquals(0, s4.list().size)
         assertNotNull(s3)
+    }
+
+    @Test
+    fun transientKeystoreErrorKeepsDataAndRetries() {
+        val good = EncryptedFileStore(file, box)
+        val p = peer(1)
+        good.save(p)
+        val before = file.readBytes()
+        val flaky = FlakyBox(box, failures = 3) // 생성자 읽기·list·save가 각각 한 번씩 실패
+        val s = EncryptedFileStore(file, flaky)
+        assertFalse(s.wasReset)
+        assertFailsWith<StoreUnavailableException> { s.list() }
+        // 읽지 못한 상태에서 쓰기는 막혀 기존 파일을 덮어쓰지 않는다
+        assertFailsWith<StoreUnavailableException> { s.save(peer(2)) }
+        assertContentEquals(before, file.readBytes())
+        assertFalse(File(file.path + ".bad").exists(), "일시 오류는 .bad로 옮기지 않는다")
+        // 재시도하면 데이터가 그대로 있다
+        assertEquals(1, s.list().size)
+        assertEquals(p.device.deviceId, s.list()[0].deviceId)
+        assertFalse(s.wasReset)
+    }
+
+    @Test
+    fun transientIoErrorKeepsData() {
+        val s0 = EncryptedFileStore(file, box)
+        s0.save(peer(1))
+        // 파일 자리에 읽을 수 없는 것(디렉터리)이 오면 IO 오류: 초기화하지 않는다
+        val dirFile = File(dir, "iofail.bin").also { it.mkdirs() }
+        val s = EncryptedFileStore(dirFile, box)
+        assertFailsWith<StoreUnavailableException> { s.list() }
+        assertFalse(s.wasReset)
+        assertTrue(dirFile.isDirectory)
+    }
+
+    @Test
+    fun missingKeyIsCorruptNotTransient() {
+        val s0 = EncryptedFileStore(file, box)
+        s0.save(peer(1))
+        val s = EncryptedFileStore(file, FlakyBox(box, 1) { SecretBoxCorruptException("키 없음") })
+        assertTrue(s.wasReset)
+        assertEquals(0, s.list().size)
+        assertTrue(File(file.path + ".bad").exists())
     }
 
     @Test

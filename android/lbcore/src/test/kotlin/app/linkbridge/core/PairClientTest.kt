@@ -433,6 +433,51 @@ class PairClientTest {
     }
 
     @Test
+    fun peerNameIsSanitizedBeforeStoreAndScreen() {
+        val evil = "노트북\u202Eexe.txt\u200B\u0007\n" + "가".repeat(40)
+        FakeExistingDevice(opts = FakeExistingDevice.Opts(acceptName = evil)).use { dev ->
+            val store = MemoryStore()
+            val r = runPair(dev, store)
+            assertTrue(r.outcome is PairOutcome.Success)
+            val saved = store.peers.values.single().device.name
+            assertEquals(saved, PeerName.sanitize(evil))
+            assertTrue(saved.none { it == '\u202E' || it == '\u200B' || it == '\u0007' || it == '\n' }, saved)
+            assertTrue(saved.toByteArray(Charsets.UTF_8).size <= 64)
+        }
+    }
+
+    @Test
+    fun storeUnavailableOnReadFailsFriendlyWithoutSaving() {
+        FakeExistingDevice().use { dev ->
+            val inner = MemoryStore()
+            val flaky = object : PairStore by inner {
+                override fun find(deviceId: String): StoredPeer? = throw StoreUnavailableException("일시")
+            }
+            val r = runPair(dev, flaky)
+            assertEquals(PairFailKind.STORE_UNAVAILABLE, r.failure().kind)
+            assertTrue(r.failure().message.contains("잠시 후 다시 시도"))
+            assertEquals(0, inner.saves)
+        }
+    }
+
+    @Test
+    fun pairingMessagesUseUnifiedTerms() {
+        // 등록 화면에 나오는 모든 문구: 옛 용어('폰 연결'·'기기 추가'·'페어링'·'지문 앞 8자')가 없어야 한다.
+        val texts = ArrayList<String>()
+        PairFailKind.entries.forEach { texts += it.message }
+        QrError.entries.forEach { texts += it.message }
+        ErrorCode.entries.filter { it.code in 2001..2009 }.forEach { texts += PairTexts.forCode(it) }
+        texts += PairTexts.forCode(ErrorCode.ERR_DEVICE_LIMIT, "store full")
+        for (t in texts) for (old in listOf("폰 연결", "기기 추가", "페어링", "지문 앞")) assertFalse(t.contains(old), "'$old' in: $t")
+        assertTrue(PairFailKind.CONNECT_FAILED.message.contains("새 코드"))
+        assertTrue(PairFailKind.CONNECT_FAILED.message.contains("방화벽"))
+        assertTrue(QrError.NOT_PRIVATE_ADDRESS.message.startsWith("같은 Wi-Fi가 아닌 주소예요."))
+        assertTrue(PairTexts.forCode(ErrorCode.ERR_DEVICE_LIMIT).contains("8대까지"))
+        assertTrue(PairTexts.forCode(ErrorCode.ERR_AUTH_FAILED).contains("노트북에서 이 폰을 지우고"))
+        assertTrue(PairTexts.forCode(ErrorCode.ERR_PAIR_NOT_IN_MODE).contains("[폰 등록 시작]"))
+    }
+
+    @Test
     fun storeFailureSendsNegativeAckAndFails() {
         FakeExistingDevice().use { dev ->
             val store = MemoryStore(failOnSave = true)

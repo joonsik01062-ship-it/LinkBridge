@@ -37,6 +37,8 @@ class FakeExistingDevice(
         val relayKeyEpoch: Long = 1,
         val relayKeyBytes: Int = 32,
         val skipRelayKey: Boolean = false,
+        /** PAIR_ACCEPT.name(화면 표시 정리 시험용). */
+        val acceptName: String = "테스트 노트북",
         /** nonce_b 직후(PAIR_CONFIRM 검증 전)에 RELAY_KEY를 보낸다. */
         val relayKeyEarly: Boolean = false,
         /** PAIR_REQUEST를 받으면 이 오류를 보내고 닫는다. */
@@ -142,7 +144,7 @@ class FakeExistingDevice(
                 val accept = Json.Obj(
                     linkedMapOf(
                         "device_id" to Json.Str(deviceId),
-                        "name" to Json.Str("테스트 노트북"),
+                        "name" to Json.Str(opts.acceptName),
                         "platform" to Json.Str("macos"),
                         "public_key" to Json.Str(Base64.getEncoder().encodeToString(shownKey)),
                         "key_alg" to Json.Str(opts.acceptKeyAlg),

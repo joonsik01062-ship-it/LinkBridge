@@ -2,9 +2,9 @@ package app.linkbridge.pair
 
 import android.content.Context
 import android.os.Build
-import android.provider.Settings
 import app.linkbridge.core.EncryptedFileStore
 import app.linkbridge.core.PairStore
+import app.linkbridge.core.PeerName
 import java.io.File
 
 /** 앱 하나에 하나씩 쓰는 저장소·기기 정보(느리게 만든다). 저장 파일은 앱 전용 폴더이고 OS 백업에서 제외된다. */
@@ -20,10 +20,9 @@ object AppServices {
 
     fun pairStore(ctx: Context): PairStore = store(ctx)
 
-    /** 상대 화면에 보일 이 폰의 이름(64자까지). 설정의 기기 이름을 우선하고 없으면 모델명. */
-    fun deviceName(ctx: Context): String {
-        val n = runCatching { Settings.Global.getString(ctx.contentResolver, "device_name") }.getOrNull()
-        val name = if (!n.isNullOrBlank()) n else Build.MODEL ?: "Android"
-        return name.trim().take(64)
-    }
+    /**
+     * 상대 화면에 보일 이 폰의 이름. 설정의 기기 이름(본명이 들어갈 수 있다)은 읽지 않고 제조사·모델명으로 만든 일반 이름을 쓴다
+     * (64바이트, 문자 경계로 자름).
+     */
+    fun deviceName(@Suppress("UNUSED_PARAMETER") ctx: Context): String = PeerName.phoneGenericName(Build.MANUFACTURER, Build.MODEL)
 }

@@ -23,7 +23,13 @@ class StoredPeer(val device: PairedDevice, val relayKey: ByteArray) {
 }
 
 /** 저장소 쓰기·읽기 실패(디스크·키 문제). */
-class StoreException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
+open class StoreException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
+
+/**
+ * 저장 파일을 **일시적으로** 읽지 못했다(Keystore 일시 오류·IO 오류). 데이터는 그대로이고 잠시 뒤 다시 시도하면 된다.
+ * 손상(AEAD 태그 불일치·키 없음)과 구별한다: 손상만 초기화하고, 이 오류에서는 절대 지우거나 덮어쓰지 않는다.
+ */
+class StoreUnavailableException(msg: String, cause: Throwable? = null) : StoreException(msg, cause)
 
 /** 등록 기기 저장소 규약. 구현은 relay_key를 평문으로 디스크에 남기지 않아야 한다. */
 interface PairStore {
@@ -83,15 +89,22 @@ class RequestIdCounter(reservedUpTo: Long, private val persistReserved: (Long) -
 interface SecretBox {
     fun seal(plain: ByteArray): ByteArray
 
-    /** 변조·키 불일치면 예외. */
+    /**
+     * 변조·키 불일치(AEAD 태그 실패)나 키가 없어진 경우에만 [SecretBoxCorruptException]을 던진다.
+     * Keystore 일시 오류 같은 그 밖의 예외는 그대로 올려 호출 측이 "일시 오류"로 다루게 한다.
+     */
     fun open(blob: ByteArray): ByteArray
 }
+
+/** 암호문이 이 키로 열리지 않는다(변조·키 불일치·키 없음). 다시 시도해도 같다. */
+class SecretBoxCorruptException(msg: String, cause: Throwable? = null) : Exception(msg, cause)
 
 /**
  * 앱 전용 파일에 기기 ID·request_id 예약 상한·등록 기기(공개키와 중계 키)를 **통째로 암호화**해 저장한다.
  * 중계 키는 디스크에 평문으로 남지 않는다. 쓰기는 임시 파일 -> 이름 바꾸기로 원자적이다.
- * 파일을 읽지 못하면(키가 없어졌거나 변조) 규격 1.2의 복원 정책에 따라 **빈 상태로 시작**하고 [wasReset]을 true로 한다
- * (옛 파일은 `.bad`로 옮겨 둔다).
+ * 파일이 **손상**됐으면(AEAD 태그 불일치·키 없음·형식 오류) 규격 1.2의 복원 정책에 따라 빈 상태로 시작하고 [wasReset]을 true로 한다
+ * (옛 파일은 `.bad`로 옮겨 둔다). **일시 오류**(Keystore 일시 실패·IO 오류)는 초기화하지 않는다: 파일을 그대로 두고
+ * 모든 호출이 [StoreUnavailableException]을 던지며, 다음 호출 때 다시 읽어 본다(쓰기도 막아 기존 데이터를 덮어쓰지 않는다).
  */
 class EncryptedFileStore(private val file: File, private val box: SecretBox, private val clock: () -> Long = System::currentTimeMillis) :
     PairStore {
@@ -104,24 +117,46 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     var wasReset: Boolean = false
         private set
 
+    private var loaded = false
+
     init {
-        load()
+        runCatching { ensureLoaded() } // 일시 오류면 첫 사용 때 다시 시도한다
     }
 
+    /** 아직 못 읽었으면 읽는다. 일시 오류면 [StoreUnavailableException](상태는 그대로). */
     @Synchronized
-    private fun load() {
-        if (!file.exists()) return
+    private fun ensureLoaded() {
+        if (loaded) return
+        if (!file.exists()) { loaded = true; return }
+        val plain: ByteArray
         try {
             val blob = file.readBytes()
-            if (blob.size < MAGIC.size || !blob.copyOf(MAGIC.size).contentEquals(MAGIC)) throw StoreException("형식 오류")
-            val plain = box.open(blob.copyOfRange(MAGIC.size, blob.size))
+            if (blob.size < MAGIC.size || !blob.copyOf(MAGIC.size).contentEquals(MAGIC)) return reset()
+            plain = box.open(blob.copyOfRange(MAGIC.size, blob.size))
+        } catch (e: SecretBoxCorruptException) {
+            return reset()
+        } catch (e: java.io.IOException) {
+            throw StoreUnavailableException("저장 파일을 읽지 못함(일시)", e)
+        } catch (e: Exception) {
+            throw StoreUnavailableException("보안 저장소 일시 오류", e)
+        }
+        try {
             parse(plain)
         } catch (e: Exception) {
-            peers.clear(); deviceIdValue = null; reserved = 0
-            runCatching { file.renameTo(File(file.path + ".bad")) }
-            wasReset = true
+            return reset() // 복호화는 됐는데 내용이 맞지 않음 = 손상
         }
+        loaded = true
     }
+
+    private fun reset() {
+        peers.clear(); deviceIdValue = null; reserved = 0
+        runCatching { file.renameTo(File(file.path + ".bad")) }
+        wasReset = true
+        loaded = true
+    }
+
+    /** 읽기 오류가 없는지 확인한다(화면이 시작할 때 부른다). 일시 오류면 [StoreUnavailableException]. */
+    fun check() = ensureLoaded()
 
     private fun parse(plain: ByteArray) {
         val o = Json.parseObject(plain)
@@ -137,9 +172,9 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
             val key = Base64.getDecoder().decode((po["relay_key"] as? Json.Str)?.v ?: throw StoreException("rk"))
             if (key.size != 32) throw StoreException("rk")
             val platform = Platform.entries.firstOrNull { it.wire == (po["platform"] as? Json.Str)?.v } ?: throw StoreException("platform")
-            peers[id] = StoredPeer(
+            peers[id.lowercase()] = StoredPeer(
                 PairedDevice(
-                    id, (po["name"] as? Json.Str)?.v ?: "", platform, spki,
+                    id.lowercase(), PeerName.display((po["name"] as? Json.Str)?.v ?: ""), platform, spki,
                     (po["paired_at"] as? Json.Num)?.asU64()?.toLong() ?: 0,
                     (po["key_epoch"] as? Json.Num)?.asU64()?.toLong() ?: 0,
                 ),
@@ -192,6 +227,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     /** 이 기기의 device_id(UUID v4). 없으면 만들어 저장한다. */
     @Synchronized
     fun deviceId(): String {
+        ensureLoaded()
         deviceIdValue?.let { return it }
         val id = java.util.UUID.randomUUID().toString()
         val prev = deviceIdValue
@@ -206,44 +242,57 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     }
 
     @Synchronized
-    fun requestIdCounter(): RequestIdCounter = RequestIdCounter(reserved) { newLimit ->
-        synchronized(this) {
-            val prev = reserved
-            reserved = newLimit
-            try {
-                flush()
-            } catch (e: StoreException) {
-                reserved = prev
-                throw e
+    fun requestIdCounter(): RequestIdCounter {
+        ensureLoaded()
+        return RequestIdCounter(reserved) { newLimit ->
+            synchronized(this) {
+                val prev = reserved
+                reserved = newLimit
+                try {
+                    flush()
+                } catch (e: StoreException) {
+                    reserved = prev
+                    throw e
+                }
             }
         }
     }
 
     @Synchronized
-    override fun list(): List<PairedDevice> = peers.values.map { it.device }
+    override fun list(): List<PairedDevice> {
+        ensureLoaded()
+        return peers.values.map { it.device }
+    }
 
     @Synchronized
-    override fun find(deviceId: String): StoredPeer? = peers[deviceId]
+    override fun find(deviceId: String): StoredPeer? {
+        ensureLoaded()
+        return peers[deviceId.lowercase()]
+    }
 
     @Synchronized
     override fun save(peer: StoredPeer) {
-        val prev = peers[peer.device.deviceId]
-        peers[peer.device.deviceId] = peer
+        ensureLoaded()
+        val key = peer.device.deviceId.lowercase()
+        val prev = peers[key]
+        peers[key] = peer
         try {
             flush()
         } catch (e: StoreException) {
-            if (prev == null) peers.remove(peer.device.deviceId) else peers[peer.device.deviceId] = prev
+            if (prev == null) peers.remove(key) else peers[key] = prev
             throw e
         }
     }
 
     @Synchronized
     override fun remove(deviceId: String): Boolean {
-        val prev = peers.remove(deviceId) ?: return false
+        ensureLoaded()
+        val key = deviceId.lowercase()
+        val prev = peers.remove(key) ?: return false
         try {
             flush()
         } catch (e: StoreException) {
-            peers[deviceId] = prev
+            peers[key] = prev
             throw e
         }
         return true

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,7 +81,20 @@ fun DevicesScreen() {
     val vm = remember(activity) { ViewModelProvider(activity)[PairViewModel::class.java] }
 
     DisposableEffect(vm) { onDispose { vm.leave() } }
-    BackHandler(enabled = vm.screen != PairViewModel.Screen.HOME) { vm.goHome() }
+    var askQuit by remember { mutableStateOf(false) }
+    // 숫자 비교 화면에서 뒤로가기는 바로 그만두지 않고 확인을 받는다(숫자를 비교하던 중이라 실수로 날리기 쉽다).
+    BackHandler(enabled = vm.screen != PairViewModel.Screen.HOME) {
+        if (vm.screen == PairViewModel.Screen.SAS && !vm.decided) askQuit = true else vm.goHome()
+    }
+    if (askQuit && vm.screen == PairViewModel.Screen.SAS) {
+        AlertDialog(
+            onDismissRequest = { askQuit = false },
+            title = { Text(stringResource(R.string.pair_quit_title)) },
+            text = { Text(stringResource(R.string.pair_quit_msg)) },
+            confirmButton = { TextButton(onClick = { askQuit = false; vm.goHome() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_quit_yes)) } },
+            dismissButton = { TextButton(onClick = { askQuit = false }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_quit_no)) } },
+        )
+    }
 
     when (vm.screen) {
         PairViewModel.Screen.HOME -> PairHome(vm)
@@ -89,6 +104,9 @@ fun DevicesScreen() {
         PairViewModel.Screen.RESULT -> PairResult(vm)
     }
 }
+
+/** 눌러야 하는 작은 버튼의 최소 터치 영역(48dp). */
+private fun Modifier.minTouch(): Modifier = this.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
 
 private fun platformLabel(p: Platform): Int = when (p) {
     Platform.ANDROID -> R.string.pair_platform_android
@@ -108,7 +126,7 @@ private fun PairHome(vm: PairViewModel) {
         GmsBarcodeScanning.getClient(ctx, opts).startScan()
             .addOnSuccessListener { vm.startFromQr(it.rawValue) }
             .addOnCanceledListener { /* 사용자가 스캐너를 닫음: 아무것도 하지 않는다 */ }
-            .addOnFailureListener { vm.notice = ctx.getString(R.string.pair_scan_unavailable) }
+            .addOnFailureListener { vm.notice = ctx.getString(R.string.pair_scan_unavailable) } // Play 서비스가 없거나 모듈을 못 받은 경우
     }
 
     LazyColumn(
@@ -122,6 +140,15 @@ private fun PairHome(vm: PairViewModel) {
                 Column(Modifier.padding(12.dp)) {
                     Text(stringResource(R.string.pair_store_reset), style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { vm.dismissReset() }) { Text(stringResource(R.string.pair_dismiss)) }
+                }
+            }
+        }
+
+        if (vm.storeUnavailable) item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(stringResource(R.string.pair_store_unavailable), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { vm.refreshDevices() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_store_retry)) }
                 }
             }
         }
@@ -155,14 +182,14 @@ private fun PairHome(vm: PairViewModel) {
                         for (n in vm.nearby) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(n.name, style = MaterialTheme.typography.bodyLarge)
+                                    Text(n.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${n.host}:${n.port}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 Button(onClick = {
                                     vm.stopDiscovery()
                                     vm.codeInput = ""
                                     vm.openManual(HostPort(n.host, n.port))
-                                }) { Text(stringResource(R.string.pair_nearby_pick)) }
+                                }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_nearby_pick)) }
                             }
                         }
                     } else {
@@ -189,16 +216,17 @@ private fun PairHome(vm: PairViewModel) {
                 Card(Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(d.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 stringResource(
                                     R.string.pair_registered_row, stringResource(platformLabel(d.platform)),
-                                    d.fingerprintHex.take(8), SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(d.pairedAtMs)),
+                                    d.fingerprintHex.take(8), SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA).format(Date(d.pairedAtMs)),
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        TextButton(onClick = { deleting = d }) { Text(stringResource(R.string.pair_delete)) }
+                        TextButton(onClick = { deleting = d }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_delete)) }
                     }
                 }
             }
@@ -211,7 +239,7 @@ private fun PairHome(vm: PairViewModel) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text(stringResource(R.string.pair_delete_title)) },
-            text = { Text("${d.name}\n\n${stringResource(R.string.pair_delete_msg)}") },
+            text = { Text("${d.name}\n\n${stringResource(R.string.pair_delete_msg)}", maxLines = 8, overflow = TextOverflow.Ellipsis) },
             confirmButton = { TextButton(onClick = { vm.removeDevice(d.deviceId); deleting = null }) { Text(stringResource(R.string.pair_delete)) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.exp_cancel)) } },
         )
@@ -279,7 +307,7 @@ private fun Steps(stage: PairStage) {
 
 @Composable
 private fun PairRunning(vm: PairViewModel) {
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(stringResource(R.string.pair_running_title), style = MaterialTheme.typography.headlineMedium)
         CircularProgressIndicator()
         Steps(vm.stage)
@@ -312,7 +340,16 @@ private fun PairSas(vm: PairViewModel) {
             fontSize = 60.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = sas.digits.toList().joinToString(", ") },
         )
-        Text(stringResource(R.string.pair_sas_peer, sas.peerName, sas.peerFpPrefix), style = MaterialTheme.typography.bodySmall)
+        Text(
+            stringResource(R.string.pair_sas_peer_name, sas.peerName), style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        // 기기 확인 번호(지문 앞 8자)는 보안 수단이 아니라 참고용이라 접어 둔다. 숫자 6자리 비교가 본체다.
+        var showFp by remember { mutableStateOf(false) }
+        TextButton(onClick = { showFp = !showFp }, modifier = Modifier.minTouch()) {
+            Text(stringResource(if (showFp) R.string.pair_sas_fp_hide else R.string.pair_sas_fp_show), style = MaterialTheme.typography.bodySmall)
+        }
+        if (showFp) Text(stringResource(R.string.pair_sas_fp, sas.peerFpPrefix), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
         Text(stringResource(R.string.pair_sas_left, left), style = MaterialTheme.typography.bodyMedium)
         if (vm.decided) {
             CircularProgressIndicator()
@@ -333,7 +370,7 @@ private fun PairResult(vm: PairViewModel) {
     val r = vm.result ?: return
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("${if (r.ok) "✓" else "✕"}  ${r.title}", style = MaterialTheme.typography.headlineMedium)
-        r.deviceName?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+        r.deviceName?.let { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         Text(r.message, style = MaterialTheme.typography.bodyLarge)
         if (!r.ok) Text(stringResource(R.string.pair_fail_hint), style = MaterialTheme.typography.bodyMedium)
         Button(onClick = { vm.goHome() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(stringResource(R.string.pair_done)) }
