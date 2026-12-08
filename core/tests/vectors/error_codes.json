@@ -72,13 +72,13 @@
    "code": 2001,
    "name": "ERR_AUTH_FAILED",
    "fatal": true,
-   "user_message": "상대 기기를 확인하지 못했어요. 설정에서 이 기기를 지우고 다시 페어링해 주세요."
+   "user_message": "상대 기기를 확인하지 못했어요. 설정에서 이 기기를 지우고 다시 폰 연결을 해 주세요."
   },
   {
    "code": 2002,
    "name": "ERR_NOT_PAIRED",
    "fatal": true,
-   "user_message": "상대가 페어링을 해제했어요. 계속 쓰려면 다시 페어링해 주세요."
+   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 폰 연결을 해 주세요."
   },
   {
    "code": 2003,
@@ -102,13 +102,13 @@
    "code": 2006,
    "name": "ERR_PAIR_TIMEOUT",
    "fatal": true,
-   "user_message": "시간이 지나 페어링이 끝났어요. 맥에서 '폰 연결'을 다시 눌러 새로 시작해 주세요."
+   "user_message": "시간이 지나 폰 연결이 끝났어요. 맥에서 '폰 연결'을 다시 눌러 새로 시작해 주세요."
   },
   {
    "code": 2007,
    "name": "ERR_PAIR_NOT_IN_MODE",
    "fatal": true,
-   "user_message": "상대가 아직 페어링 모드가 아니에요. 상대 기기에서 '폰 연결'을 먼저 눌러 주세요."
+   "user_message": "상대가 아직 폰 연결을 기다리고 있지 않아요. 상대 기기에서 '폰 연결'을 먼저 눌러 주세요."
   },
   {
    "code": 2008,
@@ -189,6 +189,12 @@
    "user_message": "전송 정보가 맞지 않아 취소했어요. 파일을 다시 선택해 처음부터 보내 주세요."
   },
   {
+   "code": 3012,
+   "name": "ERR_FOLDER_LIMIT",
+   "fatal": false,
+   "user_message": "폴더가 너무 크거나 깊어서 보낼 수 없어요. 폴더를 나누거나 압축해서 보내 주세요."
+  },
+  {
    "code": 4001,
    "name": "ERR_ROUTE_NOT_ALLOWED",
    "fatal": false,
@@ -198,19 +204,19 @@
    "code": 4002,
    "name": "ERR_RELAY_QUOTA",
    "fatal": false,
-   "user_message": "이번 달 인터넷 중계 사용량을 다 썼어요. {N}일 뒤({날짜}, 한국 시간)에 다시 쓸 수 있어요. 급하면 같은 Wi-Fi로 보내 주세요."
+   "user_message": "이번 달 인터넷으로 보내기 사용량을 다 썼어요. {N}일 뒤({날짜}, 한국 시간)에 다시 쓸 수 있어요. 급하면 같은 Wi-Fi로 보내 주세요."
   },
   {
    "code": 4003,
    "name": "ERR_RELAY_SIZE_LIMIT",
    "fatal": false,
-   "user_message": "인터넷 중계로는 2GB까지만 보낼 수 있어요. 같은 Wi-Fi에서 보내거나 파일을 나눠 보내 주세요."
+   "user_message": "인터넷으로는 2GB까지만 보낼 수 있어요. 같은 Wi-Fi로 보내거나 파일을 나눠 보내 주세요."
   },
   {
    "code": 4004,
    "name": "ERR_RELAY_UNAVAILABLE",
    "fatal": false,
-   "user_message": "인터넷 중계 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요."
+   "user_message": "인터넷으로 보내는 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요."
   },
   {
    "code": 4005,
@@ -222,13 +228,13 @@
    "code": 4006,
    "name": "ERR_RELAY_KEY_MISSING",
    "fatal": false,
-   "user_message": "인터넷 중계용 보안 키가 없어요. 두 기기를 같은 Wi-Fi에서 다시 페어링해 주세요."
+   "user_message": "인터넷으로 보내는 데 쓸 보안 키가 없어요. 두 기기를 같은 Wi-Fi에서 다시 폰 연결해 주세요."
   },
   {
    "code": 4007,
    "name": "ERR_PEER_REVOKED",
    "fatal": false,
-   "user_message": "상대가 페어링을 해제했어요. 계속 쓰려면 다시 페어링해 주세요."
+   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 폰 연결을 해 주세요."
   },
   {
    "code": 5001,
@@ -261,5 +267,5 @@
    "user_message": "예상치 못한 문제가 생겼어요. 앱을 다시 켜 보고, 계속되면 설정의 '로그 내보내기'로 알려 주세요."
   }
  ],
- "relay_small_message": "이번 달 인터넷 중계 알림·메시지 한도를 다 썼어요. {N}일 뒤 다시 쓸 수 있어요. 지금은 같은 Wi-Fi에서만 동작해요."
+ "relay_small_message": "이번 달 인터넷으로 보내는 알림·메시지 한도를 다 썼어요. {N}일 뒤 다시 쓸 수 있어요. 지금은 같은 Wi-Fi에서만 동작해요."
 }

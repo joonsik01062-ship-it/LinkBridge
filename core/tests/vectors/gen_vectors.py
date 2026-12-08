@@ -1008,6 +1008,455 @@ tv17 = {"id": "TV-17", "description": "페어링 상태기계(기존 기기 관�
         "constants": {"mode_ms": 120000, "sas_ms": 60000, "max_code_failures": 5, "max_devices": 8}, "scenarios": SC}
 out("tv17_pairing_state.json", tv17)
 
+# ---------------- TV-19 폴더 경로 검증 (5.8) ----------------
+# 기대값은 규격 5.8/5.7 표를 읽고 손으로 정한 값이며, 길이·정규화는 파이썬 unicodedata/len으로 계산해 확인한다.
+FOLDER_ID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+
+
+def ftid(n):
+    return "00000000-0000-4000-8000-%012d" % n
+
+
+def nfc(s):
+    return unicodedata.normalize("NFC", s)
+
+
+def folder_offer(files, dirs=None, part=0, part_count=1, total_files=None, total_size=None, route="direct",
+                 root="Root", n=1, folder_id=FOLDER_ID, size=100, **kw):
+    fl, tot = [], 0
+    for i, x in enumerate(files):
+        rp, sz = (x, size) if isinstance(x, str) else x
+        fl.append({"file_index": i, "name": rp.split("/")[-1], "size": str(sz), "chunk_count": ceil_div(sz, 262144), "rel_path": rp})
+        tot += sz
+    o = {"transfer_id": ftid(n), "files": fl, "total_size": str(tot), "chunk_size": 262144, "route": route, "origin": "manual",
+         "folder": {"folder_id": folder_id, "root": root, "part": part, "part_count": part_count,
+                    "total_files": len(files) if total_files is None else total_files,
+                    "total_size": str(tot if total_size is None else total_size)}}
+    if dirs is not None:
+        o["dirs"] = dirs
+    o.update(kw)
+    return o
+
+
+def ok_step(o, paths=None, dirs=None, root=None, complete=True):
+    paths = paths if paths is not None else [f["rel_path"] for f in o["files"]]
+    return {"offer": o, "expect": {"root": root if root is not None else o["folder"]["root"], "saved_paths": paths,
+                                   "saved_dirs": dirs or [], "renamed": [p != nfc(f["rel_path"]) for p, f in zip(paths, o["files"])],
+                                   "complete": complete}}
+
+
+def err_step(o, code):
+    return {"offer": o, "expect_error": code}
+
+
+C19 = []
+
+
+def c19(name, *steps, max_chunk=1048520):
+    C19.append({"name": name, "chunk_size_max": max_chunk, "steps": list(steps)})
+
+
+c19("basic_tree", ok_step(folder_offer(["a.txt", "sub/b.txt", "sub/deep/c.txt"])))
+c19("empty_dirs", ok_step(folder_offer(["a.txt"], dirs=["empty", "sub/empty2"]), dirs=["empty", "sub/empty2"]))
+c19("part_zero_bytes_file", ok_step(folder_offer([("e.txt", 0)])))
+for nm, rp in [("dotdot_first", "../x"), ("dotdot_middle", "a/../b"), ("dotdot_last", "a/b/.."), ("empty_component", "a//b"),
+               ("leading_slash", "/abs/x"), ("trailing_slash", "a/"), ("drive_slash", "C:/x"), ("drive_lower", "c:x/y"),
+               ("backslash", "a\\b"), ("unc_slashes", "//srv/share/x"), ("unc_backslashes", "\\\\srv\\share\\x"),
+               ("single_dot", "./a"), ("single_dot_middle", "a/./b"), ("nul_char", "a/b\u0000c"), ("bidi_override", "a/\u202eb"),
+               ("empty_path", ""), ("comp_256_bytes", "d/" + "x" * 256)]:
+    c19("reject_" + nm, err_step(folder_offer([rp]), 3008))
+for nm, dp in [("dotdot", "../x"), ("abs", "/abs"), ("drive", "C:"), ("empty_comp", "a//b"), ("backslash", "a\\b"), ("dot", ".")]:
+    c19("reject_dirs_" + nm, err_step(folder_offer(["f.txt"], dirs=[dp]), 3008))
+c19("reject_root_dotdot", err_step(folder_offer(["a.txt"], root=".."), 3008))
+c19("reject_root_slash", err_step(folder_offer(["a.txt"], root="a/b"), 3008))
+c19("reject_root_drive", err_step(folder_offer(["a.txt"], root="C:"), 3008))
+c19("root_reserved_gets_underscore", ok_step(folder_offer(["a.txt"], root="CON"), root="_CON"))
+c19("root_forbidden_chars_replaced", ok_step(folder_offer(["a.txt"], root="my:docs"), root="my_docs"))
+c19("reserved_dir_name", ok_step(folder_offer(["CON/a.txt", "x/nul.txt", "COM\u00b9/y.txt"]),
+                                 paths=["_CON/a.txt", "x/_nul.txt", "_COM\u00b9/y.txt"]))
+c19("forbidden_chars_replaced", ok_step(folder_offer(["x*y/c?.txt"]), paths=["x_y/c_.txt"]))
+c19("trailing_dot_space_trimmed", ok_step(folder_offer(["d. /e.txt"]), paths=["d/e.txt"]))
+c19("nfd_to_nfc", ok_step(folder_offer(["e\u0301d/e\u0301.txt"]), paths=["\u00e9d/\u00e9.txt"]))
+c19("same_name_case_files", ok_step(folder_offer(["A.txt", "a.txt", "a.TXT"]), paths=["A.txt", "a (2).txt", "a (3).TXT"]))
+c19("same_name_case_dirs_from_files", ok_step(folder_offer(["Dir/x.txt", "dir/y.txt", "DIR/z.txt", "Dir/w.txt"]),
+                                              paths=["Dir/x.txt", "dir (2)/y.txt", "DIR (3)/z.txt", "Dir/w.txt"]))
+c19("sharp_s_fold", ok_step(folder_offer(["Stra\u00dfe.txt", "STRASSE.txt"]), paths=["Stra\u00dfe.txt", "STRASSE (2).txt"]))
+c19("exact_duplicate_rel_path", ok_step(folder_offer(["a.txt", "a.txt", "a.txt"]), paths=["a.txt", "a (2).txt", "a (3).txt"]))
+c19("replaced_collides_with_existing", ok_step(folder_offer(["ab:c.txt", "ab_c.txt"]), paths=["ab_c.txt", "ab_c (2).txt"]))
+c19("dir_name_suffix_at_end_not_before_extension", ok_step(folder_offer(["v1.2/a.txt", "V1.2/b.txt"]), paths=["v1.2/a.txt", "V1.2 (2)/b.txt"]))
+c19("file_before_dir_same_name", ok_step(folder_offer(["a"], dirs=["A"]), paths=["a"], dirs=["A (2)"]))
+c19("dir_then_file_same_name_in_other_parent", ok_step(folder_offer(["p/a"], dirs=["q/A", "p2"]), paths=["p/a"], dirs=["q/A", "p2"]))
+# 깊이: 파일의 부모 폴더 단계 최대 16, dirs 항목은 구성요소 16
+d16 = "/".join("d%d" % i for i in range(16))
+d17 = "/".join("d%d" % i for i in range(17))
+c19("depth_16_ok", ok_step(folder_offer([d16 + "/f.txt"])))
+c19("depth_17_rejected", err_step(folder_offer([d17 + "/f.txt"]), 3012))
+c19("dirs_depth_16_ok", ok_step(folder_offer(["f.txt"], dirs=[d16]), dirs=[d16]))
+c19("dirs_depth_17_rejected", err_step(folder_offer(["f.txt"], dirs=[d17]), 3012))
+# 경로 길이: 원문 512바이트
+def path_of_len(n, prefix=""):
+    # 구성요소 100바이트씩, 마지막에 파일 이름으로 n바이트를 정확히 맞춘다.
+    comps, left = [], n
+    while left > 101 + 2:
+        comps.append("d" * 100)
+        left -= 101
+    comps.append("f" * left)
+    p = "/".join(comps)
+    assert len(p.encode()) == n, (len(p), n)
+    return p
+
+
+p512, p513 = path_of_len(512), path_of_len(513)
+c19("raw_path_512_ok", ok_step(folder_offer([p512])))
+c19("raw_path_513_rejected", err_step(folder_offer([p513]), 3012))
+c19("dirs_path_512_ok", ok_step(folder_offer(["f.txt"], dirs=[p512]), dirs=[p512]))
+c19("dirs_path_513_rejected", err_step(folder_offer(["f.txt"], dirs=[p513]), 3012))
+# 최종 경로 길이: (2) 접미로 512 초과
+p510 = path_of_len(510)
+c19("final_path_with_suffix_513_rejected", err_step(folder_offer([p510 + "", p510]), 3012))
+p508 = path_of_len(508)  # "(2)" 접미 4바이트 -> 512
+c19("final_path_with_suffix_512_ok", ok_step(folder_offer([p508, p508]), paths=[p508, p508 + " (2)"]))
+# NFC 변환으로 늘어나는 경우: U+0344 (2바이트) -> U+0308 U+0301 (4바이트)
+comp = "\u0344" * 50
+assert len(comp.encode()) == 100 and len(nfc(comp).encode()) == 200
+exp_path = "/".join([comp] * 3) + "/f.txt"
+assert len(exp_path.encode()) <= 512 and len(nfc(exp_path).encode()) > 512
+c19("final_path_nfc_expansion_rejected", err_step(folder_offer([exp_path]), 3012))
+# 파일·빈 폴더 수
+c19("files_200_part_of_5000_ok", ok_step(folder_offer(["f%03d" % i for i in range(200)], part_count=25, total_files=5000, total_size=500000), complete=False))
+c19("total_files_5001_rejected", err_step(folder_offer(["f%03d" % i for i in range(200)], part_count=26, total_files=5001, total_size=500100), 3012))
+c19("relay_total_files_1000_ok", ok_step(folder_offer(["f%03d" % i for i in range(200)], part_count=5, total_files=1000, total_size=100000, route="relay"), complete=False))
+c19("relay_total_files_1001_rejected", err_step(folder_offer(["f%03d" % i for i in range(200)], part_count=6, total_files=1001, total_size=100100, route="relay"), 3012))
+c19("relay_parts_20_ok", ok_step(folder_offer(["f%03d" % i for i in range(10)], part_count=20, total_files=200, total_size=20000, route="relay"), complete=False))
+c19("relay_parts_21_rejected", err_step(folder_offer(["f%03d" % i for i in range(10)], part_count=21, total_files=210, total_size=21000, route="relay"), 3012))
+c19("relay_folder_total_2gb_ok", ok_step(folder_offer([("a.bin", 1000000000)], part_count=2, total_files=2, total_size=2000000000, route="relay", size=0), complete=False))
+c19("relay_folder_total_over_2gb_4003", err_step(folder_offer([("a.bin", 1000000000)], part_count=2, total_files=2, total_size=2000000001, route="relay"), 4003))
+c19("dirs_1000_ok", ok_step(folder_offer(["f.txt"], dirs=["e%d" % i for i in range(1000)]), dirs=["e%d" % i for i in range(1000)]))
+c19("dirs_1001_rejected", err_step(folder_offer(["f.txt"], dirs=["e%d" % i for i in range(1001)]), 3012))
+# 3011: 구조
+c19("name_differs_from_last_component", err_step(dict(folder_offer(["a/b.txt"]), files=[dict(folder_offer(["a/b.txt"])["files"][0], name="c.txt")]), 3011))
+c19("part_equals_part_count", err_step(folder_offer(["a.txt"], part=1, part_count=1), 3011))
+c19("part_count_zero", err_step(folder_offer(["a.txt"], part_count=0), 3011))
+c19("part_count_above_total_files", err_step(folder_offer(["a.txt", "b.txt"], part_count=3, total_files=2), 3011))
+c19("files_exceed_total_files", err_step(folder_offer(["a.txt", "b.txt"], part_count=2, total_files=1), 3011))
+c19("single_part_total_files_mismatch", err_step(folder_offer(["a.txt"], total_files=2), 3011))
+c19("single_part_total_size_mismatch", err_step(folder_offer(["a.txt"], total_size=101), 3011))
+c19("part_size_exceeds_folder_size", err_step(folder_offer(["a.txt", "b.txt"], part_count=2, total_files=3, total_size=150), 3011))
+c19("bad_folder_id", err_step(folder_offer(["a.txt"], folder_id="nope"), 1004))
+nofolder = folder_offer(["a/b.txt"]); del nofolder["folder"]
+c19("rel_path_without_folder", err_step(nofolder, 3011))
+nodirsfolder = folder_offer(["a.txt"], dirs=["e"]); del nodirsfolder["folder"]
+for f in nodirsfolder["files"]:
+    del f["rel_path"]
+c19("dirs_without_folder", err_step(nodirsfolder, 3011))
+norel = folder_offer(["a.txt"]); del norel["files"][0]["rel_path"]
+c19("folder_without_rel_path", err_step(norel, 3011))
+c19("dirs_is_parent_of_file", err_step(folder_offer(["a/b.txt"], dirs=["a"]), 3011))
+c19("dirs_is_grandparent_of_file", err_step(folder_offer(["a/b/c.txt"], dirs=["a"]), 3011))
+c19("dirs_duplicate_in_part", err_step(folder_offer(["f.txt"], dirs=["e", "e"]), 3011))
+c19("dirs_ancestor_of_dirs", err_step(folder_offer(["f.txt"], dirs=["a", "a/b"]), 3011))
+c19("dirs_descendant_listed_first", err_step(folder_offer(["f.txt"], dirs=["a/b", "a"]), 3011))
+c19("dirs_sibling_of_file_ok", ok_step(folder_offer(["a/b.txt"], dirs=["a/e", "c"]), dirs=["a/e", "c"]))
+# 여러 파트
+P = dict(part_count=2, total_files=3, total_size=300)
+c19("two_parts_in_order", ok_step(folder_offer(["a.txt", "b.txt"], part=0, n=1, **P), complete=False),
+    ok_step(folder_offer(["c.txt"], part=1, n=2, **P), complete=True))
+c19("two_parts_out_of_order", ok_step(folder_offer(["c.txt"], part=1, n=2, **P), complete=False),
+    ok_step(folder_offer(["a.txt", "b.txt"], part=0, n=1, **P), complete=True))
+c19("two_parts_name_collision_across_parts",
+    ok_step(folder_offer(["x/a.txt"], part=0, n=1, part_count=2, total_files=3, total_size=300), complete=False),
+    ok_step(folder_offer(["X/a.txt", "x/a.txt"], part=1, n=2, part_count=2, total_files=3, total_size=300), paths=["X (2)/a.txt", "x/a (2).txt"], complete=True))
+c19("two_parts_dir_listed_once_across_parts",
+    ok_step(folder_offer(["a.txt"], dirs=["e"], part=0, n=1, part_count=2, total_files=2, total_size=200), dirs=["e"], complete=False),
+    err_step(folder_offer(["b.txt"], dirs=["e"], part=1, n=2, part_count=2, total_files=2, total_size=200), 3011))
+c19("two_parts_later_file_under_earlier_dir",
+    ok_step(folder_offer(["a.txt"], dirs=["e"], part=0, n=1, part_count=2, total_files=2, total_size=200), dirs=["e"], complete=False),
+    err_step(folder_offer(["e/b.txt"], part=1, n=2, part_count=2, total_files=2, total_size=200), 3011))
+c19("two_parts_dir_vs_file_name_later_part",
+    ok_step(folder_offer(["a.txt"], part=0, n=1, part_count=2, total_files=2, total_size=200), complete=False),
+    ok_step(folder_offer(["b.txt"], dirs=["A.TXT"], part=1, n=2, part_count=2, total_files=2, total_size=200), dirs=["A (2).TXT"], complete=True)
+    if False else ok_step(folder_offer(["b.txt"], dirs=["A.TXT"], part=1, n=2, part_count=2, total_files=2, total_size=200), dirs=["A.TXT (2)"], complete=True))
+c19("two_parts_root_differs", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=2, root="Other", **dict(P, total_files=2, total_size=200)), 3011))
+c19("two_parts_total_files_differs", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=2, part_count=2, total_files=3, total_size=200), 3011))
+c19("two_parts_total_size_differs", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=2, part_count=2, total_files=2, total_size=201), 3011))
+c19("two_parts_part_part_count_differs", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=2, part_count=3, total_files=2, total_size=200), 3011))
+c19("two_parts_same_part_twice_other_transfer", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=0, n=2, **dict(P, total_files=2, total_size=200)), 3011))
+c19("two_parts_same_transfer_id_other_part", ok_step(folder_offer(["a.txt"], part=0, n=1, **dict(P, total_files=2, total_size=200)), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=1, **dict(P, total_files=2, total_size=200)), 3011))
+c19("two_parts_reoffer_same_transfer_is_idempotent", ok_step(folder_offer(["a.txt", "A.txt"], part=0, n=1, **P), paths=["a.txt", "A (2).txt"], complete=False),
+    ok_step(folder_offer(["a.txt", "A.txt"], part=0, n=1, **P), paths=["a.txt", "A (2).txt"], complete=False))
+c19("two_parts_reoffer_changed_content_rejected", ok_step(folder_offer(["a.txt", "b.txt"], part=0, n=1, **P), complete=False),
+    err_step(folder_offer(["a.txt", "z.txt"], part=0, n=1, **P), 3011))
+c19("two_parts_sum_exceeds_total_files_immediately", ok_step(folder_offer(["a.txt", "b.txt"], part=0, n=1, part_count=3, total_files=3, total_size=300), complete=False),
+    err_step(folder_offer(["c.txt", "d.txt"], part=1, n=2, part_count=3, total_files=3, total_size=300), 3011))
+c19("two_parts_last_part_sum_mismatch", ok_step(folder_offer(["a.txt"], part=0, n=1, part_count=2, total_files=3, total_size=300), complete=False),
+    err_step(folder_offer(["b.txt"], part=1, n=2, part_count=2, total_files=3, total_size=300), 3011))
+c19("three_parts_failed_part_leaves_state_unchanged",
+    ok_step(folder_offer(["a.txt"], part=0, n=1, part_count=3, total_files=3, total_size=300), complete=False),
+    err_step(folder_offer(["x/b.txt", "../c"], part=1, n=2, part_count=3, total_files=3, total_size=300), 3008),
+    ok_step(folder_offer(["b.txt"], part=1, n=3, part_count=3, total_files=3, total_size=300), complete=False),
+    ok_step(folder_offer(["c.txt"], part=2, n=4, part_count=3, total_files=3, total_size=300), complete=True))
+tv19 = {"id": "TV-19", "description": "폴더 전송 검증(5.8). 각 case는 같은 FolderAssembly에 steps를 순서대로 넣는다(첫 step은 validate_offer 단독 결과와도 같아야 함). offer는 FILE_OFFER 본문 JSON 그대로. 기대값: 최종 상대 경로(saved_paths/saved_dirs), 루트, renamed(받은 rel_path NFC와 다른지), complete(part_count개가 모였는지) 또는 오류 코드",
+        "msg_type": 0x0201, "cases": C19}
+out("tv19_folder.json", tv19)
+
+# ---------------- TV-23 설정 동기화 메시지 (13.3) ----------------
+SID = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+DEV = "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b"
+C23 = []
+
+
+def c23(name, mtype, body=None, raw=None, ok=True, err=None, valid=None, invalid=None):
+    c = {"name": name, "msg_type": mtype}
+    if raw is not None:
+        c["body_raw"] = raw
+    else:
+        c["body"] = body
+    c["expect"] = "ok" if ok else {"error": err}
+    if valid is not None:
+        c["valid_keys"] = valid
+        c["invalid_keys"] = invalid or []
+    C23.append(c)
+
+
+def dig(k, rev=1, **kw):
+    e = {"k": k, "rev": rev, "ts": 1765000000000, "dev": DEV}
+    e.update(kw)
+    return e
+
+
+def sync(kind, entries, **kw):
+    b = {"sync_id": SID, "kind": kind, "entries": entries}
+    b.update(kw)
+    return b
+
+
+S = 0x0601
+c23("digest_ok", S, sync("digest", [dig("feature.file.enabled"), dig("notif.rule.com.Example.App", 3)]))
+c23("digest_no_page_fields_defaults", S, sync("digest", []))
+c23("digest_with_page", S, sync("digest", [dig("a")], page=1, pages=3))
+c23("delta_values", S, sync("delta", [dig("feature.file.enabled", v=True), dig("file.save_conflict", v="rename"),
+                                      dig("notif.packages.bank", v=["kr.co.bank"]), dig("x.obj", v={"a": 1}), dig("x.null", v=None)]))
+c23("delta_delete_without_v", S, sync("delta", [dig("feature.file.enabled", del_=True) if False else dict(dig("feature.file.enabled"), **{"del": True})]))
+c23("delta_missing_v_not_delete", S, sync("delta", [dig("feature.file.enabled")]), ok=False, err=1006)
+c23("delta_del_false_missing_v", S, sync("delta", [dict(dig("feature.file.enabled"), **{"del": False})]), ok=False, err=1006)
+c23("request_keys_only", S, sync("request", [{"k": "feature.file.enabled"}, {"k": "relay.enabled"}]))
+c23("digest_missing_rev", S, sync("digest", [{"k": "a", "ts": 1, "dev": DEV}]), ok=False, err=1006)
+c23("digest_missing_ts", S, sync("digest", [{"k": "a", "rev": 1, "dev": DEV}]), ok=False, err=1006)
+c23("digest_missing_dev", S, sync("digest", [{"k": "a", "rev": 1, "ts": 1}]), ok=False, err=1006)
+c23("rev_zero", S, sync("digest", [dig("a", 0)]), ok=False, err=1004)
+c23("rev_string", S, sync("digest", [dig("a", "1")]), ok=False, err=1004)
+c23("rev_negative", S, sync("digest", [dig("a", -1)]), ok=False, err=1004)
+c23("ts_2_53", S, sync("digest", [dict(dig("a"), ts=2**53)]), ok=False, err=1004)
+c23("ts_2_53_minus_1_ok", S, sync("digest", [dict(dig("a"), ts=2**53 - 1)]))
+c23("dev_not_uuid", S, sync("digest", [dict(dig("a"), dev="abc")]), ok=False, err=1004)
+c23("page_equals_pages", S, sync("digest", [], page=2, pages=2), ok=False, err=1004)
+c23("pages_zero", S, sync("digest", [], page=0, pages=0), ok=False, err=1004)
+c23("entries_100_ok", S, sync("digest", [dig("k%d" % i) for i in range(100)]))
+c23("entries_101", S, sync("digest", [dig("k%d" % i) for i in range(101)]), ok=False, err=1004)
+c23("sync_id_not_uuid", S, dict(sync("digest", []), sync_id="x"), ok=False, err=1004)
+b = sync("digest", []); del b["sync_id"]
+c23("sync_id_missing", S, b, ok=False, err=1006)
+c23("kind_unknown", S, sync("snapshot", []), ok=False, err=1004)
+c23("unknown_fields_ignored", S, dict(sync("digest", [dict(dig("a"), extra=1)]), future="x"))
+c23("duplicate_key_json", S, raw='{"sync_id":"%s","kind":"digest","kind":"delta","entries":[]}' % SID, ok=False, err=1004)
+# 키·값 형식은 메시지를 버리지 않고 항목만 invalid(13.2)
+k128 = "k" * 128
+big_ok = "a" * (16384 - 2)
+big_bad = "a" * (16384 - 1)
+assert len(json.dumps(big_ok).encode()) == 16384 and len(json.dumps(big_bad).encode()) == 16385
+c23("key_rules", S, sync("delta", [dig(k128, v=1), dig("k" * 129, v=1), dig("Notif.Rule.COM.Foo-bar_1", v="all"), dig("has space", v=1),
+                                  dig("", v=1), dig("한글", v=1), dig("a/b", v=1), dig("a:b", v=1), dig("UPPER", v=1), dig("upper", v=2)]),
+    valid=[k128, "Notif.Rule.COM.Foo-bar_1", "UPPER", "upper"], invalid=["k" * 129, "has space", "", "한글", "a/b", "a:b"])
+c23("value_16kib_boundary", S, sync("delta", [dig("v.ok", v=big_ok), dig("v.bad", v=big_bad), dig("v.small", v="x")]),
+    valid=["v.ok", "v.small"], invalid=["v.bad"])
+c23("value_object_over_limit", S, sync("delta", [dig("v.obj", v={"a": ["x" * 100] * 200})]), valid=[], invalid=["v.obj"])
+c23("digest_value_ignored_not_rejected", S, sync("digest", [dict(dig("a"), v=1)]), valid=["a"], invalid=[])
+R = 0x0602
+c23("result_full", R, {"sync_id": SID, "applied": ["a"], "pending": ["b"], "rejected": [{"k": "c", "reason": "user"}, {"k": "d", "reason": "invalid"},
+                                                                                       {"k": "e", "reason": "protected"}, {"k": "f", "reason": "limit"}],
+                       "info": [{"k": "g", "reason": "unknown_key"}],
+                       "conflicts": [{"k": "h", "resolution": "kept_local"}, {"k": "i", "resolution": "took_remote"}, {"k": "j", "resolution": "needs_user"}]})
+c23("result_minimal", R, {"sync_id": SID})
+c23("result_unknown_reason_tolerated", R, {"sync_id": SID, "rejected": [{"k": "c", "reason": "future_reason"}], "info": [{"k": "g", "reason": "x"}],
+                                          "conflicts": [{"k": "h", "resolution": "merged"}]})
+c23("result_bad_sync_id", R, {"sync_id": "nope"}, ok=False, err=1004)
+c23("result_missing_sync_id", R, {"applied": []}, ok=False, err=1006)
+c23("result_applied_wrong_type", R, {"sync_id": SID, "applied": "a"}, ok=False, err=1004)
+tv23 = {"id": "TV-23", "description": "SETTINGS_SYNC(0x0601)·SETTINGS_SYNC_RESULT(0x0602) 본문 검증(13.3). 구조 위반은 메시지 단위 오류, 키·값 형식 위반은 항목 단위(valid_keys/invalid_keys)",
+        "cases": C23}
+out("tv23_settings_msgs.json", tv23)
+
+# ---------------- TV-24 DEVICE_STATUS 필드 단위 검증 (14.2) ----------------
+C24 = []
+
+
+def c24(name, body=None, raw=None, fields=None, net_unrec=False, err=None):
+    c = {"name": name}
+    if raw is not None:
+        c["body_raw"] = raw
+    else:
+        c["body"] = body
+    if err:
+        c["expect_error"] = err
+    else:
+        c["expect_fields"] = fields
+        c["expect_network_unrecognized"] = net_unrec
+    C24.append(c)
+
+
+full = {"battery_pct": 87, "charging": True, "low_power": False, "network": "wifi", "wifi_level": 3, "lan_hint": "0a1b2c3d",
+        "bg_connection": True, "enabled": ["file", "clipboard"], "needs_permission": ["sms"], "want_reply": True, "ts": 1765000000000}
+c24("all_valid", full, fields=full)
+c24("empty_object", {}, fields={})
+c24("unknown_fields_ignored", {"foo": 1, "battery_pct": 5}, fields={"battery_pct": 5})
+c24("battery_0_and_100", {"battery_pct": 0}, fields={"battery_pct": 0})
+c24("battery_100", {"battery_pct": 100}, fields={"battery_pct": 100})
+c24("battery_101_ignored", {"battery_pct": 101, "charging": True}, fields={"charging": True})
+c24("battery_negative_ignored", {"battery_pct": -1}, fields={})
+c24("battery_float_ignored", {"battery_pct": 50.5}, fields={})
+c24("battery_float_whole_ignored", {"battery_pct": 50.0}, fields={})
+c24("battery_string_ignored", {"battery_pct": "50"}, fields={})
+c24("battery_bool_ignored", {"battery_pct": True}, fields={})
+c24("battery_huge_ignored", {"battery_pct": 2**40}, fields={})
+c24("battery_null_kept", {"battery_pct": None, "charging": None}, fields={"battery_pct": None, "charging": None})
+c24("charging_string_ignored", {"charging": "yes", "low_power": 1, "bg_connection": "true"}, fields={})
+c24("low_power_null_ok", {"low_power": None}, fields={"low_power": None})
+c24("wifi_level_range", {"wifi_level": 4}, fields={"wifi_level": 4})
+c24("wifi_level_5_ignored", {"wifi_level": 5}, fields={})
+c24("wifi_level_string_ignored", {"wifi_level": "3"}, fields={})
+c24("wifi_level_null", {"wifi_level": None}, fields={"wifi_level": None})
+for nw in ["wifi", "cellular", "ethernet", "none", "unknown"]:
+    c24("network_" + nw, {"network": nw}, fields={"network": nw})
+c24("network_unknown_value_ignored", {"network": "5g", "charging": False}, fields={"charging": False}, net_unrec=True)
+c24("network_uppercase_ignored", {"network": "WIFI"}, fields={}, net_unrec=True)
+c24("network_non_string_ignored", {"network": 5}, fields={}, net_unrec=True)
+c24("network_null_ignored", {"network": None}, fields={}, net_unrec=True)
+c24("lan_hint_ok", {"lan_hint": "abcdef01"}, fields={"lan_hint": "abcdef01"})
+c24("lan_hint_uppercase_ignored", {"lan_hint": "ABCDEF01"}, fields={})
+c24("lan_hint_short_ignored", {"lan_hint": "abcdef0"}, fields={})
+c24("lan_hint_long_ignored", {"lan_hint": "abcdef012"}, fields={})
+c24("lan_hint_nonhex_ignored", {"lan_hint": "abcdefg1"}, fields={})
+c24("lan_hint_number_ignored", {"lan_hint": 12345678}, fields={})
+c24("enabled_unknown_names_dropped", {"enabled": ["file", "teleport", "mac_notification_center", "mac_", 5, None, "file"], "needs_permission": ["bogus"]},
+    fields={"enabled": ["file", "mac_notification_center"], "needs_permission": []})
+c24("enabled_not_array_ignored", {"enabled": "file", "needs_permission": {"a": 1}}, fields={})
+c24("enabled_empty", {"enabled": []}, fields={"enabled": []})
+c24("enabled_all_known_names", {"enabled": ["file", "file_resume", "clipboard", "page_handoff", "notification", "notification_reply", "call", "sms",
+                                           "screen_view", "photo_sync", "ext", "folder", "settings_sync", "device_status", "mac_browser_url"]},
+    fields={"enabled": ["file", "file_resume", "clipboard", "page_handoff", "notification", "notification_reply", "call", "sms",
+                        "screen_view", "photo_sync", "ext", "folder", "settings_sync", "device_status", "mac_browser_url"]})
+c24("want_reply_string_ignored", {"want_reply": "true"}, fields={})
+c24("want_reply_false", {"want_reply": False}, fields={"want_reply": False})
+c24("ts_negative_ignored", {"ts": -5}, fields={})
+c24("not_an_object", raw="[1,2]", err=1004)
+c24("not_json", raw="{", err=1004)
+c24("duplicate_key", raw='{"battery_pct":1,"battery_pct":2}', err=1004)
+tv24 = {"id": "TV-24", "description": "DEVICE_STATUS(0x0610) 필드 단위 검증(14.2): 잘못된 필드는 그 필드만 무시(오류 없음). expect_fields는 유효하게 받은 필드만(null 값은 null)",
+        "msg_type": 0x0610, "cases": C24}
+out("tv24_device_status.json", tv24)
+
+# ---------------- TV-25 TXT 레코드 값 (3.1~3.2) ----------------
+BITS = {"file": 0, "clipboard": 1, "notification": 2, "sms": 3, "call": 4, "screen_view": 5, "page_handoff": 6, "photo_sync": 7, "folder": 9,
+        "settings_sync": 10, "device_status": 11}
+RELAY_BIT = 8
+
+
+def fbits(features, relay):
+    v = 0
+    for f in features:
+        if f in BITS:
+            v |= 1 << BITS[f]
+    if relay:
+        v |= 1 << RELAY_BIT
+    return v
+
+
+f_cases = []
+for name, feats, relay in [
+    ("none", [], False), ("file_only", ["file"], False), ("file_clipboard_notification", ["file", "clipboard", "notification"], False),
+    ("spec_example_7", ["file", "clipboard", "notification"], False), ("relay_only", [], True),
+    ("all_bits", list(BITS), True), ("folder_settings_status", ["folder", "settings_sync", "device_status"], False),
+    ("bit9_10_11_with_relay", ["folder", "settings_sync", "device_status"], True),
+    ("no_bit_features_ignored", ["file_resume", "notification_reply", "ext", "mac_browser_url", "bogus"], False),
+    ("sms_call_screen_page_photo", ["sms", "call", "screen_view", "page_handoff", "photo_sync"], False),
+]:
+    v = fbits(feats, relay)
+    f_cases.append({"name": name, "features": feats, "relay_enabled": relay, "bits": v, "f": "%x" % v})
+assert f_cases[3]["f"] == "7" and f_cases[5]["f"] == "fff"
+parse_cases = []
+for s, want in [("7", 7), ("0", 0), ("fff", 0xfff), ("FFF", 0xfff), ("f000", 0), ("ffff", 0x0fff), ("0007", 7), ("", None), ("12345", None),
+                ("g", None), ("-1", None), (" 7", None)]:
+    parse_cases.append({"f": s, "expect": want})
+ids = []
+for d in [DEV, DEV.upper(), "00000000-0000-4000-8000-000000000001", "5f0c2a1e8c524f6e9a2b1d3c4e5f6a7b", "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7", "", "zz0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b"]:
+    ok = bool(re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", d))
+    ids.append({"device_id": d, "id": d[:8].lower() if ok else None, "instance": ("LB-" + d[:8].lower()) if ok else None})
+tv25 = {"id": "TV-25", "description": "mDNS TXT 값(3.1~3.2): f 비트(9~11 포함), f 파싱, id는 device_id 앞 8자(지문 아님), 인스턴스 이름 LB-+앞 8자",
+        "f_cases": f_cases, "parse_f": parse_cases, "ids": ids, "modes": {"pairing": "pairing", "ready": "ready"}}
+out("tv25_txt.json", tv25)
+
+# ---------------- TV-26 사용량 1회 증가 상한에 맞춘 예약 분할 (6.5/6.7) ----------------
+INC = 2_200_000_000
+
+
+def split_py(total, mx):
+    out_ = []
+    if mx == 0:
+        return out_
+    while total > 0:
+        p = min(total, mx)
+        out_.append(p)
+        total -= p
+    return out_
+
+
+def ceil110(x):
+    return -(-x * 110 // 100)
+
+
+assert ceil110(2_000_000_000) == INC
+split_cases = [{"total": t, "max": m, "pieces": split_py(t, m)} for t, m in [
+    (0, INC), (1, INC), (INC, INC), (INC + 1, INC), (5 * INC + 7, INC), (5_000_000, INC), (100_000_000, 100_000_000), (250_000_000, 100_000_000),
+    (30_001, 30_000), (7, 0), (2**64 - 1, 2**62)]]
+# 이 마지막은 극단 입력: 조각 수가 4(+1)개뿐이라 목록으로도 만들 수 있다
+reserve_cases = []
+for name, reserved, down, raw in [
+    ("fits_one_piece", 0, 0, 2_000_000_000), ("two_pieces", 0, 0, 2_000_000_001), ("three_pieces_odd", 0, 0, 4_100_000_000),
+    ("exactly_limit", 0, 0, 8_181_818_181), ("one_over_limit", 0, 0, 8_181_818_182), ("down_bytes_higher_wins", 0, 5_000_000_000, 3_000_000_000),
+    ("down_bytes_blocks", 0, 5_000_000_000, 3_700_000_000), ("existing_reserved", 1_000_000_000, 0, 2_000_000_000), ("zero_raw", 100, 0, 0),
+    ("tiny", 0, 0, 1), ("huge_rejected_without_alloc", 0, 0, 2**63)]:
+    cost_total = ceil110(raw) if raw < 2**62 else 2**64 - 1
+    used = max(reserved, down)
+    if used + cost_total > 9_000_000_000 or raw >= 2**62:
+        reserve_cases.append({"name": name, "reserved": reserved, "down": down, "raw": raw, "expect_error": {"remaining_bytes": 9_000_000_000 - used}})
+    else:
+        pieces = [ceil110(p) for p in split_py(raw, 2_000_000_000)]
+        assert sum(pieces) == cost_total and all(p <= INC for p in pieces)
+        reserve_cases.append({"name": name, "reserved": reserved, "down": down, "raw": raw, "expect_pieces": pieces, "expect_reserved_after": used + cost_total})
+tv26 = {"id": "TV-26", "description": "사용량 1회 증가 상한(6.5·6.7: 파일 2,200,000,000 / 소형 바이트 100,000,000 / 건수 30,000)에 맞춘 분할. split은 split_increments, reserve는 MonthlyUsage::reserve_split(월 2026-12, restore로 시작)",
+        "constants": {"file_increment_max": INC, "small_bytes_increment_max": 100_000_000, "small_count_increment_max": 30_000, "raw_piece_max": 2_000_000_000, "file_limit": 9_000_000_000},
+        "split": split_cases, "reserve": reserve_cases}
+out("tv26_usage_split.json", tv26)
+
+# ---------------- TV-27 새 메시지 유형 번호·인증 전 화이트리스트, 앱 모드 (2.1, 1.4, 2.2) ----------------
+new_types = [("SETTINGS_SYNC", 0x0601), ("SETTINGS_SYNC_RESULT", 0x0602), ("DEVICE_STATUS", 0x0610)]
+states = ["pairing_preauth", "pairing_confirmed", "normal_first_frame", "normal_pre_device_info", "authenticated"]
+mode_cases = []
+for name, jv, exp in [("mac_only", '"mac_only"', "mac_only"), ("all_devices", '"all_devices"', "all_devices"), ("unknown_future", '"mac_plus"', "all_devices"),
+                      ("empty", '""', "all_devices"), ("uppercase", '"MAC_ONLY"', "all_devices"), ("mac_only_with_space", '"mac_only "', "all_devices"),
+                      ("number", "5", {"error": 1004}), ("null", "null", {"error": 1004}), ("object", "{}", {"error": 1004}), ("bool", "true", {"error": 1004})]:
+    mode_cases.append({"name": name, "mode_json": jv, "expect": exp})
+tv27 = {"id": "TV-27", "description": "새 메시지 유형 번호와 연결 상태별 허용 여부(인증 전에는 모두 1009), DEVICE_INFO.mode 모르는 값은 all_devices",
+        "types": [{"name": n, "value": v, "channel": "control"} for n, v in new_types], "states": states,
+        "allowed": {s: (s == "authenticated") for s in states}, "mode_cases": mode_cases}
+out("tv27_types_and_mode.json", tv27)
+
 # ---------------- 오류 코드 표(7장)·부록 D 문구: 규격 문서에서 직접 파싱 ----------------
 md = open(PROTO, encoding="utf-8").read()
 sec7 = md[md.index("## 7. 오류 코드"):md.index("## 8. 버전 호환성 규칙")]
@@ -1022,7 +1471,7 @@ for m in re.finditer(r"^\| ([\d, ]+?)( \((?:파일|소형)\))? \| (.+) \|$", app
     for c in m.group(1).split(","):
         msgs.setdefault(int(c.strip()), m.group(3))
 small = re.search(r"^\| 4002 \(소형\) \| (.+) \|$", appD, re.M).group(1)
-assert len(codes) == 43, len(codes)
+assert len(codes) == 44, len(codes)
 assert set(codes) == set(msgs), set(codes) ^ set(msgs)
 for c in codes:
     codes[c]["user_message"] = msgs[c]

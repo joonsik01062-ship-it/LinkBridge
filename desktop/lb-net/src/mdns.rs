@@ -3,17 +3,52 @@ use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-/// TXT 사양(프로토콜 3.2): v, id, fp(앞 16자), n(32바이트 이내), p, m
-pub fn build_txt(fp_hex: &str, name: &str, platform: &str) -> BTreeMap<String, String> {
-    let n = lb_core::pairing::truncate_txt_name(name).to_string();
+/// TXT 레코드를 만들 입력(프로토콜 3.1~3.2).
+pub struct TxtParams<'a> {
+    /// 기기 ID(UUID 문자열). `id`와 인스턴스 이름은 **이 값의 앞 8자**다(지문 앞 8자가 아니다).
+    pub device_id: &'a str,
+    /// 인증서 지문(SPKI DER SHA-256) hex. `fp`는 앞 16자(표시·후보 찾기용, 보안 수단 아님).
+    pub fp_hex: &'a str,
+    pub name: &'a str,
+    /// `android` / `macos` / `windows`
+    pub platform: &'a str,
+    /// 페어링 대기 중이면 `m=pairing`, 아니면 `m=ready`.
+    pub pairing: bool,
+    /// `DEVICE_INFO.features`. `f` 비트(3.2, 비트 9~11 포함)로 바뀐다.
+    pub features: &'a [String],
+    /// `DEVICE_INFO.relay_enabled`(`f` 비트 8).
+    pub relay_enabled: bool,
+}
+
+/// TXT 사양(프로토콜 3.2): v, id(device_id 앞 8자), fp(앞 16자), n(32바이트 이내), p, m, f(선택).
+/// `device_id`가 UUID 형식이 아니면 오류. `f`는 기능 비트가 하나도 없으면 생략한다.
+pub fn build_txt(p: &TxtParams) -> Result<BTreeMap<String, String>, String> {
+    let id = lb_core::txt::id_prefix(p.device_id).ok_or("device_id가 UUID 형식이 아닙니다")?;
+    let n = lb_core::pairing::truncate_txt_name(p.name).to_string();
     let mut m = BTreeMap::new();
     m.insert("v".into(), "1".into());
-    m.insert("id".into(), fp_hex.chars().take(8).collect());
-    m.insert("fp".into(), fp_hex.chars().take(16).collect());
+    m.insert("id".into(), id);
+    m.insert("fp".into(), p.fp_hex.chars().take(16).collect());
     m.insert("n".into(), n);
-    m.insert("p".into(), platform.into());
-    m.insert("m".into(), "ready".into());
-    m
+    m.insert("p".into(), p.platform.into());
+    m.insert("m".into(), lb_core::txt::mode_value(p.pairing).into());
+    let bits = lb_core::txt::feature_bits(p.features, p.relay_enabled);
+    if bits != 0 {
+        m.insert("f".into(), lb_core::txt::format_f(bits));
+    }
+    Ok(m)
+}
+
+/// 아직 `device_id`가 없는 실험 앱용 임시 ID: 지문에서 파생한 UUID 모양 문자열(지문 앞 8자와
+/// 겹치지 않도록 도메인 문자열을 섞어 해시한다). 실제 앱은 영속 `device_id`를 `TxtParams`에 넣는다.
+pub fn experimental_device_id(fp_hex: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest([b"LB-EXPERIMENT-DEVICE-ID".as_slice(), fp_hex.as_bytes()].concat());
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&h[..16]);
+    b[6] = (b[6] & 0x0f) | 0x40; // UUID v4 모양
+    b[8] = (b[8] & 0x3f) | 0x80;
+    lb_core::util::uuid_to_string(&b)
 }
 
 pub struct Advertiser {
@@ -22,9 +57,27 @@ pub struct Advertiser {
 }
 
 impl Advertiser {
+    /// 실험 앱 호환 진입점: `device_id`가 없어 [`experimental_device_id`]를 쓰고 기능 비트는 비운다.
     pub fn start(fp_hex: &str, name: &str, platform: &str, port: u16) -> Result<Self, String> {
+        let device_id = experimental_device_id(fp_hex);
+        Self::start_with(
+            &TxtParams {
+                device_id: &device_id,
+                fp_hex,
+                name,
+                platform,
+                pairing: false,
+                features: &[],
+                relay_enabled: false,
+            },
+            port,
+        )
+    }
+
+    pub fn start_with(p: &TxtParams, port: u16) -> Result<Self, String> {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-        let inst = format!("LB-{}", fp_hex.chars().take(8).collect::<String>());
+        let inst =
+            lb_core::txt::instance_name(p.device_id).ok_or("device_id가 UUID 형식이 아닙니다")?;
         let host = format!("{inst}.local.");
         let info = ServiceInfo::new(
             SERVICE_TYPE,
@@ -32,7 +85,7 @@ impl Advertiser {
             &host,
             "",
             port,
-            build_txt(fp_hex, name, platform)
+            build_txt(p)?
                 .into_iter()
                 .collect::<std::collections::HashMap<_, _>>(),
         )

@@ -1,0 +1,475 @@
+{
+ "id": "TV-24",
+ "description": "DEVICE_STATUS(0x0610) 필드 단위 검증(14.2): 잘못된 필드는 그 필드만 무시(오류 없음). expect_fields는 유효하게 받은 필드만(null 값은 null)",
+ "msg_type": 1552,
+ "cases": [
+  {
+   "name": "all_valid",
+   "body": {
+    "battery_pct": 87,
+    "charging": true,
+    "low_power": false,
+    "network": "wifi",
+    "wifi_level": 3,
+    "lan_hint": "0a1b2c3d",
+    "bg_connection": true,
+    "enabled": [
+     "file",
+     "clipboard"
+    ],
+    "needs_permission": [
+     "sms"
+    ],
+    "want_reply": true,
+    "ts": 1765000000000
+   },
+   "expect_fields": {
+    "battery_pct": 87,
+    "charging": true,
+    "low_power": false,
+    "network": "wifi",
+    "wifi_level": 3,
+    "lan_hint": "0a1b2c3d",
+    "bg_connection": true,
+    "enabled": [
+     "file",
+     "clipboard"
+    ],
+    "needs_permission": [
+     "sms"
+    ],
+    "want_reply": true,
+    "ts": 1765000000000
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "empty_object",
+   "body": {},
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "unknown_fields_ignored",
+   "body": {
+    "foo": 1,
+    "battery_pct": 5
+   },
+   "expect_fields": {
+    "battery_pct": 5
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_0_and_100",
+   "body": {
+    "battery_pct": 0
+   },
+   "expect_fields": {
+    "battery_pct": 0
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_100",
+   "body": {
+    "battery_pct": 100
+   },
+   "expect_fields": {
+    "battery_pct": 100
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_101_ignored",
+   "body": {
+    "battery_pct": 101,
+    "charging": true
+   },
+   "expect_fields": {
+    "charging": true
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_negative_ignored",
+   "body": {
+    "battery_pct": -1
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_float_ignored",
+   "body": {
+    "battery_pct": 50.5
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_float_whole_ignored",
+   "body": {
+    "battery_pct": 50.0
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_string_ignored",
+   "body": {
+    "battery_pct": "50"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_bool_ignored",
+   "body": {
+    "battery_pct": true
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_huge_ignored",
+   "body": {
+    "battery_pct": 1099511627776
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "battery_null_kept",
+   "body": {
+    "battery_pct": null,
+    "charging": null
+   },
+   "expect_fields": {
+    "battery_pct": null,
+    "charging": null
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "charging_string_ignored",
+   "body": {
+    "charging": "yes",
+    "low_power": 1,
+    "bg_connection": "true"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "low_power_null_ok",
+   "body": {
+    "low_power": null
+   },
+   "expect_fields": {
+    "low_power": null
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "wifi_level_range",
+   "body": {
+    "wifi_level": 4
+   },
+   "expect_fields": {
+    "wifi_level": 4
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "wifi_level_5_ignored",
+   "body": {
+    "wifi_level": 5
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "wifi_level_string_ignored",
+   "body": {
+    "wifi_level": "3"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "wifi_level_null",
+   "body": {
+    "wifi_level": null
+   },
+   "expect_fields": {
+    "wifi_level": null
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_wifi",
+   "body": {
+    "network": "wifi"
+   },
+   "expect_fields": {
+    "network": "wifi"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_cellular",
+   "body": {
+    "network": "cellular"
+   },
+   "expect_fields": {
+    "network": "cellular"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_ethernet",
+   "body": {
+    "network": "ethernet"
+   },
+   "expect_fields": {
+    "network": "ethernet"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_none",
+   "body": {
+    "network": "none"
+   },
+   "expect_fields": {
+    "network": "none"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_unknown",
+   "body": {
+    "network": "unknown"
+   },
+   "expect_fields": {
+    "network": "unknown"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "network_unknown_value_ignored",
+   "body": {
+    "network": "5g",
+    "charging": false
+   },
+   "expect_fields": {
+    "charging": false
+   },
+   "expect_network_unrecognized": true
+  },
+  {
+   "name": "network_uppercase_ignored",
+   "body": {
+    "network": "WIFI"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": true
+  },
+  {
+   "name": "network_non_string_ignored",
+   "body": {
+    "network": 5
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": true
+  },
+  {
+   "name": "network_null_ignored",
+   "body": {
+    "network": null
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": true
+  },
+  {
+   "name": "lan_hint_ok",
+   "body": {
+    "lan_hint": "abcdef01"
+   },
+   "expect_fields": {
+    "lan_hint": "abcdef01"
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "lan_hint_uppercase_ignored",
+   "body": {
+    "lan_hint": "ABCDEF01"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "lan_hint_short_ignored",
+   "body": {
+    "lan_hint": "abcdef0"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "lan_hint_long_ignored",
+   "body": {
+    "lan_hint": "abcdef012"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "lan_hint_nonhex_ignored",
+   "body": {
+    "lan_hint": "abcdefg1"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "lan_hint_number_ignored",
+   "body": {
+    "lan_hint": 12345678
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "enabled_unknown_names_dropped",
+   "body": {
+    "enabled": [
+     "file",
+     "teleport",
+     "mac_notification_center",
+     "mac_",
+     5,
+     null,
+     "file"
+    ],
+    "needs_permission": [
+     "bogus"
+    ]
+   },
+   "expect_fields": {
+    "enabled": [
+     "file",
+     "mac_notification_center"
+    ],
+    "needs_permission": []
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "enabled_not_array_ignored",
+   "body": {
+    "enabled": "file",
+    "needs_permission": {
+     "a": 1
+    }
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "enabled_empty",
+   "body": {
+    "enabled": []
+   },
+   "expect_fields": {
+    "enabled": []
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "enabled_all_known_names",
+   "body": {
+    "enabled": [
+     "file",
+     "file_resume",
+     "clipboard",
+     "page_handoff",
+     "notification",
+     "notification_reply",
+     "call",
+     "sms",
+     "screen_view",
+     "photo_sync",
+     "ext",
+     "folder",
+     "settings_sync",
+     "device_status",
+     "mac_browser_url"
+    ]
+   },
+   "expect_fields": {
+    "enabled": [
+     "file",
+     "file_resume",
+     "clipboard",
+     "page_handoff",
+     "notification",
+     "notification_reply",
+     "call",
+     "sms",
+     "screen_view",
+     "photo_sync",
+     "ext",
+     "folder",
+     "settings_sync",
+     "device_status",
+     "mac_browser_url"
+    ]
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "want_reply_string_ignored",
+   "body": {
+    "want_reply": "true"
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "want_reply_false",
+   "body": {
+    "want_reply": false
+   },
+   "expect_fields": {
+    "want_reply": false
+   },
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "ts_negative_ignored",
+   "body": {
+    "ts": -5
+   },
+   "expect_fields": {},
+   "expect_network_unrecognized": false
+  },
+  {
+   "name": "not_an_object",
+   "body_raw": "[1,2]",
+   "expect_error": 1004
+  },
+  {
+   "name": "not_json",
+   "body_raw": "{",
+   "expect_error": 1004
+  },
+  {
+   "name": "duplicate_key",
+   "body_raw": "{\"battery_pct\":1,\"battery_pct\":2}",
+   "expect_error": 1004
+  }
+ ]
+}

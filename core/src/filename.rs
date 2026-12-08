@@ -155,6 +155,13 @@ pub fn with_suffix(name: &str, n: u32) -> String {
     }
 }
 
+/// 확장자 없이 이름 끝에 ` (n)`을 붙인다(폴더 이름용, 5.8). 결과는 255바이트 이하.
+pub fn with_suffix_no_ext(name: &str, n: u32) -> String {
+    let suffix = format!(" ({n})");
+    let budget = MAX_NAME_BYTES.saturating_sub(suffix.len());
+    format!("{}{suffix}", cut(name, budget))
+}
+
 /// 전체 대소문자 접기(full case folding) 근사: 문자마다 `소문자 -> 대문자 -> 소문자`를 적용한다
 /// (문맥 없는 문자 단위 변환이라 어말 시그마 규칙이 끼지 않는다). `ß`/`ẞ`->`ss`, `ﬁ`->`fi`,
 /// `İ`->`i̇`, `ſ`->`s`, 켈빈 기호->`k`, `ς`->`σ` 등 한 글자가 여러 글자가 되는 접기를 포함한다. `ı`는 접지 않는다.

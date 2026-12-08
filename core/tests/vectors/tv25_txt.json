@@ -1,0 +1,209 @@
+{
+ "id": "TV-25",
+ "description": "mDNS TXT 값(3.1~3.2): f 비트(9~11 포함), f 파싱, id는 device_id 앞 8자(지문 아님), 인스턴스 이름 LB-+앞 8자",
+ "f_cases": [
+  {
+   "name": "none",
+   "features": [],
+   "relay_enabled": false,
+   "bits": 0,
+   "f": "0"
+  },
+  {
+   "name": "file_only",
+   "features": [
+    "file"
+   ],
+   "relay_enabled": false,
+   "bits": 1,
+   "f": "1"
+  },
+  {
+   "name": "file_clipboard_notification",
+   "features": [
+    "file",
+    "clipboard",
+    "notification"
+   ],
+   "relay_enabled": false,
+   "bits": 7,
+   "f": "7"
+  },
+  {
+   "name": "spec_example_7",
+   "features": [
+    "file",
+    "clipboard",
+    "notification"
+   ],
+   "relay_enabled": false,
+   "bits": 7,
+   "f": "7"
+  },
+  {
+   "name": "relay_only",
+   "features": [],
+   "relay_enabled": true,
+   "bits": 256,
+   "f": "100"
+  },
+  {
+   "name": "all_bits",
+   "features": [
+    "file",
+    "clipboard",
+    "notification",
+    "sms",
+    "call",
+    "screen_view",
+    "page_handoff",
+    "photo_sync",
+    "folder",
+    "settings_sync",
+    "device_status"
+   ],
+   "relay_enabled": true,
+   "bits": 4095,
+   "f": "fff"
+  },
+  {
+   "name": "folder_settings_status",
+   "features": [
+    "folder",
+    "settings_sync",
+    "device_status"
+   ],
+   "relay_enabled": false,
+   "bits": 3584,
+   "f": "e00"
+  },
+  {
+   "name": "bit9_10_11_with_relay",
+   "features": [
+    "folder",
+    "settings_sync",
+    "device_status"
+   ],
+   "relay_enabled": true,
+   "bits": 3840,
+   "f": "f00"
+  },
+  {
+   "name": "no_bit_features_ignored",
+   "features": [
+    "file_resume",
+    "notification_reply",
+    "ext",
+    "mac_browser_url",
+    "bogus"
+   ],
+   "relay_enabled": false,
+   "bits": 0,
+   "f": "0"
+  },
+  {
+   "name": "sms_call_screen_page_photo",
+   "features": [
+    "sms",
+    "call",
+    "screen_view",
+    "page_handoff",
+    "photo_sync"
+   ],
+   "relay_enabled": false,
+   "bits": 248,
+   "f": "f8"
+  }
+ ],
+ "parse_f": [
+  {
+   "f": "7",
+   "expect": 7
+  },
+  {
+   "f": "0",
+   "expect": 0
+  },
+  {
+   "f": "fff",
+   "expect": 4095
+  },
+  {
+   "f": "FFF",
+   "expect": 4095
+  },
+  {
+   "f": "f000",
+   "expect": 0
+  },
+  {
+   "f": "ffff",
+   "expect": 4095
+  },
+  {
+   "f": "0007",
+   "expect": 7
+  },
+  {
+   "f": "",
+   "expect": null
+  },
+  {
+   "f": "12345",
+   "expect": null
+  },
+  {
+   "f": "g",
+   "expect": null
+  },
+  {
+   "f": "-1",
+   "expect": null
+  },
+  {
+   "f": " 7",
+   "expect": null
+  }
+ ],
+ "ids": [
+  {
+   "device_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "id": "5f0c2a1e",
+   "instance": "LB-5f0c2a1e"
+  },
+  {
+   "device_id": "5F0C2A1E-8C52-4F6E-9A2B-1D3C4E5F6A7B",
+   "id": "5f0c2a1e",
+   "instance": "LB-5f0c2a1e"
+  },
+  {
+   "device_id": "00000000-0000-4000-8000-000000000001",
+   "id": "00000000",
+   "instance": "LB-00000000"
+  },
+  {
+   "device_id": "5f0c2a1e8c524f6e9a2b1d3c4e5f6a7b",
+   "id": null,
+   "instance": null
+  },
+  {
+   "device_id": "5f0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7",
+   "id": null,
+   "instance": null
+  },
+  {
+   "device_id": "",
+   "id": null,
+   "instance": null
+  },
+  {
+   "device_id": "zz0c2a1e-8c52-4f6e-9a2b-1d3c4e5f6a7b",
+   "id": null,
+   "instance": null
+  }
+ ],
+ "modes": {
+  "pairing": "pairing",
+  "ready": "ready"
+ }
+}

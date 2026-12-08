@@ -22,6 +22,14 @@ pub const SURCHARGE_PERCENT: u128 = 110;
 /// 소형 메시지 월 상한(초기값): 100 MB 또는 30,000건 중 먼저 닿는 쪽.
 pub const SMALL_LIMIT_BYTES: u64 = 100_000_000;
 pub const SMALL_LIMIT_COUNT: u64 = 30_000;
+/// 사용량 노드 **1회 쓰기의 증가량 상한**(6.5·6.7, DB 규칙과 같은 수치): 파일 바이트.
+pub const FILE_INCREMENT_MAX_BYTES: u64 = 2_200_000_000;
+/// 소형 바이트 1회 증가 상한.
+pub const SMALL_INCREMENT_MAX_BYTES: u64 = 100_000_000;
+/// `msg_count` 1회 증가 상한.
+pub const SMALL_INCREMENT_MAX_COUNT: u64 = 30_000;
+/// 가산(+10%) 뒤에도 [`FILE_INCREMENT_MAX_BYTES`] 이하가 되는 원본 바이트의 최대치(2,000,000,000).
+pub const RESERVE_PIECE_MAX_RAW_BYTES: u64 = FILE_INCREMENT_MAX_BYTES / 11 * 10;
 /// 한도 판정에 쓰는 월은 한국 시간(UTC+9, 서머타임 없음).
 pub const KST_OFFSET_MS: i64 = 9 * 3600 * 1000;
 const DAY_MS: i64 = 86_400_000;
@@ -30,6 +38,21 @@ const DAY_MS: i64 = 86_400_000;
 pub fn with_surcharge(bytes: u64) -> u64 {
     let v = (u128::from(bytes) * SURCHARGE_PERCENT).div_ceil(100);
     v.min(u128::from(u64::MAX)) as u64
+}
+
+/// 큰 증가량 `total`을 1회 상한 `max` 이하의 조각들로 나눈다(앞은 `max`, 마지막은 나머지). 합계는
+/// `total`이다. `total == 0`이거나 `max == 0`이면 조각이 없다. 할당하지 않는 반복자라 극단 값에도
+/// 안전하다(오프라인 중 쌓인 `down_bytes`·소형 카운터를 재접속 때 한꺼번에 반영할 때 쓴다).
+pub fn split_increments(total: u64, max: u64) -> impl Iterator<Item = u64> {
+    let mut left = if max == 0 { 0 } else { total };
+    std::iter::from_fn(move || {
+        if left == 0 {
+            return None;
+        }
+        let piece = left.min(max);
+        left -= piece;
+        Some(piece)
+    })
 }
 
 /// 에포크 일수 -> (년, 월, 일) (Howard Hinnant 알고리즘).
@@ -277,6 +300,33 @@ impl<C: Clock> MonthlyUsage<C> {
             }
             _ => Err(self.file_exceeded()),
         }
+    }
+
+    /// 큰 예약(예: 폴더·파일 전체)을 **1회 쓰기 증가 상한**(가산 후 2,200,000,000 이하)에 맞게 조각으로
+    /// 나눠 예약한다. 조각은 원본 2,000,000,000바이트 단위(가산 후 정확히 2,200,000,000)이고 마지막만
+    /// 나머지다. 모두 예약되거나 하나도 예약되지 않는다(한도를 넘으면 `Err`, 상태 변화 없음).
+    /// 돌려주는 값은 조각별 가산 예약량(= DB에 한 번씩 쓸 증가량)이며 합계는 `with_surcharge(raw_bytes)`와
+    /// 같다. 월 한도 판정은 한 번 예약하는 것과 같다(6.5, 9,000,000,000 기준 유지).
+    pub fn reserve_split(
+        &mut self,
+        res: &mut Reservation,
+        raw_bytes: u64,
+    ) -> Result<Vec<u64>, QuotaExceeded> {
+        self.roll();
+        // 한도를 넘는 요청은 조각을 만들기 전에 거절한다(큰 입력에도 할당하지 않음).
+        let total = with_surcharge(raw_bytes);
+        let base = self.reserved_bytes.max(self.down_bytes);
+        if base.checked_add(total).is_none_or(|t| t > FILE_LIMIT_BYTES) {
+            return Err(self.file_exceeded());
+        }
+        let costs: Vec<u64> = split_increments(raw_bytes, RESERVE_PIECE_MAX_RAW_BYTES)
+            .map(with_surcharge)
+            .collect();
+        debug_assert_eq!(costs.iter().sum::<u64>(), total);
+        res.outstanding_raw = res.outstanding_raw.saturating_add(raw_bytes);
+        res.held = res.held.saturating_add(total);
+        self.reserved_bytes = base + total;
+        Ok(costs)
     }
 
     /// 환급할 필요가 없는 일회성 예약(핸들 없음). 성공 시 가산된 예약량.

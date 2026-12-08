@@ -1,0 +1,95 @@
+{
+ "id": "TV-27",
+ "description": "새 메시지 유형 번호와 연결 상태별 허용 여부(인증 전에는 모두 1009), DEVICE_INFO.mode 모르는 값은 all_devices",
+ "types": [
+  {
+   "name": "SETTINGS_SYNC",
+   "value": 1537,
+   "channel": "control"
+  },
+  {
+   "name": "SETTINGS_SYNC_RESULT",
+   "value": 1538,
+   "channel": "control"
+  },
+  {
+   "name": "DEVICE_STATUS",
+   "value": 1552,
+   "channel": "control"
+  }
+ ],
+ "states": [
+  "pairing_preauth",
+  "pairing_confirmed",
+  "normal_first_frame",
+  "normal_pre_device_info",
+  "authenticated"
+ ],
+ "allowed": {
+  "pairing_preauth": false,
+  "pairing_confirmed": false,
+  "normal_first_frame": false,
+  "normal_pre_device_info": false,
+  "authenticated": true
+ },
+ "mode_cases": [
+  {
+   "name": "mac_only",
+   "mode_json": "\"mac_only\"",
+   "expect": "mac_only"
+  },
+  {
+   "name": "all_devices",
+   "mode_json": "\"all_devices\"",
+   "expect": "all_devices"
+  },
+  {
+   "name": "unknown_future",
+   "mode_json": "\"mac_plus\"",
+   "expect": "all_devices"
+  },
+  {
+   "name": "empty",
+   "mode_json": "\"\"",
+   "expect": "all_devices"
+  },
+  {
+   "name": "uppercase",
+   "mode_json": "\"MAC_ONLY\"",
+   "expect": "all_devices"
+  },
+  {
+   "name": "mac_only_with_space",
+   "mode_json": "\"mac_only \"",
+   "expect": "all_devices"
+  },
+  {
+   "name": "number",
+   "mode_json": "5",
+   "expect": {
+    "error": 1004
+   }
+  },
+  {
+   "name": "null",
+   "mode_json": "null",
+   "expect": {
+    "error": 1004
+   }
+  },
+  {
+   "name": "object",
+   "mode_json": "{}",
+   "expect": {
+    "error": 1004
+   }
+  },
+  {
+   "name": "bool",
+   "mode_json": "true",
+   "expect": {
+    "error": 1004
+   }
+  }
+ ]
+}

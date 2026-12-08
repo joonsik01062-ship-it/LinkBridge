@@ -1339,6 +1339,7 @@ fn offer(files: Vec<(u64, u64)>, chunk: u64, route: Route) -> FileOffer {
                 mtime: None,
                 mime: None,
                 chunk_count: *cc,
+                rel_path: None,
             })
             .collect(),
         total_size: total,
@@ -1346,6 +1347,8 @@ fn offer(files: Vec<(u64, u64)>, chunk: u64, route: Route) -> FileOffer {
         route,
         origin: Origin::Manual,
         resume_token: None,
+        folder: None,
+        dirs: None,
         ts: None,
     }
 }

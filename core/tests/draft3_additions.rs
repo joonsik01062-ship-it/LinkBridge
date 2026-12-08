@@ -298,6 +298,7 @@ fn build_have_respects_message_wide_range_budget() {
         save_conflict: None,
         reason: None,
         error_code: None,
+        saved_root: None,
     });
     let body = m.encode().unwrap();
     assert!(Message::decode(MsgType::FileAccept, &body).is_ok());

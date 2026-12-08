@@ -1,0 +1,213 @@
+{
+ "id": "TV-26",
+ "description": "사용량 1회 증가 상한(6.5·6.7: 파일 2,200,000,000 / 소형 바이트 100,000,000 / 건수 30,000)에 맞춘 분할. split은 split_increments, reserve는 MonthlyUsage::reserve_split(월 2026-12, restore로 시작)",
+ "constants": {
+  "file_increment_max": 2200000000,
+  "small_bytes_increment_max": 100000000,
+  "small_count_increment_max": 30000,
+  "raw_piece_max": 2000000000,
+  "file_limit": 9000000000
+ },
+ "split": [
+  {
+   "total": 0,
+   "max": 2200000000,
+   "pieces": []
+  },
+  {
+   "total": 1,
+   "max": 2200000000,
+   "pieces": [
+    1
+   ]
+  },
+  {
+   "total": 2200000000,
+   "max": 2200000000,
+   "pieces": [
+    2200000000
+   ]
+  },
+  {
+   "total": 2200000001,
+   "max": 2200000000,
+   "pieces": [
+    2200000000,
+    1
+   ]
+  },
+  {
+   "total": 11000000007,
+   "max": 2200000000,
+   "pieces": [
+    2200000000,
+    2200000000,
+    2200000000,
+    2200000000,
+    2200000000,
+    7
+   ]
+  },
+  {
+   "total": 5000000,
+   "max": 2200000000,
+   "pieces": [
+    5000000
+   ]
+  },
+  {
+   "total": 100000000,
+   "max": 100000000,
+   "pieces": [
+    100000000
+   ]
+  },
+  {
+   "total": 250000000,
+   "max": 100000000,
+   "pieces": [
+    100000000,
+    100000000,
+    50000000
+   ]
+  },
+  {
+   "total": 30001,
+   "max": 30000,
+   "pieces": [
+    30000,
+    1
+   ]
+  },
+  {
+   "total": 7,
+   "max": 0,
+   "pieces": []
+  },
+  {
+   "total": 18446744073709551615,
+   "max": 4611686018427387904,
+   "pieces": [
+    4611686018427387904,
+    4611686018427387904,
+    4611686018427387904,
+    4611686018427387903
+   ]
+  }
+ ],
+ "reserve": [
+  {
+   "name": "fits_one_piece",
+   "reserved": 0,
+   "down": 0,
+   "raw": 2000000000,
+   "expect_pieces": [
+    2200000000
+   ],
+   "expect_reserved_after": 2200000000
+  },
+  {
+   "name": "two_pieces",
+   "reserved": 0,
+   "down": 0,
+   "raw": 2000000001,
+   "expect_pieces": [
+    2200000000,
+    2
+   ],
+   "expect_reserved_after": 2200000002
+  },
+  {
+   "name": "three_pieces_odd",
+   "reserved": 0,
+   "down": 0,
+   "raw": 4100000000,
+   "expect_pieces": [
+    2200000000,
+    2200000000,
+    110000000
+   ],
+   "expect_reserved_after": 4510000000
+  },
+  {
+   "name": "exactly_limit",
+   "reserved": 0,
+   "down": 0,
+   "raw": 8181818181,
+   "expect_pieces": [
+    2200000000,
+    2200000000,
+    2200000000,
+    2200000000,
+    200000000
+   ],
+   "expect_reserved_after": 9000000000
+  },
+  {
+   "name": "one_over_limit",
+   "reserved": 0,
+   "down": 0,
+   "raw": 8181818182,
+   "expect_error": {
+    "remaining_bytes": 9000000000
+   }
+  },
+  {
+   "name": "down_bytes_higher_wins",
+   "reserved": 0,
+   "down": 5000000000,
+   "raw": 3000000000,
+   "expect_pieces": [
+    2200000000,
+    1100000000
+   ],
+   "expect_reserved_after": 8300000000
+  },
+  {
+   "name": "down_bytes_blocks",
+   "reserved": 0,
+   "down": 5000000000,
+   "raw": 3700000000,
+   "expect_error": {
+    "remaining_bytes": 4000000000
+   }
+  },
+  {
+   "name": "existing_reserved",
+   "reserved": 1000000000,
+   "down": 0,
+   "raw": 2000000000,
+   "expect_pieces": [
+    2200000000
+   ],
+   "expect_reserved_after": 3200000000
+  },
+  {
+   "name": "zero_raw",
+   "reserved": 100,
+   "down": 0,
+   "raw": 0,
+   "expect_pieces": [],
+   "expect_reserved_after": 100
+  },
+  {
+   "name": "tiny",
+   "reserved": 0,
+   "down": 0,
+   "raw": 1,
+   "expect_pieces": [
+    2
+   ],
+   "expect_reserved_after": 2
+  },
+  {
+   "name": "huge_rejected_without_alloc",
+   "reserved": 0,
+   "down": 0,
+   "raw": 9223372036854775808,
+   "expect_error": {
+    "remaining_bytes": 9000000000
+   }
+  }
+ ]
+}

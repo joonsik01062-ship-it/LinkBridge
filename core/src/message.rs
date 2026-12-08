@@ -6,6 +6,7 @@ use crate::frame::Flags;
 use crate::frame::MsgType;
 use crate::json::{self, opt_u64s, u64s};
 use crate::pairing::is_p256_spki;
+use crate::settings::{DeviceStatus, SettingsSync, SettingsSyncResult};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -37,11 +38,25 @@ pub enum Platform {
     Windows,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// 앱 모드(2.2, 16장). **모르는 값은 `all_devices`로 취급**한다(표시용 필드이고 동작은 `features`로만
+/// 판단). 그래서 역직렬화는 문자열이면 무엇이든 받아 `mac_only`만 `MacOnly`로 읽는다. 문자열이 아닌
+/// 값(숫자·null 등)은 형식 오류(`Malformed`)다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppMode {
     MacOnly,
     AllDevices,
+}
+
+impl<'de> Deserialize<'de> for AppMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        Ok(if s == "mac_only" {
+            AppMode::MacOnly
+        } else {
+            AppMode::AllDevices
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,6 +448,40 @@ pub struct FileEntry {
     #[serde(default, skip_serializing_if = "is_none")]
     pub mime: Option<String>,
     pub chunk_count: u64,
+    /// 폴더 전송(5.8)에서만: 폴더 안 상대 경로(`/` 구분, 루트 이름 제외). 마지막 구성요소는 `name`과
+    /// 같아야 한다.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub rel_path: Option<String>,
+}
+
+/// 폴더 전송 `folder.skipped`(part=0, UI 안내용): 건너뛴 개수.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct FolderSkipped {
+    #[serde(default)]
+    pub symlinks: u64,
+    #[serde(default)]
+    pub special: u64,
+    #[serde(default)]
+    pub hidden: u64,
+    #[serde(default)]
+    pub unreadable: u64,
+}
+
+/// FILE_OFFER의 `folder` 객체(5.8). 폴더 1개는 파트(여러 FILE_OFFER)의 묶음이다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderInfo {
+    pub folder_id: String,
+    /// 최상위 폴더 이름(5.7 파일명 규칙으로 검증).
+    pub root: String,
+    pub part: u64,
+    pub part_count: u64,
+    /// 폴더 전체 파일 수.
+    pub total_files: u64,
+    /// 폴더 전체 바이트 합.
+    #[serde(with = "u64s")]
+    pub total_size: u64,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub skipped: Option<FolderSkipped>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -446,6 +495,13 @@ pub struct FileOffer {
     pub origin: Origin,
     #[serde(default, skip_serializing_if = "is_none")]
     pub resume_token: Option<String>,
+    /// 폴더 전송이면 있다(5.8). 있으면 일반 파일 전송으로 처리해서는 안 된다
+    /// ([`crate::offer::validate_offer`]가 폴더 규칙으로 검증한다).
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub folder: Option<FolderInfo>,
+    /// 빈 폴더의 상대 경로 목록(5.8). `folder`가 있을 때만 의미가 있다.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub dirs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub ts: Option<u64>,
 }
@@ -478,6 +534,10 @@ pub struct FileAccept {
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub error_code: Option<u16>,
+    /// 폴더 전송 수락 때(5.8): 받는 쪽이 정한 최종 루트 폴더 이름. **표시용**이며 파일 시스템 경로로
+    /// 쓰기 전에 5.7 규칙으로 다시 검증한다.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub saved_root: Option<String>,
 }
 
 impl FileAccept {
@@ -550,6 +610,9 @@ pub struct TransferComplete {
     pub duplicate: bool,
     #[serde(default)]
     pub all_done: bool,
+    /// 폴더 전송에서 자동 이름 변경이 일어난 경우(5.8): 루트 기준 최종 상대 경로. **표시용**.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub saved_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -639,6 +702,9 @@ pub enum Message {
     TransferPause(TransferPause),
     TransferResume(TransferResume),
     TransferStatus(TransferStatus),
+    SettingsSync(SettingsSync),
+    SettingsSyncResult(SettingsSyncResult),
+    DeviceStatus(DeviceStatus),
     Other(MsgType, Value),
 }
 
@@ -689,6 +755,19 @@ impl Message {
                 Message::TransferResume(m)
             }
             T::TransferStatus => Message::TransferStatus(json::decode(payload)?),
+            T::SettingsSync => {
+                let m: SettingsSync = json::decode(payload)?;
+                m.validate()?;
+                Message::SettingsSync(m)
+            }
+            T::SettingsSyncResult => {
+                let m: SettingsSyncResult = json::decode(payload)?;
+                m.validate()?;
+                Message::SettingsSyncResult(m)
+            }
+            T::DeviceStatus => {
+                Message::DeviceStatus(DeviceStatus::from_value(&json::parse_object(payload)?)?)
+            }
             T::FileData | T::ScreenData => return Err(ErrorCode::Malformed),
             other => Message::Other(other, json::parse_object(payload)?),
         })
@@ -720,6 +799,9 @@ impl Message {
             Message::TransferPause(m) => serde_json::to_vec(m),
             Message::TransferResume(m) => serde_json::to_vec(m),
             Message::TransferStatus(m) => serde_json::to_vec(m),
+            Message::SettingsSync(m) => serde_json::to_vec(m),
+            Message::SettingsSyncResult(m) => serde_json::to_vec(m),
+            Message::DeviceStatus(m) => serde_json::to_vec(m),
             Message::Other(_, v) => serde_json::to_vec(v),
         };
         r.map_err(|_| ErrorCode::Internal)

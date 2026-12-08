@@ -69,6 +69,9 @@ pub enum MsgType {
     ScreenStop = 0x0503,
     ScreenStatus = 0x0504,
     ScreenData = 0x0505,
+    SettingsSync = 0x0601,
+    SettingsSyncResult = 0x0602,
+    DeviceStatus = 0x0610,
     ExtMessage = 0x0F01,
 }
 
@@ -117,6 +120,9 @@ impl MsgType {
             0x0503 => ScreenStop,
             0x0504 => ScreenStatus,
             0x0505 => ScreenData,
+            0x0601 => SettingsSync,
+            0x0602 => SettingsSyncResult,
+            0x0610 => DeviceStatus,
             0x0F01 => ExtMessage,
             _ => return None,
         })
