@@ -99,3 +99,9 @@
 - [시험] android JVM 126개(기존 63 + 새 63: PairClientTest 31, PairQrTest 10, PairVerifyTest 11, EncryptedFileStoreTest 8, PairInteropTest 3), 환경변수 LB_PEER_CLI·LB_PAIR_CLI가 있으면 모두 실행(없으면 5개 건너뜀). `PairInteropTest`는 노트북 `pair_cli serve`(Rust)와 QR 경로·수동 경로 모두 등록 성공·SAS 양쪽 일치·틀린 코드 거부를 확인(JVM Conscrypt 루프백). CI(build-android.yml)가 pair_cli를 만들어 LB_PAIR_CLI를 넘긴다.
 - [실기기 미확인] QR 스캐너 동작, Keystore 키 서명, 실제 Wi-Fi·mDNS 발견, 화면 동작(회전·뒤로가기·권한 거부). 자세한 목록과 규격 모호점 13건은 `android/OPEN_QUESTIONS.md` '기기 등록' 절(27~39번).
 - [아직 없음] 등록 뒤의 `lb/1` 연결·재연결 인증, UNPAIR 전송, 기기 상태 표시(연결됨 등), 중계 클라이언트. 등록만 되고 "연결"은 되지 않는다.
+
+## 노트북 기기 등록(기존 기기 역할) 구현 (2026-12-08, 제작 부서·노트북)
+- [구현·리눅스 시험 통과] `desktop/lb-net/src/pair.rs`(ALPN `lb-pair/1` 서버: 코드 16자 CSPRNG, 사설 주소만, PAIR_REQUEST 키==TLS 키 검사, commit_b 커밋-공개, 코드 증거(TLS exporter 바인딩), SAS, PAIR_CONFIRM 서명(`verify_peer_confirm`), 양쪽 확인 뒤에만 저장, RELAY_KEY 전송·응답 확인), `appstore.rs`(기기 목록·중계 키·request_id 카운터·신원 영속), `examples/pair_cli.rs`(안드로이드 상호운용 시험용 `pair_cli serve`), Tauri 명령 6개와 `기기` 탭 UI('폰 등록하기' 카드, 등록된 기기 목록·로컬 삭제). 규칙은 `core/pair_state.rs`의 `PairingMode`가 강제(120초·전역 5회·동시 1개·코드 1회용·SAS 60초·기기 8대).
+- 시험: `cargo test -p lb-net` 기본·`--features open-pin-test` 모두 통과(단위 62개 포함, 새 기기 역할 클라이언트로 전체 흐름·잘못된 코드 5회·가짜 시계 120초/SAS 60초·BUSY·키 불일치·서명 오류·사설 아닌 주소·화이트리스트·슬로우로리스 등).
+- [안 한 것] UNPAIR 전송(삭제는 로컬만, 화면에 명시), RELAY_KEY 재전송, `lb/1` 서버, 백업 복원 감지. 규격과 다르게 한 점은 `desktop/OPEN_QUESTIONS.md`.
+- [확인 못 함] 맥/Windows 실행·실제 화면, OS 보안 저장소 저장·재읽기, 실기기 폰과 실제 페어링, 방화벽(47810).

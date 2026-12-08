@@ -1,0 +1,1290 @@
+//! 기존 기기(노트북) 쪽 페어링 서버: ALPN `lb-pair/1`(규격 4.1~4.5, 4.8).
+//!
+//! * 페어링 모드의 규칙(120초 코드 사용 시간, 모드 전체 코드 5회, 동시 연결 1개, 코드 1회용, SAS 60초,
+//!   기기 8대)은 전부 `lb_core::pair_state::PairingMode`가 강제한다. 이 모듈은 네트워크·저장 연결만 한다.
+//! * 상대 서명은 `lb_core::pairing::verify_peer_confirm` 한 곳에서만 검증한다. 검증을 통과한
+//!   값(`VerifiedConfirm`)만 상태기계에 넘어가고, 상태기계가 "완료"를 말하기 전에는 아무것도 저장하지 않는다.
+//! * 페어링 연결은 PAIR_*/RELAY_KEY/ERROR/BYE 외 어떤 프레임도 처리하지 않는다(1.4 화이트리스트).
+//! * 모든 연결은 스레드 하나, 핸드셰이크·헤더·본문·유휴 시간 제한, 프레임 크기 한도(16 KiB)를 가진다.
+//! * 코드·중계 키·개인키는 로그나 상태(UI로 나가는 값)에 넣지 않는다. 코드는 화면에 보여 주려고
+//!   [`PairInfo`]에만 한 번 담긴다.
+use crate::appstore::{default_device_name, AppStore, DeviceRecord};
+use crate::cert::{spki_of_cert, verify_p256, Identity};
+use crate::mdns::{Advertiser, TxtParams};
+use crate::tls::pair_server_config;
+use crate::ALPN_PAIR;
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    Engine,
+};
+use lb_core::{
+    clock::{Clock, SystemClock},
+    error::ErrorCode,
+    frame::{encode_frame, ConnState, Flags, Header, MsgType},
+    message::{
+        b64_encode, ErrorMsg, KeyAlg, Message, PairAccept, PairConfirm, PairReveal, Platform,
+        RelayKey,
+    },
+    pair_state::{
+        EndReason, PairingMode, Progress, Stage, MAX_CODE_FAILURES, PAIR_MODE_MS, SAS_TIMEOUT_MS,
+    },
+    pairing::{
+        bind_pair_key, commit_nonce_b, compute_sas, confirm_sign_target, encode_code, fingerprint,
+        fingerprint_hex, verify_pair_code_proof, verify_peer_confirm, ProofInput, Role,
+        SessionBinding, SigVerifier, EXPORTER_LABEL, EXPORTER_LEN,
+    },
+    util::{uuid_to_bytes, uuid_to_string},
+};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use serde::Serialize;
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+use std::time::{Duration, Instant};
+
+/// 평상시 연결과 같은 포트를 쓰고 싶을 때의 기본 선호 포트(규격 3.1). 사용 중이면 임의 포트.
+pub const PREFERRED_PORT: u16 = 47810;
+/// 동시에 열어 두는 TCP 연결 상한(진행 중 1개 + 즉시 거절용 몇 개). 넘으면 그냥 끊는다.
+const MAX_CONNS: usize = 4;
+/// 제어 프레임 읽기 버퍼 상한(인증 전 본문 16 KiB + 헤더 + 여유).
+const RBUF_CAP: usize = 34 + 16 * 1024 + 4096;
+/// 소켓 읽기·쓰기 대기 조각. 중지 신호·모드 만료·사용자 결정을 이 간격으로 확인한다.
+const SLICE: Duration = Duration::from_millis(100);
+
+// ───────────────────────── 시간 제한(규격 1.4 표) ─────────────────────────
+
+/// 인증 전 시간 제한(기본값은 규격 1.4 표). 시험에서만 줄인다.
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// TLS 핸드셰이크 완료 제한.
+    pub handshake: Duration,
+    /// 첫 바이트가 온 뒤 헤더 34바이트를 다 받는 제한.
+    pub header: Duration,
+    /// 헤더를 받은 뒤 본문을 다 받는 제한.
+    pub body: Duration,
+    /// 프레임 없이 유휴(사람이 기다리는 SAS 단계는 제외).
+    pub idle: Duration,
+    /// RELAY_KEY 응답을 기다리는 제한.
+    pub ack: Duration,
+    /// 한 번 쓰기 제한.
+    pub write: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Timing {
+            handshake: Duration::from_secs(10),
+            header: Duration::from_secs(5),
+            body: Duration::from_secs(10),
+            idle: Duration::from_secs(30),
+            ack: Duration::from_secs(10),
+            write: Duration::from_secs(5),
+        }
+    }
+}
+
+// ───────────────────────── 옵션·정보·상태 ─────────────────────────
+
+#[derive(Clone, Debug)]
+pub struct PairOptions {
+    /// 0이면 [`PREFERRED_PORT`]를 먼저 시도하고 안 되면 임의 포트. 0이 아니면 그 포트만.
+    pub port: u16,
+    /// 모드 동안 mDNS `m=pairing`을 광고할지.
+    pub advertise_mdns: bool,
+    /// 화면·QR에 쓸 이 노트북 주소. 없으면 자동 감지.
+    pub host: Option<IpAddr>,
+    pub timing: Timing,
+    /// 시험 전용: 루프백(127.0.0.1)에서 온 연결도 받는다. 제품(Tauri 앱)은 설정하지 않는다.
+    #[cfg(any(test, feature = "open-pin-test"))]
+    pub allow_loopback: bool,
+}
+
+impl Default for PairOptions {
+    fn default() -> Self {
+        PairOptions {
+            port: 0,
+            advertise_mdns: true,
+            host: None,
+            timing: Timing::default(),
+            #[cfg(any(test, feature = "open-pin-test"))]
+            allow_loopback: false,
+        }
+    }
+}
+
+/// 모드를 시작할 때 한 번 화면에 줄 정보. **코드가 들어 있으니 로그에 남기지 않는다.**
+#[derive(Clone, Serialize)]
+pub struct PairInfo {
+    /// `XXXX-XXXX-XXXX-XXXX`
+    pub code_display: String,
+    /// `ip:포트`
+    pub addr: String,
+    pub host: String,
+    pub port: u16,
+    pub device_id: String,
+    /// 이 노트북 인증서 지문(hex 64자).
+    pub fp: String,
+    /// 코드를 쓸 수 있는 마지막 시각(에포크 초).
+    pub expires_at: u64,
+    pub qr_svg: String,
+    /// mDNS 광고가 켜졌는지(꺼져도 QR·주소 입력으로 페어링할 수 있다).
+    pub mdns: bool,
+}
+
+impl std::fmt::Debug for PairInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairInfo")
+            .field("addr", &self.addr)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct DeviceView {
+    pub device_id: String,
+    pub name: String,
+    pub platform: String,
+    pub fp: String,
+    pub key_epoch: u32,
+    pub paired_at: u64,
+    pub relay_key_acked: bool,
+}
+
+impl From<&DeviceRecord> for DeviceView {
+    fn from(d: &DeviceRecord) -> Self {
+        DeviceView {
+            device_id: d.device_id.clone(),
+            name: d.name.clone(),
+            platform: d.platform.clone(),
+            fp: d.fp.clone(),
+            key_epoch: d.key_epoch,
+            paired_at: d.paired_at,
+            relay_key_acked: d.relay_key_acked,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PairResult {
+    pub ok: bool,
+    pub message: String,
+    /// 실패했을 때 규격 오류 코드(화면에는 숫자를 보이지 않는다, 상세용).
+    pub code: Option<u16>,
+    /// 성공했지만 알려 줄 것이 있을 때(예: 중계 키 전달 확인 못 함).
+    pub warning: Option<String>,
+    pub device: Option<DeviceView>,
+}
+
+/// 화면이 주기적으로 읽는 동적 상태.
+#[derive(Clone, Debug, Serialize)]
+pub struct PairStatus {
+    /// idle / listening / connected / checking / sas / finishing / done / failed
+    pub state: &'static str,
+    /// 코드를 쓸 수 있는 남은 초(코드를 쓴 뒤에는 0).
+    pub mode_remaining_secs: u32,
+    pub sas: Option<String>,
+    pub sas_remaining_secs: u32,
+    /// 지금 [같아요][달라요]를 누를 수 있는지.
+    pub can_decide: bool,
+    /// 이미 눌렀다면 어느 쪽인지(상대 확인을 기다리는 중).
+    pub decided: Option<bool>,
+    /// 모드 전체에서 틀린 코드 횟수.
+    pub failures: u32,
+    pub max_failures: u32,
+    pub peer_name: Option<String>,
+    /// 연결 하나가 실패했지만 모드는 계속될 때의 안내.
+    pub notice: Option<String>,
+    pub result: Option<PairResult>,
+}
+
+// ───────────────────────── 보조 ─────────────────────────
+
+/// 주입 가능한 시계를 `PairingMode`에 넘기는 포장.
+#[derive(Clone)]
+struct SharedClock(Arc<dyn Clock + Send + Sync>);
+
+impl Clock for SharedClock {
+    fn now_ms(&self) -> u64 {
+        self.0.now_ms()
+    }
+}
+
+/// 페어링 연결로 받아도 되는 주소인지(규격 4.3): 10/8, 172.16/12, 192.168/16, 169.254/16,
+/// IPv6 ULA(fc00::/7)·링크로컬(fe80::/10). IPv4-매핑 IPv6는 IPv4로 본다.
+pub fn is_private_addr(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_link_local(),
+        IpAddr::V6(a) => {
+            if let Some(m) = a.to_ipv4_mapped() {
+                return is_private_addr(IpAddr::V4(m));
+            }
+            let s = a.segments()[0];
+            (s & 0xfe00) == 0xfc00 || (s & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+/// 이 노트북의 LAN 주소(패킷은 보내지 않고 OS가 고르는 출발 주소만 본다). 사설 주소가 아니면 `None`.
+pub fn detect_local_ip() -> Option<IpAddr> {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| s.connect("192.0.2.1:9").map(|_| s))
+        .and_then(|s| s.local_addr())
+        .ok()
+        .map(|a| a.ip())
+        .filter(|ip| is_private_addr(*ip))
+}
+
+struct RingVerifier;
+
+impl SigVerifier for RingVerifier {
+    fn verify_p256_sha256(&self, spki_der: &[u8], message: &[u8], sig_rs: &[u8; 64]) -> bool {
+        verify_p256(spki_der, message, sig_rs)
+    }
+}
+
+fn rand_bytes<const N: usize>() -> Result<[u8; N], String> {
+    let mut b = [0u8; N];
+    getrandom::getrandom(&mut b).map_err(|e| format!("난수 생성 실패: {e}"))?;
+    Ok(b)
+}
+
+fn is_timeout(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
+/// 새 기기가 보낸 이름 정리: 제어 문자 제거, 앞뒤 공백 제거, 64바이트(UTF-8 경계) 이내.
+fn clean_peer_name(s: &str) -> String {
+    let t: String = s.chars().filter(|c| !c.is_control()).collect();
+    let t = t.trim();
+    let mut end = t.len().min(64);
+    while !t.is_char_boundary(end) {
+        end -= 1;
+    }
+    let t = &t[..end];
+    if t.is_empty() {
+        "이름 없는 기기".into()
+    } else {
+        t.to_string()
+    }
+}
+
+/// QR 안에 넣는 페어링 정보(규격 4.3): JSON을 Base64url(패딩 없음)로 인코딩한다.
+pub fn qr_payload(
+    device_id: &str,
+    fp_hex: &str,
+    host: &str,
+    port: u16,
+    code: &str,
+    exp_secs: u64,
+) -> String {
+    let v = serde_json::json!({
+        "lb": 1,
+        "id": device_id,
+        "fp": fp_hex,
+        "host": host,
+        "port": port,
+        "code": code,
+        "exp": exp_secs,
+    });
+    URL_SAFE_NO_PAD.encode(v.to_string())
+}
+
+fn qr_svg(payload: &str) -> Result<String, String> {
+    let qr = qrcode::QrCode::new(payload.as_bytes()).map_err(|e| format!("QR 생성 실패: {e}"))?;
+    let svg = qr
+        .render::<qrcode::render::svg::Color<'_>>()
+        .min_dimensions(240, 240)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    // XML 선언은 HTML 안에 끼워 넣을 때 필요 없다.
+    Ok(svg
+        .find("<svg")
+        .map(|i| svg[i..].to_string())
+        .unwrap_or(svg))
+}
+
+fn notice_for(code: ErrorCode, failures: u32) -> Option<String> {
+    Some(match code {
+        ErrorCode::PairCodeInvalid => format!(
+            "코드가 맞지 않았어요 ({failures}/{MAX_CODE_FAILURES}번 틀림). 폰에서 코드를 다시 확인해 주세요."
+        ),
+        ErrorCode::AuthFailed => {
+            "폰의 보안 정보가 맞지 않아 연결을 거부했어요. 처음부터 다시 시도해 주세요.".into()
+        }
+        ErrorCode::Timeout => "폰이 너무 느려서 연결을 끊었어요. Wi-Fi를 확인해 주세요.".into(),
+        ErrorCode::Malformed
+        | ErrorCode::MissingField
+        | ErrorCode::BadMagic
+        | ErrorCode::FrameTooLarge
+        | ErrorCode::PreAuthType
+        | ErrorCode::RequestIdReused => {
+            "폰 앱과 통신 형식이 맞지 않아 연결을 끊었어요. 두 앱이 모두 최신인지 확인해 주세요."
+                .into()
+        }
+        // 이미 연결 중이라 거절한 다른 기기, 모드 종료 경합 등은 화면에 띄우지 않는다.
+        _ => return None,
+    })
+}
+
+/// 종료 사유에 대응하는 규격 오류 코드(상세용).
+fn reason_code(r: EndReason) -> Option<ErrorCode> {
+    match r {
+        EndReason::CodeAttemptsExceeded => Some(ErrorCode::PairCodeInvalid),
+        EndReason::Expired | EndReason::SasTimeout => Some(ErrorCode::PairTimeout),
+        EndReason::SasMismatch => Some(ErrorCode::PairSasMismatch),
+        EndReason::UserRejected => Some(ErrorCode::PairRejected),
+        EndReason::DeviceLimit => Some(ErrorCode::DeviceLimit),
+        EndReason::AuthFailed => Some(ErrorCode::AuthFailed),
+        EndReason::Completed | EndReason::UserCancelled | EndReason::ConnectionLost => None,
+    }
+}
+
+fn end_message(reason: EndReason) -> &'static str {
+    match reason {
+        EndReason::Completed => "등록이 끝났어요.",
+        EndReason::UserCancelled => "취소했어요.",
+        EndReason::CodeAttemptsExceeded => {
+            "코드가 5번 틀려서 안전을 위해 멈췄어요. 새 코드로 다시 시작해 주세요."
+        }
+        EndReason::Expired => {
+            "시간(2분)이 지나서 끝났어요. [페어링 시작]을 눌러 새 코드로 다시 해 주세요."
+        }
+        EndReason::SasMismatch => {
+            "숫자가 달라서 취소했어요. 주변에 낯선 기기가 없는지 확인하고 처음부터 다시 해 주세요."
+        }
+        EndReason::UserRejected => "연결을 거절해서 끝났어요.",
+        EndReason::SasTimeout => {
+            "1분 안에 숫자를 확인하지 못해서 끝났어요. 새 코드로 다시 시작해 주세요."
+        }
+        EndReason::DeviceLimit => {
+            "기기는 8대까지 등록할 수 있어요. 안 쓰는 기기를 삭제한 뒤 다시 해 주세요."
+        }
+        EndReason::ConnectionLost => "폰과 연결이 끊겨서 멈췄어요. 새 코드로 다시 시작해 주세요.",
+        EndReason::AuthFailed => "상대 기기를 확인하지 못해서 취소했어요. 처음부터 다시 해 주세요.",
+    }
+}
+
+// ───────────────────────── 연결 ─────────────────────────
+
+/// 연결 처리가 끝난 이유.
+#[derive(Debug)]
+enum End {
+    /// 우리가 상대에게 ERROR를 보내고 끝낸다.
+    Proto(ErrorCode),
+    /// 상대가 보낸 오류·거절, 또는 우리 사용자의 "달라요": ERROR를 보내지 않고 끝낸다.
+    Quiet(ErrorCode),
+    /// 연결이 끊김(상대가 닫음, 입출력 오류).
+    Io,
+    /// 중지·취소.
+    Stopped,
+}
+
+impl End {
+    fn code(&self) -> Option<ErrorCode> {
+        match self {
+            End::Proto(c) | End::Quiet(c) => Some(*c),
+            _ => None,
+        }
+    }
+}
+
+struct Conn {
+    tls: StreamOwned<ServerConnection, TcpStream>,
+    rbuf: Vec<u8>,
+    /// 현재 프레임의 첫 바이트가 온 시각.
+    frame_start: Option<Instant>,
+    /// 헤더를 다 읽은 시각(본문 제한 시작).
+    hdr_at: Option<Instant>,
+    last_rid: Option<u64>,
+    /// PAIR_REQUEST로 알게 된 새 기기 ID(이후 프레임의 sender_id가 같아야 한다).
+    peer_id: Option<[u8; 16]>,
+    peer_spki: Vec<u8>,
+    exporter: [u8; EXPORTER_LEN],
+}
+
+struct UiState {
+    sas: Option<String>,
+    sas_since: u64,
+    finishing: bool,
+    decided: Option<bool>,
+    peer_name: Option<String>,
+    notice: Option<String>,
+    last_error: Option<ErrorCode>,
+    result: Option<PairResult>,
+}
+
+struct Shared {
+    mode: Mutex<PairingMode<SharedClock>>,
+    clock: SharedClock,
+    started_ms: u64,
+    /// 정규화된 코드(16자). 비밀: 로그·상태에 넣지 않는다.
+    code: String,
+    id: Arc<Identity>,
+    my_id: [u8; 16],
+    my_id_str: String,
+    my_name: String,
+    my_platform: Platform,
+    store: Arc<AppStore>,
+    ids: crate::appstore::RequestIds,
+    timing: Timing,
+    tls_cfg: Arc<ServerConfig>,
+    #[cfg(any(test, feature = "open-pin-test"))]
+    allow_loopback: bool,
+    ui: Mutex<UiState>,
+    /// 사용자가 누른 결정(처리 전).
+    decision: Mutex<Option<bool>>,
+    stop: AtomicBool,
+    conns: AtomicUsize,
+}
+
+impl Shared {
+    fn mode(&self) -> std::sync::MutexGuard<'_, PairingMode<SharedClock>> {
+        self.mode.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn ui(&self) -> std::sync::MutexGuard<'_, UiState> {
+        self.ui.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn peer_allowed(&self, ip: IpAddr) -> bool {
+        #[cfg(any(test, feature = "open-pin-test"))]
+        if self.allow_loopback && ip.is_loopback() {
+            return true;
+        }
+        is_private_addr(ip)
+    }
+
+    /// 모드가 살아 있는지 확인한다. 시간 초과면 그 오류, 이미 끝났으면(취소 등) `Stopped`.
+    fn mode_alive(&self) -> Result<(), End> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(End::Stopped);
+        }
+        let mut m = self.mode();
+        if let Some(e) = m.poll() {
+            return Err(End::Proto(e));
+        }
+        if matches!(m.stage(), Stage::Ended | Stage::Idle) {
+            // 시간 때문에 이미 끝난 모드(접속 수락 루프가 먼저 알아챈 경우 포함)는 2006으로 알린다.
+            return Err(match m.end_reason() {
+                Some(EndReason::Expired | EndReason::SasTimeout) => {
+                    End::Proto(ErrorCode::PairTimeout)
+                }
+                _ => End::Stopped,
+            });
+        }
+        Ok(())
+    }
+}
+
+impl Conn {
+    /// TLS 핸드셰이크, ALPN·피어 인증서·exporter 확인. 실패하면 모드에는 영향이 없다.
+    fn handshake(sh: &Shared, tcp: TcpStream) -> Result<Conn, String> {
+        tcp.set_nonblocking(false).map_err(|e| e.to_string())?;
+        tcp.set_nodelay(true).ok();
+        let conn = ServerConnection::new(sh.tls_cfg.clone()).map_err(|e| e.to_string())?;
+        let mut tls = StreamOwned::new(conn, tcp);
+        let deadline = Instant::now() + sh.timing.handshake;
+        while tls.conn.is_handshaking() {
+            if sh.stop.load(Ordering::Relaxed) {
+                return Err("중지".into());
+            }
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or("핸드셰이크 시간 초과")?;
+            let t = left.min(SLICE);
+            tls.sock
+                .set_read_timeout(Some(t))
+                .map_err(|e| e.to_string())?;
+            tls.sock
+                .set_write_timeout(Some(t))
+                .map_err(|e| e.to_string())?;
+            match tls.conn.complete_io(&mut tls.sock) {
+                Ok(_) => {}
+                Err(e) if is_timeout(&e) => {}
+                Err(e) => return Err(format!("핸드셰이크 실패: {e}")),
+            }
+        }
+        if tls.conn.alpn_protocol() != Some(ALPN_PAIR) {
+            return Err("ALPN lb-pair/1 아님".into());
+        }
+        let cert = tls
+            .conn
+            .peer_certificates()
+            .and_then(|c| c.first())
+            .ok_or("상대 인증서 없음")?;
+        let peer_spki = spki_of_cert(cert)?;
+        let mut exporter = [0u8; EXPORTER_LEN];
+        tls.conn
+            .export_keying_material(&mut exporter, EXPORTER_LABEL.as_bytes(), None)
+            .map_err(|e| format!("exporter 실패: {e}"))?;
+        tls.sock
+            .set_write_timeout(Some(sh.timing.write))
+            .map_err(|e| e.to_string())?;
+        Ok(Conn {
+            tls,
+            rbuf: Vec::new(),
+            frame_start: None,
+            hdr_at: None,
+            last_rid: None,
+            peer_id: None,
+            peer_spki,
+            exporter,
+        })
+    }
+
+    /// 프레임 하나를 보낸다. 반환: 쓴 request_id.
+    fn send(&mut self, sh: &Shared, t: MsgType, flags: Flags, msg: &Message) -> Result<u64, End> {
+        let body = msg.encode().map_err(End::Proto)?;
+        let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
+        let frame = encode_frame(t, flags, sh.my_id, rid, &body).map_err(End::Proto)?;
+        self.tls.write_all(&frame).map_err(|_| End::Io)?;
+        self.tls.flush().map_err(|_| End::Io)?;
+        Ok(rid)
+    }
+
+    /// 오류를 알리고(가능하면) 닫는다. 실패는 무시한다.
+    fn send_error(&mut self, sh: &Shared, code: ErrorCode, in_reply_to: u64) {
+        let m = Message::Error(ErrorMsg::new(code, in_reply_to, code.name()));
+        let _ = self.send(sh, MsgType::Error, Flags::control(), &m);
+    }
+
+    fn close(&mut self) {
+        self.tls.conn.send_close_notify();
+        let _ = self.tls.flush();
+        let _ = self.tls.sock.shutdown(std::net::Shutdown::Both);
+    }
+
+    /// 버퍼에서 프레임 하나를 꺼낸다(헤더 검사는 본문을 읽기 전에, 규격 1.4).
+    fn try_extract(&mut self, state: ConnState) -> Result<Option<(Header, Message)>, End> {
+        if self.rbuf.is_empty() {
+            return Ok(None);
+        }
+        let h = match Header::decode(&self.rbuf) {
+            Ok(h) => h,
+            Err(lb_core::frame::FrameError::Incomplete { .. }) => return Ok(None),
+            Err(lb_core::frame::FrameError::Protocol(c)) => return Err(End::Proto(c)),
+        };
+        if self.hdr_at.is_none() {
+            self.hdr_at = Some(Instant::now());
+        }
+        let t = h.validate(state).map_err(End::Proto)?;
+        let total = lb_core::frame::HEADER_LEN + h.length as usize;
+        if self.rbuf.len() < total {
+            return Ok(None);
+        }
+        let payload: Vec<u8> = self.rbuf[lb_core::frame::HEADER_LEN..total].to_vec();
+        self.rbuf.drain(..total);
+        self.hdr_at = None;
+        self.frame_start = if self.rbuf.is_empty() {
+            None
+        } else {
+            Some(Instant::now())
+        };
+        if let Some(l) = self.last_rid {
+            if h.request_id <= l {
+                return Err(End::Proto(ErrorCode::RequestIdReused));
+            }
+        }
+        self.last_rid = Some(h.request_id);
+        if let Some(pid) = self.peer_id {
+            if h.sender_id != pid {
+                return Err(End::Proto(ErrorCode::Malformed));
+            }
+        }
+        let m = Message::decode_frame(t, h.flags, &payload).map_err(End::Proto)?;
+        Ok(Some((h, m)))
+    }
+
+    /// 한 조각(최대 `SLICE`) 읽어 보고 프레임이 완성됐으면 돌려준다. 프레임 도중의 시간 제한
+    /// (헤더 5초, 본문 10초)도 여기서 본다. 유휴 시간은 호출 측이 본다.
+    fn poll_frame(
+        &mut self,
+        sh: &Shared,
+        state: ConnState,
+    ) -> Result<Option<(Header, Message)>, End> {
+        loop {
+            if let Some(f) = self.try_extract(state)? {
+                return Ok(Some(f));
+            }
+            let now = Instant::now();
+            if let Some(hdr_at) = self.hdr_at {
+                if now.duration_since(hdr_at) > sh.timing.body {
+                    return Err(End::Proto(ErrorCode::Timeout));
+                }
+            } else if let Some(fs) = self.frame_start {
+                if now.duration_since(fs) > sh.timing.header {
+                    return Err(End::Proto(ErrorCode::Timeout));
+                }
+            }
+            self.tls
+                .sock
+                .set_read_timeout(Some(SLICE))
+                .map_err(|_| End::Io)?;
+            let mut tmp = [0u8; 2048];
+            match self.tls.read(&mut tmp) {
+                Ok(0) => return Err(End::Io),
+                Ok(n) => {
+                    if self.rbuf.is_empty() {
+                        self.frame_start = Some(Instant::now());
+                    }
+                    if self.rbuf.len() + n > RBUF_CAP {
+                        return Err(End::Proto(ErrorCode::FrameTooLarge));
+                    }
+                    self.rbuf.extend_from_slice(&tmp[..n]);
+                }
+                Err(e) if is_timeout(&e) => return Ok(None),
+                Err(_) => return Err(End::Io),
+            }
+        }
+    }
+
+    /// 프레임을 기다린다. `idle` 안에 첫 바이트가 안 오면 `ERR_TIMEOUT`. `watch_mode`면 기다리는
+    /// 동안 모드 만료·취소도 확인한다.
+    fn read_frame(
+        &mut self,
+        sh: &Shared,
+        state: ConnState,
+        idle: Duration,
+        watch_mode: bool,
+    ) -> Result<(Header, Message), End> {
+        let start = Instant::now();
+        loop {
+            if watch_mode {
+                sh.mode_alive()?;
+            } else if sh.stop.load(Ordering::Relaxed) {
+                return Err(End::Stopped);
+            }
+            if let Some(f) = self.poll_frame(sh, state)? {
+                return Ok(f);
+            }
+            if self.frame_start.is_none() && start.elapsed() > idle {
+                return Err(End::Proto(ErrorCode::Timeout));
+            }
+        }
+    }
+}
+
+/// 예상 밖의 메시지가 왔을 때 끝내는 방식.
+fn unexpected(m: &Message) -> End {
+    match m {
+        Message::Bye(_) => End::Io,
+        Message::Error(e) => {
+            End::Quiet(ErrorCode::from_code(e.code).unwrap_or(ErrorCode::Internal))
+        }
+        Message::PairReject(_) => End::Quiet(ErrorCode::PairRejected),
+        // 순서가 틀린 PAIR_*, 같은 유형 반복 등.
+        _ => End::Proto(ErrorCode::Malformed),
+    }
+}
+
+/// 페어링이 끝나 저장된 결과.
+struct Registered {
+    rec: DeviceRecord,
+    relay_key: [u8; 32],
+}
+
+/// PAIR_REQUEST부터 양쪽 확인·저장까지.
+fn pair_flow(sh: &Shared, c: &mut Conn) -> Result<Registered, End> {
+    let idle = sh.timing.idle;
+    // 1. PAIR_REQUEST
+    let (h, msg) = c.read_frame(sh, ConnState::PairingPreAuth, idle, true)?;
+    let Message::PairRequest(req) = msg else {
+        return Err(unexpected(&msg));
+    };
+    let new_id = uuid_to_bytes(&req.device_id).ok_or(End::Proto(ErrorCode::Malformed))?;
+    if h.sender_id != new_id || new_id == sh.my_id {
+        return Err(End::Proto(ErrorCode::Malformed));
+    }
+    c.peer_id = Some(new_id);
+    let spki_new = req.decode_fields().map_err(End::Proto)?;
+    // PAIR 공개키 == 이 연결의 TLS 인증서 공개키(4.2). 다르면 2001, 코드 실패 횟수에는 세지 않는다.
+    let bound = bind_pair_key(&spki_new, &c.peer_spki).map_err(End::Proto)?;
+    let peer_name = clean_peer_name(&req.name);
+    let peer_platform = match req.platform {
+        Platform::Android => "android",
+        Platform::Macos => "macos",
+        Platform::Windows => "windows",
+    };
+    sh.mode().on_pair_request(&bound).map_err(End::Proto)?;
+    sh.ui().peer_name = Some(peer_name.clone());
+
+    // 2. PAIR_ACCEPT(커밋만 싣는다)
+    let spki_me = sh.id.spki_der.clone();
+    let nonce_b: [u8; 16] = rand_bytes().map_err(|_| End::Proto(ErrorCode::Internal))?;
+    let commit_b = commit_nonce_b(&nonce_b, &spki_me);
+    let accept = Message::PairAccept(PairAccept {
+        device_id: sh.my_id_str.clone(),
+        name: sh.my_name.clone(),
+        platform: sh.my_platform,
+        public_key: STANDARD.encode(&spki_me),
+        key_alg: KeyAlg::P256,
+        commit_b: b64_encode(&commit_b),
+        relay_uid: None,
+        ts: None,
+    });
+    c.send(sh, MsgType::PairAccept, Flags::control(), &accept)?;
+
+    // 3. PAIR_REVEAL(nonce_a + 코드 증거)
+    let (_h, msg) = c.read_frame(sh, ConnState::PairingPreAuth, idle, true)?;
+    let Message::PairReveal(rv) = msg else {
+        return Err(unexpected(&msg));
+    };
+    let (nonce_a, proof) = rv.decode_from_new().map_err(End::Proto)?;
+    let exporter = c.exporter;
+    let fp_me = fingerprint(&spki_me);
+    let valid = verify_pair_code_proof(
+        &sh.code,
+        &ProofInput {
+            device_id_new: &new_id,
+            commit_b: &commit_b,
+            nonce_a: &nonce_a,
+            spki_new: &spki_new,
+            fp_existing: &fp_me,
+            tls_exporter: &exporter,
+        },
+        &proof,
+    );
+    let binding = SessionBinding {
+        spki_new: &spki_new,
+        spki_existing: &spki_me,
+        nonce_a: &nonce_a,
+        nonce_b: &nonce_b,
+        device_id_new: &new_id,
+        device_id_existing: &sh.my_id,
+        tls_exporter: &exporter,
+    };
+    // SAS는 상태기계가 SAS 단계로 넘어가기 전에 준비해 둔다(화면이 단계만 보고 숫자를 못 읽는 틈이
+    // 없도록). 증거가 틀리면 바로 버린다. 화면에는 SAS 단계에서만 나간다.
+    {
+        let mut ui = sh.ui();
+        ui.sas = valid.then(|| compute_sas(&binding).digits());
+        ui.sas_since = sh.clock.now_ms();
+    }
+    {
+        let mut m = sh.mode();
+        let r = m.on_code_proof(valid);
+        let failures = m.code_failures();
+        drop(m);
+        if let Err(e) = r {
+            let mut ui = sh.ui();
+            ui.sas = None;
+            ui.notice = notice_for(e, failures);
+            return Err(End::Proto(e));
+        }
+    }
+    // 코드는 이 시점에 소진됐다. nonce_b를 공개한다.
+    c.send(
+        sh,
+        MsgType::PairReveal,
+        Flags::control(),
+        &Message::PairReveal(PairReveal::from_existing_device(&nonce_b)),
+    )?;
+    let my_sig = sh
+        .id
+        .sign_p256(&confirm_sign_target(Role::Existing, &binding))
+        .map_err(|_| End::Proto(ErrorCode::Internal))?;
+    sh.ui().notice = None;
+
+    // 4. 사람이 숫자를 비교하는 동안: 사용자 결정과 상대 PAIR_CONFIRM을 함께 기다린다.
+    let mut local_sent = false;
+    let mut peer_seen = false;
+    loop {
+        sh.mode_alive()?;
+        let dec = if local_sent {
+            None
+        } else {
+            sh.decision.lock().unwrap_or_else(|e| e.into_inner()).take()
+        };
+        if let Some(same) = dec {
+            let r = sh.mode().on_local_sas_decision(same);
+            match r {
+                Err(ErrorCode::PairSasMismatch) => {
+                    // "달라요": sas_ok:false를 보내고 즉시 중단한다(서명 없음).
+                    let m = Message::PairConfirm(PairConfirm {
+                        sas_ok: false,
+                        signature: String::new(),
+                    });
+                    let _ = c.send(sh, MsgType::PairConfirm, Flags::control(), &m);
+                    return Err(End::Quiet(ErrorCode::PairSasMismatch));
+                }
+                Err(e) => return Err(End::Proto(e)),
+                Ok(p) => {
+                    let m = Message::PairConfirm(PairConfirm {
+                        sas_ok: true,
+                        signature: b64_encode(&my_sig),
+                    });
+                    c.send(sh, MsgType::PairConfirm, Flags::control(), &m)?;
+                    local_sent = true;
+                    sh.ui().decided = Some(true);
+                    if p == Progress::Completed {
+                        break;
+                    }
+                }
+            }
+        }
+        match c.poll_frame(sh, ConnState::PairingPreAuth)? {
+            None => {}
+            Some((_h, Message::PairConfirm(pc))) => {
+                if peer_seen {
+                    return Err(End::Proto(ErrorCode::Malformed));
+                }
+                let verified = verify_peer_confirm(&RingVerifier, Role::New, &binding, &pc);
+                let r = sh.mode().on_peer_confirm(verified);
+                match r {
+                    Err(ErrorCode::PairSasMismatch) => {
+                        return Err(End::Quiet(ErrorCode::PairSasMismatch))
+                    }
+                    Err(e) => return Err(End::Proto(e)),
+                    Ok(p) => {
+                        peer_seen = true;
+                        if p == Progress::Completed {
+                            break;
+                        }
+                    }
+                }
+            }
+            Some((_h, other)) => return Err(unexpected(&other)),
+        }
+    }
+
+    // 5. 양쪽 확인 완료: 이제야 저장한다(성공했을 때만).
+    sh.ui().finishing = true;
+    let relay_key: [u8; 32] = rand_bytes().map_err(|_| End::Proto(ErrorCode::Internal))?;
+    let prev = sh
+        .store
+        .devices()
+        .ok()
+        .and_then(|v| v.into_iter().find(|d| d.device_id == req.device_id));
+    let rec = DeviceRecord {
+        device_id: uuid_to_string(&new_id),
+        name: peer_name,
+        platform: peer_platform.into(),
+        spki: STANDARD.encode(&spki_new),
+        fp: fingerprint_hex(&spki_new),
+        key_epoch: prev.map(|d| d.key_epoch.saturating_add(1)).unwrap_or(1),
+        paired_at: sh.clock.now_ms(),
+        relay_key_acked: false,
+    };
+    if let Err(e) = sh.store.add_device(rec.clone(), &relay_key) {
+        sh.ui().result = Some(PairResult {
+            ok: false,
+            message: format!("등록 정보를 저장하지 못했어요: {e}"),
+            code: Some(ErrorCode::Internal.code()),
+            warning: None,
+            device: None,
+        });
+        return Err(End::Proto(ErrorCode::Internal));
+    }
+    Ok(Registered { rec, relay_key })
+}
+
+/// RELAY_KEY를 보내고 응답을 확인한다(4.8). 성공하면 `Ok`.
+fn deliver_relay_key(sh: &Shared, c: &mut Conn, reg: &Registered) -> Result<(), String> {
+    let msg = Message::RelayKey(RelayKey {
+        key_epoch: reg.rec.key_epoch,
+        relay_key: b64_encode(&reg.relay_key),
+    });
+    let rid = c
+        .send(sh, MsgType::RelayKey, Flags::control(), &msg)
+        .map_err(|_| "RELAY_KEY를 보내지 못함".to_string())?;
+    let (_h, reply) = c
+        .read_frame(sh, ConnState::PairingConfirmed, sh.timing.ack, false)
+        .map_err(|e| match e {
+            End::Quiet(c) | End::Proto(c) => format!("상대 응답 오류({c})"),
+            End::Io => "상대가 응답 없이 연결을 닫음".into(),
+            End::Stopped => "중지됨".into(),
+        })?;
+    match reply {
+        Message::RelayKeyAck(a) if a.ok && a.in_reply_to == rid => Ok(()),
+        Message::RelayKeyAck(_) => Err("상대가 중계 키를 받지 않았다고 응답함".into()),
+        Message::Error(e) => Err(format!("상대가 오류로 응답함({})", e.code)),
+        _ => Err("예상과 다른 응답".into()),
+    }
+}
+
+fn serve(sh: &Arc<Shared>, tcp: TcpStream) {
+    let Ok(mut c) = Conn::handshake(sh, tcp) else {
+        return;
+    };
+    // 연결 자리 확인: 모드가 아니면 2007, 이미 진행 중이면 2009. 이 연결은 모드 상태를 바꾸지 않는다.
+    let opened = sh.mode().open_connection();
+    if let Err(code) = opened {
+        c.send_error(sh, code, 0);
+        c.close();
+        return;
+    }
+    let flow = pair_flow(sh, &mut c);
+    match flow {
+        Ok(reg) => {
+            let ack = deliver_relay_key(sh, &mut c, &reg);
+            let mut rec = reg.rec.clone();
+            let mut warning = None;
+            match ack {
+                Ok(()) => {
+                    if sh.store.mark_relay_key_acked(&rec.device_id).is_ok() {
+                        rec.relay_key_acked = true;
+                    }
+                }
+                Err(why) => {
+                    warning = Some(format!(
+                        "기기는 등록됐지만 인터넷 중계용 보안 키를 폰이 받았는지 확인하지 못했어요({why}). 같은 Wi-Fi에서는 정상 사용할 수 있어요. 인터넷으로 보내기를 쓰려면 폰을 삭제하고 다시 등록해 주세요."
+                    ));
+                }
+            }
+            let _ = c.send(
+                sh,
+                MsgType::Bye,
+                Flags::control(),
+                &Message::Bye(lb_core::message::Bye {
+                    reason: Some("paired".into()),
+                }),
+            );
+            let mut ui = sh.ui();
+            ui.result = Some(PairResult {
+                ok: true,
+                message: format!("'{}'을(를) 등록했어요.", rec.name),
+                code: None,
+                warning,
+                device: Some(DeviceView::from(&rec)),
+            });
+        }
+        Err(end) => {
+            match &end {
+                End::Proto(code) => c.send_error(sh, *code, 0),
+                End::Stopped => {
+                    let _ = c.send(
+                        sh,
+                        MsgType::Bye,
+                        Flags::control(),
+                        &Message::Bye(lb_core::message::Bye {
+                            reason: Some("cancelled".into()),
+                        }),
+                    );
+                }
+                _ => {}
+            }
+            if let Some(code) = end.code() {
+                sh.ui().last_error = Some(code);
+            }
+        }
+    }
+    // 코드 증거 통과 전에 끊기면 모드는 계속(대기), 통과 뒤면 모드가 끝난다(상태기계가 판단).
+    sh.mode().on_connection_closed();
+    c.close();
+}
+
+// ───────────────────────── 세션(모드 하나) ─────────────────────────
+
+/// 페어링 모드 하나. 만들면 모드가 켜지고(코드 생성·포트 열기·mDNS 광고), 끝나거나 [`cancel`](Self::cancel)·
+/// 드롭하면 모두 정리된다. 같은 값으로 다시 시작할 수 없다(새 코드는 새 세션).
+pub struct PairSession {
+    sh: Arc<Shared>,
+    accept: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl PairSession {
+    /// 시스템 시계로 시작.
+    pub fn start(store: Arc<AppStore>, opts: PairOptions) -> Result<(Self, PairInfo), String> {
+        Self::start_with_clock(store, opts, Arc::new(SystemClock))
+    }
+
+    pub fn start_with_clock(
+        store: Arc<AppStore>,
+        opts: PairOptions,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Result<(Self, PairInfo), String> {
+        let (id, my_id_str, my_name) = store.load_or_create_identity(&default_device_name())?;
+        let id = Arc::new(id);
+        let count = store.device_count()?;
+        if count >= lb_core::pair_state::MAX_DEVICES {
+            return Err(end_message(EndReason::DeviceLimit).into());
+        }
+        let my_id = uuid_to_bytes(&my_id_str).ok_or("저장된 기기 ID가 UUID 형식이 아님")?;
+        let host = opts.host.or_else(detect_local_ip).ok_or(
+            "같은 Wi-Fi 주소를 찾지 못했어요. 노트북이 Wi-Fi(또는 같은 공유기)에 연결돼 있는지 확인해 주세요.",
+        )?;
+
+        let code = encode_code(&rand_bytes::<10>()?);
+        let tls_cfg = pair_server_config(&id)?;
+        let listener = bind_listener(opts.port)?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+
+        let shared_clock = SharedClock(clock);
+        let mut mode = PairingMode::new(shared_clock.clone(), count);
+        mode.start().map_err(|e| e.name().to_string())?;
+        let started_ms = shared_clock.now_ms();
+        let fp_hex = id.fingerprint_hex();
+
+        let platform = if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else {
+            Platform::Windows
+        };
+        let adv = if opts.advertise_mdns {
+            let params = TxtParams {
+                device_id: &my_id_str,
+                fp_hex: &fp_hex,
+                name: &my_name,
+                platform: if platform == Platform::Macos {
+                    "macos"
+                } else {
+                    "windows"
+                },
+                pairing: true,
+                features: &[],
+                relay_enabled: false,
+            };
+            Advertiser::start_with(&params, port).ok()
+        } else {
+            None
+        };
+
+        let exp_secs = started_ms / 1000 + PAIR_MODE_MS / 1000;
+        let host_s = host.to_string();
+        let payload = qr_payload(&my_id_str, &fp_hex, &host_s, port, &code, exp_secs);
+        let info = PairInfo {
+            code_display: lb_core::pairing::display_code(&code).ok_or("코드 표기 오류")?,
+            addr: SocketAddr::new(host, port).to_string(),
+            host: host_s,
+            port,
+            device_id: my_id_str.clone(),
+            fp: fp_hex,
+            expires_at: exp_secs,
+            qr_svg: qr_svg(&payload)?,
+            mdns: adv.is_some(),
+        };
+
+        let ids = store.request_ids()?;
+        let sh = Arc::new(Shared {
+            mode: Mutex::new(mode),
+            clock: shared_clock,
+            started_ms,
+            code,
+            id,
+            my_id,
+            my_id_str,
+            my_name,
+            my_platform: platform,
+            store,
+            ids,
+            timing: opts.timing,
+            tls_cfg,
+            #[cfg(any(test, feature = "open-pin-test"))]
+            allow_loopback: opts.allow_loopback,
+            ui: Mutex::new(UiState {
+                sas: None,
+                sas_since: 0,
+                finishing: false,
+                decided: None,
+                peer_name: None,
+                notice: None,
+                last_error: None,
+                result: None,
+            }),
+            decision: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            conns: AtomicUsize::new(0),
+        });
+        let sh2 = sh.clone();
+        let handle = std::thread::Builder::new()
+            .name("lb-pair-accept".into())
+            .spawn(move || accept_loop(sh2, listener, adv))
+            .map_err(|e| format!("스레드 시작 실패: {e}"))?;
+        Ok((
+            PairSession {
+                sh,
+                accept: Mutex::new(Some(handle)),
+            },
+            info,
+        ))
+    }
+
+    /// 지금 상태(시간 경과 반영).
+    pub fn status(&self) -> PairStatus {
+        let sh = &self.sh;
+        let (stage, reason, failures) = {
+            let mut m = sh.mode();
+            let _ = m.poll();
+            (m.stage(), m.end_reason(), m.code_failures())
+        };
+        let now = sh.clock.now_ms();
+        let ui = sh.ui();
+        let decided_pending = sh.decision.lock().map(|d| d.is_some()).unwrap_or(false);
+        let mode_remaining = match stage {
+            Stage::Listening | Stage::Connected | Stage::AwaitingReveal => {
+                let el = now.saturating_sub(sh.started_ms);
+                (PAIR_MODE_MS.saturating_sub(el) as f64 / 1000.0).ceil() as u32
+            }
+            _ => 0,
+        };
+        let sas_remaining = if stage == Stage::AwaitingSas {
+            let el = now.saturating_sub(ui.sas_since);
+            (SAS_TIMEOUT_MS.saturating_sub(el) as f64 / 1000.0).ceil() as u32
+        } else {
+            0
+        };
+        let (state, result): (&'static str, Option<PairResult>) = match stage {
+            Stage::Idle => ("idle", None),
+            Stage::Listening => ("listening", None),
+            Stage::Connected => ("connected", None),
+            Stage::AwaitingReveal => ("checking", None),
+            Stage::AwaitingSas => ("sas", None),
+            Stage::Ended => match (reason, &ui.result) {
+                (_, Some(r)) => (if r.ok { "done" } else { "failed" }, Some(r.clone())),
+                (Some(EndReason::Completed), None) => ("finishing", None),
+                (r, None) => {
+                    let r = r.unwrap_or(EndReason::ConnectionLost);
+                    (
+                        "failed",
+                        Some(PairResult {
+                            ok: false,
+                            message: end_message(r).into(),
+                            code: reason_code(r).or(ui.last_error).map(|c| c.code()),
+                            warning: None,
+                            device: None,
+                        }),
+                    )
+                }
+            },
+        };
+        let can_decide = stage == Stage::AwaitingSas && ui.decided.is_none() && !decided_pending;
+        PairStatus {
+            state,
+            mode_remaining_secs: mode_remaining,
+            sas: if stage == Stage::AwaitingSas || state == "finishing" {
+                ui.sas.clone()
+            } else {
+                None
+            },
+            sas_remaining_secs: sas_remaining,
+            can_decide,
+            decided: ui.decided,
+            failures,
+            max_failures: MAX_CODE_FAILURES,
+            peer_name: ui.peer_name.clone(),
+            notice: ui.notice.clone(),
+            result,
+        }
+    }
+
+    /// 사용자의 "같아요(true)/달라요(false)". SAS 단계에서만, 한 번만 받는다.
+    pub fn decide_sas(&self, same: bool) -> Result<(), String> {
+        let sh = &self.sh;
+        {
+            let mut m = sh.mode();
+            let _ = m.poll();
+            if m.stage() != Stage::AwaitingSas {
+                return Err("지금은 누를 수 없어요".into());
+            }
+        }
+        let mut ui = sh.ui();
+        if ui.decided.is_some() {
+            return Err("이미 눌렀어요".into());
+        }
+        let mut d = sh.decision.lock().unwrap_or_else(|e| e.into_inner());
+        if d.is_some() {
+            return Err("이미 눌렀어요".into());
+        }
+        *d = Some(same);
+        if !same {
+            ui.decided = Some(false);
+        }
+        Ok(())
+    }
+
+    /// 모드를 끈다: 코드 폐기, 포트·광고 정리, 진행 중 연결 중단. 끝날 때까지 잠깐 기다린다.
+    pub fn cancel(&self) {
+        self.sh.mode().cancel();
+        self.stop_threads();
+    }
+
+    fn stop_threads(&self) {
+        self.sh.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.accept.lock().ok().and_then(|mut g| g.take()) {
+            let _ = h.join();
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        while self.sh.conns.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// 지금 처리 중인 TCP 연결 수(시험용 관찰).
+    pub fn active_connections(&self) -> usize {
+        self.sh.conns.load(Ordering::SeqCst)
+    }
+
+    /// 모드가 끝났는지(성공·실패·취소 모두).
+    pub fn is_ended(&self) -> bool {
+        let mut m = self.sh.mode();
+        !m.is_active()
+    }
+}
+
+impl Drop for PairSession {
+    fn drop(&mut self) {
+        // 앱 종료·화면 이탈: 모드를 즉시 끝낸다(코드 폐기, 4.3).
+        self.cancel();
+    }
+}
+
+fn bind_listener(port: u16) -> Result<TcpListener, String> {
+    if port != 0 {
+        return TcpListener::bind(("0.0.0.0", port)).map_err(|e| format!("포트 열기 실패: {e}"));
+    }
+    TcpListener::bind(("0.0.0.0", PREFERRED_PORT))
+        .or_else(|_| TcpListener::bind(("0.0.0.0", 0)))
+        .map_err(|e| format!("포트 열기 실패: {e}"))
+}
+
+fn accept_loop(sh: Arc<Shared>, listener: TcpListener, adv: Option<Advertiser>) {
+    while !sh.stop.load(Ordering::Relaxed) {
+        // 모드가 끝나면(만료·코드 5회·완료·취소) 더 받지 않는다.
+        if !sh.mode().is_active() {
+            break;
+        }
+        match listener.accept() {
+            Ok((tcp, from)) => {
+                if !sh.peer_allowed(from.ip()) {
+                    // 사설 주소가 아니면 TLS 전에 그냥 끊는다(규격 4.3).
+                    drop(tcp);
+                    continue;
+                }
+                if sh.conns.fetch_add(1, Ordering::SeqCst) >= MAX_CONNS {
+                    sh.conns.fetch_sub(1, Ordering::SeqCst);
+                    drop(tcp);
+                    continue;
+                }
+                let sh2 = sh.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("lb-pair-conn".into())
+                    .spawn(move || {
+                        serve(&sh2, tcp);
+                        sh2.conns.fetch_sub(1, Ordering::SeqCst);
+                    });
+                if spawned.is_err() {
+                    sh.conns.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    drop(listener);
+    drop(adv);
+}
+
+#[cfg(test)]
+#[path = "pair_tests.rs"]
+mod tests;

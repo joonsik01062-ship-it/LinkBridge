@@ -1,7 +1,7 @@
 //! 지문 고정 mTLS: TLS 1.3 전용, ALPN `lb/1`. 인증서 체인/이름은 보지 않고 SPKI 지문만 본다.
 use crate::{
     cert::{spki_of_cert, Identity},
-    ALPN_LB,
+    ALPN_LB, ALPN_PAIR,
 };
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{ring, CryptoProvider, WebPkiSupportedAlgorithms};
@@ -140,6 +140,26 @@ pub(crate) fn server_config_inner(
     id: &Identity,
     pinned_client_fp: Option<[u8; 32]>,
 ) -> Result<Arc<ServerConfig>, String> {
+    build_server_config(id, pinned_client_fp, ALPN_LB)
+}
+
+/// 페어링 연결(ALPN `lb-pair/1`)용 서버 설정(규격 4.5). 이 ALPN에서는 상대(새 기기) 지문을
+/// **미리 고정하지 않는다**(코드 증거 + SAS로 확인, 4.3). 그래서 클라이언트 인증서는 필수이고 P-256
+/// 키인지만 보며, ALPN은 `lb-pair/1` 하나뿐이라 이 설정으로는 `lb/1` 연결이 성립하지 않는다.
+/// 세션 재개·티켓은 끈다(매 연결마다 클라이언트 인증서와 exporter가 새로 정해지도록).
+pub(crate) fn pair_server_config(id: &Identity) -> Result<Arc<ServerConfig>, String> {
+    let mut c = Arc::try_unwrap(build_server_config(id, None, ALPN_PAIR)?)
+        .map_err(|_| "내부 오류: 설정 공유".to_string())?;
+    c.send_tls13_tickets = 0;
+    c.session_storage = Arc::new(rustls::server::NoServerSessionStorage {});
+    Ok(Arc::new(c))
+}
+
+fn build_server_config(
+    id: &Identity,
+    pinned_client_fp: Option<[u8; 32]>,
+    alpn: &[u8],
+) -> Result<Arc<ServerConfig>, String> {
     let p = provider();
     let v = Arc::new(PinClientVerifier {
         pin: pinned_client_fp,
@@ -151,7 +171,7 @@ pub(crate) fn server_config_inner(
         .with_client_cert_verifier(v)
         .with_single_cert(id.rustls_chain(), id.rustls_key())
         .map_err(|e| e.to_string())?;
-    c.alpn_protocols = vec![ALPN_LB.to_vec()];
+    c.alpn_protocols = vec![alpn.to_vec()];
     Ok(Arc::new(c))
 }
 

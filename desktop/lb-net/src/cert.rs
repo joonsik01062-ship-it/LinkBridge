@@ -58,6 +58,19 @@ impl Identity {
     pub fn fingerprint_hex(&self) -> String {
         lb_core::pairing::fingerprint_hex(&self.spki_der)
     }
+    /// ECDSA P-256(SHA-256) 서명, 결과는 고정 64바이트 r||s(규격 4.2). PAIR_CONFIRM 서명에 쓴다.
+    /// TLS 키와 같은 키다.
+    pub fn sign_p256(&self, msg: &[u8]) -> Result<[u8; 64], String> {
+        use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = ring::rand::SystemRandom::new();
+        let kp = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &self.key_pkcs8, &rng)
+            .map_err(|_| "서명 키를 읽지 못함".to_string())?;
+        let sig = kp.sign(&rng, msg).map_err(|_| "서명 실패".to_string())?;
+        sig.as_ref()
+            .try_into()
+            .map_err(|_| "서명 길이 오류".to_string())
+    }
+
     /// 보안 저장소에 넣기 위한 키 바이트(호출처가 로그에 찍지 말 것).
     pub(crate) fn key_bytes(&self) -> &[u8] {
         &self.key_pkcs8
@@ -87,9 +100,35 @@ pub fn spki_of_cert(cert_der: &[u8]) -> Result<Vec<u8>, String> {
     Ok(spki.to_vec())
 }
 
+/// ECDSA P-256(SHA-256) 서명 검증. `spki_der`는 P-256 SPKI(91바이트), `sig_rs`는 64바이트 r||s.
+pub fn verify_p256(spki_der: &[u8], msg: &[u8], sig_rs: &[u8; 64]) -> bool {
+    use ring::signature::{UnparsedPublicKey, ECDSA_P256_SHA256_FIXED};
+    if !lb_core::pairing::is_p256_spki(spki_der) {
+        return false;
+    }
+    // 고정 접두 26바이트 뒤가 비압축 점(0x04 || X || Y, 65바이트)이다.
+    UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &spki_der[26..])
+        .verify(msg, sig_rs)
+        .is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_and_verify_roundtrip_and_tamper() {
+        let id = Identity::generate("t").unwrap();
+        let other = Identity::generate("o").unwrap();
+        let sig = id.sign_p256(b"hello").unwrap();
+        assert!(verify_p256(&id.spki_der, b"hello", &sig));
+        assert!(!verify_p256(&id.spki_der, b"hellp", &sig));
+        assert!(!verify_p256(&other.spki_der, b"hello", &sig));
+        let mut bad = sig;
+        bad[10] ^= 1;
+        assert!(!verify_p256(&id.spki_der, b"hello", &bad));
+        assert!(!verify_p256(&id.spki_der[..90], b"hello", &sig));
+    }
 
     #[test]
     fn accepts_generated_cert() {

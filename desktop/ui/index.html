@@ -18,21 +18,49 @@
     <section id="devices" class="view">
       <h2>기기</h2>
       <p class="status"><span class="dot off"></span>연결된 기기 없음 (연결 상태 표시는 준비 중)</p>
-      <button id="pair-btn" disabled title="준비 중: 폰 연결(페어링)은 아직 동작하지 않습니다">폰 연결 (준비 중)</button>
-      <div id="pair-panel" hidden>
-        <div class="card">
-          <h3>1. QR 코드</h3>
-          <div class="placeholder" aria-label="QR 표시 자리">QR 표시 자리</div>
-          <p class="note">준비 중: 폰 연결(페어링)은 아직 동작하지 않습니다. 이 화면은 자리만 보여 줍니다.</p>
-        </div>
-        <div class="card">
-          <h3>2. 확인 숫자 6자리</h3>
-          <div class="placeholder big" aria-label="확인 숫자 자리">- - - - - -</div>
-          <div class="row">
-            <button disabled>같아요 (준비 중)</button>
-            <button disabled>달라요 (준비 중)</button>
+      <div class="card" id="pair-card">
+        <h3>폰 등록하기</h3>
+        <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다리고, 이 화면을 벗어나거나 앱을 끄면 바로 멈춰요.</p>
+        <button id="pair-start">페어링 시작</button>
+        <p id="pair-startmsg" class="note warn" hidden></p>
+        <div id="pair-run" hidden>
+          <ol class="steps pair-steps" id="pair-steps">
+            <li data-s="wait">폰을 기다리는 중</li>
+            <li data-s="conn">폰이 연결됨</li>
+            <li data-s="check">코드 확인</li>
+            <li data-s="sas">숫자 확인</li>
+            <li data-s="save">등록 완료</li>
+          </ol>
+          <div id="pair-wait" class="pair-wait">
+            <div class="pair-qr" id="pair-qr" role="img" aria-label="폰으로 찍는 QR 코드"></div>
+            <div class="pair-info">
+              <p><b>방법 1. QR로 등록</b> (제일 쉬워요)<br>폰의 LinkBridge 앱에서 <b>기기 추가</b>를 누르고 이 QR을 찍어 주세요.</p>
+              <p><b>방법 2. 코드를 직접 입력</b><br>QR이 안 되면 폰에 아래 코드와 주소를 입력하세요.</p>
+              <div class="pair-code" id="pair-code" aria-label="등록 코드">-</div>
+              <p>주소 <code id="pair-addr">-</code></p>
+              <p class="note" id="pair-mdns"></p>
+              <p class="pair-time">코드 사용 가능 시간 <b id="pair-time">-</b></p>
+            </div>
           </div>
+          <div id="pair-sas-box" class="pair-sas-box" hidden>
+            <p><b>폰 화면에도 같은 숫자 6개가 떠 있는지 확인하세요.</b><br>숫자가 같을 때만 [같아요]를 누르세요. 다르거나 모르는 기기가 끼어든 것 같으면 [달라요]를 누르세요.</p>
+            <div class="pair-sas" id="pair-sas" aria-live="polite">------</div>
+            <div class="row">
+              <button id="pair-same" disabled>같아요</button>
+              <button id="pair-diff" class="danger" disabled>달라요</button>
+              <span class="note" id="pair-sas-time"></span>
+            </div>
+            <p class="note" id="pair-sas-wait" hidden>폰에서도 [같아요]를 누르면 등록이 끝나요. 잠시 기다려 주세요.</p>
+          </div>
+          <p id="pair-msg" class="pair-msg" role="status"></p>
+          <div class="row"><button id="pair-cancel" class="secondary">그만하기</button></div>
         </div>
+      </div>
+      <div class="card">
+        <h3>등록된 기기 <span class="note" id="dev-count"></span></h3>
+        <ul id="dev-list" class="dev-list"></ul>
+        <p id="dev-empty" class="note">아직 등록된 기기가 없어요.</p>
+        <p class="note">[이 노트북에서 삭제]는 이 노트북의 목록에서만 지워요. 상대 폰에 해제 알림은 아직 보내지 않아요(준비 중). 그래서 폰에서도 이 노트북을 직접 지워 주세요.</p>
       </div>
     </section>
 

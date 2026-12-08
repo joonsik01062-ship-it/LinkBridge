@@ -1,12 +1,105 @@
 //! Tauri 명령. 실제 로직은 lb-net(실험)과 lb-core에 있다. 개인키는 UI로 보내지 않는다.
 use lb_net::{
+    appstore::{AppStore, OsSecrets},
     cert::Identity,
     mdns::{build_txt, Advertiser, TxtParams},
+    pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
     peer::{self, PeerServer},
     store, tls,
 };
 use serde::Serialize;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use tauri::Manager;
+
+/// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
+struct PairApp {
+    store: Result<Arc<AppStore>, String>,
+    session: Mutex<Option<PairSession>>,
+}
+
+impl PairApp {
+    fn store(&self) -> Result<Arc<AppStore>, String> {
+        self.store.clone()
+    }
+    /// 진행 중인 페어링 모드를 끈다(코드 폐기, 포트·광고 정리).
+    fn cancel(&self) {
+        let old = self.session.lock().ok().and_then(|mut g| g.take());
+        if let Some(s) = old {
+            s.cancel();
+        }
+    }
+}
+
+/// 페어링 모드를 켠다. 이미 켜져 있으면 새로 만들지 않는다(코드·시간 초기화 방지, 규격 4.3):
+/// 끝난 모드만 새 코드로 다시 시작할 수 있다.
+#[tauri::command]
+async fn pair_start(app: tauri::State<'_, PairApp>) -> Result<PairInfo, String> {
+    let store = app.store()?;
+    {
+        let mut g = app.session.lock().map_err(|e| e.to_string())?;
+        if let Some(s) = g.as_ref() {
+            if !s.is_ended() {
+                return Err(
+                    "이미 페어링이 진행 중이에요. 끝나거나 [그만하기]를 누른 뒤 다시 시작하세요"
+                        .into(),
+                );
+            }
+        }
+        if let Some(old) = g.take() {
+            old.cancel();
+        }
+    }
+    let (session, info) = tauri::async_runtime::spawn_blocking(move || {
+        PairSession::start(store, PairOptions::default())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *app.session.lock().map_err(|e| e.to_string())? = Some(session);
+    Ok(info)
+}
+
+#[tauri::command]
+fn pair_status(app: tauri::State<PairApp>) -> Result<Option<PairStatus>, String> {
+    Ok(app
+        .session
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .map(|s| s.status()))
+}
+
+/// [같아요]/[달라요]. SAS 숫자가 나온 뒤에만 한 번 받는다.
+#[tauri::command]
+fn pair_decide(app: tauri::State<PairApp>, same: bool) -> Result<(), String> {
+    app.session
+        .lock()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        .ok_or_else(|| "페어링이 진행 중이 아니에요".to_string())?
+        .decide_sas(same)
+}
+
+#[tauri::command]
+fn pair_cancel(app: tauri::State<PairApp>) -> Result<(), String> {
+    app.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+fn devices_list(app: tauri::State<PairApp>) -> Result<Vec<DeviceView>, String> {
+    Ok(app
+        .store()?
+        .devices()?
+        .iter()
+        .map(DeviceView::from)
+        .collect())
+}
+
+/// 이 노트북의 목록에서만 지운다. 상대 폰에 해제(UNPAIR)를 알리는 기능은 아직 없다.
+#[tauri::command]
+fn device_remove(app: tauri::State<PairApp>, device_id: String) -> Result<bool, String> {
+    app.store()?.remove_device(&device_id)
+}
 
 struct Exp {
     identity: Mutex<Option<Identity>>,
@@ -248,9 +341,28 @@ async fn exp_mdns_browse() -> Result<Vec<String>, String> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(Exp::default())
+        .setup(|app| {
+            let store = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| e.to_string())
+                .and_then(|d| AppStore::open(d, Arc::new(OsSecrets)))
+                .map(Arc::new);
+            app.manage(PairApp {
+                store,
+                session: Mutex::new(None),
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            pair_start,
+            pair_status,
+            pair_decide,
+            pair_cancel,
+            devices_list,
+            device_remove,
             exp_generate_cert,
             exp_mtls_demo,
             exp_peer_serve_start,
@@ -263,6 +375,17 @@ pub fn run() {
             exp_mdns_stop,
             exp_mdns_browse
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("앱 실행 오류");
+    app.run(|handle, event| {
+        // 앱 종료·창 닫기: 페어링 모드를 즉시 끝낸다(코드 폐기, 규격 4.3).
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            if let Some(p) = handle.try_state::<PairApp>() {
+                p.cancel();
+            }
+        }
+    });
 }

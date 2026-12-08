@@ -2,11 +2,14 @@
 //! 인증서 생성, 지문 고정 mTLS(TLS 1.3, ALPN `lb/1`), mDNS 광고·탐색.
 //! 로그·반환값에 개인키를 절대 넣지 않는다.
 
+pub mod appstore;
 pub mod cert;
 pub mod mdns;
+pub mod pair;
 pub mod peer;
 pub mod store;
 pub mod tls;
 
 pub const ALPN_LB: &[u8] = b"lb/1";
+pub const ALPN_PAIR: &[u8] = b"lb-pair/1";
 pub const SERVICE_TYPE: &str = "_linkbridge._tcp.local.";
