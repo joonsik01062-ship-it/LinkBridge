@@ -75,7 +75,8 @@ fun ExperimentScreen(onBack: () -> Unit) {
     }
 
     Column(
-        Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+        // 아래 탭 막대에 결과 로그가 가려지지 않도록 아래쪽 여백을 넉넉히 둔다.
+        Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row { TextButton(onClick = onBack) { Text(stringResource(R.string.exp_back)) } }
