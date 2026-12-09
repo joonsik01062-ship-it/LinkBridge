@@ -1,0 +1,633 @@
+//! 노트북이 "보여 주는 쪽(source)"일 때(5단계, 규격 2.7): 폰이 보낸 화면 공유 시작 요청을 받아 화면을 JPEG로 보내고, 폰이 보낸 입력(INPUT_EVENT)을 노트북에 넣는다.
+//! 화면 캡처·입력 주입은 [`Backend`]로 분리해 OS 없이 시험한다(Windows 구현은 `src-tauri`가 `lb-os`로 만든다).
+//!
+//! 규칙: 한 번에 세션 하나(`busy`), 내 등록 기기의 요청만(`FrameHandler`가 등록된 기기에서만 불린다), 사용자가 기능을 끄면 `disabled`.
+//! 입력은 `control_granted`일 때만, 초당 120개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
+use crate::link::FrameHandler;
+use crate::screen_codec as codec;
+use lb_core::frame::{Flags, MsgType};
+use lb_core::message::Message;
+use lb_core::util::{uuid_to_bytes, uuid_to_string};
+use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+pub const MAX_EVENTS: usize = 32;
+pub const MAX_EVENTS_PER_SEC: usize = 120;
+pub const START_W: u32 = 1280;
+pub const START_H: u32 = 720;
+pub const START_FPS: u32 = 30;
+const QUALITY: u8 = 60;
+const BODY_LIMIT: usize = codec::MAX_BODY - 4096;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 한 모니터를 계속 캡처하는 객체(스레드 하나가 쓴다).
+pub trait Grabber: Send {
+    /// 캡처 영역 크기(픽셀).
+    fn size(&self) -> (u32, u32);
+    /// BGRA(한 줄 = 너비 x 4바이트) 한 장.
+    fn grab(&mut self) -> Option<Vec<u8>>;
+}
+
+/// 입력 주입과 캡처 열기. 시험에서는 가짜.
+pub trait Backend: Send + Sync {
+    /// 지금 마우스가 있는 모니터를 열어 캡처 객체와 모니터 번호(1부터)를 돌려준다. 이 OS에서 안 되면 `Err`.
+    fn open(&self) -> Result<(Box<dyn Grabber>, u32), String>;
+    /// 입력 이벤트 하나를 노트북에 넣는다(`ev`는 규격 2.7 events 항목 그대로).
+    fn inject(&self, ev: &Value);
+    /// 조작을 넣을 수 있는가.
+    fn can_inject(&self) -> bool;
+}
+
+/// 폰으로 메시지·영상을 보내는 길(연결 엔진).
+pub trait Sink: Send + Sync {
+    fn send_ctl(&self, device_id: &str, t: MsgType, m: Message) -> bool;
+    fn send_data(&self, device_id: &str, body: Vec<u8>) -> bool;
+    /// 화면 공유 중 연결 스레드를 짧게 읽게 한다.
+    fn set_fast(&self, on: bool);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScreenView {
+    pub enabled: bool,
+    pub active: bool,
+    pub device_id: Option<String>,
+    pub control: bool,
+    pub frames: u64,
+}
+
+struct Session {
+    id: [u8; 16],
+    device_id: String,
+    control: bool,
+    stop: Arc<AtomicBool>,
+    frames: Arc<Mutex<u64>>,
+    /// 입력 속도 제한(최근 1초의 시각).
+    recent: Vec<Instant>,
+}
+
+pub struct ScreenSourceService {
+    backend: Arc<dyn Backend>,
+    sink: Arc<dyn Sink>,
+    enabled: AtomicBool,
+    cur: Mutex<Option<Session>>,
+}
+
+impl ScreenSourceService {
+    pub fn new(backend: Arc<dyn Backend>, sink: Arc<dyn Sink>, enabled: bool) -> Arc<Self> {
+        Arc::new(ScreenSourceService {
+            backend,
+            sink,
+            enabled: AtomicBool::new(enabled),
+            cur: Mutex::new(None),
+        })
+    }
+
+    pub fn set_enabled(&self, on: bool) {
+        self.enabled.store(on, Ordering::Relaxed);
+        if !on {
+            self.stop_current("user");
+        }
+    }
+
+    pub fn view(&self) -> ScreenView {
+        let g = lock(&self.cur);
+        ScreenView {
+            enabled: self.enabled.load(Ordering::Relaxed),
+            active: g.is_some(),
+            device_id: g.as_ref().map(|s| s.device_id.clone()),
+            control: g.as_ref().is_some_and(|s| s.control),
+            frames: g.as_ref().map(|s| *lock(&s.frames)).unwrap_or(0),
+        }
+    }
+
+    /// 사용자(트레이·창의 종료 버튼)나 끄기 스위치로 세션을 끝낸다. 폰에 `SCREEN_STOP`을 보낸다.
+    pub fn stop_current(&self, reason: &str) {
+        let taken = lock(&self.cur).take();
+        if let Some(s) = taken {
+            s.stop.store(true, Ordering::Relaxed);
+            self.sink.set_fast(false);
+            self.sink.send_ctl(
+                &s.device_id,
+                MsgType::ScreenStop,
+                Message::Other(
+                    MsgType::ScreenStop,
+                    json!({"session_id": uuid_to_string(&s.id), "reason": reason}),
+                ),
+            );
+        }
+    }
+
+    /// 연결이 끊긴 기기의 세션을 정리한다(연결 엔진이 끊김을 알릴 때).
+    pub fn device_gone(&self, device_id: &str) {
+        let mut g = lock(&self.cur);
+        if g.as_ref()
+            .is_some_and(|s| s.device_id.eq_ignore_ascii_case(device_id))
+        {
+            if let Some(s) = g.take() {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+            self.sink.set_fast(false);
+        }
+    }
+
+    fn reject(&self, device: &str, sid: &str, reason: &str) {
+        self.sink.send_ctl(
+            device,
+            MsgType::ScreenStartAccept,
+            Message::Other(
+                MsgType::ScreenStartAccept,
+                json!({"session_id": sid, "accept": false, "reason": reason}),
+            ),
+        );
+    }
+
+    fn start(self: &Arc<Self>, device: &str, v: &Value) {
+        let sid_s = v
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let Some(id) = uuid_to_bytes(&sid_s) else {
+            return;
+        };
+        if !self.enabled.load(Ordering::Relaxed) {
+            return self.reject(device, &sid_s, "disabled");
+        }
+        let codecs: Vec<&str> = v
+            .get("codecs")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if !codecs.is_empty() && !codecs.contains(&"mjpeg") {
+            return self.reject(device, &sid_s, "unsupported");
+        }
+        let (max_w, max_h, max_fps) = (
+            v.get("max_width")
+                .and_then(Value::as_u64)
+                .unwrap_or(START_W as u64)
+                .clamp(160, 3840) as u32,
+            v.get("max_height")
+                .and_then(Value::as_u64)
+                .unwrap_or(START_H as u64)
+                .clamp(90, 2160) as u32,
+            v.get("max_fps")
+                .and_then(Value::as_u64)
+                .unwrap_or(START_FPS as u64)
+                .clamp(1, 60) as u32,
+        );
+        let want_control = v.get("control").and_then(Value::as_bool).unwrap_or(false);
+        let mut g = lock(&self.cur);
+        if g.is_some() {
+            drop(g);
+            return self.reject(device, &sid_s, "busy");
+        }
+        let (grabber, monitor) = match self.backend.open() {
+            Ok(x) => x,
+            Err(_) => {
+                drop(g);
+                return self.reject(device, &sid_s, "unsupported");
+            }
+        };
+        let (sw, sh) = grabber.size();
+        // 시작은 720p·30fps(지연 최소): 요청 한도와 시작값 중 작은 쪽.
+        let (w, h) = codec::fit(sw, sh, max_w.min(START_W), max_h.min(START_H));
+        let fps = max_fps.min(START_FPS);
+        let control = want_control && self.backend.can_inject();
+        let stop = Arc::new(AtomicBool::new(false));
+        let frames = Arc::new(Mutex::new(0u64));
+        *g = Some(Session {
+            id,
+            device_id: device.to_string(),
+            control,
+            stop: stop.clone(),
+            frames: frames.clone(),
+            recent: Vec::new(),
+        });
+        drop(g);
+        self.sink.send_ctl(
+            device,
+            MsgType::ScreenStartAccept,
+            Message::Other(
+                MsgType::ScreenStartAccept,
+                json!({"session_id": sid_s, "accept": true, "codec": "mjpeg", "width": w, "height": h, "fps": fps,
+                       "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor}),
+            ),
+        );
+        self.sink.set_fast(true);
+        let me = self.clone();
+        let dev = device.to_string();
+        std::thread::Builder::new()
+            .name("lb-screen".into())
+            .spawn(move || me.capture_loop(grabber, id, dev, (sw, sh), (w, h), fps, stop, frames))
+            .ok();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn capture_loop(
+        &self,
+        mut grabber: Box<dyn Grabber>,
+        id: [u8; 16],
+        device: String,
+        src: (u32, u32),
+        dst: (u32, u32),
+        fps: u32,
+        stop: Arc<AtomicBool>,
+        frames: Arc<Mutex<u64>>,
+    ) {
+        let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
+        let t0 = Instant::now();
+        let mut seq = 0u32;
+        let mut next = Instant::now();
+        while !stop.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            if now < next {
+                std::thread::sleep((next - now).min(Duration::from_millis(20)));
+                continue;
+            }
+            next = now + interval;
+            let Some(bgra) = grabber.grab() else {
+                // 일시적인 실패(화면 전환 등)는 건너뛴다.
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
+            let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, QUALITY, BODY_LIMIT) else {
+                continue;
+            };
+            let Some(body) = codec::pack(
+                &id,
+                seq,
+                t0.elapsed().as_millis() as u32,
+                codec::FLAG_KEY,
+                &jpeg,
+            ) else {
+                continue;
+            };
+            if !self.sink.send_data(&device, body) {
+                // 연결이 끊겼다: 세션을 정리한다.
+                self.device_gone(&device);
+                return;
+            }
+            seq = seq.wrapping_add(1);
+            *lock(&frames) += 1;
+        }
+    }
+
+    fn input(&self, v: &Value) {
+        let Some(id) = v
+            .get("session_id")
+            .and_then(Value::as_str)
+            .and_then(uuid_to_bytes)
+        else {
+            return;
+        };
+        let Some(events) = v.get("events").and_then(Value::as_array) else {
+            return;
+        };
+        let mut g = lock(&self.cur);
+        let Some(s) = g.as_mut() else { return };
+        if s.id != id || !s.control {
+            return; // 조작을 허용하지 않은 세션: 오류도 보내지 않고 무시
+        }
+        let now = Instant::now();
+        s.recent
+            .retain(|t| now.duration_since(*t) < Duration::from_secs(1));
+        let room = MAX_EVENTS_PER_SEC.saturating_sub(s.recent.len());
+        let take = events.len().min(MAX_EVENTS).min(room);
+        for _ in 0..take {
+            s.recent.push(now);
+        }
+        drop(g);
+        for ev in events.iter().take(take) {
+            self.backend.inject(ev);
+        }
+    }
+}
+
+pub fn os_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "windows"
+    }
+}
+
+impl FrameHandler for ScreenSourceService {
+    fn on_frame(&self, device_id: &str, t: MsgType, _f: Flags, _rid: u64, m: &Message) -> bool {
+        let Message::Other(_, v) = m else {
+            return false;
+        };
+        match t {
+            // `start`는 Arc<Self>가 필요해 `ScreenSourceHandler`가 받는다.
+            MsgType::ScreenStop => {
+                if let Some(id) = v
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .and_then(uuid_to_bytes)
+                {
+                    let mut g = lock(&self.cur);
+                    if g.as_ref()
+                        .is_some_and(|s| s.id == id && s.device_id.eq_ignore_ascii_case(device_id))
+                    {
+                        if let Some(s) = g.take() {
+                            s.stop.store(true, Ordering::Relaxed);
+                        }
+                        drop(g);
+                        self.sink.set_fast(false);
+                    }
+                }
+                true
+            }
+            MsgType::InputEvent => {
+                self.input(v);
+                true
+            }
+            MsgType::ScreenStatus => true, // 수신 상태(화질 조절)는 다음 버전
+            _ => false,
+        }
+    }
+
+    fn features(&self) -> Vec<String> {
+        if !self.enabled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let mut f = vec!["screen_view".to_string()];
+        if self.backend.can_inject() {
+            f.push("remote_control".to_string());
+        }
+        f
+    }
+}
+
+/// `ScreenStartRequest`는 스레드를 시작하려고 `Arc<ScreenSourceService>`가 필요하다: 이 얇은 처리기가 받아 위임한다.
+pub struct ScreenSourceHandler(pub Arc<ScreenSourceService>);
+
+impl FrameHandler for ScreenSourceHandler {
+    fn on_frame(&self, device_id: &str, t: MsgType, f: Flags, rid: u64, m: &Message) -> bool {
+        if t == MsgType::ScreenStartRequest {
+            if let Message::Other(_, v) = m {
+                self.0.start(device_id, v);
+            }
+            return true;
+        }
+        self.0.on_frame(device_id, t, f, rid, m)
+    }
+    fn features(&self) -> Vec<String> {
+        self.0.features()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FakeGrab(Arc<Mutex<u32>>);
+    impl Grabber for FakeGrab {
+        fn size(&self) -> (u32, u32) {
+            (1920, 1080)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            *lock(&self.0) += 1;
+            Some(vec![90u8; 1920 * 1080 * 4])
+        }
+    }
+    struct FakeBackend {
+        grabs: Arc<Mutex<u32>>,
+        injected: Mutex<Vec<Value>>,
+        inject_ok: bool,
+        open_ok: bool,
+    }
+    impl Backend for FakeBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            if self.open_ok {
+                Ok((Box::new(FakeGrab(self.grabs.clone())), 1))
+            } else {
+                Err("no".into())
+            }
+        }
+        fn inject(&self, ev: &Value) {
+            lock(&self.injected).push(ev.clone());
+        }
+        fn can_inject(&self) -> bool {
+            self.inject_ok
+        }
+    }
+    #[derive(Default)]
+    struct FakeSink {
+        ctl: Mutex<Vec<(MsgType, Value)>>,
+        data: Mutex<Vec<Vec<u8>>>,
+        fast: Mutex<Vec<bool>>,
+        fail_data: AtomicBool,
+    }
+    impl Sink for FakeSink {
+        fn send_ctl(&self, _d: &str, t: MsgType, m: Message) -> bool {
+            if let Message::Other(_, v) = m {
+                lock(&self.ctl).push((t, v));
+            }
+            true
+        }
+        fn send_data(&self, _d: &str, body: Vec<u8>) -> bool {
+            if self.fail_data.load(Ordering::Relaxed) {
+                return false;
+            }
+            lock(&self.data).push(body);
+            true
+        }
+        fn set_fast(&self, on: bool) {
+            lock(&self.fast).push(on);
+        }
+    }
+
+    const DEV: &str = "11111111-2222-4333-8444-555555555555";
+    const SID: &str = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11";
+
+    fn rig(
+        inject_ok: bool,
+        open_ok: bool,
+    ) -> (ScreenSourceHandler, Arc<FakeBackend>, Arc<FakeSink>) {
+        let b = Arc::new(FakeBackend {
+            grabs: Arc::new(Mutex::new(0)),
+            injected: Mutex::new(vec![]),
+            inject_ok,
+            open_ok,
+        });
+        let s = Arc::new(FakeSink::default());
+        (
+            ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true)),
+            b,
+            s,
+        )
+    }
+    fn msg(t: MsgType, v: Value) -> Message {
+        Message::Other(t, v)
+    }
+    fn send(h: &ScreenSourceHandler, t: MsgType, v: Value) -> bool {
+        h.on_frame(DEV, t, Flags::control(), 1, &msg(t, v))
+    }
+    fn wait(mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !f() {
+            assert!(Instant::now() < end, "시간 초과");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    fn start_req(control: bool) -> Value {
+        json!({"session_id": SID, "max_width": 1280, "max_height": 720, "max_fps": 30, "codecs": ["h264", "mjpeg"], "control": control})
+    }
+
+    #[test]
+    fn start_accepts_with_720p_and_streams_jpeg_frames_then_stops() {
+        let (h, _b, s) = rig(true, true);
+        assert!(send(&h, MsgType::ScreenStartRequest, start_req(true)));
+        let (t, a) = lock(&s.ctl)[0].clone();
+        assert_eq!(t, MsgType::ScreenStartAccept);
+        assert_eq!(a["accept"], true);
+        assert_eq!(
+            (a["width"].as_u64(), a["height"].as_u64(), a["fps"].as_u64()),
+            (Some(1280), Some(720), Some(30))
+        );
+        assert_eq!(a["codec"], "mjpeg");
+        assert_eq!(a["control_granted"], true);
+        assert_eq!(*lock(&s.fast), vec![true]);
+        wait(|| lock(&s.data).len() >= 3);
+        let body = lock(&s.data)[0].clone();
+        let u = codec::unpack(&body).unwrap();
+        assert_eq!(u.session, uuid_to_bytes(SID).unwrap());
+        assert_eq!(&u.data[..2], &[0xFF, 0xD8]);
+        assert!(h.0.view().active);
+        h.0.stop_current("user");
+        assert!(!h.0.view().active);
+        assert_eq!(lock(&s.ctl).last().unwrap().0, MsgType::ScreenStop);
+        assert_eq!(*lock(&s.fast), vec![true, false]);
+        let n = lock(&s.data).len();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            lock(&s.data).len() <= n + 1,
+            "멈춘 뒤에는 영상이 더 오지 않는다"
+        );
+    }
+
+    #[test]
+    fn busy_disabled_unsupported_codec_and_no_capture_are_rejected_with_reasons() {
+        let (h, _b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        let sid2 = "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22";
+        send(
+            &h,
+            MsgType::ScreenStartRequest,
+            json!({"session_id": sid2, "codecs": ["mjpeg"]}),
+        );
+        let rej = lock(&s.ctl)
+            .iter()
+            .find(|(_, v)| v["session_id"] == sid2)
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(
+            (rej["accept"].clone(), rej["reason"].clone()),
+            (json!(false), json!("busy"))
+        );
+        h.0.stop_current("user");
+        send(
+            &h,
+            MsgType::ScreenStartRequest,
+            json!({"session_id": sid2, "codecs": ["h264"]}),
+        );
+        assert_eq!(lock(&s.ctl).last().unwrap().1["reason"], "unsupported");
+        h.0.set_enabled(false);
+        send(&h, MsgType::ScreenStartRequest, start_req(true));
+        assert_eq!(lock(&s.ctl).last().unwrap().1["reason"], "disabled");
+        let (h2, _b2, s2) = rig(true, false);
+        send(&h2, MsgType::ScreenStartRequest, start_req(true));
+        assert_eq!(lock(&s2.ctl)[0].1["reason"], "unsupported");
+    }
+
+    #[test]
+    fn input_is_applied_only_when_control_is_granted_and_rate_limited() {
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(true));
+        let ev = json!({"k": "click", "x": 5000, "y": 5000});
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev, ev]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 2);
+        // 다른 세션 번호는 무시
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22", "seq": 2, "events": [ev]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 2);
+        // 한 번에 32개까지만
+        let many: Vec<Value> = (0..50).map(|_| ev.clone()).collect();
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 3, "events": many}),
+        );
+        assert_eq!(lock(&b.injected).len(), 2 + 32);
+        // 초당 120개 상한: 남은 88개까지만
+        for i in 0..5 {
+            let batch: Vec<Value> = (0..32).map(|_| ev.clone()).collect();
+            send(
+                &h,
+                MsgType::InputEvent,
+                json!({"session_id": SID, "seq": 10 + i, "events": batch}),
+            );
+        }
+        assert_eq!(lock(&b.injected).len(), 120);
+        h.0.stop_current("user");
+        // 조작을 요청하지 않은 세션
+        let (h2, b2, _) = rig(true, true);
+        send(&h2, MsgType::ScreenStartRequest, start_req(false));
+        send(
+            &h2,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev]}),
+        );
+        assert!(lock(&b2.injected).is_empty());
+        // 입력을 넣을 수 없는 백엔드: control_granted=false
+        let (h3, b3, s3) = rig(false, true);
+        send(&h3, MsgType::ScreenStartRequest, start_req(true));
+        assert_eq!(lock(&s3.ctl)[0].1["control_granted"], false);
+        send(
+            &h3,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev]}),
+        );
+        assert!(lock(&b3.injected).is_empty());
+    }
+
+    #[test]
+    fn remote_stop_and_a_broken_link_end_the_session() {
+        let (h, _b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        assert!(send(
+            &h,
+            MsgType::ScreenStop,
+            json!({"session_id": SID, "reason": "user"})
+        ));
+        assert!(!h.0.view().active);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        wait(|| !lock(&s.data).is_empty());
+        s.fail_data.store(true, Ordering::Relaxed);
+        wait(|| !h.0.view().active);
+    }
+
+    #[test]
+    fn features_follow_the_enabled_switch_and_inject_support() {
+        let (h, _, _) = rig(true, true);
+        assert_eq!(h.features(), vec!["screen_view", "remote_control"]);
+        h.0.set_enabled(false);
+        assert!(h.features().is_empty());
+        let (h2, _, _) = rig(false, true);
+        assert_eq!(h2.features(), vec!["screen_view"]);
+    }
+}

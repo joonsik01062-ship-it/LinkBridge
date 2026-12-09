@@ -208,6 +208,16 @@
         <ul id="handoff-recent" class="dev-list"></ul>
         <p id="handoff-recent-empty" class="note">아직 받은 주소가 없어요.</p>
       </div>
+      <div class="card" id="screen-card">
+        <h3>폰이 이 노트북 화면 보기·조작</h3>
+        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="screen-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 화면 보기·조작 허용</b> <span id="screen-state" class="note"></span></span>
+        </label>
+        <p class="note" id="screen-active" role="status" hidden></p>
+        <button id="screen-stop" class="secondary" hidden>지금 종료</button>
+      </div>
       <div class="card" id="edge-card">
         <h3>노트북에서 폰으로 넘기기</h3>
         <p class="note">Chrome·Edge 창을 마우스로 끌어 <b>화면 오른쪽 끝</b>에 닿게 하고(창이 20% 이상 나가게) 놓으면, 보던 탭의 주소를 폰으로 보내요. 끝에 닿으면 오른쪽에 파란 띠가 보여요. 주소만 보내고 본문·쿠키는 보내지 않아요.</p>

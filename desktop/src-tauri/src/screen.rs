@@ -1,0 +1,256 @@
+//! 노트북이 화면을 보여 주고 폰의 조작을 받는 쪽(5단계). 캡처·입력 주입은 `lb-os`(Windows만), 로직은 `lb-net::screen_source`.
+use lb_core::frame::{Flags, MsgType};
+use lb_core::message::Message;
+use lb_net::link::FrameHandler;
+use lb_net::screen_source::{
+    Backend, Grabber, ScreenSourceHandler, ScreenSourceService, ScreenView, Sink,
+};
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Manager};
+
+use crate::PairApp;
+
+/// 직접 연결 처리기 여러 개를 하나로 묶는다: 처음 "처리했다"고 답하는 쪽이 받는다.
+pub struct Multi(pub Vec<Arc<dyn FrameHandler>>);
+
+impl FrameHandler for Multi {
+    fn on_frame(&self, d: &str, t: MsgType, f: Flags, rid: u64, m: &Message) -> bool {
+        self.0.iter().any(|h| h.on_frame(d, t, f, rid, m))
+    }
+    fn features(&self) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        for h in &self.0 {
+            for f in h.features() {
+                if !v.contains(&f) {
+                    v.push(f);
+                }
+            }
+        }
+        v
+    }
+    fn on_data(&self, d: &str, t: MsgType, p: &[u8]) {
+        for h in &self.0 {
+            h.on_data(d, t, p);
+        }
+    }
+}
+
+/// 폰으로 보내는 길: 직접 연결 엔진.
+pub struct EngineSink(pub AppHandle);
+
+impl Sink for EngineSink {
+    fn send_ctl(&self, device_id: &str, t: MsgType, m: Message) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.send(device_id, t, m).is_ok())
+    }
+    fn send_data(&self, device_id: &str, body: Vec<u8>) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.send_data(device_id, MsgType::ScreenData, body).is_ok())
+    }
+    fn set_fast(&self, on: bool) {
+        if let Some(e) = self.0.try_state::<PairApp>().and_then(|p| p.link.engine()) {
+            e.set_fast_poll(on);
+        }
+    }
+}
+
+/// 캡처하는 모니터(가상 데스크톱 좌표: 왼쪽·위·너비·높이).
+type Mon = (i32, i32, i32, i32);
+
+pub struct OsBackend {
+    mon: Mutex<Mon>,
+    held_left: Mutex<bool>,
+}
+
+impl OsBackend {
+    pub fn new() -> Self {
+        OsBackend {
+            mon: Mutex::new((0, 0, 0, 0)),
+            held_left: Mutex::new(false),
+        }
+    }
+}
+
+#[cfg(windows)]
+struct WinGrab(lb_os::Capturer);
+
+#[cfg(windows)]
+impl Grabber for WinGrab {
+    fn size(&self) -> (u32, u32) {
+        self.0.size()
+    }
+    fn grab(&mut self) -> Option<Vec<u8>> {
+        self.0.grab()
+    }
+}
+
+#[cfg(windows)]
+impl Backend for OsBackend {
+    fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+        let p = lb_os::probe().ok_or("화면 정보를 읽지 못했어요.")?;
+        let cap = lb_os::Capturer::new(p.screen).ok_or("화면 캡처를 시작하지 못했어요.")?;
+        let s = p.screen;
+        if let Ok(mut m) = self.mon.lock() {
+            *m = (s.left, s.top, s.right - s.left, s.bottom - s.top);
+        }
+        Ok((Box::new(WinGrab(cap)), 1))
+    }
+
+    fn can_inject(&self) -> bool {
+        true
+    }
+
+    fn inject(&self, ev: &Value) {
+        use lb_os::keys::{abs_from_norm, vk_for, vk_for_mod};
+        let mon = self.mon.lock().map(|m| *m).unwrap_or((0, 0, 0, 0));
+        let virt = lb_os::virtual_desktop();
+        let pos = |ev: &Value| -> Option<(i32, i32)> {
+            let x = ev.get("x")?.as_i64()? as i32;
+            let y = ev.get("y")?.as_i64()? as i32;
+            abs_from_norm(x, y, mon, virt)
+        };
+        let btn = |ev: &Value| {
+            ev.get("b")
+                .and_then(Value::as_str)
+                .and_then(|s| s.chars().next())
+                .filter(|c| matches!(c, 'l' | 'r' | 'm'))
+                .unwrap_or('l')
+        };
+        match ev.get("k").and_then(Value::as_str) {
+            Some("ptr") => {
+                let Some((x, y)) = pos(ev) else { return };
+                lb_os::mouse_move_abs(x, y);
+                let b = btn(ev);
+                match ev.get("a").and_then(Value::as_str) {
+                    Some("down") => {
+                        lb_os::mouse_button(b, true);
+                        if b == 'l' {
+                            if let Ok(mut h) = self.held_left.lock() {
+                                *h = true;
+                            }
+                        }
+                    }
+                    Some("up") => {
+                        lb_os::mouse_button(b, false);
+                        if b == 'l' {
+                            if let Ok(mut h) = self.held_left.lock() {
+                                *h = false;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("click") => {
+                let Some((x, y)) = pos(ev) else { return };
+                let b = if btn(ev) == 'r' { 'r' } else { 'l' };
+                lb_os::mouse_move_abs(x, y);
+                lb_os::mouse_button(b, true);
+                lb_os::mouse_button(b, false);
+            }
+            Some("scroll") => {
+                if let Some((x, y)) = pos(ev) {
+                    lb_os::mouse_move_abs(x, y);
+                }
+                let dy = ev
+                    .get("dy")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .clamp(-50, 50) as i32;
+                if dy != 0 {
+                    lb_os::mouse_wheel(dy);
+                }
+            }
+            Some("key") => {
+                let Some(vk) = ev.get("key").and_then(Value::as_str).and_then(vk_for) else {
+                    return;
+                };
+                let mods: Vec<u16> = ev
+                    .get("mods")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .filter_map(vk_for_mod)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                // Ctrl+Alt+Del 은 넣지 않는다(OS도 막는다).
+                if vk == 0x2E && mods.contains(&0x11) && mods.contains(&0x12) {
+                    return;
+                }
+                let action = ev.get("a").and_then(Value::as_str).unwrap_or("press");
+                for m in &mods {
+                    lb_os::key_vk(*m, true);
+                }
+                match action {
+                    "down" => {
+                        lb_os::key_vk(vk, true);
+                    }
+                    "up" => {
+                        lb_os::key_vk(vk, false);
+                    }
+                    _ => {
+                        lb_os::key_vk(vk, true);
+                        lb_os::key_vk(vk, false);
+                    }
+                }
+                for m in mods.iter().rev() {
+                    lb_os::key_vk(*m, false);
+                }
+            }
+            Some("text") => {
+                if let Some(t) = ev.get("text").and_then(Value::as_str) {
+                    let t: String = t.chars().filter(|c| !c.is_control()).take(256).collect();
+                    lb_os::type_text(&t);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Backend for OsBackend {
+    fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+        let _ = (&self.mon, &self.held_left);
+        Err("이 컴퓨터(맥)에서는 아직 화면 공유를 지원하지 않아요.".into())
+    }
+    fn can_inject(&self) -> bool {
+        false
+    }
+    fn inject(&self, _ev: &Value) {}
+}
+
+pub fn new_service(handle: AppHandle, enabled: bool) -> Arc<ScreenSourceService> {
+    ScreenSourceService::new(
+        Arc::new(OsBackend::new()),
+        Arc::new(EngineSink(handle)),
+        enabled,
+    )
+}
+
+pub fn handler(svc: &Arc<ScreenSourceService>) -> Arc<dyn FrameHandler> {
+    Arc::new(ScreenSourceHandler(svc.clone()))
+}
+
+#[tauri::command]
+pub fn screen_state(app: tauri::State<PairApp>) -> ScreenView {
+    app.screen.view()
+}
+
+#[tauri::command]
+pub fn screen_stop(app: tauri::State<PairApp>) {
+    app.screen.stop_current("user");
+}
+
+#[tauri::command]
+pub fn screen_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.screen.set_enabled(enabled);
+    app.link.update_settings(|s| s.screen_enabled = enabled);
+}

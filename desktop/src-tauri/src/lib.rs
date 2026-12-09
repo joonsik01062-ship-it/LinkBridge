@@ -20,6 +20,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
+mod screen;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
@@ -34,6 +35,10 @@ struct PairApp {
     handoff: Arc<PageHandoffService>,
     /// 노트북 -> 폰 가장자리 밀기(Windows만 동작).
     edge: Arc<edge::EdgeState>,
+    /// 폰이 노트북 화면을 보며 조작하는 세션(노트북이 source).
+    screen: Arc<lb_net::screen_source::ScreenSourceService>,
+    /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
+    direct_handler: Arc<dyn FrameHandler>,
 }
 
 /// PAGE_HANDOFF_ACK를 폰에 돌려준다: 직접 연결돼 있으면 직접, 아니면 인터넷 중계로.
@@ -240,6 +245,8 @@ struct Settings {
     quit_on_close: bool,
     /// 브라우저 창을 화면 끝으로 밀어 폰으로 넘기기. 기본 켜짐.
     edge_enabled: bool,
+    /// 폰이 노트북 화면을 보고 조작하도록 허용(등록된 내 기기만). 기본 켜짐.
+    screen_enabled: bool,
 }
 
 impl Default for Settings {
@@ -249,6 +256,7 @@ impl Default for Settings {
             autostart_initialized: false,
             quit_on_close: true,
             edge_enabled: true,
+            screen_enabled: true,
         }
     }
 }
@@ -370,7 +378,7 @@ fn spawn_engine_start(handle: &AppHandle) {
         .name("lb-engine-start".into())
         .spawn(move || {
             if let Some(p) = h.try_state::<PairApp>() {
-                p.link.start(&p.store, p.handoff.clone());
+                p.link.start(&p.store, p.direct_handler.clone());
             }
         });
 }
@@ -986,6 +994,11 @@ pub fn run() {
             init_autostart(app, &link);
             let edge = edge::EdgeState::new(link.settings().edge_enabled);
             edge::start(app.handle().clone(), edge.clone());
+            let screen = screen::new_service(app.handle().clone(), link.settings().screen_enabled);
+            let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                handoff.clone(),
+                screen::handler(&screen),
+            ]));
             app.manage(PairApp {
                 store,
                 session: Mutex::new(None),
@@ -994,6 +1007,8 @@ pub fn run() {
                 relay_start_error: Mutex::new(None),
                 handoff,
                 edge,
+                screen,
+                direct_handler,
             });
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
@@ -1079,6 +1094,9 @@ pub fn run() {
         handoff_untrust,
         edge::edge_state,
         edge::edge_set_enabled,
+        screen::screen_state,
+        screen::screen_stop,
+        screen::screen_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1111,6 +1129,9 @@ pub fn run() {
         handoff_untrust,
         edge::edge_state,
         edge::edge_set_enabled,
+        screen::screen_state,
+        screen::screen_stop,
+        screen::screen_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

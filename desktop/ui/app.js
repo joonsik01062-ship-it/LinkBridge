@@ -672,6 +672,28 @@
     handoffBusy = false;
   }
 
+
+  // ── 폰이 노트북 화면 보기·조작 ──
+  async function refreshScreen() {
+    try {
+      const st = await invoke("screen_state");
+      const sw = $("screen-switch");
+      sw.disabled = false;
+      sw.checked = st.enabled;
+      $("screen-state").textContent = st.enabled ? "켜짐" : "꺼짐";
+      const a = $("screen-active");
+      a.hidden = !st.active;
+      a.textContent = st.active ? `🔴 폰이 화면을 ${st.control ? "보고 조작하는" : "보는"} 중이에요 (보낸 화면 ${st.frames}장)` : "";
+      $("screen-stop").hidden = !st.active;
+    } catch (_) { $("screen-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("screen-switch").addEventListener("change", async (e) => {
+    try { await invoke("screen_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    refreshScreen();
+  });
+  $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
+  refreshScreen();
+  setInterval(refreshScreen, 1000);
   // ── 노트북 -> 폰 가장자리 밀기 ──
   async function refreshEdge() {
     try {
