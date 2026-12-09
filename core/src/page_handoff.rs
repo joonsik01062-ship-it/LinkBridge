@@ -164,6 +164,10 @@ pub fn validate_url(input: &str) -> Result<ValidUrl, UrlReject> {
     if rest[end..].contains('\\') {
         return Err(UrlReject::ControlChar);
     }
+    // 큰따옴표도 거부(Windows `rundll32` 인자 해석에서 인자가 갈라질 수 있다). 호스트 자리의 `"`는 bad_host.
+    if rest[end..].contains('"') {
+        return Err(UrlReject::ControlChar);
+    }
     if authority.contains('@') {
         return Err(UrlReject::UserInfo);
     }
@@ -283,8 +287,13 @@ pub fn registrable_key(host: &str) -> String {
     }
 }
 
-/// 신뢰 목록(받는 기기 로컬 전용, 동기화하지 않음)에 이 URL의 키가 있는가.
+/// 신뢰 목록(받는 기기 로컬 전용, 동기화하지 않음)에 이 URL의 키가 있고, **https이며 기본 포트(생략
+/// 또는 443)일 때만** true. http나 다른 포트는 목록에 있어도 false(확인 카드를 띄운다). 비ASCII 호스트는
+/// 서버 쪽 방어로 "항상 열기" 대상이 되지 않지만, 목록에 이미 있어도 여기서는 키 비교만 한다.
 pub fn is_trusted<S: AsRef<str>>(url: &ValidUrl, trusted: &[S]) -> bool {
+    if url.scheme != Scheme::Https || !matches!(url.port, None | Some(443)) {
+        return false;
+    }
     let key = url.trust_key();
     trusted.iter().any(|t| registrable_key(t.as_ref()) == key)
 }
@@ -641,6 +650,13 @@ mod tests {
             ("https://exa\u{200b}mple.com/", "control_char"),
             ("https://example.com\\@evil.com/", "bad_host"),
             ("https://example.com/\\x", "control_char"),
+            ("https://example.com/a\\b", "control_char"),
+            ("https://example.com/?q=a\\b", "control_char"),
+            ("https://example.com/#a\\b", "control_char"),
+            ("https://example.com/a\"b", "control_char"),
+            ("https://example.com/?q=\"x\"", "control_char"),
+            ("https://example.com/#\"", "control_char"),
+            ("https://exa\"mple.com/", "bad_host"),
             ("https://exa%6Dple.com/", "bad_host"),
             ("https://exa_mple$.com/", "bad_host"),
             ("https://example.com:99999/", "bad_port"),
@@ -786,6 +802,36 @@ mod tests {
         // 하위 도메인은 자동 신뢰되지 않는다(PSL 없음, 정확히 같은 호스트만)
         let sub = validate_url("https://a.example.com/").unwrap();
         assert!(!is_trusted(&sub, &["example.com"]));
+        // https + 기본 포트(생략/443)일 때만 신뢰. http·다른 포트는 목록에 있어도 false.
+        let t = ["example.com"];
+        assert!(is_trusted(
+            &validate_url("https://example.com:443/").unwrap(),
+            &t
+        ));
+        assert!(!is_trusted(
+            &validate_url("http://example.com/").unwrap(),
+            &t
+        ));
+        assert!(!is_trusted(
+            &validate_url("http://example.com:443/").unwrap(),
+            &t
+        ));
+        assert!(!is_trusted(
+            &validate_url("https://example.com:8443/").unwrap(),
+            &t
+        ));
+        assert!(!is_trusted(
+            &validate_url("https://example.com:80/").unwrap(),
+            &t
+        ));
+    }
+
+    #[test]
+    fn double_quote_rejected_in_path_query_fragment() {
+        assert_eq!(rej("https://a.com/x\"y"), UrlReject::ControlChar);
+        assert_eq!(rej("https://a.com?q=\"1"), UrlReject::ControlChar);
+        assert_eq!(rej("https://a.com#\""), UrlReject::ControlChar);
+        assert_eq!(rej("https://a\".com/"), UrlReject::BadHost);
     }
 
     fn body(url: &str) -> String {
@@ -1163,6 +1209,22 @@ mod tests {
                 .map(|k| char::from_u32(32 + (i * 31 + k * 17) % 3000).unwrap_or('x'))
                 .collect();
             let _ = validate_url(&format!("http://{s}"));
+        }
+    }
+
+    #[test]
+    fn evaluate_trusted_http_or_port_asks() {
+        let trusted = ["example.com"];
+        for (n, u) in ["http://example.com/", "https://example.com:8443/"]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("323e4567-e89b-42d3-a456-42661417400{n}");
+            let mut d = HandoffDedup::new();
+            assert!(matches!(
+                evaluate(&msg(&id, u), &trusted, &mut d, 0),
+                HandoffDecision::AskUser { .. }
+            ));
         }
     }
 }

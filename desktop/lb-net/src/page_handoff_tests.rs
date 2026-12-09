@@ -241,7 +241,7 @@ fn open_always_trusts_the_host_so_the_next_page_opens_immediately() {
     r.svc.decide(1, Decision::OpenAlways).unwrap();
     assert_eq!(r.svc.state().trusted, vec!["example.com"]);
     // 다른 주소·다른 서브도메인 표기(www 유무·대소문자)도 같은 키.
-    send(&r, &uid(2), "http://EXAMPLE.com/b");
+    send(&r, &uid(2), "https://EXAMPLE.com/b");
     assert_eq!(r.opened().len(), 2);
     assert_eq!(r.acks().last().unwrap(), &a(&uid(2), true, "opened"));
     assert!(r.svc.state().pending.is_empty());
@@ -567,4 +567,107 @@ fn notifier_fires_only_for_new_waiting_cards_and_trust_helper_works() {
     send(&r, &uid(3), "https://new.example.com/"); // 같은 번호: 카드 없음
     assert_eq!(n.load(Ordering::SeqCst), 1);
     assert_eq!(r.opened().len(), 1);
+}
+
+#[test]
+fn concurrent_decide_opens_once_and_acks_once() {
+    struct Slow(Mutex<Vec<String>>);
+    impl Opener for Slow {
+        fn open(&self, u: &str) -> Result<(), String> {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            lock(&self.0).push(u.into());
+            Ok(())
+        }
+    }
+    let op = Arc::new(Slow(Mutex::new(vec![])));
+    let sink = Arc::new(FakeSink::default());
+    let now = Arc::new(FakeNow(AtomicU64::new(1_000_000)));
+    let svc = Arc::new(PageHandoffService::new(None, op.clone(), sink.clone(), now));
+    svc.handle(
+        DEV,
+        &json!({"handoff_id": H1, "url": "https://example.com/a", "source": "share_button"}),
+    );
+    let ts: Vec<_> = (0..2)
+        .map(|_| {
+            let s = svc.clone();
+            std::thread::spawn(move || s.decide(1, Decision::OpenOnce))
+        })
+        .collect();
+    let res: Vec<_> = ts.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(res.iter().filter(|r| r.is_ok()).count(), 1, "{res:?}");
+    assert_eq!(lock(&op.0).len(), 1, "한 번만 열린다");
+    let opened: Vec<_> = lock(&sink.acks)
+        .iter()
+        .filter(|(_, _, s)| s == "opened")
+        .cloned()
+        .collect();
+    assert_eq!(opened.len(), 1, "opened ACK도 한 번");
+}
+
+#[test]
+fn non_ascii_host_is_flagged_and_never_added_to_the_trust_list() {
+    let r = rig();
+    send(&r, H1, "https://exаmple.com/a"); // 키릴 a
+    let st = r.svc.state();
+    assert_eq!(st.pending.len(), 1);
+    assert!(st.pending[0].non_ascii);
+    // 서버 쪽 방어: "항상 열기"를 눌러도(막힌 버튼을 우회해도) 이번만 열고 목록에는 넣지 않는다.
+    r.svc.decide(1, Decision::OpenAlways).unwrap();
+    assert_eq!(r.opened().len(), 1);
+    assert!(r.svc.state().trusted.is_empty());
+    assert_eq!(r.acks().last().unwrap(), &a(H1, true, "opened"));
+    send(&r, &uid(2), "https://exаmple.com/b");
+    assert_eq!(r.svc.state().pending.len(), 1, "다음에도 다시 묻는다");
+    // 목록 도우미도 비ASCII는 받지 않고, 들어 있어도 자동으로 열지 않는다.
+    assert!(!r.svc.trust("exаmple.com"));
+    let ascii = rig();
+    send(&ascii, H1, "https://example.com/a");
+    assert!(!ascii.svc.state().pending[0].non_ascii);
+}
+
+#[test]
+fn trusted_host_opens_automatically_only_for_https_default_port() {
+    let r = rig();
+    assert!(r.svc.trust("example.com"));
+    send(&r, H1, "https://example.com/a");
+    send(&r, &uid(2), "https://example.com:443/b");
+    assert_eq!(r.opened().len(), 2);
+    for (i, u) in [
+        "http://example.com/c",
+        "https://example.com:8443/d",
+        "http://example.com:443/e",
+    ]
+    .iter()
+    .enumerate()
+    {
+        send(&r, &uid(10 + i as u32), u);
+    }
+    assert_eq!(r.opened().len(), 2, "http나 다른 포트는 확인 카드");
+    assert_eq!(r.svc.state().pending.len(), 3);
+}
+
+#[test]
+fn rearrival_of_a_url_whose_item_was_evicted_is_handled_as_new() {
+    let r = rig();
+    send(&r, H1, "https://first.example.com/");
+    for i in 0..15u32 {
+        send(&r, &uid(100 + i), &format!("https://s{i}.example.com/"));
+    }
+    // 15개 기록 상한 때문에 첫 항목은 밀려났다(60초 안이라 URL 기억은 남아 있다).
+    send(&r, &uid(999), "https://first.example.com/");
+    assert!(r.acks().iter().all(|(_, _, s)| s != "rejected"));
+    assert!(r.acks().contains(&a(&uid(999), false, "asked")));
+    assert!(r
+        .svc
+        .state()
+        .pending
+        .iter()
+        .any(|p| p.url == "https://first.example.com/"));
+}
+
+#[test]
+fn pending_card_carries_the_sender_device_id() {
+    let r = rig();
+    send(&r, H1, "https://example.com/a");
+    assert_eq!(r.svc.state().pending[0].device_id, DEV);
 }

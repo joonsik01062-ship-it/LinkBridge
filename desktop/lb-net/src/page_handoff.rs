@@ -16,7 +16,7 @@
 use crate::link::FrameHandler;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
-use lb_core::page_handoff::{ack_state, MAX_URL_BYTES, URL_DEDUP_WINDOW_MS};
+use lb_core::page_handoff::{ack_state, is_trusted, MAX_URL_BYTES, URL_DEDUP_WINDOW_MS};
 pub use lb_core::page_handoff::{registrable_key as trust_key, validate_url, UrlReject, ValidUrl};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -158,6 +158,12 @@ pub struct PendingView {
     pub url: String,
     pub title: Option<String>,
     pub app: Option<String>,
+    /// 호스트에 영문이 아닌 글자가 있다(비슷하게 생긴 가짜 사이트일 수 있음). 화면은 경고하고
+    /// [이 사이트는 항상 열기]를 막는다.
+    pub non_ascii: bool,
+    /// 보낸 기기 번호. 화면 쪽(앱 계층)이 등록 기기 이름으로 바꿔 `from_name`에 채운다.
+    pub device_id: String,
+    pub from_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -203,6 +209,8 @@ fn yes() -> bool {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
+    /// 사용자가 골라서 지금 여는 중(같은 카드를 두 번 처리하지 않게 하는 표시).
+    Opening,
     Opened,
     Waiting,
     Declined,
@@ -212,6 +220,7 @@ enum Status {
 impl Status {
     fn text(self) -> &'static str {
         match self {
+            Status::Opening => "waiting",
             Status::Opened => "opened",
             Status::Waiting => "waiting",
             Status::Declined => "declined",
@@ -226,6 +235,7 @@ struct Item {
     handoff_id: String,
     url: String,
     host: String,
+    non_ascii: bool,
     title: Option<String>,
     app: Option<String>,
     status: Status,
@@ -371,6 +381,9 @@ impl PageHandoffService {
                     url: i.url.clone(),
                     title: i.title.clone(),
                     app: i.app.clone(),
+                    non_ascii: i.non_ascii,
+                    device_id: i.device_id.clone(),
+                    from_name: None,
                 })
                 .collect(),
             recent,
@@ -406,7 +419,11 @@ impl PageHandoffService {
     pub fn trust(&self, host: &str) -> bool {
         let key = trust_key(host);
         let mut st = lock(&self.st);
-        if key.is_empty() || st.trusted.contains(&key) || st.trusted.len() >= TRUST_MAX {
+        if key.is_empty()
+            || !key.is_ascii()
+            || st.trusted.contains(&key)
+            || st.trusted.len() >= TRUST_MAX
+        {
             return false;
         }
         st.trusted.push(key);
@@ -431,15 +448,23 @@ impl PageHandoffService {
     pub fn decide(&self, local_id: u64, d: Decision) -> Result<(), String> {
         let (device_id, handoff_id, url) = {
             let mut st = lock(&self.st);
-            let Some(i) = st
+            let Some(pos) = st
                 .items
                 .iter()
-                .find(|i| i.local_id == local_id && i.status == Status::Waiting)
+                .position(|i| i.local_id == local_id && i.status == Status::Waiting)
             else {
                 return Err("이미 처리됐거나 사라진 항목이에요.".into());
             };
-            let info = (i.device_id.clone(), i.handoff_id.clone(), i.url.clone());
-            let host = i.host.clone();
+            let (device_id, handoff_id, url, host, non_ascii) = {
+                let i = &st.items[pos];
+                (
+                    i.device_id.clone(),
+                    i.handoff_id.clone(),
+                    i.url.clone(),
+                    i.host.clone(),
+                    i.non_ascii,
+                )
+            };
             match d {
                 Decision::Dismiss => {
                     let a = Self::close_item(&mut st, local_id, Status::Declined, ACK_DISMISSED);
@@ -448,14 +473,17 @@ impl PageHandoffService {
                     return Ok(());
                 }
                 Decision::OpenAlways => {
-                    if !st.trusted.contains(&host) && st.trusted.len() < TRUST_MAX {
+                    // 영문이 아닌 글자가 든 호스트는 목록에 넣지 않고 이번만 연다(비슷한 가짜 사이트 방어).
+                    if !non_ascii && !st.trusted.contains(&host) && st.trusted.len() < TRUST_MAX {
                         st.trusted.push(host);
                         self.save(&mut st);
                     }
                 }
                 Decision::OpenOnce => {}
             }
-            info
+            // 잠금 안에서 "여는 중"으로 바꾼다: 더블클릭·두 창이 동시에 불러도 한 번만 열린다.
+            st.items[pos].status = Status::Opening;
+            (device_id, handoff_id, url)
         };
         let r = self.opener.open(&url);
         self.finish_open(&device_id, &handoff_id, local_id, r.is_ok());
@@ -592,26 +620,26 @@ impl PageHandoffService {
                     .iter()
                     .find(|i| i.local_id == prior)
                     .map(|i| i.status);
-                match status {
-                    // 먼저 온 것이 확인 대기 중: 이 번호에도 "묻는 중"만 알린다(결과는 그쪽 번호로 간다).
-                    Some(Status::Waiting) => {
-                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_ASKED)
-                    }
-                    Some(Status::Opened) => {
-                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_DUPLICATE)
-                    }
-                    Some(Status::Declined) => {
-                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_DISMISSED)
-                    }
-                    _ => Self::reply(&mut st, &mut acts, device_id, &hid, ACK_REJECTED),
+                let ack = match status {
+                    // 먼저 온 것이 확인 대기(또는 여는 중): 이 번호에도 "묻는 중"만 알린다(결과는 그쪽 번호로 간다).
+                    Some(Status::Waiting | Status::Opening) => Some(ACK_ASKED),
+                    Some(Status::Opened) => Some(ACK_DUPLICATE),
+                    Some(Status::Declined) => Some(ACK_DISMISSED),
+                    Some(Status::Failed) => Some(ACK_REJECTED),
+                    // 기록이 15개 상한 때문에 밀려났다: 오표시(rejected) 대신 새 건으로 처리한다.
+                    None => None,
+                };
+                if let Some(ack) = ack {
+                    Self::reply(&mut st, &mut acts, device_id, &hid, ack);
+                    drop(st);
+                    self.run(acts);
+                    return;
                 }
-                drop(st);
-                self.run(acts);
-                return;
+                st.urls.remove(&v.url);
             }
             let local_id = st.next_id;
             st.next_id += 1;
-            let trusted = st.trusted.contains(&key);
+            let trusted = !v.host_non_ascii && is_trusted(&v, &st.trusted);
             st.urls.insert(v.url.clone(), (now, local_id));
             let title = obj
                 .get("title")
@@ -629,6 +657,7 @@ impl PageHandoffService {
                 handoff_id: hid.clone(),
                 url: v.url.clone(),
                 host: key,
+                non_ascii: v.host_non_ascii,
                 title,
                 app,
                 status: if trusted {

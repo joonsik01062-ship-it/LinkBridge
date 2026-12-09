@@ -607,7 +607,8 @@
     box.hidden = st.pending.length === 0;
     st.pending.forEach((p) => {
       const c = el("div", "handoff-card");
-      c.appendChild(el("div", "hd", "폰에서 웹 페이지를 보냈어요: " + p.host));
+      c.appendChild(el("div", "hd", (p.from_name ? p.from_name + "에서" : "폰에서") + " 웹 페이지를 보냈어요: " + p.host));
+      if (p.non_ascii) c.appendChild(el("p", "note warn", "일반 영문이 아닌 글자가 들어 있어요. 비슷하게 생긴 가짜 사이트일 수 있어요."));
       const meta = [];
       if (p.title) meta.push(p.title);
       if (p.app) meta.push("앱: " + p.app);
@@ -622,9 +623,12 @@
       c.appendChild(el("p", "note", "처음 보는 사이트예요. 열면 기본 브라우저에서 이 주소가 열려요."));
       const row = el("div", "row");
       row.appendChild(handoffBtn("이번만 열기", "", () => decide(p.id, "open_once")));
-      row.appendChild(handoffBtn("이 사이트는 항상 열기", "secondary", () => decide(p.id, "open_always")));
+      const always = handoffBtn("이 사이트는 항상 열기", "secondary", () => decide(p.id, "open_always"));
+      if (p.non_ascii) { always.disabled = true; always.title = "영문이 아닌 글자가 든 주소는 항상 열기를 쓸 수 없어요."; }
+      row.appendChild(always);
       row.appendChild(handoffBtn("열지 않기", "secondary", () => decide(p.id, "dismiss")));
       c.appendChild(row);
+      c.appendChild(el("p", "note small", "항상 열기는 이 주소 이름(예: m.youtube.com) 그대로, https일 때만 적용돼요."));
       box.appendChild(c);
     });
     // 신뢰 목록

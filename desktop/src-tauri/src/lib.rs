@@ -578,7 +578,17 @@ fn link_status(app: tauri::State<PairApp>, handle: AppHandle) -> LinkInfo {
 /// 페이지 넘기기 화면용 상태(확인 대기, 신뢰 사이트, 최근 받은 주소).
 #[tauri::command]
 fn handoff_state(app: tauri::State<PairApp>) -> HandoffState {
-    app.handoff.state()
+    let mut st = app.handoff.state();
+    // 보낸 폰 이름: 등록된 기기 목록에서 찾는다(못 찾으면 비워 둔다).
+    if let Some(devs) = app.store.as_ref().ok().and_then(|s| s.devices().ok()) {
+        for p in &mut st.pending {
+            p.from_name = devs
+                .iter()
+                .find(|d| d.device_id.eq_ignore_ascii_case(&p.device_id))
+                .map(|d| d.name.clone());
+        }
+    }
+    st
 }
 
 #[tauri::command]

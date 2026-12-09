@@ -2240,9 +2240,10 @@ fn session_main(
                 }
             }
             other => {
-                let handled = lock(&sh.handler)
-                    .clone()
-                    .is_some_and(|hd| hd.on_frame(&dev, mt, h.flags, h.request_id, &other));
+                // 핸들러 잠금은 복제한 뒤 바로 푼다(핸들러가 `send`·`set_handler`를 불러도 안전하게).
+                let hd = lock(&sh.handler).clone();
+                let handled =
+                    hd.is_some_and(|hd| hd.on_frame(&dev, mt, h.flags, h.request_id, &other));
                 if !handled && !h.flags.is_response() {
                     io.send_error(sh, ErrorCode::FeatureUnsupported, h.request_id);
                 }

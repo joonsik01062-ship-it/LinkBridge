@@ -106,7 +106,7 @@ impl crate::link::FrameHandler for Rec {
 struct Node {
     dir: std::path::PathBuf,
     store: Arc<AppStore>,
-    engine: RelayEngine,
+    engine: Arc<RelayEngine>,
     probe: Arc<TProbe>,
     mono: Arc<AtomicU64>,
     id: String,
@@ -167,7 +167,7 @@ fn node_with(
         idb: lb_core::util::uuid_to_bytes(&id).unwrap(),
         dir,
         store,
-        engine,
+        engine: Arc::new(engine),
         probe,
         mono,
         id,
@@ -237,12 +237,22 @@ fn pair(a: &Node, b: &Node, epoch: u32) {
 }
 
 fn pump(nodes: &[&Node], what: &str, mut cond: impl FnMut() -> bool) {
+    let mut idle = 0u32;
     for _ in 0..3000 {
         for n in nodes {
             n.tick();
         }
         if cond() {
             return;
+        }
+        // 진전이 없을 때만(약 0.5초 연속) 가짜 단조 시계를 1초 민다: 일시적 연결 실패 뒤의 백오프가
+        // 가짜 시계 기준이라 영원히 안 풀리는 것을 막는다(느린 CI 대비). 항상 밀지는 않는다.
+        idle += 1;
+        if idle >= 25 {
+            idle = 0;
+            for n in nodes {
+                n.adv(1_000);
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -588,6 +598,104 @@ fn page_handoff_over_the_relay_reaches_the_service_and_untrusted_waits() {
         ]
     );
     pump(&[&a, &b], "삭제", || inbox(&w, &a).is_null());
+}
+
+/// 회귀: 핸들러(PageHandoffService)가 `on_frame` 안에서 같은 엔진의 `send_frame`으로 ACK를 돌려보내도
+/// 교착하지 않는다(예전에는 tick이 워커 잠금을 쥔 채 핸들러를 불러 같은 스레드에서 다시 잠갔다).
+#[test]
+fn handler_may_send_ack_through_the_same_engine_without_deadlock() {
+    use crate::page_handoff::{ack_message, AckSink, NowMs, Opener, PageHandoffService, SystemNow};
+    struct Op;
+    impl Opener for Op {
+        fn open(&self, _u: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    /// 실제 엔진으로 ACK를 보낸다(가짜 Sink가 아니다).
+    struct EngineSink(Arc<RelayEngine>);
+    impl AckSink for EngineSink {
+        fn send_ack(&self, d: &str, h: &str, shown: bool, state: &str) {
+            let _ = self
+                .0
+                .send_frame(d, MsgType::PageHandoffAck, &ack_message(h, shown, state));
+        }
+    }
+    #[derive(Default)]
+    struct Acks(Mutex<Vec<(bool, String)>>);
+    impl crate::link::FrameHandler for Acks {
+        fn on_frame(&self, _d: &str, t: MsgType, _f: Flags, _r: u64, m: &Message) -> bool {
+            if let (MsgType::PageHandoffAck, Message::Other(_, v)) = (t, m) {
+                self.0.lock().unwrap().push((
+                    v["shown"].as_bool().unwrap_or(false),
+                    v["state"].as_str().unwrap_or("").to_string(),
+                ));
+            }
+            true
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::spawn(move || {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (_w, a, b) = duo();
+            connect(&a, &b);
+            let now: Arc<dyn NowMs> = Arc::new(SystemNow);
+            let sink = Arc::new(EngineSink(a.engine.clone()));
+            let svc = Arc::new(PageHandoffService::new(None, Arc::new(Op), sink, now));
+            svc.trust("trusted.example");
+            a.engine.set_handler(Some(svc.clone()));
+            let acks = Arc::new(Acks::default());
+            b.engine.set_handler(Some(acks.clone()));
+            let msg = |id: &str, url: &str| {
+                Message::Other(
+                    MsgType::PageHandoff,
+                    json!({"handoff_id": id, "url": url, "source": "share_button"}),
+                )
+            };
+            b.engine
+                .send_frame(
+                    &a.id,
+                    MsgType::PageHandoff,
+                    &msg(
+                        "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b21",
+                        "https://unknown.example/x",
+                    ),
+                )
+                .unwrap();
+            pump(&[&a, &b], "asked ACK가 폰에 도착", || {
+                acks.0.lock().unwrap().len() == 1
+            });
+            b.engine
+                .send_frame(
+                    &a.id,
+                    MsgType::PageHandoff,
+                    &msg(
+                        "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b22",
+                        "https://trusted.example/x",
+                    ),
+                )
+                .unwrap();
+            pump(&[&a, &b], "opened ACK가 폰에 도착", || {
+                acks.0.lock().unwrap().len() == 2
+            });
+            assert_eq!(
+                acks.0.lock().unwrap().clone(),
+                vec![(false, "asked".to_string()), (true, "opened".to_string())]
+            );
+            drop(svc);
+            a.engine.set_handler(None);
+        }));
+        let _ = tx.send(r.map_err(|e| {
+            e.downcast_ref::<String>()
+                .cloned()
+                .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_default()
+        }));
+    });
+    match rx.recv_timeout(Duration::from_secs(120)) {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => panic!("시험 본문 실패: {e}"),
+        Err(_) => panic!("교착: 핸들러가 엔진 안에서 ACK를 보내다 멈췄다"),
+    }
 }
 
 #[test]

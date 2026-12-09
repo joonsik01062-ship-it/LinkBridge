@@ -356,7 +356,19 @@ struct Gate {
     login: Option<LoginState>,
 }
 
+/// 핸들러에 넘길 프레임(워커 잠금을 푼 뒤에 부른다).
+struct Deferred {
+    from: String,
+    mt: MsgType,
+    flags: Flags,
+    rid: u64,
+    msg: Message,
+}
+
 struct Worker {
+    /// 이번 tick에서 받은, 핸들러가 처리할 프레임. 핸들러가 `send_frame`으로 다시 엔진을 써도 교착하지
+    /// 않도록 tick이 워커 잠금을 푼 다음에 비운다.
+    deferred: Vec<Deferred>,
     me: Option<([u8; 16], String, String)>,
     session: Option<Session>,
     expires_at: u64,
@@ -509,6 +521,7 @@ impl RelayEngine {
         };
         let rid_next = persist.rid_reserved.max(1);
         let worker = Worker {
+            deferred: Vec::new(),
             me: None,
             session: None,
             expires_at: 0,
@@ -1085,12 +1098,25 @@ impl Shared {
     // ── 한 번 일하기 ──
 
     fn tick(&self) {
-        let mut w = lock(&self.worker);
-        if self.stop.load(Ordering::SeqCst) {
+        let frames = {
+            let mut w = lock(&self.worker);
+            if self.stop.load(Ordering::SeqCst) {
+                return;
+            }
+            self.tick_inner(&mut w);
+            self.publish(&w);
+            std::mem::take(&mut w.deferred)
+        };
+        // 워커 잠금 밖에서 핸들러를 부른다: 핸들러가 `send_frame`(ACK 등)을 불러도 교착하지 않는다.
+        if frames.is_empty() {
             return;
         }
-        self.tick_inner(&mut w);
-        self.publish(&w);
+        let h = lock(&self.handler).clone();
+        if let Some(h) = h {
+            for f in frames {
+                h.on_frame(&f.from, f.mt, f.flags, f.rid, &f.msg);
+            }
+        }
     }
 
     fn tick_inner(&self, w: &mut Worker) {
@@ -1997,11 +2023,15 @@ impl Shared {
                     }
                 }
             }
-            other => {
-                let h = lock(&self.handler).clone();
-                if let Some(h) = h {
-                    h.on_frame(from, mt, flags, rid, other);
-                }
+            _ => {
+                // 핸들러는 tick이 워커 잠금을 푼 뒤에 부른다(재진입 교착 방지).
+                w.deferred.push(Deferred {
+                    from: from.to_string(),
+                    mt,
+                    flags,
+                    rid,
+                    msg,
+                });
             }
         }
     }
