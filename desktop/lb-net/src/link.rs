@@ -537,6 +537,12 @@ pub trait FrameHandler: Send + Sync {
         request_id: u64,
         message: &Message,
     ) -> bool;
+
+    /// 지금 이 처리기가 받을 수 있는 기능 이름(DEVICE_INFO `features`에 싣는다, 규격 8장 5항).
+    /// 연결을 맺을 때 한 번 읽는다(연결 중 설정이 바뀌어도 DEVICE_INFO를 다시 보내지는 않는다).
+    fn features(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 // ───────────────────────── 내부 공용 ─────────────────────────
@@ -1038,6 +1044,10 @@ impl Shared {
     }
 
     fn my_device_info(&self) -> DeviceInfo {
+        // 처리기(웹 페이지 넘기기 등)가 지금 받을 수 있는 기능만 싣는다. 처리기가 없으면 빈 목록.
+        // 처리기 안에서 다른 잠금을 잡을 수 있으니 잠금을 풀고 부른다.
+        let handler = lock(&self.handler).clone();
+        let features = handler.map(|h| h.features()).unwrap_or_default();
         DeviceInfo {
             device_id: self.my_id_str.clone(),
             name: self.my_name.clone(),
@@ -1047,8 +1057,7 @@ impl Shared {
             proto_min: 1,
             proto_max: 1,
             session_nonce: b64_encode(&rand_bytes::<16>()),
-            // 아직 구현된 기능이 없다: 상대와 겹치는 기능이 없으니 아무것도 쓰지 않는다(규격 8장 5항).
-            features: Vec::new(),
+            features,
             max_parallel_transfers: 4,
             chunk_size_max: lb_core::frame::MAX_CHUNK_DATA as u32,
             relay_enabled: false,

@@ -66,9 +66,10 @@
 
 
 ## E. 웹 페이지 넘기기(폰 -> 노트북) 구현에서 남은 것
-1. **core의 `validate_url` 연결**: 규격 담당의 `core/src/page_handoff.rs`가 아직 없어 `lb-net/src/page_handoff.rs`에 같은 이름의 임시 검증을 두었다. core가 생기면 본문을 바꾸고 중복 표의 규칙(길이·문자·`user:pass@`)이 서로 다른지 대조해야 한다.
-2. **중계 TTL**: 규격 6.3의 "그 외 소형 1시간"이 그대로 적용된다(`relay/wire.rs ttl_ms`). 한 시간 뒤에 열기 확인 카드가 뜰 수 있다(신뢰 사이트는 한 시간 늦게 바로 열림). 규격에서 PAGE_HANDOFF만 알림처럼 짧게(예: 5분) 하면 좋겠다. 지금은 바꾸지 않았다(규격·폰과 맞춰야 함).
+1. **core의 `validate_url` 연결(해소)**: lb-net의 임시 검증을 없애고 `lb_core::page_handoff::validate_url`을 그대로 쓴다. 노트북에만 있던 거부(방향 제어·제로폭·역슬래시)는 core로 옮겼고 코드는 core 기준(`control_char` 등)이다. 승인·거부 표는 core 시험(`shared_validation_table`)이 기준이다. 제목·앱 이름을 정리하는 `is_hidden_char`만 lb-net에 남았다(표시용).
+2. **중계 TTL(해소)**: PAGE_HANDOFF는 중계에서 5분, ACK는 2분(`relay/wire.rs ttl_ms`, 규격 6.3). 받는 쪽은 기존 규칙대로 `exp`가 지났으면 처리 없이 삭제한다.
 3. **실제 브라우저 열기 미확인**: Windows `rundll32`, 맥 `open`, 리눅스 `xdg-open`은 인자 구성만 시험했고 이 환경에서 실제로 열어 보지 못했다. Windows는 기본 브라우저 앱이 없는 환경, 맥은 기본 브라우저 미설정 환경의 동작을 못 봤다.
 4. **맥 위험(CROSSPLATFORM-CHECKLIST 기준)**: (#8) 활성화 정책이 Accessory라 확인 카드를 띄우려고 `show_main`을 부르면 창은 보이지만 다른 앱 위로 올라오지 않을 수 있다(맥은 `set_focus`가 앱 활성화를 보장하지 않음). 카드가 눈에 안 띄면 메뉴 막대 아이콘을 눌러야 한다. 대안: 트레이 툴팁/제목에 "확인할 페이지 N개" 표시. (#6) 알림 권한을 쓰지 않고 앱 안 카드로만 알린다. (#1) 중계로 받는 경로는 로컬 네트워크 권한과 무관하다.
-5. **같은 URL 중복의 ACK**: 먼저 온 것이 확인 대기 중일 때 같은 URL이 다른 `handoff_id`로 또 오면 ACK를 보내지 않는다(대기 카드 하나만 만든다). 폰이 ACK를 기다리다 시간 초과를 낼 수 있다.
+5. **ACK `state`(해소)**: 확인 카드를 만들 때 즉시 `{false, asked}`, 고르면 `{true, opened}`/`{false, dismissed}` 등(규격 2.5 표). 같은 URL이 확인 대기 중에 다른 번호로 또 오면 그 번호에도 `{false, asked}`를 보내고 결과는 먼저 온 번호로만 간다.
 6. **노트북에서 폰으로**, 접근성 손잡이, 가장자리 탐지는 다음 조각이다. 이쪽의 `PageHandoffAck` 수신은 무시만 한다.
+7. **DEVICE_INFO `features`**: 직접 연결(`link.rs`)은 `FrameHandler::features()`로 `page_handoff`를 싣는다(기능이 켜져 있을 때만). **연결을 맺을 때 한 번 읽는다.** 연결 중에 설정을 바꿔도 DEVICE_INFO를 다시 보내지는 않는다(직접 경로에 연결 중 DEVICE_INFO 갱신이 없다). 폰은 다음 연결부터 바뀐 값을 본다. 꺼진 동안 폰이 보내도 ACK `disabled`로 답한다. **중계 엔진(`relay/engine.rs my_device_info`)의 `features`는 아직 빈 목록**이다(이번 요청 범위 밖, 같은 방식으로 처리기를 연결하면 된다).

@@ -27,6 +27,28 @@ pub const MAX_APP_CHARS: usize = 128;
 pub const URL_DEDUP_WINDOW_MS: u64 = 60_000;
 /// 기억하는 `handoff_id` 개수(넘으면 오래된 것부터 잊는다).
 pub const ID_MEMORY: usize = 256;
+/// 중계(inbox)에서 PAGE_HANDOFF의 만료까지 시간(ms): `exp` = 보낸 시각 + 5분(규격 6.3). ACK는 2분.
+/// 받는 쪽은 `exp`가 지났으면 처리하지 않고 지운다.
+pub const RELAY_TTL_MS: u64 = 300_000;
+/// 중계에서 PAGE_HANDOFF_ACK의 만료까지 시간(ms).
+pub const RELAY_ACK_TTL_MS: u64 = 120_000;
+
+/// PAGE_HANDOFF_ACK의 `state` 값(규격 2.5). 필드가 없으면(옛 상대) `shown`만으로 해석한다.
+pub mod ack_state {
+    /// 열었다(`shown=true`).
+    pub const OPENED: &str = "opened";
+    /// 처음 보는 사이트라 확인 창을 띄우고 답을 기다린다(`shown=false`, 곧 `opened`/`dismissed`가 이어진다).
+    pub const ASKED: &str = "asked";
+    /// 사용자가 "열지 않기"를 골랐거나 대기에서 밀려났다(`shown=false`).
+    pub const DISMISSED: &str = "dismissed";
+    /// URL 검사 실패 또는 열기 실패(`shown=false`).
+    pub const REJECTED: &str = "rejected";
+    /// 60초 안 같은 URL이 다시 도착했다(`shown=true`).
+    pub const DUPLICATE: &str = "duplicate";
+    /// 받는 쪽이 이 기능을 꺼 두었다(`shown=false`).
+    pub const DISABLED: &str = "disabled";
+    pub const ALL: [&str; 6] = [OPENED, ASKED, DISMISSED, REJECTED, DUPLICATE, DISABLED];
+}
 
 /// URL 거부 사유. 코드 문자열은 세 플랫폼이 같이 쓴다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +57,7 @@ pub enum UrlReject {
     Empty,
     /// 4,096바이트 초과.
     TooLong,
-    /// 제어문자(줄바꿈·탭·NUL 등)나 눈에 안 보이는 서식 문자(제로폭·방향 전환).
+    /// 제어문자(줄바꿈·탭·NUL 등), 눈에 안 보이는 서식 문자(제로폭·방향 전환), 경로·쿼리·프래그먼트의 역슬래시.
     ControlChar,
     /// 공백(스페이스, 유니코드 공백 포함). 앞뒤 공백도 거부하며 다듬지 않는다.
     Whitespace,
@@ -137,6 +159,10 @@ pub fn validate_url(input: &str) -> Result<ValidUrl, UrlReject> {
     let authority = &rest[..end];
     if authority.contains('\\') {
         return Err(UrlReject::BadHost);
+    }
+    // 경로·쿼리·프래그먼트의 역슬래시도 거부(브라우저가 `/`로 바꿔 읽어 호스트가 달라질 수 있다).
+    if rest[end..].contains('\\') {
+        return Err(UrlReject::ControlChar);
     }
     if authority.contains('@') {
         return Err(UrlReject::UserInfo);
@@ -286,11 +312,13 @@ pub struct PageHandoff {
     pub app: Option<String>,
 }
 
-/// PAGE_HANDOFF_ACK 본문.
+/// PAGE_HANDOFF_ACK 본문. `state`는 선택(없으면 `shown`으로만 해석). 모르는 문자열도 그대로 둔다.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageHandoffAck {
     pub handoff_id: String,
     pub shown: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
 }
 
 /// 글자 수로 자르고 제어문자는 공백으로 바꾼다(표시용 문자열).
@@ -335,10 +363,12 @@ impl PageHandoff {
         validate_url(&self.url)
     }
 
-    pub fn ack(&self, shown: bool) -> PageHandoffAck {
+    /// 이 도착에 대한 ACK. `state`는 [`ack_state`]의 값.
+    pub fn ack(&self, shown: bool, state: &str) -> PageHandoffAck {
         PageHandoffAck {
             handoff_id: self.handoff_id.clone(),
             shown,
+            state: Some(state.to_string()),
         }
     }
 }
@@ -356,6 +386,7 @@ impl PageHandoffAck {
         let m = PageHandoffAck {
             handoff_id: crate::util::uuid_to_string(&id),
             shown: self.shown,
+            state: self.state.clone(),
         };
         serde_json::to_vec(&m).map_err(|_| ErrorCode::Internal)
     }
@@ -413,20 +444,21 @@ impl HandoffDedup {
 /// 도착한 PAGE_HANDOFF에 대한 처리 결정.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandoffDecision {
-    /// URL 거부. 열지 않고 `ack`(shown=false)를 보낸다.
+    /// URL 거부. 열지 않고 `ack`(shown=false, state=rejected)를 보낸다.
     Reject {
         reason: UrlReject,
         ack: PageHandoffAck,
     },
     /// 같은 id 재도착. 아무것도 하지 않는다.
     DuplicateId,
-    /// 60초 안 같은 URL. 열지 않고 `ack`(shown=true)만 보낸다.
+    /// 60초 안 같은 URL. 열지 않고 `ack`(shown=true, state=duplicate)만 보낸다.
     DuplicateUrl { ack: PageHandoffAck },
-    /// 신뢰 목록의 사이트: 바로 연다. 연 뒤 `ack(true)`.
+    /// 신뢰 목록의 사이트: 바로 연다. 연 뒤 `ack(true, opened)`, 열기 실패면 `ack(false, rejected)`.
     OpenNow { url: ValidUrl },
-    /// 처음 보는 사이트: 확인 창을 띄운다. 창을 띄운 뒤 `ack(true)`(사용자가 "열지 않기"를 골라도
-    /// 표시는 됐으므로 true).
-    AskUser { url: ValidUrl },
+    /// 처음 보는 사이트: 확인 창을 띄우고 **즉시** `ack`(shown=false, state=asked)를 보낸다. 사용자가
+    /// 고르면 두 번째 ACK: 열었으면 (true, opened), "열지 않기"면 (false, dismissed), 열기 실패면
+    /// (false, rejected).
+    AskUser { url: ValidUrl, ack: PageHandoffAck },
 }
 
 /// 검사 -> 중복 -> 신뢰 순으로 판단한다. `trusted`는 이 기기 로컬 신뢰 목록(키 또는 호스트 문자열).
@@ -441,18 +473,23 @@ pub fn evaluate<S: AsRef<str>>(
         Err(reason) => {
             return HandoffDecision::Reject {
                 reason,
-                ack: msg.ack(false),
+                ack: msg.ack(false, ack_state::REJECTED),
             }
         }
     };
     match dedup.check(&msg.handoff_id, &msg.url, now_ms) {
         DedupVerdict::DuplicateId => HandoffDecision::DuplicateId,
-        DedupVerdict::DuplicateUrl => HandoffDecision::DuplicateUrl { ack: msg.ack(true) },
+        DedupVerdict::DuplicateUrl => HandoffDecision::DuplicateUrl {
+            ack: msg.ack(true, ack_state::DUPLICATE),
+        },
         DedupVerdict::New => {
             if is_trusted(&url, trusted) {
                 HandoffDecision::OpenNow { url }
             } else {
-                HandoffDecision::AskUser { url }
+                HandoffDecision::AskUser {
+                    url,
+                    ack: msg.ack(false, ack_state::ASKED),
+                }
             }
         }
     }
@@ -534,11 +571,89 @@ mod tests {
         assert_eq!(rej("http://a.com/\u{85}"), UrlReject::ControlChar);
         assert_eq!(rej("http://a.com/\u{202e}x"), UrlReject::ControlChar);
         assert_eq!(rej("http://a.com/\u{200b}"), UrlReject::ControlChar);
+        // 눈에 안 보이는 서식 문자 전체(규격 2.5 거부 목록)
+        for c in ('\u{200B}'..='\u{200F}')
+            .chain('\u{202A}'..='\u{202E}')
+            .chain('\u{2060}'..='\u{2064}')
+            .chain('\u{2066}'..='\u{2069}')
+            .chain(['\u{FEFF}'])
+        {
+            assert_eq!(rej(&format!("http://a.com/{c}")), UrlReject::ControlChar);
+            assert_eq!(rej(&format!("http://a{c}.com/")), UrlReject::ControlChar);
+        }
+        // 역슬래시: 호스트 쪽은 bad_host, 경로·쿼리·프래그먼트는 control_char
+        assert_eq!(rej("http://a.com/\\evil"), UrlReject::ControlChar);
+        assert_eq!(rej("http://a.com/?q=\\"), UrlReject::ControlChar);
+        assert_eq!(rej("http://a.com#\\x"), UrlReject::ControlChar);
+        assert_eq!(rej("http://a.com\\evil/"), UrlReject::BadHost);
         assert_eq!(rej("http://a.com/x y"), UrlReject::Whitespace);
         assert_eq!(rej(" http://a.com"), UrlReject::Whitespace);
         assert_eq!(rej("http://a.com "), UrlReject::Whitespace);
         assert_eq!(rej("http://a.com/\u{3000}"), UrlReject::Whitespace);
         assert_eq!(rej("http://a.com/\u{a0}"), UrlReject::Whitespace);
+    }
+
+    /// 세 플랫폼이 같이 쓰는 승인·거부 표(노트북 시험과 폰 시험이 같은 입력·같은 코드를 쓴다).
+    #[test]
+    fn shared_validation_table() {
+        let long_ok = format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES - 20));
+        let too_long = format!("https://example.com/{}", "a".repeat(MAX_URL_BYTES));
+        let ok: &[(&str, &str)] = &[
+            ("https://example.com", "example.com"),
+            ("http://Example.COM/path?q=1&r=2#x", "example.com"),
+            ("HTTPS://WWW.Example.com./a", "example.com"),
+            ("https://sub.example.com:8443/x", "sub.example.com"),
+            ("https://192.168.0.5:3000/", "192.168.0.5"),
+            ("https://[::1]:8080/x", "[::1]"),
+            ("https://한글.example/경로", "한글.example"),
+            ("https://example.com/a%20b", "example.com"),
+            ("https://www/", "www"),
+            (&long_ok, "example.com"),
+        ];
+        for (u, k) in ok {
+            let v = validate_url(u).unwrap_or_else(|e| panic!("{u}: {e:?}"));
+            assert_eq!(v.trust_key(), *k, "{u}");
+            assert_eq!(v.url, *u);
+        }
+        let bad: &[(&str, &str)] = &[
+            ("", "empty"),
+            ("ftp://example.com", "bad_scheme"),
+            ("javascript:alert(1)", "bad_scheme"),
+            ("file:///etc/passwd", "bad_scheme"),
+            ("data:text/html,hi", "bad_scheme"),
+            ("intent://x#Intent;end", "bad_scheme"),
+            ("//example.com", "bad_scheme"),
+            ("example.com", "bad_scheme"),
+            ("http:/example.com", "bad_scheme"),
+            ("https://user:pw@example.com/", "user_info"),
+            ("https://user@example.com/", "user_info"),
+            ("https://example.com@evil.com/", "user_info"),
+            ("https://", "no_host"),
+            ("https:///path", "no_host"),
+            ("https://:80/", "no_host"),
+            ("https://exa mple.com/", "whitespace"),
+            (" https://example.com", "whitespace"),
+            ("https://example.com/\n", "control_char"),
+            ("https://example.com/\t", "control_char"),
+            ("https://example.com/\0", "control_char"),
+            ("https://example.com/\u{7f}", "control_char"),
+            ("https://example.com/\u{202e}evil", "control_char"),
+            ("https://exa\u{200b}mple.com/", "control_char"),
+            ("https://example.com\\@evil.com/", "bad_host"),
+            ("https://example.com/\\x", "control_char"),
+            ("https://exa%6Dple.com/", "bad_host"),
+            ("https://exa_mple$.com/", "bad_host"),
+            ("https://example.com:99999/", "bad_port"),
+            ("https://example.com:80a/", "bad_port"),
+            ("https://[::1/", "bad_host"),
+            ("https://[zz]/", "bad_host"),
+            ("https://[::1]x/", "bad_host"),
+            (&too_long, "too_long"),
+        ];
+        for (u, code) in bad {
+            let shown: String = u.chars().take(60).collect();
+            assert_eq!(rej(u).code(), *code, "{shown}");
+        }
     }
 
     #[test]
@@ -750,7 +865,9 @@ mod tests {
         // URL이 나빠도 파싱은 성공해야 ACK shown=false를 보낼 수 있다.
         let m = PageHandoff::parse(body("javascript:alert(1)").as_bytes()).unwrap();
         assert_eq!(m.validate().unwrap_err(), UrlReject::BadScheme);
-        assert!(!m.ack(false).shown);
+        let a = m.ack(false, ack_state::REJECTED);
+        assert!(!a.shown);
+        assert_eq!(a.state.as_deref(), Some("rejected"));
     }
 
     #[test]
@@ -831,13 +948,49 @@ mod tests {
         let a = PageHandoffAck {
             handoff_id: ID.into(),
             shown: false,
+            state: None,
         };
         let b = a.encode().unwrap();
+        // state 없으면 필드를 싣지 않는다(옛 상대 호환).
         assert_eq!(
             String::from_utf8(b.clone()).unwrap(),
             format!(r#"{{"handoff_id":"{ID}","shown":false}}"#)
         );
         assert_eq!(PageHandoffAck::parse(&b).unwrap(), a);
+        // state가 있으면 그대로 오간다. 모르는 문자열도 보존, 숫자 등 문자열이 아니면 Malformed.
+        for st in ack_state::ALL.into_iter().chain(["future_state"]) {
+            let a = PageHandoffAck {
+                handoff_id: ID.into(),
+                shown: st == "opened" || st == "duplicate",
+                state: Some(st.into()),
+            };
+            let b = a.encode().unwrap();
+            assert_eq!(PageHandoffAck::parse(&b).unwrap(), a, "{st}");
+        }
+        assert_eq!(
+            PageHandoffAck::parse(
+                format!(r#"{{"handoff_id":"{ID}","shown":true,"state":"opened"}}"#).as_bytes()
+            )
+            .unwrap()
+            .state
+            .as_deref(),
+            Some("opened")
+        );
+        assert_eq!(
+            PageHandoffAck::parse(
+                format!(r#"{{"handoff_id":"{ID}","shown":true,"state":5}}"#).as_bytes()
+            )
+            .unwrap_err(),
+            ErrorCode::Malformed
+        );
+        assert_eq!(
+            PageHandoffAck::parse(
+                format!(r#"{{"handoff_id":"{ID}","shown":true,"state":null}}"#).as_bytes()
+            )
+            .unwrap()
+            .state,
+            None
+        );
         assert_eq!(
             PageHandoffAck::parse(br#"{"handoff_id":"x","shown":true}"#).unwrap_err(),
             ErrorCode::Malformed
@@ -929,21 +1082,30 @@ mod tests {
         );
         // 같은 URL, 다른 id
         match evaluate(&msg(ID2, "https://www.example.com/p"), &trusted, &mut d, 2) {
-            HandoffDecision::DuplicateUrl { ack } => assert!(ack.shown && ack.handoff_id == ID2),
+            HandoffDecision::DuplicateUrl { ack } => {
+                assert!(ack.shown && ack.handoff_id == ID2);
+                assert_eq!(ack.state.as_deref(), Some("duplicate"));
+            }
             o => panic!("{o:?}"),
         }
         // 처음 보는 도메인
         let id3 = "323e4567-e89b-42d3-a456-426614174000";
-        assert!(matches!(
-            evaluate(&msg(id3, "https://new.site/"), &trusted, &mut d, 3),
-            HandoffDecision::AskUser { .. }
-        ));
+        match evaluate(&msg(id3, "https://new.site/"), &trusted, &mut d, 3) {
+            HandoffDecision::AskUser { url, ack } => {
+                assert_eq!(url.host, "new.site");
+                assert!(!ack.shown);
+                assert_eq!(ack.state.as_deref(), Some("asked"));
+                assert_eq!(ack.handoff_id, id3);
+            }
+            o => panic!("{o:?}"),
+        }
         // 거부는 기록되지 않아 같은 id로 고쳐 보내면 처리된다
         let id4 = "423e4567-e89b-42d3-a456-426614174000";
         match evaluate(&msg(id4, "javascript:alert(1)"), &trusted, &mut d, 4) {
             HandoffDecision::Reject { reason, ack } => {
                 assert_eq!(reason, UrlReject::BadScheme);
                 assert!(!ack.shown);
+                assert_eq!(ack.state.as_deref(), Some("rejected"));
                 assert_eq!(ack.handoff_id, id4);
             }
             o => panic!("{o:?}"),

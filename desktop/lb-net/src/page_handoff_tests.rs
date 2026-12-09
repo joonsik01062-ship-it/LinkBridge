@@ -24,12 +24,12 @@ impl Opener for FakeOpener {
 
 #[derive(Default)]
 struct FakeSink {
-    acks: Mutex<Vec<(String, bool)>>,
+    acks: Mutex<Vec<(String, bool, String)>>,
 }
 
 impl AckSink for FakeSink {
-    fn send_ack(&self, _device_id: &str, handoff_id: &str, shown: bool) {
-        lock(&self.acks).push((handoff_id.to_string(), shown));
+    fn send_ack(&self, _device_id: &str, handoff_id: &str, shown: bool, state: &str) {
+        lock(&self.acks).push((handoff_id.to_string(), shown, state.to_string()));
     }
 }
 
@@ -96,73 +96,52 @@ impl Rig {
     fn opened(&self) -> Vec<String> {
         lock(&self.opener.opened).clone()
     }
-    fn acks(&self) -> Vec<(String, bool)> {
+    fn acks(&self) -> Vec<(String, bool, String)> {
         lock(&self.sink.acks).clone()
     }
+    /// 그 state로 나간 ACK의 번호들(순서대로).
+    fn acked(&self, state: &str) -> Vec<String> {
+        self.acks()
+            .into_iter()
+            .filter(|(_, _, s)| s == state)
+            .map(|(h, _, _)| h)
+            .collect()
+    }
+}
+
+fn a(id: &str, shown: bool, state: &str) -> (String, bool, String) {
+    (id.to_string(), shown, state.to_string())
 }
 
 // ───────────────────────── 검증 ─────────────────────────
 
 #[test]
-fn url_validation_table() {
-    let long_ok = format!("https://example.com/{}", "a".repeat(URL_MAX - 20));
-    assert!(long_ok.len() <= URL_MAX);
-    let too_long = format!("https://example.com/{}", "a".repeat(URL_MAX));
-    let ok: &[(&str, &str)] = &[
-        ("https://example.com", "example.com"),
-        ("http://Example.COM/path?q=1&r=2#x", "example.com"),
-        ("HTTPS://WWW.Example.com./a", "example.com"),
-        ("https://sub.example.com:8443/x", "sub.example.com"),
-        ("https://192.168.0.5:3000/", "192.168.0.5"),
-        ("https://[::1]:8080/x", "[::1]"),
-        ("https://한글.example/경로", "한글.example"),
-        ("https://example.com/a%20b", "example.com"),
-        ("https://www/", "www"),
-        (&long_ok, "example.com"),
-    ];
-    for (u, k) in ok {
-        let v = validate_url(u).unwrap_or_else(|e| panic!("{u}: {e:?}"));
-        assert_eq!(v.trust_key, *k, "{u}");
-        assert_eq!(v.url, *u);
+fn url_validation_is_the_shared_core_rule() {
+    // 승인 10·거부 33건 표는 core(`shared_validation_table`)가 기준이다. 여기서는 노트북이 같은 함수를 쓰는지,
+    // 노트북 쪽에 따로 있던 거부(방향 제어·제로폭·역슬래시)가 core 코드로 나오는지만 확인한다.
+    let v = validate_url("HTTPS://WWW.Example.com./a").unwrap();
+    assert_eq!(
+        (v.trust_key().as_str(), v.url.as_str()),
+        ("example.com", "HTTPS://WWW.Example.com./a")
+    );
+    for (u, code) in [
+        ("https://example.com/\u{202e}evil", "control_char"),
+        ("https://exa\u{200b}mple.com/", "control_char"),
+        ("https://example.com/\u{2060}", "control_char"),
+        ("https://example.com/\u{feff}", "control_char"),
+        ("https://example.com/\\x", "control_char"),
+        ("https://example.com\\@evil.com/", "bad_host"),
+        ("https://exa mple.com/", "whitespace"),
+        ("javascript:alert(1)", "bad_scheme"),
+    ] {
+        assert_eq!(validate_url(u).unwrap_err().code(), code, "{u}");
     }
-    let bad: &[(&str, UrlReject)] = &[
-        ("", UrlReject::Empty),
-        ("ftp://example.com", UrlReject::Scheme),
-        ("javascript:alert(1)", UrlReject::Scheme),
-        ("file:///etc/passwd", UrlReject::Scheme),
-        ("data:text/html,hi", UrlReject::Scheme),
-        ("intent://x#Intent;end", UrlReject::Scheme),
-        ("//example.com", UrlReject::Scheme),
-        ("example.com", UrlReject::Scheme),
-        ("http:/example.com", UrlReject::Scheme),
-        ("https://user:pw@example.com/", UrlReject::UserInfo),
-        ("https://user@example.com/", UrlReject::UserInfo),
-        ("https://example.com@evil.com/", UrlReject::UserInfo),
-        ("https://", UrlReject::NoHost),
-        ("https:///path", UrlReject::NoHost),
-        ("https://:80/", UrlReject::NoHost),
-        ("https://exa mple.com/", UrlReject::Control),
-        (" https://example.com", UrlReject::Control),
-        ("https://example.com/\n", UrlReject::Control),
-        ("https://example.com/\t", UrlReject::Control),
-        ("https://example.com/\0", UrlReject::Control),
-        ("https://example.com/\u{7f}", UrlReject::Control),
-        ("https://example.com/\u{202e}evil", UrlReject::Control),
-        ("https://exa\u{200b}mple.com/", UrlReject::Control),
-        ("https://example.com\\@evil.com/", UrlReject::Control),
-        ("https://exa%6Dple.com/", UrlReject::BadHost),
-        ("https://exa_mple$.com/", UrlReject::BadHost),
-        ("https://example.com:99999/", UrlReject::BadHost),
-        ("https://example.com:80a/", UrlReject::BadHost),
-        ("https://[::1/", UrlReject::BadHost),
-        ("https://[zz]/", UrlReject::BadHost),
-        ("https://[::1]x/", UrlReject::BadHost),
-        (&too_long, UrlReject::TooLong),
-    ];
-    for (u, why) in bad {
-        let shown: String = u.chars().take(60).collect();
-        assert_eq!(validate_url(u).unwrap_err(), *why, "{shown}");
-    }
+    assert_eq!(
+        validate_url(&format!("https://example.com/{}", "a".repeat(URL_MAX)))
+            .unwrap_err()
+            .code(),
+        "too_long"
+    );
 }
 
 #[test]
@@ -208,9 +187,12 @@ fn system_opener_refuses_unvalidated_urls_before_spawning() {
 
 #[test]
 fn ack_message_shape() {
-    match ack_message(H1, true) {
+    match ack_message(H1, true, "opened") {
         Message::Other(MsgType::PageHandoffAck, v) => {
-            assert_eq!(v, json!({"handoff_id": H1, "shown": true}));
+            assert_eq!(
+                v,
+                json!({"handoff_id": H1, "shown": true, "state": "opened"})
+            );
         }
         _ => panic!(),
     }
@@ -223,14 +205,15 @@ fn untrusted_site_waits_for_the_user_and_open_once_opens_and_acks() {
     let r = rig();
     send(&r, H1, "https://News.Example.com/a?b=1");
     assert!(r.opened().is_empty(), "처음 보는 사이트는 열지 않는다");
-    assert!(r.acks().is_empty());
+    // 확인 카드를 만들 때 즉시 "묻는 중" ACK(폰이 15초 뒤 "확인 못 받음"으로 끝나지 않게).
+    assert_eq!(r.acks(), vec![a(H1, false, "asked")]);
     let st = r.svc.state();
     assert_eq!(st.pending.len(), 1);
     assert_eq!(st.pending[0].host, "news.example.com");
     assert_eq!(st.recent[0].status, "waiting");
     r.svc.decide(st.pending[0].id, Decision::OpenOnce).unwrap();
     assert_eq!(r.opened(), vec!["https://News.Example.com/a?b=1"]);
-    assert_eq!(r.acks(), vec![(H1.to_string(), true)]);
+    assert_eq!(r.acks(), vec![a(H1, false, "asked"), a(H1, true, "opened")]);
     let st = r.svc.state();
     assert!(st.pending.is_empty() && st.trusted.is_empty());
     assert_eq!(st.recent[0].status, "opened");
@@ -244,7 +227,10 @@ fn dismiss_acks_false_and_never_opens() {
     send(&r, H1, "https://example.com/");
     r.svc.decide(1, Decision::Dismiss).unwrap();
     assert!(r.opened().is_empty());
-    assert_eq!(r.acks(), vec![(H1.to_string(), false)]);
+    assert_eq!(
+        r.acks(),
+        vec![a(H1, false, "asked"), a(H1, false, "dismissed")]
+    );
     assert_eq!(r.svc.state().recent[0].status, "declined");
 }
 
@@ -257,7 +243,7 @@ fn open_always_trusts_the_host_so_the_next_page_opens_immediately() {
     // 다른 주소·다른 서브도메인 표기(www 유무·대소문자)도 같은 키.
     send(&r, &uid(2), "http://EXAMPLE.com/b");
     assert_eq!(r.opened().len(), 2);
-    assert_eq!(r.acks().last().unwrap(), &(uid(2), true));
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(2), true, "opened"));
     assert!(r.svc.state().pending.is_empty());
     // 다른 호스트는 여전히 확인.
     send(&r, &uid(3), "https://sub.example.com/");
@@ -330,7 +316,9 @@ fn invalid_urls_get_ack_false_and_are_never_opened_even_for_trusted_hosts() {
     assert_eq!(r.opened().len(), 1);
     let acks = r.acks();
     assert_eq!(acks.len(), before + 5);
-    assert!(acks[before..].iter().all(|(_, s)| !*s));
+    assert!(acks[before..]
+        .iter()
+        .all(|(_, shown, st)| !*shown && st == "rejected"));
     assert!(r.svc.state().pending.is_empty());
 }
 
@@ -338,15 +326,17 @@ fn invalid_urls_get_ack_false_and_are_never_opened_even_for_trusted_hosts() {
 fn same_handoff_id_is_processed_once_and_resends_the_earlier_ack() {
     let r = rig();
     send(&r, H1, "https://example.com/");
-    send(&r, H1, "https://example.com/"); // 대기 중에 같은 번호: 조용히 무시
+    send(&r, H1, "https://example.com/"); // 대기 중에 같은 번호: 카드는 하나, "묻는 중"만 되풀이
     assert_eq!(r.svc.state().pending.len(), 1);
-    assert!(r.acks().is_empty());
+    assert_eq!(r.acks(), vec![a(H1, false, "asked"); 2]);
     r.svc.decide(1, Decision::OpenOnce).unwrap();
     // ACK가 유실돼 폰이 다시 보낸 경우: 다시 열지 않고 같은 ACK만 되풀이한다.
     send(&r, H1, "https://example.com/");
     send(&r, H1, "https://other.example.org/"); // 같은 번호에 다른 URL이어도 새로 열지 않는다.
     assert_eq!(r.opened().len(), 1);
-    assert_eq!(r.acks(), vec![(H1.to_string(), true); 3]);
+    // 되풀이는 이전 ACK 그대로(duplicate로 바꾸지 않는다).
+    assert_eq!(r.acked("opened"), vec![H1.to_string(); 3]);
+    assert!(r.acked("duplicate").is_empty());
     assert!(r.svc.state().pending.is_empty());
     // 번호 대소문자 차이도 같은 번호.
     send(&r, &H1.to_uppercase(), "https://example.com/");
@@ -363,7 +353,7 @@ fn same_url_within_60_seconds_counts_once_and_opens_again_after() {
     r.advance(30_000);
     send(&r, &uid(3), "https://example.com/p");
     assert_eq!(r.opened().len(), 2, "60초 안 같은 URL은 한 번");
-    assert_eq!(r.acks().last().unwrap(), &(uid(3), true));
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(3), true, "duplicate"));
     r.advance(30_000); // 처음 도착에서 60초
     send(&r, &uid(4), "https://example.com/p");
     assert_eq!(r.opened().len(), 3, "60초가 지나면 새로 연다");
@@ -375,12 +365,15 @@ fn duplicate_of_a_waiting_url_does_not_add_a_second_card() {
     send(&r, H1, "https://example.com/p");
     send(&r, &uid(2), "https://example.com/p");
     assert_eq!(r.svc.state().pending.len(), 1);
-    assert!(r.acks().is_empty());
-    // 거절된 URL이 다시 오면 60초 안에는 ACK false로만 답한다.
+    assert_eq!(
+        r.acks(),
+        vec![a(H1, false, "asked"), a(&uid(2), false, "asked")]
+    );
+    // 거절된 URL이 다시 오면 60초 안에는 열지 않음으로만 답한다.
     r.svc.decide(1, Decision::Dismiss).unwrap();
     send(&r, &uid(3), "https://example.com/p");
     assert!(r.svc.state().pending.is_empty());
-    assert_eq!(r.acks().last().unwrap(), &(uid(3), false));
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(3), false, "dismissed"));
 }
 
 #[test]
@@ -395,10 +388,11 @@ fn pending_is_capped_at_ten_dropping_the_oldest_with_ack_false() {
     assert_eq!(st.pending[0].host, "site11.example.com");
     assert_eq!(st.pending.last().unwrap().host, "site2.example.com");
     assert_eq!(
-        r.acks(),
-        vec![(uid(100), false), (uid(101), false)],
+        r.acked("dismissed"),
+        vec![uid(100), uid(101)],
         "버려진 것은 열지 않음으로 알린다"
     );
+    assert_eq!(r.acked("asked").len(), 12);
     assert!(r.opened().is_empty());
     assert_eq!(st.recent.len(), RECENT_MAX);
 }
@@ -410,9 +404,12 @@ fn disabled_feature_acks_false_and_turning_it_off_clears_waiting_cards() {
     send(&r, &uid(2), "https://example.org/b");
     r.svc.set_enabled(false);
     assert!(r.svc.state().pending.is_empty());
-    assert_eq!(r.acks(), vec![(H1.to_string(), false), (uid(2), false)]);
+    assert_eq!(r.acked("disabled"), vec![H1.to_string(), uid(2)]);
     send(&r, &uid(3), "https://example.net/");
-    assert_eq!(r.acks().last().unwrap(), &(uid(3), false));
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(3), false, "disabled"));
+    // 꺼진 동안 같은 번호가 다시 와도 이전 값 그대로.
+    send(&r, &uid(3), "https://example.net/");
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(3), false, "disabled"));
     assert!(r.opened().is_empty() && r.svc.state().pending.is_empty());
     r.svc.set_enabled(true);
     send(&r, &uid(4), "https://example.net/");
@@ -425,7 +422,10 @@ fn opener_failure_acks_false_and_marks_failed() {
     send(&r, H1, "https://example.com/");
     *lock(&r.opener.fail) = true;
     assert!(r.svc.decide(1, Decision::OpenOnce).is_err());
-    assert_eq!(r.acks(), vec![(H1.to_string(), false)]);
+    assert_eq!(
+        r.acks(),
+        vec![a(H1, false, "asked"), a(H1, false, "rejected")]
+    );
     assert_eq!(r.svc.state().recent[0].status, "failed");
     // 신뢰 사이트가 열기 실패해도 ACK false.
     *lock(&r.opener.fail) = false;
@@ -433,7 +433,7 @@ fn opener_failure_acks_false_and_marks_failed() {
     r.svc.decide(2, Decision::OpenAlways).unwrap();
     *lock(&r.opener.fail) = true;
     send(&r, &uid(3), "https://example.org/other");
-    assert_eq!(r.acks().last().unwrap(), &(uid(3), false));
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(3), false, "rejected"));
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn garbage_bodies_are_dropped_without_panic_or_state() {
     assert!(r.opened().is_empty());
     assert!(r.svc.state().pending.is_empty());
     // 번호를 읽을 수 있는 것(H1) 네 개는 모두 ACK false. 번호를 못 읽는 것은 답하지 않는다.
-    assert_eq!(r.acks(), vec![(H1.to_string(), false); 4]);
+    assert_eq!(r.acks(), vec![a(H1, false, "rejected"); 4]);
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn frame_handler_claims_handoff_frames_and_only_those() {
         MsgType::PageHandoffAck,
         Flags::control(),
         9,
-        &ack_message(H1, true)
+        &ack_message(H1, true, "opened")
     ));
     let clip = Message::Other(MsgType::ClipboardUpdate, json!({}));
     assert!(!r

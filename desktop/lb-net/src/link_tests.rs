@@ -664,6 +664,37 @@ impl Wire {
     }
 }
 
+/// DEVICE_INFO `features`: 페이지 넘기기 처리기가 있고 켜져 있으면 `page_handoff`, 꺼져 있으면 뺀다(연결을 맺을 때 읽음).
+#[test]
+fn device_info_features_follow_the_page_handoff_switch() {
+    use crate::page_handoff::{AckSink, NowMs, Opener, PageHandoffService, SystemNow};
+    struct Nop;
+    impl Opener for Nop {
+        fn open(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl AckSink for Nop {
+        fn send_ack(&self, _: &str, _: &str, _: bool, _: &str) {}
+    }
+    for (on, want) in [(true, vec!["page_handoff".to_string()]), (false, vec![])] {
+        let env = env();
+        let phone = Phone::new();
+        phone.register(&env.store, 1);
+        let now: Arc<dyn NowMs> = Arc::new(SystemNow);
+        let svc = Arc::new(PageHandoffService::new(
+            None,
+            Arc::new(Nop),
+            Arc::new(Nop),
+            now,
+        ));
+        svc.set_enabled(on);
+        env.engine.set_handler(Some(svc));
+        let mut w = Wire::connect(&env, &phone).unwrap();
+        assert_eq!(w.hello(&phone).features, want, "enabled={on}");
+    }
+}
+
 #[test]
 fn registered_phone_connects_exchanges_info_and_ping_pong() {
     let env = env();
@@ -846,10 +877,10 @@ fn page_handoff_arrives_directly_opens_trusted_sites_and_acks_back() {
             Ok(())
         }
     }
-    struct Sink(Mutex<Vec<(String, String, bool)>>);
+    struct Sink(Mutex<Vec<(String, String, bool, String)>>);
     impl AckSink for Sink {
-        fn send_ack(&self, d: &str, h: &str, s: bool) {
-            lock(&self.0).push((d.into(), h.into(), s));
+        fn send_ack(&self, d: &str, h: &str, s: bool, st: &str) {
+            lock(&self.0).push((d.into(), h.into(), s, st.into()));
         }
     }
     let env = env();
@@ -879,6 +910,10 @@ fn page_handoff_arrives_directly_opens_trusted_sites_and_acks_back() {
     w.send(MsgType::PageHandoff, &ph(hid, "https://example.com/a"));
     wait(&|| !svc.state().pending.is_empty());
     assert!(lock(&op.0).is_empty());
+    // 카드를 만들 때 즉시 "묻는 중" ACK.
+    wait(&|| {
+        lock(&sink.0).contains(&(phone.id_str.clone(), hid.to_string(), false, "asked".into()))
+    });
     // 쓰레기 본문과 잘못된 주소는 연결을 끊지 않고 ACK false.
     w.send(
         MsgType::PageHandoff,
@@ -886,12 +921,21 @@ fn page_handoff_arrives_directly_opens_trusted_sites_and_acks_back() {
     );
     let bad = "0b6c1f0e-8a3b-4a52-9d0e-000000000002";
     w.send(MsgType::PageHandoff, &ph(bad, "javascript:alert(1)"));
-    wait(&|| lock(&sink.0).iter().any(|a| a.1 == bad && !a.2));
+    wait(&|| {
+        lock(&sink.0)
+            .iter()
+            .any(|a| a.1 == bad && !a.2 && a.3 == "rejected")
+    });
     // 사용자가 [이 사이트는 항상 열기] -> 열림 + ACK true.
     let id = svc.state().pending[0].id;
     svc.decide(id, Decision::OpenAlways).unwrap();
     assert_eq!(lock(&op.0).clone(), vec!["https://example.com/a"]);
-    assert!(lock(&sink.0).contains(&(phone.id_str.clone(), hid.to_string(), true)));
+    assert!(lock(&sink.0).contains(&(
+        phone.id_str.clone(),
+        hid.to_string(),
+        true,
+        "opened".into()
+    )));
     // 이제 신뢰: 다음 주소는 바로 열린다.
     let h3 = "0b6c1f0e-8a3b-4a52-9d0e-000000000003";
     w.send(MsgType::PageHandoff, &ph(h3, "https://www.example.com/b"));
@@ -901,7 +945,7 @@ fn page_handoff_arrives_directly_opens_trusted_sites_and_acks_back() {
         .send(
             &phone.id_str,
             MsgType::PageHandoffAck,
-            ack_message(h3, true),
+            ack_message(h3, true, "opened"),
         )
         .unwrap();
     let (_, m) = w

@@ -4,31 +4,34 @@
 //! 정책(STATE 10차 결정):
 //! * 같은 `handoff_id`는 한 번만 처리한다(다시 오면 이전 ACK를 되풀이한다).
 //! * 60초 안에 같은 URL이 다시 오면 한 번으로 친다.
-//! * 검증 실패(스킴·길이·제어 문자·`user:pass@` 등)는 ACK `shown=false`만 보내고 열지 않는다.
+//! * 검증 실패(스킴·길이·제어 문자·`user:pass@` 등)는 ACK `{shown:false, state:"rejected"}`만 보내고 열지 않는다.
 //! * 신뢰 목록(호스트 소문자·`www.` 제거 키)에 있으면 바로 연다. 없으면 확인 대기(최대 10개)로 두고
 //!   화면에서 [이번만 열기]/[이 사이트는 항상 열기]/[열지 않기]를 받는다. 대기는 앱이 꺼지면 사라진다.
-//! * 열기 직후 ACK `shown=true`.
+//! * ACK `state`(규격 2.5): 처음 보는 사이트는 확인 카드를 만들 때 **즉시** `{false, asked}`, 사용자가 고르면
+//!   `{true, opened}` 또는 `{false, dismissed}`(열기 실패는 `{false, rejected}`). 신뢰 사이트는 열고 나서
+//!   `{true, opened}`. 기능이 꺼져 있으면 `{false, disabled}`. 같은 id가 다시 오면 이전 ACK를 그대로 되풀이,
+//!   60초 안 같은 URL은 `{true, duplicate}`.
 //!
-//! **URL 검증 위치**: 공용 규칙은 core의 `page_handoff::validate_url`이 맡을 예정이다. 아직 없어
-//! 같은 이름·비슷한 시그니처의 [`validate_url`]을 여기 임시로 둔다. core가 생기면 이 함수 본문만
-//! core 호출로 바꾸면 된다(호출부는 이 함수만 쓴다).
+//! **URL 검증**: 공용 규칙 `lb_core::page_handoff::validate_url`을 그대로 쓴다(여기에 따로 두지 않는다).
 use crate::link::FrameHandler;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
+use lb_core::page_handoff::{ack_state, MAX_URL_BYTES, URL_DEDUP_WINDOW_MS};
+pub use lb_core::page_handoff::{registrable_key as trust_key, validate_url, UrlReject, ValidUrl};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-/// URL 최대 길이(바이트, 규격 PAGE_HANDOFF).
-pub const URL_MAX: usize = 4096;
+/// URL 최대 길이(바이트, 규격 PAGE_HANDOFF, core와 같은 값).
+pub const URL_MAX: usize = MAX_URL_BYTES;
 /// 확인 대기 상한(넘으면 오래된 것부터 버린다).
 pub const PENDING_MAX: usize = 10;
 /// 화면에 보이는 "최근 받은 주소" 개수.
 pub const RECENT_MAX: usize = 5;
 /// 같은 URL을 한 번으로 치는 시간.
-pub const URL_DEDUP_MS: u64 = 60_000;
+pub const URL_DEDUP_MS: u64 = URL_DEDUP_WINDOW_MS;
 /// 신뢰 사이트 상한.
 pub const TRUST_MAX: usize = 500;
 const SEEN_MAX: usize = 256;
@@ -37,119 +40,15 @@ const RATE_MAX: usize = 60;
 const TITLE_MAX_CHARS: usize = 300;
 const APP_MAX_CHARS: usize = 100;
 
-// ───────────────────────── URL 검증 ─────────────────────────
+// ───────────────────────── 보이지 않는 글자(표시용 문자열 정리) ─────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UrlReject {
-    Empty,
-    TooLong,
-    Scheme,
-    Control,
-    UserInfo,
-    NoHost,
-    BadHost,
-}
-
-/// 검증을 통과한 주소. `trust_key`는 신뢰 목록 키(호스트 소문자, 끝 점 없음, `www.` 없음).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidUrl {
-    pub url: String,
-    pub trust_key: String,
-}
-
+/// 제목·앱 이름에서 지우는 글자(제어·공백류·방향 제어·제로폭). URL 검사는 core가 한다.
 fn is_hidden_char(c: char) -> bool {
     c.is_control()
         || c.is_whitespace()
         || matches!(c,
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-            | '\u{FEFF}' | '\u{2028}' | '\u{2029}' | '\u{00AD}')
-}
-
-/// 신뢰 목록 키로 만든다: 소문자, 끝 점 제거, 앞의 `www.` 제거.
-pub fn trust_key(host: &str) -> String {
-    let h = host.to_lowercase();
-    let h = h.trim_end_matches('.');
-    let h = match h.strip_prefix("www.") {
-        Some(rest) if !rest.is_empty() => rest,
-        _ => h,
-    };
-    h.to_string()
-}
-
-/// http/https 주소만 통과시킨다. (core `page_handoff::validate_url`이 생기면 본문을 그쪽으로 바꾼다.)
-pub fn validate_url(url: &str) -> Result<ValidUrl, UrlReject> {
-    if url.is_empty() {
-        return Err(UrlReject::Empty);
-    }
-    if url.len() > URL_MAX {
-        return Err(UrlReject::TooLong);
-    }
-    if url.chars().any(is_hidden_char) || url.contains('\\') {
-        return Err(UrlReject::Control);
-    }
-    let lower_prefix: String = url.chars().take(8).collect::<String>().to_ascii_lowercase();
-    let rest = if lower_prefix.starts_with("https://") {
-        &url[8..]
-    } else if lower_prefix.starts_with("http://") {
-        &url[7..]
-    } else {
-        return Err(UrlReject::Scheme);
-    };
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let authority = &rest[..end];
-    if authority.contains('@') {
-        return Err(UrlReject::UserInfo);
-    }
-    let (host, port) = if let Some(after) = authority.strip_prefix('[') {
-        let Some(close) = after.find(']') else {
-            return Err(UrlReject::BadHost);
-        };
-        let inner = &after[..close];
-        if inner.is_empty()
-            || !inner
-                .chars()
-                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
-        {
-            return Err(UrlReject::BadHost);
-        }
-        let tail = &after[close + 1..];
-        let port = match tail {
-            "" => None,
-            t => Some(t.strip_prefix(':').ok_or(UrlReject::BadHost)?),
-        };
-        (format!("[{inner}]"), port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) => (h.to_string(), Some(p)),
-            None => (authority.to_string(), None),
-        }
-    };
-    if let Some(p) = port {
-        if !p.is_empty() && (p.len() > 5 || !p.chars().all(|c| c.is_ascii_digit())) {
-            return Err(UrlReject::BadHost);
-        }
-        if p.parse::<u32>().is_ok_and(|n| n > 65_535) {
-            return Err(UrlReject::BadHost);
-        }
-    }
-    if host.is_empty() || host == "." {
-        return Err(UrlReject::NoHost);
-    }
-    if !host.starts_with('[')
-        && !host
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_') || !c.is_ascii())
-    {
-        return Err(UrlReject::BadHost);
-    }
-    let key = trust_key(&host);
-    if key.is_empty() {
-        return Err(UrlReject::NoHost);
-    }
-    Ok(ValidUrl {
-        url: url.to_string(),
-        trust_key: key,
-    })
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{00AD}')
 }
 
 // ───────────────────────── 브라우저 열기 ─────────────────────────
@@ -215,9 +114,19 @@ impl Opener for SystemOpener {
 }
 
 /// 받은 결과를 보낸 기기에 돌려준다(PAGE_HANDOFF_ACK). 직접이면 직접으로, 아니면 중계로 보낸다.
+/// `state`는 [`lb_core::page_handoff::ack_state`]의 값(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`).
 pub trait AckSink: Send + Sync {
-    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool);
+    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool, state: &str);
 }
+
+/// 보낼 ACK 한 건: (shown, state).
+type AckVal = (bool, &'static str);
+const ACK_OPENED: AckVal = (true, ack_state::OPENED);
+const ACK_ASKED: AckVal = (false, ack_state::ASKED);
+const ACK_DISMISSED: AckVal = (false, ack_state::DISMISSED);
+const ACK_REJECTED: AckVal = (false, ack_state::REJECTED);
+const ACK_DUPLICATE: AckVal = (true, ack_state::DUPLICATE);
+const ACK_DISABLED: AckVal = (false, ack_state::DISABLED);
 
 /// 에포크 밀리초 시계.
 pub trait NowMs: Send + Sync {
@@ -233,10 +142,10 @@ impl NowMs for SystemNow {
 }
 
 /// PAGE_HANDOFF_ACK 메시지 본문.
-pub fn ack_message(handoff_id: &str, shown: bool) -> Message {
+pub fn ack_message(handoff_id: &str, shown: bool, state: &str) -> Message {
     Message::Other(
         MsgType::PageHandoffAck,
-        json!({"handoff_id": handoff_id, "shown": shown}),
+        json!({"handoff_id": handoff_id, "shown": shown, "state": state}),
     )
 }
 
@@ -326,7 +235,8 @@ struct Item {
 struct State {
     enabled: bool,
     trusted: Vec<String>,
-    seen: HashMap<String, Option<bool>>,
+    /// 번호 -> 마지막으로 보낸 ACK(아직 없으면 None). 같은 번호가 다시 오면 이것을 되풀이한다.
+    seen: HashMap<String, Option<AckVal>>,
     seen_order: VecDeque<String>,
     /// URL -> (처음 도착한 시각, 그 항목의 local_id)
     urls: HashMap<String, (u64, u64)>,
@@ -338,7 +248,7 @@ struct State {
 }
 
 enum Act {
-    Ack(String, String, bool),
+    Ack(String, String, AckVal),
     Open {
         device_id: String,
         handoff_id: String,
@@ -482,7 +392,7 @@ impl PageHandoffService {
                     .map(|i| i.local_id)
                     .collect();
                 for id in ids {
-                    if let Some(a) = Self::close_item(&mut st, id, Status::Declined) {
+                    if let Some(a) = Self::close_item(&mut st, id, Status::Declined, ACK_DISABLED) {
                         acks.push(a);
                     }
                 }
@@ -532,7 +442,7 @@ impl PageHandoffService {
             let host = i.host.clone();
             match d {
                 Decision::Dismiss => {
-                    let a = Self::close_item(&mut st, local_id, Status::Declined);
+                    let a = Self::close_item(&mut st, local_id, Status::Declined, ACK_DISMISSED);
                     drop(st);
                     self.run(a.into_iter().collect());
                     return Ok(());
@@ -552,29 +462,30 @@ impl PageHandoffService {
         r
     }
 
-    fn close_item(st: &mut State, local_id: u64, status: Status) -> Option<Act> {
+    fn close_item(st: &mut State, local_id: u64, status: Status, ack: AckVal) -> Option<Act> {
         let i = st.items.iter_mut().find(|i| i.local_id == local_id)?;
         i.status = status;
         let (d, h) = (i.device_id.clone(), i.handoff_id.clone());
-        let shown = status == Status::Opened;
         if let Some(s) = st.seen.get_mut(&h) {
-            *s = Some(shown);
+            *s = Some(ack);
         }
-        Some(Act::Ack(d, h, shown))
+        Some(Act::Ack(d, h, ack))
     }
 
     fn finish_open(&self, device_id: &str, handoff_id: &str, local_id: u64, ok: bool) {
         let act = {
             let mut st = lock(&self.st);
-            Self::close_item(
-                &mut st,
-                local_id,
-                if ok { Status::Opened } else { Status::Failed },
-            )
+            let (status, ack) = if ok {
+                (Status::Opened, ACK_OPENED)
+            } else {
+                (Status::Failed, ACK_REJECTED)
+            };
+            Self::close_item(&mut st, local_id, status, ack)
         };
         if act.is_none() {
             // 항목이 이미 밀려났어도 결과는 알린다.
-            self.sink.send_ack(device_id, handoff_id, ok);
+            let (shown, state) = if ok { ACK_OPENED } else { ACK_REJECTED };
+            self.sink.send_ack(device_id, handoff_id, shown, state);
         }
         self.run(act.into_iter().collect());
     }
@@ -582,7 +493,7 @@ impl PageHandoffService {
     fn run(&self, acts: Vec<Act>) {
         for a in acts {
             match a {
-                Act::Ack(d, h, s) => self.sink.send_ack(&d, &h, s),
+                Act::Ack(d, h, (shown, state)) => self.sink.send_ack(&d, &h, shown, state),
                 Act::Open {
                     device_id,
                     handoff_id,
@@ -596,12 +507,13 @@ impl PageHandoffService {
         }
     }
 
-    fn deny(st: &mut State, acts: &mut Vec<Act>, device_id: &str, hid: &str) {
-        Self::remember(st, hid, Some(false));
-        acts.push(Act::Ack(device_id.into(), hid.into(), false));
+    /// 이 번호의 결과를 기록하고 ACK를 내보낸다(같은 번호가 다시 오면 같은 ACK를 되풀이하기 위해).
+    fn reply(st: &mut State, acts: &mut Vec<Act>, device_id: &str, hid: &str, ack: AckVal) {
+        Self::remember(st, hid, Some(ack));
+        acts.push(Act::Ack(device_id.into(), hid.into(), ack));
     }
 
-    fn remember(st: &mut State, hid: &str, ack: Option<bool>) {
+    fn remember(st: &mut State, hid: &str, ack: Option<AckVal>) {
         if !st.seen.contains_key(hid) {
             st.seen_order.push_back(hid.to_string());
             while st.seen_order.len() > SEEN_MAX {
@@ -643,7 +555,7 @@ impl PageHandoffService {
                 return;
             }
             st.rate.push_back(now);
-            // 같은 번호는 한 번만(이전 결과가 있으면 ACK만 되풀이).
+            // 같은 번호는 한 번만(이전 ACK가 있으면 그 값 그대로 되풀이, duplicate로 바꾸지 않는다).
             if let Some(prev) = st.seen.get(&hid).copied() {
                 if let Some(b) = prev {
                     acts.push(Act::Ack(device_id.into(), hid, b));
@@ -653,20 +565,24 @@ impl PageHandoffService {
                 return;
             }
             Self::remember(&mut st, &hid, None);
-            let valid = if st.enabled {
-                obj.get("url")
-                    .and_then(Value::as_str)
-                    .ok_or(UrlReject::Empty)
-                    .and_then(validate_url)
-            } else {
-                Err(UrlReject::Empty)
-            };
+            if !st.enabled {
+                Self::reply(&mut st, &mut acts, device_id, &hid, ACK_DISABLED);
+                drop(st);
+                self.run(acts);
+                return;
+            }
+            let valid = obj
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or(UrlReject::Empty)
+                .and_then(validate_url);
             let Ok(v) = valid else {
-                Self::deny(&mut st, &mut acts, device_id, &hid);
+                Self::reply(&mut st, &mut acts, device_id, &hid, ACK_REJECTED);
                 drop(st);
                 self.run(acts);
                 return;
             };
+            let key = v.trust_key();
             // 60초 안 같은 URL.
             st.urls
                 .retain(|_, (t, _)| now.saturating_sub(*t) < URL_DEDUP_MS);
@@ -677,12 +593,17 @@ impl PageHandoffService {
                     .find(|i| i.local_id == prior)
                     .map(|i| i.status);
                 match status {
-                    Some(Status::Waiting) => {} // 먼저 온 것이 대기 중: 결과는 그쪽 번호로 간다.
-                    Some(Status::Opened) => {
-                        Self::remember(&mut st, &hid, Some(true));
-                        acts.push(Act::Ack(device_id.into(), hid, true));
+                    // 먼저 온 것이 확인 대기 중: 이 번호에도 "묻는 중"만 알린다(결과는 그쪽 번호로 간다).
+                    Some(Status::Waiting) => {
+                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_ASKED)
                     }
-                    _ => Self::deny(&mut st, &mut acts, device_id, &hid),
+                    Some(Status::Opened) => {
+                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_DUPLICATE)
+                    }
+                    Some(Status::Declined) => {
+                        Self::reply(&mut st, &mut acts, device_id, &hid, ACK_DISMISSED)
+                    }
+                    _ => Self::reply(&mut st, &mut acts, device_id, &hid, ACK_REJECTED),
                 }
                 drop(st);
                 self.run(acts);
@@ -690,7 +611,7 @@ impl PageHandoffService {
             }
             let local_id = st.next_id;
             st.next_id += 1;
-            let trusted = st.trusted.contains(&v.trust_key);
+            let trusted = st.trusted.contains(&key);
             st.urls.insert(v.url.clone(), (now, local_id));
             let title = obj
                 .get("title")
@@ -707,7 +628,7 @@ impl PageHandoffService {
                 device_id: device_id.into(),
                 handoff_id: hid.clone(),
                 url: v.url.clone(),
-                host: v.trust_key,
+                host: key,
                 title,
                 app,
                 status: if trusted {
@@ -726,6 +647,8 @@ impl PageHandoffService {
                 });
             } else {
                 waiting_added = true;
+                // 카드를 만들자마자 "묻는 중"을 알린다(사용자가 고를 때까지 폰이 "확인 못 받음"으로 끝나지 않게).
+                Self::reply(&mut st, &mut acts, device_id, &hid, ACK_ASKED);
                 // 대기는 최대 10개: 오래된 것부터 "열지 않음"으로 버린다.
                 loop {
                     let waiting: Vec<u64> = st
@@ -737,7 +660,9 @@ impl PageHandoffService {
                     if waiting.len() <= PENDING_MAX {
                         break;
                     }
-                    if let Some(a) = Self::close_item(&mut st, waiting[0], Status::Declined) {
+                    if let Some(a) =
+                        Self::close_item(&mut st, waiting[0], Status::Declined, ACK_DISMISSED)
+                    {
                         acts.push(a);
                     }
                 }
@@ -782,6 +707,15 @@ impl FrameHandler for PageHandoffService {
             // 폰이 보내는 ACK는 노트북 -> 폰 방향(다음 조각)에서 쓴다. 지금은 받아도 무시한다.
             MsgType::PageHandoffAck => true,
             _ => false,
+        }
+    }
+
+    /// 기능이 켜져 있으면 `page_handoff`를 DEVICE_INFO에 싣고 꺼져 있으면 뺀다(연결을 맺을 때 읽는다).
+    fn features(&self) -> Vec<String> {
+        if lock(&self.st).enabled {
+            vec!["page_handoff".to_string()]
+        } else {
+            Vec::new()
         }
     }
 }

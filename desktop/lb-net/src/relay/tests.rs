@@ -506,7 +506,7 @@ fn page_handoff_and_its_ack_cross_the_relay_both_ways() {
     // 노트북(a) -> 폰(b): ACK
     let ack = Message::Other(
         MsgType::PageHandoffAck,
-        json!({"handoff_id": "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11", "shown": true}),
+        json!({"handoff_id": "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11", "shown": true, "state": "opened"}),
     );
     a.engine
         .send_frame(&b.id, MsgType::PageHandoffAck, &ack)
@@ -528,10 +528,10 @@ fn page_handoff_over_the_relay_reaches_the_service_and_untrusted_waits() {
             Ok(())
         }
     }
-    struct Sink(Mutex<Vec<(String, bool)>>);
+    struct Sink(Mutex<Vec<(String, bool, String)>>);
     impl AckSink for Sink {
-        fn send_ack(&self, _d: &str, h: &str, s: bool) {
-            self.0.lock().unwrap().push((h.into(), s));
+        fn send_ack(&self, _d: &str, h: &str, s: bool, st: &str) {
+            self.0.lock().unwrap().push((h.into(), s, st.into()));
         }
     }
     let (w, a, b) = duo();
@@ -581,7 +581,11 @@ fn page_handoff_over_the_relay_reaches_the_service_and_untrusted_waits() {
     });
     assert_eq!(
         sink.0.lock().unwrap().clone(),
-        vec![(h1.to_string(), true), (h2.to_string(), true)]
+        vec![
+            (h1.to_string(), false, "asked".to_string()),
+            (h1.to_string(), true, "opened".to_string()),
+            (h2.to_string(), true, "opened".to_string())
+        ]
     );
     pump(&[&a, &b], "삭제", || inbox(&w, &a).is_null());
 }
@@ -1670,6 +1674,9 @@ fn client_constants_match_firebase_database_rules_json() {
         assert!(wire::ttl_ms(t) <= wire::EXP_MAX_AHEAD_MS);
     }
     const _: () = assert!(consts::INFO_TTL_MS <= wire::EXP_MAX_AHEAD_MS);
+    // 페이지 넘기기: 요청 5분, ACK 2분(규격 6.3).
+    assert_eq!(wire::ttl_ms(MsgType::PageHandoff), 300_000);
+    assert_eq!(wire::ttl_ms(MsgType::PageHandoffAck), 120_000);
     assert_eq!(
         super::usage::RULE_COUNT_MAX,
         lb_core::usage::SMALL_LIMIT_COUNT * 11 / 10

@@ -19,7 +19,7 @@
 //! UNPAIR_ACKED <device_id>   내 UNPAIR를 상대가 확인했다
 //! HANDOFF_OPEN <url>         (페이지 넘기기) 브라우저를 여는 대신 이 줄을 찍는다(실제로는 열지 않는다)
 //! HANDOFF_PENDING <id> <url> 처음 보는 사이트라 확인 대기(`--handoff-decide`가 있으면 곧 그 결정을 한다)
-//! HANDOFF_ACK <handoff_id> <true|false>  폰에 PAGE_HANDOFF_ACK를 보냈다
+//! HANDOFF_ACK <handoff_id> <true|false> <state>  폰에 PAGE_HANDOFF_ACK를 보냈다(state: opened|asked|dismissed|rejected|duplicate|disabled)
 //! CLOSED <사유>              연결이 끝났다. 상대가 BYE로 끝냈으면 종료 코드 0, 그 밖의 끝남은 1
 //! FAILED <사유>              시작 실패(1) 또는 시간 초과(2)
 //! ```
@@ -56,13 +56,13 @@ impl Opener for PrintOpener {
 struct EngineAck;
 
 impl AckSink for EngineAck {
-    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool) {
-        say(format!("HANDOFF_ACK {handoff_id} {shown}"));
+    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool, state: &str) {
+        say(format!("HANDOFF_ACK {handoff_id} {shown} {state}"));
         if let Some(e) = ENGINE.get() {
             let _ = e.send(
                 device_id,
                 lb_core::frame::MsgType::PageHandoffAck,
-                ack_message(handoff_id, shown),
+                ack_message(handoff_id, shown, state),
             );
         }
     }

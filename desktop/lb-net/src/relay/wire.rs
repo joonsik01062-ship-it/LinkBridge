@@ -12,12 +12,14 @@ pub const KE_MIN: u64 = 1;
 pub const KE_MAX: u64 = 4_294_967_295;
 pub const EXP_MAX_AHEAD_MS: u64 = 90_000_000;
 
-/// TTL(6.3): 알림 5분, 클립보드 10분, 그 외 소형 1시간.
+/// TTL(6.3): 알림 5분, 클립보드 10분, 페이지 넘기기 5분(ACK 2분), 그 외 소형 1시간.
 pub fn ttl_ms(t: lb_core::frame::MsgType) -> u64 {
     use lb_core::frame::MsgType::*;
     match t {
         Notification | NotificationDismiss | NotificationReply => 5 * 60_000,
         ClipboardUpdate => 10 * 60_000,
+        PageHandoff => lb_core::page_handoff::RELAY_TTL_MS,
+        PageHandoffAck => lb_core::page_handoff::RELAY_ACK_TTL_MS,
         _ => super::consts::INFO_TTL_MS,
     }
 }

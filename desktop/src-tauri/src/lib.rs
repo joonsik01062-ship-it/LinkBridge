@@ -37,11 +37,11 @@ struct PairApp {
 struct HandoffAck(AppHandle);
 
 impl AckSink for HandoffAck {
-    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool) {
+    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool, state: &str) {
         let Some(p) = self.0.try_state::<PairApp>() else {
             return;
         };
-        let msg = ack_message(handoff_id, shown);
+        let msg = ack_message(handoff_id, shown, state);
         if let Some(e) = p.link.engine().filter(|e| e.is_connected(device_id)) {
             if e.send(
                 device_id,
