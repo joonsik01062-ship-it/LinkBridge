@@ -22,15 +22,23 @@ pub struct Probe {
     pub screen: Rect,
 }
 
+pub mod keys;
+
 #[cfg(windows)]
 mod win;
 #[cfg(windows)]
-pub use win::probe;
+pub use win::{
+    key_vk, mouse_button, mouse_move_abs, mouse_wheel, probe, type_text, virtual_desktop, Capturer,
+};
 
 #[cfg(not(windows))]
 pub fn probe() -> Option<Probe> {
     None
 }
+
+/// Windows가 아닌 곳의 자리표시(화면 캡처·입력 주입은 아직 Windows만).
+#[cfg(not(windows))]
+pub mod stub {}
 
 /// 이 OS에서 [`probe`]가 구현돼 있는가.
 pub const SUPPORTED: bool = cfg!(windows);

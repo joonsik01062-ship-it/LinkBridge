@@ -123,3 +123,346 @@ pub fn probe() -> Option<Probe> {
         })
     }
 }
+
+// ───────────────────────── 화면 캡처(GDI) ─────────────────────────
+
+#[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    size_image: u32,
+    x_ppm: i32,
+    y_ppm: i32,
+    clr_used: u32,
+    clr_important: u32,
+}
+#[repr(C)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colors: [u32; 1],
+}
+
+type Hdc = *mut c_void;
+type Hbitmap = *mut c_void;
+type Hgdiobj = *mut c_void;
+
+#[link(name = "gdi32")]
+extern "system" {
+    fn CreateCompatibleDC(dc: Hdc) -> Hdc;
+    fn CreateCompatibleBitmap(dc: Hdc, w: i32, h: i32) -> Hbitmap;
+    fn SelectObject(dc: Hdc, obj: Hgdiobj) -> Hgdiobj;
+    fn BitBlt(
+        dst: Hdc,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        src: Hdc,
+        sx: i32,
+        sy: i32,
+        rop: u32,
+    ) -> i32;
+    fn GetDIBits(
+        dc: Hdc,
+        bmp: Hbitmap,
+        start: u32,
+        lines: u32,
+        bits: *mut c_void,
+        info: *mut BitmapInfo,
+        usage: u32,
+    ) -> i32;
+    fn DeleteObject(obj: Hgdiobj) -> i32;
+    fn DeleteDC(dc: Hdc) -> i32;
+}
+#[link(name = "user32")]
+extern "system" {
+    fn GetDC(h: Hwnd) -> Hdc;
+    fn ReleaseDC(h: Hwnd, dc: Hdc) -> i32;
+}
+
+const SRCCOPY: u32 = 0x00CC_0020;
+const CAPTUREBLT: u32 = 0x4000_0000;
+const DIB_RGB_COLORS: u32 = 0;
+
+/// 한 모니터 영역 캡처기. 만들 때 DC·비트맵을 잡아 두고 매 프레임 재사용한다(Drop에서 해제).
+pub struct Capturer {
+    screen: Hdc,
+    mem: Hdc,
+    bmp: Hbitmap,
+    old: Hgdiobj,
+    area: Rect,
+}
+
+// SAFETY: 이 핸들들은 만든 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
+unsafe impl Send for Capturer {}
+
+impl Capturer {
+    pub fn new(area: Rect) -> Option<Capturer> {
+        let (w, h) = (area.right - area.left, area.bottom - area.top);
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        // SAFETY: GDI 객체를 만들고 실패하면 지금까지 만든 것을 모두 해제한다.
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return None;
+            }
+            let mem = CreateCompatibleDC(screen);
+            if mem.is_null() {
+                ReleaseDC(std::ptr::null_mut(), screen);
+                return None;
+            }
+            let bmp = CreateCompatibleBitmap(screen, w, h);
+            if bmp.is_null() {
+                DeleteDC(mem);
+                ReleaseDC(std::ptr::null_mut(), screen);
+                return None;
+            }
+            let old = SelectObject(mem, bmp);
+            Some(Capturer {
+                screen,
+                mem,
+                bmp,
+                old,
+                area,
+            })
+        }
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (
+            (self.area.right - self.area.left) as u32,
+            (self.area.bottom - self.area.top) as u32,
+        )
+    }
+
+    /// 지금 화면을 BGRA(위에서 아래, 한 줄 = 너비 x 4바이트)로 돌려준다. 실패하면 `None`.
+    pub fn grab(&mut self) -> Option<Vec<u8>> {
+        let (w, h) = self.size();
+        // SAFETY: 버퍼는 w*h*4바이트로 확보하고 GetDIBits가 그 크기만 채운다.
+        unsafe {
+            if BitBlt(
+                self.mem,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                self.screen,
+                self.area.left,
+                self.area.top,
+                SRCCOPY | CAPTUREBLT,
+            ) == 0
+            {
+                return None;
+            }
+            let mut info = BitmapInfo {
+                header: BitmapInfoHeader {
+                    size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    width: w as i32,
+                    height: -(h as i32), // 음수: 위에서 아래
+                    planes: 1,
+                    bit_count: 32,
+                    compression: 0,
+                    size_image: 0,
+                    x_ppm: 0,
+                    y_ppm: 0,
+                    clr_used: 0,
+                    clr_important: 0,
+                },
+                colors: [0],
+            };
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            // 비트맵이 DC에 선택된 채로는 GetDIBits가 실패할 수 있어 잠깐 뺀다.
+            SelectObject(self.mem, self.old);
+            let lines = GetDIBits(
+                self.mem,
+                self.bmp,
+                0,
+                h,
+                buf.as_mut_ptr() as *mut c_void,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            SelectObject(self.mem, self.bmp);
+            if lines == 0 {
+                return None;
+            }
+            Some(buf)
+        }
+    }
+}
+
+impl Drop for Capturer {
+    fn drop(&mut self) {
+        // SAFETY: new()에서 만든 핸들을 한 번만 해제한다.
+        unsafe {
+            SelectObject(self.mem, self.old);
+            DeleteObject(self.bmp);
+            DeleteDC(self.mem);
+            ReleaseDC(std::ptr::null_mut(), self.screen);
+        }
+    }
+}
+
+/// 가상 데스크톱 전체(모든 모니터)의 왼쪽·위·너비·높이.
+pub fn virtual_desktop() -> (i32, i32, i32, i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(i: i32) -> i32;
+    }
+    // SAFETY: 값만 읽는 시스템 호출.
+    unsafe {
+        (
+            GetSystemMetrics(76),
+            GetSystemMetrics(77),
+            GetSystemMetrics(78),
+            GetSystemMetrics(79),
+        )
+    }
+}
+
+// ───────────────────────── 입력 주입(SendInput) ─────────────────────────
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MouseInput {
+    dx: i32,
+    dy: i32,
+    data: u32,
+    flags: u32,
+    time: u32,
+    extra: usize,
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct KeybdInput {
+    vk: u16,
+    scan: u16,
+    flags: u32,
+    time: u32,
+    extra: usize,
+}
+#[repr(C)]
+union InputUnion {
+    mi: MouseInput,
+    ki: KeybdInput,
+}
+#[repr(C)]
+struct Input {
+    typ: u32,
+    u: InputUnion,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn SendInput(n: u32, inputs: *const Input, size: i32) -> u32;
+}
+
+const INPUT_MOUSE: u32 = 0;
+const INPUT_KEYBOARD: u32 = 1;
+const MOUSEEVENTF_MOVE: u32 = 0x0001;
+const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
+const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
+const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+const MOUSEEVENTF_MIDDLEDOWN: u32 = 0x0020;
+const MOUSEEVENTF_MIDDLEUP: u32 = 0x0040;
+const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
+const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+const KEYEVENTF_KEYUP: u32 = 0x0002;
+const KEYEVENTF_UNICODE: u32 = 0x0004;
+
+fn send(inputs: &[Input]) -> bool {
+    if inputs.is_empty() {
+        return true;
+    }
+    // SAFETY: inputs는 올바른 레이아웃(repr(C))의 슬라이스이고 크기를 함께 넘긴다.
+    unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            std::mem::size_of::<Input>() as i32,
+        ) == inputs.len() as u32
+    }
+}
+
+fn mouse(flags: u32, dx: i32, dy: i32, data: u32) -> Input {
+    Input {
+        typ: INPUT_MOUSE,
+        u: InputUnion {
+            mi: MouseInput {
+                dx,
+                dy,
+                data,
+                flags,
+                time: 0,
+                extra: 0,
+            },
+        },
+    }
+}
+
+fn key(vk: u16, scan: u16, flags: u32) -> Input {
+    Input {
+        typ: INPUT_KEYBOARD,
+        u: InputUnion {
+            ki: KeybdInput {
+                vk,
+                scan,
+                flags,
+                time: 0,
+                extra: 0,
+            },
+        },
+    }
+}
+
+/// 절대 좌표(0~65535, 가상 데스크톱 기준)로 마우스를 옮긴다.
+pub fn mouse_move_abs(ax: i32, ay: i32) -> bool {
+    send(&[mouse(
+        MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        ax,
+        ay,
+        0,
+    )])
+}
+
+/// 버튼 누름/뗌. `button`: 'l'·'r'·'m'.
+pub fn mouse_button(button: char, down: bool) -> bool {
+    let f = match (button, down) {
+        ('l', true) => MOUSEEVENTF_LEFTDOWN,
+        ('l', false) => MOUSEEVENTF_LEFTUP,
+        ('r', true) => MOUSEEVENTF_RIGHTDOWN,
+        ('r', false) => MOUSEEVENTF_RIGHTUP,
+        ('m', true) => MOUSEEVENTF_MIDDLEDOWN,
+        ('m', false) => MOUSEEVENTF_MIDDLEUP,
+        _ => return false,
+    };
+    send(&[mouse(f, 0, 0, 0)])
+}
+
+/// 휠(노치 단위, 위로 = 양수).
+pub fn mouse_wheel(notches: i32) -> bool {
+    send(&[mouse(MOUSEEVENTF_WHEEL, 0, 0, (notches * 120) as u32)])
+}
+
+/// 가상 키를 누르거나 뗀다.
+pub fn key_vk(vk: u16, down: bool) -> bool {
+    send(&[key(vk, 0, if down { 0 } else { KEYEVENTF_KEYUP })])
+}
+
+/// 글자 그대로 입력(유니코드): UTF-16 단위마다 누름+뗌.
+pub fn type_text(text: &str) -> bool {
+    let mut v = Vec::new();
+    for u in text.encode_utf16() {
+        v.push(key(0, u, KEYEVENTF_UNICODE));
+        v.push(key(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
+    send(&v)
+}

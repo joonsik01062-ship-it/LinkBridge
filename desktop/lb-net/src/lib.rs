@@ -12,6 +12,7 @@ pub mod page_handoff;
 pub mod pair;
 pub mod peer;
 pub mod relay;
+pub mod screen_codec;
 pub mod store;
 pub mod tab_bridge;
 pub mod tls;

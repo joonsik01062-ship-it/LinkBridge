@@ -46,11 +46,18 @@ interface LinkSessionHooks {
  * 작업 이어하기(PAGE_HANDOFF·ACK)는 직접과 중계 모두에서 허용이다(10차 결정 2, 규격 6.6 개정).
  */
 object LinkFrames {
+    /** 화면 공유·원격 조작(5단계, 규격 2.7): 직접 연결에서만. 영상(SCREEN_DATA)은 데이터 채널 프레임이다. */
+    val SCREEN: Set<MsgType> = setOf(
+        MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS,
+        MsgType.SCREEN_DATA, MsgType.INPUT_EVENT,
+    )
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK)
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK)
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN
+
 }
 
 /**
@@ -145,7 +152,8 @@ class LinkSession(
         writeLock.lock()
         try {
             val rid = requestIds.next()
-            val h = Header(if (response) Frame.FLAG_RESPONSE else 0, type.value, myId, rid, body.size.toLong())
+            val flags = (if (response) Frame.FLAG_RESPONSE else 0) or (if (type.isData) Frame.FLAG_DATA else 0)
+            val h = Header(flags, type.value, myId, rid, body.size.toLong())
             writeStartedAt = clock.nowMs().coerceAtLeast(1)
             try {
                 channel.output.write(h.encode() + body)
