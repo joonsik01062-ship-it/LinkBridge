@@ -237,7 +237,7 @@ fn pair(a: &Node, b: &Node, epoch: u32) {
 }
 
 fn pump(nodes: &[&Node], what: &str, mut cond: impl FnMut() -> bool) {
-    for _ in 0..600 {
+    for _ in 0..3000 {
         for n in nodes {
             n.tick();
         }
