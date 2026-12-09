@@ -1,0 +1,54 @@
+//! 운영체제별 관측(마우스 위치·왼쪽 버튼·앞 창 위치/실행 파일 이름·화면 영역). 이 크레이트만 `unsafe`를 쓴다(Win32 직접 호출).
+//! Windows만 구현했다. 맥은 아직 없어 항상 `None`(맥 단계에서 CGEvent·NSWorkspace로 채운다; docs/CROSSPLATFORM-CHECKLIST.md).
+#![allow(unsafe_code)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+/// 한 번의 관측.
+#[derive(Clone, Debug)]
+pub struct Probe {
+    pub button_down: bool,
+    pub cursor_x: i32,
+    pub cursor_y: i32,
+    /// 앞 창의 위치와 실행 파일 이름(소문자, 경로 없이; 예 `chrome.exe`). 못 읽으면 `None`.
+    pub window: Option<(Rect, String)>,
+    /// 마우스가 있는 모니터의 영역.
+    pub screen: Rect,
+}
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+pub use win::probe;
+
+#[cfg(not(windows))]
+pub fn probe() -> Option<Probe> {
+    None
+}
+
+/// 이 OS에서 [`probe`]가 구현돼 있는가.
+pub const SUPPORTED: bool = cfg!(windows);
+
+/// 브라우저 실행 파일 이름인가(Chrome·Edge; 소문자 비교).
+pub fn is_browser_exe(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "chrome.exe" | "msedge.exe"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn browser_names() {
+        assert!(is_browser_exe("Chrome.exe") && is_browser_exe("msedge.exe"));
+        assert!(!is_browser_exe("notepad.exe") && !is_browser_exe("firefox.exe"));
+    }
+}

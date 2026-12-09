@@ -207,7 +207,17 @@
         <h3>마지막으로 받은 주소 (5개까지)</h3>
         <ul id="handoff-recent" class="dev-list"></ul>
         <p id="handoff-recent-empty" class="note">아직 받은 주소가 없어요.</p>
-        <p class="note">노트북에서 폰으로 페이지 넘기기: 준비 중</p>
+      </div>
+      <div class="card" id="edge-card">
+        <h3>노트북에서 폰으로 넘기기</h3>
+        <p class="note">Chrome·Edge 창을 마우스로 끌어 <b>화면 오른쪽 끝</b>에 닿게 하고(창이 20% 이상 나가게) 놓으면, 보던 탭의 주소를 폰으로 보내요. 끝에 닿으면 오른쪽에 파란 띠가 보여요. 주소만 보내고 본문·쿠키는 보내지 않아요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="edge-switch" role="switch" disabled>
+          <span class="switch-label"><b>밀어서 폰으로 넘기기</b> <span id="edge-state" class="note"></span></span>
+        </label>
+        <p class="note">탭 주소는 <b>LinkBridge 탭 알리미</b> 확장(Chrome·Edge)이 알려줘요. 설치(한 번): 주소창에 chrome://extensions(Edge는 edge://extensions) → 개발자 모드 켜기 → "압축해제된 확장 프로그램을 로드합니다" → 프로젝트의 extension/chromium 폴더 선택.</p>
+        <p class="note" id="edge-tab">확장 상태: 확인 중</p>
+        <p class="note" id="edge-last" role="status"></p>
       </div>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp" hidden>

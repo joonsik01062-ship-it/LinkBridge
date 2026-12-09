@@ -1,0 +1,236 @@
+//! 노트북 -> 폰 "가장자리로 밀어 넘기기". 25ms마다 마우스·앞 창을 보고([`lb_os::probe`], Windows만) 판정([`lb_net::edge_drag`])해,
+//! 브라우저 창을 끌어 화면 오른쪽 끝에 닿은 채 놓으면 확장이 알려 준 앞 탭 주소([`TabBridge`])를 연결된 폰으로 보낸다.
+//! 끝에 닿은 동안은 화면 오른쪽 끝에 얇은 파란 띠를 잠깐 보여 준다(보내질 거라는 표시). 맥은 아직 관측이 없어 아무 일도 하지 않는다.
+use lb_core::frame::MsgType;
+use lb_core::message::Message;
+use lb_net::appstore::random_uuid;
+use lb_net::edge_drag::{Config, Detector, Event, Rect, Sample, Side};
+use lb_net::tab_bridge::TabBridge;
+use serde::Serialize;
+use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+
+use crate::PairApp;
+
+pub struct EdgeState {
+    pub enabled: AtomicBool,
+    pub bridge: Option<TabBridge>,
+    pub last: Mutex<String>,
+}
+
+#[derive(Serialize)]
+pub struct EdgeView {
+    pub supported: bool,
+    pub enabled: bool,
+    /// 확장 연결용 로컬 다리가 켜졌는가.
+    pub bridge_ok: bool,
+    /// 확장이 최근(90초 안) 알려 준 탭의 사이트 이름(주소 전체는 화면에 내지 않는다).
+    pub tab_host: Option<String>,
+    pub last: String,
+}
+
+impl EdgeState {
+    pub fn new(enabled: bool) -> Arc<Self> {
+        let bridge = if lb_os::SUPPORTED {
+            TabBridge::start()
+        } else {
+            None
+        };
+        Arc::new(EdgeState {
+            enabled: AtomicBool::new(enabled),
+            bridge,
+            last: Mutex::new(String::new()),
+        })
+    }
+
+    pub fn view(&self) -> EdgeView {
+        let tab_host = self
+            .bridge
+            .as_ref()
+            .and_then(|b| b.current())
+            .and_then(|t| lb_net::page_handoff::validate_url(&t.url).ok())
+            .map(|v| v.trust_key());
+        EdgeView {
+            supported: lb_os::SUPPORTED,
+            enabled: self.enabled.load(Ordering::Relaxed),
+            bridge_ok: self.bridge.is_some(),
+            tab_host,
+            last: self.last.lock().map(|g| g.clone()).unwrap_or_default(),
+        }
+    }
+
+    fn say(&self, s: &str) {
+        if let Ok(mut g) = self.last.lock() {
+            *g = s.to_string();
+        }
+    }
+}
+
+fn conv(r: lb_os::Rect) -> Rect {
+    Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+/// 감시 스레드를 시작한다(지원하지 않는 OS면 아무것도 안 한다).
+pub fn start(handle: AppHandle, st: Arc<EdgeState>) {
+    if !lb_os::SUPPORTED {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("lb-edge".into())
+        .spawn(move || run(handle, st))
+        .ok();
+}
+
+fn run(handle: AppHandle, st: Arc<EdgeState>) {
+    let mut det = Detector::new(Config::default());
+    let mut strip_shown = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(25));
+        if let Some(p) = handle.try_state::<PairApp>() {
+            if p.link.quitting.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+        if !st.enabled.load(Ordering::Relaxed) {
+            if strip_shown {
+                set_strip(&handle, None);
+                strip_shown = false;
+            }
+            continue;
+        }
+        let Some(pr) = lb_os::probe() else { continue };
+        let browser = pr
+            .window
+            .as_ref()
+            .filter(|(_, exe)| lb_os::is_browser_exe(exe))
+            .map(|(r, _)| conv(*r));
+        let ev = det.feed(Sample {
+            button_down: pr.button_down,
+            cursor_x: pr.cursor_x,
+            browser_window: browser,
+            screen: conv(pr.screen),
+        });
+        match ev {
+            Event::Armed(Side::Right) | Event::Armed(Side::Left) => {
+                set_strip(&handle, Some(pr.screen));
+                strip_shown = true;
+            }
+            Event::Disarmed => {
+                set_strip(&handle, None);
+                strip_shown = false;
+            }
+            Event::Fire(_) => {
+                set_strip(&handle, None);
+                strip_shown = false;
+                let msg = send_current_tab(&handle, &st);
+                st.say(&msg);
+            }
+            Event::None => {}
+        }
+    }
+}
+
+/// 확장이 알려 준 앞 탭을 폰으로 보내고 결과 문장을 돌려준다.
+fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
+    let Some(tab) = st.bridge.as_ref().and_then(|b| b.current()) else {
+        return "탭 주소를 못 읽었어요. Chrome·Edge에 LinkBridge 탭 알리미 확장을 설치했는지 확인하세요.".into();
+    };
+    let Some(app) = handle.try_state::<PairApp>() else {
+        return "앱이 아직 준비되지 않았어요.".into();
+    };
+    let Ok(store) = app.store.as_ref() else {
+        return "기기 저장소를 열지 못했어요.".into();
+    };
+    let Ok(devs) = store.devices() else {
+        return "기기 목록을 읽지 못했어요.".into();
+    };
+    let engine = app.link.engine();
+    // 직접 연결된 폰이 있으면 그쪽, 없으면 첫 등록 기기에게 인터넷 중계로.
+    let direct = engine
+        .as_ref()
+        .and_then(|e| devs.iter().find(|d| e.is_connected(&d.device_id)));
+    let Some(target) = direct.or(devs.first()) else {
+        return "등록된 폰이 없어요.".into();
+    };
+    let Ok(id) = random_uuid() else {
+        return "보내지 못했어요.".into();
+    };
+    let mut body = json!({"handoff_id": id, "url": tab.url, "source": "auto_browser_read", "app": "LinkBridge 노트북"});
+    if let Some(t) = &tab.title {
+        body["title"] = json!(t);
+    }
+    let msg = Message::Other(MsgType::PageHandoff, body);
+    let name = target.name.clone();
+    if let Some(e) = engine.filter(|e| e.is_connected(&target.device_id)) {
+        if e.send(&target.device_id, MsgType::PageHandoff, msg.clone())
+            .is_ok()
+        {
+            return format!("{name}(으)로 보냈어요(같은 Wi-Fi).");
+        }
+    }
+    match app.relay() {
+        Some(r) => match r.send_frame(&target.device_id, MsgType::PageHandoff, &msg) {
+            Ok(()) => format!("{name}(으)로 보냈어요(인터넷). 폰 앱이 켜져 있어야 받아요."),
+            Err(_) => format!("{name}에게 보내지 못했어요. 연결을 확인하세요."),
+        },
+        None => format!("{name}에게 보내지 못했어요. 연결되어 있지 않아요."),
+    }
+}
+
+/// 화면 오른쪽 끝의 파란 띠를 보이거나(`Some(화면)`) 숨긴다. 클릭은 통과시킨다.
+fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>) {
+    let win = match handle.get_webview_window("edge") {
+        Some(w) => w,
+        None => {
+            let Some(_) = screen else { return };
+            match WebviewWindowBuilder::new(handle, "edge", WebviewUrl::App("edge.html".into()))
+                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .focused(false)
+                .visible(false)
+                .resizable(false)
+                .build()
+            {
+                Ok(w) => {
+                    let _ = w.set_ignore_cursor_events(true);
+                    w
+                }
+                Err(_) => return,
+            }
+        }
+    };
+    match screen {
+        Some(s) => {
+            let w = 8;
+            let _ = win.set_size(PhysicalSize::new(
+                w as u32,
+                (s.bottom - s.top).max(1) as u32,
+            ));
+            let _ = win.set_position(PhysicalPosition::new(s.right - w, s.top));
+            let _ = win.show();
+        }
+        None => {
+            let _ = win.hide();
+        }
+    }
+}
+
+#[tauri::command]
+pub fn edge_state(app: tauri::State<PairApp>) -> EdgeView {
+    app.edge.view()
+}
+
+#[tauri::command]
+pub fn edge_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.edge.enabled.store(enabled, Ordering::Relaxed);
+    app.link.update_settings(|s| s.edge_enabled = enabled);
+}

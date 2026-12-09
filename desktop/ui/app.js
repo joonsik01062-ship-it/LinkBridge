@@ -671,6 +671,26 @@
     } catch (_) { $("handoff-state").textContent = "앱에서만 볼 수 있어요"; }
     handoffBusy = false;
   }
+
+  // ── 노트북 -> 폰 가장자리 밀기 ──
+  async function refreshEdge() {
+    try {
+      const st = await invoke("edge_state");
+      const sw = $("edge-switch");
+      sw.disabled = !st.supported;
+      sw.checked = st.enabled && st.supported;
+      $("edge-state").textContent = !st.supported ? "이 컴퓨터(맥)에서는 준비 중" : st.enabled ? "켜짐" : "꺼짐";
+      $("edge-tab").textContent = !st.supported ? "" : !st.bridge_ok ? "확장과 연결할 포트를 열지 못했어요(다른 프로그램이 쓰는 중일 수 있어요)."
+        : st.tab_host ? `확장 연결됨 · 지금 탭: ${st.tab_host}` : "확장 신호 없음: 확장을 설치하고 Chrome·Edge를 켜 주세요.";
+      $("edge-last").textContent = st.last || "";
+    } catch (_) { $("edge-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("edge-switch").addEventListener("change", async (e) => {
+    try { await invoke("edge_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    refreshEdge();
+  });
+  refreshEdge();
+  setInterval(refreshEdge, 2000);
   $("handoff-switch").addEventListener("change", async (e) => {
     e.target.disabled = true;
     try { await invoke("handoff_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }

@@ -19,6 +19,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 #[cfg(feature = "dev-tools")]
 mod devtools;
+mod edge;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
@@ -31,6 +32,8 @@ struct PairApp {
     relay_start_error: Mutex<Option<String>>,
     /// 웹 페이지 넘기기(폰 -> 노트북). 직접·중계 양쪽 엔진이 같은 서비스를 쓴다.
     handoff: Arc<PageHandoffService>,
+    /// 노트북 -> 폰 가장자리 밀기(Windows만 동작).
+    edge: Arc<edge::EdgeState>,
 }
 
 /// PAGE_HANDOFF_ACK를 폰에 돌려준다: 직접 연결돼 있으면 직접, 아니면 인터넷 중계로.
@@ -235,6 +238,8 @@ struct Settings {
     /// 끄면 창만 숨고 앱은 트레이/메뉴 막대에서 계속 켜져 있다. 최소화는 어느 쪽이든 창만 내린다.
     /// (예전 `close_hint_seen`이 있는 파일은 무시하고 이 기본값을 따른다.)
     quit_on_close: bool,
+    /// 브라우저 창을 화면 끝으로 밀어 폰으로 넘기기. 기본 켜짐.
+    edge_enabled: bool,
 }
 
 impl Default for Settings {
@@ -243,6 +248,7 @@ impl Default for Settings {
             link_enabled: true,
             autostart_initialized: false,
             quit_on_close: true,
+            edge_enabled: true,
         }
     }
 }
@@ -978,6 +984,8 @@ pub fn run() {
             }
             let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
             init_autostart(app, &link);
+            let edge = edge::EdgeState::new(link.settings().edge_enabled);
+            edge::start(app.handle().clone(), edge.clone());
             app.manage(PairApp {
                 store,
                 session: Mutex::new(None),
@@ -985,6 +993,7 @@ pub fn run() {
                 relay: Mutex::new(None),
                 relay_start_error: Mutex::new(None),
                 handoff,
+                edge,
             });
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
@@ -1068,6 +1077,8 @@ pub fn run() {
         handoff_set_enabled,
         handoff_decide,
         handoff_untrust,
+        edge::edge_state,
+        edge::edge_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1098,6 +1109,8 @@ pub fn run() {
         handoff_set_enabled,
         handoff_decide,
         handoff_untrust,
+        edge::edge_state,
+        edge::edge_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

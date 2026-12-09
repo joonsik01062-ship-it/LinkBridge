@@ -1,0 +1,8 @@
+[package]
+name = "lb-os"
+version = "0.1.0"
+edition = "2021"
+description = "LinkBridge OS-specific probes (mouse/foreground window). The only crate that may use unsafe."
+publish = false
+
+[dependencies]

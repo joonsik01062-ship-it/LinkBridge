@@ -2229,6 +2229,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lb-os"
+version = "0.1.0"
+
+[[package]]
 name = "libappindicator"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2295,6 +2299,7 @@ dependencies = [
  "getrandom 0.2.17",
  "lb-core",
  "lb-net",
+ "lb-os",
  "serde",
  "serde_json",
  "tauri",

@@ -1,3 +1,3 @@
 [workspace]
 resolver = "2"
-members = ["lb-net", "src-tauri"]
+members = ["lb-net", "lb-os", "src-tauri"]

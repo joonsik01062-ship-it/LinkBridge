@@ -418,8 +418,19 @@ object LinkRuntime {
                 },
             )
             handoff = sender
-            manager.frameHandler = LinkFrameHandler { id, t, h, b -> sender.onFrame(id, t, h, b) }
-            rl.frameHandler = RelayFrameHandler { id, t, h, b -> sender.onFrame(id, t, h, b) }
+            // 노트북이 보낸 페이지(PAGE_HANDOFF)는 받는 쪽이 열고, ACK는 받은 길로 돌려보낸다. PAGE_HANDOFF_ACK는 보내기 창구가 쓴다.
+            fun ackBack(id: String, viaRelay: Boolean): (ByteArray) -> Unit = { bytes ->
+                runCatching {
+                    if (viaRelay) rl.sendFeatureFrame(id, MsgType.PAGE_HANDOFF_ACK, bytes)
+                    else manager.sendFrame(id, MsgType.PAGE_HANDOFF_ACK, bytes)
+                }
+            }
+            manager.frameHandler = LinkFrameHandler { id, t, h, b ->
+                if (t == MsgType.PAGE_HANDOFF) PageHandoffReceiver.onFrame(app, b, ackBack(id, false)) else sender.onFrame(id, t, h, b)
+            }
+            rl.frameHandler = RelayFrameHandler { id, t, h, b ->
+                if (t == MsgType.PAGE_HANDOFF) PageHandoffReceiver.onFrame(app, b, ackBack(id, true)) else sender.onFrame(id, t, h, b)
+            }
         }
 
         /**

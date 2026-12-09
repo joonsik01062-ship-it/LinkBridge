@@ -411,6 +411,8 @@
     <string name="onb_access">② 접근성 설정 열기</string>
     <string name="onb_after">허용한 뒤 설정의 "화면 옆 버튼으로 바로 보내기" 스위치를 켜세요.</string>
     <string name="onb_done">확인</string>
+    <string name="incoming_channel">노트북에서 넘어온 페이지</string>
+    <string name="incoming_title">노트북에서 넘어온 페이지 · 탭하면 열기</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
     <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
 </resources>
