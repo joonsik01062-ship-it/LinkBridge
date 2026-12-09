@@ -655,9 +655,14 @@ impl RelayEngine {
                 .ok_or_else(|| "비밀번호를 입력해 주세요".to_string())?,
         };
         let ep = self.sh.endpoints();
-        auth::sign_in(&self.sh.http, &ep, &Secret::new(api_key), email, &pw)
-            .map(|_| ())
-            .map_err(|e| e.text().to_string())
+        let key = Secret::new(api_key);
+        let mut r = auth::sign_in(&self.sh.http, &ep, &key, email, &pw);
+        // 로그인 확인은 되풀이해도 안전하다: 연결이 한 번 끊겼다면(와이파이 순간 끊김, 느린 PC) 한 번 더 해 본다.
+        if matches!(r, Err(auth::AuthError::Network(_))) {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            r = auth::sign_in(&self.sh.http, &ep, &key, email, &pw);
+        }
+        r.map(|_| ()).map_err(|e| e.text().to_string())
     }
 
     /// 로그인에 성공하면 설정을 저장한다(비밀번호는 보안 저장소). 처음 저장하면 중계 스위치가 켜진다.

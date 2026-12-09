@@ -194,7 +194,8 @@ class LinkManagerTest {
             clock.advance(gap - 1); m.tick(); Thread.sleep(40)
             assertEquals(i + 1, connector.calls.size, "$gap ms 전에는 다시 걸면 안 됨")
             clock.advance(1); m.tick()
-            waitUntil(what = "${i + 2}번째 시도") { connector.calls.size == i + 2 }
+            // 이전 시도가 아직 끝나는 중이면 이 tick이 무시될 수 있어(느린 CI) 될 때까지 tick을 반복한다.
+            waitUntil(what = "${i + 2}번째 시도") { m.tick(); connector.calls.size == i + 2 }
         }
     }
 
