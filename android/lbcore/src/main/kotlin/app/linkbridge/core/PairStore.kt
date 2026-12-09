@@ -72,14 +72,21 @@ object RelayKeyRules {
  * 영속 단조 request_id 카운터(규격 1.2): "1000개 앞까지 미리 예약해 저장". 재시작하면 예약분 뒤부터 쓴다(건너뜀 허용).
  * [persistReserved]는 새 예약 상한을 디스크에 저장한다(실패하면 예외 -> 호출 측이 연결을 중단).
  */
-class RequestIdCounter(reservedUpTo: Long, private val persistReserved: (Long) -> Unit) {
-    private var cur = reservedUpTo
+class RequestIdCounter(
+    reservedUpTo: Long,
+    /** 저장된 상태가 없을 때(최초·파일 소실) 시작값의 바닥으로 쓰는 시각(unix ms). X1: `max(저장값 + 1, 시각 ms)`. */
+    nowMs: () -> Long = { 0L },
+    private val persistReserved: (Long) -> Unit,
+) {
+    // 저장값이 0이면 상태가 없는 것이다. 그때만 시각(ms, 약 1.7e12)으로 올려 시작한다: 번호가 1부터 다시 시작해 상대의 재전송 방지에
+    // 모두 버려지는 일을 막는다. 예약 상한(limit)은 저장값 그대로 두어 첫 next()가 새 상한을 먼저 저장하게 한다.
+    private var cur = if (reservedUpTo == 0L) maxOf(0L, nowMs() - 1) else reservedUpTo
     private var limit = reservedUpTo
 
     @Synchronized
     fun next(): Long {
         if (cur + 1 > limit) {
-            val newLimit = cur + RESERVE
+            val newLimit = maxOf(cur, limit) + RESERVE
             persistReserved(newLimit) // 먼저 저장하고 나서 쓴다
             limit = newLimit
         }
@@ -321,7 +328,7 @@ class EncryptedFileStore(private val file: File, private val box: SecretBox, pri
     fun requestIdCounter(): RequestIdCounter {
         ensureLoaded()
         counter?.let { return it }
-        return RequestIdCounter(reserved) { newLimit ->
+        return RequestIdCounter(reserved, System::currentTimeMillis) { newLimit ->
             synchronized(this) {
                 val prev = reserved
                 reserved = maxOf(reserved, newLimit)

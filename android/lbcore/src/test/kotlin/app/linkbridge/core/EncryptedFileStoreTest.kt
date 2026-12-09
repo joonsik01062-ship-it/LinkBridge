@@ -177,13 +177,15 @@ class EncryptedFileStoreTest {
     fun requestIdCounterReservesAndSkipsAfterRestart() {
         val s = EncryptedFileStore(file, box)
         val c = s.requestIdCounter()
-        assertEquals(1, c.next())
-        assertEquals(2, c.next())
+        // X1: 상태가 없을 때(최초) 시각(unix ms)으로 시작한다
+        val start = c.next()
+        assertTrue(start >= System.currentTimeMillis() - 60_000 && start <= System.currentTimeMillis() + 1_000, "시각으로 시작: $start")
+        assertEquals(start + 1, c.next())
         // 다시 켜면 예약분(1000) 뒤부터: 줄어들지 않는다
         val c2 = EncryptedFileStore(file, box).requestIdCounter()
         val first = c2.next()
-        assertTrue(first > 2, "재시작 후 값은 이전 값보다 커야 함: $first")
-        assertEquals(1001, first)
+        assertTrue(first > start + 1, "재시작 후 값은 이전 값보다 커야 함: $first")
+        assertEquals(start + 1000, first)
         // 예약을 다 쓰면 다음 예약이 저장된다
         val c3 = RequestIdCounter(0) { saved.add(it) }
         repeat(1001) { c3.next() }

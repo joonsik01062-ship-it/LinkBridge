@@ -56,7 +56,14 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
     val refreshes = AtomicInteger()
     val rejected = java.util.Collections.synchronizedList(ArrayList<Rejected>())
     val requests = java.util.Collections.synchronizedList(ArrayList<String>()) // "METHOD path" (토큰·키 없음)
-    @Volatile var failNext = 0 // 앞으로 N개의 DB 요청을 503으로 거절
+    @Volatile var failNext = 0 // 앞으로 N개의 DB 요청을 failStatus로 거절
+    @Volatile var failStatus = 503
+    @Volatile var identityDelayMs = 0L // 로그인·갱신 응답을 이만큼 늦춘다(느린 서버)
+    @Volatile var identityError: String? = null // 로그인 요청에 이 메시지로 400을 돌려준다(예: TOO_MANY_ATTEMPTS_TRY_LATER)
+    @Volatile var refreshError: String? = null // 갱신 요청에 이 메시지로 400을 돌려준다
+    @Volatile var dropConnections = false // DB 요청에 응답 없이 연결을 끊는다(네트워크 단절 흉내)
+    @Volatile var closeStreamAfterSnapshot = false // 스트림을 첫 스냅샷만 주고 바로 끊는다
+    val signInTimes = java.util.Collections.synchronizedList(ArrayList<Long>())
 
     private val idTokens = HashMap<String, Token>()
     private val refreshTokens = HashMap<String, String>() // refresh -> email
@@ -106,6 +113,8 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
     private fun identity(ex: HttpExchange) {
         val q = query(ex)
         val body = Json.parseObject(ex.requestBody.readBytes())
+        if (identityDelayMs > 0) Thread.sleep(identityDelayMs)
+        identityError?.let { m -> signIns.incrementAndGet(); return reply(ex, 400, """{"error":{"code":400,"message":"$m"}}""") }
         if (q["key"] != apiKey) return reply(ex, 400, """{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}""")
         val email = (body["email"] as Json.Str).v
         val pw = (body["password"] as Json.Str).v
@@ -121,6 +130,8 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
     private fun secure(ex: HttpExchange) {
         val q = query(ex)
         if (q["key"] != apiKey) return reply(ex, 400, """{"error":{"code":400,"message":"API key not valid. Please pass a valid API key."}}""")
+        if (identityDelayMs > 0) Thread.sleep(identityDelayMs)
+        refreshError?.let { m -> refreshes.incrementAndGet(); return reply(ex, 400, """{"error":{"code":400,"message":"$m"}}""") }
         val form = String(ex.requestBody.readBytes()).split('&').associate { val (k, v) = it.split('=', limit = 2); k to java.net.URLDecoder.decode(v, "UTF-8") }
         refreshes.incrementAndGet()
         val email = synchronized(lock) { refreshTokens[form["refresh_token"]] } ?: return reply(ex, 400, """{"error":{"code":400,"message":"TOKEN_EXPIRED"}}""")
@@ -144,7 +155,8 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
         val pathStr = raw.removeSuffix(".json")
         val path = pathStr.split('/').filter { it.isNotEmpty() }
         requests.add("${ex.requestMethod} /$pathStr")
-        if (failNext > 0) { failNext--; return reply(ex, 503, """{"error":"unavailable"}""") }
+        if (dropConnections) { ex.close(); return }
+        if (failNext > 0) { failNext--; return reply(ex, failStatus, """{"error":"unavailable"}""") }
         val tok = synchronized(lock) { idTokens[q["auth"]] }
         if (q["auth"] == null || tok == null || tok.expiresAt <= nowMs()) {
             return reply(ex, 401, """{"error":"Auth token is expired"}""")
@@ -155,6 +167,7 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
                 val cur = synchronized(lock) { rules.get(db, path) }
                 if (!rules.canRead(db, path, tok.uid, now)) return reply(ex, 401, """{"error":"Permission denied"}""")
                 if ((ex.requestHeaders.getFirst("Accept") ?: "").contains("text/event-stream")) return stream(ex, path, cur)
+                if (q["shallow"] == "true") return reply(ex, 200, jtext(fromTree((cur as? Map<*, *>)?.let { m -> LinkedHashMap<String, Any?>().also { o -> m.keys.forEach { k -> o[k as String] = true } } })))
                 val extra = if (ex.requestHeaders.getFirst("X-Firebase-ETag") == "true") mapOf("ETag" to etag(cur)) else emptyMap()
                 reply(ex, 200, jtext(fromTree(cur)), extra)
             }
@@ -230,6 +243,7 @@ class MockFirebase(private val rules: RulesEvaluator, val ownerUid: String, priv
         streamCount.incrementAndGet()
         try {
             out.write(event("put", "/", cur).toByteArray()); out.flush()
+            if (closeStreamAfterSnapshot) return
             while (true) {
                 val e = s.queue.poll(300, TimeUnit.MILLISECONDS) ?: run { out.write(": \n\n".toByteArray()); out.flush(); null } ?: continue // 주석 줄: 클라이언트가 끊었는지 알아내는 용도
                 if (e == POISON) break

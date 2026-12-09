@@ -40,16 +40,30 @@ pub enum DbError {
     /// ETag 불일치(412).
     Conflict,
     Net(NetError),
-    /// 5xx·429.
+    /// 5xx.
     Server,
+    /// 429(요청이 너무 많음): 더 길게 쉰다.
+    TooMany,
     /// 그 밖의 4xx(요청 형식 등): 구현 버그 가능성.
     Bad,
 }
 
 impl DbError {
     pub fn is_transient(self) -> bool {
-        matches!(self, DbError::Net(_) | DbError::Server)
+        matches!(self, DbError::Net(_) | DbError::Server | DbError::TooMany)
     }
+}
+
+/// 401 본문이 보안 규칙 거부(`Permission denied`)인지(규격 6.9.4). 아니면 토큰 문제다.
+pub fn is_permission_denied(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.as_str().map(|s| s.to_string()))
+        })
+        .unwrap_or_default()
+        .contains("Permission denied")
 }
 
 #[derive(Clone)]
@@ -57,6 +71,8 @@ pub struct Db {
     http: Arc<Http>,
     base: String,
     pub tokens: Arc<TokenStore>,
+    /// 종료 때처럼 요청을 짧게 끊어야 할 때.
+    timeout: Option<std::time::Duration>,
 }
 
 impl Db {
@@ -65,7 +81,13 @@ impl Db {
             http,
             base: base.trim_end_matches('/').to_string(),
             tokens,
+            timeout: None,
         }
+    }
+
+    pub fn with_timeout(mut self, t: Option<std::time::Duration>) -> Self {
+        self.timeout = t;
+        self
     }
 
     pub fn url(&self, path: &str, token: &Secret) -> String {
@@ -103,19 +125,18 @@ impl Db {
         }
         let r = self
             .http
-            .send(method, &url, &h, bytes.as_deref().map(|s| s.as_bytes()))
+            .send_timeout(
+                method,
+                &url,
+                &h,
+                bytes.as_deref().map(|s| s.as_bytes()),
+                self.timeout,
+            )
             .map_err(DbError::Net)?;
         match r.status {
             200..=299 => Ok(r),
             401 => {
-                let msg = serde_json::from_str::<Value>(&r.body)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("error")
-                            .and_then(|e| e.as_str().map(|s| s.to_string()))
-                    })
-                    .unwrap_or_default();
-                if msg.contains("Permission denied") {
+                if is_permission_denied(&r.body) {
                     Err(DbError::Denied)
                 } else {
                     self.tokens.mark_stale();
@@ -124,7 +145,8 @@ impl Db {
             }
             403 => Err(DbError::Denied),
             412 => Err(DbError::Conflict),
-            429 | 500..=599 => Err(DbError::Server),
+            429 => Err(DbError::TooMany),
+            500..=599 => Err(DbError::Server),
             _ => Err(DbError::Bad),
         }
     }
@@ -163,6 +185,35 @@ impl Db {
             .and_then(|n| n.as_str())
             .map(|s| s.to_string())
             .ok_or(DbError::Net(NetError::Protocol))
+    }
+
+    /// 하위 키 목록만(`?shallow=true`): `{키: true}` 또는 `null`. 큰 inbox를 비울 때 쓴다(규격 6.9.5).
+    pub fn get_shallow(&self, path: &str) -> Result<Vec<String>, DbError> {
+        let tok = self.tokens.get().ok_or(DbError::AuthExpired)?;
+        let url = format!("{}&shallow=true", self.url(path, &tok));
+        let r = self
+            .http
+            .send_timeout("GET", &url, &[], None, self.timeout)
+            .map_err(DbError::Net)?;
+        match r.status {
+            200..=299 => {
+                let v = Self::json(&r)?;
+                let mut keys: Vec<String> = v
+                    .as_object()
+                    .map(|m| m.keys().cloned().collect())
+                    .unwrap_or_default();
+                keys.sort();
+                Ok(keys)
+            }
+            401 if !is_permission_denied(&r.body) => {
+                self.tokens.mark_stale();
+                Err(DbError::AuthExpired)
+            }
+            401 | 403 => Err(DbError::Denied),
+            429 => Err(DbError::TooMany),
+            500..=599 => Err(DbError::Server),
+            _ => Err(DbError::Bad),
+        }
     }
 
     pub fn delete(&self, path: &str) -> Result<(), DbError> {

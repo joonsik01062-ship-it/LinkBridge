@@ -5,16 +5,20 @@ import app.linkbridge.core.Json
 /** 로그인 실패 이유(화면에는 [LoginFailure.userMessage]만 쓴다). */
 enum class LoginFailure(val userMessage: String, val needsNewInput: Boolean) {
     WRONG_PASSWORD("비밀번호가 맞지 않아요. 비밀번호를 다시 확인해 주세요.", true),
-    NO_ACCOUNT("이 이메일로 만든 계정이 없어요. 이메일을 다시 확인하거나 Firebase 콘솔에서 계정을 만들어 주세요.", true),
-    WRONG_CREDENTIALS("이메일 또는 비밀번호가 맞지 않아요. 두 가지를 다시 확인해 주세요.", true),
-    BAD_KEY("Web API Key가 맞지 않아요. Firebase 콘솔의 프로젝트 설정에서 ‘웹 API 키’를 다시 복사해 주세요.", true),
-    KEY_BLOCKED("이 Web API Key는 사용이 제한돼 있어요. Google Cloud 콘솔의 키 제한을 확인해 주세요.", true),
-    LOGIN_DISABLED("이 프로젝트에서 이메일/비밀번호 로그인이 꺼져 있어요. Firebase 콘솔 > 인증에서 켜 주세요.", true),
+    NO_ACCOUNT("이 이메일로 만든 계정이 없어요. 콘솔 Authentication > 사용자에 있는 이메일과 같은지 확인해 주세요. (이메일 열거 보호가 켜져 있으면 ‘이메일이나 비밀번호가 맞지 않아요’만 나올 수 있어요.)", true),
+    WRONG_CREDENTIALS("이메일이나 비밀번호가 맞지 않아요. 콘솔 Authentication > 사용자에 있는 이메일과 같은지, 비밀번호를 바꾸지 않았는지 확인해 주세요.", true),
+    BAD_KEY("웹 API 키가 맞지 않아요. Firebase 콘솔 프로젝트 설정에서 ‘웹 API 키’를 다시 복사해 주세요.", true),
+    KEY_BLOCKED("이 키는 쓸 수 없게 막혀 있어요. 콘솔에서 새로 복사해 보세요.", true),
+    LOGIN_DISABLED("이 프로젝트에서 이메일/비밀번호 로그인이 꺼져 있어요. Firebase 콘솔 Authentication > 로그인 방법에서 켜 주세요.", true),
     ACCOUNT_DISABLED("이 계정이 사용 중지돼 있어요. Firebase 콘솔에서 계정 상태를 확인해 주세요.", true),
-    TOO_MANY("로그인을 너무 많이 시도했어요. 몇 분 뒤에 다시 시도해 주세요.", false),
-    NO_NETWORK("인터넷에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 눌러 주세요.", false),
+    TOO_MANY("시도가 너무 많아요. 몇 분 쉬었다가 다시 해 주세요.", false),
+    NO_NETWORK("인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 Firebase를 막았을 수 있어요. 모바일 데이터나 다른 Wi-Fi로 바꿔서 다시 눌러 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.", false),
     SERVER("로그인 서버가 지금 응답하지 않아요. 잠시 뒤 다시 시도해 주세요.", false),
     OTHER("로그인하지 못했어요. 입력한 내용을 확인하고 다시 시도해 주세요.", false),
+    ;
+
+    /** 서버가 이메일·비밀번호(계정 정보) 자체를 거부했다. 이때만 '다시 로그인' 상태로 굳힌다(6.9.2). 키·설정 문제는 백오프로 다시 시도한다. */
+    val rejectsCredentials: Boolean get() = this == WRONG_PASSWORD || this == NO_ACCOUNT || this == WRONG_CREDENTIALS || this == ACCOUNT_DISABLED
 }
 
 /** 로그인·갱신으로 얻은 토큰. [toString]은 값을 가린다. */

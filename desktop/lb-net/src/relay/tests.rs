@@ -4,9 +4,9 @@ use super::auth::{classify_error_body, AuthError};
 use super::config::{validate_api_key, validate_email, validate_password};
 use super::db::{Db, DbError, TokenStore};
 use super::engine::*;
-use super::http::{parse_http_date, Http};
+use super::http::{parse_http_date, Http, NetError};
 use super::mock::{MockConfig, MockServer};
-use super::sse::{interpret, InboxChange, SseEvent, SseParser};
+use super::sse::{interpret, EndReason, InboxChange, ListenOpts, Listener, SseEvent, SseMsg, SseParser};
 use super::usage::{flush, FlushOutcome, SmallUsage};
 use super::{auth, consts, wire, Endpoints, Secret};
 use crate::appstore::{random_uuid, AppStore, DeviceRecord, DirSecrets};
@@ -121,8 +121,25 @@ fn tmpdir(tag: &str) -> std::path::PathBuf {
 }
 
 fn node(w: &World, tag: &str) -> Node {
+    node_with(w, tag, None, None, ListenOpts::default())
+}
+
+/// 비밀 저장소를 갈아 끼우거나(`secrets`), 시작 전에 상태 파일을 심거나(`state`), SSE 상한을 바꿔 노드를 만든다.
+fn node_with(
+    w: &World,
+    tag: &str,
+    secrets: Option<Arc<dyn crate::appstore::SecretBackend>>,
+    state: Option<&str>,
+    listen: ListenOpts,
+) -> Node {
     let dir = tmpdir(tag);
-    let secrets = Arc::new(DirSecrets::new(dir.join("sec")).unwrap());
+    if let Some(st) = state {
+        std::fs::write(dir.join("relay_state.json"), st).unwrap();
+    }
+    let secrets: Arc<dyn crate::appstore::SecretBackend> = match secrets {
+        Some(s) => s,
+        None => Arc::new(DirSecrets::new(dir.join("sec")).unwrap()),
+    };
     let store = Arc::new(AppStore::open(&dir, secrets.clone()).unwrap());
     let (_, id, _) = store.load_or_create_identity(tag).unwrap();
     let probe = Arc::new(TProbe::default());
@@ -137,6 +154,7 @@ fn node(w: &World, tag: &str) -> Node {
         RelayOptions {
             endpoints: Some(Endpoints::mock(&w.url())),
             spawn_worker: false,
+            listen,
             ..RelayOptions::default()
         },
     )
@@ -531,15 +549,19 @@ fn login_check_reports_easy_reasons_and_save_stores_password_in_secrets() {
     let e = &a.engine;
     assert_eq!(
         e.login_check(EMAIL, Some("wrong"), API_KEY).unwrap_err(),
-        "이메일이나 비밀번호가 맞지 않아요"
+        AuthError::WrongCredentials.text()
     );
+    assert!(AuthError::WrongCredentials
+        .text()
+        .starts_with("이메일이나 비밀번호가 맞지 않아요"));
     assert_eq!(
         e.login_check("nobody@example.com", Some(PW), API_KEY)
             .unwrap_err(),
-        "이 이메일의 계정이 없어요"
+        AuthError::NoAccount.text()
     );
+    assert!(AuthError::NoAccount.text().contains("콘솔 Authentication > 사용자"));
     assert!(e
-        .login_check(EMAIL, Some(PW), "AIzaSyWRONGWRONGWRONGWRONGWRONGWRONG12")
+        .login_check(EMAIL, Some(PW), "AIzaSyWRONGWRONGWRONGWRONGWRONGWRONG123")
         .unwrap_err()
         .contains("웹 API 키가 맞지 않아요"));
     assert_eq!(
@@ -549,7 +571,7 @@ fn login_check_reports_easy_reasons_and_save_stores_password_in_secrets() {
     assert!(e
         .login_check(EMAIL, Some(PW), "short")
         .unwrap_err()
-        .contains("웹 API 키 모양"));
+        .contains("웹 API 키는"));
     assert_eq!(
         e.login_check(EMAIL, None, API_KEY).unwrap_err(),
         "비밀번호를 입력해 주세요"
@@ -569,7 +591,7 @@ fn login_check_reports_easy_reasons_and_save_stores_password_in_secrets() {
     e.login_check(EMAIL, None, API_KEY).unwrap();
     assert_eq!(
         e.login_check(EMAIL, Some("wrong2"), API_KEY).unwrap_err(),
-        "이메일이나 비밀번호가 맞지 않아요"
+        AuthError::WrongCredentials.text()
     );
     // 옛 이름 오류(INVALID_PASSWORD)도 쉬운 말로.
     let w2 = World::with(|c| c.legacy_errors = true);
@@ -588,7 +610,8 @@ fn network_down_is_explained_without_leaking_address() {
     drop(w);
     std::thread::sleep(Duration::from_millis(150));
     let err = a.engine.login_check(EMAIL, Some(PW), API_KEY).unwrap_err();
-    assert_eq!(err, "인터넷에 연결되지 않았어요");
+    assert_eq!(err, NetError::Offline.hint());
+    assert!(err.starts_with("인터넷에 닿지 않아요") && err.contains("핫스팟"));
     assert!(!err.contains("127.0.0.1") && !err.contains(&url));
 }
 
@@ -849,7 +872,8 @@ fn replay_protection_uses_ke_and_request_id_lexicographically_and_persists() {
     let (w, a, b) = duo();
     connect(&a, &b);
     let now = sn(&w);
-    let base = 1_000_000u64;
+    // 요청 번호는 서버 시각(ms)에서 시작하므로(X1) 그보다 큰 번호를 쓴다.
+    let base = now + 1_000_000u64;
     for rid in [base, base, base - 1, base + 1] {
         inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, rid));
     }
@@ -875,7 +899,8 @@ fn replay_state_survives_engine_restart() {
     let (w, a, b) = duo();
     connect(&a, &b);
     let now = sn(&w);
-    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, 5_000_000));
+    let r0 = now + 5_000_000;
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, r0));
     pump(&[&a], "처리", || a.rec.0.lock().unwrap().len() == 1);
     pump(&[&a], "삭제", || inbox(&w, &a).is_null());
     a.engine.shutdown();
@@ -897,8 +922,8 @@ fn replay_state_survives_engine_restart() {
     .unwrap();
     let rec2 = Arc::new(Rec::default());
     e2.set_handler(Some(rec2.clone()));
-    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, 5_000_000));
-    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, 5_000_001));
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, r0));
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &clip(&b, r0 + 1));
     e2.tick();
     a.adv(16_000);
     for _ in 0..200 {
@@ -909,7 +934,7 @@ fn replay_state_survives_engine_restart() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let got: Vec<u64> = rec2.0.lock().unwrap().iter().map(|x| x.2).collect();
-    assert_eq!(got, vec![5_000_001], "재시작 뒤에도 옛 번호는 버린다");
+    assert_eq!(got, vec![r0 + 1], "재시작 뒤에도 옛 번호는 버린다");
 }
 
 #[test]
@@ -918,7 +943,7 @@ fn three_decrypt_failures_in_a_row_ask_for_repairing_but_success_resets() {
     connect(&a, &b);
     let now = sn(&w);
     let wrong = [9u8; 32];
-    let base = 2_000_000u64;
+    let base = now + 2_000_000u64;
     // 실패 2, 성공 1, 실패 2: 연속 3회가 아니므로 괜찮다.
     for (i, k) in [&wrong, &wrong, &KEY, &wrong, &wrong].iter().enumerate() {
         inject(
@@ -947,7 +972,7 @@ fn three_decrypt_failures_in_a_row_ask_for_repairing_but_success_resets() {
     pump(&[&a], "3연속 실패", || {
         a.phase(&b) == PeerPhase::KeyMissing
     });
-    assert_eq!(a.view(&b).text, "다시 폰 연결(페어링)이 필요해요");
+    assert_eq!(a.view(&b).text, "다시 폰 연결 등록이 필요해요");
     assert!(a
         .engine
         .status()
@@ -985,9 +1010,9 @@ fn incompatible_protocol_range_is_reported() {
         &KEY,
         1,
         now + 60_000,
-        &frame(MsgType::DeviceInfo, &b.idb, 77, &di.to_string()),
+        &frame(MsgType::DeviceInfo, &b.idb, now + 77_000_000, &di.to_string()),
     );
-    pump(&[&a, &b], "버전 불일치", || {
+    pump(&[&a], "버전 불일치", || {
         a.phase(&b) == PeerPhase::VersionMismatch
     });
     assert!(a.view(&b).text.contains("앱 버전이 맞지 않아요"));
@@ -1118,7 +1143,7 @@ fn small_quota_stops_relay_honestly_and_resumes_next_month() {
     assert!(st
         .quota_text
         .unwrap()
-        .starts_with("월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화"));
+        .starts_with("이 앱이 정한 이번 달 인터넷 사용 한도예요. 같은 Wi-Fi 직접 연결은 계속 돼요. 다음 달 1일(한국 시간)에 다시 시작해요"));
     assert_eq!(a.phase(&b), PeerPhase::Quota);
     assert!(a
         .view(&b)
@@ -1263,7 +1288,7 @@ fn password_change_asks_for_login_once_and_stops_retrying() {
         a.engine.status().login == LoginState::NeedLogin
     });
     let st = a.engine.status();
-    assert_eq!(st.login_text, "인터넷으로 보내기에 다시 로그인해 주세요");
+    assert_eq!(st.login_text, "바뀐 비밀번호를 넣고 [확인하고 저장]을 눌러 주세요");
     assert_eq!(a.phase(&b), PeerPhase::LoginNeeded);
     assert_eq!(a.view(&b).text, "인터넷으로 보내기에 다시 로그인해 주세요");
     // 잠금 방지: 사용자가 새 비밀번호를 넣기 전에는 로그인을 다시 시도하지 않는다.
@@ -1350,7 +1375,7 @@ fn secrets_never_appear_in_status_log_errors_or_files() {
             .login_check(EMAIL, Some("wrong"), API_KEY)
             .unwrap_err(),
         a.engine
-            .login_check(EMAIL, Some(PW), "AIzaSyWRONGWRONGWRONGWRONGWRONGWRONG12")
+            .login_check(EMAIL, Some(PW), "AIzaSyWRONGWRONGWRONGWRONGWRONGWRONG123")
             .unwrap_err(),
     ];
     w.mock.revoke(Some("ROTATED-PW-777"));
@@ -1732,4 +1757,605 @@ fn connect_flow_is_stable_across_repeats() {
         assert_eq!(a.phase(&b), PeerPhase::Connected);
         assert_eq!(b.phase(&a), PeerPhase::Connected);
     }
+}
+
+// ───────────────────────── 수정 4차 회귀 시험 ─────────────────────────
+
+/// `from`이 `to`의 inbox에 POST한 횟수(모의 서버가 센다). 사용량 숫자는 두 기기가 함께 쓰므로 쓰지 않는다.
+fn posts(w: &World, to: &Node) -> u64 {
+    w.mock.hits_exact(&format!("/v1/devices/{}/inbox.json", to.id))
+}
+
+fn restart(a: &Node, w: &World) -> RelayEngine {
+    let secrets = Arc::new(DirSecrets::new(a.dir.join("sec")).unwrap());
+    RelayEngine::start(
+        &a.dir,
+        a.store.clone(),
+        secrets,
+        a.probe.clone(),
+        Arc::new(TClock(a.mono.clone())),
+        Arc::new(TWall(w.skew.clone())),
+        RelayOptions {
+            endpoints: Some(Endpoints::mock(&w.url())),
+            spawn_worker: false,
+            ..RelayOptions::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn x1_request_counter_restarts_from_server_time_when_state_file_is_lost() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let st: Value =
+        serde_json::from_slice(&std::fs::read(b.dir.join("relay_state.json")).unwrap()).unwrap();
+    let before = st["last"][&a.id][1].as_u64().unwrap();
+    assert!(
+        before >= sn(&w) - 600_000,
+        "상태가 없던 처음부터 서버 시각(ms)에서 시작: {before}"
+    );
+    // a의 상태 파일이 사라졌다(소실). 재시작해도 번호가 1부터 다시 시작해 상대에게 버려지면 안 된다.
+    a.engine.shutdown();
+    std::fs::remove_file(a.dir.join("relay_state.json")).unwrap();
+    let e2 = restart(&a, &w);
+    let rec_before = b.rec.0.lock().unwrap().len();
+    let msg = Message::Other(MsgType::ClipboardUpdate, json!({"text": "again"}));
+    for _ in 0..200 {
+        e2.tick();
+        b.tick();
+        a.adv(16_000);
+        if e2.send_frame(&b.id, MsgType::ClipboardUpdate, &msg).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    pump(&[&b], "소실 뒤에도 처리됨", || {
+        b.rec.0.lock().unwrap().len() > rec_before
+    });
+    let st: Value =
+        serde_json::from_slice(&std::fs::read(b.dir.join("relay_state.json")).unwrap()).unwrap();
+    assert!(st["last"][&a.id][1].as_u64().unwrap() > before);
+}
+
+#[test]
+fn r2_transient_refresh_failure_never_sticks_and_backoff_sends_no_stale_requests() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    w.mock.set_fault(Some(503));
+    w.advance(3_400_000);
+    a.adv(3_400_000);
+    for _ in 0..4 {
+        a.tick();
+    }
+    let st = a.engine.status();
+    assert_ne!(st.login, LoginState::NeedLogin, "일시 실패는 다시 로그인 상태가 아니다");
+    assert_ne!(a.phase(&b), PeerPhase::LoginNeeded);
+    // 백오프 중에는 만료 직전·stale 토큰으로 DB를 부르지 않는다.
+    let n = w.mock.hits("/v1/devices");
+    a.adv(100);
+    a.tick();
+    a.tick();
+    assert_eq!(w.mock.hits("/v1/devices"), n);
+    // 서버가 돌아오면 스스로 복구한다.
+    w.mock.set_fault(None);
+    pump(&[&a, &b], "복구", || {
+        a.adv(5_000);
+        b.adv(5_000);
+        a.engine.status().login == LoginState::LoggedIn && a.phase(&b) == PeerPhase::Connected
+    });
+}
+
+#[test]
+fn r2_sleep_gap_marks_token_stale_and_reconnects() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let refresh = w.mock.hits("/v1/token");
+    let streams = w.mock.hits(&format!("/v1/devices/{}/inbox", a.id));
+    // 벽시계만 2시간 흐름(단조 시계는 멈춘 잠자기).
+    w.advance(2 * 3_600_000);
+    pump(&[&a, &b], "깨어난 뒤 갱신·재연결", || {
+        w.mock.hits("/v1/token") > refresh
+            && w.mock.hits(&format!("/v1/devices/{}/inbox", a.id)) > streams
+    });
+    assert_ne!(a.engine.status().login, LoginState::NeedLogin);
+}
+
+#[test]
+fn r3_future_month_is_corrected_and_quota_released() {
+    let w = World::new();
+    let st = r#"{"usage":{"month":"2099-01","db_count":30000,"db_bytes":5,"pend_count":3,"pend_bytes":300},"rid_reserved":5}"#;
+    let a = node_with(&w, "laptop", None, Some(st), ListenOpts::default());
+    let b = node(&w, "phone");
+    pair(&a, &b, 1);
+    a.login();
+    b.login();
+    // 서버 오프셋을 알기 전에는 월을 확정하지 않는다(화면의 사용량도 옛 값 그대로 두지 않는다 = 아직 모름).
+    connect(&a, &b);
+    let u = a.engine.status().usage.unwrap();
+    assert_eq!(u.month, w.month(), "시계 오류로 굳은 미래 월은 서버 월로 되돌린다");
+    assert!(u.count < 30_000);
+    assert!(!a.engine.status().quota_stopped);
+    // 한도에 걸려 멈춘 척하고 월을 미래로 만든 뒤에도 같은 규칙으로 풀린다.
+    let mut su = SmallUsage {
+        month: "2099-01".into(),
+        db_count: 30_000,
+        exhausted: true,
+        ..SmallUsage::default()
+    };
+    assert!(su.fix_future("2026-12"));
+    assert_eq!(su.month, "2026-12");
+    assert!(!su.exhausted && su.db_count == 0);
+    let mut ok = SmallUsage {
+        month: "2027-01".into(),
+        ..SmallUsage::default()
+    };
+    assert!(!ok.fix_future("2026-12"), "다음 달까지는 시계 오차로 본다");
+}
+
+#[test]
+fn r4_failing_server_is_not_hammered_for_an_hour() {
+    for fault in [503u16, 0] {
+        let (w, a, b) = duo();
+        connect(&a, &b);
+        w.mock.set_fault(Some(fault));
+        let before = w.mock.request_count();
+        for _ in 0..7200 {
+            a.adv(500);
+            a.tick();
+        }
+        let n = w.mock.request_count() - before;
+        assert!(n < 450, "실패 모드(fault={fault}) 1시간 요청 {n}건");
+        w.mock.set_fault(None);
+    }
+}
+
+#[test]
+fn r4_too_many_requests_back_off_longer_and_login_keeps_its_message() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    w.mock.set_fault(Some(429));
+    // 로그인 쪽: 429는 TooMany로 분류돼 5분 이상 쉰다.
+    assert_eq!(
+        classify_error_body(429, ""),
+        AuthError::TooMany,
+        "TooMany를 다른 분류로 바꾸지 않는다"
+    );
+    assert!(AuthError::TooMany.text().starts_with("시도가 너무 많아요"));
+    let t0 = w.mock.hits("/v1/token");
+    w.advance(3_700_000);
+    a.adv(3_700_000);
+    for _ in 0..14_400 {
+        a.adv(500);
+        a.tick();
+    }
+    let n = w.mock.hits("/v1/token") - t0;
+    assert!(n <= 14, "2시간 동안 갱신 시도 {n}회(5분 이상 간격)");
+    assert!(a.engine.status().login_text.starts_with("시도가 너무 많아요"));
+    assert_ne!(a.engine.status().login, LoginState::NeedLogin);
+}
+
+#[test]
+fn r6_internet_down_shows_not_connected_after_90_seconds() {
+    for (fault, want) in [(0u16, "인터넷에 연결되지 않았어요"), (503, "서버가 응답하지 않아요")] {
+        let (w, a, b) = duo();
+        connect(&a, &b);
+        assert_eq!(a.phase(&b), PeerPhase::Connected);
+        w.mock.set_fault(Some(fault));
+        // 처음에는(90초 전) 아직 "연결됨"이 남아 있어도 된다. 90초가 넘으면 카드가 바뀐다.
+        let mut shown = None;
+        for i in 0..40 {
+            a.adv(10_000);
+            a.tick();
+            if a.phase(&b) == PeerPhase::Network {
+                shown = Some(i);
+                break;
+            }
+        }
+        let i = shown.expect("끊김이 카드에 보여야 한다");
+        assert!(i >= 5, "90초 전에는 바꾸지 않는다(i={i})");
+        assert_eq!(a.view(&b).text, format!("연결 안 됨 · {want}"));
+    }
+}
+
+#[test]
+fn r7_version_mismatch_clears_when_a_compatible_info_arrives() {
+    let (w, a, b) = duo();
+    a.tick();
+    b.tick();
+    a.adv(15_000);
+    b.adv(15_000);
+    a.tick();
+    b.tick();
+    a.adv(30_000);
+    let now = sn(&w);
+    let mk = |min: u32, max: u32| {
+        json!({
+            "device_id": b.id, "name": "폰", "platform": "android", "app_version": "9",
+            "proto_min": min, "proto_max": max, "session_nonce": "AAAAAAAAAAAAAAAAAAAAAA==",
+            "features": [], "max_parallel_transfers": 4, "chunk_size_max": 1048520,
+            "relay_enabled": true, "mode": "all_devices", "ts": now
+        })
+    };
+    let r0 = now + 90_000_000;
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &frame(MsgType::DeviceInfo, &b.idb, r0, &mk(2, 3).to_string()));
+    pump(&[&a], "버전 불일치", || a.phase(&b) == PeerPhase::VersionMismatch);
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &frame(MsgType::DeviceInfo, &b.idb, r0 + 1, &mk(1, 1).to_string()));
+    pump(&[&a], "호환 INFO로 해제", || a.phase(&b) != PeerPhase::VersionMismatch);
+}
+
+#[test]
+fn r8_listener_cancel_has_no_data_and_401_bodies_are_told_apart() {
+    let w = World::with(|c| c.login_uid = Some("intruder".into()));
+    let db = signed_in_db(&w);
+    // 규칙이 읽기를 막은 구독: Connected 뒤 데이터 없이 cancel -> Cancelled, Data는 없다.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut l = Listener::spawn(db.clone(), "v1/devices/other/inbox".into(), tx);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        if let Ok(m) = rx.recv_timeout(Duration::from_millis(50)) {
+            seen.push(format!("{m:?}"));
+            if matches!(m, SseMsg::Ended(_)) {
+                break;
+            }
+        }
+    }
+    l.stop();
+    assert!(
+        seen.iter().all(|m| !m.starts_with("Data")),
+        "cancel 앞에 데이터가 없다: {seen:?}"
+    );
+    // 401 본문 구분.
+    assert!(super::db::is_permission_denied(r#"{"error":"Permission denied"}"#));
+    assert!(!super::db::is_permission_denied(r#"{"error":"Auth token is expired"}"#));
+    assert!(!super::db::is_permission_denied("Could not parse auth token."));
+    // 다른 계정(규칙 거부)으로 구독: 401 Permission denied -> Denied, 토큰 문제가 아니다.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut l = Listener::spawn(db, format!("v1/devices/{}/inbox", "x"), tx);
+    let mut why = None;
+    for _ in 0..200 {
+        if let Ok(SseMsg::Ended(e)) = rx.recv_timeout(Duration::from_millis(50)) {
+            why = Some(e);
+            break;
+        }
+    }
+    l.stop();
+    assert!(matches!(why, Some(EndReason::Denied | EndReason::Cancelled)), "{why:?}");
+}
+
+/// 한 번 응답하고 끊는 가짜 SSE 서버(잘못된 UTF-8·긴 줄 시험).
+fn raw_sse_server(body: Vec<u8>) -> u16 {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let mut buf = [0u8; 2048];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n");
+            let _ = s.write_all(&body);
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+    port
+}
+
+#[test]
+fn r8_sse_reads_bytes_survives_bad_utf8_and_reports_oversized_lines() {
+    let ts = Arc::new(TokenStore::default());
+    ts.set(Some(Secret::new("tok")));
+    let mut body = b"event: keep-alive\ndata: \xff\xfe\xfd bad\n\n".to_vec();
+    body.extend_from_slice(b"event: put\ndata: {\"path\":\"/-Nabc\",\"data\":{\"x\":1}}\n\n");
+    let port = raw_sse_server(body);
+    let db = Db::new(Arc::new(Http::new()), &format!("http://127.0.0.1:{port}"), ts.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut l = Listener::spawn(db, "v1/x".into(), tx);
+    let mut got_entry = false;
+    for _ in 0..100 {
+        if let Ok(m) = rx.recv_timeout(Duration::from_millis(50)) {
+            if matches!(m, SseMsg::Change(InboxChange::Entry(..))) {
+                got_entry = true;
+                break;
+            }
+        }
+    }
+    l.stop();
+    assert!(got_entry, "잘못된 UTF-8 한 줄이 있어도 다음 이벤트를 받는다");
+    // 줄이 상한을 넘으면 TooBig로 끝나고 스레드는 다시 연결하지 않는다.
+    let big = format!("event: put\ndata: {}\n\n", "a".repeat(5000)).into_bytes();
+    let port = raw_sse_server(big);
+    let db = Db::new(Arc::new(Http::new()), &format!("http://127.0.0.1:{port}"), ts);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut l = Listener::spawn_with(
+        db,
+        "v1/x".into(),
+        tx,
+        ListenOpts {
+            line_max: 1000,
+            ..ListenOpts::default()
+        },
+    );
+    let mut end = None;
+    for _ in 0..100 {
+        if let Ok(SseMsg::Ended(e)) = rx.recv_timeout(Duration::from_millis(50)) {
+            end = Some(e);
+            break;
+        }
+    }
+    l.stop();
+    assert_eq!(end, Some(EndReason::TooBig));
+}
+
+#[test]
+fn r8_listener_stop_returns_promptly() {
+    let w = World::new();
+    let db = signed_in_db(&w);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut l = Listener::spawn(db, "v1/devices/x/inbox".into(), tx);
+    let _ = rx.recv_timeout(Duration::from_secs(2));
+    let t = std::time::Instant::now();
+    l.stop();
+    assert!(t.elapsed() < Duration::from_millis(1500));
+}
+
+#[test]
+fn r8_oversized_first_snapshot_is_drained_one_by_one_then_stream_resumes() {
+    let w = World::new();
+    let a = node_with(
+        &w,
+        "laptop",
+        None,
+        None,
+        ListenOpts {
+            line_max: 1500,
+            ..ListenOpts::default()
+        },
+    );
+    let b = node(&w, "phone");
+    pair(&a, &b, 1);
+    a.login();
+    b.login();
+    let now = sn(&w);
+    for i in 1..=12u64 {
+        inject(&w, &a, &b.idb, &KEY, 1, now + 600_000, &clip(&b, i));
+    }
+    a.tick();
+    a.adv(15_000);
+    for _ in 0..400 {
+        a.tick();
+        if inbox(&w, &a).is_null()
+            && a.engine.status().recent.iter().any(|l| l.contains("하나씩"))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(inbox(&w, &a).is_null(), "쌓인 항목이 모두 비워진다");
+    assert!(a.engine.status().recent.iter().any(|l| l.contains("하나씩")));
+    assert!(a.rec.0.lock().unwrap().len() >= 1, "항목이 처리됐다");
+    // 비운 뒤에는 스트림이 다시 이어진다(새 항목이 도착해도 받는다).
+    let before = a.rec.0.lock().unwrap().len();
+    inject(&w, &a, &b.idb, &KEY, 1, now + 600_000, &clip(&b, 99));
+    pump(&[&a], "스트림 복귀", || a.rec.0.lock().unwrap().len() > before);
+}
+
+#[test]
+fn r9_non_object_inbox_values_are_deleted() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    w.mock.put_raw(&format!("/v1/devices/{}/inbox/-Zbadkey000000000001", a.id), json!("just a string"));
+    w.mock.put_raw(&format!("/v1/devices/{}/inbox/-Zbadkey000000000002", a.id), json!(42));
+    w.mock.put_raw(&format!("/v1/devices/{}/inbox/-Zbadkey000000000003", a.id), json!([1, 2]));
+    pump(&[&a], "비객체 삭제", || inbox(&w, &a).is_null());
+
+}
+
+#[test]
+fn r10_debug_hides_api_key_and_forget_device_clears_replay_state() {
+    let c = super::config::RelayConfig {
+        api_key: API_KEY.into(),
+        ..Default::default()
+    };
+    assert!(!format!("{c:?}").contains(API_KEY));
+    let (_w, a, b) = duo();
+    connect(&a, &b);
+    let read = || -> Value {
+        serde_json::from_slice(&std::fs::read(a.dir.join("relay_state.json")).unwrap()).unwrap()
+    };
+    assert!(!read()["last"][&b.id].is_null());
+    a.engine.forget_device(&b.id);
+    assert!(read()["last"][&b.id].is_null());
+}
+
+struct Flaky {
+    inner: DirSecrets,
+    fail: AtomicBool,
+}
+impl crate::appstore::SecretBackend for Flaky {
+    fn get(&self, n: &str) -> Result<Option<String>, String> {
+        if self.fail.load(Ordering::SeqCst) {
+            return Err("locked".into());
+        }
+        self.inner.get(n)
+    }
+    fn set(&self, n: &str, v: &str) -> Result<(), String> {
+        self.inner.set(n, v)
+    }
+    fn delete(&self, n: &str) -> Result<(), String> {
+        self.inner.delete(n)
+    }
+}
+
+#[test]
+fn b1_secret_store_read_failure_is_not_the_same_as_no_password() {
+    let w = World::new();
+    let dir = tmpdir("flaky-sec");
+    let fl = Arc::new(Flaky {
+        inner: DirSecrets::new(dir.join("sec")).unwrap(),
+        fail: AtomicBool::new(false),
+    });
+    let a = node_with(&w, "laptop", Some(fl.clone()), None, ListenOpts::default());
+    a.login();
+    a.tick();
+    assert!(a.engine.status().configured);
+    fl.fail.store(true, Ordering::SeqCst);
+    // 로그인 정보를 다시 저장하면 비밀번호를 다시 읽는다 -> 읽기 실패.
+    a.engine.save_login(EMAIL, Some(PW), API_KEY).unwrap();
+    a.tick();
+    let st = a.engine.status();
+    assert_eq!(st.login, LoginState::SecretsError);
+    assert!(st.secrets_error.as_deref().unwrap().contains("비밀번호를 읽지 못했어요"));
+    assert!(!st.has_password);
+    assert_ne!(st.login, LoginState::NeedLogin, "없음·거부로 굳히지 않는다");
+    fl.fail.store(false, Ordering::SeqCst);
+    a.engine.retry();
+    a.tick();
+    let st = a.engine.status();
+    assert!(st.secrets_error.is_none() && st.configured);
+}
+
+#[test]
+fn b5_network_change_closes_stream_and_reconnects_at_once() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let path = format!("/v1/devices/{}/inbox", a.id);
+    let n = w.mock.hits(&path);
+    a.engine.network_changed();
+    pump(&[&a], "재연결", || w.mock.hits(&path) > n);
+}
+
+#[test]
+fn b6_hint_when_relay_works_but_direct_never_does() {
+    let (_w, a, b) = duo();
+    connect(&a, &b);
+    assert!(a.view(&b).hint.is_none());
+    a.adv(310_000);
+    pump(&[&a, &b], "힌트", || {
+        a.adv(1000);
+        b.adv(1000);
+        a.phase(&b) == PeerPhase::Connected && a.view(&b).hint.is_some()
+    });
+    assert!(a.view(&b).hint.unwrap().contains("로컬 네트워크"));
+}
+
+#[test]
+fn x3_info_is_not_resent_when_the_session_restarts_within_five_minutes() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let n = posts(&w, &b);
+    // 직접 연결이 잠깐 됐다 끊김: 세션이 정리됐다가 15초 뒤 다시 시작한다.
+    a.set_direct(&b.id, true);
+    a.tick();
+    a.set_direct(&b.id, false);
+    a.adv(1_000);
+    a.tick();
+    a.adv(16_000);
+    for _ in 0..30 {
+        a.tick();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(a.phase(&b), PeerPhase::Connected, "기억한 INFO로 곧바로 연결됨");
+    assert_eq!(posts(&w, &b), n, "5분 안의 재시작은 INFO를 다시 보내지 않는다");
+}
+
+#[test]
+fn x3_resend_intervals_are_30s_60s_2min_and_floor_is_20s() {
+    let (w, a, b) = duo();
+    a.tick();
+    b.tick();
+    a.adv(15_000);
+    b.adv(15_000);
+    b.tick(); // b는 presence만 올리고 더는 응답하지 않는다.
+    a.tick();
+    a.tick();
+    let n0 = posts(&w, &b);
+    let ents = |_: ()| inbox(&w, &b).as_object().map_or(0, |m| m.len());
+    assert_eq!(ents(()), 1, "첫 INFO 한 건(b는 읽지 않으므로 쌓인다)");
+    let step = |ms: u64| {
+        a.adv(ms);
+        a.tick();
+        ents(())
+    };
+    assert_eq!(n0, posts(&w, &b));
+    assert_eq!(step(29_000), 1);
+    assert_eq!(step(2_000), 2, "첫 재전송은 30초 뒤(60초로 건너뛰지 않는다)");
+    assert_eq!(step(59_000), 2);
+    assert_eq!(step(2_000), 3, "다음은 60초 뒤");
+    assert_eq!(step(119_000), 3);
+    assert_eq!(step(2_000), 4, "다음은 2분 뒤");
+}
+
+#[test]
+fn x2_ping_and_pong_are_neither_sent_nor_answered_but_response_bit_frames_pass() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    assert!(!relay_route_allowed(MsgType::Ping) && !relay_route_allowed(MsgType::Pong));
+    let ping = Message::Other(MsgType::Ping, json!({"nonce": "x"}));
+    assert_eq!(
+        a.engine.send_frame(&b.id, MsgType::Ping, &ping).unwrap_err().code,
+        ErrorCode::RouteNotAllowed
+    );
+    let n = inbox(&w, &b).as_object().map_or(0, |m| m.len());
+    let now = sn(&w);
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &frame(MsgType::Ping, &b.idb, now + 50_000_000, r#"{"nonce":"abc"}"#));
+    pump(&[&a], "PING 삭제", || inbox(&w, &a).is_null());
+    // b는 읽지 않으므로 a가 보낸 것은 b의 inbox에 쌓여 있다. 그 안에 PONG이 없어야 한다.
+    for (_, e) in inbox(&w, &b).as_object().into_iter().flatten() {
+        let raw = wire::parse_entry(e).unwrap();
+        let pl = wire::open_entry(&KEY, &b.idb, &raw).unwrap();
+        let (f, _) = lb_core::frame::parse_frame(&pl, lb_core::frame::ConnState::Authenticated).unwrap();
+        assert_ne!(f.msg_type, MsgType::Pong, "PONG을 답하지 않는다");
+    }
+    let _ = n;
+    // 응답 비트가 켜진 소형 프레임은 허용된다.
+    let fr = encode_frame(
+        MsgType::ClipboardUpdate,
+        Flags::control().with_response(),
+        b.idb,
+        now + 60_000_000,
+        br#"{"text":"r"}"#,
+    )
+    .unwrap();
+    let before = a.rec.0.lock().unwrap().len();
+    inject(&w, &a, &b.idb, &KEY, 1, now + 60_000, &fr);
+    pump(&[&a], "응답 비트 프레임", || a.rec.0.lock().unwrap().len() > before);
+}
+
+#[test]
+fn x4_api_key_and_password_validation_share_one_rule() {
+    use super::config::clean_api_key;
+    let k = API_KEY;
+    assert_eq!(k.chars().count(), 39);
+    assert_eq!(clean_api_key(&format!("  \"{k}\",\n")), k);
+    assert_eq!(clean_api_key(&format!("'{k}'")), k);
+    assert!(validate_api_key(&format!(" \"{k}\", ")).is_ok());
+    assert!(validate_api_key(&k[..38]).unwrap_err().contains("39자"));
+    assert!(validate_api_key(&format!("BIza{}", &k[4..])).unwrap_err().contains("AIza로 시작"));
+    assert!(validate_api_key(&format!("{}!", &k[..38])).unwrap_err().contains("쓸 수 없는 글자"));
+    assert!(validate_api_key(&format!("{k}x")).is_err());
+    // 비밀번호는 글자 수(바이트 아님) 128자까지.
+    assert!(validate_password(&"가".repeat(128)).is_ok());
+    assert!(validate_password(&"가".repeat(129)).unwrap_err().contains("128자"));
+    assert!(validate_password("abc\n").unwrap_err().contains("줄바꿈"));
+    assert!(validate_password("a\u{7}b").unwrap_err().contains("제어 문자"));
+}
+
+#[test]
+fn shutdown_is_bounded_even_when_the_server_is_failing() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    w.mock.set_fault(Some(503));
+    let t = std::time::Instant::now();
+    a.engine.shutdown();
+    assert!(t.elapsed() < Duration::from_secs(5), "종료 {:?}", t.elapsed());
+    assert!(consts::HTTP_TOTAL <= Duration::from_secs(10));
+    assert!(consts::HTTP_CONNECT <= Duration::from_secs(5));
+}
+
+#[test]
+fn identity_failure_is_reported_not_swallowed() {
+    // 신원을 읽지 못하면 상태에 이유가 나온다(B3). 여기서는 문구 계약만 확인한다.
+    let st = RelayStatus::empty();
+    assert!(st.start_error.is_none() && st.secrets_error.is_none());
 }

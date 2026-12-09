@@ -17,9 +17,14 @@ pub enum NetError {
     Protocol,
     /// 허용되지 않는 주소(제품 빌드의 평문 http 등).
     BadUrl,
+    /// 프록시 주소(환경 변수)가 올바르지 않다.
+    BadProxy,
+    /// 서버가 5xx·429만 돌려준다(응답하지 않음).
+    Server,
 }
 
 impl NetError {
+    /// 한 줄 짧은 문구(기기 카드).
     pub fn text(self) -> &'static str {
         match self {
             NetError::Offline => "인터넷에 연결되지 않았어요",
@@ -27,16 +32,33 @@ impl NetError {
             NetError::Tls => "안전한 연결을 만들지 못했어요",
             NetError::Protocol => "서버 응답을 이해하지 못했어요",
             NetError::BadUrl => "서버 주소가 올바르지 않아요",
+            NetError::BadProxy => "프록시 주소가 올바르지 않아요",
+            NetError::Server => "서버가 응답하지 않아요",
+        }
+    }
+
+    /// 다음 행동을 담은 설명 문구(설정 카드·로그인 실패, 규격 6.9.2).
+    pub fn hint(self) -> &'static str {
+        match self {
+            NetError::Offline => "인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 Firebase를 막았을 수 있어요. 휴대폰 핫스팟으로 시도해 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요",
+            NetError::Tls => "안전한 연결을 만들지 못했어요. 학교·회사 Wi-Fi가 연결을 가로채거나 컴퓨터 시계가 틀리면 생겨요. 집이나 핫스팟에서 해 보세요",
+            NetError::BadProxy => "프록시 주소가 올바르지 않아요(환경 변수 HTTPS_PROXY 등을 확인해 주세요)",
+            NetError::Server => "서버가 응답하지 않아요. 잠시 뒤에 다시 시도해요",
+            other => other.text(),
         }
     }
 }
+
+/// 응답 본문 상한(ureq 기본 10MB보다 넉넉히).
+const BODY_MAX: u64 = 64 * 1024 * 1024;
 
 fn classify(e: ureq::Error) -> NetError {
     use ureq::Error as E;
     match e {
         E::Timeout(_) => NetError::Timeout,
         E::HostNotFound | E::ConnectionFailed | E::Io(_) => NetError::Offline,
-        E::BadUri(_) | E::Http(_) | E::InvalidProxyUrl => NetError::BadUrl,
+        E::InvalidProxyUrl => NetError::BadProxy,
+        E::BadUri(_) | E::Http(_) => NetError::BadUrl,
         E::Tls(_) | E::Rustls(_) => NetError::Tls,
         _ => NetError::Protocol,
     }
@@ -110,16 +132,42 @@ impl Http {
         headers: &[(&str, &str)],
         body: Option<&[u8]>,
     ) -> Result<HttpResp, NetError> {
+        self.send_timeout(method, url, headers, body, None)
+    }
+
+    /// `total`이 있으면 이 요청만 전체 제한을 그 값으로 줄인다(종료 때 최선 노력 요청).
+    pub fn send_timeout(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&[u8]>,
+        total: Option<Duration>,
+    ) -> Result<HttpResp, NetError> {
         Self::check(url)?;
         let mut b = ureq::http::Request::builder().method(method).uri(url);
         for (k, v) in headers {
             b = b.header(*k, *v);
         }
         let resp = match body {
-            Some(x) => self
-                .agent
-                .run(b.body(x.to_vec()).map_err(|_| NetError::BadUrl)?),
-            None => self.agent.run(b.body(()).map_err(|_| NetError::BadUrl)?),
+            Some(x) => {
+                let req = b.body(x.to_vec()).map_err(|_| NetError::BadUrl)?;
+                match total {
+                    Some(t) => self
+                        .agent
+                        .run(self.agent.configure_request(req).timeout_global(Some(t)).build()),
+                    None => self.agent.run(req),
+                }
+            }
+            None => {
+                let req = b.body(()).map_err(|_| NetError::BadUrl)?;
+                match total {
+                    Some(t) => self
+                        .agent
+                        .run(self.agent.configure_request(req).timeout_global(Some(t)).build()),
+                    None => self.agent.run(req),
+                }
+            }
         }
         .map_err(classify)?;
         let status = resp.status().as_u16();
@@ -134,7 +182,11 @@ impl Http {
             .and_then(|v| v.to_str().ok())
             .and_then(parse_http_date);
         let (_, mut body) = resp.into_parts();
-        let text = body.read_to_string().map_err(|_| NetError::Protocol)?;
+        let text = body
+            .with_config()
+            .limit(BODY_MAX)
+            .read_to_string()
+            .map_err(|_| NetError::Protocol)?;
         Ok(HttpResp {
             status,
             body: text,

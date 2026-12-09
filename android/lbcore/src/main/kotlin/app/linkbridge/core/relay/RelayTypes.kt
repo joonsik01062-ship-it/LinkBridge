@@ -30,13 +30,16 @@ enum class RelayPhase {
     /** 서버가 응답하지 않는다(일시). */
     SERVER_ERROR,
 
+    /** 로그인·요청을 너무 많이 시도해 서버가 잠시 막았다(자동으로 쉬었다가 다시 한다). */
+    RATE_LIMITED,
+
     /** 로그인은 됐지만 이 계정에 데이터 접근 권한이 없다(보안 규칙의 계정과 다름) 또는 규칙이 쓰기를 거부했다. */
     ACCESS_DENIED,
 }
 
 enum class RelayPeerState { NONE, CONNECTING, WAITING_PEER, CONNECTED, BLOCKED }
 
-enum class RelayPeerReason { NONE, PEER_NOT_ONLINE, EXCHANGING, NEEDS_LOGIN, QUOTA, NO_INTERNET, SERVER_ERROR, KEY_PROBLEM, ACCESS_DENIED }
+enum class RelayPeerReason { NONE, PEER_NOT_ONLINE, EXCHANGING, NEEDS_LOGIN, QUOTA, NO_INTERNET, SERVER_ERROR, KEY_PROBLEM, ACCESS_DENIED, RATE_LIMITED, VERSION_BAD }
 
 data class RelayPeerView(
     val deviceId: String,
@@ -94,6 +97,19 @@ data class RelayTiming(
     val messageTtlMs: Long = 3_600_000,
     val backoffBaseMs: Long = 1_000,
     val backoffMaxMs: Long = 60_000,
+    /** 수신 연결이 이만큼 이어진 뒤에 끝나야 백오프를 처음으로 되돌린다(A1). */
+    val sseStableMs: Long = 30_000,
+    /** 이 시간 안에 DEVICE_INFO를 주고받았다고 기억하면 세션을 다시 시작해도 바로 다시 보내지 않는다(X3). */
+    val infoMemoryMs: Long = 300_000,
+    /** 네트워크 실패가 연속 3회 이상이고 처음 실패 뒤 이만큼 지나면 '인터넷 없음'으로 보인다. */
+    val noInternetAfterMs: Long = 60_000,
+    /** 로그인 TOO_MANY 때 쉬는 최소 시간(5분). */
+    val tooManyBackoffMs: Long = 300_000,
+    /** 429류 요청 제한 때 백오프(시작·최대). */
+    val throttleBaseMs: Long = 30_000,
+    val throttleMaxMs: Long = 300_000,
+    /** 큰 스냅샷 방지: inbox 키가 이 개수를 넘으면 연결 전에 하나씩 비운다(항목 최대 약 90KB x 8 < 줄 상한 2MB). */
+    val drainThreshold: Int = 8,
 )
 
 /** 규칙(`firebase/database.rules.json`)과 앱이 쓰는 한도. 규칙 파일과 같은 값이어야 한다(RelayRulesTest가 대조). */

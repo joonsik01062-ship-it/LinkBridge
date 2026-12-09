@@ -24,6 +24,9 @@ class HttpResponse(val code: Int, val body: ByteArray, val headers: Map<String, 
 /** 네트워크 계층 오류(연결 실패·시간 초과·EOF). [kind]는 예외 클래스 이름만이고 URL·본문·메시지는 담지 않는다. */
 class RelayNetException(val kind: String, val timeout: Boolean = false) : IOException("network error: $kind")
 
+/** 첫 스냅샷이 줄 상한을 넘어 읽기를 포기했다는 뜻의 [RelayNetException.kind]. */
+const val LINE_TOO_LONG_KIND = "LineTooLong"
+
 /** SSE 이벤트 하나(`event:`와 `data:`). */
 class SseEvent(val name: String, val data: String)
 
@@ -90,7 +93,7 @@ class UrlConnectionHttp : RelayHttp {
                 override fun readEvent(): SseEvent? = try {
                     SseParser.read(reader)
                 } catch (e: IOException) {
-                    throw RelayNetException(e.javaClass.simpleName, timeout = e is java.net.SocketTimeoutException)
+                    throw RelayNetException(if (e.message == SseParser.LINE_TOO_LONG) LINE_TOO_LONG_KIND else e.javaClass.simpleName, timeout = e is java.net.SocketTimeoutException)
                 }
 
                 override fun close() {
@@ -155,6 +158,7 @@ class UrlConnectionHttp : RelayHttp {
 internal object SseParser {
     /** 줄 하나의 상한(비정상 서버가 메모리를 먹지 않게). */
     private const val MAX_LINE = 2 * 1024 * 1024
+    const val LINE_TOO_LONG = "line too long"
 
     fun read(r: BufferedReader): SseEvent? {
         var name = "message"
@@ -185,7 +189,7 @@ internal object SseParser {
             if (c < 0) return if (sb.isEmpty()) null else sb.toString()
             if (c == '\n'.code) return sb.toString().removeSuffix("\r")
             sb.append(c.toChar())
-            if (sb.length > MAX_LINE) throw IOException("line too long")
+            if (sb.length > MAX_LINE) throw IOException(LINE_TOO_LONG)
         }
     }
 }

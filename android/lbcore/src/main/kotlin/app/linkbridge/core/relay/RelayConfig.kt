@@ -49,6 +49,7 @@ class RelaySettings(
     val loggedIn: Boolean get() = configured && verifiedAtMs != null && !needsRelogin
     val effectiveEnabled: Boolean get() = configured && verifiedAtMs != null && (enabled ?: true)
     fun credentials() = RelayCredentials(email, password, apiKey)
+    fun sameCredentials(o: RelaySettings) = email == o.email && password == o.password && apiKey == o.apiKey
 
     fun copy(
         email: String = this.email, password: String = this.password, apiKey: String = this.apiKey,
@@ -86,13 +87,16 @@ class RelaySettings(
 
 /** 입력 검증(화면에서 서버에 묻기 전에 걸러 쉬운 말로 알린다). */
 object RelayInputCheck {
-    enum class Problem { EMAIL_EMPTY, EMAIL_FORMAT, PASSWORD_SHORT, KEY_EMPTY, KEY_FORMAT }
+    enum class Problem { EMAIL_EMPTY, EMAIL_FORMAT, PASSWORD_SHORT, PASSWORD_LONG, KEY_EMPTY, KEY_FORMAT }
+
+    const val PASSWORD_MAX = 128
+    const val KEY_LENGTH = 39
 
     private val EMAIL = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     private val KEY = Regex("^AIza[0-9A-Za-z_-]{35}$")
 
-    /** 붙여넣기 때 따라오는 공백·줄바꿈·따옴표를 지운다. */
-    fun cleanKey(s: String) = s.trim().trim('"', '\'', '`').trim()
+    /** 붙여넣기 때 따라오는 앞뒤 공백·줄바꿈·따옴표·쉼표를 지운다(X4, 노트북과 같은 규칙). 가운데는 건드리지 않는다. */
+    fun cleanKey(s: String) = s.trim { it.isWhitespace() || it in "\"'`,\u201C\u201D\u2018\u2019" }
     fun cleanEmail(s: String) = s.trim()
 
     fun email(s: String): Problem? = when {
@@ -102,7 +106,10 @@ object RelayInputCheck {
     }
 
     /** Firebase 이메일/비밀번호 계정의 최소 길이는 6자. 앞뒤 공백은 비밀번호의 일부이므로 건드리지 않는다. */
-    fun password(s: String): Problem? = if (s.length < 6) Problem.PASSWORD_SHORT else null
+    fun password(s: String): Problem? {
+        val n = s.codePointCount(0, s.length) // 글자 수(X4)
+        return when { n < 6 -> Problem.PASSWORD_SHORT; n > PASSWORD_MAX -> Problem.PASSWORD_LONG; else -> null }
+    }
 
     fun apiKey(s: String): Problem? = when {
         cleanKey(s).isEmpty() -> Problem.KEY_EMPTY

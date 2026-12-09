@@ -12,24 +12,49 @@ use super::config::{
 };
 use super::db::{Db, DbError, TokenStore};
 use super::http::{Http, NetError};
-use super::sse::{EndReason, InboxChange, Listener, SseMsg};
+use super::sse::{EndReason, InboxChange, ListenOpts, Listener, SseMsg};
 use super::usage::{self, FlushOutcome, QuotaInfo, SmallUsage};
 use super::{consts, wire, ClockRef, Endpoints, Secret};
 use crate::appstore::{AppStore, DeviceRecord, SecretBackend};
 use crate::link::FrameHandler;
 use lb_core::error::ErrorCode;
 use lb_core::frame::{encode_frame, parse_frame, ConnState, Flags, MsgType};
-use lb_core::message::{b64_encode, AppMode, DeviceInfo, Message, Platform, Pong};
+use lb_core::message::{b64_encode, AppMode, DeviceInfo, Message, Platform};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 잠금을 `until`까지만 기다린다(종료가 오래 막히지 않게).
+fn lock_until<T>(m: &Mutex<T>, until: Instant) -> Option<MutexGuard<'_, T>> {
+    loop {
+        match m.try_lock() {
+            Ok(g) => return Some(g),
+            Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if Instant::now() >= until {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+/// 보안 저장소를 읽지 못했을 때 화면 문구(없음과 구분한다).
+fn secrets_read_error() -> String {
+    if cfg!(target_os = "macos") {
+        "키체인에서 비밀번호를 읽지 못했어요(팝업이 뜨면 [항상 허용])".into()
+    } else {
+        "이 컴퓨터의 보안 저장소에서 비밀번호를 읽지 못했어요".into()
+    }
 }
 
 // ───────────────────────── 바깥과의 약속 ─────────────────────────
@@ -51,6 +76,8 @@ pub struct RelayOptions {
     pub spawn_worker: bool,
     pub tick: Duration,
     pub app_version: String,
+    /// SSE 줄 상한·무응답 시간(시험은 작게).
+    pub listen: ListenOpts,
 }
 
 impl Default for RelayOptions {
@@ -61,6 +88,7 @@ impl Default for RelayOptions {
             spawn_worker: true,
             tick: Duration::from_millis(500),
             app_version: env!("CARGO_PKG_VERSION").to_string(),
+            listen: ListenOpts::default(),
         }
     }
 }
@@ -98,6 +126,8 @@ pub enum LoginState {
     NetworkDown,
     /// 이 계정은 규칙이 허용하지 않는다(UID 불일치).
     NotAllowed,
+    /// 보안 저장소(키체인 등)를 읽지 못했다(비밀번호가 없는 것과 다르다).
+    SecretsError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -133,6 +163,8 @@ pub struct RelayPeerView {
     pub path: &'static str,
     /// 한 줄 쉬운 설명.
     pub text: String,
+    /// 덧붙이는 힌트(예: 같은 Wi-Fi 직접 연결이 계속 안 될 때 맥 안내).
+    pub hint: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +202,10 @@ pub struct RelayStatus {
     pub recent: Vec<String>,
     /// 큰 데이터(파일) 허용: 이번 단계에서는 항상 준비 중이다.
     pub big_data: BigDataView,
+    /// 보안 저장소를 읽지 못한 이유(없으면 `None`).
+    pub secrets_error: Option<String>,
+    /// 엔진을 시작하지 못한 이유(신원 읽기 실패 등).
+    pub start_error: Option<String>,
 }
 
 impl RelayStatus {
@@ -191,6 +227,8 @@ impl RelayStatus {
                 available: false,
                 text: "준비 중",
             },
+            secrets_error: None,
+            start_error: None,
         }
     }
 }
@@ -222,8 +260,7 @@ pub fn relay_route_allowed(t: MsgType) -> bool {
     use MsgType::*;
     matches!(
         t,
-        Ping | Pong
-            | DeviceInfo
+        DeviceInfo
             | Error
             | ClipboardUpdate
             | Notification
@@ -250,7 +287,7 @@ fn peer_text(p: PeerPhase) -> &'static str {
         PeerPhase::PeerOffline => "상대 기기가 꺼져 있거나 앱이 닫혀 있어요",
         PeerPhase::Exchanging => "인터넷으로 연결하는 중",
         PeerPhase::Connected => "연결됨 · 인터넷으로(느릴 수 있어요)",
-        PeerPhase::KeyMissing => "다시 폰 연결(페어링)이 필요해요",
+        PeerPhase::KeyMissing => "다시 폰 연결 등록이 필요해요",
         PeerPhase::VersionMismatch => "앱 버전이 맞지 않아요. 두 기기를 모두 최신으로 바꿔 주세요",
         PeerPhase::LoginNeeded => "인터넷으로 보내기에 다시 로그인해 주세요",
         PeerPhase::Quota => "월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화)",
@@ -264,12 +301,13 @@ fn peer_text(p: PeerPhase) -> &'static str {
 struct PeerSess {
     peer_online: bool,
     last_poll: Option<u64>,
+    next_poll: u64,
+    poll_fail: u32,
     /// 이번 "온라인 구간"에서 내가 마지막으로 DEVICE_INFO를 보낸 시각.
     info_sent_at: Option<u64>,
     info_rx_at: Option<u64>,
     resend_step: u32,
     version_bad: bool,
-    last_pong: Option<u64>,
     peer_name: Option<String>,
 }
 
@@ -278,11 +316,12 @@ impl PeerSess {
         PeerSess {
             peer_online: false,
             last_poll: None,
+            next_poll: 0,
+            poll_fail: 0,
             info_sent_at: None,
             info_rx_at: None,
             resend_step: 0,
             version_bad: false,
-            last_pong: None,
             peer_name: None,
         }
     }
@@ -292,9 +331,9 @@ impl PeerSess {
             .is_some_and(|rx| now.saturating_sub(rx) < 2 * consts::INFO_REFRESH_MS)
     }
 
+    /// 상대 presence가 오프라인 <-> 온라인으로 바뀔 때. 이미 받은 상대 INFO(`info_rx_at`)는 지우지 않는다(X3).
     fn reset_episode(&mut self) {
         self.info_sent_at = None;
-        self.info_rx_at = None;
         self.resend_step = 0;
         self.version_bad = false;
     }
@@ -352,10 +391,51 @@ struct Worker {
     rid_next: u64,
     log: VecDeque<String>,
     gate: Gate,
-    last_pong_sent: HashMap<String, u64>,
+    /// 요청 번호 카운터 상태가 없었다(최초·소실): 첫 사용 때 서버 시각으로 올린다(X1).
+    rid_fresh: bool,
+    bulk_drain: bool,
+    bad_root: bool,
+    net_fail_since: Option<u64>,
+    net_fail_streak: u32,
+    presence_fail: u32,
+    usage_fail: u32,
+    usage_next_try: u64,
+    flush_fail: u32,
+    flush_next: u64,
+    /// 로그인이 일시적으로 안 되는 이유(비밀번호 문제는 아님): 시도 과다 등.
+    login_soft: Option<AuthError>,
+    secrets_error: Option<String>,
+    secrets_next_try: u64,
+    identity_error: Option<String>,
+    identity_next_try: u64,
+    last_wall: u64,
+    last_mono: u64,
+    /// 기기별 (내가 마지막으로 보낸 INFO, 상대 INFO를 받은) 시각. 세션을 넘어 기억한다(X3).
+    info_mem: HashMap<String, (Option<u64>, Option<u64>)>,
 }
 
 impl Worker {
+    fn note_net_fail(&mut self, e: NetError, now: u64) {
+        self.net_down = Some(e);
+        self.net_fail_since.get_or_insert(now);
+        self.net_fail_streak = self.net_fail_streak.saturating_add(1);
+    }
+
+    fn note_net_ok(&mut self) {
+        self.net_down = None;
+        self.net_fail_since = None;
+        self.net_fail_streak = 0;
+    }
+
+    /// 연결 실패가 약 90초 이상 이어졌다(카드에 "연결 안 됨"을 보인다).
+    fn outage_long(&self, now: u64) -> bool {
+        self.net_down.is_some()
+            && self.net_fail_streak >= 3
+            && self
+                .net_fail_since
+                .is_some_and(|t| now.saturating_sub(t) >= consts::NET_DOWN_SHOW_MS)
+    }
+
     fn log(&mut self, s: &str) {
         if self.log.len() >= 30 {
             self.log.pop_front();
@@ -378,6 +458,12 @@ struct Shared {
     worker: Mutex<Worker>,
     view: Mutex<RelayStatus>,
     reset: AtomicBool,
+    /// 잠자기 복귀·네트워크 바뀜: 스트림을 닫고 바로 다시 연결.
+    resume: AtomicBool,
+    /// 보안 저장소·신원 읽기를 다시 시도.
+    retry: AtomicBool,
+    /// 종료 중: 요청을 짧게 끊는다.
+    fast: AtomicBool,
     stop: AtomicBool,
     wake: (Mutex<bool>, Condvar),
     handler: Mutex<Option<Arc<dyn FrameHandler>>>,
@@ -403,7 +489,9 @@ impl RelayEngine {
         let dir = dir.into();
         let cfg = load_config(&dir);
         let state_file = StateFile::new(&dir);
-        let persist = state_file.load();
+        let loaded = state_file.load_opt();
+        let rid_fresh = loaded.as_ref().is_none_or(|p| p.rid_reserved == 0);
+        let persist = loaded.unwrap_or_default();
         let usage = SmallUsage {
             month: persist.usage.month.clone(),
             db_count: persist.usage.db_count,
@@ -448,7 +536,24 @@ impl RelayEngine {
             rid_next,
             log: VecDeque::new(),
             gate: Gate::default(),
-            last_pong_sent: HashMap::new(),
+            rid_fresh,
+            bulk_drain: false,
+            bad_root: false,
+            net_fail_since: None,
+            net_fail_streak: 0,
+            presence_fail: 0,
+            usage_fail: 0,
+            usage_next_try: 0,
+            flush_fail: 0,
+            flush_next: 0,
+            login_soft: None,
+            secrets_error: None,
+            secrets_next_try: 0,
+            identity_error: None,
+            identity_next_try: 0,
+            last_wall: 0,
+            last_mono: 0,
+            info_mem: HashMap::new(),
         };
         let sh = Arc::new(Shared {
             dir,
@@ -463,6 +568,9 @@ impl RelayEngine {
             worker: Mutex::new(worker),
             view: Mutex::new(RelayStatus::empty()),
             reset: AtomicBool::new(true),
+            resume: AtomicBool::new(false),
+            retry: AtomicBool::new(false),
+            fast: AtomicBool::new(false),
             stop: AtomicBool::new(false),
             wake: (Mutex::new(false), Condvar::new()),
             handler: Mutex::new(None),
@@ -526,7 +634,8 @@ impl RelayEngine {
         api_key: &str,
     ) -> Result<(), String> {
         let email = email.trim();
-        let api_key = api_key.trim();
+        let api_key = config::clean_api_key(api_key);
+        let api_key = api_key.as_str();
         validate_email(email).map_err(|e| e.to_string())?;
         validate_api_key(api_key).map_err(|e| e.to_string())?;
         let pw = match password.filter(|p| !p.is_empty()) {
@@ -536,7 +645,7 @@ impl RelayEngine {
             }
             None => self
                 .sh
-                .stored_password()
+                .stored_password()?
                 .ok_or_else(|| "비밀번호를 입력해 주세요".to_string())?,
         };
         let ep = self.sh.endpoints();
@@ -555,7 +664,7 @@ impl RelayEngine {
         self.login_check(email, password, api_key)?;
         let had = {
             let c = lock(&self.sh.cfg);
-            c.has_login_fields() && self.sh.stored_password().is_some()
+            c.has_login_fields() && self.sh.stored_password().ok().flatten().is_some()
         };
         if let Some(p) = password.filter(|p| !p.is_empty()) {
             self.sh.secrets.set(PASSWORD_SECRET, p)?;
@@ -563,7 +672,7 @@ impl RelayEngine {
         {
             let mut c = lock(&self.sh.cfg);
             c.email = email.trim().to_string();
-            c.api_key = api_key.trim().to_string();
+            c.api_key = config::clean_api_key(api_key);
             if !had {
                 c.enabled = true;
             }
@@ -621,17 +730,51 @@ impl RelayEngine {
         self.sh.send_msg(&mut w, &id, t, Flags::control(), msg)
     }
 
-    /// 끝낸다: presence를 내리고 사용량을 반영하고 스레드를 멈춘다.
+    /// 잠자기에서 깼거나 Wi-Fi가 바뀌었다: 스트림을 닫고 기다리지 않고 다시 연결한다(B5).
+    pub fn network_changed(&self) {
+        self.sh.resume.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// 보안 저장소·기기 정보 읽기를 다시 시도한다([다시 읽기]·[다시 시도], B1·B3).
+    pub fn retry(&self) {
+        self.sh.retry.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// 기기를 지웠다: 그 기기의 중계 상태(마지막 처리 번호, 세션, 키 캐시)를 정리한다.
+    pub fn forget_device(&self, device_id: &str) {
+        let id = crate::appstore::normalize_device_id(device_id);
+        let mut w = lock(&self.sh.worker);
+        w.persist.last.remove(&id);
+        w.sessions.remove(&id);
+        w.nc_since.remove(&id);
+        w.keys.remove(&id);
+        w.fails.remove(&id);
+        w.key_missing.remove(&id);
+        w.info_mem.remove(&id);
+        self.sh.save_persist(&mut w);
+    }
+
+    /// 끝낸다: presence를 내리고 사용량을 반영하고 스레드를 멈춘다. 전체 3~5초 안에 끝낸다(최선 노력).
     pub fn shutdown(&self) {
         if self.sh.stop.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.sh.fast.store(true, Ordering::SeqCst);
         self.wake();
+        let t0 = Instant::now();
         if let Some(j) = lock(&self.join).take() {
-            let _ = j.join();
+            while !j.is_finished() && t0.elapsed() < Duration::from_secs(2) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if j.is_finished() {
+                let _ = j.join();
+            }
         }
-        let mut w = lock(&self.sh.worker);
-        self.sh.end_all(&mut w, "앱을 끝내요");
+        if let Some(mut w) = lock_until(&self.sh.worker, t0 + Duration::from_secs(3)) {
+            self.sh.end_all(&mut w, "앱을 끝내요");
+        }
     }
 }
 
@@ -659,16 +802,59 @@ impl Shared {
     }
 
     fn db(&self) -> Db {
-        Db::new(self.http.clone(), &self.endpoints().db, self.tokens.clone())
+        Db::new(self.http.clone(), &self.endpoints().db, self.tokens.clone()).with_timeout(
+            self.fast
+                .load(Ordering::SeqCst)
+                .then_some(Duration::from_millis(1200)),
+        )
     }
 
-    fn stored_password(&self) -> Option<Secret> {
-        self.secrets
-            .get(PASSWORD_SECRET)
-            .ok()
-            .flatten()
-            .filter(|p| !p.is_empty())
-            .map(Secret::new)
+    /// 저장된 비밀번호. 읽기 실패(`Err`)와 없음(`Ok(None)`)을 구분한다.
+    fn stored_password(&self) -> Result<Option<Secret>, String> {
+        match self.secrets.get(PASSWORD_SECRET) {
+            Ok(p) => Ok(p.filter(|p| !p.is_empty()).map(Secret::new)),
+            Err(_) => Err(secrets_read_error()),
+        }
+    }
+
+    fn jitter() -> u8 {
+        let mut j = [0u8; 1];
+        let _ = getrandom::getrandom(&mut j);
+        j[0]
+    }
+
+    /// 실패 횟수에 따른 기다림(ms): 1~60초 ±20%.
+    fn bo(streak: u32) -> u64 {
+        crate::link::backoff_ms(
+            streak.saturating_sub(1),
+            consts::BACKOFF_BASE_MS,
+            consts::BACKOFF_MAX_MS,
+            Self::jitter(),
+        )
+    }
+
+    /// 429처럼 더 길게 쉬어야 할 때: 30초부터 최대 5분.
+    fn bo_long(streak: u32) -> u64 {
+        crate::link::backoff_ms(streak.saturating_sub(1), 30_000, 300_000, Self::jitter())
+    }
+
+    /// DB 오류를 화면용 상태에 반영하고 다음 시도까지의 기다림(ms)을 돌려준다.
+    fn db_fail(&self, w: &mut Worker, e: DbError, streak: u32, now: u64) -> u64 {
+        match e {
+            DbError::Net(n) => {
+                w.note_net_fail(n, now);
+                Self::bo(streak)
+            }
+            DbError::TooMany => {
+                w.note_net_fail(NetError::Server, now);
+                Self::bo_long(streak)
+            }
+            DbError::Server => {
+                w.note_net_fail(NetError::Server, now);
+                Self::bo(streak)
+            }
+            _ => Self::bo(streak),
+        }
     }
 
     fn server_now(&self, w: &Worker) -> u64 {
@@ -688,6 +874,12 @@ impl Shared {
     }
 
     fn next_rid(&self, w: &mut Worker) -> u64 {
+        if w.rid_fresh {
+            // 상태 파일이 없었다(최초·소실): 이전에 쓴 어떤 번호보다 크도록 서버 시각(ms)으로 시작한다(규격 6.9.7).
+            w.rid_fresh = false;
+            let t = self.server_now(w);
+            w.rid_next = w.rid_next.max(w.persist.rid_reserved + 1).max(t);
+        }
         if w.rid_next >= w.persist.rid_reserved {
             w.persist.rid_reserved = w.rid_next + 1000;
             self.save_persist(w);
@@ -700,28 +892,47 @@ impl Shared {
     // ── 로그인 ──
 
     fn load_password(&self, w: &mut Worker) {
-        if !w.password_loaded {
-            w.password = self.stored_password();
-            w.password_loaded = true;
+        if w.password_loaded {
+            return;
+        }
+        let now = self.mono.now_ms();
+        if now < w.secrets_next_try {
+            return;
+        }
+        match self.stored_password() {
+            Ok(p) => {
+                w.password = p;
+                w.password_loaded = true;
+                w.secrets_error = None;
+            }
+            Err(e) => {
+                // 읽기 실패는 "없음"이 아니다: 로그인 필요로 굳히지 않고 나중에 다시 읽는다.
+                w.password = None;
+                w.secrets_error = Some(e);
+                w.secrets_next_try = now + 30_000;
+            }
         }
     }
 
     /// 토큰을 준비한다. 만료 임박·인증 오류 표시가 있으면 갱신하고, 안 되면 다시 로그인한다.
-    /// 반환: 지금 DB를 쓸 수 있는지.
+    /// 반환: 지금 DB를 쓸 수 있는지. 백오프 중에는 만료·stale 토큰으로 요청하지 않는다.
+    /// "다시 로그인" 상태(`login_blocked`)는 서버가 인증 정보를 거부했을 때만 된다.
     fn ensure_login(&self, w: &mut Worker, cfg: &RelayConfig, now: u64) -> bool {
         self.load_password(w);
-        let need_refresh = w.session.as_ref().is_some_and(|_| {
-            self.tokens.is_stale() || now + consts::TOKEN_REFRESH_BEFORE_MS >= w.expires_at
-        });
+        let stale = self.tokens.is_stale();
+        let need_refresh = w
+            .session
+            .as_ref()
+            .is_some_and(|_| stale || now + consts::TOKEN_REFRESH_BEFORE_MS >= w.expires_at);
         if w.session.is_some() && !need_refresh {
             return true;
         }
-        if let Some(blocked) = w.login_blocked {
-            let _ = blocked;
+        let usable = w.session.is_some() && !stale && now < w.expires_at;
+        if w.login_blocked.is_some() {
             return false;
         }
-        if now < w.next_login_try {
-            return w.session.is_some() && now < w.expires_at;
+        if now < w.next_login_try || self.fast.load(Ordering::SeqCst) {
+            return usable;
         }
         let ep = self.endpoints();
         let key = Secret::new(cfg.api_key.clone());
@@ -729,13 +940,14 @@ impl Shared {
             match auth::refresh(&self.http, &ep, &key, &s.refresh_token) {
                 Ok(n) => {
                     self.set_session(w, n, now);
-                    w.net_down = None;
+                    w.note_net_ok();
+                    w.login_soft = None;
                     return true;
                 }
                 Err(AuthError::Network(e)) => {
-                    w.net_down = Some(e);
+                    w.note_net_fail(e, now);
                     self.backoff_login(w, now);
-                    return now < w.expires_at;
+                    return usable;
                 }
                 Err(AuthError::RefreshInvalid) | Err(AuthError::Unknown) => {
                     w.log("로그인이 만료돼 다시 로그인해요");
@@ -743,50 +955,68 @@ impl Shared {
                     self.tokens.set(None);
                 }
                 Err(e) => {
-                    return self.login_failed(w, e, now);
+                    let ok = self.login_failed(w, e, now);
+                    return ok && usable;
                 }
             }
         }
         let Some(pw) = w.password.clone() else {
-            w.login_blocked = Some(AuthError::WrongPassword);
+            if w.secrets_error.is_none() {
+                w.login_blocked = Some(AuthError::WrongPassword);
+            }
             return false;
         };
         match auth::sign_in(&self.http, &ep, &key, &cfg.email, &pw) {
             Ok(n) => {
                 self.set_session(w, n, now);
-                w.net_down = None;
+                w.note_net_ok();
+                w.login_soft = None;
                 w.login_fail_streak = 0;
                 w.log("로그인했어요");
                 true
             }
-            Err(e) => self.login_failed(w, e, now),
+            Err(e) => {
+                let ok = self.login_failed(w, e, now);
+                ok && w.session.is_some()
+            }
         }
     }
 
     fn login_failed(&self, w: &mut Worker, e: AuthError, now: u64) -> bool {
         if let AuthError::Network(n) = e {
-            w.net_down = Some(n);
+            w.note_net_fail(n, now);
             self.backoff_login(w, now);
         } else if e.needs_user() {
             w.login_blocked = Some(e);
             w.log("로그인이 거부됐어요(다시 로그인 필요)");
+        } else if e == AuthError::TooMany {
+            // 시도 과다: 비밀번호 문제가 아니다. 5분 이상 쉰다.
+            w.login_soft = Some(e);
+            w.login_fail_streak = w.login_fail_streak.saturating_add(1);
+            w.next_login_try = now
+                + crate::link::backoff_ms(
+                    w.login_fail_streak - 1,
+                    consts::TOO_MANY_BASE_MS,
+                    consts::TOO_MANY_MAX_MS,
+                    Self::jitter(),
+                );
+            w.log("로그인 시도가 너무 많아 한참 쉬어요");
         } else {
-            w.net_down = Some(NetError::Protocol);
+            w.login_soft = Some(e);
+            w.note_net_fail(NetError::Protocol, now);
             self.backoff_login(w, now);
         }
-        w.session.is_some() && now < w.expires_at
+        w.session.is_some() && now < w.expires_at && !self.tokens.is_stale()
     }
 
     fn backoff_login(&self, w: &mut Worker, now: u64) {
-        let mut j = [0u8; 1];
-        let _ = getrandom::getrandom(&mut j);
         w.login_fail_streak = w.login_fail_streak.saturating_add(1);
         w.next_login_try = now
             + crate::link::backoff_ms(
                 w.login_fail_streak - 1,
                 consts::BACKOFF_BASE_MS,
                 consts::BACKOFF_MAX_MS,
-                j[0],
+                Self::jitter(),
             );
     }
 
@@ -805,19 +1035,37 @@ impl Shared {
         cfg: &RelayConfig,
         f: impl Fn(&Db) -> Result<T, DbError>,
     ) -> Result<T, DbError> {
+        let now = self.mono.now_ms();
+        // 토큰이 없거나 만료·stale이면 요청을 보내기 전에 갱신한다(백오프 중이면 요청하지 않고 보류).
+        if w.session.is_none() || self.tokens.is_stale() || now >= w.expires_at {
+            if !self.ensure_login(w, cfg, now) {
+                return Err(self.login_gate_error(w));
+            }
+        }
         let db = self.db();
-        let r = f(&db);
-        match r {
+        match f(&db) {
             Err(DbError::AuthExpired) => {
-                let now = self.mono.now_ms();
                 self.tokens.mark_stale();
                 if self.ensure_login(w, cfg, now) {
-                    f(&db)
+                    match f(&db) {
+                        // 새 토큰도 거부: 인증 정보 거부로 단정하지 않고 나중에 다시(고착 방지).
+                        Err(DbError::AuthExpired) => Err(DbError::Server),
+                        o => o,
+                    }
                 } else {
-                    Err(DbError::AuthExpired)
+                    Err(self.login_gate_error(w))
                 }
             }
             other => other,
+        }
+    }
+
+    /// 로그인이 안 돼서 요청을 못 보낼 때의 오류: 서버가 인증을 거부한 경우만 `AuthExpired`.
+    fn login_gate_error(&self, w: &Worker) -> DbError {
+        if w.login_blocked.is_some() {
+            DbError::AuthExpired
+        } else {
+            DbError::Net(w.net_down.unwrap_or(NetError::Offline))
         }
     }
 
@@ -835,6 +1083,28 @@ impl Shared {
     fn tick_inner(&self, w: &mut Worker) {
         let now = self.mono.now_ms();
         let cfg = lock(&self.cfg).clone();
+        // 잠자기·시계 점프: 단조 시계가 멈춘 사이 벽시계가 더 흘렀다면 토큰 만료 판단을 그만큼 당기고 다시 연결.
+        let wall = self.wall.now_ms();
+        if w.last_wall != 0 {
+            let dw = wall.saturating_sub(w.last_wall);
+            let dm = now.saturating_sub(w.last_mono);
+            if dw > dm + consts::SLEEP_GAP_MS {
+                w.expires_at = w.expires_at.saturating_sub(dw - dm);
+                self.tokens.mark_stale();
+                self.resume_net(w, "잠자기에서 돌아와 다시 연결해요");
+            }
+        }
+        w.last_wall = wall;
+        w.last_mono = now;
+        if self.resume.swap(false, Ordering::SeqCst) {
+            self.resume_net(w, "네트워크가 바뀌어 다시 연결해요");
+        }
+        if self.retry.swap(false, Ordering::SeqCst) {
+            w.password_loaded = false;
+            w.secrets_next_try = 0;
+            w.identity_next_try = 0;
+            w.identity_error = None;
+        }
         if self.reset.swap(false, Ordering::SeqCst) {
             // 로그인 정보가 바뀌었다: 세션을 정리하고 처음부터.
             self.end_all(w, "로그인 정보가 바뀌었어요");
@@ -846,12 +1116,18 @@ impl Shared {
             w.next_login_try = 0;
             w.login_fail_streak = 0;
             w.password_loaded = false;
+            w.secrets_next_try = 0;
+            w.login_soft = None;
             w.nc_since.clear();
         }
         self.load_password(w);
         let configured = cfg.has_login_fields() && w.password.is_some();
         if !configured {
-            w.gate.login = Some(LoginState::NotConfigured);
+            w.gate.login = Some(if w.secrets_error.is_some() {
+                LoginState::SecretsError
+            } else {
+                LoginState::NotConfigured
+            });
             self.end_all(w, "");
             return;
         }
@@ -869,15 +1145,33 @@ impl Shared {
 
         // 0. 내 신원
         if w.me.is_none() {
+            if now < w.identity_next_try {
+                return;
+            }
             match self
                 .store
                 .load_or_create_identity(&crate::appstore::default_device_name())
             {
                 Ok((_, id, name)) => match lb_core::util::uuid_to_bytes(&id) {
-                    Some(b) => w.me = Some((b, id, name)),
-                    None => return,
+                    Some(b) => {
+                        w.me = Some((b, id, name));
+                        w.identity_error = None;
+                    }
+                    None => {
+                        w.identity_error = Some("이 컴퓨터의 기기 정보가 올바르지 않아요".into());
+                        w.identity_next_try = now + 10_000;
+                        return;
+                    }
                 },
-                Err(_) => return,
+                Err(_) => {
+                    w.identity_error = Some(if cfg!(target_os = "macos") {
+                        "이 컴퓨터의 기기 정보를 읽지 못했어요. 키체인 팝업이 뜨면 [항상 허용]을 누르고 [다시 시도]를 눌러 주세요".into()
+                    } else {
+                        "이 컴퓨터의 기기 정보를 읽지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요".into()
+                    });
+                    w.identity_next_try = now + 10_000;
+                    return;
+                }
             }
         }
 
@@ -914,13 +1208,7 @@ impl Shared {
         }
 
         // 2. 월·한도
-        let sn = self.server_now(w);
-        let month = lb_core::usage::kst_month_key(sn);
-        if w.usage.roll(&month) {
-            let _ = w.quota.take();
-            w.log("새 달이 시작돼서 사용량을 처음부터 세요");
-            self.save_persist(w);
-        }
+        self.sync_month(w);
         if w.quota.is_some() {
             self.end_all(w, "");
             return;
@@ -938,13 +1226,17 @@ impl Shared {
         if !self.ensure_login(w, &cfg, now) {
             // 로그인 없이는 세션을 만들 수 없다. 이미 있는 세션은 그대로 둔다(토큰이 곧 돌아올 수 있다).
             for id in &wanted {
-                w.sessions.entry(id.clone()).or_insert_with(PeerSess::new);
+                if !w.sessions.contains_key(id) {
+                    let s = Self::new_sess(w, id, now);
+                    w.sessions.insert(id.clone(), s);
+                }
             }
             return;
         }
         for id in &wanted {
             if !w.sessions.contains_key(id) {
-                w.sessions.insert(id.clone(), PeerSess::new());
+                let s = Self::new_sess(w, id, now);
+                w.sessions.insert(id.clone(), s);
                 w.log("인터넷 연결을 시작해요");
             }
         }
@@ -959,25 +1251,50 @@ impl Shared {
             return;
         }
 
-        // 5b. 이번 달 사용량(다른 기기가 쓴 것 포함)을 세션 시작 때 한 번 읽는다
-        if !w.usage_synced {
+        self.sync_month(w);
+
+        // 5b. 이번 달 사용량(다른 기기가 쓴 것 포함)을 세션 시작 때 한 번 읽는다(월이 확정된 뒤, 실패하면 백오프)
+        if !w.usage_synced && !w.usage.month.is_empty() && now >= w.usage_next_try {
             let month = w.usage.month.clone();
-            if let Ok((c, b)) = self.call(w, &cfg, |db| usage::fetch(db, &month)) {
-                w.usage.db_count = c;
-                w.usage.db_bytes = b;
-                w.usage_synced = true;
+            match self.call(w, &cfg, |db| usage::fetch(db, &month)) {
+                Ok((c, b)) => {
+                    w.usage.db_count = c;
+                    w.usage.db_bytes = b;
+                    w.usage_synced = true;
+                    w.usage_fail = 0;
+                }
+                Err(e) => {
+                    w.usage_fail = w.usage_fail.saturating_add(1);
+                    let d = self.db_fail(w, e, w.usage_fail, now);
+                    w.usage_next_try = now + d;
+                }
             }
+        }
+        if self.stop.load(Ordering::SeqCst) {
+            return;
         }
 
         // 6. 구독과 수신
-        self.ensure_listener(w);
+        if w.bulk_drain {
+            self.bulk_drain(w, &cfg, &devices, now);
+        }
+        if !w.bulk_drain {
+            self.ensure_listener(w);
+        }
         self.drain_stream(w);
+        if w.bad_root {
+            w.bad_root = false;
+            if let Some((_, me, _)) = w.me.clone() {
+                let path = format!("v1/devices/{me}/inbox");
+                let _ = self.call(w, &cfg, |db| db.delete(&path));
+            }
+        }
         self.process_queue(w, &cfg, &devices, now);
 
         // 7. 기기별: 상대 presence, DEVICE_INFO
         let ids: Vec<String> = w.sessions.keys().cloned().collect();
         for id in ids {
-            if w.quota.is_some() {
+            if w.quota.is_some() || self.stop.load(Ordering::SeqCst) {
                 break;
             }
             self.session_step(w, &cfg, &devices, &id, now);
@@ -985,8 +1302,98 @@ impl Shared {
 
         // 8. 삭제 재시도, 사용량 반영
         self.retry_deletes(w, &cfg, now);
-        if w.usage.flush_due(w.last_flush, now) {
+        if now >= w.flush_next && w.usage.flush_due(w.last_flush, now) {
             self.flush_usage(w, &cfg, now);
+        }
+    }
+
+    /// 새 세션. 5분 안에 DEVICE_INFO를 교환했다고 기억하면 즉시 재전송하지 않도록 이어받는다(X3).
+    fn new_sess(w: &Worker, id: &str, now: u64) -> PeerSess {
+        let mut s = PeerSess::new();
+        if let Some((sent, rx)) = w.info_mem.get(id) {
+            if let Some(r) = rx.filter(|r| now.saturating_sub(*r) < consts::INFO_RECENT_MS) {
+                s.info_rx_at = Some(r);
+                s.info_sent_at = sent.or(Some(r));
+            }
+        }
+        s
+    }
+
+    /// 서버 시각을 안 뒤에만 월을 확정한다. 시계 오류로 굳은 미래 월은 서버 월로 되돌린다(규격 6.9.8).
+    fn sync_month(&self, w: &mut Worker) {
+        if w.server_offset.is_none() {
+            return;
+        }
+        let sn = self.server_now(w);
+        let month = lb_core::usage::kst_month_key(sn);
+        if w.usage.fix_future(&month) {
+            w.quota = None;
+            w.usage_synced = false;
+            w.log("사용량 달이 서버 시각보다 앞서 있어 바로잡았어요");
+            self.save_persist(w);
+        }
+        if w.usage.roll(&month) {
+            let _ = w.quota.take();
+            w.usage_synced = false;
+            w.log("새 달이 시작돼서 사용량을 처음부터 세요");
+            self.save_persist(w);
+        }
+    }
+
+    /// 잠자기 복귀·네트워크 바뀜: 스트림을 닫고 기다림을 모두 0으로 하여 곧바로 다시 연결한다.
+    fn resume_net(&self, w: &mut Worker, why: &str) {
+        if let Some(mut l) = w.listener.take() {
+            l.stop();
+        }
+        w.rx = None;
+        w.sse_connected = false;
+        w.next_login_try = 0;
+        w.login_fail_streak = 0;
+        w.next_presence_try = 0;
+        w.presence_fail = 0;
+        w.last_presence_write = None;
+        w.usage_next_try = 0;
+        w.usage_fail = 0;
+        w.flush_next = 0;
+        w.flush_fail = 0;
+        for s in w.sessions.values_mut() {
+            s.next_poll = 0;
+            s.poll_fail = 0;
+        }
+        if !w.sessions.is_empty() {
+            w.log(why);
+        }
+    }
+
+    /// 큰 inbox를 비운다: 키 목록(`shallow`)만 받아 항목을 하나씩 가져와 처리·삭제한 뒤 스트림을 다시 연결한다.
+    fn bulk_drain(&self, w: &mut Worker, cfg: &RelayConfig, devices: &[DeviceRecord], now: u64) {
+        let Some((_, me, _)) = w.me.clone() else {
+            return;
+        };
+        let path = format!("v1/devices/{me}/inbox");
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(3) && !self.stop.load(Ordering::SeqCst) {
+            let keys = match self.call(w, cfg, |db| db.get_shallow(&path)) {
+                Ok(k) => k,
+                Err(_) => return,
+            };
+            if keys.is_empty() {
+                w.bulk_drain = false;
+                w.log("쌓인 받은 메시지를 모두 비웠어요");
+                return;
+            }
+            for k in keys.into_iter().take(20) {
+                let ip = format!("{path}/{k}");
+                match self.call(w, cfg, |db| db.get(&ip)) {
+                    Ok(Value::Null) => {}
+                    Ok(v) => self.process_entry(w, cfg, devices, &k, &v, now),
+                    Err(DbError::Net(NetError::Protocol)) => {
+                        // 너무 커서 읽을 수 없는 항목: 지운다.
+                        self.delete_entry(w, cfg, &k, now);
+                    }
+                    Err(_) => return,
+                }
+            }
         }
     }
 
@@ -1023,7 +1430,8 @@ impl Shared {
                 }
                 w.presence_online = online;
                 w.last_presence_write = Some(now);
-                w.net_down = None;
+                w.presence_fail = 0;
+                w.note_net_ok();
                 w.not_allowed = false;
                 true
             }
@@ -1040,14 +1448,10 @@ impl Shared {
                 w.login_blocked.get_or_insert(AuthError::WrongPassword);
                 false
             }
-            Err(DbError::Net(e)) => {
-                w.net_down = Some(e);
-                w.next_presence_try = now + 5_000;
-                false
-            }
-            Err(_) => {
-                w.net_down = Some(NetError::Protocol);
-                w.next_presence_try = now + 5_000;
+            Err(e) => {
+                w.presence_fail = w.presence_fail.saturating_add(1);
+                let d = self.db_fail(w, e, w.presence_fail, now);
+                w.next_presence_try = now + d;
                 false
             }
         }
@@ -1063,10 +1467,11 @@ impl Shared {
             return;
         };
         let (tx, rx) = channel();
-        w.listener = Some(Listener::spawn(
+        w.listener = Some(Listener::spawn_with(
             self.db(),
             format!("v1/devices/{me}/inbox"),
             tx,
+            self.opts.listen,
         ));
         w.rx = Some(rx);
         w.sse_connected = false;
@@ -1087,18 +1492,30 @@ impl Shared {
             };
             match msg {
                 SseMsg::Connected => {
+                    // 연속 `cancel` 횟수는 연결 성공만으로 지우지 않는다(데이터를 받아야 0).
                     w.sse_connected = true;
+                    w.note_net_ok();
+                }
+                SseMsg::Data => {
                     w.cancel_streak = 0;
-                    w.net_down = None;
                 }
                 SseMsg::Ended(why) => {
                     w.sse_connected = false;
                     match why {
-                        EndReason::Cancelled => {
+                        EndReason::Cancelled | EndReason::Denied => {
                             w.cancel_streak += 1;
                             if w.cancel_streak >= 2 {
                                 w.not_allowed = true;
                             }
+                        }
+                        EndReason::TooBig => {
+                            w.log("받은 메시지가 너무 많이 쌓여 하나씩 비워요");
+                            if let Some(mut l) = w.listener.take() {
+                                l.stop();
+                            }
+                            w.rx = None;
+                            w.bulk_drain = true;
+                            return;
                         }
                         EndReason::AuthRevoked => {}
                         EndReason::Io | EndReason::Idle | EndReason::HttpError(_) => {
@@ -1115,6 +1532,9 @@ impl Shared {
                 SseMsg::Change(InboxChange::Removed(k)) => {
                     w.seen.remove(&k);
                     w.queue.remove(&k);
+                }
+                SseMsg::Change(InboxChange::BadRoot) => {
+                    w.bad_root = true;
                 }
                 SseMsg::Change(_) => {}
             }
@@ -1138,21 +1558,23 @@ impl Shared {
             return;
         }
         // 상대 presence
-        let due = w.sessions.get(id).is_some_and(|s| {
-            s.last_poll
-                .is_none_or(|t| now.saturating_sub(t) >= consts::PEER_PRESENCE_POLL_MS)
-        });
+        let due = w.sessions.get(id).is_some_and(|s| now >= s.next_poll);
         if due {
             let path = format!("v1/devices/{id}/presence");
             let r = self.call(w, cfg, |db| db.get(&path));
             let sn = self.server_now(w);
             match r {
                 Ok(v) => {
-                    w.net_down = None;
+                    w.note_net_ok();
                     let fresh = presence_fresh(&v, sn);
                     if let Some(s) = w.sessions.get_mut(id) {
+                        let first = s.last_poll.is_none();
                         s.last_poll = Some(now);
-                        if fresh && !s.peer_online {
+                        s.next_poll = now + consts::PEER_PRESENCE_POLL_MS;
+                        s.poll_fail = 0;
+                        if first {
+                            s.peer_online = fresh;
+                        } else if fresh && !s.peer_online {
                             s.peer_online = true;
                             s.reset_episode();
                         } else if !fresh && s.peer_online {
@@ -1161,15 +1583,21 @@ impl Shared {
                         }
                     }
                 }
-                Err(DbError::Net(e)) => {
-                    w.net_down = Some(e);
+                Err(e) => {
+                    let fails = {
+                        let s = w.sessions.get_mut(id);
+                        match s {
+                            Some(s) => {
+                                s.last_poll = Some(now);
+                                s.poll_fail = s.poll_fail.saturating_add(1);
+                                s.poll_fail
+                            }
+                            None => 1,
+                        }
+                    };
+                    let d = self.db_fail(w, e, fails, now);
                     if let Some(s) = w.sessions.get_mut(id) {
-                        s.last_poll = Some(now);
-                    }
-                }
-                Err(_) => {
-                    if let Some(s) = w.sessions.get_mut(id) {
-                        s.last_poll = Some(now);
+                        s.next_poll = now + d;
                     }
                 }
             }
@@ -1191,9 +1619,15 @@ impl Shared {
         let send_now = match sent_at {
             None => true,
             Some(t) if have => now.saturating_sub(t) >= consts::INFO_REFRESH_MS,
-            Some(t) => now.saturating_sub(t) >= resend_delay_ms(step),
+            Some(t) => now.saturating_sub(t) >= resend_delay_ms(step.saturating_sub(1)),
         };
-        if send_now {
+        // 어떤 경우에도 직전 전송 후 20초 안에는 다시 보내지 않는다(폭주 방지).
+        let floor_ok = w
+            .info_mem
+            .get(id)
+            .and_then(|m| m.0)
+            .is_none_or(|t| now.saturating_sub(t) >= consts::INFO_REPLY_GAP_MS);
+        if send_now && floor_ok {
             let info = self.my_device_info(w);
             match self.send_msg(
                 w,
@@ -1203,6 +1637,7 @@ impl Shared {
                 &Message::DeviceInfo(info),
             ) {
                 Ok(()) => {
+                    w.info_mem.entry(id.to_string()).or_default().0 = Some(now);
                     if let Some(s) = w.sessions.get_mut(id) {
                         s.info_sent_at = Some(now);
                         if !have {
@@ -1337,8 +1772,17 @@ impl Shared {
 
     fn process_queue(&self, w: &mut Worker, cfg: &RelayConfig, devices: &[DeviceRecord], now: u64) {
         let items: Vec<(String, Value)> = std::mem::take(&mut w.queue).into_iter().collect();
-        for (key, v) in items {
+        let t0 = Instant::now();
+        let mut it = items.into_iter();
+        for (key, v) in it.by_ref() {
             self.process_entry(w, cfg, devices, &key, &v, now);
+            // 한 번에 너무 오래 잡고 있지 않는다(나머지는 다음 틱).
+            if t0.elapsed() > Duration::from_secs(3) || self.stop.load(Ordering::SeqCst) {
+                break;
+            }
+        }
+        for (k, v) in it {
+            w.queue.insert(k, v);
         }
     }
 
@@ -1500,8 +1944,11 @@ impl Shared {
                     }
                     return;
                 }
+                w.info_mem.entry(from.to_string()).or_default().1 = Some(now);
                 let mut reply = false;
                 if let Some(s) = w.sessions.get_mut(from) {
+                    // 호환되는 INFO를 받았으니 "버전 안 맞음"은 풀린다(R7).
+                    s.version_bad = false;
                     s.info_rx_at = Some(now);
                     s.peer_name = Some(di.name.chars().take(60).collect());
                     s.resend_step = 0;
@@ -1522,36 +1969,11 @@ impl Shared {
                         )
                         .is_ok()
                     {
+                        w.info_mem.entry(from.to_string()).or_default().0 = Some(now);
                         if let Some(s) = w.sessions.get_mut(from) {
                             s.info_sent_at = Some(now);
                         }
                     }
-                }
-            }
-            Message::Ping(p) => {
-                let ok = w
-                    .last_pong_sent
-                    .get(from)
-                    .is_none_or(|t| now.saturating_sub(*t) >= consts::PONG_GAP_MS);
-                if ok && w.sessions.contains_key(from) {
-                    w.last_pong_sent.insert(from.to_string(), now);
-                    let pong = Message::Pong(Pong {
-                        nonce: p.nonce.clone(),
-                        in_reply_to: rid,
-                        ts: None,
-                    });
-                    let _ = self.send_msg(
-                        w,
-                        from,
-                        MsgType::Pong,
-                        Flags::control().with_response(),
-                        &pong,
-                    );
-                }
-            }
-            Message::Pong(_) => {
-                if let Some(s) = w.sessions.get_mut(from) {
-                    s.last_pong = Some(now);
                 }
             }
             other => {
@@ -1567,6 +1989,9 @@ impl Shared {
 
     fn flush_usage(&self, w: &mut Worker, cfg: &RelayConfig, now: u64) {
         w.last_flush = now;
+        if w.server_offset.is_none() {
+            return;
+        }
         let mut u = w.usage.clone();
         let mut out = FlushOutcome::Done;
         if !u.month.is_empty() {
@@ -1586,8 +2011,16 @@ impl Shared {
         }
         w.usage = u;
         self.save_persist(w);
-        if out == FlushOutcome::Quota {
-            self.hit_quota(w, None);
+        match out {
+            FlushOutcome::Quota => self.hit_quota(w, None),
+            FlushOutcome::Retry(e) => {
+                w.flush_fail = w.flush_fail.saturating_add(1);
+                let d = self.db_fail(w, e, w.flush_fail, now);
+                w.flush_next = now + d;
+            }
+            FlushOutcome::Done => {
+                w.flush_fail = 0;
+            }
         }
     }
 
@@ -1619,6 +2052,7 @@ impl Shared {
         w.presence_online = false;
         w.last_presence_write = None;
         w.next_presence_try = 0;
+        w.presence_fail = 0;
         w.usage_synced = false;
     }
 
@@ -1634,7 +2068,7 @@ impl Shared {
         let quota_stopped = w.quota.is_some();
         let quota_text = w.quota.map(|q| {
             format!(
-                "월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화, {}일 뒤)",
+                "이 앱이 정한 이번 달 인터넷 사용 한도예요. 같은 Wi-Fi 직접 연결은 계속 돼요. 다음 달 1일(한국 시간)에 다시 시작해요({}일 뒤).",
                 lb_core::usage::days_until_reset(q.reset_at.saturating_sub(1))
             )
         });
@@ -1663,13 +2097,23 @@ impl Shared {
                         .net_down
                         .map(|e| e.text().to_string())
                         .unwrap_or_else(|| peer_text(phase).to_string());
+                    if w.outage_long(now) {
+                        text = format!("연결 안 됨 · {text}");
+                    }
                 }
+                // 중계로는 이어졌는데 같은 Wi-Fi 직접 연결이 5분 넘게 안 될 때의 힌트(B6).
+                let hint = (phase == PeerPhase::Connected
+                    && w.nc_since
+                        .get(&d.device_id)
+                        .is_some_and(|t| now.saturating_sub(*t) >= 300_000))
+                .then(|| "같은 Wi-Fi 직접 연결이 계속 안 돼요. 맥의 로컬 네트워크 허용/방화벽을 확인해 보세요".to_string());
                 RelayPeerView {
                     device_id: d.device_id.clone(),
                     name: d.name.clone(),
                     phase,
                     path,
                     text,
+                    hint,
                 }
             })
             .collect();
@@ -1690,6 +2134,8 @@ impl Shared {
                 available: false,
                 text: "준비 중",
             },
+            secrets_error: w.secrets_error.clone(),
+            start_error: w.identity_error.clone(),
         };
         *lock(&self.view) = st;
     }
@@ -1699,6 +2145,12 @@ impl Shared {
             return match g {
                 LoginState::NotConfigured => (g, "아직 설정하지 않았어요".into()),
                 LoginState::Off => (g, "꺼져 있어요(항상 같은 Wi-Fi로만 연결해요)".into()),
+                LoginState::SecretsError => (
+                    g,
+                    w.secrets_error
+                        .clone()
+                        .unwrap_or_else(|| secrets_read_error()),
+                ),
                 _ => (
                     if w.session.is_some() {
                         LoginState::LoggedIn
@@ -1718,17 +2170,20 @@ impl Shared {
             let _ = e;
             return (
                 LoginState::NeedLogin,
-                "인터넷으로 보내기에 다시 로그인해 주세요".into(),
+                "바뀐 비밀번호를 넣고 [확인하고 저장]을 눌러 주세요".into(),
             );
         }
         if w.not_allowed {
             return (
                 LoginState::NotAllowed,
-                "이 계정으로는 인터넷 연결이 허용되지 않아요. 규칙에 넣은 UID와 로그인한 계정이 같은지 확인해 주세요".into(),
+                "이 계정으로는 인터넷 연결이 허용되지 않아요. Firebase 규칙에 넣은 계정과 로그인한 계정이 같은지 확인해 주세요".into(),
             );
         }
-        if let Some(e) = w.net_down {
+        if let Some(e) = w.login_soft {
             return (LoginState::NetworkDown, e.text().to_string());
+        }
+        if let Some(e) = w.net_down {
+            return (LoginState::NetworkDown, e.hint().to_string());
         }
         if w.session.is_some() {
             (LoginState::LoggedIn, "로그인됨".into())
@@ -1780,7 +2235,7 @@ impl Shared {
                 PeerPhase::Starting
             };
         }
-        if w.net_down.is_some() && !s.peer_online {
+        if w.net_down.is_some() && (!s.peer_online || w.outage_long(now)) {
             return PeerPhase::Network;
         }
         if s.last_poll.is_none() {

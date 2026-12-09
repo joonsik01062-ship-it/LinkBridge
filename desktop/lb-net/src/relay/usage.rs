@@ -63,6 +63,20 @@ impl SmallUsage {
         false
     }
 
+    /// 저장된 월이 서버 월 + 1보다 크면(시계 오류로 굳은 경우) 서버 월로 되돌린다. 바뀌었으면 `true`.
+    pub fn fix_future(&mut self, server_month: &str) -> bool {
+        match (month_index(&self.month), month_index(server_month)) {
+            (Some(m), Some(sv)) if m > sv + 1 => {
+                *self = SmallUsage {
+                    month: server_month.to_string(),
+                    ..SmallUsage::default()
+                };
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// 1건(`bytes`)을 보낼 수 있는지. 넘게 되면 한도 도달.
     pub fn check(&self, bytes: u64, now_ms: u64) -> Result<(), QuotaInfo> {
         if self.exhausted
@@ -84,6 +98,13 @@ impl SmallUsage {
             && (now_ms.saturating_sub(last_flush_ms) >= super::consts::USAGE_FLUSH_MS
                 || self.pend_bytes >= super::consts::USAGE_FLUSH_BYTES)
     }
+}
+
+/// `yyyy-mm` -> 달 번호(연 x 12 + 월).
+pub fn month_index(m: &str) -> Option<i64> {
+    let (y, mo) = m.split_once('-')?;
+    let (y, mo): (i64, i64) = (y.parse().ok()?, mo.parse().ok()?);
+    (1..=12).contains(&mo).then_some(y * 12 + mo)
 }
 
 #[derive(Debug, PartialEq, Eq)]

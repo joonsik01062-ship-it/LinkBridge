@@ -79,13 +79,27 @@ class RelayEngine(
         var connectedSinceWall: Long? = null
         var announced = false
         var accessDenied = false
+        /** DEVICE_INFO 보내기가 연속 실패한 횟수와 다음 시도 시각(백오프). */
+        var sendFailures = 0
+        var nextSendAt = NEVER
+        /** 세션 시작 때 '최근에 교환했다'는 기억에서 되살렸다(첫 presence 관측을 '막 나타남'으로 보지 않는다). */
+        var restored = false
+        /** 상대 DEVICE_INFO가 호환되지 않았다(proto 범위가 안 겹침). 호환되는 것을 받으면 풀린다. */
+        var versionBad = false
     }
+
+    /** 세션·기기 목록 변화를 넘어 메모리에 남기는 DEVICE_INFO 교환 기록(X3). 디스크에는 쓰지 않는다. */
+    private class InfoMemory(var sentAt: Long?, var recvAt: Long?, var peerInfo: DeviceInfo?)
 
     private val lock = Any()
     private val tickLock = Any()
     private val sendLock = Any()
+    /** 토큰 필드만 지킨다. **이 잠금 안에서는 절대 입출력을 하지 않는다**(메인 스레드가 기다릴 수 있다, A5). */
     private val authLock = Any()
+    /** 로그인·갱신 네트워크 호출을 한 번에 하나로 모은다. 메인 스레드는 이 잠금을 잡지 않는다. */
+    private val authNetLock = Any()
     private val peersRt = HashMap<String, PeerRt>()
+    private val infoMem = HashMap<String, InfoMemory>()
     private val directSince = HashMap<String, Long>() // 직접이 안 된 채 흐른 시간의 시작(단조 시계)
     private var active: Set<String> = emptySet()
     @Volatile private var running = false
@@ -94,7 +108,7 @@ class RelayEngine(
     // 로그인
     private var tokens: AuthTokens? = null
     private var tokenExpiresAt = 0L
-    private var authRetryAt = 0L
+    @Volatile private var authRetryAt = 0L
     private var authFailures = 0
     private var lastAuthFailure: LoginFailure? = null
 
@@ -107,8 +121,21 @@ class RelayEngine(
     private var accessDeniedAt = 0L
     private var sse: SseWorker? = null
     @Volatile private var sseUp = false
-    private var sseRetryAt = 0L
-    private var sseFailures = 0
+    @Volatile private var sseRetryAt = 0L
+    @Volatile private var sseFailures = 0
+    @Volatile private var sseNeedDrain = false
+
+    // 실패 백오프(A7): 세션 시작·presence 갱신·삭제 재시도·네트워크 실패 표시
+    private var sessionFailures = 0
+    private var sessionRetryAt = 0L
+    private var keepaliveFailures = 0
+    private var keepaliveRetryAt = 0L
+    private var deleteFailures = 0
+    private var deleteRetryAt = 0L
+    private var netFailures = 0
+    private var netFailureSince = 0L
+    private val throttleBackoff = BackoffPolicy(timing.throttleBaseMs, timing.throttleMaxMs, 0.2, java.util.Random())
+    private var monthInit = false
 
     // 사용량
     private var usageMonth: String? = null
@@ -120,13 +147,15 @@ class RelayEngine(
     private var pendingSince = 0L
     private var usageReadAt = NEVER
     @Volatile private var quotaResetAt: Long? = null
-    private var lastFlushFailAt = NEVER
+    private var flushFailures = 0
+    private var flushRetryAt = 0L
 
     // 처리한 inbox 키(같은 항목을 연결을 다시 열 때 또 처리하지 않게)와 지우지 못한 키
     private val handled = LinkedHashSet<String>()
     private val pendingDeletes = LinkedHashSet<String>()
 
     private var lastStatus: RelayStatus? = null
+    private var lastForgetCheckAt = NEVER
 
     // ───────────── 생명주기 ─────────────
 
@@ -151,15 +180,20 @@ class RelayEngine(
 
     /** 설정(접속 정보·스위치)이 바뀌었다. 토큰을 버리고 처음부터 다시 로그인한다. */
     fun onConfigChanged() {
-        synchronized(authLock) { tokens = null; authRetryAt = 0; authFailures = 0; lastAuthFailure = null }
-        synchronized(lock) { phaseOverride = null; accessDenied = false; peersRt.values.forEach { it.accessDenied = false } }
+        synchronized(authLock) { tokens = null; authFailures = 0; lastAuthFailure = null }
+        authRetryAt = 0
+        synchronized(lock) {
+            phaseOverride = null; accessDenied = false; peersRt.values.forEach { it.accessDenied = false }
+            sessionRetryAt = 0; sessionFailures = 0; keepaliveRetryAt = 0; keepaliveFailures = 0
+        }
         wake()
     }
 
     /** 네트워크가 바뀌었다(Wi-Fi↔데이터, 끊겼다 복구). 수신 연결을 다시 열고 재시도 대기를 없앤다. */
     fun onNetworkChanged() {
-        synchronized(lock) { sseRetryAt = 0; sseFailures = 0 }
-        synchronized(authLock) { authRetryAt = 0 }
+        // 메인 스레드에서 불린다: 입출력도 긴 잠금도 없다(A5). 값은 @Volatile로 바꾼다.
+        sseRetryAt = 0; sseFailures = 0; authRetryAt = 0
+        synchronized(lock) { sessionRetryAt = 0; keepaliveRetryAt = 0 }
         sse?.close()
         wake()
     }
@@ -178,15 +212,37 @@ class RelayEngine(
     private fun serverNow(): Long = wallClock() + serverOffsetMs
     /** 6.9.3: presence 쓰기 응답의 last_seen(ms)이 기준. HTTP Date(초 단위)는 그것을 아직 못 받았을 때만 쓴다. */
     @Volatile private var serverTimeExact = false
+    /** 서버 시각(Date 또는 presence last_seen)을 한 번이라도 알았다. 알기 전에는 월을 확정하지 않는다(6.9.8). */
+    @Volatile private var serverTimeKnown = false
     private fun observeServerTime(ms: Long?, exact: Boolean = false) {
         if (ms == null || (!exact && serverTimeExact)) return
         serverOffsetMs = ms - wallClock()
+        serverTimeKnown = true
         if (exact) serverTimeExact = true
     }
-    private fun monthKey(): String {
+
+    private fun nextMonth(m: Usage.Month) = if (m.m >= 12) Usage.Month(m.y + 1, 1) else Usage.Month(m.y, m.m + 1)
+
+    /**
+     * 사용량 월 키(KST). 서버 시각을 모르면 null(사용량 읽기·반영을 보류). 월 키는 앞으로만 간다(6.5): 이미 본 가장 큰 월보다 이전이면 그 월을 계속 쓰되,
+     * 저장돼 있던 월이 서버 월 + 1보다 크면(기기 시계 오류로 굳은 값) 서버 월로 되돌리고 한도 정지를 푼다.
+     */
+    private fun monthKey(): String? {
+        if (!serverTimeKnown) return null
         val m = Usage.monthOf(serverNow())
-        // 월 키는 앞으로만 간다(6.5): 이미 본 가장 큰 월보다 이전이면 그 월을 계속 쓴다.
-        val use = maxMonth?.let { if (m < it) it else m } ?: m
+        if (!monthInit) {
+            monthInit = true
+            maxMonth = runCatching { local.load().usageMonth?.let { Usage.parseMonth(it) } }.getOrNull()
+        }
+        var cur = maxMonth
+        if (cur != null && cur > nextMonth(m)) {
+            log("relay: stored month ahead of server month, reset")
+            cur = null
+            quotaResetAt = null
+            synchronized(lock) { usageMonth = null; remoteCount = 0; remoteBytes = 0 }
+            runCatching { local.update { it.copy(usageMonth = m.toString(), usageCount = 0, usageBytes = 0) } }
+        }
+        val use = cur?.let { if (m < it) it else m } ?: m
         maxMonth = use
         return use.toString()
     }
@@ -201,6 +257,7 @@ class RelayEngine(
     private fun doTick() {
         val now = clock.nowMs()
         val s = local.load()
+        forgetRemovedPeers(now)
         if (!s.effectiveEnabled) { teardown(false); setIdle(RelayPhase.OFF); return }
         if (s.needsRelogin) { teardown(false); setIdle(RelayPhase.NEEDS_LOGIN); return }
 
@@ -229,16 +286,26 @@ class RelayEngine(
         if (accessDenied) { teardown(false); setIdle(RelayPhase.ACCESS_DENIED); return }
 
         if (!ensureToken(s, now)) return
-        if (!sessionOn) startSession(now)
+        if (!sessionOn && now >= sessionRetryAt) startSession(now)
         if (!sessionOn || quotaResetAt != null) { publish(null); return } // 시작하지 못했거나 한도: 다음 tick에 다시
         maintainSse(now)
         keepalive(now)
         pollPeers(now)
         exchangeInfo(now)
-        retryDeletes()
+        retryDeletes(now)
         flushUsageIfDue(now, force = false)
         evaluateConnected(now)
         publish(null)
+    }
+
+    /** 등록이 지워진 기기의 재전송 기록(마지막 `(ke, request_id)`)을 정리한다. 같은 기기를 다시 페어링하면 번호가 처음부터 시작하기 때문이다(A9). */
+    private fun forgetRemovedPeers(now: Long) {
+        if (now - lastForgetCheckAt < 5_000) return
+        lastForgetCheckAt = now
+        val ids = runCatching { store.list().map { it.deviceId.lowercase() }.toSet() }.getOrNull() ?: return // 읽기 실패면 아무것도 지우지 않는다
+        val gone = runCatching { local.seenSenders().filter { it !in ids } }.getOrDefault(emptyList())
+        for (g in gone) runCatching { local.forget(g) }
+        synchronized(lock) { infoMem.keys.retainAll(ids) }
     }
 
     /** 중계가 지금 할 일이 없는 상태(꺼짐·로그인 필요·대기·한도). 상태는 [buildStatus]가 계산하므로 알리기만 한다. */
@@ -266,49 +333,66 @@ class RelayEngine(
 
     // ───────────── 로그인 ─────────────
 
-    /** 쓸 수 있는 토큰이 있게 한다. 없으면 갱신 -> 로그인 순서. 실패하면 false(이유는 [phaseOverride]). */
-    private fun ensureToken(s: RelaySettings, now: Long): Boolean = synchronized(authLock) {
-        if (tokens != null && now + timing.tokenMarginMs < tokenExpiresAt) return true
-        if (now < authRetryAt) { reflectAuthFailure(); return false }
-        val old = tokens
-        var res: AuthResult? = null
-        if (old != null) {
-            res = auth.refresh(old.refreshToken, s.apiKey)
-            if (!res.ok) { // 갱신이 거부되면(비밀번호 변경 등) 처음부터 다시 로그인
-                val f = res.failure!!
-                res = if (f == LoginFailure.NO_NETWORK || f == LoginFailure.SERVER) res else null
+    /**
+     * 쓸 수 있는 토큰이 있게 한다. 없으면 갱신 -> 로그인 순서. 실패하면 false(이유는 [phaseOverride]).
+     * 네트워크 호출은 [authNetLock]에서만 한다. [authLock]은 토큰 필드를 읽고 쓰는 순간에만 잡는다(A5).
+     */
+    private fun ensureToken(s: RelaySettings, now: Long): Boolean {
+        synchronized(authLock) { if (tokens != null && now + timing.tokenMarginMs < tokenExpiresAt) return true }
+        synchronized(authNetLock) {
+            val old: AuthTokens?
+            synchronized(authLock) {
+                if (tokens != null && now + timing.tokenMarginMs < tokenExpiresAt) return true // 기다리는 사이 다른 스레드가 갱신했다
+                old = tokens
             }
+            if (now < authRetryAt) { reflectAuthFailure(); return false }
+            var res: AuthResult? = null
+            if (old != null) {
+                res = auth.refresh(old.refreshToken, s.apiKey)
+                if (!res.ok) { // 갱신이 거부되면(비밀번호 변경 등) 처음부터 다시 로그인. 네트워크·서버·너무 많음은 로그인으로 넘어가지 않고 백오프.
+                    val f = res.failure!!
+                    res = if (f == LoginFailure.NO_NETWORK || f == LoginFailure.SERVER || f == LoginFailure.TOO_MANY) res else null
+                }
+            }
+            if (res == null) res = auth.signIn(s.credentials())
+            val t = res.tokens
+            if (t != null) {
+                synchronized(authLock) { tokens = t; tokenExpiresAt = now + t.expiresInSec * 1000; authFailures = 0; lastAuthFailure = null }
+                authRetryAt = 0
+                synchronized(lock) { if (phaseOverride == RelayPhase.NEEDS_LOGIN || phaseOverride == RelayPhase.NO_INTERNET || phaseOverride == RelayPhase.SERVER_ERROR || phaseOverride == RelayPhase.RATE_LIMITED) phaseOverride = null }
+                return true
+            }
+            val f = res.failure ?: LoginFailure.OTHER
+            val failures = synchronized(authLock) { tokens = null; lastAuthFailure = f; ++authFailures }
+            if (f.rejectsCredentials) {
+                // 서버가 이메일·비밀번호 자체를 거부했다: 사용자가 다시 입력하기 전에는 시도하지 않는다(계정 잠김 방지). 직접 연결은 영향 없음.
+                // 그 사이에 사용자가 새 정보를 저장했다면(같은 정보가 아니면) 표시하지 않는다(A6).
+                runCatching { local.update { cur -> if (cur.sameCredentials(s)) cur.copy(needsRelogin = true) else cur } }
+                log("relay: login rejected (${f.name})")
+            } else {
+                // 일시 실패(네트워크·5xx·너무 많음)나 키·설정 문제(다시 입력해도 되지만 영구 고착은 아님): 백오프로 다시 시도한다.
+                val d = when (f) {
+                    LoginFailure.TOO_MANY -> timing.tooManyBackoffMs + throttleBackoff.delayMs(failures).coerceAtMost(timing.tooManyBackoffMs / 2)
+                    LoginFailure.BAD_KEY, LoginFailure.KEY_BLOCKED, LoginFailure.LOGIN_DISABLED -> maxOf(backoff.delayMs(failures), 60_000L)
+                    else -> backoff.delayMs(failures)
+                }
+                authRetryAt = now + d
+                log("relay: login failed (${f.name})")
+            }
+            if (f == LoginFailure.NO_NETWORK) noteNetworkFailure()
+            reflectAuthFailure()
+            return false
         }
-        if (res == null) res = auth.signIn(s.credentials())
-        val t = res.tokens
-        if (t != null) {
-            tokens = t; tokenExpiresAt = now + t.expiresInSec * 1000; authFailures = 0; lastAuthFailure = null
-            synchronized(lock) { if (phaseOverride == RelayPhase.NEEDS_LOGIN || phaseOverride == RelayPhase.NO_INTERNET || phaseOverride == RelayPhase.SERVER_ERROR) phaseOverride = null }
-            return true
-        }
-        val f = res.failure ?: LoginFailure.OTHER
-        tokens = null
-        lastAuthFailure = f
-        if (f.needsNewInput) {
-            // 비밀번호·키가 거부됐다: 다시 로그인하기 전에는 시도하지 않는다(계정 잠김 방지). 직접 연결은 영향 없음.
-            local.save(local.load().copy(needsRelogin = true))
-            log("relay: login rejected (${f.name})")
-        } else {
-            authFailures++
-            authRetryAt = now + backoff.delayMs(authFailures)
-            log("relay: login failed (${f.name})")
-        }
-        reflectAuthFailure()
-        return false
     }
 
     private fun reflectAuthFailure() {
-        val f = lastAuthFailure
+        val f = synchronized(authLock) { lastAuthFailure }
         synchronized(lock) {
             phaseOverride = when {
                 f == null -> phaseOverride
                 f.needsNewInput -> RelayPhase.NEEDS_LOGIN
-                f == LoginFailure.NO_NETWORK -> RelayPhase.NO_INTERNET
+                f == LoginFailure.NO_NETWORK -> if (netDown(clock.nowMs())) RelayPhase.NO_INTERNET else phaseOverride
+                f == LoginFailure.TOO_MANY -> RelayPhase.RATE_LIMITED
                 else -> RelayPhase.SERVER_ERROR
             }
         }
@@ -318,31 +402,55 @@ class RelayEngine(
 
     private fun token(): String? = synchronized(authLock) { tokens?.idToken }
 
+    /** 네트워크 실패가 연속으로 쌓였는지(3회 이상이고 처음 실패 뒤 [RelayTiming.noInternetAfterMs] 경과). 한 번의 실패로 '인터넷 없음'이 깜빡이지 않게 한다. */
+    private fun netDown(now: Long): Boolean = synchronized(lock) { netFailures >= 3 && now - netFailureSince >= timing.noInternetAfterMs }
+
+    private fun noteNetworkFailure() { synchronized(lock) { if (netFailures == 0) netFailureSince = clock.nowMs(); netFailures++ } }
+    private fun noteNetworkOk() { synchronized(lock) { netFailures = 0 } }
+
     /** 토큰이 만료돼 거부되면 한 번 갱신해서 다시 해 본다. */
-    private fun call(method: String, path: String, body: Json? = null, headers: Map<String, String> = emptyMap()): RtdbReply {
-        var r = rtdb.exec(method, path, token(), body, headers)
+    private fun call(method: String, path: String, body: Json? = null, headers: Map<String, String> = emptyMap(), extraQuery: String = ""): RtdbReply {
+        var r = rtdb.exec(method, path, token(), body, headers, extraQuery)
         observeServerTime(r.serverDateMs)
-        if (r.ok) synchronized(lock) { if (phaseOverride == RelayPhase.SERVER_ERROR || phaseOverride == RelayPhase.NO_INTERNET) phaseOverride = null }
+        if (r.error == RtdbError.NETWORK) noteNetworkFailure() else noteNetworkOk()
+        if (r.ok) synchronized(lock) { if (phaseOverride == RelayPhase.SERVER_ERROR || phaseOverride == RelayPhase.NO_INTERNET || phaseOverride == RelayPhase.RATE_LIMITED) phaseOverride = null }
         if (r.error == RtdbError.TOKEN) {
             synchronized(authLock) { tokenExpiresAt = 0 }
             if (ensureToken(local.load(), clock.nowMs())) {
-                r = rtdb.exec(method, path, token(), body, headers)
+                r = rtdb.exec(method, path, token(), body, headers, extraQuery)
                 observeServerTime(r.serverDateMs)
             }
         }
         return r
     }
 
+    /** 실패 [n]번째 뒤 다시 시도하기까지의 시간(1~60초 +-20%, 429류는 30초~5분). */
+    private fun failureDelay(n: Int, err: RtdbError?): Long = if (err == RtdbError.THROTTLED) throttleBackoff.delayMs(n) else backoff.delayMs(n)
+
     // ───────────── 세션 ─────────────
 
     private fun startSession(now: Long) {
         // presence 쓰기와 사용량 읽기가 모두 성공해야 세션이 시작된 것으로 본다.
         val ok = writePresence(true)
-        if (!ok) return
-        if (!readUsage(now)) return
+        if (!ok || !readUsage(now)) {
+            // 실패하면 다음 tick에 바로 다시 두드리지 않는다(A7): 1~60초 백오프, 429는 더 길게.
+            synchronized(lock) { sessionFailures++; sessionRetryAt = now + failureDelay(sessionFailures, lastErr) }
+            return
+        }
         sessionOn = true
         lastPresenceAt = now
-        synchronized(lock) { peersRt.values.forEach { it.needSend = true; it.infoSendAttempts = 0 } }
+        keepaliveFailures = 0; keepaliveRetryAt = 0
+        synchronized(lock) {
+            sessionFailures = 0; sessionRetryAt = 0
+            // 최근(5분 안)에 DEVICE_INFO를 주고받았다고 기억하면 바로 다시 보내지 않는다(X3). 아니면 새로 교환한다.
+            for ((id, p) in peersRt) {
+                val m = infoMem[id]
+                val sent = m?.sentAt; val recv = m?.recvAt
+                if (m != null && sent != null && recv != null && now - sent <= timing.infoMemoryMs && now - recv <= timing.infoMemoryMs) {
+                    p.lastInfoSentAt = sent; p.infoRecvAt = recv; p.peerInfo = m.peerInfo; p.needSend = false; p.infoSendAttempts = 1; p.restored = true
+                } else { p.needSend = true; p.infoSendAttempts = 0; p.restored = false }
+            }
+        }
         log("relay: session started")
     }
 
@@ -358,6 +466,8 @@ class RelayEngine(
         synchronized(lock) { peersRt.values.forEach { it.presenceFresh = false } }
     }
 
+    @Volatile private var lastErr: RtdbError? = null
+
     private fun writePresence(online: Boolean): Boolean {
         val body = Json.Obj(
             linkedMapOf(
@@ -372,13 +482,15 @@ class RelayEngine(
             if (ls != null && ls > 0) observeServerTime(ls, exact = true)
             return true
         }
+        lastErr = r.error
         handleFailure(r, "presence")
         return false
     }
 
     private fun handleFailure(r: RtdbReply, what: String) {
         when (r.error) {
-            RtdbError.NETWORK -> synchronized(lock) { phaseOverride = RelayPhase.NO_INTERNET }
+            RtdbError.NETWORK -> { val down = netDown(clock.nowMs()); synchronized(lock) { if (down) phaseOverride = RelayPhase.NO_INTERNET } }
+            RtdbError.THROTTLED -> synchronized(lock) { phaseOverride = RelayPhase.RATE_LIMITED }
             RtdbError.SERVER, RtdbError.OTHER, RtdbError.PRECONDITION -> synchronized(lock) { phaseOverride = RelayPhase.SERVER_ERROR }
             RtdbError.DENIED -> { markDenied(); log("relay: $what denied (${r.code})") }
             RtdbError.TOKEN -> synchronized(authLock) { tokens = null }
@@ -390,8 +502,9 @@ class RelayEngine(
     private fun markDenied() { accessDenied = true; accessDeniedAt = clock.nowMs() }
 
     private fun keepalive(now: Long) {
-        if (now - lastPresenceAt >= timing.presenceIntervalMs) {
-            if (writePresence(true)) lastPresenceAt = now
+        if (now - lastPresenceAt >= timing.presenceIntervalMs && now >= keepaliveRetryAt) {
+            if (writePresence(true)) { lastPresenceAt = now; keepaliveFailures = 0 }
+            else { keepaliveFailures++; keepaliveRetryAt = now + failureDelay(keepaliveFailures, lastErr) }
         }
     }
 
@@ -403,7 +516,7 @@ class RelayEngine(
         if (w != null) { sse = null; sseUp = false }
         if (now < sseRetryAt) return
         val tok = token() ?: return
-        val worker = SseWorker(rtdb.url("v1/devices/$myId/inbox", tok))
+        val worker = SseWorker()
         sse = worker
         worker.start()
     }
@@ -413,18 +526,25 @@ class RelayEngine(
         sseUp = false
         val now = clock.nowMs()
         synchronized(lock) {
-            if (failure) { sseFailures++; sseRetryAt = now + backoff.delayMs(sseFailures) }
-            else { sseFailures = 0; sseRetryAt = now }
+            // A1: 연결이 열리자마자 백오프를 지우지 않는다. 충분히(sseStableMs) 이어졌다가 끝난 경우에만 처음부터 다시 센다.
+            val openedAt = w.openedAt
+            val stable = openedAt != null && now - openedAt >= timing.sseStableMs
+            if (stable) sseFailures = 0
+            if (failure || (authProblem && !stable)) { sseFailures++; sseRetryAt = now + backoff.delayMs(sseFailures) }
+            else sseRetryAt = now
             if (sse === w) sse = null
         }
         if (authProblem) synchronized(authLock) { tokenExpiresAt = 0 }
     }
 
     /** SSE 읽기 스레드. 끝나면 [onSseEnded]로 알리고 tick이 백오프 뒤에 다시 연다. */
-    private inner class SseWorker(private val url: String) : Thread("lb-relay-sse") {
+    private inner class SseWorker : Thread("lb-relay-sse") {
         @Volatile private var stream: SseStream? = null
         @Volatile private var closed = false
         @Volatile var alive = true
+            private set
+        /** 연결이 열린 시각(단조 시계). 열리지 못했으면 null. */
+        @Volatile var openedAt: Long? = null
             private set
 
         init { isDaemon = true }
@@ -436,11 +556,19 @@ class RelayEngine(
             var failure = false
             var authProblem = false
             try {
-                val st = http.openStream(url, emptyMap(), 15_000, timing.sseReadTimeoutMs)
+                // X6: 쌓인 항목이 많으면(또는 지난번에 첫 스냅샷이 줄 상한을 넘었으면) 연결 전에 하나씩 비운다.
+                when (drainIfLarge { closed }) {
+                    DrainResult.OK -> {}
+                    DrainResult.AUTH -> { authProblem = true; return }
+                    DrainResult.FAILED -> { failure = true; return }
+                }
+                if (closed) return
+                val tok = token() ?: run { failure = true; return }
+                val st = http.openStream(rtdb.url("v1/devices/$myId/inbox", tok), emptyMap(), 15_000, timing.sseReadTimeoutMs)
                 stream = st
                 if (closed) { st.close(); return }
-                sseUp = true
-                synchronized(lock) { sseFailures = 0 }
+                openedAt = clock.nowMs()
+                sseUp = true // 백오프(sseFailures)는 여기서 지우지 않는다: 오래 이어진 연결이 끝날 때만 지운다(A1)
                 publish(null)
                 while (!closed) {
                     val ev = st.readEvent()
@@ -458,6 +586,7 @@ class RelayEngine(
                 else { failure = true; if (err == RtdbError.DENIED) markDenied() }
             } catch (e: RelayNetException) {
                 failure = !closed
+                if (e.kind == LINE_TOO_LONG_KIND) { sseNeedDrain = true; log("relay: first snapshot too large") }
             } catch (e: Exception) {
                 failure = !closed
             } finally {
@@ -468,7 +597,45 @@ class RelayEngine(
         }
     }
 
+    private enum class DrainResult { OK, AUTH, FAILED }
+
+    /**
+     * X6(규격 6.9.5): inbox 키 목록만 먼저 받아(`shallow=true`) 많으면 항목을 하나씩 GET -> 처리 -> 삭제로 비운다. 한 줄이 2MB(SSE_LINE_MAX)를 넘는
+     * 첫 스냅샷 때문에 영구 재연결 루프에 빠지지 않게 한다. 목록이 적으면(기본 [RelayTiming.drainThreshold]개 이하) 아무것도 하지 않고 스트림이 처리한다.
+     */
+    private fun drainIfLarge(cancelled: () -> Boolean): DrainResult {
+        var rounds = 0
+        while (rounds++ < 50 && !cancelled()) {
+            val r = call("GET", "v1/devices/$myId/inbox", extraQuery = "shallow=true")
+            if (!r.ok) {
+                return when (r.error) {
+                    RtdbError.TOKEN -> DrainResult.AUTH
+                    RtdbError.DENIED -> { markDenied(); DrainResult.FAILED }
+                    else -> DrainResult.FAILED
+                }
+            }
+            val keys = ((r.json() as? Json.Obj)?.map?.keys ?: emptySet()).filter { KEY_OK.matches(it) }.sorted() // 푸시 키는 시간순
+            val force = sseNeedDrain
+            if (keys.isEmpty() || (!force && keys.size <= timing.drainThreshold)) { if (keys.isEmpty()) sseNeedDrain = false; return DrainResult.OK }
+            for (k in keys) {
+                if (cancelled()) return DrainResult.OK
+                val g = call("GET", "v1/devices/$myId/inbox/$k")
+                if (!g.ok) {
+                    return when (g.error) { RtdbError.TOKEN -> DrainResult.AUTH; else -> DrainResult.FAILED }
+                }
+                when (val v = g.json()) {
+                    is Json.Obj -> handleInbox(k, v)
+                    Json.Null, null -> forgetHandled(k) // 그 사이 지워졌다
+                    else -> deleteInbox(k) // 비객체 값(A8 테스터11)
+                }
+            }
+        }
+        return DrainResult.OK
+    }
+
     private enum class SseAction { CONTINUE, AUTH, DENIED }
+
+    private val KEY_OK = Regex("^[-A-Za-z0-9_]{1,100}$")
 
     private fun handleEvent(ev: SseEvent): SseAction {
         when (ev.name) {
@@ -483,11 +650,20 @@ class RelayEngine(
         val data = o["data"] ?: Json.Null
         val segs = path.split('/').filter { it.isNotEmpty() }
         when (segs.size) {
-            0 -> if (data is Json.Obj) for ((k, v) in data.map) if (v is Json.Obj) handleInbox(k, v)
-            1 -> if (data is Json.Obj) handleInbox(segs[0], data) else if (data is Json.Null) forgetHandled(segs[0])
+            0 -> if (data is Json.Obj) for ((k, v) in data.map) inboxValue(k, v)
+            1 -> inboxValue(segs[0], data)
             else -> {} // 항목은 한 번에 통째로 쓰이므로 깊은 경로는 보지 않는다
         }
         return SseAction.CONTINUE
+    }
+
+    /** 항목 하나의 값. 객체면 처리, null이면 삭제 알림, 그 밖의 값(문자열·숫자·배열 등)은 처리할 수 없으므로 지운다(6.9.7-1). */
+    private fun inboxValue(key: String, v: Json) {
+        when (v) {
+            is Json.Obj -> handleInbox(key, v)
+            Json.Null -> forgetHandled(key)
+            else -> if (KEY_OK.matches(key)) deleteInbox(key)
+        }
     }
 
     private fun forgetHandled(key: String) = synchronized(lock) { handled.remove(key); pendingDeletes.remove(key); Unit }
@@ -540,7 +716,7 @@ class RelayEngine(
             if (!h.senderId.contentEquals(Bytes.uuidToBytes(from))) return Outcome.DROPPED
             if (plain.size.toLong() != Frame.HEADER_LEN + h.length) return Outcome.DROPPED
             type = h.validate(ConnState.AUTHENTICATED)
-            if (h.isData || h.isResponse) return Outcome.DROPPED
+            if (h.isData) return Outcome.DROPPED // 응답 비트(0b010)가 켜진 소형 프레임은 허용한다(X2)
             body = plain.copyOfRange(Frame.HEADER_LEN, plain.size)
         } catch (e: FrameException) {
             return Outcome.DROPPED
@@ -591,13 +767,20 @@ class RelayEngine(
             return
         }
         val l = localInfo()
-        if (LinkSession.negotiate(l.protoMin, l.protoMax, info.protoMin, info.protoMax) == null) return
         val now = clock.nowMs()
+        if (LinkSession.negotiate(l.protoMin, l.protoMax, info.protoMin, info.protoMax) == null) {
+            synchronized(lock) { peersRt[from]?.versionBad = true } // 호환되지 않음: 화면에 안내
+            publish(null)
+            return
+        }
         val reply: Boolean
         synchronized(lock) {
             val p = peersRt[from] ?: return
             p.infoRecvAt = now
             p.peerInfo = info
+            p.versionBad = false // 호환되는 DEVICE_INFO를 받으면 '버전 안 맞음'을 푼다
+            p.sendFailures = 0
+            infoMem.getOrPut(from) { InfoMemory(null, null, null) }.also { it.recvAt = now; it.peerInfo = info }
             // 상대가 먼저 보냈고 우리가 최근에 보내지 않았다면 한 번 답한다(주고받기가 끝없이 이어지지 않게 최소 간격).
             val sent = p.lastInfoSentAt
             reply = sent == null || now - sent >= timing.infoReplyMinMs
@@ -609,13 +792,18 @@ class RelayEngine(
         val r = call("DELETE", "v1/devices/$myId/inbox/$key")
         // 이미 지워진 항목의 삭제가 거부돼도(멱등, 6.4) 성공으로 본다. 네트워크 오류만 다시 시도한다.
         synchronized(lock) {
-            if (r.error == RtdbError.NETWORK || r.error == RtdbError.SERVER) { pendingDeletes.add(key); log("relay: delete deferred") } else pendingDeletes.remove(key)
+            if (r.error == RtdbError.NETWORK || r.error == RtdbError.SERVER || r.error == RtdbError.THROTTLED) { pendingDeletes.add(key); log("relay: delete deferred") } else pendingDeletes.remove(key)
         }
     }
 
-    private fun retryDeletes() {
+    /** 지우지 못한 항목을 다시 지운다. 실패가 이어지면 5초에서 5분까지 늘려 가며 쉰다(6.9.7-9, A7). */
+    private fun retryDeletes(now: Long) {
         val keys = synchronized(lock) { pendingDeletes.toList() }
+        if (keys.isEmpty()) { deleteFailures = 0; return }
+        if (now < deleteRetryAt) return
         for (k in keys) deleteInbox(k)
+        val still = synchronized(lock) { pendingDeletes.isNotEmpty() }
+        if (still) { deleteFailures++; deleteRetryAt = now + minOf(300_000L, 5_000L shl (deleteFailures - 1).coerceIn(0, 6)) } else deleteFailures = 0
     }
 
     // ───────────── 상대 presence와 DEVICE_INFO 교환 ─────────────
@@ -631,10 +819,17 @@ class RelayEngine(
             val o = r.json() as? Json.Obj
             val online = (o?.get("online") as? Json.Bool)?.v == true
             val seen = (o?.get("last_seen") as? Json.Num)?.text?.toLongOrNull()
-            val fresh = online && seen != null && serverNow() - seen <= timing.presenceFreshMs
+            val age = if (seen == null) null else serverNow() - seen
+            // 6.9.6: 서버 시각보다 60초 넘게 미래인 last_seen은 시계·오프셋 오류이므로 믿지 않는다.
+            val fresh = online && age != null && age <= timing.presenceFreshMs && age >= -60_000
             synchronized(lock) {
-                if (fresh && !p.presenceFresh) { p.needSend = true; p.infoSendAttempts = 0 } // 막 나타남: 곧바로 교환
-                if (!fresh) { p.infoRecvAt = null; p.lastInfoSentAt = null; p.needSend = true; p.infoSendAttempts = 0 }
+                if (fresh && !p.presenceFresh) { // 막 나타남: 곧바로 교환. 단 세션을 막 다시 시작했고 최근 교환을 기억하면 첫 관측은 그냥 넘어간다(X3)
+                    if (p.restored) p.restored = false else { p.needSend = true; p.infoSendAttempts = 0 }
+                }
+                if (!fresh) {
+                    // 이미 받은 상대 정보(infoRecvAt·peerInfo)는 지우지 않는다(X3). 다시 나타나면 우리 것만 새로 보낸다.
+                    p.restored = false; p.lastInfoSentAt = null; p.needSend = true; p.infoSendAttempts = 0
+                }
                 p.presenceFresh = fresh
             }
         }
@@ -646,6 +841,7 @@ class RelayEngine(
             val due = synchronized(lock) {
                 val p = peersRt[id] ?: return@synchronized false
                 if (!p.presenceFresh) return@synchronized false
+                if (now < p.nextSendAt) return@synchronized false // 보내기가 실패한 뒤 백오프 중
                 val sent = p.lastInfoSentAt
                 when {
                     p.needSend -> true
@@ -662,9 +858,14 @@ class RelayEngine(
     private fun sendInfo(peerId: String) {
         val info = localInfo()
         val res = sendFrame(peerId, MsgType.DEVICE_INFO, Message.encode(info))
-        if (res == SendResult.OK) {
-            synchronized(lock) {
-                peersRt[peerId]?.let { it.lastInfoSentAt = clock.nowMs(); it.needSend = false; it.infoSendAttempts++ }
+        val now = clock.nowMs()
+        synchronized(lock) {
+            val p = peersRt[peerId] ?: return@synchronized
+            if (res == SendResult.OK) {
+                p.lastInfoSentAt = now; p.needSend = false; p.infoSendAttempts++; p.sendFailures = 0; p.nextSendAt = NEVER
+                infoMem.getOrPut(peerId) { InfoMemory(null, null, null) }.sentAt = now
+            } else if (res == SendResult.NETWORK || res == SendResult.DENIED) {
+                p.sendFailures++; p.nextSendAt = now + failureDelay(p.sendFailures, null) // 실패해도 매 tick 다시 올리지 않는다(A7)
             }
         }
     }
@@ -743,9 +944,9 @@ class RelayEngine(
 
     /** 이번 달 `small` 값을 읽는다. 시작 때와 월이 바뀔 때. */
     private fun readUsage(now: Long): Boolean {
-        val ym = monthKey()
+        val ym = monthKey() ?: return false // 서버 시각을 모르면 월을 확정하지 않는다(6.9.8)
         val r = call("GET", "v1/usage/$ym/small")
-        if (!r.ok) { handleFailure(r, "usage read"); return false }
+        if (!r.ok) { lastErr = r.error; handleFailure(r, "usage read"); return false }
         val o = r.json() as? Json.Obj
         synchronized(lock) {
             usageMonth = ym
@@ -763,8 +964,9 @@ class RelayEngine(
             pendingCount > 0 && (force || pendingBytes >= timing.usageFlushBytes || now - pendingSince >= timing.usageFlushMs)
         }
         if (!due) return
-        if (now - lastFlushFailAt < 10_000 && !force) return
-        if (!flushUsage()) lastFlushFailAt = now else lastFlushFailAt = NEVER
+        if (now < flushRetryAt && !force) return
+        if (!flushUsage()) { flushFailures++; flushRetryAt = now + maxOf(10_000L, failureDelay(flushFailures, lastErr)) }
+        else { flushFailures = 0; flushRetryAt = 0 }
     }
 
     /**
@@ -774,10 +976,10 @@ class RelayEngine(
     private fun flushUsage(): Boolean {
         val (pc, pb) = synchronized(lock) { pendingCount to pendingBytes }
         if (pc == 0L) return true
-        val ym = monthKey()
+        val ym = monthKey() ?: return false // 서버 시각을 모르면 반영을 보류한다
         repeat(4) {
             val g = call("GET", "v1/usage/$ym/small", null, mapOf("X-Firebase-ETag" to "true"))
-            if (!g.ok) { handleFailure(g, "usage read"); return false }
+            if (!g.ok) { lastErr = g.error; handleFailure(g, "usage read"); return false }
             val o = g.json() as? Json.Obj
             val curC = (o?.get("msg_count") as? Json.Num)?.text?.toLongOrNull() ?: 0
             val curB = (o?.get("bytes") as? Json.Num)?.text?.toLongOrNull() ?: 0
@@ -817,7 +1019,7 @@ class RelayEngine(
 
     private fun persistUsage() {
         val (m, c, b) = synchronized(lock) { Triple(usageMonth, remoteCount + pendingCount, remoteBytes + pendingBytes) }
-        runCatching { local.save(local.load().copy(usageMonth = m, usageCount = c, usageBytes = b)) }
+        runCatching { local.update { it.copy(usageMonth = m, usageCount = c, usageBytes = b) } } // 비밀번호 등 다른 필드를 덮어쓰지 않는다(A6)
     }
 
     // ───────────── 상태 ─────────────
@@ -848,6 +1050,7 @@ class RelayEngine(
             RelayPhase.QUOTA -> RelayPeerReason.QUOTA
             RelayPhase.NO_INTERNET -> RelayPeerReason.NO_INTERNET
             RelayPhase.SERVER_ERROR -> RelayPeerReason.SERVER_ERROR
+            RelayPhase.RATE_LIMITED -> RelayPeerReason.RATE_LIMITED
             RelayPhase.ACCESS_DENIED -> RelayPeerReason.ACCESS_DENIED
             else -> null
         }
@@ -858,6 +1061,7 @@ class RelayEngine(
                 p == null -> RelayPeerView(id, RelayPeerState.CONNECTING)
                 blockedReason != null -> RelayPeerView(id, RelayPeerState.BLOCKED, blockedReason)
                 p.keyProblem -> RelayPeerView(id, RelayPeerState.BLOCKED, RelayPeerReason.KEY_PROBLEM)
+                p.versionBad -> RelayPeerView(id, RelayPeerState.BLOCKED, RelayPeerReason.VERSION_BAD)
                 isConnected(p, now) -> RelayPeerView(id, RelayPeerState.CONNECTED, connectedSinceMs = p.connectedSinceWall)
                 !sessionOn || !sseUp -> RelayPeerView(id, RelayPeerState.CONNECTING)
                 !p.presenceFresh -> RelayPeerView(id, RelayPeerState.WAITING_PEER, RelayPeerReason.PEER_NOT_ONLINE)

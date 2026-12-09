@@ -27,17 +27,25 @@ impl AuthError {
     pub fn text(self) -> &'static str {
         match self {
             AuthError::WrongPassword => "비밀번호가 맞지 않아요",
-            AuthError::WrongCredentials => "이메일이나 비밀번호가 맞지 않아요",
-            AuthError::NoAccount => "이 이메일의 계정이 없어요",
+            AuthError::WrongCredentials => {
+                "이메일이나 비밀번호가 맞지 않아요. 이메일이 콘솔 Authentication > 사용자에 있는 것과 같은지도 확인해 주세요(이메일 열거 보호가 켜져 있으면 계정이 없어도 이 말만 나와요)"
+            }
+            AuthError::NoAccount => {
+                "이 이메일의 계정이 없어요. 콘솔 Authentication > 사용자에 있는 이메일과 같은지 확인해 주세요"
+            }
             AuthError::Disabled => "이 계정이 사용 중지돼 있어요",
-            AuthError::TooMany => "시도가 너무 많아요. 잠시 뒤에 다시 해 주세요",
-            AuthError::PasswordLoginOff => "콘솔에서 이메일/비밀번호 로그인이 꺼져 있어요",
+            AuthError::TooMany => "시도가 너무 많아요. 몇 분 쉬었다가 다시 해 주세요",
+            AuthError::PasswordLoginOff => {
+                "콘솔 Authentication > 로그인 방법에서 이메일/비밀번호를 켜 주세요"
+            }
             AuthError::SignupBlocked => {
                 "가입이 막혀 있어요. 만들어 둔 계정으로만 로그인할 수 있어요"
             }
-            AuthError::BadApiKey => "웹 API 키가 맞지 않아요(보통 AIza로 시작해요)",
+            AuthError::BadApiKey => {
+                "웹 API 키가 맞지 않아요. 콘솔 프로젝트 설정 > 일반의 웹 API 키를 다시 복사해 주세요"
+            }
             AuthError::RefreshInvalid => "로그인이 만료됐어요",
-            AuthError::Network(_) => "인터넷에 연결되지 않았어요",
+            AuthError::Network(e) => e.hint(),
             AuthError::Unknown => "로그인하지 못했어요",
         }
     }
@@ -66,6 +74,9 @@ pub fn classify_error_body(status: u16, body: &str) -> AuthError {
         .unwrap_or("");
     if msg.contains("API key") || msg.starts_with("INVALID_API_KEY") || msg.starts_with("API_KEY") {
         return AuthError::BadApiKey;
+    }
+    if status == 429 {
+        return AuthError::TooMany;
     }
     let head = msg.split([':', ' ']).next().unwrap_or("");
     match head {

@@ -47,11 +47,20 @@ pub mod consts {
     pub const INFO_REPLY_GAP_MS: u64 = 20_000;
     pub const USAGE_FLUSH_MS: u64 = 30_000;
     pub const USAGE_FLUSH_BYTES: u64 = 5_000_000;
-    pub const PONG_GAP_MS: u64 = 30_000;
+    /// 5분 안에 DEVICE_INFO를 교환했다고 기억하면 세션 재시작 때 즉시 재전송하지 않는다.
+    pub const INFO_RECENT_MS: u64 = 300_000;
+    pub const SSE_LINE_MAX: usize = 64 * 1024 * 1024;
+    /// 로그인 시도 과다(TOO_MANY)는 이보다 길게 쉰다.
+    pub const TOO_MANY_BASE_MS: u64 = 300_000;
+    pub const TOO_MANY_MAX_MS: u64 = 1_800_000;
+    /// 인터넷 끊김을 카드에 보이기까지(연속 실패가 이만큼 이어질 때).
+    pub const NET_DOWN_SHOW_MS: u64 = 90_000;
+    /// 잠자기·시계 점프 감지(벽시계가 단조 시계보다 이만큼 더 흐름).
+    pub const SLEEP_GAP_MS: u64 = 30_000;
     pub const DELETE_RETRY_BASE_MS: u64 = 5_000;
     pub const DELETE_RETRY_MAX_MS: u64 = 300_000;
-    pub const HTTP_CONNECT: Duration = Duration::from_secs(10);
-    pub const HTTP_TOTAL: Duration = Duration::from_secs(20);
+    pub const HTTP_CONNECT: Duration = Duration::from_secs(5);
+    pub const HTTP_TOTAL: Duration = Duration::from_secs(10);
 }
 
 /// 로그·Debug에 값이 나가지 않는 비밀 문자열.

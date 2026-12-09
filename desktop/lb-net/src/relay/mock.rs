@@ -80,6 +80,8 @@ struct St {
     push_n: u64,
     requests: u64,
     hits: HashMap<String, u64>,
+    /// 시험용 고장: `Some(0)`이면 응답 없이 연결을 끊고, 그 밖의 값은 그 상태 코드로 모든 요청에 답한다.
+    fault: Option<u16>,
 }
 
 struct Shared {
@@ -151,6 +153,7 @@ impl MockServer {
                 push_last: 0,
                 push_n: 0,
                 requests: 0,
+                fault: None,
                 hits: HashMap::new(),
             }),
             cfg,
@@ -235,6 +238,16 @@ impl MockServer {
             .filter(|(k, _)| k.starts_with(prefix))
             .map(|(_, v)| *v)
             .sum()
+    }
+
+    /// 시험용: 모든 서비스 요청을 고장 낸다(`/__mock/*` 제외). `Some(0)`은 연결 끊기, `Some(503)` 등은 그 상태.
+    pub fn set_fault(&self, f: Option<u16>) {
+        lock(&self.sh.st).fault = f;
+    }
+
+    /// 경로가 정확히 `path`인 요청의 누적 횟수(시험용, `.json` 포함 전체 경로).
+    pub fn hits_exact(&self, path: &str) -> u64 {
+        lock(&self.sh.st).hits.get(path).copied().unwrap_or(0)
     }
 
     pub fn request_count(&self) -> u64 {
@@ -804,6 +817,14 @@ fn handle(sh: &Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
         let r = if peer_ok { control(sh, &req) } else { denied() };
         return write_resp(&mut s, r, &date);
     }
+    let fault = lock(&sh.st).fault;
+    if let Some(code) = fault {
+        if code == 0 {
+            let _ = s.shutdown(Shutdown::Both);
+            return Ok(());
+        }
+        return write_resp(&mut s, jr(code, json!({"error": "fault"})), &date);
+    }
     if p == "/v1/accounts:signInWithPassword" {
         return write_resp(&mut s, sign_in(sh, &req), &date);
     }
@@ -987,7 +1008,12 @@ fn db_request(
                 drop(st);
                 return stream_loop(sh, s, rx, first, keep, exp_ms, drop_gen);
             }
-            let v = get_at(&st.db, &path).clone();
+            let mut v = get_at(&st.db, &path).clone();
+            if req.query.get("shallow").is_some_and(|x| x == "true") {
+                if let Some(m) = v.as_object() {
+                    v = Value::Object(m.keys().map(|k| (k.clone(), Value::Bool(true))).collect());
+                }
+            }
             let mut r = jr(200, v.clone());
             if want_etag {
                 r.headers.push(("ETag".into(), etag_of(&v)));
