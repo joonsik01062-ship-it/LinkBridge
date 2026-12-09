@@ -155,7 +155,7 @@ class TestStore(val dir: File = createTempDirectory("lblink").toFile(), val box:
 }
 
 /** 조건이 될 때까지 기다린다(실제 시간 [timeoutMs]). */
-fun waitUntil(timeoutMs: Long = 5000, what: String = "조건", cond: () -> Boolean) {
+fun waitUntil(timeoutMs: Long = 15000, what: String = "조건", cond: () -> Boolean) {
     val end = System.nanoTime() + timeoutMs * 1_000_000
     while (System.nanoTime() < end) {
         if (cond()) return

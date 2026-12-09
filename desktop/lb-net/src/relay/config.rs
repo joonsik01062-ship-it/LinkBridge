@@ -123,14 +123,10 @@ pub fn validate_password(p: &str) -> Result<(), &'static str> {
 
 /// DB 주소 모양 검사(제품은 https만; 시험·모의 서버는 loopback http).
 pub fn validate_db_url(u: &str) -> bool {
-    if u.starts_with("https://") && u.len() > 12 && !u.contains(char::is_whitespace) {
-        return true;
-    }
+    let https = u.starts_with("https://") && u.len() > 12 && !u.contains(char::is_whitespace);
     #[cfg(any(test, feature = "relay-mock"))]
-    if u.starts_with("http://127.0.0.1") {
-        return true;
-    }
-    false
+    let https = https || u.starts_with("http://127.0.0.1");
+    https
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
