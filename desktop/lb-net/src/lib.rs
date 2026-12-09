@@ -13,6 +13,7 @@ pub mod pair;
 pub mod peer;
 pub mod relay;
 pub mod store;
+pub mod tab_bridge;
 pub mod tls;
 
 pub const ALPN_LB: &[u8] = b"lb/1";
