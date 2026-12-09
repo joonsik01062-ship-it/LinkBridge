@@ -391,6 +391,26 @@
     <string name="pagehandoff_access_on">켜져 있어요. 손잡이를 당기면 브라우저의 주소를 읽어요(주소창 글 한 줄만, 저장하지 않아요).</string>
     <string name="pagehandoff_access_off">꺼져 있어요. [접근성 설정 열기]에서 "LinkBridge 주소 읽기"를 켜 주세요. 켜기 전엔 공유 메뉴로 보낼 수 있어요.</string>
     <string name="pagehandoff_access_open">접근성 설정 열기</string>
+    <string name="handle_no_url">주소가 없어요. 이 화면은 주소를 읽을 수 없어요(화면 영상으로 넘기기는 준비 중이에요).</string>
+    <string name="handle_need_accessibility">주소를 읽으려면 설정의 "접근성 설정 열기"에서 LinkBridge 주소 읽기를 켜 주세요.</string>
+    <string name="handle_desc">화면 가장자리에 얇은 투명 막대를 두고, 안쪽으로 당기면 지금 보는 웹 페이지를 노트북으로 보내요. 연결 서비스가 켜져 있는 동안만 떠 있어요.</string>
+    <string name="handle_need_overlay">"다른 앱 위에 표시" 허용이 필요해요. 허용하고 돌아오면 손잡이가 나타나요.</string>
+    <string name="handle_open_overlay">허용 화면 열기</string>
+    <string name="handle_side">손잡이 위치</string>
+    <string name="handle_side_right">오른쪽</string>
+    <string name="handle_side_left">왼쪽</string>
+    <string name="handle_pull">당겨야 하는 거리(화면 너비)</string>
+    <string name="handle_pull_quarter">1/4</string>
+    <string name="handle_pull_third">1/3</string>
+    <string name="handle_pull_half">1/2</string>
+    <string name="handle_opacity">평소 막대 진하기: %1$d%% (0이면 투명, 당기는 동안엔 색이 보여요)</string>
+    <string name="handle_note">막대 가까이의 12dp 폭은 손잡이가 터치를 받아 그 앱의 가장자리 터치와 겹칠 수 있어요. 방해되면 반대쪽으로 옮기거나 끄세요.</string>
+    <string name="onb_title">손잡이를 쓰려면 허용 두 가지가 필요해요</string>
+    <string name="onb_body">① 다른 앱 위에 표시: 화면 가장자리에 얇은 막대를 띄워요.\n② 접근성: 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어요(화면 내용은 저장하거나 보내지 않아요).\n지금 안 해도 돼요. 설정의 "페이지 넘기기"에서 언제든 할 수 있고, 공유 메뉴로 보내는 건 허용 없이도 돼요.</string>
+    <string name="onb_overlay">① 다른 앱 위에 표시 허용하기</string>
+    <string name="onb_access">② 접근성 설정 열기</string>
+    <string name="onb_after">허용한 뒤 설정의 "화면 옆 버튼으로 바로 보내기" 스위치를 켜세요.</string>
+    <string name="onb_done">확인</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
     <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
 </resources>

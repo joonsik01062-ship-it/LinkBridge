@@ -23,6 +23,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 import app.linkbridge.link.HandoffMessages
+import app.linkbridge.link.HandleOverlay
+import app.linkbridge.link.HandlePrefs
 import app.linkbridge.link.PageHandoffPrefs
 import app.linkbridge.link.UrlReaderService
 import java.text.SimpleDateFormat
@@ -51,13 +53,7 @@ fun PageHandoffCard() {
             }
             Text(stringResource(R.string.pagehandoff_desc), style = MaterialTheme.typography.bodyMedium)
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.pagehandoff_handle), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.pagehandoff_next_step), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Switch(checked = false, enabled = false, onCheckedChange = {})
-            }
+            HandleControls()
 
             // 접근성 주소 읽기: 실제 동작한다(서비스를 설정에서 켜야 한다). 켜졌는지는 화면에 돌아올 때마다 다시 본다.
             val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -95,5 +91,64 @@ fun PageHandoffCard() {
                 }
             }
         }
+    }
+}
+
+/** 옆 손잡이 스위치·위치·투명도·당기는 거리. 켤 때 "다른 앱 위에 표시" 권한이 없으면 시스템 설정으로 안내한다. */
+@Composable
+private fun HandleControls() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(HandlePrefs.enabled(ctx)) }
+    var right by remember { mutableStateOf(HandlePrefs.rightSide(ctx)) }
+    var opacity by remember { mutableIntStateOf(HandlePrefs.opacityPercent(ctx)) }
+    var pull by remember { mutableStateOf(HandlePrefs.pullFraction(ctx)) }
+    var canDraw by remember { mutableStateOf(HandleOverlay.canDraw(ctx)) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { canDraw = HandleOverlay.canDraw(ctx); HandleOverlay.sync(ctx) }
+        }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    fun apply() = HandleOverlay.sync(ctx)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.pagehandoff_handle), style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.handle_desc), style = MaterialTheme.typography.bodyMedium)
+            }
+            Switch(checked = on, onCheckedChange = {
+                on = it; HandlePrefs.setEnabled(ctx, it)
+                if (it && !HandleOverlay.canDraw(ctx)) HandleOverlay.openPermissionSettings(ctx)
+                apply()
+            })
+        }
+        if (on && !canDraw) {
+            Text(stringResource(R.string.handle_need_overlay), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = { HandleOverlay.openPermissionSettings(ctx) }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.handle_open_overlay)) }
+        }
+        Text(stringResource(R.string.handle_side), style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, isRight) in listOf(R.string.handle_side_right to true, R.string.handle_side_left to false)) {
+                (if (right == isRight) androidx.compose.material3.Button(onClick = {}, modifier = Modifier.minTouch()) { Text(stringResource(label)) }
+                else OutlinedButton(onClick = { right = isRight; HandlePrefs.setRightSide(ctx, isRight); apply() }, modifier = Modifier.minTouch()) { Text(stringResource(label)) })
+            }
+        }
+        Text(stringResource(R.string.handle_pull), style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, f) in listOf(R.string.handle_pull_quarter to 0.25f, R.string.handle_pull_third to (1f / 3f), R.string.handle_pull_half to 0.5f)) {
+                val sel = kotlin.math.abs(pull - f) < 0.02f
+                (if (sel) androidx.compose.material3.Button(onClick = {}, modifier = Modifier.minTouch()) { Text(stringResource(label)) }
+                else OutlinedButton(onClick = { pull = f; HandlePrefs.setPullFraction(ctx, f); apply() }, modifier = Modifier.minTouch()) { Text(stringResource(label)) })
+            }
+        }
+        Text(stringResource(R.string.handle_opacity, opacity), style = MaterialTheme.typography.labelLarge)
+        androidx.compose.material3.Slider(
+            value = opacity.toFloat(), onValueChange = { opacity = it.toInt() },
+            onValueChangeFinished = { HandlePrefs.setOpacityPercent(ctx, opacity); apply() },
+            valueRange = 0f..100f,
+        )
+        Text(stringResource(R.string.handle_note), style = MaterialTheme.typography.bodySmall)
     }
 }

@@ -59,6 +59,7 @@ class LinkService : Service() {
             return START_NOT_STICKY
         }
         lastText = text
+        HandleOverlay.sync(this)
         val g = LinkRuntime.newGeneration()
         gen = g
         LinkRuntime.setHook(g) { s -> update(statusText(s)) }
@@ -139,6 +140,7 @@ class LinkService : Service() {
     }
 
     override fun onDestroy() {
+        HandleOverlay.stop(this)
         // 소켓·BYE 정리는 작업 스레드가 한다. 이 인스턴스가 아직 최신 세대일 때만 엔진을 끈다.
         val g = gen
         if (g >= 0) {
