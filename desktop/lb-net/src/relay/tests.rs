@@ -464,11 +464,12 @@ fn presence_helpers_and_route_rules() {
         MsgType::Notification,
         MsgType::SettingsSync,
         MsgType::DeviceStatus,
+        MsgType::PageHandoff,
+        MsgType::PageHandoffAck,
     ] {
         assert!(relay_route_allowed(t), "{t:?}");
     }
     for t in [
-        MsgType::PageHandoff,
         MsgType::CallState,
         MsgType::ScreenData,
         MsgType::PairRequest,
@@ -479,6 +480,110 @@ fn presence_helpers_and_route_rules() {
     ] {
         assert!(!relay_route_allowed(t), "{t:?}");
     }
+}
+
+#[test]
+fn page_handoff_and_its_ack_cross_the_relay_both_ways() {
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let body = Message::Other(
+        MsgType::PageHandoff,
+        json!({"handoff_id": "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11", "url": "https://example.com/a", "source": "share_button"}),
+    );
+    // 폰(b) -> 노트북(a)
+    b.engine
+        .send_frame(&a.id, MsgType::PageHandoff, &body)
+        .unwrap();
+    pump(&[&a, &b], "페이지 수신", || {
+        !a.rec.0.lock().unwrap().is_empty()
+    });
+    let got = a.rec.0.lock().unwrap().clone();
+    assert_eq!(
+        (got[0].0.as_str(), got[0].1),
+        (b.id.as_str(), MsgType::PageHandoff)
+    );
+    pump(&[&a, &b], "삭제", || inbox(&w, &a).is_null());
+    // 노트북(a) -> 폰(b): ACK
+    let ack = Message::Other(
+        MsgType::PageHandoffAck,
+        json!({"handoff_id": "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11", "shown": true}),
+    );
+    a.engine
+        .send_frame(&b.id, MsgType::PageHandoffAck, &ack)
+        .unwrap();
+    pump(&[&a, &b], "ACK 수신", || {
+        !b.rec.0.lock().unwrap().is_empty()
+    });
+    assert_eq!(b.rec.0.lock().unwrap()[0].1, MsgType::PageHandoffAck);
+    pump(&[&a, &b], "삭제", || inbox(&w, &b).is_null());
+}
+
+#[test]
+fn page_handoff_over_the_relay_reaches_the_service_and_untrusted_waits() {
+    use crate::page_handoff::{AckSink, NowMs, Opener, PageHandoffService, SystemNow};
+    struct Op(Mutex<Vec<String>>);
+    impl Opener for Op {
+        fn open(&self, u: &str) -> Result<(), String> {
+            self.0.lock().unwrap().push(u.into());
+            Ok(())
+        }
+    }
+    struct Sink(Mutex<Vec<(String, bool)>>);
+    impl AckSink for Sink {
+        fn send_ack(&self, _d: &str, h: &str, s: bool) {
+            self.0.lock().unwrap().push((h.into(), s));
+        }
+    }
+    let (w, a, b) = duo();
+    connect(&a, &b);
+    let op = Arc::new(Op(Mutex::new(vec![])));
+    let sink = Arc::new(Sink(Mutex::new(vec![])));
+    let now: Arc<dyn NowMs> = Arc::new(SystemNow);
+    let svc = Arc::new(PageHandoffService::new(None, op.clone(), sink.clone(), now));
+    a.engine.set_handler(Some(svc.clone()));
+    let msg = |id: &str, url: &str| {
+        Message::Other(
+            MsgType::PageHandoff,
+            json!({"handoff_id": id, "url": url, "source": "share_button"}),
+        )
+    };
+    let h1 = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11";
+    let h2 = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b12";
+    b.engine
+        .send_frame(
+            &a.id,
+            MsgType::PageHandoff,
+            &msg(h1, "https://example.com/x"),
+        )
+        .unwrap();
+    pump(&[&a, &b], "확인 대기", || {
+        !svc.state().pending.is_empty()
+    });
+    assert!(
+        op.0.lock().unwrap().is_empty(),
+        "처음 보는 사이트는 열지 않는다"
+    );
+    svc.decide(
+        svc.state().pending[0].id,
+        crate::page_handoff::Decision::OpenAlways,
+    )
+    .unwrap();
+    assert_eq!(op.0.lock().unwrap().len(), 1);
+    b.engine
+        .send_frame(
+            &a.id,
+            MsgType::PageHandoff,
+            &msg(h2, "https://example.com/y"),
+        )
+        .unwrap();
+    pump(&[&a, &b], "신뢰 사이트 열림", || {
+        op.0.lock().unwrap().len() == 2
+    });
+    assert_eq!(
+        sink.0.lock().unwrap().clone(),
+        vec![(h1.to_string(), true), (h2.to_string(), true)]
+    );
+    pump(&[&a, &b], "삭제", || inbox(&w, &a).is_null());
 }
 
 #[test]
@@ -860,7 +965,7 @@ fn expired_malformed_and_unknown_entries_are_deleted_without_processing() {
         &KEY,
         1,
         now + 60_000,
-        &frame(MsgType::PageHandoff, &b.idb, 6, "{}"),
+        &frame(MsgType::CallState, &b.idb, 6, "{}"),
     );
     pump(&[&a], "inbox 비움", || {
         let i = inbox(&w, &a);
@@ -1048,10 +1153,6 @@ fn send_frame_checks_route_state_and_goes_through() {
     );
     connect(&a, &b);
     // 6.6: 불가 기능과 아직 없는 기능
-    assert_eq!(
-        code(a.engine.send_frame(&b.id, MsgType::PageHandoff, &none)),
-        ErrorCode::RouteNotAllowed
-    );
     assert_eq!(
         code(a.engine.send_frame(&b.id, MsgType::CallState, &none)),
         ErrorCode::RouteNotAllowed

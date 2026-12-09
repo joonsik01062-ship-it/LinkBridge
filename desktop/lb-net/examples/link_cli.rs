@@ -4,6 +4,7 @@
 //!
 //! ```text
 //! link_cli serve --store-dir DIR [--host IP] [--port N] [--mdns] [--timeout-secs N]
+//!                [--handoff-trust 호스트]... [--handoff-decide open_once|open_always|dismiss]
 //! ```
 //! `--store-dir`는 `pair_cli`와 같은 형식이다(`pair_cli`로 먼저 등록한 같은 폴더를 쓴다).
 //! stdout에 한 줄씩 출력한다.
@@ -16,6 +17,9 @@
 //! PONG_OK                    우리가 보낸 PING에 PONG이 왔다
 //! UNPAIRED <device_id>       상대가 해제해서 기기를 지웠다
 //! UNPAIR_ACKED <device_id>   내 UNPAIR를 상대가 확인했다
+//! HANDOFF_OPEN <url>         (페이지 넘기기) 브라우저를 여는 대신 이 줄을 찍는다(실제로는 열지 않는다)
+//! HANDOFF_PENDING <id> <url> 처음 보는 사이트라 확인 대기(`--handoff-decide`가 있으면 곧 그 결정을 한다)
+//! HANDOFF_ACK <handoff_id> <true|false>  폰에 PAGE_HANDOFF_ACK를 보냈다
 //! CLOSED <사유>              연결이 끝났다. 상대가 BYE로 끝냈으면 종료 코드 0, 그 밖의 끝남은 1
 //! FAILED <사유>              시작 실패(1) 또는 시간 초과(2)
 //! ```
@@ -26,14 +30,42 @@
 //! 비밀도 `--store-dir/secrets` 파일에 둔다(OS 보안 저장소 아님).
 use lb_net::appstore::{AppStore, DirSecrets};
 use lb_net::link::{LinkEngine, LinkEvent, LinkOptions};
+use lb_net::page_handoff::{ack_message, AckSink, Decision, Opener, PageHandoffService, SystemNow};
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 fn say(line: String) {
     let mut o = std::io::stdout();
     let _ = writeln!(o, "{line}");
     let _ = o.flush();
+}
+
+static ENGINE: OnceLock<Arc<LinkEngine>> = OnceLock::new();
+
+/// 실제 브라우저 대신 줄을 찍는다(상호운용 시험용).
+struct PrintOpener;
+
+impl Opener for PrintOpener {
+    fn open(&self, url: &str) -> Result<(), String> {
+        say(format!("HANDOFF_OPEN {url}"));
+        Ok(())
+    }
+}
+
+struct EngineAck;
+
+impl AckSink for EngineAck {
+    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool) {
+        say(format!("HANDOFF_ACK {handoff_id} {shown}"));
+        if let Some(e) = ENGINE.get() {
+            let _ = e.send(
+                device_id,
+                lb_core::frame::MsgType::PageHandoffAck,
+                ack_message(handoff_id, shown),
+            );
+        }
+    }
 }
 
 fn arg(a: &[String], name: &str) -> Option<String> {
@@ -84,6 +116,32 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let engine = Arc::new(engine);
+    let _ = ENGINE.set(engine.clone());
+    let handoff = Arc::new(PageHandoffService::new(
+        None,
+        Arc::new(PrintOpener),
+        Arc::new(EngineAck),
+        Arc::new(SystemNow),
+    ));
+    for (i, x) in a.iter().enumerate() {
+        if x == "--handoff-trust" {
+            if let Some(h) = a.get(i + 1) {
+                handoff.trust(h);
+            }
+        }
+    }
+    let decide = arg(&a, "--handoff-decide").map(|d| match d.as_str() {
+        "open_once" => Decision::OpenOnce,
+        "open_always" => Decision::OpenAlways,
+        "dismiss" => Decision::Dismiss,
+        _ => {
+            eprintln!("--handoff-decide는 open_once, open_always, dismiss 중 하나예요.");
+            std::process::exit(64);
+        }
+    });
+    engine.set_handler(Some(handoff.clone()));
+    let mut announced: std::collections::HashSet<u64> = Default::default();
     say(format!("LISTEN {host}:{}", engine.port()));
     say(format!("FP {}", engine.fingerprint_hex()));
     say(format!("ID {}", engine.device_id()));
@@ -109,6 +167,14 @@ fn main() {
                     say(format!("CLOSED {reason}"));
                     engine.shutdown("shutdown");
                     std::process::exit(if by_peer_bye { 0 } else { 1 });
+                }
+            }
+        }
+        for p in handoff.state().pending {
+            if announced.insert(p.id) {
+                say(format!("HANDOFF_PENDING {} {}", p.id, p.url));
+                if let Some(d) = decide {
+                    let _ = handoff.decide(p.id, d);
                 }
             }
         }

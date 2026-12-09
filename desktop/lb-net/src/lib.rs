@@ -7,6 +7,7 @@ pub mod cert;
 pub mod link;
 pub mod mdns;
 pub mod netsel;
+pub mod page_handoff;
 pub mod pair;
 pub mod peer;
 pub mod relay;

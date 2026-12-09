@@ -47,6 +47,18 @@ link_cli serve --store-dir DIR [--host IP] [--port N] [--mdns] [--timeout-secs N
 ```
 `--store-dir`은 `pair_cli`와 같은 형식이다(`pair_cli`로 등록한 폴더를 그대로 쓴다. `pair_cli`는 등록 뒤에도 그 폴더를 지우지 않는다). 상시 연결 서버를 켜고 stdout에 한 줄씩 출력한다: `LISTEN <ip:포트>`, `FP <hex64>`, `ID <device_id>`, 연결이 성립하면 `CONNECTED <device_id>`와 `INFO <상대 DEVICE_INFO 요약>`, 우리가 보낸 PING에 PONG이 오면 `PONG_OK`, 상대가 해제하면 `UNPAIRED <id>`, 연결이 끝나면 `CLOSED <사유>`. **상대가 BYE로 끝냈으면 종료 코드 0**, 그 밖의 끊김은 1, 시작 실패 `FAILED <사유>`는 1, 시간 초과 `FAILED 시간 초과`는 2(기본 300초). 루프백 접속을 허용하는 시험 전용(`open-pin-test`)이며 mDNS는 `--mdns`를 줄 때만 켠다. **`--host`는 LISTEN 줄에 찍는 주소일 뿐**이다(서버는 항상 `0.0.0.0`에서 받는다): 폰이 접속할 이 컴퓨터의 LAN 주소를 넣어 두면 폰 쪽에서 복사하기 쉽다.
 
+## 웹 페이지 넘기기(폰 -> 노트북, 4단계-1)
+폰이 보낸 PAGE_HANDOFF(0x0302)를 받아 **기본 브라우저로 연다**. 직접(`lb/1`)과 인터넷 중계(규격 6.6, 10차 결정 2: 중계 허용) 양쪽이 같은 서비스(`lb-net/src/page_handoff.rs`의 `PageHandoffService`, `FrameHandler`)로 들어온다. 중계 경로표(`relay_route_allowed`)에 `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 넣었고 응답 비트는 쓰지 않는다(`handoff_id`로 짝을 맞춘다). 사용량은 일반 소형 프레임과 같은 `small` 계산이다.
+- 본문: JSON `handoff_id`(UUID), `url`, `title?`(300자), `source`, `app?`(100자). `handoff_id`가 UUID가 아니면 답할 번호가 없어 조용히 버린다. 연결은 끊지 않는다.
+- 검증: http/https만, 4096바이트 이하, 공백·제어·방향 제어·제로폭 문자·역슬래시 없음, `user:pass@` 없음, 호스트 형식. 실패하면 ACK `shown=false`만 보내고 열지 않는다. **공용 규칙 `lb_core::page_handoff::validate_url`이 core에 아직 없어** 같은 이름의 `page_handoff::validate_url`을 lb-net에 임시로 두었다(본문만 core 호출로 바꾸면 된다). `SystemOpener`도 열기 직전에 한 번 더 검증한다.
+- 정책: 같은 `handoff_id`는 한 번만(다시 오면 같은 ACK만 되풀이), 같은 URL은 처음 도착한 뒤 60초 동안 한 번으로 친다. 신뢰 목록(호스트 소문자·끝 점·`www.` 제거 키)에 있으면 바로 열고 ACK true, 없으면 **확인 대기**(최대 10개, 넘치면 오래된 것부터 ACK false로 버림, 앱을 끄면 사라짐)로 두고 창 위쪽에 카드 [이번만 열기] [이 사이트는 항상 열기] [열지 않기]를 띄운다(창이 트레이에 숨어 있으면 보여 준다). 기능을 끄면 대기 카드를 모두 닫고 ACK false. 폭주 방지로 60초에 60건까지만 처리한다.
+- 열기(`std::process::Command`, 셸 없음, URL은 인자 하나): Windows `rundll32 url.dll,FileProtocolHandler <url>`(`cmd /c start`는 `&`·`^` 때문에 쓰지 않음), macOS `open <url>`, Linux `xdg-open <url>`. 인자 구성은 문자열 시험(`open_command_is_built_without_a_shell`)으로 확인하고, 시험은 `Opener` 가짜를 쓴다. **실제 브라우저가 열리는지는 이 환경(리눅스, 화면 없음)에서 확인하지 못했다.**
+- 저장: 앱 데이터 폴더 `page_handoff.json`(`enabled`, `trusted`). 없거나 손상되면 기본값(켜짐, 신뢰 없음). 전체 URL은 저장하지 않는다(받은 주소 5개는 메모리에만).
+- 화면: 설정 탭 "페이지 넘기기" 카드(스위치, 신뢰 사이트 보기·삭제, 마지막 받은 주소 5개는 도메인만 보이고 [전체 주소 보기]로 펼침). 폰이 보낸 값은 모두 `textContent`로만 넣는다. 노트북 -> 폰 방향은 "준비 중" 문구만 있다.
+- 명령(Tauri): `handoff_state`, `handoff_set_enabled`, `handoff_decide`(`open_once`/`open_always`/`dismiss`), `handoff_untrust`.
+- 상호운용: `link_cli`가 이 서비스를 켠다. 열기 대신 `HANDOFF_OPEN <url>`을 찍고(실제로 열지 않음), 처음 보는 사이트는 `HANDOFF_PENDING <id> <url>`, ACK를 보내면 `HANDOFF_ACK <handoff_id> <true|false>`를 찍는다. `--handoff-trust 호스트`(반복 가능)로 신뢰를 미리 넣고 `--handoff-decide open_once|open_always|dismiss`로 대기 항목을 자동 처리한다. 기존 출력 계약(`LISTEN` 첫 줄 등)은 그대로다.
+- ACK는 PAGE_HANDOFF_ACK `{handoff_id, shown}`(응답 비트 없음). 직접 연결돼 있으면 직접으로, 아니면 중계로 보낸다.
+
 ## 개발
 ```
 cd desktop

@@ -1,7 +1,10 @@
 //! Tauri 명령. 실제 로직은 lb-net(실험)과 lb-core에 있다. 개인키는 UI로 보내지 않는다.
 use lb_net::{
     appstore::{AppStore, IdentityState, OsSecrets},
-    link::{LinkEngine, LinkOptions, LinkState, LinkStatus},
+    link::{FrameHandler, LinkEngine, LinkOptions, LinkState, LinkStatus},
+    page_handoff::{
+        ack_message, AckSink, Decision, HandoffState, PageHandoffService, SystemNow, SystemOpener,
+    },
     pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
     relay::{DirectProbe, RelayEngine, RelayOptions, RelayStatus},
 };
@@ -26,6 +29,34 @@ struct PairApp {
     relay: Mutex<Option<Arc<RelayEngine>>>,
     /// 중계 엔진을 시작하지 못한 이유(화면에 보이고 [다시 시도]로 다시 켠다).
     relay_start_error: Mutex<Option<String>>,
+    /// 웹 페이지 넘기기(폰 -> 노트북). 직접·중계 양쪽 엔진이 같은 서비스를 쓴다.
+    handoff: Arc<PageHandoffService>,
+}
+
+/// PAGE_HANDOFF_ACK를 폰에 돌려준다: 직접 연결돼 있으면 직접, 아니면 인터넷 중계로.
+struct HandoffAck(AppHandle);
+
+impl AckSink for HandoffAck {
+    fn send_ack(&self, device_id: &str, handoff_id: &str, shown: bool) {
+        let Some(p) = self.0.try_state::<PairApp>() else {
+            return;
+        };
+        let msg = ack_message(handoff_id, shown);
+        if let Some(e) = p.link.engine().filter(|e| e.is_connected(device_id)) {
+            if e.send(
+                device_id,
+                lb_core::frame::MsgType::PageHandoffAck,
+                msg.clone(),
+            )
+            .is_ok()
+            {
+                return;
+            }
+        }
+        if let Some(r) = p.relay() {
+            let _ = r.send_frame(device_id, lb_core::frame::MsgType::PageHandoffAck, &msg);
+        }
+    }
 }
 
 /// 직접(같은 Wi-Fi) 연결 상태를 중계 엔진에 알려 준다.
@@ -97,6 +128,8 @@ fn spawn_relay_start(handle: &AppHandle) {
             if let Ok(mut g) = p.relay_start_error.lock() {
                 *g = None;
             }
+            let handler: Arc<dyn FrameHandler> = p.handoff.clone();
+            e.set_handler(Some(handler));
             if p.link.quitting.load(Ordering::SeqCst) {
                 e.shutdown();
             } else if let Ok(mut g) = p.relay.lock() {
@@ -273,7 +306,7 @@ impl LinkApp {
     /// 켜져 있어야 하면 엔진을 켠다(이미 켜져 있거나 켜는 중이면 그대로). 보안 저장소(맥 키체인)를 읽느라
     /// 오래 걸릴 수 있으므로 **잠금을 쥔 채로 기다리지 않는다**(화면 명령이 같이 멈추지 않게).
     /// 메인 스레드가 아니라 별도 스레드에서 부른다.
-    fn start(&self, store: &Result<Arc<AppStore>, String>) {
+    fn start(&self, store: &Result<Arc<AppStore>, String>, handler: Arc<dyn FrameHandler>) {
         if !self.settings().link_enabled {
             return;
         }
@@ -295,6 +328,7 @@ impl LinkApp {
             Ok(e) => {
                 // 기다리는 사이 끄기를 눌렀다면 바로 멈춘다.
                 if self.settings().link_enabled && !self.quitting.load(Ordering::SeqCst) {
+                    e.set_handler(Some(handler));
                     if let Ok(mut g) = self.engine.lock() {
                         *g = Some(Arc::new(e));
                     }
@@ -330,7 +364,7 @@ fn spawn_engine_start(handle: &AppHandle) {
         .name("lb-engine-start".into())
         .spawn(move || {
             if let Some(p) = h.try_state::<PairApp>() {
-                p.link.start(&p.store);
+                p.link.start(&p.store, p.handoff.clone());
             }
         });
 }
@@ -539,6 +573,28 @@ fn link_status(app: tauri::State<PairApp>, handle: AppHandle) -> LinkInfo {
         autostart_ok: autostart_allowed(),
         autostart_hint: (!autostart_allowed()).then(|| MOVE_TO_APPS_HINT.to_string()),
     }
+}
+
+/// 페이지 넘기기 화면용 상태(확인 대기, 신뢰 사이트, 최근 받은 주소).
+#[tauri::command]
+fn handoff_state(app: tauri::State<PairApp>) -> HandoffState {
+    app.handoff.state()
+}
+
+#[tauri::command]
+fn handoff_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.handoff.set_enabled(enabled);
+}
+
+/// 확인 카드의 버튼: decision은 "open_once" | "open_always" | "dismiss".
+#[tauri::command]
+fn handoff_decide(app: tauri::State<PairApp>, id: u64, decision: Decision) -> Result<(), String> {
+    app.handoff.decide(id, decision)
+}
+
+#[tauri::command]
+fn handoff_untrust(app: tauri::State<PairApp>, host: String) -> bool {
+    app.handoff.untrust(&host)
 }
 
 /// 화면 문구를 OS별로 고르기 위한 값: "mac" | "windows" | "other".
@@ -899,6 +955,17 @@ pub fn run() {
                 .ok_or_else(|| "앱 데이터 폴더를 찾지 못했어요.".to_string())
                 .and_then(|d| AppStore::open(d, Arc::new(OsSecrets)))
                 .map(Arc::new);
+            let handoff = Arc::new(PageHandoffService::new(
+                data_dir.as_ref().map(|d| d.join("page_handoff.json")),
+                Arc::new(SystemOpener),
+                Arc::new(HandoffAck(app.handle().clone())),
+                Arc::new(SystemNow),
+            ));
+            {
+                // 새 확인 카드가 생기면 트레이에 숨은 창도 보여 준다(보지 못하면 열 수 없으므로).
+                let h = app.handle().clone();
+                handoff.set_notifier(Some(Arc::new(move || show_main(&h))));
+            }
             let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
             init_autostart(app, &link);
             app.manage(PairApp {
@@ -907,6 +974,7 @@ pub fn run() {
                 link,
                 relay: Mutex::new(None),
                 relay_start_error: Mutex::new(None),
+                handoff,
             });
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
@@ -986,6 +1054,10 @@ pub fn run() {
         autostart_set,
         quit_on_close_get,
         quit_on_close_set,
+        handoff_state,
+        handoff_set_enabled,
+        handoff_decide,
+        handoff_untrust,
         app_os,
         dev_tools_enabled
     ]);
@@ -1012,6 +1084,10 @@ pub fn run() {
         autostart_set,
         quit_on_close_get,
         quit_on_close_set,
+        handoff_state,
+        handoff_set_enabled,
+        handoff_decide,
+        handoff_untrust,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

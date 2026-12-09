@@ -85,3 +85,10 @@ code.big { font-size:15px; }
 body:not([data-os="mac"]) [data-only="mac"],
 body:not([data-os="windows"]) [data-only="windows"],
 body:not([data-os="other"]) [data-only="other"] { display:none !important; }
+
+.handoff-pending { position:sticky; top:0; z-index:5; }
+.handoff-card { border:2px solid var(--acc); border-radius:10px; padding:12px 14px; margin:0 0 12px; background:var(--bg); box-shadow:0 4px 16px rgba(0,0,0,.2); }
+.handoff-card .hd { font-size:18px; font-weight:700; }
+.handoff-card .hurl { font-size:13px; word-break:break-all; margin:6px 0; }
+.handoff-card .row button.link, .dev-list button.link { background:none; border:0; color:var(--acc); padding:2px 4px; text-decoration:underline; }
+.dev-list .hurl { flex-basis:100%; font-size:13px; word-break:break-all; color:var(--mut); }

@@ -279,6 +279,8 @@ pub fn relay_route_allowed(t: MsgType) -> bool {
             | SettingsSyncResult
             | DeviceStatus
             | ExtMessage
+            | PageHandoff
+            | PageHandoffAck
     )
 }
 

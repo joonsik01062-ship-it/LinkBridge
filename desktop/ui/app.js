@@ -567,6 +567,114 @@
   refreshLink();
   setInterval(() => { if (!document.hidden) refreshLink(); }, 2000);
 
+  // ───────── 페이지 넘기기(폰 -> 노트북) ─────────
+  // 폰이 보낸 값(주소·제목·앱 이름)은 반드시 textContent로만 넣는다(HTML로 해석하지 않는다).
+  const HSTATUS = { opened: "열었어요", waiting: "확인을 기다려요", declined: "열지 않았어요", failed: "열지 못했어요" };
+  let handoffLast = "";
+  let handoffBusy = false;
+  const handoffOpen = new Set();   // 전체 주소를 펼쳐 둔 항목
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  };
+  const handoffBtn = (label, cls, fn) => {
+    const b = el("button", cls, label);
+    b.type = "button";
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try { await fn(); } catch (e) { alert(plainErr(e, GENERIC)); }
+      refreshHandoff(true);
+    });
+    return b;
+  };
+  const decide = (id, decision) => invoke("handoff_decide", { id, decision });
+  function toggleUrl(key, urlEl, btn) {
+    const on = handoffOpen.has(key);
+    urlEl.hidden = !on;
+    btn.textContent = on ? "주소 숨기기" : "전체 주소 보기";
+  }
+  function renderHandoff(st) {
+    const sw = $("handoff-switch");
+    sw.disabled = false;
+    sw.checked = st.enabled;
+    $("handoff-state").textContent = st.enabled ? "켜짐" : "꺼짐";
+    $("handoff-saveerr").hidden = !st.save_error;
+    // 확인 카드(모든 화면 위쪽에 보인다)
+    const box = $("handoff-pending");
+    box.replaceChildren();
+    box.hidden = st.pending.length === 0;
+    st.pending.forEach((p) => {
+      const c = el("div", "handoff-card");
+      c.appendChild(el("div", "hd", "폰에서 웹 페이지를 보냈어요: " + p.host));
+      const meta = [];
+      if (p.title) meta.push(p.title);
+      if (p.app) meta.push("앱: " + p.app);
+      if (meta.length) c.appendChild(el("div", "note", meta.join(" · ")));
+      const key = "p" + p.id;
+      const u = el("div", "hurl", p.url);
+      const t = el("button", "link");
+      t.type = "button";
+      t.addEventListener("click", () => { if (handoffOpen.has(key)) handoffOpen.delete(key); else handoffOpen.add(key); toggleUrl(key, u, t); });
+      toggleUrl(key, u, t);
+      c.appendChild(t); c.appendChild(u);
+      c.appendChild(el("p", "note", "처음 보는 사이트예요. 열면 기본 브라우저에서 이 주소가 열려요."));
+      const row = el("div", "row");
+      row.appendChild(handoffBtn("이번만 열기", "", () => decide(p.id, "open_once")));
+      row.appendChild(handoffBtn("이 사이트는 항상 열기", "secondary", () => decide(p.id, "open_always")));
+      row.appendChild(handoffBtn("열지 않기", "secondary", () => decide(p.id, "dismiss")));
+      c.appendChild(row);
+      box.appendChild(c);
+    });
+    // 신뢰 목록
+    const tl = $("handoff-trusted");
+    tl.replaceChildren();
+    $("handoff-trusted-empty").hidden = st.trusted.length > 0;
+    st.trusted.forEach((h) => {
+      const li = el("li");
+      li.appendChild(el("span", "dn", h));
+      li.appendChild(handoffBtn("삭제", "secondary", () => invoke("handoff_untrust", { host: h })));
+      tl.appendChild(li);
+    });
+    // 최근 받은 주소(도메인만, 전체 주소는 눌러서 펼침)
+    const rl = $("handoff-recent");
+    rl.replaceChildren();
+    $("handoff-recent-empty").hidden = st.recent.length > 0;
+    st.recent.forEach((r, i) => {
+      const key = "r" + r.at + ":" + r.url;
+      const li = el("li");
+      const left = el("div");
+      left.appendChild(el("div", "dn", r.host));
+      left.appendChild(el("div", "dm", (HSTATUS[r.status] || "") + " · " + fmtDate(r.at)));
+      li.appendChild(left);
+      const u = el("div", "hurl", r.url);
+      const t = el("button", "link");
+      t.type = "button";
+      t.addEventListener("click", () => { if (handoffOpen.has(key)) handoffOpen.delete(key); else handoffOpen.add(key); toggleUrl(key, u, t); });
+      toggleUrl(key, u, t);
+      li.appendChild(t); li.appendChild(u);
+      rl.appendChild(li);
+    });
+  }
+  async function refreshHandoff(force) {
+    if (handoffBusy) return;
+    handoffBusy = true;
+    try {
+      const st = await invoke("handoff_state");
+      const sig = JSON.stringify(st);
+      if (force || sig !== handoffLast) { handoffLast = sig; renderHandoff(st); }
+    } catch (_) { $("handoff-state").textContent = "앱에서만 볼 수 있어요"; }
+    handoffBusy = false;
+  }
+  $("handoff-switch").addEventListener("change", async (e) => {
+    e.target.disabled = true;
+    try { await invoke("handoff_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    await refreshHandoff(true);
+  });
+  refreshHandoff(true);
+  setInterval(() => { if (!document.hidden) refreshHandoff(false); }, 1500);
+
   invoke("app_os").then((v) => { os = v; document.body.dataset.os = v; refreshLink(); }).catch(() => {});
   // 개발자 실험 화면은 dev-tools 빌드에서만 보인다(릴리스에는 명령 자체가 없다).
   invoke("dev_tools_enabled").then((on) => { $("exp").hidden = !on; }).catch(() => {});

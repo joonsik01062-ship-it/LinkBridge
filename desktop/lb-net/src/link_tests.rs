@@ -832,6 +832,98 @@ fn handler_receives_feature_messages_and_send_reaches_the_phone() {
         .is_err());
 }
 
+/// 페이지 넘기기: 직접 연결로 도착한 PAGE_HANDOFF가 서비스까지 가고, 신뢰 사이트는 열리고(가짜 브라우저),
+/// ACK는 같은 연결로 폰에 돌아간다. 쓰레기 본문은 연결을 끊지 않는다.
+#[test]
+fn page_handoff_arrives_directly_opens_trusted_sites_and_acks_back() {
+    use crate::page_handoff::{
+        ack_message, AckSink, Decision, NowMs, Opener, PageHandoffService, SystemNow,
+    };
+    struct Op(Mutex<Vec<String>>);
+    impl Opener for Op {
+        fn open(&self, u: &str) -> Result<(), String> {
+            lock(&self.0).push(u.into());
+            Ok(())
+        }
+    }
+    struct Sink(Mutex<Vec<(String, String, bool)>>);
+    impl AckSink for Sink {
+        fn send_ack(&self, d: &str, h: &str, s: bool) {
+            lock(&self.0).push((d.into(), h.into(), s));
+        }
+    }
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let op = Arc::new(Op(Mutex::new(vec![])));
+    let sink = Arc::new(Sink(Mutex::new(vec![])));
+    let now: Arc<dyn NowMs> = Arc::new(SystemNow);
+    let svc = Arc::new(PageHandoffService::new(None, op.clone(), sink.clone(), now));
+    env.engine.set_handler(Some(svc.clone()));
+    let mut w = connected(&env, &phone);
+    let hid = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11";
+    let ph = |id: &str, url: &str| {
+        Message::Other(
+            MsgType::PageHandoff,
+            serde_json::json!({"handoff_id": id, "url": url, "source": "share_button"}),
+        )
+    };
+    let wait = |f: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !f() {
+            assert!(Instant::now() < end, "시간 안에 안 됨");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    // 처음 보는 사이트: 확인 대기.
+    w.send(MsgType::PageHandoff, &ph(hid, "https://example.com/a"));
+    wait(&|| !svc.state().pending.is_empty());
+    assert!(lock(&op.0).is_empty());
+    // 쓰레기 본문과 잘못된 주소는 연결을 끊지 않고 ACK false.
+    w.send(
+        MsgType::PageHandoff,
+        &Message::Other(MsgType::PageHandoff, serde_json::json!({"x": 1})),
+    );
+    let bad = "0b6c1f0e-8a3b-4a52-9d0e-000000000002";
+    w.send(MsgType::PageHandoff, &ph(bad, "javascript:alert(1)"));
+    wait(&|| lock(&sink.0).iter().any(|a| a.1 == bad && !a.2));
+    // 사용자가 [이 사이트는 항상 열기] -> 열림 + ACK true.
+    let id = svc.state().pending[0].id;
+    svc.decide(id, Decision::OpenAlways).unwrap();
+    assert_eq!(lock(&op.0).clone(), vec!["https://example.com/a"]);
+    assert!(lock(&sink.0).contains(&(phone.id_str.clone(), hid.to_string(), true)));
+    // 이제 신뢰: 다음 주소는 바로 열린다.
+    let h3 = "0b6c1f0e-8a3b-4a52-9d0e-000000000003";
+    w.send(MsgType::PageHandoff, &ph(h3, "https://www.example.com/b"));
+    wait(&|| lock(&op.0).len() == 2);
+    // 실제 앱의 AckSink가 하는 일: 같은 연결로 ACK를 보내면 폰이 받는다.
+    env.engine
+        .send(
+            &phone.id_str,
+            MsgType::PageHandoffAck,
+            ack_message(h3, true),
+        )
+        .unwrap();
+    let (_, m) = w
+        .recv_until(5, |m| {
+            matches!(m, Message::Other(MsgType::PageHandoffAck, _))
+        })
+        .unwrap();
+    match m {
+        Message::Other(_, v) => assert_eq!(v["handoff_id"], h3),
+        _ => panic!(),
+    }
+    // 연결은 그대로 살아 있다(PING에 응답).
+    w.send(
+        MsgType::Ping,
+        &Message::Ping(Ping {
+            nonce: "z".into(),
+            ts: None,
+        }),
+    );
+    w.recv_until(5, |m| matches!(m, Message::Pong(_))).unwrap();
+}
+
 // ───────────────────────── 접속 받기: 적대 시험 ─────────────────────────
 
 #[test]

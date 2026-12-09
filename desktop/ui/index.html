@@ -15,6 +15,7 @@
     <button class="nav" data-view="settings">설정</button>
   </nav>
   <main class="detail">
+    <div id="handoff-pending" class="handoff-pending" role="alert" hidden></div>
     <section id="devices" class="view">
       <h2>기기</h2>
       <p id="summary" class="summary" role="status" aria-live="polite">상태를 확인하는 중…</p>
@@ -190,6 +191,23 @@
           <span class="switch-label"><b>큰 데이터(파일) 허용</b> <span class="note">준비 중</span></span>
         </label>
         <p class="note">웹 API 키 찾는 법과 설정 순서는 docs/FIREBASE-SETUP.md에 있어요. 막혀 있는 와이파이(학교·회사)에서는 안 될 수 있어요.</p>
+      </div>
+      <div class="card" id="handoff-card">
+        <h3>페이지 넘기기</h3>
+        <p class="note">폰에서 보고 있던 웹 페이지(http·https 주소)를 이 노트북의 기본 브라우저로 열어요. 주소만 받고 본문·쿠키·입력한 내용은 받지 않아요. 같은 Wi-Fi가 아니어도 인터넷 연결이 켜져 있으면 받을 수 있어요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="handoff-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰에서 넘긴 페이지 받기</b> <span id="handoff-state" class="note"></span></span>
+        </label>
+        <p class="note">처음 보는 사이트는 열기 전에 꼭 물어봐요. [이 사이트는 항상 열기]를 누른 사이트만 다음부터 바로 열려요.</p>
+        <p class="note warn" id="handoff-saveerr" role="status" hidden>신뢰 사이트 목록을 파일에 저장하지 못했어요. 앱을 끄면 이번에 바꾼 내용이 사라질 수 있어요.</p>
+        <h3>항상 열기로 정한 사이트</h3>
+        <ul id="handoff-trusted" class="dev-list"></ul>
+        <p id="handoff-trusted-empty" class="note">아직 없어요.</p>
+        <h3>마지막으로 받은 주소 (5개까지)</h3>
+        <ul id="handoff-recent" class="dev-list"></ul>
+        <p id="handoff-recent-empty" class="note">아직 받은 주소가 없어요.</p>
+        <p class="note">노트북에서 폰으로 페이지 넘기기: 준비 중</p>
       </div>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp" hidden>
