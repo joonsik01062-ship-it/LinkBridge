@@ -222,10 +222,11 @@ class RelayFixTest {
     fun `A7 429면 더 길게 쉰다`(): Unit = RelayEnv().use { e ->
         e.mock.failNext = Int.MAX_VALUE; e.mock.failStatus = 429
         e.start(); e.direct = false; e.peerOnline = true; e.peer.presence()
-        e.run(3_600_000, 5_000)
+        val seen = HashSet<RelayPhase>()
+        repeat(720) { e.run(5_000, 5_000); seen.add(e.phase()) } // 끝 순간의 재시도 시점에 좌우되지 않게 도중 상태를 본다
         val n = e.mock.requests.size
         assertTrue(n <= 30, "429 1시간 요청 수 $n") // 30초~5분 백오프
-        assertEquals(RelayPhase.RATE_LIMITED, e.phase())
+        assertTrue(RelayPhase.RATE_LIMITED in seen, "429 중 '시도가 너무 많아요' 상태가 보였어야 한다: $seen")
     }
 
     // ───── A8 ─────
