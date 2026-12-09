@@ -230,3 +230,7 @@
 - **종합 `evaluate(&PageHandoff, &trusted, &mut HandoffDedup, now_ms) -> HandoffDecision`**: `Reject{reason, ack(false,rejected)}` | `DuplicateId`(호출 측이 이전 ACK를 되풀이) | `DuplicateUrl{ack(true,duplicate)}` | `OpenNow{url}`(신뢰 도메인, 열고 (true,opened), 열기 실패 (false,rejected)) | `AskUser{url, ack(false,asked)}`(처음 보는 도메인: 확인 창 [이번만 열기]/[이 사이트는 항상 열기]/[열지 않기], 창을 띄울 때 즉시 asked, 선택 후 opened/dismissed; "항상 열기"는 `url.trust_key()`를 로컬 목록에 추가).
 - **UI 주의**: 확인 창과 알림에는 호스트(`url.host`)를 눈에 띄게 보이고 `host_non_ascii`이면 경고한다. title은 일반 글자로만 표시(링크화 금지). 로그에 URL 전체를 남기지 않는다(10.2). 열기는 OS 기본 브라우저에 `ValidUrl.url`을 그대로 넘긴다.
 - **확인 못 함·한계**: `android/lbcore` `PageHandoff.kt`가 core 규칙을 옮겼다(차이가 나면 core가 기준). IDN punycode 변환·PSL·IP 숫자 변형 처리 없음, 맥→폰 자동 전송의 중계 사용 미정(`docs/OPEN_QUESTIONS_SPEC.md` F장 38~44).
+
+## 4단계-1 실기기 확인 (2026-12-09)
+- 사용자 확인: **폰 공유 메뉴 → 노트북에서 페이지가 열린다**("되는거 확인"). 어느 경로(같은 Wi-Fi/인터넷 중계), 신뢰 사이트 바로 열기, 확인 카드 동작까지 확인했는지는 아직 구체적으로 듣지 못했다 → 다음 대화에서 확인.
+- 아직 안 한 것: 접근성 주소 읽기+옆 손잡이(폰), 노트북→폰, 가장자리 탐지, 맥 확인 카드 가시성.
