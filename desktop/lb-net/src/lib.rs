@@ -9,6 +9,7 @@ pub mod mdns;
 pub mod netsel;
 pub mod pair;
 pub mod peer;
+pub mod relay;
 pub mod store;
 pub mod tls;
 

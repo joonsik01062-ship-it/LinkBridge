@@ -861,6 +861,154 @@ TXT는 평문으로 같은 네트워크 누구나 읽는다. 민감정보를 넣
 - 프로젝트 목록 배포 방식, 기기 간 동기화, 앱 키(`google-services` 등 설정) 보관 방식은 미확정(기획서 미확정 항목). 현재는 1개이므로 구현하지 않고 구조만 열어둔다.
 - 여러 프로젝트로 한도를 늘리는 것이 Firebase 약관·요금제에 문제가 없는지 **[검증 필요]**.
 
+### 6.9 클라이언트 구현 규칙 (REST + SSE, SDK 없음) (확정, 2026-12 9차)
+폰(Kotlin, `HttpURLConnection`)과 노트북(Rust, `ureq`)은 Firebase SDK 없이 **REST와 서버 전송 이벤트(SSE)**만 쓴다. 두 클라이언트가 같은 규칙으로 구현하도록 이 절이 정한다. 이번 단계(3단계)의 중계 범위는 **작은 제어 메시지(소형)**뿐이다: DEVICE_INFO 교환, 상태, 이후 단계에서 얹힐 일반 소형 프레임(페이지 주소 제외 6.6 표의 "중계 가능" 소형 기능). **파일 청크는 구현하지 않는다**(후속). 화면의 "큰 데이터(파일) 허용" 스위치는 비활성이고 "준비 중"으로 표시한다. 이 절에서 **[검증 필요]**는 실제 Firebase에서 확인하지 못한 사실이다(이 규격을 쓴 환경은 외부 접속이 막혀 있어 모의 서버로만 시험했다, 6.9.14).
+
+#### 6.9.1 상수 (초기값)
+| 이름 | 값 | 설명 |
+|---|---|---|
+| `SEARCH_BEFORE_RELAY` | 15초 | 직접 연결이 없는 채로 이만큼 지나야 그 기기에 대한 중계 세션을 시작(11.1 "찾는 중" 시간과 같다) |
+| `TOKEN_REFRESH_BEFORE` | 300초 | idToken 만료 5분 전에 갱신 |
+| `PRESENCE_WRITE_INTERVAL` | 60초 | 세션이 있는 동안 내 presence 갱신 주기 |
+| `PRESENCE_FRESH_MAX` | 150초 | 상대 presence가 "온라인"으로 인정되는 최대 나이(서버 시각 기준). 11.1의 90초 초기값은 이 값으로 대체한다(쓰기 주기 60초의 2.5배, 한 번 놓쳐도 끊김으로 보지 않는다) |
+| `PEER_PRESENCE_POLL` | 30초 | 상대 presence를 GET으로 확인하는 주기 |
+| `SSE_IDLE_MAX` | 75초 | SSE 스트림에서 이만큼 아무 바이트도 안 오면 끊고 다시 연결(서버 keep-alive는 약 30초 **[검증 필요]**) |
+| `BACKOFF` | 1, 2, 4, ... 60초, 흔들림 ±20% | 재연결·재시도 공통. 30초 이상 안정적이면 처음부터 |
+| `INFO_TTL` | 1시간(3,600,000 ms) | DEVICE_INFO inbox 항목의 `exp`(6.3 "그 외 소형 메시지") |
+| `INFO_REFRESH` | 30분 | 연결된 동안 DEVICE_INFO 재교환 주기(소형 한도 절약, 아래 6.9.9) |
+| `USAGE_FLUSH` | 30초 또는 5,000,000바이트 | 소형 사용량 카운터를 DB에 반영하는 주기(6.5) |
+| `HTTP_TIMEOUT` | 연결 10초, 요청 전체 20초 | SSE 읽기는 `SSE_IDLE_MAX`만 적용 |
+
+#### 6.9.2 로그인과 토큰 (Identity Toolkit REST)
+- 입력: 이메일, 비밀번호, **Web API Key**(콘솔 프로젝트 설정 -> 일반 -> "웹 API 키", 공개 값이지만 저장소에 넣지 않고 사용자가 앱 설정에 한 번 입력한다. 형식 `AIza...` 39자, 문자는 영문·숫자·`-`·`_`). 비밀번호는 각 기기에서 처음 한 번 입력해 **기기 보안 저장소**(노트북: 키체인/자격 증명 관리자, 폰: Android Keystore 기반 저장)에 저장한다. API 키와 이메일은 비밀이 아니므로 앱 설정 파일에 둔다.
+- 로그인: `POST https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={API_KEY}`, `Content-Type: application/json`, 본문 `{"email":"...","password":"...","returnSecureToken":true}`. 성공(200) 응답 필드: `idToken`(JWT, 수명 약 1시간), `refreshToken`, `expiresIn`(초, 문자열 `"3600"`), `localId`(UID), `email`. UID는 화면에 보이지 않아도 된다(규칙이 서버에서 판정).
+- 갱신: `POST https://securetoken.googleapis.com/v1/token?key={API_KEY}`, `Content-Type: application/x-www-form-urlencoded`, 본문 `grant_type=refresh_token&refresh_token={REFRESH_TOKEN}`. 응답 필드: `id_token`, `refresh_token`(새 값일 수 있으니 항상 교체), `expires_in`(초, 문자열), `user_id`.
+- **갱신 시점**: ① 만료 `TOKEN_REFRESH_BEFORE`(5분) 전, ② DB가 401(권한 거부가 아닌 인증 오류, 6.9.4)을 돌려줄 때, ③ SSE에 `auth_revoked`가 올 때. 갱신이 `TOKEN_EXPIRED`·`USER_DISABLED`·`USER_NOT_FOUND`·`INVALID_REFRESH_TOKEN`·`CREDENTIAL_TOO_OLD_LOGIN_AGAIN`이면 저장된 비밀번호로 **한 번** 다시 로그인한다. 다시 로그인이 `INVALID_LOGIN_CREDENTIALS`·`INVALID_PASSWORD`·`EMAIL_NOT_FOUND`·`USER_DISABLED`이면 **"다시 로그인해 주세요" 상태**로 가고 사용자가 새 비밀번호를 입력할 때까지 **로그인을 다시 시도하지 않는다**(잠금 방지). 이 상태에서는 중계 세션만 멈추고 직접 연결은 영향이 없다(6.2). 네트워크 오류·5xx·`TOO_MANY_ATTEMPTS_TRY_LATER`는 `BACKOFF`로 재시도한다(이 경우 비밀번호가 틀렸다고 말하지 않는다).
+- 응답 오류 형태(HTTP 400): `{"error":{"code":400,"message":"INVALID_LOGIN_CREDENTIALS",...}}`. `message` 앞부분(첫 단어, `:` 앞)으로 판정한다. 사용자 화면 문구:
+  | `message` | 의미 | 화면 문구(쉬운 말) |
+  |---|---|---|
+  | `INVALID_PASSWORD` | 비밀번호 틀림 | 비밀번호가 맞지 않아요 |
+  | `INVALID_LOGIN_CREDENTIALS` | 이메일 또는 비밀번호 틀림(최근 Firebase는 이 값으로 통합 **[검증 필요]**) | 이메일이나 비밀번호가 맞지 않아요 |
+  | `EMAIL_NOT_FOUND` | 계정 없음 | 이 이메일의 계정이 없어요 |
+  | `USER_DISABLED` | 계정 사용 중지 | 이 계정이 사용 중지돼 있어요 |
+  | `TOO_MANY_ATTEMPTS_TRY_LATER` | 시도 과다 | 시도가 너무 많아요. 잠시 뒤에 다시 해 주세요 |
+  | `OPERATION_NOT_ALLOWED`, `PASSWORD_LOGIN_DISABLED` | 이메일/비밀번호 로그인이 꺼짐 | 콘솔에서 이메일/비밀번호 로그인이 꺼져 있어요 |
+  | `ADMIN_ONLY_OPERATION`, `SIGNUP_NOT_ALLOWED` 등 가입 제한 | 가입 제한 | 가입이 막혀 있어요. 만들어 둔 계정으로만 로그인할 수 있어요 |
+  | HTTP 400 + `API key not valid`·`INVALID_API_KEY`·`API_KEY_INVALID`(`error.status`가 `INVALID_ARGUMENT`이고 메시지에 `API key`) | Web API Key 틀림 | 웹 API 키가 맞지 않아요 |
+  | 연결 실패·시간 초과·5xx | 네트워크 | 인터넷에 연결되지 않았어요 |
+  | 그 밖 | 알 수 없음 | 로그인하지 못했어요(원인 코드는 화면에 쓰지 않는다) |
+- **비밀(비밀번호·`idToken`·`refreshToken`·API 키)은 로그·상태 이벤트·화면·오류 문자열 어디에도 남기지 않는다.** URL에 API 키·`auth` 토큰이 들어가므로 **요청 URL 전체도 기록하지 않는다**(HTTP 라이브러리의 오류 메시지는 URL을 포함하므로 버리고 분류한 이름만 쓴다).
+
+#### 6.9.3 DB 요청 (Realtime Database REST)
+- 기본 주소는 `db_url`(6.1)이며 경로 뒤에 `.json`을 붙인다. 모든 요청은 쿼리 `auth={idToken}`을 붙인다(헤더 `Authorization: Bearer`도 되지만 **쿼리로 통일**한다). 본문은 UTF-8 JSON, `Content-Type: application/json`. 경로의 `device_id`는 소문자 표준 UUID.
+- 연산(모두 `/v1/...`):
+  | 하는 일 | 요청 | 성공 응답 | 비고 |
+  |---|---|---|---|
+  | presence 쓰기 | `PUT /v1/devices/{내 id}/presence.json` 본문 `{"online":true,"last_seen":{".sv":"timestamp"}}` | 200 + 본문(쓴 값. `last_seen`이 서버 시각 숫자로 바뀌어 온다 **[검증 필요]**) | 규칙: `online`(불리언)·`last_seen`(숫자) 필수, 다른 자식 금지. `relay_uid`는 쓰지 않는다 |
+  | 상대 presence 읽기 | `GET /v1/devices/{상대 id}/presence.json` | 200 + `{"online":..,"last_seen":..}` 또는 `null` | `null`이면 오프라인으로 본다 |
+  | inbox 쓰기 | `POST /v1/devices/{수신자 id}/inbox.json` 본문 `{"from","exp","ke","n","ct"}` | 200 + `{"name":"-Nxxxxxxxxxxxxxxxxxxx"}`(푸시 키 20자) | 서버가 푸시 키를 만든다(규칙: `-` + 19자). 응답을 못 받은 재시도는 같은 `request_id`로 **새 nonce**를 써서 다시 POST한다(받는 쪽이 `(ke, request_id)` 비교로 중복을 버린다) |
+  | inbox 읽기(첫 조회) | `GET /v1/devices/{내 id}/inbox.json` | 200 + `{키: 항목,...}` 또는 `null` | SSE 연결 직후에도 같은 내용이 온다 |
+  | inbox 삭제 | `DELETE /v1/devices/{내 id}/inbox/{키}.json` | 200 + `null` | 이미 없어도 성공(규칙이 `!data.exists()`를 허용) |
+  | 사용량 읽기 | `GET /v1/usage/{yyyy-mm}/small.json` 에 요청 헤더 `X-Firebase-ETag: true` | 200 + 응답 헤더 `ETag` + `{"msg_count":N,"bytes":N}` 또는 `null`(ETag `null_etag`) | 6.9.8 |
+  | 사용량 쓰기 | `PUT /v1/usage/{yyyy-mm}/small.json` 에 요청 헤더 `if-match: {ETag}` 본문 `{"msg_count":N,"bytes":N}` | 200 / **412**(ETag 불일치) | REST에는 트랜잭션이 없으므로 ETag 조건부 쓰기로 대신한다. 412면 다시 GET부터(최대 5회) |
+- **서버 시각**: RTDB REST에는 `.info/serverTimeOffset`이 없다. 클라이언트는 **presence 쓰기 응답의 `last_seen`**(서버 시각, ms)과 요청 시작·응답 시각의 가운데 값의 차이를 `서버 오프셋`으로 기억한다. 응답에 숫자가 없으면 HTTP `Date` 응답 헤더(초 단위)로 대신한다. 이후 모든 서버 시각 필요 값 `server_now = 기기 시계 + 오프셋`. 오프셋을 아직 모르면(첫 presence 쓰기 전) inbox를 쓰지 않는다.
+- 쓰기 응답이 필요 없으면 `?print=silent`(204)를 붙여도 되지만, 시험의 단순함을 위해 필수는 아니다.
+
+#### 6.9.4 오류와 권한 거부 처리
+- HTTP 401 **본문 `{"error":"Permission denied"}`**: 보안 규칙이 거부한 것이다(검증 규칙 위반도 같은 응답 **[검증 필요]**). 토큰 갱신으로 해결되지 않는다.
+- HTTP 401 **그 밖의 본문**(`Auth token is expired`, `Could not parse auth token.` 등): 인증 오류다. 6.9.2대로 토큰을 갱신하고 **같은 요청을 한 번 다시** 보낸다. 그래도 인증 오류면 로그인 상태를 "다시 로그인해 주세요"로 한다.
+- 400(요청 형식)·404(없음, GET은 `null`을 돌려주므로 거의 없음)·412(ETag)·429·5xx·연결 실패: 5xx·429·연결 실패는 `BACKOFF`로 재시도하고 화면에는 "인터넷 연결 확인 중"을 보인다.
+- **`permission_denied` 취급표**
+  | 연산 | 거부되면 | 이유 |
+  |---|---|---|
+  | inbox DELETE | **성공으로 본다** | 이미 지워진 항목·이중 삭제(6.4 멱등성). 규칙상 삭제는 항상 허용이므로 실제로는 거의 오지 않는다 |
+  | 사용량 PUT (`usage/.../small`) | **정상 한도 도달**(`ERR_RELAY_QUOTA`, `scope=small`)로 처리 | 규칙의 월 합계·1회 증가 상한에 걸린 것(6.5) |
+  | presence PUT가 처음부터 계속 거부 | "이 계정으로는 인터넷 연결이 허용되지 않아요"(규칙의 UID와 로그인한 계정이 다름) 상태. 재시도하지 않는다 | 계정 불일치 |
+  | inbox POST | 오류로 처리(`ERR_RELAY_UNAVAILABLE`). 같은 요청을 반복하지 않는다 | 형태가 규칙을 어겼거나 계정 불일치. 구현 버그이므로 로그(민감정보 제외)에 남긴다 |
+  | SSE `cancel` | 6.9.5 | 읽기 권한 상실 |
+
+#### 6.9.5 수신: SSE 스트림
+- **연결**: `GET /v1/devices/{내 id}/inbox.json?auth={idToken}`, 요청 헤더 `Accept: text/event-stream`. 서버가 `307`로 다른 주소를 알려 줄 수 있으므로 **GET의 리디렉션을 따른다**(주소를 로그에 남기지 않는다). 응답은 줄 단위 텍스트: `event: {이름}` 줄, `data: {JSON}` 줄, 빈 줄로 한 이벤트가 끝난다. `:`로 시작하는 줄은 주석(무시). 줄 끝은 `\n` 또는 `\r\n`.
+- **이벤트**:
+  | `event` | `data` | 처리 |
+  |---|---|---|
+  | `put` | `{"path":"/","data":<값 또는 null>}` | 첫 이벤트(연결 직후)는 `path`가 `/`이고 `data`가 inbox 전체 `{키: 항목}` 또는 `null`. 이후 새 항목은 `path`가 `/-Nkey`, `data`가 항목 객체. `data`가 `null`이면 삭제 알림이므로 무시 |
+  | `patch` | `{"path":"/","data":{키: 항목,...}}` | `data`의 각 키를 `put`처럼 처리(null 값은 삭제) |
+  | `keep-alive` | `null` | 마지막 수신 시각만 갱신 |
+  | `cancel` | (보통 `null`) | 서버가 이 구독을 거절(읽기 권한 없음/규칙 변경). 토큰 갱신 후 **한 번** 다시 연결하고, 또 `cancel`이면 "권한 없음" 상태(6.9.4 presence 거부와 같은 문구) |
+  | `auth_revoked` | 문자열 | idToken이 만료됐다. 스트림을 닫고 토큰을 갱신한 뒤 다시 연결 |
+- `path`가 `/-Nkey/하위` 꼴(항목 일부만 바뀜)이면 일부만 온 것이므로 **무시**한다(우리는 항목을 한 번에 POST하므로 정상 흐름에서는 전체 항목으로 온다). 항목은 키로 구분해 같은 키를 두 번 처리하지 않는다(재연결 때 첫 `put`이 남은 항목을 다시 전체로 보낸다. 처리 중이거나 이미 처리한 키는 삭제 알림이 올 때까지 기억해 건너뛴다).
+- **재연결**: 스트림이 끝나거나 `SSE_IDLE_MAX` 동안 아무 줄도 안 오면 `BACKOFF`로 다시 연결한다. 재연결 때마다 첫 `put`이 현재 inbox 전체를 주므로 **끊긴 동안 온 항목도 놓치지 않는다**. 연결에 성공했는데 30초 안에 끝나면 백오프를 유지한다.
+- 스트림은 **세션이 있는 동안만** 연다(6.9.10). 세션이 모두 끝나면 닫는다.
+
+#### 6.9.6 presence와 "온라인" 판정 (REST에는 onDisconnect가 없다)
+- 세션이 시작되면 즉시 presence를 `online:true`로 쓰고, 이후 `PRESENCE_WRITE_INTERVAL`(60초)마다 갱신한다(`last_seen`은 항상 `{".sv":"timestamp"}`).
+- **정상 종료**(앱 끄기, 세션이 모두 끝남, 사용자가 중계를 끔): `online:false`를 쓰고 `last_seen`도 갱신한다(최선 노력, 실패해도 무시).
+- **비정상 종료**(강제 종료·정전·네트워크 단절): 쓰지 못하므로 `online:true`가 남는다. 그래서 판정은 `online`만 믿지 않고 **서버 시각 기준 나이**로 한다:
+  `상대 온라인 = presence가 있고 online == true 이고 (server_now - last_seen) <= PRESENCE_FRESH_MAX(150초)`. `last_seen`이 서버 시각보다 **미래**로 60초 넘게 앞서면(시계·오프셋 오류) 신뢰하지 않고 오프라인으로 본다. 그 밖이면 "상대 기기가 꺼져 있거나 앱이 닫혀 있어요"(11.1 상대 꺼짐).
+- 상대 presence는 세션이 있는 동안 `PEER_PRESENCE_POLL`(30초)마다 GET한다. 온라인으로 바뀌는 순간(오프라인 -> 온라인)에는 6.9.9 DEVICE_INFO 교환을 시작한다.
+
+#### 6.9.7 inbox 항목 쓰기와 수신 처리 (소형 프레임)
+- **쓰기**(보내는 쪽): ① 보낼 프레임(34바이트 헤더 + 본문, 본문 64 KiB 이하, 유형은 6.6 중계 허용 소형만)을 만든다. ② `exp` = `server_now + TTL`(TTL: 알림 5분, 클립보드 10분, 그 외 1시간; 규칙 상한 `now + 90,000,000 ms`(25시간) 이하). ③ `ke` = 그 기기와 저장한 `key_epoch`(1 이상 4,294,967,295 이하). ④ `n` = 무작위 12바이트의 **표준 Base64(패딩 포함, 16자)**. ⑤ `ct` = `K_ctl(내 id -> 상대 id)`와 `n`, AAD = `sender_id || receiver_id || exp(8 BE) || ke(4 BE)`로 AES-256-GCM 봉인한 결과(암호문 || 태그 16바이트)의 **표준 Base64(패딩 포함)**, 길이 1~90,000자(규칙). ⑥ `POST`. 항목 JSON에는 `from`(내 device_id, 소문자 UUID), `exp`, `ke`, `n`, `ct` **다섯 개만** 쓴다(다른 키는 규칙이 거부한다). 숫자는 JSON 숫자다(문자열 아님). 쓰기 전에 6.9.8로 소형 사용량을 센다.
+- **수신**(받는 쪽, 항목마다 이 순서):
+  1. 모양 검사: `from`(UUID 문자열)·`exp`(숫자)·`ke`(정수)·`n`(16자)·`ct`(문자열)가 아니면 **삭제하고 끝**(처리·실패 횟수 모두 세지 않음).
+  2. `exp < server_now` 이면 **처리 없이 삭제**.
+  3. `from`이 내가 등록한 기기가 아니면 삭제하고 끝.
+  4. `ke`가 그 기기에 대해 내가 가진 `key_epoch`와 다르면 폐기(삭제, 실패 횟수는 세지 않음, 6.7).
+  5. 복호화(`K_ctl(from -> 나)`, AAD `from || 나 || exp || ke`). **실패(태그 불일치)하면 폐기·삭제하고 "연속 실패" 횟수를 1 올린다.** 같은 기기에서 **3회 연속 실패**하면 `ERR_RELAY_KEY_MISSING`(4006)을 그 기기에 대해 알리고(화면: 다시 페어링 안내) 중계 처리는 계속하되 성공하면 횟수를 0으로 되돌린다.
+  6. 프레임 파싱: 헤더 `sender_id`가 `from`과 같아야 하고, 본문이 해당 유형으로 해석돼야 한다. 6.6에서 중계 불가인 유형(전화·페이지 이어하기·화면·사진·`PAIR_*`·`RELAY_KEY`)이면 **처리하지 않고 삭제**.
+  7. **재전송 방지**: 기기별로 영속 저장한 마지막 `(ke, request_id)`보다 사전식으로 **큰 것만** 처리한다(`core/src/relay.rs`의 `relay_is_fresh`). 같거나 작으면 폐기·삭제. 처리하기로 한 순간 **먼저 새 값을 저장한 뒤** 처리한다(처리 중 종료돼도 다시 처리하지 않게).
+  8. 유형별 처리(DEVICE_INFO는 6.9.9).
+  9. **항목 즉시 삭제**(`DELETE`). 삭제가 네트워크로 실패하면 로컬 삭제 대기 목록에 넣고 5초 시작·최대 5분 백오프로 재시도(11.3). 항목은 키 순서(푸시 키는 시간순)대로 처리한다.
+- 같은 계정의 기기가 둘 이상이면 inbox는 **수신 기기 id별로 분리**돼 있어 다른 기기의 항목을 읽지 않는다. 받는 기기만 자기 inbox를 listen한다.
+
+#### 6.9.8 사용량 카운터 (소형)
+- 센 단위: 소형 프레임 1건을 **POST한 순간**(성공 응답을 받은 뒤)마다 `msg_count` +1, `bytes` + POST한 JSON 본문의 바이트 길이. 보내는 쪽이 센다(받는 쪽은 세지 않는다. DEVICE_INFO·ERROR 응답 포함, presence·사용량·삭제 요청은 세지 않는다).
+- **보내기 전 검사**: `DB 값(마지막으로 읽은 합계) + 아직 반영하지 않은 로컬 증가분 + 이번 1건`이 `msg_count` 30,000 또는 `bytes` 100,000,000을 **넘으면** 보내지 않고 `ERR_RELAY_QUOTA`(`scope=small`, `remaining_bytes`는 6.5 규칙, `reset_at` = 다음 달 1일 00:00 KST)로 처리한다. 월 키 `usage/{yyyy-mm}`는 **KST 서버 시각 기준**이며 6.5 "월 키는 앞으로만"을 따른다.
+- **반영**: 로컬에 쌓은 증가분을 `USAGE_FLUSH`(30초마다 증가분이 있을 때, 또는 5,000,000바이트 쌓이면, 세션이 모두 끝날 때, 앱 종료 때) 한 번의 ETag 조건부 쓰기로 올린다: GET(ETag) -> `새 값 = DB 값 + 증가분` -> `PUT if-match`. 규칙 한도(`msg_count` <= 33,000, `bytes` <= 110,000,000, 1회 증가 `msg_count` <= 30,000, `bytes` <= 100,000,000, 값은 0 이상)를 넘는 증가분은 나눠서 올리고(`lb_core::usage::split_increments`), 새 값이 규칙 상한을 넘으면 쓰지 않고 한도 도달로 본다. 쓰기가 `permission_denied`이면 6.9.4 표대로 한도 도달이다. 오프라인에서 센 증가분은 영속 저장하고 다음 접속 때 올린다. 기기별 참고 노드(`usage/{월}/devices/{id}/msg_count`)는 이번 단계에서 쓰지 않는다(참고용, 규칙은 허용).
+- **한도 도달 동작**: 소형 한도에 닿으면 해당 월 동안 **중계 세션을 모두 멈춘다**(presence `online:false` 1회, 스트림 닫기, 새 전송 거부). 화면에는 "월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화)"를 보이고 이번 달 사용량 `N/30,000건, X/100 MB`를 함께 보인다. **다음 달이 되면(서버 시각, 월 키가 앞으로 감) 자동으로 다시 시작한다.** 직접 연결은 영향이 없다.
+- Firebase 콘솔의 값이 최종 기준이다(6.5). 앱 카운트는 근사다.
+
+#### 6.9.9 DEVICE_INFO 교환과 "중계 연결됨"
+- **중계 "연결됨"** = 그 기기의 presence가 신선하고(6.9.6) **상대의 DEVICE_INFO를 이 세션에서 유효하게 받았다**(내 DEVICE_INFO도 보냈다). 협상(8장)은 직접 연결과 같다(proto 범위가 겹치지 않으면 `ERR_VERSION_UNSUPPORTED` 안내).
+- DEVICE_INFO는 **일반 프레임과 같은 inbox 경로**로 보낸다(제어 프레임, 응답 비트 없음, `relay_enabled:true`, `features`는 지금은 빈 배열, `session_nonce` 새 16바이트). 내용 검증: `DeviceInfo::validate(sender_id)`(device_id = 헤더 sender_id = inbox `from`).
+- **언제 보내나**: ① 세션이 시작되고 상대 presence가 신선하다고 확인된 직후, ② 상대 presence가 오프라인 -> 온라인으로 바뀔 때, ③ 연결된 동안 `INFO_REFRESH`(30분)마다, ④ 상대 DEVICE_INFO를 아직 못 받았는데 마지막 전송 후 30초·60초·2분·5분(상한) 지났을 때 재전송(받으면 처음부터).
+- **답하는 규칙**(루프 방지): DEVICE_INFO를 받으면 **내가 마지막으로 보낸 DEVICE_INFO가 20초보다 오래됐을 때만** 내 DEVICE_INFO를 한 번 보낸다. 동시에 보낸 쌍은 서로 한 번씩만 오가고 끝난다.
+- **keepalive**: 중계 중에는 **별도 PING을 보내지 않는다**(소형 건수·바이트가 곧 비용이다). 살아 있음은 presence(60초, 건수에 안 센다)와 위 DEVICE_INFO 재교환으로만 확인한다. 상대가 보낸 PING이 오면 PONG을 답하되 같은 기기에 **30초에 한 번만** 답한다. (건수 어림: 30분마다 양쪽 1건씩 = 한 달 약 2,900건으로 30,000건 한도의 약 10%.)
+- **연결됨 해제**: 상대 presence가 신선하지 않게 되면(6.9.6) 즉시 "상대 꺼짐"으로 바꾸고, 다시 신선해지면 DEVICE_INFO를 새로 교환한다. 상대 DEVICE_INFO를 받은 뒤 `INFO_REFRESH`의 2배(60분)가 지나도 새로 못 받으면 "찾는 중"으로 되돌린다.
+
+#### 6.9.10 직접 <-> 중계 전환 규칙
+- 기본은 **같은 Wi-Fi 직접 연결(`lb/1`)**이다. 중계를 항상 병행하지 않는다.
+- **시작 조건**(기기별): 중계가 설정·로그인돼 있고, 사용자가 중계를 끄지 않았고(설정 스위치, 기본값: 설정 완료 시 켜짐), 그 기기의 RELAY_KEY가 있고, 한도에 안 걸렸고, **직접 연결이 성립하지 않은 채 `SEARCH_BEFORE_RELAY`(15초)가 지났을 때** 그 기기에 대한 중계 세션을 시작한다. 직접이 성립해 있는 동안에는 15초 시계를 0으로 유지한다(직접이 끊긴 순간부터 다시 센다).
+- 세션이 있는 동안에도 **직접 연결 시도(mDNS 탐색·재연결)는 계속한다.** 직접이 성립(DEVICE_INFO 교환 완료)하면 그 기기의 중계 세션을 정리하고(그 기기용 상태·재전송 대기 삭제) 화면 상태를 직접으로 바꾼다. 세션이 하나도 남지 않으면 presence를 `online:false`로 쓰고 스트림을 닫는다. 직접이 다시 끊기면 15초 규칙부터 다시 센다.
+- 상시 연결 자체를 끈 경우(직접 탐색도 안 함)에는 중계 세션도 시작하지 않는다. 앱 종료 때는 모든 세션을 정리한다.
+- **화면 경로 표시**: "같은 Wi-Fi로 연결됨" / "인터넷으로 연결됨(느릴 수 있어요)". 중계 중인데 상대가 안 보이면 "상대 기기가 꺼져 있거나 앱이 닫혀 있어요". 설정에서 중계를 끄면 "항상 직접만" 상태다.
+
+#### 6.9.11 상태 용어 (노트북 화면, 폰도 같은 뜻으로)
+`연결됨 · 같은 Wi-Fi로` / `연결됨 · 인터넷으로(느릴 수 있어요)` / `인터넷으로 연결하는 중` / `상대 기기가 꺼져 있거나 앱이 닫혀 있어요` / `인터넷으로 보내기에 다시 로그인해 주세요`(6.2) / `월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화)` / `다시 폰 연결(페어링)이 필요해요`(`ERR_RELAY_KEY_MISSING`) / `인터넷 연결을 확인해 주세요`. 이유는 한 줄로, 영문 코드는 화면에 쓰지 않는다.
+
+#### 6.9.12 오류 코드 대응
+| 상황 | 코드 |
+|---|---|
+| 로그인·Firebase 연결 실패 | `ERR_RELAY_UNAVAILABLE`(4004) |
+| 소형 월 한도(보내기 전 검사·규칙 상한 거부) | `ERR_RELAY_QUOTA`(4002, `details.scope="small"`) |
+| RELAY_KEY 없음 또는 복호화 3연속 실패 | `ERR_RELAY_KEY_MISSING`(4006) |
+| 6.6에서 중계 불가인 기능을 중계로 보내려 함 | `ERR_ROUTE_NOT_ALLOWED`(4001) |
+| 상대 presence가 오프라인인데 보내려 함 | `ERR_PEER_OFFLINE`(4005) |
+| 중계 접근 거부로 상대가 해제한 것으로 보임 | `ERR_PEER_REVOKED`(4007)는 이번 단계에서 판정 근거가 없어 쓰지 않는다 |
+
+#### 6.9.13 모의 서버(`relay_mock`)와 상호운용 시험
+Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록 노트북 쪽 저장소가 **모의 서버**를 제공한다. 폰 쪽 상호운용 시험(Kotlin <-> Rust)이 이 바이너리를 띄워서 쓴다.
+- **빌드·실행**(저장소 루트에서): `cargo run --manifest-path desktop/Cargo.toml -p lb-net --features relay-mock --example relay_mock -- --email EMAIL --password PASSWORD --api-key KEY --uid UID [--port 0] [--keepalive-ms 30000] [--token-ttl-secs 3600] [--legacy-errors]`. `--email/--password/--api-key/--uid`는 필수(모두 임의 문자열, 모의 서버가 그 값을 정답으로 삼는다). `--port 0`은 빈 포트.
+- **출력 계약**: 시작하면 **stdout 첫 줄**이 정확히 `LISTEN <포트>`(10진수)이고 곧바로 flush한다. 그 뒤 stdout에는 아무것도 쓰지 않는다(진단은 stderr, 비밀 값 없음). 프로세스는 stdin이 닫히거나 `POST /__mock/quit`을 받거나 종료 신호를 받으면 끝난다.
+- **주소**: 평문 HTTP `http://127.0.0.1:<포트>`. **하나의 주소가 세 서비스를 겸한다**: Identity Toolkit(`POST /v1/accounts:signInWithPassword?key=`), Secure Token(`POST /v1/token?key=`), Realtime Database(`/v1/....json`). 폰 클라이언트는 `identity_base`, `securetoken_base`, `db_url`을 시험 때 이 주소로 바꿀 수 있게(설정 주입) 만들고, **제품 기본값은 6.9.2·6.1의 https 주소**다. 제품 빌드에서는 `http://` 주소를 거부하는 것이 안전하다.
+- **모의하는 것**: ① 로그인(맞는 이메일·비밀번호·API 키면 `idToken`·`refreshToken`·`expiresIn` 발급, 비밀번호가 틀리면 `INVALID_LOGIN_CREDENTIALS`(`--legacy-errors`이면 `INVALID_PASSWORD`), 모르는 이메일이면 `EMAIL_NOT_FOUND`, API 키가 틀리면 400 `API key not valid. Please pass a valid API key.`), ② 토큰 갱신, ③ DB 요청의 `?auth=` 검증(형식 오류 401 `Could not parse auth token.`, 만료 401 `Auth token is expired`, UID가 다르면 규칙 거부), ④ PUT/PATCH/POST/DELETE/GET, `?print=silent`, `{".sv":"timestamp"}`(서버 시각 ms), 푸시 키(`-` + 19자, 시간순), `X-Firebase-ETag`/`if-match`(412), ⑤ **규칙 흉내**: UID 일치, `devices/{uuid}/presence`·`inbox/{key}`·`usage/{월}/small` 형태·길이·범위·1회 증가 상한·월 키 ±1(`firebase/database.rules.json`의 값과 같고 시험이 대조한다), 그 밖의 경로는 모두 거부(401 `Permission denied`), ⑥ SSE(`Accept: text/event-stream`): 첫 `put` path `/`, 이후 `put`/`patch`, `keep-alive`(`--keepalive-ms` 주기), 토큰 만료 시 `auth_revoked` 후 종료, 읽기 권한 없으면 `cancel`.
+- **시험 제어용 엔드포인트**(`/__mock/*`, 인증 없음, 127.0.0.1에서만): `POST /__mock/advance?ms=N`(서버 시계를 N ms 앞으로), `POST /__mock/revoke`(발급된 모든 토큰·갱신 토큰을 무효화 + 비밀번호를 바꾼 것처럼 로그인도 거부하려면 `?password=NEW`), `POST /__mock/drop_streams`(열린 SSE 연결을 모두 끊음), `GET /__mock/dump`(DB 전체 JSON), `POST /__mock/put?path=/v1/...`(본문 JSON을 규칙 검사 없이 DB에 직접 씀), `POST /__mock/quit`.
+- 모의 서버가 실제 Firebase와 **다른 점**(시험이 통과해도 운영에서 확인해야 하는 것): 에러 본문 문구, SSE의 정확한 keep-alive 주기·307 리디렉션·청크 분할, 규칙 평가 전체(검증 규칙은 위 형태만), 대역폭·저장 용량 한도, 동시성 지연.
+
+#### 6.9.14 확인 상태
+이 절은 모의 서버 시험으로만 확인했다. **실제 Firebase(운영 DB·실제 Identity Toolkit)와의 동작, 규칙의 에뮬레이터 시험(`firebase/tests`, java·firebase-tools 필요) 결과는 이 단계에서 확인하지 못했다.** 첫 실제 시험 때 확인할 것: ① 로그인 오류 문자열(`INVALID_LOGIN_CREDENTIALS` 등), ② PUT 응답에 서버 시각이 숫자로 오는지, ③ 401 본문 문구, ④ SSE 307·keep-alive 주기, ⑤ ETag 조건부 쓰기의 412, ⑥ 규칙이 `POST inbox.json`을 허용하는지(자식 `.write` 규칙으로 부모 POST가 되는지 규칙 에뮬레이터로 확인 권장).
+
 ---
 
 ## 7. 오류 코드
@@ -1026,7 +1174,7 @@ TXT는 평문으로 같은 네트워크 누구나 읽는다. 민감정보를 넣
 | 연결됨 - 직접 | `lb/1` TLS 연결 성립 + DEVICE_INFO 교환 완료 | 초록 점, "같은 Wi-Fi로 연결됨" |
 | 연결됨 - 인터넷 중계 | 직접 연결은 없고 중계로 통신 가능(presence 온라인 + 키 있음 + 한도 안) | 파란 점, "인터넷으로 연결됨". 이번 달 사용량 `x/9GB, N일 뒤 초기화(한국 시간)` 함께 표시 |
 | 찾는 중 | 앱이 켜졌고 아직 직접 연결도 없고 중계 presence도 확인되지 않음(최대 약 15초, 초기값) | 회전 아이콘 |
-| 상대 꺼짐 | 직접 연결이 없고 중계 presence가 오프라인이거나 최근 `last_seen`이 임계(초기값 90초)를 넘음 | 회색 점, "상대 기기가 꺼져 있거나 앱이 닫혀 있어요" |
+| 상대 꺼짐 | 직접 연결이 없고 중계 presence가 오프라인이거나 최근 `last_seen`이 임계(6.9.1 `PRESENCE_FRESH_MAX`, 150초)를 넘음 | 회색 점, "상대 기기가 꺼져 있거나 앱이 닫혀 있어요" |
 | 인증 실패 | TLS 지문 불일치(`ERR_AUTH_FAILED`), 해제됨(`ERR_NOT_PAIRED`/`4007`), **상대가 우리 인증서를 TLS 경고로 거절**(핸드셰이크가 `unknown_ca`·`bad_certificate`·`certificate_required` 경고로 끝남: 상대가 우리를 지운 것으로 본다) | 빨간 점, "다시 폰 연결이 필요해요" / "상대가 연결을 해제했어요. 다시 등록이 필요해요" |
 | 공유기 격리 의심 | 같은 Wi-Fi로 보이는데(**같은 서브넷으로 보임** — 내 서브넷과 상대의 `DEVICE_STATUS.lan_hint`(14.2)가 같음. **SSID는 상대에게 보내지 않으므로 판단 근거가 아니다**, 힌트일 뿐 —, 중계로는 상대 online) 30초 동안 mDNS 응답도 없고 저장된 IP로의 직접 연결도 실패 | 노란 점, 안내 문구 **[검증 필요]**(오탐 가능) |
 
@@ -1393,6 +1541,7 @@ TXT는 평문으로 같은 네트워크 누구나 읽는다. 민감정보를 넣
 | 2026-12 | 초안 4 수정 2차(수정 부서): 인증을 **고정 계정 1개(이메일/비밀번호)**로 확정(6.2·6.3·6.4·6.7, 4.7 해제는 키 교체 `ke`+비밀번호 변경, `peers`·`relay_uid`는 호환 필드, PAIR_REQUEST/ACCEPT의 `relay_uid`는 보내지 않음), 6.1 에뮬레이터 시험 13개 통과 반영, 사용량 규칙(감소 허용·0 미만 금지·1회 증가 상한·월 키 현재 달 ±1), 청크 키 자릿수 ≤ `chunk_count` 자릿수, 13.2·13.5·10.3 알림 차단 정책(인증번호 항상 차단, 은행 목록은 폰에서만 제거, 동기화는 추가만) |
 | 2026-12-08 | `lb/1` 상시 연결 구현 반영(노트북 앱): 누가 먼저 거는가(3.3), 중복 연결 예외·하트비트·BYE 사유(4.6 5~7), ACK 전용 연결과 보류 전달 양방향(4.7 9~10), RELAY_KEY 재전송 불필요 확정(4.8) |
 | 2026-12-08 | 노트북 앱 수정 2차(수정 부서): request_id 검사를 **연결 단위**로 확정(1.2, 4.6-4), BYE `duplicate` 추가(2.2), ERROR는 응답 비트+`in_reply_to`(2.1.1), 인증 전 유휴 `lb/1` 15초·`lb-pair/1` 30초와 핸드셰이크 한도 전체 6·IP당 2·ClientHello 16 KiB·첫 바이트 3초·인증 전 건너뛰기 4개·인증 후 30초 단일 제한·잘못된 프레임 60초 20개·PING 5초 10개(1.4), ACK 전용 지문 행(1.4), DEVICE_INFO 불일치 2001(4.6-2), 중복 연결 판정 경계의 일시 불일치(4.6-5), 하트비트 미응답 PING 45초(4.6-6), 보류 UNPAIR 즉시 양방향 전달·마지막 주소·ACK 10초(4.7-10), TLS 경고로 거절당함은 "인증 실패"(11.1) |
+| 2026-12 | 6.9 클라이언트 구현 규칙 신설(REST + SSE, SDK 없음): Identity Toolkit 로그인·갱신, DB 요청표, 401 구분·`permission_denied` 취급, SSE 이벤트·재연결, presence 60초·150초 판정(REST에는 onDisconnect 없음), inbox 쓰기·수신 순서, 소형 사용량 ETag 조건부 쓰기, DEVICE_INFO 교환·중계 PING 금지, 직접↔중계 전환(15초), 모의 서버 계약. 11.1 "상대 꺼짐" 임계를 90초에서 150초로 |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)
