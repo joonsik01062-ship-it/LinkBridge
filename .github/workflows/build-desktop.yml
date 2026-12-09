@@ -32,14 +32,14 @@ jobs:
         run: cargo test
         working-directory: core
       - name: lb-net cargo test
-        # 느린 CI에서 모의 서버 시험이 서로 굶지 않도록 동시에 도는 시험 수를 줄인다.
-        run: cargo test -p lb-net -- --test-threads=2
+        # 느린 CI에서 모의 서버 시험이 서로 굶지 않도록 시험을 한 번에 하나씩 돌린다.
+        run: cargo test -p lb-net -- --test-threads=1
         working-directory: desktop
       # 중계(Firebase) 클라이언트: 모의 서버 예제(relay_mock)와 그 위의 시험을 함께 만든다(실제 Firebase 없이).
       - name: lb-net relay mock example and tests (relay-mock)
         run: |
           cargo build -p lb-net --features relay-mock --example relay_mock
-          cargo test -p lb-net --features relay-mock relay -- --test-threads=2
+          cargo test -p lb-net --features relay-mock relay -- --test-threads=1
         working-directory: desktop
       - uses: actions/setup-node@v4.4.0
         with:
