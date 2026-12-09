@@ -14,6 +14,11 @@ object LinkPrefs {
     fun alwaysOn(c: Context): Boolean = sp(c).getBoolean("always_on", true)
     fun setAlwaysOn(c: Context, on: Boolean) = sp(c).edit().putBoolean("always_on", on).apply()
 
+    /** 앱을 최근 앱에서 밀어 끄면 연결도 끈다. 기본 켜짐(사용자 결정, 8차). 끄면 앱을 닫아도 포그라운드 서비스가 연결을 유지한다. */
+    const val STOP_ON_TASK_REMOVED_DEFAULT = true
+    fun stopOnTaskRemoved(c: Context): Boolean = sp(c).getBoolean("stop_on_task_removed", STOP_ON_TASK_REMOVED_DEFAULT)
+    fun setStopOnTaskRemoved(c: Context, on: Boolean) = sp(c).edit().putBoolean("stop_on_task_removed", on).apply()
+
     /** 서비스가 할 일이 있는지: 등록 기기 또는 보류 UNPAIR가 있다. (키 이름은 이전 버전과 같게 둔다.) */
     fun hasPeers(c: Context): Boolean = sp(c).getBoolean("has_peers", false)
     fun setHasPeers(c: Context, v: Boolean) = sp(c).edit().putBoolean("has_peers", v).apply()

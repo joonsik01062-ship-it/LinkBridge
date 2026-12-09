@@ -159,6 +159,14 @@ private fun AlwaysOnCard(onOpenBattery: () -> Unit) {
                 )
             }
             Text(stringResource(R.string.link_settings_desc), style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.link_stop_on_close_switch), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = app.linkbridge.link.LinkRuntime.stopOnTaskRemoved,
+                    onCheckedChange = { app.linkbridge.link.LinkRuntime.setStopOnTaskRemoved(ctx, it) },
+                )
+            }
+            Text(stringResource(R.string.link_stop_on_close_desc), style = MaterialTheme.typography.bodySmall)
             if (!hasPeers) Text(stringResource(R.string.link_settings_nopeers), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = onOpenBattery, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_battery_button)) }
         }

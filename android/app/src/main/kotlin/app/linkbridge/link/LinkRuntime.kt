@@ -82,7 +82,12 @@ object LinkRuntime {
     @Volatile var running: Boolean = false
         private set
 
-    fun init(ctx: Context) { alwaysOn = LinkPrefs.alwaysOn(ctx) }
+    var stopOnTaskRemoved by mutableStateOf(LinkPrefs.STOP_ON_TASK_REMOVED_DEFAULT)
+        private set
+
+    fun init(ctx: Context) { alwaysOn = LinkPrefs.alwaysOn(ctx); stopOnTaskRemoved = LinkPrefs.stopOnTaskRemoved(ctx) }
+
+    fun setStopOnTaskRemoved(ctx: Context, on: Boolean) { LinkPrefs.setStopOnTaskRemoved(ctx, on); stopOnTaskRemoved = on }
 
     // ───────────── 서비스 쪽 창구 ─────────────
 
@@ -153,7 +158,7 @@ object LinkRuntime {
     fun ensureStarted(ctx: Context, force: Boolean = false) {
         val app = ctx.applicationContext
         alwaysOn = LinkPrefs.alwaysOn(app)
-        if (!alwaysOn || !LinkPrefs.hasPeers(app)) return
+        if (LinkLifecyclePolicy.decide(LifecycleEvent.APP_OPENED, alwaysOn, LinkPrefs.hasPeers(app), LinkPrefs.stopOnTaskRemoved(app)) != LifecycleAction.START_SERVICE) return
         if (force) startFailure = null
         if (startFailure != null && !force) return // 실패 카드의 [다시 시도]를 누르기 전에는 계속 두드리지 않는다
         wantRunning = true

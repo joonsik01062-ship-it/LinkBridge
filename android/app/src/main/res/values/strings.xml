@@ -185,13 +185,15 @@
     <string name="link_battery_open">설정 안내 보기</string>
     <string name="link_settings_title">상시 연결</string>
     <string name="link_settings_switch">상시 연결 켜기 (연결 유지용 알림이 보여요)</string>
-    <string name="link_settings_desc">등록한 노트북을 같은 Wi-Fi에서 자동으로 찾아 연결하고, 끊기면 다시 연결해요. 알림의 [끄기]를 누르면 이 스위치도 꺼져요. 화면이 꺼진 동안 배터리를 얼마나 쓰는지는 실제 폰에서 확인이 필요해요.</string>
+    <string name="link_settings_desc">등록한 노트북을 같은 Wi-Fi에서 자동으로 찾아 연결하고, 끊기면 다시 연결해요. 알림의 [끄기]를 누르면 이 스위치도 꺼져요. 앱을 닫아서 연결이 끝난 경우에는 이 스위치가 그대로 켜져 있고, 앱을 열면 다시 연결해요. 화면이 꺼진 동안 배터리를 얼마나 쓰는지는 실제 폰에서 확인이 필요해요.</string>
+    <string name="link_stop_on_close_switch">앱을 닫으면 연결도 끄기</string>
+    <string name="link_stop_on_close_desc">켬: 최근 앱에서 밀어 끄면 연결이 끝나고 알림도 사라져요. 폰이 꺼진 동안은 노트북과 페이지를 넘길 수 없어요. 폰을 다시 켜거나 앱을 업데이트해도 앱을 열기 전에는 연결하지 않아요. 앱을 열면 다시 연결해요.\n끔: 앱을 닫아도 알림이 남고 연결이 계속돼요. 폰을 다시 켜면 자동으로 연결해요.</string>
     <string name="link_settings_nopeers">등록된 기기가 아직 없어서 지금은 아무것도 돌지 않아요.</string>
     <string name="link_battery_button">배터리 설정 안내</string>
 
     <!-- 배터리 안내 화면 -->
     <string name="battery_title">배터리 설정 안내</string>
-    <string name="battery_intro">폰은 배터리를 아끼려고 오래 안 쓴 앱을 멈출 수 있어요. 그러면 노트북과 연결이 끊겨요. 아래처럼 이 앱을 예외로 해 두면 연결이 잘 유지돼요.</string>
+    <string name="battery_intro">폰은 배터리를 아끼려고 오래 안 쓴 앱을 멈출 수 있어요. 그러면 노트북과 연결이 끊겨요. 아래처럼 이 앱을 예외로 해 두면 연결이 잘 유지돼요. (설정의 [앱을 닫으면 연결도 끄기]를 켜 두면, 앱을 최근 앱에서 밀어 끌 때는 일부러 연결도 끝나요. 앱이 켜져 있거나 다른 앱을 보는 동안에는 유지돼요.)</string>
     <string name="battery_status_ok">✅ 이 앱은 배터리 절약에서 제외돼 있어요.</string>
     <string name="battery_status_no">⚠️ 아직 제외되지 않았어요.</string>
     <string name="battery_request">제외하기(시스템 창이 떠요)</string>

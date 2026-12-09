@@ -72,6 +72,21 @@ class LinkService : Service() {
         return START_STICKY
     }
 
+    /**
+     * 사용자가 최근 앱에서 앱을 밀어 끝냈다. '앱을 닫으면 연결도 끄기'(기본 켜짐)이면 BYE `user_quit`로 정상 종료하고 서비스를 멈춘다
+     * ([LinkRuntime.stopAll]: 소켓은 작업 스레드, 서비스는 정리 뒤 멈춤). 꺼져 있으면 아무것도 안 한다. 상시 연결 스위치는 바꾸지 않는다(다음에 앱을 열면 다시 연결).
+     * 실기기 미확인: 최근 앱 밀기에서 이 콜백이 실제로 불리는지(제조사별 차이).
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val action = LinkLifecyclePolicy.decide(
+            LifecycleEvent.TASK_REMOVED, LinkPrefs.alwaysOn(this), LinkPrefs.hasPeers(this), LinkPrefs.stopOnTaskRemoved(this),
+        )
+        if (action == LifecycleAction.STOP_ENGINE) {
+            LinkRuntime.stopAll(this, "user_quit")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     private fun update(text: String) {
         if (text == lastText) return
         lastText = text
