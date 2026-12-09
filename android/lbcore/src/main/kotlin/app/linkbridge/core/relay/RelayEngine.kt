@@ -156,6 +156,7 @@ class RelayEngine(
 
     private var lastStatus: RelayStatus? = null
     private var lastForgetCheckAt = NEVER
+    private var platformDown = false
 
     // ───────────── 생명주기 ─────────────
 
@@ -277,11 +278,12 @@ class RelayEngine(
         }
         if (!networkAvailable()) {
             sse?.close(); sseUp = false
-            synchronized(lock) { phaseOverride = RelayPhase.NO_INTERNET }
+            synchronized(lock) { phaseOverride = RelayPhase.NO_INTERNET; platformDown = true }
             publish(null)
             return
         }
-        synchronized(lock) { if (phaseOverride == RelayPhase.NO_INTERNET) phaseOverride = null }
+        // 기기가 '인터넷 있음'으로 돌아왔을 때만 그 표시를 지운다. 요청 실패가 쌓여 생긴 NO_INTERNET은 성공이 올 때까지 유지한다(깜빡임 방지).
+        synchronized(lock) { if (platformDown) { platformDown = false; if (phaseOverride == RelayPhase.NO_INTERNET) phaseOverride = null } }
         if (accessDenied && now - accessDeniedAt >= ACCESS_DENIED_RETRY_MS) accessDenied = false // 가끔 다시 시도한다(규칙·계정을 고쳤을 수 있다)
         if (accessDenied) { teardown(false); setIdle(RelayPhase.ACCESS_DENIED); return }
 

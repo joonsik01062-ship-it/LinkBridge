@@ -153,18 +153,24 @@ impl Http {
             Some(x) => {
                 let req = b.body(x.to_vec()).map_err(|_| NetError::BadUrl)?;
                 match total {
-                    Some(t) => self
-                        .agent
-                        .run(self.agent.configure_request(req).timeout_global(Some(t)).build()),
+                    Some(t) => self.agent.run(
+                        self.agent
+                            .configure_request(req)
+                            .timeout_global(Some(t))
+                            .build(),
+                    ),
                     None => self.agent.run(req),
                 }
             }
             None => {
                 let req = b.body(()).map_err(|_| NetError::BadUrl)?;
                 match total {
-                    Some(t) => self
-                        .agent
-                        .run(self.agent.configure_request(req).timeout_global(Some(t)).build()),
+                    Some(t) => self.agent.run(
+                        self.agent
+                            .configure_request(req)
+                            .timeout_global(Some(t))
+                            .build(),
+                    ),
                     None => self.agent.run(req),
                 }
             }

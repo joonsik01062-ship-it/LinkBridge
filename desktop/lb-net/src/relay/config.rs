@@ -74,7 +74,11 @@ pub fn validate_email(e: &str) -> Result<(), &'static str> {
 /// 붙여넣기 정리(규격 6.9.2, X4): 앞뒤 공백·따옴표·쉼표·줄바꿈을 지운다.
 pub fn clean_api_key(k: &str) -> String {
     k.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '\u{201c}' | '\u{201d}' | '\u{2018}' | '\u{2019}')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | ',' | '\u{201c}' | '\u{201d}' | '\u{2018}' | '\u{2019}'
+            )
     })
     .to_string()
 }

@@ -26,7 +26,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.linkbridge.R
@@ -51,6 +53,7 @@ fun RelayCard() {
     var apiKey by remember { mutableStateOf("") }
     var touched by remember { mutableStateOf(false) }
     var pasteEmpty by remember { mutableStateOf(false) }
+    var showPw by remember { mutableStateOf(false) }
     val verify = RelayRuntime.verify
 
     // 저장된 이메일을 처음 한 번 채운다(비밀번호·키는 채우지 않는다).
@@ -63,32 +66,49 @@ fun RelayCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.relay_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.relay_desc), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.relay_desc), style = MaterialTheme.typography.bodyMedium)
 
             OutlinedTextField(
                 value = email, onValueChange = { email = it; touched = true; RelayRuntime.clearVerify() },
                 label = { Text(stringResource(R.string.relay_email)) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                supportingText = { Text(stringResource(R.string.relay_email_help)) },
                 isError = RelayInputCheck.Problem.EMAIL_EMPTY in liveProblems || RelayInputCheck.Problem.EMAIL_FORMAT in liveProblems,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = password, onValueChange = { password = it; touched = true; RelayRuntime.clearVerify() },
                 label = { Text(stringResource(R.string.relay_password)) }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                supportingText = if (sum?.hasPassword == true && password.isEmpty()) ({ Text(stringResource(R.string.relay_password_saved)) }) else null,
-                isError = RelayInputCheck.Problem.PASSWORD_SHORT in liveProblems,
+                visualTransformation = if (showPw) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None),
+                trailingIcon = {
+                    TextButton(onClick = { showPw = !showPw }, modifier = Modifier.minTouch()) {
+                        Text(stringResource(if (showPw) R.string.relay_pw_hide else R.string.relay_pw_show))
+                    }
+                },
+                // 다시 로그인이 필요할 때는 '저장돼 있어요' 대신 해야 할 일을 보인다(저장된 비밀번호는 이미 거부된 값이다).
+                supportingText = when {
+                    sum?.needsRelogin == true && password.isEmpty() -> ({ Text(stringResource(R.string.relay_password_relogin)) })
+                    sum?.hasPassword == true && password.isEmpty() -> ({ Text(stringResource(R.string.relay_password_saved)) })
+                    else -> null
+                },
+                isError = RelayInputCheck.Problem.PASSWORD_SHORT in liveProblems || RelayInputCheck.Problem.PASSWORD_LONG in liveProblems,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = apiKey, onValueChange = { apiKey = it; touched = true; RelayRuntime.clearVerify() },
                 label = { Text(stringResource(R.string.relay_apikey)) }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii), // 긴 키는 [붙여넣기]로 넣는다. 맞게 넣었는지 보이도록 가리지 않는다.
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None), // 긴 키는 [붙여넣기]로 넣는다. 맞게 넣었는지 보이도록 가리지 않는다.
                 supportingText = {
+                    val clean = RelayInputCheck.cleanKey(apiKey)
                     Text(
-                        if (!sum?.apiKeyHint.isNullOrEmpty() && apiKey.isEmpty()) stringResource(R.string.relay_apikey_saved, sum!!.apiKeyHint)
-                        else stringResource(R.string.relay_apikey_help),
+                        when {
+                            clean.isNotEmpty() -> stringResource(
+                                if (clean.startsWith("AIza")) R.string.relay_key_count else R.string.relay_key_count_bad_prefix, clean.length,
+                            )
+                            !sum?.apiKeyHint.isNullOrEmpty() -> stringResource(R.string.relay_apikey_saved, sum!!.apiKeyHint)
+                            else -> stringResource(R.string.relay_apikey_help)
+                        },
                     )
                 },
                 isError = RelayInputCheck.Problem.KEY_EMPTY in liveProblems || RelayInputCheck.Problem.KEY_FORMAT in liveProblems,
@@ -100,8 +120,8 @@ fun RelayCard() {
                 },
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (pasteEmpty) Text(stringResource(R.string.relay_paste_empty), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            for (p in liveProblems) Text(problemText(p), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (pasteEmpty) Text(stringResource(R.string.relay_paste_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            for (p in liveProblems) Text(problemText(p), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
@@ -134,7 +154,7 @@ fun RelayCard() {
             if (count != null && bytes != null && sum?.verified == true) {
                 val nf = NumberFormat.getIntegerInstance(Locale.KOREA)
                 Text(stringResource(R.string.relay_usage, nf.format(count), megabytes(bytes)), style = MaterialTheme.typography.bodyMedium)
-                Text(stringResource(R.string.relay_usage_note), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.relay_usage_note), style = MaterialTheme.typography.bodyMedium)
             }
 
             // 큰 데이터(파일): 아직 없는 기능이므로 켤 수 없다(동작하는 척 하지 않는다).
@@ -145,10 +165,10 @@ fun RelayCard() {
                 }
                 Switch(checked = false, enabled = false, onCheckedChange = {})
             }
-            Text(stringResource(R.string.relay_file_desc), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.relay_file_desc), style = MaterialTheme.typography.bodyMedium)
 
-            Text(stringResource(R.string.relay_security_note), style = MaterialTheme.typography.bodySmall)
-            Text(stringResource(R.string.relay_battery_note), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.relay_security_note), style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.relay_battery_note), style = MaterialTheme.typography.bodyMedium)
             if (sum?.configured == true) {
                 OutlinedButton(onClick = { RelayRuntime.forget(ctx); email = ""; password = ""; apiKey = "" }, modifier = Modifier.minTouch()) {
                     Text(stringResource(R.string.relay_forget))
@@ -171,6 +191,7 @@ private fun problemText(p: RelayInputCheck.Problem): String = stringResource(
         RelayInputCheck.Problem.EMAIL_EMPTY -> R.string.relay_err_email_empty
         RelayInputCheck.Problem.EMAIL_FORMAT -> R.string.relay_err_email_format
         RelayInputCheck.Problem.PASSWORD_SHORT -> R.string.relay_err_password_short
+        RelayInputCheck.Problem.PASSWORD_LONG -> R.string.relay_err_password_long
         RelayInputCheck.Problem.KEY_EMPTY -> R.string.relay_err_key_empty
         RelayInputCheck.Problem.KEY_FORMAT -> R.string.relay_err_key_format
     },
@@ -188,6 +209,7 @@ private fun stateText(sum: RelayRuntime.Summary?): String {
             RelayPhase.QUOTA -> R.string.relay_state_quota
             RelayPhase.NO_INTERNET -> R.string.relay_state_nonet
             RelayPhase.SERVER_ERROR -> R.string.relay_state_server
+            RelayPhase.RATE_LIMITED -> R.string.relay_state_rate_limited
             RelayPhase.ACCESS_DENIED -> R.string.relay_state_denied
             RelayPhase.CONNECTING -> R.string.relay_state_connecting
             RelayPhase.RUNNING -> R.string.relay_state_running

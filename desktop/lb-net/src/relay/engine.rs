@@ -65,6 +65,10 @@ pub trait DirectProbe: Send + Sync {
     fn active(&self) -> bool;
     /// 그 기기와 직접(`lb/1`) 연결돼 있는지.
     fn direct_connected(&self, device_id: &str) -> bool;
+    /// 잠자기 복귀·네트워크 주소 바뀜이 일어날 때마다 올라가는 번호. 바뀌면 중계도 스트림을 새로 연다.
+    fn net_epoch(&self) -> u64 {
+        0
+    }
 }
 
 pub struct RelayOptions {
@@ -410,6 +414,7 @@ struct Worker {
     identity_next_try: u64,
     last_wall: u64,
     last_mono: u64,
+    net_epoch: u64,
     /// 기기별 (내가 마지막으로 보낸 INFO, 상대 INFO를 받은) 시각. 세션을 넘어 기억한다(X3).
     info_mem: HashMap<String, (Option<u64>, Option<u64>)>,
 }
@@ -553,6 +558,7 @@ impl RelayEngine {
             identity_next_try: 0,
             last_wall: 0,
             last_mono: 0,
+            net_epoch: 0,
             info_mem: HashMap::new(),
         };
         let sh = Arc::new(Shared {
@@ -1037,10 +1043,10 @@ impl Shared {
     ) -> Result<T, DbError> {
         let now = self.mono.now_ms();
         // 토큰이 없거나 만료·stale이면 요청을 보내기 전에 갱신한다(백오프 중이면 요청하지 않고 보류).
-        if w.session.is_none() || self.tokens.is_stale() || now >= w.expires_at {
-            if !self.ensure_login(w, cfg, now) {
-                return Err(self.login_gate_error(w));
-            }
+        if (w.session.is_none() || self.tokens.is_stale() || now >= w.expires_at)
+            && !self.ensure_login(w, cfg, now)
+        {
+            return Err(self.login_gate_error(w));
         }
         let db = self.db();
         match f(&db) {
@@ -1096,6 +1102,13 @@ impl Shared {
         }
         w.last_wall = wall;
         w.last_mono = now;
+        let ep = self.probe.net_epoch();
+        if ep != w.net_epoch {
+            if w.net_epoch != u64::MAX && w.last_wall != 0 {
+                self.resume.store(true, Ordering::SeqCst);
+            }
+            w.net_epoch = ep;
+        }
         if self.resume.swap(false, Ordering::SeqCst) {
             self.resume_net(w, "네트워크가 바뀌어 다시 연결해요");
         }
@@ -1167,7 +1180,8 @@ impl Shared {
                     w.identity_error = Some(if cfg!(target_os = "macos") {
                         "이 컴퓨터의 기기 정보를 읽지 못했어요. 키체인 팝업이 뜨면 [항상 허용]을 누르고 [다시 시도]를 눌러 주세요".into()
                     } else {
-                        "이 컴퓨터의 기기 정보를 읽지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요".into()
+                        "이 컴퓨터의 기기 정보를 읽지 못했어요. 잠시 뒤 [다시 시도]를 눌러 주세요"
+                            .into()
                     });
                     w.identity_next_try = now + 10_000;
                     return;
@@ -2147,9 +2161,7 @@ impl Shared {
                 LoginState::Off => (g, "꺼져 있어요(항상 같은 Wi-Fi로만 연결해요)".into()),
                 LoginState::SecretsError => (
                     g,
-                    w.secrets_error
-                        .clone()
-                        .unwrap_or_else(|| secrets_read_error()),
+                    w.secrets_error.clone().unwrap_or_else(secrets_read_error),
                 ),
                 _ => (
                     if w.session.is_some() {

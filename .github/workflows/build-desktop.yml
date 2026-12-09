@@ -43,6 +43,10 @@ jobs:
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
+      # 화면 스크립트 문법 검사(실제 창은 사람이 봐야 한다).
+      - name: ui script syntax check
+        run: node --check ui/app.js
+        working-directory: desktop
       # 릴리스 빌드에는 개발자 전용 기능(dev-tools → open-pin-test: 상대 지문을 확인하지 않는 시험용 연결)이 없어야 한다.
       - name: release graph must not contain open-pin-test / dev-tools / relay-mock
         shell: bash

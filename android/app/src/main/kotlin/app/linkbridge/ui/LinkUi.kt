@@ -200,6 +200,8 @@ fun DeviceStatusCard(
             RelayPeerReason.SERVER_ERROR -> R.string.link_hint_relay_server
             RelayPeerReason.ACCESS_DENIED -> R.string.link_hint_relay_denied
             RelayPeerReason.KEY_PROBLEM -> R.string.link_hint_relay_key
+            RelayPeerReason.RATE_LIMITED -> R.string.link_hint_relay_rate_limited
+            RelayPeerReason.VERSION_BAD -> R.string.link_hint_relay_version
             else -> null
         }
     }

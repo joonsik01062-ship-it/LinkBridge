@@ -1010,6 +1010,8 @@ struct Shared {
     dials: AtomicUsize,
     next_conn: AtomicU64,
     local_ip: Mutex<Option<IpAddr>>,
+    /// 잠자기 복귀·주소 바뀜이 일어날 때마다 올라가는 번호(인터넷 중계가 스트림을 새로 연결하는 근거).
+    net_epoch: std::sync::atomic::AtomicU64,
 }
 
 impl Shared {
@@ -2635,6 +2637,7 @@ impl Shared {
         }
         *cur = new_ip;
         drop(cur);
+        self.net_epoch.fetch_add(1, Ordering::SeqCst);
         self.reset_connections(Some(new_ip), End::NetworkChanged);
         true
     }
@@ -2642,6 +2645,7 @@ impl Shared {
     /// 잠자기에서 깨어났다: 모든 연결을 닫고 탐색 상태·재시도 횟수를 처음으로 돌린다(호출 뒤 광고·탐색은
     /// 탐색 스레드가 다시 시작한다).
     fn resumed(&self) {
+        self.net_epoch.fetch_add(1, Ordering::SeqCst);
         self.reset_connections(None, End::Resumed);
     }
 
@@ -2956,6 +2960,7 @@ impl LinkEngine {
             dials: AtomicUsize::new(0),
             next_conn: AtomicU64::new(0),
             local_ip: Mutex::new(None),
+            net_epoch: std::sync::atomic::AtomicU64::new(0),
         });
         let mut handles = Vec::new();
         let spawn_err = || "연결 서버를 시작하지 못했어요.".to_string();
@@ -3023,6 +3028,11 @@ impl LinkEngine {
     /// 핵심이 모르는 메시지를 받으면 넘길 처리기(기능이 붙는 자리).
     pub fn set_handler(&self, h: Option<Arc<dyn FrameHandler>>) {
         *lock(&self.sh.handler) = h;
+    }
+
+    /// 잠자기 복귀·네트워크 주소 바뀜 횟수(인터넷 중계가 바뀌면 스트림을 새로 연다).
+    pub fn net_epoch(&self) -> u64 {
+        self.sh.net_epoch.load(Ordering::SeqCst)
     }
 
     /// 그 기기와 지금 직접(`lb/1`) 연결돼 있는지(인터넷 중계의 경로 선택용, 가볍다).

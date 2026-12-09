@@ -312,12 +312,15 @@
       const rp = lastRelay && lastRelay.peers ? lastRelay.peers.find((x) => x.device_id === id) : null;
       if ((!p || p.state !== "connected") && rp && rp.phase === "connected") {
         el.textContent = "🟢 " + rp.text;
-        infoEl.textContent = "같은 Wi-Fi에서 직접 연결되면 자동으로 바뀌어요.";
+        infoEl.textContent = "같은 Wi-Fi에서 직접 연결되면 자동으로 바뀌어요." + (rp.hint && document.body.dataset.os === "mac" ? " " + rp.hint : "");
         return;
       }
       if (!p) {
         notUp++;
-        el.textContent = stateLabel.disconnected;
+        const relayTry = rp && ["starting", "exchanging"].includes(rp.phase);
+        el.textContent = relayTry ? "🟡 인터넷으로 연결하는 중" : stateLabel.disconnected;
+        if (rp && rp.phase === "network") { infoEl.textContent = "이유: " + rp.text; return; }
+        if (rp && rp.hint && document.body.dataset.os === "mac") { infoEl.textContent = rp.hint; return; }
         infoEl.textContent = !info ? "" : !info.enabled ? "이유: 상시 연결이 꺼져 있어요. 위쪽 스위치를 켜 주세요."
           : info.starting ? "이유: 연결 기능을 시작하는 중이에요."
           : info.error ? "이유: 연결 기능을 켜지 못했어요. 위쪽의 [다시 시도]를 눌러 보세요." : "이유: 아직 찾지 못했어요.";
@@ -419,32 +422,56 @@
     renderDeviceStates();
   }
 
-  // ───────── 인터넷(Firebase) 연결 ─────────
+  // ───────── 인터넷으로 연결 ─────────
   let lastRelay = null;
-  let relayEditing = false;
+  // 사용자가 직접 고친 칸만 상태로 덮어쓰지 않는다(저장·지우기 뒤에는 풀린다).
+  const relayDirty = { email: false, pw: false, key: false };
+  let relaySaving = false;
   function relayMsg(t, ok) {
     const el = $("relay-msg");
     el.textContent = t || ""; el.hidden = !t;
     el.className = "note" + (t && !ok ? " warn" : "");
   }
+  // 웹 API 키 정리·검사(규격 6.9.2와 같은 기준): 앞뒤 공백·따옴표·쉼표·줄바꿈 제거 후 AIza + 35자.
+  function cleanKey(v) { return String(v || "").replace(/^[\s"'“”‘’,]+|[\s"'“”‘’,]+$/g, ""); }
+  function keyProgress(v) {
+    const k = cleanKey(v), n = Array.from(k).length;
+    const okStart = k.startsWith("AIza"), valid = /^AIza[0-9A-Za-z_-]{35}$/.test(k);
+    return { n, okStart, valid, text: n === 0 ? "" : n + "/39 · " + (okStart ? "AIza로 시작" : "AIza로 시작해야 해요") + (valid ? " · 모양이 맞아요" : "") };
+  }
+  function renderKeyCount() {
+    const p = keyProgress($("relay-key").value), el = $("relay-key-count");
+    el.textContent = p.text;
+    el.className = "note" + (p.n > 0 && !p.valid && (p.n > 39 || !p.okStart) ? " warn" : "");
+  }
+  function mb(b) { return (b / 1000000).toFixed(b >= 10000000 ? 0 : 1); }
   function renderRelay(st) {
     lastRelay = st;
     const sw = $("relay-switch");
+    const needLogin = st.login === "need_login";
     sw.disabled = !st.configured;
     sw.checked = st.enabled;
-    $("relay-state").textContent = !st.configured ? "먼저 아래에서 로그인해 주세요" : st.enabled ? "켜짐" : "꺼짐(같은 Wi-Fi 직접 연결만 써요)";
+    $("relay-state").textContent = st.login === "secrets_error" ? "보안 저장소를 읽지 못했어요"
+      : needLogin ? "로그인이 필요해요"
+      : !st.configured ? "먼저 아래에서 로그인해 주세요" : st.enabled ? "켜짐" : "꺼짐(같은 Wi-Fi 직접 연결만 써요)";
     $("relay-login-text").textContent = st.login_text || "";
-    $("relay-login-text").className = "note" + (["need_login", "not_allowed", "network_down"].includes(st.login) ? " warn" : "");
-    if (!relayEditing) {
-      if (document.activeElement !== $("relay-email")) $("relay-email").value = st.email || "";
-      $("relay-key").placeholder = st.has_api_key ? "저장돼 있어요(바꾸려면 새로 입력)" : "Firebase 콘솔 > 프로젝트 설정 > 일반 > 웹 API 키";
-    }
-    $("relay-pw-saved").hidden = !st.has_password;
-    $("relay-forget").hidden = !st.has_password;
+    $("relay-login-text").className = "note" + (["need_login", "not_allowed", "network_down", "secrets_error"].includes(st.login) ? " warn" : "");
+    $("relay-secrets").hidden = !st.secrets_error;
+    $("relay-secrets-text").textContent = st.secrets_error || "";
+    $("relay-starterr").hidden = !st.start_error;
+    $("relay-starterr-text").textContent = st.start_error || "";
+    if (!relayDirty.email && document.activeElement !== $("relay-email")) $("relay-email").value = st.email || "";
+    $("relay-key").placeholder = st.has_api_key ? "저장돼 있어요(바꾸려면 새로 입력)" : "AIza로 시작하는 39자(Firebase 콘솔 > 프로젝트 설정 > 일반)";
+    $("relay-pw").placeholder = needLogin ? "바뀐 비밀번호를 넣고 [확인하고 저장]을 눌러 주세요" : "한 번만 입력해요(저장 뒤에는 보이지 않아요)";
+    // 로그인이 필요한 상태에서 "저장돼 있어요"라고 하면 거짓이다.
+    $("relay-pw-saved").hidden = !st.has_password || needLogin;
+    $("relay-forget").hidden = !(st.has_password || st.has_api_key || st.email);
     const u = st.usage;
-    let t = st.quota_text || "";
-    if (!t && u) t = "이번 달 사용량: 메시지 " + u.count.toLocaleString() + " / " + u.count_limit.toLocaleString() + "건 (다음 초기화까지 " + u.days_until_reset + "일)";
+    let t = "";
+    if (u) t = "이번 달 사용량: 메시지 " + u.count.toLocaleString() + " / " + u.count_limit.toLocaleString() + "건 · " + mb(u.bytes) + " / " + mb(u.bytes_limit) + " MB (다음 초기화까지 " + u.days_until_reset + "일)";
+    if (st.quota_text) t = (t ? t + "\n" : "") + st.quota_text;
     $("relay-usage").textContent = t;
+    $("relay-usage").style.whiteSpace = "pre-line";
     $("relay-usage").className = "note" + (st.quota_stopped ? " warn" : "");
     $("relay-big").checked = false; $("relay-big").disabled = true;
     renderDeviceStates();
@@ -452,18 +479,33 @@
   async function refreshRelay() {
     try { renderRelay(await invoke("relay_status")); } catch (_) { /* 앱 밖 */ }
   }
-  ["relay-email", "relay-pw", "relay-key"].forEach((id) => {
-    $(id).addEventListener("input", () => { relayEditing = true; });
-  });
+  $("relay-email").addEventListener("input", () => { relayDirty.email = true; });
+  $("relay-pw").addEventListener("input", () => { relayDirty.pw = true; });
+  $("relay-key").addEventListener("input", () => { relayDirty.key = true; renderKeyCount(); });
+  // 붙여넣기: 따옴표·쉼표·줄바꿈이 따라온 키를 바로 정리한다.
+  $("relay-key").addEventListener("paste", () => { setTimeout(() => { $("relay-key").value = cleanKey($("relay-key").value); renderKeyCount(); }, 0); });
+  $("relay-key").addEventListener("blur", () => { $("relay-key").value = cleanKey($("relay-key").value); renderKeyCount(); });
+  $("relay-email").addEventListener("blur", () => { $("relay-email").value = $("relay-email").value.trim(); });
   $("relay-check").addEventListener("click", async () => {
+    if (relaySaving) return;
     const b = $("relay-check");
-    b.disabled = true; relayMsg("확인하는 중…", true);
+    const key = cleanKey($("relay-key").value);
+    const pw = $("relay-pw").value;
+    if (!key && !(lastRelay && lastRelay.has_api_key)) { relayMsg("웹 API 키를 넣어 주세요.", false); return; }
+    if (key && !keyProgress(key).valid) { relayMsg("웹 API 키 모양이 맞지 않아요(" + keyProgress(key).text + "). 콘솔의 웹 API 키를 다시 복사해 주세요.", false); return; }
+    relaySaving = true; b.disabled = true; relayMsg("확인하는 중…", true);
+    // 맥은 키체인 암호 창이 뜨면 오래 걸린다.
+    const slow = setTimeout(() => relayMsg("확인하는 중… 맥에서는 키체인 암호 창이 뜰 수 있어요. 뜨면 맥 암호를 넣고 [항상 허용]을 눌러 주세요.", true), 3000);
     try {
-      await invoke("relay_save_login", { email: $("relay-email").value.trim(), password: $("relay-pw").value, apiKey: $("relay-key").value.trim() });
-      $("relay-pw").value = ""; $("relay-key").value = ""; relayEditing = false;
-      relayMsg("로그인이 확인돼서 저장했어요.", true);
-    } catch (e) { relayMsg(plainErr(e, "확인하지 못했어요."), false); }
-    b.disabled = false;
+      await invoke("relay_save_login", { email: $("relay-email").value.trim(), password: pw, apiKey: key });
+      $("relay-pw").value = ""; $("relay-key").value = ""; renderKeyCount();
+      relayDirty.email = relayDirty.pw = relayDirty.key = false;
+      relayMsg("저장했어요. 이제 폰에서도 같은 이메일·비밀번호·키로 한 번 해 주세요.", true);
+    } catch (e) {
+      relayMsg(plainErr(e, "확인하지 못했어요.") + " 값을 고친 뒤 [확인하고 저장]을 다시 눌러 주세요.", false);
+    }
+    clearTimeout(slow);
+    relaySaving = false; b.disabled = false;
     refreshRelay();
   });
   $("relay-switch").addEventListener("change", async (e) => {
@@ -472,9 +514,16 @@
     refreshRelay();
   });
   $("relay-forget").addEventListener("click", async () => {
-    try { await invoke("relay_forget_password"); relayMsg("저장된 비밀번호를 지웠어요. 다시 쓰려면 로그인을 확인해 주세요.", true); } catch (err) { relayMsg(plainErr(err, GENERIC), false); }
+    try {
+      await invoke("relay_forget_password");
+      $("relay-pw").value = ""; relayDirty.pw = false;
+      relayMsg("저장된 접속 정보(비밀번호)를 지웠어요. 다시 쓰려면 [확인하고 저장]을 눌러 주세요.", true);
+    } catch (err) { relayMsg(plainErr(err, GENERIC), false); }
     refreshRelay();
   });
+  const relayRetry = async () => { try { await invoke("relay_retry"); relayMsg("다시 읽는 중이에요. 키체인 팝업이 뜨면 [항상 허용]을 눌러 주세요.", true); } catch (err) { relayMsg(plainErr(err, GENERIC), false); } setTimeout(refreshRelay, 800); };
+  $("relay-reread").addEventListener("click", relayRetry);
+  $("relay-retry").addEventListener("click", relayRetry);
   refreshRelay();
   setInterval(() => { if (!document.hidden) refreshRelay(); }, 2000);
 

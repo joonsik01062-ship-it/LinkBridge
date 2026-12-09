@@ -24,6 +24,8 @@ struct PairApp {
     link: LinkApp,
     /// 인터넷(Firebase) 중계 클라이언트. 설정 전에는 아무것도 하지 않는다.
     relay: Mutex<Option<Arc<RelayEngine>>>,
+    /// 중계 엔진을 시작하지 못한 이유(화면에 보이고 [다시 시도]로 다시 켠다).
+    relay_start_error: Mutex<Option<String>>,
 }
 
 /// 직접(같은 Wi-Fi) 연결 상태를 중계 엔진에 알려 준다.
@@ -40,6 +42,12 @@ impl DirectProbe for LinkProbe {
             .try_state::<PairApp>()
             .and_then(|p| p.link.engine())
             .is_some_and(|e| e.is_connected(device_id))
+    }
+    fn net_epoch(&self) -> u64 {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .map_or(0, |e| e.net_epoch())
     }
 }
 
@@ -61,8 +69,17 @@ fn spawn_relay_start(handle: &AppHandle) {
             let Some(p) = h.try_state::<PairApp>() else {
                 return;
             };
-            let (Ok(store), Ok(dir)) = (p.store.clone(), h.path().app_data_dir()) else {
-                return;
+            let set_err = |m: String| {
+                if let Ok(mut g) = p.relay_start_error.lock() {
+                    *g = Some(m);
+                }
+            };
+            let store = match p.store.clone() {
+                Ok(s) => s,
+                Err(e) => return set_err(e),
+            };
+            let Ok(dir) = h.path().app_data_dir() else {
+                return set_err("앱 데이터 폴더를 찾지 못했어요.".into());
             };
             let r = RelayEngine::start(
                 dir,
@@ -73,9 +90,13 @@ fn spawn_relay_start(handle: &AppHandle) {
                 Arc::new(lb_core::clock::SystemClock),
                 RelayOptions::default(),
             );
-            let Ok(e) = r else {
-                return;
+            let e = match r {
+                Ok(e) => e,
+                Err(m) => return set_err(m),
             };
+            if let Ok(mut g) = p.relay_start_error.lock() {
+                *g = None;
+            }
             if p.link.quitting.load(Ordering::SeqCst) {
                 e.shutdown();
             } else if let Ok(mut g) = p.relay.lock() {
@@ -99,9 +120,23 @@ fn relay_of(app: &tauri::State<PairApp>) -> Result<Arc<RelayEngine>, String> {
 /// 화면용 중계 상태. 비밀은 들어 있지 않다.
 #[tauri::command]
 fn relay_status(app: tauri::State<PairApp>) -> RelayStatus {
-    app.relay()
-        .map(|e| e.status())
-        .unwrap_or_else(RelayStatus::empty)
+    match app.relay() {
+        Some(e) => e.status(),
+        None => {
+            let mut s = RelayStatus::empty();
+            s.start_error = app.relay_start_error.lock().ok().and_then(|g| g.clone());
+            s
+        }
+    }
+}
+
+/// [다시 시도]: 엔진이 없으면 다시 켜고, 있으면 보안 저장소·기기 정보 읽기를 다시 한다.
+#[tauri::command]
+fn relay_retry(app: tauri::State<PairApp>, handle: AppHandle) {
+    match app.relay() {
+        Some(e) => e.retry(),
+        None => spawn_relay_start(&handle),
+    }
 }
 
 /// [로그인 확인]: 저장하지 않고 로그인만 시험한다. 비밀번호를 비우면 저장된 것으로 확인한다.
@@ -432,8 +467,13 @@ async fn device_remove(
 ) -> Result<RemoveResult, String> {
     let engine = app.link.engine();
     let store = app.store()?;
+    let relay = app.relay();
     // 보안 저장소 삭제가 느릴 수 있어 별도 스레드에서 한다.
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(r) = &relay {
+            // 지운 기기의 중계 상태(마지막 처리 번호·세션)를 정리한다.
+            r.forget_device(&device_id);
+        }
         if let Some(e) = engine {
             let r = e.unpair(&device_id)?;
             return Ok(RemoveResult {
@@ -866,6 +906,7 @@ pub fn run() {
                 session: Mutex::new(None),
                 link,
                 relay: Mutex::new(None),
+                relay_start_error: Mutex::new(None),
             });
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
@@ -940,6 +981,7 @@ pub fn run() {
         relay_save_login,
         relay_set_enabled,
         relay_forget_password,
+        relay_retry,
         link_dismiss_notice,
         autostart_set,
         quit_on_close_get,
@@ -965,6 +1007,7 @@ pub fn run() {
         relay_save_login,
         relay_set_enabled,
         relay_forget_password,
+        relay_retry,
         link_dismiss_notice,
         autostart_set,
         quit_on_close_get,

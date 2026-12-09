@@ -168,24 +168,28 @@
       <p class="note" id="keep-on-close-note" hidden>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
       <p class="note warn" id="keep-on-close-msg" role="status" hidden></p>
       <div class="card" id="relay-card">
-        <h3>인터넷으로 연결(Firebase)</h3>
+        <h3>인터넷으로 연결</h3>
         <p class="note">같은 Wi-Fi에서 15초 안에 연결이 안 될 때만, 인터넷(Firebase)을 거쳐 작은 메시지(기기 정보·상태)를 주고받아요. 같은 Wi-Fi에서 연결되면 바로 직접 연결로 돌아가요. 파일 같은 큰 데이터는 아직 보내지 않아요.</p>
         <label class="switch-row">
           <input type="checkbox" id="relay-switch" role="switch" disabled>
           <span class="switch-label"><b>인터넷으로도 연결</b> <span id="relay-state" class="note"></span></span>
         </label>
         <p class="note" id="relay-login-text"></p>
-        <div class="row"><label>이메일 <input type="email" id="relay-email" autocomplete="off" spellcheck="false" placeholder="me@example.com"></label></div>
-        <div class="row"><label>비밀번호 <input type="password" id="relay-pw" autocomplete="new-password" placeholder="한 번만 입력해요(저장 뒤에는 보이지 않아요)"></label> <span class="note" id="relay-pw-saved" hidden>저장돼 있어요</span></div>
-        <div class="row"><label>웹 API 키 <input type="password" id="relay-key" autocomplete="off" spellcheck="false" placeholder="Firebase 콘솔 &gt; 프로젝트 설정 &gt; 일반 &gt; 웹 API 키"></label></div>
-        <div class="row"><button id="relay-check">로그인 확인</button> <button id="relay-forget" class="secondary" hidden>저장된 비밀번호 지우기</button></div>
+        <p class="note warn" id="relay-secrets" role="status" hidden><span id="relay-secrets-text"></span> <button id="relay-reread" class="secondary">다시 읽기</button></p>
+        <p class="note warn" id="relay-starterr" role="status" hidden><span id="relay-starterr-text"></span> <button id="relay-retry" class="secondary">다시 시도</button></p>
+        <div class="row"><label>이메일 <input type="email" id="relay-email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="me@example.com"></label></div>
+        <p class="note">Firebase 콘솔에서 직접 만든 계정이에요(구글 계정이 아니에요).</p>
+        <div class="row"><label>비밀번호 <input type="password" id="relay-pw" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="한 번만 입력해요(저장 뒤에는 보이지 않아요)"></label> <span class="note" id="relay-pw-saved" hidden>저장돼 있어요</span></div>
+        <p class="note">비밀번호는 이 컴퓨터의 보안 저장소(Windows 자격 증명/맥 키체인)에 저장해요.</p>
+        <div class="row"><label>웹 API 키 <input type="text" id="relay-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza로 시작하는 39자(Firebase 콘솔 &gt; 프로젝트 설정 &gt; 일반)"></label> <span class="note" id="relay-key-count" aria-live="polite"></span></div>
+        <div class="row"><button id="relay-check">확인하고 저장</button> <button id="relay-forget" class="secondary" hidden>저장된 접속 정보 지우기</button></div>
         <p class="note" id="relay-msg" role="status" hidden></p>
         <p class="note" id="relay-usage"></p>
         <label class="switch-row">
           <input type="checkbox" id="relay-big" role="switch" disabled>
           <span class="switch-label"><b>큰 데이터(파일) 허용</b> <span class="note">준비 중</span></span>
         </label>
-        <p class="note">웹 API 키 찾는 법과 설정 순서는 docs/FIREBASE-SETUP.md에 있어요.</p>
+        <p class="note">웹 API 키 찾는 법과 설정 순서는 docs/FIREBASE-SETUP.md에 있어요. 막혀 있는 와이파이(학교·회사)에서는 안 될 수 있어요.</p>
       </div>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp" hidden>

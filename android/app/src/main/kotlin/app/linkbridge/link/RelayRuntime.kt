@@ -24,7 +24,7 @@ import java.util.concurrent.Executors
 
 /**
  * 인터넷 중계(Firebase) 설정 화면과 엔진 사이의 창구. 화면은 여기서 **비밀이 없는 요약**([Summary])과 상태([status])만 읽는다.
- * 비밀번호·Web API Key는 입력한 순간 암호화 저장소로만 가고(로그인 확인 성공 시), 이 객체의 상태·로그·오류 문자열에는 남지 않는다.
+ * 비밀번호·웹 API 키는 입력한 순간 암호화 저장소로만 가고(로그인 확인 성공 시), 이 객체의 상태·로그·오류 문자열에는 남지 않는다.
  *
  * 스레드: 저장소(Keystore)와 네트워크는 모두 [io] 스레드에서만 만진다. 화면(메인 스레드)은 상태만 읽는다.
  */
@@ -76,7 +76,7 @@ object RelayRuntime {
     )
 
     /**
-     * [로그인 확인]. 입력을 검사하고, 서버에 로그인해 보고, 성공하면 암호화 저장소에 저장한다. 비밀번호·키를 비워 두면 저장된 값을 쓴다.
+     * [확인하고 저장]. 입력을 검사하고, 서버에 로그인해 보고, 성공하면 암호화 저장소에 저장한다. 비밀번호·키를 비워 두면 저장된 값을 쓴다.
      * 실패하면 아무것도 저장하지 않는다(이전 설정은 그대로).
      */
     fun verifyAndSave(ctx: Context, emailIn: String, passwordIn: String, apiKeyIn: String) {
@@ -94,12 +94,13 @@ object RelayRuntime {
                 if (problems.isNotEmpty()) { verify = Verify.Invalid(problems); return@execute }
                 val res = FirebaseAuth(UrlConnectionHttp(), RelayEndpoints()).signIn(RelayCredentials(email, password, key))
                 if (!res.ok) { verify = Verify.Failed(res.failure ?: LoginFailure.OTHER); return@execute }
-                store.save(
-                    old.copy(
+                // 필드 단위 update: 그 사이 엔진이 쓴 사용량 같은 값을 옛 값으로 되돌리지 않는다(A6).
+                store.update { cur ->
+                    cur.copy(
                         email = email, password = password, apiKey = key, verifiedAtMs = System.currentTimeMillis(), needsRelogin = false,
-                        enabled = old.enabled ?: true, // 설정이 끝나면 기본 켜짐
-                    ),
-                )
+                        enabled = cur.enabled ?: true, // 설정이 끝나면 기본 켜짐
+                    )
+                }
                 summary = toSummary(store.load())
                 verify = Verify.Ok
                 engine?.onConfigChanged()
@@ -116,7 +117,7 @@ object RelayRuntime {
         io.execute {
             runCatching {
                 val st = AppServices.relayStore(app)
-                st.save(st.load().copy(enabled = on))
+                st.update { it.copy(enabled = on) }
                 summary = toSummary(st.load())
                 engine?.onConfigChanged()
             }
@@ -129,7 +130,7 @@ object RelayRuntime {
         io.execute {
             runCatching {
                 val st = AppServices.relayStore(app)
-                st.save(RelaySettings())
+                st.update { RelaySettings() }
                 summary = toSummary(st.load())
                 verify = Verify.Idle
                 engine?.onConfigChanged()
