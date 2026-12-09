@@ -170,11 +170,12 @@
 | 0x0422 | SMS_NEW | 제어 | 폰 -> 노트북 | 새 문자 수신 알림 |
 | 0x0423 | SMS_SEND | 제어 | 노트북 -> 폰 | 문자 보내기/답장 |
 | 0x0424 | SMS_SEND_RESULT | 제어 | 폰 -> 노트북 | 보내기 결과 |
-| 0x0501 | SCREEN_START_REQUEST | 제어 | 노트북 -> 폰 | 화면 공유 시작 요청 |
-| 0x0502 | SCREEN_START_ACCEPT | 제어 | 폰 -> 노트북 | 시작 수락(스트림 정보) |
+| 0x0501 | SCREEN_START_REQUEST | 제어 | controller -> source | 화면 공유·원격 조작 시작 요청 |
+| 0x0502 | SCREEN_START_ACCEPT | 제어 | source -> controller | 시작 수락(스트림 정보) |
 | 0x0503 | SCREEN_STOP | 제어 | 양방향 | 화면 공유 종료 |
-| 0x0504 | SCREEN_STATUS | 제어 | 폰 -> 노트북 | 해상도·프레임 상태 |
-| 0x0505 | SCREEN_DATA | 데이터 | 폰 -> 노트북 | 영상 조각 (제안, 2.7) |
+| 0x0504 | SCREEN_STATUS | 제어 | 양방향 | 해상도·프레임 상태 / 수신 상태 |
+| 0x0505 | SCREEN_DATA | 데이터 | source -> controller | 영상 조각 (2.7) |
+| 0x0506 | INPUT_EVENT | 제어 | controller -> source | 원격 조작 입력(포인터·키·글자, 2.7) |
 | 0x0601 | SETTINGS_SYNC | 제어 | 양방향 | 기기 간 설정 동기화: 요약·변경분·값 요청(13.3) |
 | 0x0602 | SETTINGS_SYNC_RESULT | 제어 | 받은 쪽 -> 보낸 쪽 | 설정 반영·확인 대기·거절 결과(13.3) |
 | 0x0610 | DEVICE_STATUS | 제어 | 양방향 | 배터리·네트워크 등 바뀌는 기기 상태(14.2) |
@@ -213,7 +214,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -357,14 +358,37 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - 문자 권한(SMS 읽기/보내기)은 Google Play 배포 정책상 제한이 있어 본인용 APK 직접 설치로만 쓴다(STATE 배포 결정과 일치) **[검증 필요: 최신 Play 정책]**.
 - `SMS_LIST`가 64 KiB를 넘으면 `limit`을 줄여 여러 번 나눠 응답한다(대화 목록 1회 최대 50개, 초기값).
 
-### 2.7 화면 공유(보기만, 같은 Wi-Fi만)
+### 2.7 화면 공유와 원격 조작 (양방향, 같은 Wi-Fi만; 11차 결정, 5단계)
 
-**SCREEN_START_REQUEST**: `session_id`(UUID), `max_width`, `max_fps`. **SCREEN_START_ACCEPT**: `session_id`, `accept`, `codec`(`h264` / `mjpeg`), `width`, `height`, `fps`, `stream`(영상 전달 방법. 기본: 같은 TLS 연결 위 `SCREEN_DATA` 프레임). **SCREEN_STOP**: `session_id`, `reason`. **SCREEN_STATUS**: `session_id`, `width`, `height`, `fps`, `bitrate`.
-- **제안(초기값)**: 폰은 `MediaProjection`으로 화면을 캡처하고 **H.264**로 인코딩해 **720p, 15fps**에서 시작한다. 노트북 화면에서 디코딩은 WebView의 WebCodecs를 가정하나 맥(WKWebView)·Windows(WebView2)에서 지원이 불확실하므로 **[검증 필요]**, 불확실하면 **MJPEG**(프레임마다 JPEG)를 대안으로 쓴다. 코덱은 SCREEN_START_ACCEPT의 `codec`으로 정한다.
-- `SCREEN_DATA`(0x0505, 데이터 채널): 본문 앞머리 `session_id`(16) + `frame_seq`(uint32) + `pts_ms`(uint32) + `keyframe`(1바이트) 뒤에 영상 바이트. 크기는 1.3의 데이터 한도를 따른다. 형식은 구현 실험 후 확정 **[검증 필요]**.
-- 폰은 화면 캡처 때 Android 시스템의 권한 확인 창(사용자가 직접 허용)을 반드시 거친다 **[검증 필요: MediaProjection 동작]**.
-- 보기만 가능. 노트북에서 폰을 조작하는 메시지는 정의하지 않는다(1차 제외).
-- 중계 경로에서는 시작 요청을 `ERR_ROUTE_NOT_ALLOWED`로 거절한다.
+**용어**: **조종하는 쪽(controller)** = 사용자가 "동기화"를 켠 기기(조종 주인). 상대의 화면을 보며 조작한다. **보여 주는 쪽(source)** = 화면을 캡처해 보내고 입력을 받아 적용하는 기기. 폰이 주인이면 source=노트북, 노트북이 주인이면 source=폰이다. 한 연결에서 **동시에 세션은 하나**다(진행 중에 다른 시작 요청이 오면 `accept=false, reason="busy"`).
+
+| 메시지 | 방향 | 본문 |
+|---|---|---|
+| SCREEN_START_REQUEST (0x0501) | controller -> source | `session_id`(UUID), `max_width`(기본 1280), `max_height`(기본 720), `max_fps`(기본 30), `codecs`(선호 순서 배열, `h264`·`mjpeg`), `control`(불리언: 조작도 하려는가), `orientation`(`landscape`/`portrait`: controller 화면 방향 힌트) |
+| SCREEN_START_ACCEPT (0x0502) | source -> controller (응답) | `session_id`, `accept`, `reason`(거절 사유: `busy`·`denied`·`unsupported`·`disabled`·`no_permission`), 수락 시 `codec`, `width`, `height`, `fps`, `control_granted`(불리언), `source_os`(`windows`·`mac`·`android`), `monitor`(노트북: 캡처하는 모니터 번호) |
+| SCREEN_STOP (0x0503) | 양방향 | `session_id`, `reason`: `user`(우측 상단 종료 버튼)·`peer_gone`·`permission_lost`(예: 안드로이드 화면 공유 권한 회수)·`error`·`busy` |
+| SCREEN_STATUS (0x0504) | 양방향 | source가 보내면 `width`,`height`,`fps`,`bitrate`(화면 방향 전환·해상도 조절 알림); controller가 보내면 `recv_fps`,`queue_ms`,`dropped`(source가 해상도·fps를 조절하는 근거) |
+| SCREEN_DATA (0x0505, 데이터) | source -> controller | 본문: `session_id`(16) + `frame_seq`(uint32 BE) + `pts_ms`(uint32 BE) + `flags`(1바이트: bit0 키프레임, bit1 코덱 설정(SPS/PPS) 포함) + 영상 바이트(H.264는 Annex-B 액세스 유닛 1개, MJPEG는 JPEG 1장) |
+| INPUT_EVENT (0x0506) | controller -> source | `session_id`, `seq`(uint, 순서 확인), `events`(배열, 최대 32개) |
+
+**INPUT_EVENT 의 `events` 항목** (좌표는 **캡처 프레임 기준 0~10000 정규화**: 해상도가 바뀌어도 같은 위치):
+- `{"k":"ptr","a":"move|down|up","x":..,"y":..,"b":"l|r|m"}`: 포인터 이동·누름·뗌(드래그 = down -> move... -> up). `b` 생략 시 `l`.
+- `{"k":"click","x":..,"y":..,"b":"l|r"}`: 짧은 터치 = 좌클릭, 길게 누름 = 우클릭(controller가 변환해서 보낸다).
+- `{"k":"scroll","x":..,"y":..,"dx":..,"dy":..}`: 스크롤(노치 단위 정수, 위로 = 양수 `dy`).
+- `{"k":"key","key":"Enter","mods":["ctrl","alt","shift","meta"],"a":"press"}`: 이름 있는 키(`Enter`·`Escape`·`Tab`·`Backspace`·`Delete`·`ArrowUp/Down/Left/Right`·`Home`·`End`·`PageUp`·`PageDown`·`F1`~`F12`·글자 `a`~`z`·숫자). `a`는 `press`(누르고 뗌, 기본)·`down`·`up`.
+- `{"k":"text","text":"안녕"}`: 폰 키보드로 입력한 글자(최대 256자). source가 글자 그대로 넣는다(유니코드 입력).
+- source는 `control_granted=false`이면 INPUT_EVENT를 **전부 무시**한다(오류도 보내지 않는다). 처리율 상한 초당 120 이벤트(넘으면 버린다). 모르는 `k`·필드는 무시. 좌표가 범위 밖이면 버린다.
+- **Windows source 한계**: 관리자 권한(상승된) 창, UAC 보안 데스크톱, 잠금 화면에는 입력이 들어가지 않는다(OS 차단, 우회하지 않는다). `Ctrl+Alt+Del`은 보내지 않는다.
+- **Android source**: 접근성 서비스 제스처(`dispatchGesture`)로 탭·길게·드래그·스와이프를 넣고, 글자 입력은 포커스된 입력 칸에 접근성으로 넣는다. `FLAG_SECURE` 화면(은행·DRM)은 캡처가 검게 나오고, 잠금 화면 해제·비밀번호 입력은 막힐 수 있다(우회하지 않는다).
+
+**동작 규칙**
+- **시작 허용**: source가 **내 등록 기기**의 요청이면 노트북은 **허용 창 없이 바로 시작**하되 트레이·창에 "원격 제어 중" 표시와 종료 수단을 둔다. 폰은 **안드로이드가 강제하는 화면 공유 허용 창**(`MediaProjection`)을 매번 거치며(Android 14+는 1회성), 접근성 서비스가 꺼져 있으면 `control_granted=false`로 수락하고 조작은 못 한다고 알린다.
+- **종료**: controller 화면 **우측 상단 종료 버튼**이 `SCREEN_STOP(reason=user)`를 보낸다. source도 자기 화면의 종료 수단(알림·트레이)으로 같은 메시지를 보낼 수 있다. 연결이 끊기면(BYE·45초 무응답) 양쪽이 세션을 끝낸다. controller가 앱을 떠나도(백그라운드) 영상 전송은 중단한다.
+- **화질 적응(지연 최소 우선)**: `max_*`가 아닌 **720p·30fps에서 시작**한다. controller의 SCREEN_STATUS(`queue_ms`·`dropped`)가 안정적일 때만(10초 연속) 1080p까지 올리고, 나빠지면 즉시 내린다. 최대 비트레이트 12 Mbps. 키프레임 간격 2초이고 controller가 `SCREEN_STATUS`로 키프레임을 요청(`need_key: true`)할 수 있다.
+- **방향**: 폰이 controller일 때는 가로 모드로 노트북 화면 전체(열린 창 포함)를 보인다. 노트북 모니터가 여러 개면 기본은 마우스가 있는 모니터(`monitor`로 알림).
+- **경로**: 직접 연결(같은 Wi-Fi/핫스팟)만. 중계에서는 모든 SCREEN_*·INPUT_EVENT를 `ERR_ROUTE_NOT_ALLOWED`로 거절한다. 협상: DEVICE_INFO `features`에 source가 될 수 있으면 `screen_view`(화면 보내기), 입력을 받을 수 있으면 `remote_control`을 넣는다.
+- **로그**: 입력 내용(`text`·키)과 영상 바이트·화면 내용은 로그·진단에 남기지 않는다(10.2).
+- **[검증 필요]**: 노트북 화면 디코딩(폰이 보내 노트북이 보는 방향)은 WebView의 WebCodecs 지원이 맥·Windows에서 불확실하다. 불확실하면 MJPEG로 대체한다. 노트북 H.264 하드웨어 인코딩(Media Foundation)과 실제 지연 목표(X8)는 실기기에서 측정한다.
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.

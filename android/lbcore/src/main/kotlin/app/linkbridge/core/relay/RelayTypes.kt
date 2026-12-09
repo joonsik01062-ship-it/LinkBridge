@@ -134,7 +134,7 @@ enum class RelaySendResult { OK, NOT_CONNECTED, ROUTE_NOT_ALLOWED, QUOTA, NETWOR
 object RelayRoutes {
     val LAN_ONLY: Set<MsgType> = setOf(
         MsgType.CALL_STATE, MsgType.CALL_ACTION, MsgType.CALL_DIAL,
-        MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS, MsgType.SCREEN_DATA,
+        MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS, MsgType.SCREEN_DATA, MsgType.INPUT_EVENT,
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )
