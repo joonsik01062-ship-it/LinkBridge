@@ -26,6 +26,16 @@ import app.linkbridge.core.link.TlsLinkConnector
 import app.linkbridge.core.link.UnpairOutcome
 import app.linkbridge.core.link.LinkState
 import app.linkbridge.core.DeviceInfo
+import app.linkbridge.core.MsgType
+import app.linkbridge.core.PageHandoff
+import app.linkbridge.core.link.DirectPort
+import app.linkbridge.core.link.HandoffOutcome
+import app.linkbridge.core.link.HandoffResult
+import app.linkbridge.core.link.LinkFrameHandler
+import app.linkbridge.core.link.PageHandoffSender
+import app.linkbridge.core.link.RelayPort
+import app.linkbridge.core.relay.RelayFrameHandler
+import app.linkbridge.core.relay.RelayPeerState
 import app.linkbridge.core.relay.RelayEndpoints
 import app.linkbridge.core.relay.RelayEngine
 import app.linkbridge.core.relay.RelayListener
@@ -251,6 +261,44 @@ object LinkRuntime {
 
     private const val RETRY_MAX = 4
 
+    /** DEVICE_INFO.features: 이 앱이 보낼 수 있는 기능. 페이지 넘기기는 보내기만 구현(받기는 다음 조각). 스위치는 보낼 때 따로 확인한다. */
+    private val FEATURES = listOf(PageHandoff.FEATURE)
+
+    // ───────────── 웹 페이지 넘기기(폰→노트북) ─────────────
+
+    /** 지금 페이지를 보낼 수 있는 노트북: [viaRelay]는 직접 연결이 없어 인터넷으로 가는 경우. 화면 상태([snapshot]·중계 상태)만 읽는다. */
+    class Reach(val deviceId: String, val name: String, val viaRelay: Boolean)
+
+    fun reachable(): List<Reach> {
+        val relayPeers = RelayRuntime.status.peers
+        return snapshot.peers.mapNotNull { p ->
+            when {
+                p.state == LinkState.CONNECTED -> Reach(p.deviceId, p.name, false)
+                relayPeers.entries.any { it.key.equals(p.deviceId, ignoreCase = true) && it.value.state == RelayPeerState.CONNECTED } ->
+                    Reach(p.deviceId, p.name, true)
+                else -> null
+            }
+        }
+    }
+
+    private val handoffPool = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "lb-handoff").apply { isDaemon = true } }
+
+    /**
+     * [deviceId]의 노트북으로 [url]을 보낸다. 백그라운드 스레드에서 ACK(최대 15초)까지 기다리고 [done]을 **그 스레드에서** 부른다
+     * (화면은 메인 스레드로 옮겨 쓸 것). 서비스가 안 돌고 있으면 기다리지 않고 "연결 안 됨"으로 돌려준다.
+     */
+    fun sendPageHandoffAsync(
+        deviceId: String, url: String, title: String? = null, source: String = PageHandoff.SOURCE_SHARE_BUTTON,
+        done: (HandoffResult) -> Unit,
+    ) {
+        handoffPool.execute {
+            val h = engine?.handoff
+            val r = if (h == null) HandoffResult(HandoffOutcome.NOT_CONNECTED)
+            else try { h.sendPageHandoff(deviceId, url, title, source) } catch (e: Exception) { HandoffResult(HandoffOutcome.SEND_FAILED) }
+            runCatching { done(r) }
+        }
+    }
+
     /**
      * 엔진 본체. 생성자는 아무것도 열지 않고, [open]이 순서대로 연다. 중간에 실패하면 [stop]이 열린 것만 모두 닫는다
      * (포트·소켓·NSD·네트워크 감시가 새지 않게).
@@ -261,6 +309,7 @@ object LinkRuntime {
         lateinit var manager: LinkManager
         private var net: NetWatcher? = null
         private var relay: RelayEngine? = null
+        @Volatile var handoff: PageHandoffSender? = null
         private var internet: RelayRuntime.InternetWatcher? = null
         private var server: LinkServer? = null
         private var nsd: NsdLink? = null
@@ -280,6 +329,7 @@ object LinkRuntime {
                 localInfo = {
                     LinkManager.deviceInfo(
                         deviceId, AppServices.deviceName(app), Platform.ANDROID, "Android ${Build.VERSION.RELEASE}", BuildConfig.VERSION_NAME,
+                        features = FEATURES,
                     )
                 },
                 connector = TlsLinkConnector(identity) { s -> netw.bind(s) },
@@ -295,6 +345,37 @@ object LinkRuntime {
                 onEndpoint = { id, fp, host, port -> manager.onEndpoint(id, fp, host, port) },
             )
             openRelay(deviceId)
+            openHandoff()
+        }
+
+        /**
+         * 웹 페이지 넘기기(폰→노트북): 직접 연결이 있으면 `lb/1`로, 없으면 중계로 보낸다. ACK는 두 길 모두 이 보내기 창구로 들어온다.
+         * 설정 스위치([PageHandoffPrefs.enabled])는 보낼 때마다 읽는다.
+         */
+        private fun openHandoff() {
+            val rl = relay!!
+            val sender = PageHandoffSender(
+                direct = object : DirectPort {
+                    override fun isConnected(deviceId: String) = manager.isDirectConnected(deviceId)
+                    override fun send(deviceId: String, type: MsgType, body: ByteArray) = manager.sendFrame(deviceId, type, body)
+                },
+                relay = object : RelayPort {
+                    override fun isConnected(deviceId: String) = rl.isPeerConnected(deviceId)
+                    override fun send(deviceId: String, type: MsgType, body: ByteArray) = rl.sendFeatureFrame(deviceId, type, body)
+                },
+                peerFeatures = { id -> if (manager.isDirectConnected(id)) manager.peerInfo(id)?.features else rl.peerInfo(id)?.features },
+                enabled = { PageHandoffPrefs.enabled(app) },
+                clock = LinkClock { android.os.SystemClock.elapsedRealtime() },
+                onResult = { host, r ->
+                    // 주소 전체는 남기지 않는다(사이트 이름만). 보내지 않은 결과(주소 오류·꺼짐)는 기록하지 않는다.
+                    if (r.outcome != HandoffOutcome.INVALID_URL && r.outcome != HandoffOutcome.DISABLED) {
+                        runCatching { PageHandoffPrefs.addHistory(app, System.currentTimeMillis(), r.outcome, host) }
+                    }
+                },
+            )
+            handoff = sender
+            manager.frameHandler = LinkFrameHandler { id, t, h, b -> sender.onFrame(id, t, h, b) }
+            rl.frameHandler = RelayFrameHandler { id, t, h, b -> sender.onFrame(id, t, h, b) }
         }
 
         /**
@@ -310,6 +391,7 @@ object LinkRuntime {
                 localInfo = {
                     LinkManager.deviceInfo(
                         deviceId, AppServices.deviceName(app), Platform.ANDROID, "Android ${Build.VERSION.RELEASE}", BuildConfig.VERSION_NAME,
+                        features = FEATURES,
                     ).copy(relayEnabled = true)
                 },
                 requestIds = store.requestIdCounter(),

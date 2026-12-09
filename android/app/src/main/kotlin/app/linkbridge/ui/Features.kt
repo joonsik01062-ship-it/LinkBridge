@@ -45,16 +45,11 @@ object Features {
             special = SpecialAccess.SCREEN_CAPTURE_CONSENT,
         ),
         FeatureSpec(
-            "handoff", R.string.feature_handoff, R.string.feature_handoff_desc, available = false, lanOnly = true,
-            special = SpecialAccess.ACCESSIBILITY,
-        ),
-        FeatureSpec(
             "photo", R.string.feature_photo, R.string.feature_photo_desc, available = false, lanOnly = true,
             permissions = { sdk ->
                 if (sdk >= Build.VERSION_CODES.TIRAMISU) listOf(Manifest.permission.READ_MEDIA_IMAGES)
                 else listOf(Manifest.permission.READ_EXTERNAL_STORAGE)
             },
         ),
-        FeatureSpec("pagepush", R.string.feature_pagepush, R.string.feature_pagepush_desc, available = false),
     )
 }

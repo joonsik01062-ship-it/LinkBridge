@@ -109,11 +109,11 @@ class RelayEngineTest {
         await(what = "expired deleted") { inboxEmpty() }
         assertEquals(2, seen.size)
 
-        // 현재 key_epoch와 다르면 폐기, 모르는 보낸 사람 폐기, LAN 전용·PING·정체 불명 유형은 처리하지 않고 삭제
+        // 현재 key_epoch와 다르면 폐기, 모르는 보낸 사람 폐기, 직접 전용(전화)·PING·정체 불명 유형은 처리하지 않고 삭제
         assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.CLIPBOARD_UPDATE, body, requestId = 700), keyEpoch = 2)))
         val stranger = newId()
         assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.CLIPBOARD_UPDATE, body, requestId = 701), from = stranger)))
-        assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.PAGE_HANDOFF, body, requestId = 702))))
+        assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.CALL_STATE, body, requestId = 702))))
         assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.PING, """{"nonce":"abcd"}""".toByteArray(), requestId = 703))))
         // 헤더의 sender_id가 AAD의 보낸 사람과 다르면(위조) 폐기
         assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.CLIPBOARD_UPDATE, body, requestId = 704, sender = Bytes.uuidToBytes(stranger)))))

@@ -1,0 +1,293 @@
+{
+ "_설명": "PAGE_HANDOFF URL 검증 시험 표. 노트북(core page_handoff::validate_url)도 같은 표로 같은 결과여야 한다. problem은 거부 이유 이름(Kotlin PageHandoff.UrlProblem). 길이 경계(4096바이트)는 표가 아니라 시험 코드가 만든다.",
+ "cases": [
+  {
+   "name": "https 기본",
+   "url": "https://example.com/",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "http 기본",
+   "url": "http://example.com",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "경로·질의·조각",
+   "url": "https://www.youtube.com/watch?v=abc123&t=30s#top",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "대문자 스킴",
+   "url": "HTTPS://Example.COM/Path",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "섞인 대소문자 스킴",
+   "url": "hTtP://example.com",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "포트",
+   "url": "http://localhost:8080/x",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "IPv4",
+   "url": "http://192.168.0.10/",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "IPv6",
+   "url": "http://[::1]:3000/",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "한글 경로",
+   "url": "https://ko.wikipedia.org/wiki/한국",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "퍼센트 인코딩",
+   "url": "https://example.com/a%20b?q=%EA%B0%80",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "물음표 바로 뒤",
+   "url": "https://example.com?x=1",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "조각 바로 뒤",
+   "url": "https://example.com#x",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "@ 는 경로에서 허용",
+   "url": "https://example.com/@user/post",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "@ 는 질의에서 허용",
+   "url": "https://example.com/?email=a@b.com",
+   "ok": true,
+   "problem": null
+  },
+  {
+   "name": "빈 문자열",
+   "url": "",
+   "ok": false,
+   "problem": "EMPTY"
+  },
+  {
+   "name": "스킴 없음",
+   "url": "example.com/page",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "ftp",
+   "url": "ftp://example.com/",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "javascript",
+   "url": "javascript:alert(1)",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "file",
+   "url": "file:///etc/passwd",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "intent",
+   "url": "intent://scan/#Intent;scheme=zxing;end",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "data",
+   "url": "data:text/html,<b>x</b>",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "슬래시 하나",
+   "url": "http:/example.com",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "스킴 앞 글자",
+   "url": "xhttp://example.com",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "스킴 앞 공백",
+   "url": " http://example.com",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "스킴만 있는 상대 경로",
+   "url": "//example.com/x",
+   "ok": false,
+   "problem": "BAD_SCHEME"
+  },
+  {
+   "name": "공백 포함",
+   "url": "https://example.com/a b",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "끝 공백",
+   "url": "https://example.com/ ",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "탭",
+   "url": "https://example.com/\ta",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "줄바꿈",
+   "url": "https://example.com/\nfoo",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "캐리지 리턴",
+   "url": "https://example.com/\rfoo",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "NUL",
+   "url": "https://example.com/\u0000",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "DEL",
+   "url": "https://example.com/",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "C1 제어",
+   "url": "https://example.com/",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "줄 구분자",
+   "url": "https://example.com/ x",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "줄바꿈 없는 공백",
+   "url": "https://example.com/ x",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "전각 공백",
+   "url": "https://example.com/　x",
+   "ok": false,
+   "problem": "CONTROL_OR_SPACE"
+  },
+  {
+   "name": "사용자 정보",
+   "url": "https://user:pass@example.com/",
+   "ok": false,
+   "problem": "USERINFO"
+  },
+  {
+   "name": "사용자만",
+   "url": "https://user@example.com/",
+   "ok": false,
+   "problem": "USERINFO"
+  },
+  {
+   "name": "속이기: 앞이 진짜처럼",
+   "url": "https://good.com@evil.com/",
+   "ok": false,
+   "problem": "USERINFO"
+  },
+  {
+   "name": "역슬래시 속이기",
+   "url": "https://evil.com\\@good.com/",
+   "ok": false,
+   "problem": "USERINFO"
+  },
+  {
+   "name": "역슬래시 권한부",
+   "url": "https://example.com\\x",
+   "ok": false,
+   "problem": "USERINFO"
+  },
+  {
+   "name": "호스트 없음",
+   "url": "http://",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "호스트 없음 경로",
+   "url": "http:///x",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "호스트 없음 포트만",
+   "url": "http://:80/",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "호스트 없음 질의",
+   "url": "https://?x=1",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "호스트 없음 조각",
+   "url": "https://#x",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "빈 IPv6 괄호",
+   "url": "http://[]/",
+   "ok": false,
+   "problem": "NO_HOST"
+  },
+  {
+   "name": "닫히지 않은 IPv6",
+   "url": "http://[::1/",
+   "ok": false,
+   "problem": "NO_HOST"
+  }
+ ]
+}

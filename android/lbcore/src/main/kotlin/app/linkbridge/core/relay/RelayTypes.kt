@@ -121,3 +121,20 @@ object RelayLimits {
     const val CT_MAX_CHARS = 90_000
     const val EXP_MAX_AHEAD_MS = 90_000_000L
 }
+
+enum class RelaySendResult { OK, NOT_CONNECTED, ROUTE_NOT_ALLOWED, QUOTA, NETWORK, DENIED, NO_KEY, TOO_LARGE }
+
+/**
+ * 중계(Firebase)로 주고받을 수 있는 유형 표(규격 6.6). **직접 연결 전용**은 아래 [LAN_ONLY]뿐이다: 전화·화면 영상·등록 절차·PING/PONG.
+ * 작업 이어하기(PAGE_HANDOFF 0x0302, PAGE_HANDOFF_ACK 0x0303)는 10차 결정 2로 **중계 허용**이다(주소는 수십 바이트, 종단 간 암호화).
+ */
+object RelayRoutes {
+    val LAN_ONLY: Set<MsgType> = setOf(
+        MsgType.CALL_STATE, MsgType.CALL_ACTION, MsgType.CALL_DIAL,
+        MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS, MsgType.SCREEN_DATA,
+        MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
+        MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
+    )
+
+    fun allowed(t: MsgType): Boolean = t !in LAN_ONLY
+}

@@ -34,6 +34,32 @@ class FakeClock(start: Long = 1_000_000) : LinkClock {
     fun advance(ms: Long) { t.addAndGet(ms) }
 }
 
+/**
+ * 가짜 시계 + "시계를 읽는 스레드를 붙잡는" 장치. 깊은 잠에서 깨는 경우처럼 **소켓에 답이 이미 와 있는 채로 시계가 한꺼번에 흐른** 상황을
+ * 시간 맞추기 없이 만든다: [hold]로 세션 스레드가 시계를 읽다가 멈추게 하고, 그동안 답을 보내고 [advance]한 뒤 [release]한다.
+ */
+class GatedClock(start: Long = 1_000_000) : LinkClock {
+    private val t = AtomicLong(start)
+    @Volatile private var gate: java.util.concurrent.CountDownLatch? = null
+    @Volatile private var entered: java.util.concurrent.CountDownLatch? = null
+    override fun nowMs(): Long {
+        val g = gate
+        if (g != null) { entered?.countDown(); g.await() }
+        return t.get()
+    }
+    fun advance(ms: Long) { t.addAndGet(ms) }
+
+    /** 다음에 시계를 읽는 스레드가 붙잡힐 때까지 기다린다(10초). */
+    fun hold() {
+        val e = java.util.concurrent.CountDownLatch(1)
+        entered = e
+        gate = java.util.concurrent.CountDownLatch(1)
+        check(e.await(10, java.util.concurrent.TimeUnit.SECONDS)) { "시계를 읽는 스레드가 없다" }
+    }
+
+    fun release() { gate?.countDown(); gate = null }
+}
+
 /** 평문 소켓 채널(TLS 없이 세션의 프레임 처리만 시험할 때). */
 class PlainChannel(private val s: Socket, override val peerSpki: ByteArray = ByteArray(91)) : PairChannel {
     override val exporter: ByteArray = ByteArray(32)

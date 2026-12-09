@@ -56,6 +56,25 @@
             </intent-filter>
         </activity>
 
+        <!--
+          공유 메뉴(브라우저·유튜브 등의 [공유])에 "노트북에서 열기 (LinkBridge)"가 나오게 한다. 화면 없이 곧 끝나는 투명 창이고,
+          공유한 글에서 http/https 주소 하나를 뽑아 연결된 노트북으로 보낸다. 최근 앱 목록에는 남기지 않는다.
+        -->
+        <activity
+            android:name=".ShareReceiverActivity"
+            android:label="@string/share_target_label"
+            android:theme="@style/Theme.LinkBridge.Share"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <!-- 상시 연결 서비스: 알림 1개를 띄우는 포그라운드 서비스(connectedDevice). 시스템이 켜는 일은 없고 앱·부팅 수신기만 켠다. -->
         <service
             android:name=".link.LinkService"

@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  * PING 타임아웃은 가짜 시계로 확인한다.
  */
 class LinkSessionTest {
-    private val clock = FakeClock()
+    private val clock = GatedClock()
     private val peer: PairedDevice = registeredPeer()
     private val myId = java.util.UUID.randomUUID().toString()
     private var policy = PingPolicy.ACTIVE
@@ -285,8 +285,11 @@ class LinkSessionTest {
         // 시계가 흘렀어도 소켓에 PONG이 이미 와 있으면 살아 있는 연결이다(읽어 본 뒤에 판정한다).
         val r = established()
         val ping = r.raw.readUntil(MsgType.PING)
+        // 세션 스레드가 시계를 읽다 멈춘 사이에 PONG이 소켓에 도착하고 시계가 흐른다(시간 맞추기 없이 "이미 와 있는" 상황을 만든다).
+        clock.hold()
         r.raw.sendJson(MsgType.PONG, obj("nonce" to jstr(ping.str("nonce")!!), "in_reply_to" to jstr(ping.rid.toString())), response = true)
         clock.advance(300_000)
+        clock.release()
         waitUntil(what = "PONG 처리") { r.hooks.pongs.isNotEmpty() }
         Thread.sleep(80)
         assertFalse(r.result.isDone)

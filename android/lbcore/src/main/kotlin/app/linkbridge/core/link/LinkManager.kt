@@ -4,6 +4,8 @@ import app.linkbridge.core.AppMode
 import app.linkbridge.core.DeviceInfo
 import app.linkbridge.core.ErrorCode
 import app.linkbridge.core.Frame
+import app.linkbridge.core.Header
+import app.linkbridge.core.MsgType
 import app.linkbridge.core.PairChannel
 import app.linkbridge.core.PairStore
 import app.linkbridge.core.PairedDevice
@@ -32,6 +34,11 @@ interface LinkListener {
 
     /** mDNS 탐색을 처음부터 다시 시작해야 한다(주소를 버렸거나 인증서가 안 맞는 광고를 만났을 때). */
     fun onDiscoveryRestart() {}
+}
+
+/** 직접 연결로 받은 기능 프레임(PAGE_HANDOFF·ACK)을 넘겨받을 곳. 세션의 읽기 스레드에서 불린다: 오래 막지 말 것. */
+fun interface LinkFrameHandler {
+    fun onFrame(peerId: String, type: MsgType, header: Header, body: ByteArray)
 }
 
 /** 발신 연결을 만든다(블로킹). 시험에서는 가짜로 바꿔 끼운다. */
@@ -135,6 +142,9 @@ class LinkManager(
         var failures = 0
         var nextAttemptAt = 0L
     }
+
+    /** 기능 프레임(PAGE_HANDOFF·ACK)을 받을 곳. 없으면 세션이 5003으로 답하거나 버린다. 읽기 스레드에서 불린다. */
+    @Volatile var frameHandler: LinkFrameHandler? = null
 
     private val lock = Any()
     private val ctls = LinkedHashMap<String, Ctl>()
@@ -562,6 +572,23 @@ class LinkManager(
         }
     }
 
+    // ───────────────────────── 기능 프레임 보내기 ─────────────────────────
+
+    /** [deviceId]와 DEVICE_INFO 교환이 끝난 직접 연결이 있는가. */
+    fun isDirectConnected(deviceId: String): Boolean = synchronized(lock) { ctls[deviceId.lowercase()]?.session?.isEstablished == true }
+
+    /** 직접 연결된 상대의 DEVICE_INFO(없으면 null). 협상된 기능을 보는 데 쓴다. */
+    fun peerInfo(deviceId: String): DeviceInfo? = synchronized(lock) { ctls[deviceId.lowercase()]?.session?.peerInfo }
+
+    /**
+     * 직접 연결로 기능 프레임([LinkFrames.OUT])을 보낸다. 연결이 없거나 쓰기가 실패하면 false. 호출 스레드에서 쓰고(막히면 쓰기 워치독이
+     * 30초 안에 연결을 닫는다) 메인 스레드에서는 부르지 말 것.
+     */
+    fun sendFrame(deviceId: String, type: MsgType, body: ByteArray, response: Boolean = false): Boolean {
+        val s = synchronized(lock) { ctls[deviceId.lowercase()]?.session } ?: return false
+        return s.sendFrame(type, body, response) != null
+    }
+
     // ───────────────────────── 세션 알림 ─────────────────────────
 
     private val hooks = object : LinkSessionHooks {
@@ -597,6 +624,13 @@ class LinkManager(
             old?.let { o -> workers.execute { o.close("duplicate") } }
             loser?.let { l -> workers.execute { l.close("duplicate") } }
             publish()
+        }
+
+        override fun onFrame(session: LinkSession, type: MsgType, header: Header, payload: ByteArray): Boolean {
+            val dev = session.peer ?: return false
+            val h = frameHandler ?: return false
+            h.onFrame(dev.deviceId.lowercase(), type, header, payload)
+            return true
         }
 
         override fun onUnpair(session: LinkSession, msg: UnpairMsg): ReceivedUnpair {
@@ -720,15 +754,15 @@ class LinkManager(
         /** 기기별 주소 후보 상한(3.3). */
         const val MAX_CANDIDATES = 4
 
-        /** 이 기기의 DEVICE_INFO를 만든다(연결마다 새 session_nonce). 아직 협상된 기능이 없어 `features`는 비어 있다. */
+        /** 이 기기의 DEVICE_INFO를 만든다(연결마다 새 session_nonce). `features`는 기본이 비어 있고, 앱이 지원하는 기능 이름을 넘긴다(예: `page_handoff`). */
         fun deviceInfo(
             deviceId: String, name: String, platform: Platform, osVersion: String?, appVersion: String,
-            random: SecureRandom = SecureRandom(),
+            random: SecureRandom = SecureRandom(), features: List<String> = emptyList(),
         ): DeviceInfo = DeviceInfo(
             deviceId = deviceId, name = name, platform = platform, osVersion = osVersion, appVersion = appVersion,
             protoMin = 1, protoMax = 1,
             sessionNonce = Base64.getEncoder().encodeToString(ByteArray(16).also { random.nextBytes(it) }),
-            features = emptyList(), maxParallelTransfers = 4, chunkSizeMax = Frame.MAX_CHUNK_DATA.toLong(),
+            features = features, maxParallelTransfers = 4, chunkSizeMax = Frame.MAX_CHUNK_DATA.toLong(),
             relayEnabled = false, mode = AppMode.ALL_DEVICES,
         )
     }

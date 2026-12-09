@@ -728,7 +728,7 @@ class RelayEngine(
         noteDecryptSuccess(from)
         // 재전송 판정(6.7): (ke, request_id)가 마지막 처리값보다 커야 한다.
         if (!RelayCrypto.isFresh(local.lastSeen(from), ke, h.requestId.toULong())) return Outcome.DROPPED
-        if (isLanOnly(type)) return Outcome.DROPPED // 6.6: 전화·화면·작업 이어하기는 중계 불가
+        if (!RelayRoutes.allowed(type)) return Outcome.DROPPED // 6.6: 전화·화면은 중계 불가(작업 이어하기는 10차 결정 2로 허용)
         when (type) {
             MsgType.DEVICE_INFO -> onPeerInfo(from, h, body)
             MsgType.ERROR -> log("relay: peer error frame")
@@ -736,15 +736,6 @@ class RelayEngine(
         }
         runCatching { local.recordSeen(from, ke, h.requestId.toULong()) }
         return Outcome.DONE
-    }
-
-    private fun isLanOnly(t: MsgType) = when (t) {
-        MsgType.CALL_STATE, MsgType.CALL_ACTION, MsgType.CALL_DIAL, MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK,
-        MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS, MsgType.SCREEN_DATA,
-        MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
-        MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
-        -> true
-        else -> false
     }
 
     private fun noteDecryptFailure(from: String) {
@@ -873,6 +864,33 @@ class RelayEngine(
     }
 
     internal enum class SendResult { OK, QUOTA, NETWORK, DENIED, NO_KEY, TOO_LARGE }
+
+    /** 이 기기와 중계로 DEVICE_INFO 교환이 끝나 연결로 보는 상태인가(사용자에게 보낼 수 있는 길이 열려 있다). */
+    fun isPeerConnected(peerId: String): Boolean = synchronized(lock) {
+        val p = peersRt[peerId.lowercase()] ?: return@synchronized false
+        isConnected(p, clock.nowMs())
+    }
+
+    /** 중계로 받아 둔 상대의 DEVICE_INFO(없으면 null). */
+    fun peerInfo(peerId: String): DeviceInfo? = synchronized(lock) { peersRt[peerId.lowercase()]?.peerInfo }
+
+    /**
+     * 기능 프레임(작업 이어하기 등, [RelayRoutes]가 허용하는 유형)을 중계로 보낸다. 중계가 연결 상태가 아니면 보내지 않고
+     * [RelaySendResult.NOT_CONNECTED]. 소형 사용량(건수·바이트)은 일반 메시지와 똑같이 센다(한도에 닿으면 [RelaySendResult.QUOTA]).
+     * 네트워크를 쓰므로 메인 스레드에서 부르지 말 것.
+     */
+    fun sendFeatureFrame(peerId: String, type: MsgType, body: ByteArray): RelaySendResult {
+        if (!RelayRoutes.allowed(type)) return RelaySendResult.ROUTE_NOT_ALLOWED
+        if (!running || !isPeerConnected(peerId)) return RelaySendResult.NOT_CONNECTED
+        return when (sendFrame(peerId.lowercase(), type, body)) {
+            SendResult.OK -> RelaySendResult.OK
+            SendResult.QUOTA -> RelaySendResult.QUOTA
+            SendResult.NETWORK -> RelaySendResult.NETWORK
+            SendResult.DENIED -> RelaySendResult.DENIED
+            SendResult.NO_KEY -> RelaySendResult.NO_KEY
+            SendResult.TOO_LARGE -> RelaySendResult.TOO_LARGE
+        }
+    }
 
     /** 프레임 하나를 종단 암호화해 [peerId]의 inbox에 올린다. 소형 한도·키·크기를 확인한다. */
     internal fun sendFrame(peerId: String, type: MsgType, body: ByteArray): SendResult {

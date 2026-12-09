@@ -33,6 +33,24 @@ interface LinkSessionHooks {
 
     /** PONG을 받았다([rttMs]는 가짜 시계 기준일 수 있다). */
     fun onPong(session: LinkSession, rttMs: Long) {}
+
+    /**
+     * [LinkFrames.IN] 허용 목록의 기능 프레임(PAGE_HANDOFF, PAGE_HANDOFF_ACK)을 받았다. 처리했으면 true.
+     * false(기본)이면 세션이 "협상되지 않은 기능"으로 보고 요청에는 5003으로 답한다.
+     */
+    fun onFrame(session: LinkSession, type: MsgType, header: Header, payload: ByteArray): Boolean = false
+}
+
+/**
+ * `lb/1` 연결(인증 뒤)에서 기능 프레임을 주고받는 허용 목록. 중계의 허용 목록은 [app.linkbridge.core.relay.RelayRoutes]에 따로 있고,
+ * 작업 이어하기(PAGE_HANDOFF·ACK)는 직접과 중계 모두에서 허용이다(10차 결정 2, 규격 6.6 개정).
+ */
+object LinkFrames {
+    /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK)
+
+    /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK)
 }
 
 /**
@@ -139,6 +157,15 @@ class LinkSession(
         } finally {
             writeLock.unlock()
         }
+    }
+
+    /**
+     * 기능 프레임([LinkFrames.OUT])을 보낸다. DEVICE_INFO 교환이 끝난 연결에서만 되고, 목록에 없는 유형이나 닫힌 연결이면
+     * 보내지 않고 null. 성공하면 보낸 request_id. 쓰기 오류는 연결을 닫지 않고 null(읽기 스레드가 끊김을 알아챈다).
+     */
+    fun sendFrame(type: MsgType, body: ByteArray, response: Boolean = false): Long? {
+        if (type !in LinkFrames.OUT || !isEstablished || closeRequested.get()) return null
+        return try { send(type, body, response) } catch (e: IOException) { null }
     }
 
     /** ERROR는 응답 비트를 켜고 `in_reply_to`를 싣는다(대상 요청이 없으면 0, 결정 F). */
@@ -411,6 +438,7 @@ class LinkSession(
                 return null
             }
             else -> {
+                if (f.type in LinkFrames.IN && runCatching { hooks.onFrame(this, f.type, h, f.payload) }.getOrDefault(false)) return null
                 // 협상된 기능이 아직 없다: 알려진 유형은 처리하지 않는다. 데이터 프레임과 응답 프레임은 말없이 버리고,
                 // 요청에는 5003(지원 안 함)으로 답한다(노트북 쪽과 같다). 연결은 유지한다.
                 if (!f.type.isData && !h.isResponse) {
