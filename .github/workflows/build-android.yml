@@ -37,12 +37,17 @@ jobs:
         if: steps.chk.outputs.has == 'true'
         run: cargo build -p lb-net --example peer_cli --example pair_cli --example link_cli --features open-pin-test
         working-directory: desktop
+      - name: relay_mock(중계 모의 서버) 빌드
+        if: steps.chk.outputs.has == 'true'
+        run: cargo build -p lb-net --example relay_mock --features relay-mock
+        working-directory: desktop
       - name: peer_cli·pair_cli·link_cli 존재 확인
         if: steps.chk.outputs.has == 'true'
         run: |
           test -x desktop/target/debug/examples/peer_cli
           test -x desktop/target/debug/examples/pair_cli
           test -x desktop/target/debug/examples/link_cli
+          test -x desktop/target/debug/examples/relay_mock
       - name: 테스트 + 디버그 빌드
         if: steps.chk.outputs.has == 'true'
         run: |
@@ -53,6 +58,7 @@ jobs:
           LB_PEER_CLI: ${{ github.workspace }}/desktop/target/debug/examples/peer_cli
           LB_PAIR_CLI: ${{ github.workspace }}/desktop/target/debug/examples/pair_cli
           LB_LINK_CLI: ${{ github.workspace }}/desktop/target/debug/examples/link_cli
+          LB_RELAY_MOCK: ${{ github.workspace }}/desktop/target/debug/examples/relay_mock
       - uses: actions/upload-artifact@v4.6.2
         if: steps.chk.outputs.has == 'true'
         with:

@@ -60,6 +60,7 @@ import app.linkbridge.core.PairStage
 import app.linkbridge.core.PairedDevice
 import app.linkbridge.core.Platform
 import app.linkbridge.link.LinkRuntime
+import app.linkbridge.link.RelayRuntime
 import app.linkbridge.pair.PairViewModel
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -232,6 +233,7 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
                 DeviceStatusCard(
                     d, view, snap.networkAvailable, d.deviceId in vm.removing,
                     stringResource(platformLabel(d.platform)), onDelete = { deleting = d },
+                    relay = RelayRuntime.status.peers[d.deviceId.lowercase()],
                 )
             }
             item { Text(stringResource(R.string.pair_registered_note), style = MaterialTheme.typography.bodySmall) }

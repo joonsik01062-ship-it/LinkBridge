@@ -24,6 +24,13 @@ import app.linkbridge.core.link.LinkSnapshot
 import app.linkbridge.core.link.PingPolicy
 import app.linkbridge.core.link.TlsLinkConnector
 import app.linkbridge.core.link.UnpairOutcome
+import app.linkbridge.core.link.LinkState
+import app.linkbridge.core.DeviceInfo
+import app.linkbridge.core.relay.RelayEndpoints
+import app.linkbridge.core.relay.RelayEngine
+import app.linkbridge.core.relay.RelayListener
+import app.linkbridge.core.relay.RelayStatus
+import app.linkbridge.core.relay.UrlConnectionHttp
 import app.linkbridge.pair.AppServices
 import app.linkbridge.pair.DeviceIdentityKey
 import java.util.UUID
@@ -253,6 +260,8 @@ object LinkRuntime {
         lateinit var store: app.linkbridge.core.EncryptedFileStore
         lateinit var manager: LinkManager
         private var net: NetWatcher? = null
+        private var relay: RelayEngine? = null
+        private var internet: RelayRuntime.InternetWatcher? = null
         private var server: LinkServer? = null
         private var nsd: NsdLink? = null
         private var screenReceiver: BroadcastReceiver? = null
@@ -285,6 +294,40 @@ object LinkRuntime {
                 app, deviceId, identity.fingerprintHex.take(16), AppServices.deviceName(app), srv.port,
                 onEndpoint = { id, fp, host, port -> manager.onEndpoint(id, fp, host, port) },
             )
+            openRelay(deviceId)
+        }
+
+        /**
+         * 인터넷 중계(Firebase). 상시 연결 서비스와 **같은 수명**이다: 서비스가 도는 동안에만 동작하고, 앱을 닫아 서비스가 끝나면(설정 '앱을 닫으면
+         * 연결도 끄기') [stop]이 함께 끈다. 같은 Wi-Fi 직접 연결이 15초 넘게 안 되는 기기에만 쓰고, 직접이 되면 정리한다.
+         * 설정이 안 끝났거나 꺼져 있으면 아무것도 하지 않는다(네트워크 접속 없음).
+         */
+        private fun openRelay(deviceId: String) {
+            val rs = AppServices.relayStore(app)
+            val iw = RelayRuntime.InternetWatcher(app) { relay?.onNetworkChanged() }.also { internet = it }
+            relay = RelayEngine(
+                deviceId = deviceId, store = store, local = rs, http = UrlConnectionHttp(), endpoints = RelayEndpoints(),
+                localInfo = {
+                    LinkManager.deviceInfo(
+                        deviceId, AppServices.deviceName(app), Platform.ANDROID, "Android ${Build.VERSION.RELEASE}", BuildConfig.VERSION_NAME,
+                    ).copy(relayEnabled = true)
+                },
+                requestIds = store.requestIdCounter(),
+                directConnected = { id -> manager.snapshot().peers.any { it.state == LinkState.CONNECTED && it.deviceId.equals(id, ignoreCase = true) } },
+                networkAvailable = { iw.available },
+                listener = object : RelayListener {
+                    override fun onStatus(status: RelayStatus) {
+                        RelayRuntime.status = status
+                        // 서비스 알림은 연결 변화 훅으로 갱신한다: 인터넷 경로가 바뀌어도 알림 문구가 따라오게 한 번 더 알린다.
+                        synchronized(hookLock) { hook }?.let { h -> runCatching { h(manager.snapshot()) } }
+                    }
+                    override fun onPeerConnected(peerId: String, info: DeviceInfo, atWallMs: Long) {
+                        runCatching { store.recordConnected(peerId, atWallMs, info.appVersion) }
+                    }
+                },
+                clock = LinkClock { android.os.SystemClock.elapsedRealtime() }, // 깊은 잠 동안에도 흐르는 시계
+            )
+            RelayRuntime.engine = relay
         }
 
         fun start() {
@@ -292,6 +335,8 @@ object LinkRuntime {
             server!!.start()
             net!!.start()
             nsd!!.start()
+            internet?.start()
+            relay?.start()
             val rcv = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) { nsd?.setScreenOn(i.action == Intent.ACTION_SCREEN_ON) }
             }
@@ -306,6 +351,11 @@ object LinkRuntime {
         /** 열린 것만 모두 닫는다(어느 단계에서 실패했든). 각 단계의 예외가 다음 단계를 막지 않는다. */
         fun stop(reason: String?) {
             screenReceiver?.let { runCatching { app.unregisterReceiver(it) } }; screenReceiver = null
+            // 중계를 먼저 끈다(presence를 오프라인으로 쓰고 사용량을 반영하는 짧은 통신이 있다. 작업 스레드에서 불린다).
+            runCatching { relay?.stop() }
+            runCatching { internet?.stop() }
+            RelayRuntime.engine = null
+            RelayRuntime.status = RelayStatus.OFF
             runCatching { net?.stop() }
             runCatching { nsd?.stop() }
             if (::manager.isInitialized) runCatching { manager.stop(reason) }

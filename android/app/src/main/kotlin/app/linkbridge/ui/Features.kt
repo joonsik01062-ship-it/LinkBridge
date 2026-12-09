@@ -56,6 +56,5 @@ object Features {
             },
         ),
         FeatureSpec("pagepush", R.string.feature_pagepush, R.string.feature_pagepush_desc, available = false),
-        FeatureSpec("relay", R.string.feature_relay, R.string.feature_relay_desc, available = false),
     )
 }

@@ -1,0 +1,107 @@
+package app.linkbridge.core.relay
+
+import app.linkbridge.core.DeviceInfo
+import app.linkbridge.core.Header
+import app.linkbridge.core.MsgType
+
+/** 중계 전체 상태(화면의 '인터넷으로 연결' 카드와 서비스 알림용). */
+enum class RelayPhase {
+    /** 꺼져 있음: 설정이 안 끝났거나 스위치가 꺼져 있거나 서비스가 멈춤. */
+    OFF,
+
+    /** 켜져 있고 로그인 정보가 있지만 지금 중계가 필요한 기기가 없다(직접 연결이 되거나 아직 15초가 안 지남). */
+    IDLE,
+
+    /** 중계를 시작하는 중(로그인·수신 연결). */
+    CONNECTING,
+
+    /** 로그인됐고 수신 연결이 살아 있다. */
+    RUNNING,
+
+    /** 로그인이 거부됐다(비밀번호 바뀜 등). 사용자가 다시 로그인해야 한다. 직접 연결에는 영향 없음. */
+    NEEDS_LOGIN,
+
+    /** 이번 달 소형 한도에 도달해 멈췄다. */
+    QUOTA,
+
+    /** 인터넷에 연결되지 않았다. */
+    NO_INTERNET,
+
+    /** 서버가 응답하지 않는다(일시). */
+    SERVER_ERROR,
+
+    /** 로그인은 됐지만 이 계정에 데이터 접근 권한이 없다(보안 규칙의 계정과 다름) 또는 규칙이 쓰기를 거부했다. */
+    ACCESS_DENIED,
+}
+
+enum class RelayPeerState { NONE, CONNECTING, WAITING_PEER, CONNECTED, BLOCKED }
+
+enum class RelayPeerReason { NONE, PEER_NOT_ONLINE, EXCHANGING, NEEDS_LOGIN, QUOTA, NO_INTERNET, SERVER_ERROR, KEY_PROBLEM, ACCESS_DENIED }
+
+data class RelayPeerView(
+    val deviceId: String,
+    val state: RelayPeerState,
+    val reason: RelayPeerReason = RelayPeerReason.NONE,
+    val connectedSinceMs: Long? = null,
+)
+
+data class RelayUsageView(val month: String, val count: Long, val bytes: Long, val countLimit: Long, val bytesLimit: Long)
+
+data class RelayStatus(
+    val phase: RelayPhase,
+    val peers: Map<String, RelayPeerView> = emptyMap(),
+    val usage: RelayUsageView? = null,
+    /** 한도에 도달했을 때 초기화 시각(다음 달 1일 00:00 KST, 에포크 ms). */
+    val quotaResetAtMs: Long? = null,
+) {
+    companion object {
+        val OFF = RelayStatus(RelayPhase.OFF)
+    }
+}
+
+interface RelayListener {
+    fun onStatus(status: RelayStatus) {}
+
+    /** [peerId]와 중계로 DEVICE_INFO 교환이 끝나 연결로 올라섰다. */
+    fun onPeerConnected(peerId: String, info: DeviceInfo, atWallMs: Long) {}
+}
+
+/** 중계로 받은 DEVICE_INFO 외의 소형 프레임을 넘겨받을 곳(다음 단계의 클립보드·알림 등). 없으면 버리고 inbox에서 지운다. */
+fun interface RelayFrameHandler {
+    fun onFrame(peerId: String, type: MsgType, header: Header, body: ByteArray)
+}
+
+/** 시간 값 모음(시험에서 줄여 쓴다). 6.9가 나오면 그 값에 맞춘다. */
+data class RelayTiming(
+    /** 직접 연결이 안 된 채 이만큼 지나면 릴레이를 시작한다(확정 15초). */
+    val selectGraceMs: Long = 15_000,
+    val presenceIntervalMs: Long = 60_000,
+    val peerPollMs: Long = 30_000,
+    /** 상대 presence가 이 시간 안에 갱신돼야 '신선'. */
+    val presenceFreshMs: Long = 150_000,
+    /** 이 간격마다 DEVICE_INFO를 다시 보낸다(소형 한도 보호: 월 30,000건). */
+    val infoResendMs: Long = 1_800_000,
+    /** 상대 DEVICE_INFO가 이 시간 넘게 안 오면 연결로 보지 않는다. */
+    val infoTtlMs: Long = 3_600_000,
+    /** 첫 DEVICE_INFO에 답이 없을 때 다시 보내는 간격(차례로, 끝나면 [infoResendMs]). */
+    val infoRetryMs: List<Long> = listOf(30_000, 60_000, 120_000, 300_000),
+    /** 받은 DEVICE_INFO에 답하지 않는 최소 간격(주고받기가 끝없이 이어지지 않게). */
+    val infoReplyMinMs: Long = 20_000,
+    val tokenMarginMs: Long = 300_000,
+    val usageFlushMs: Long = 30_000,
+    val usageFlushBytes: Long = 5_000_000,
+    val sseReadTimeoutMs: Int = 75_000,
+    val messageTtlMs: Long = 3_600_000,
+    val backoffBaseMs: Long = 1_000,
+    val backoffMaxMs: Long = 60_000,
+)
+
+/** 규칙(`firebase/database.rules.json`)과 앱이 쓰는 한도. 규칙 파일과 같은 값이어야 한다(RelayRulesTest가 대조). */
+object RelayLimits {
+    const val SMALL_COUNT_LIMIT = 30_000L
+    const val SMALL_BYTES_LIMIT = 100_000_000L
+    const val SMALL_COUNT_RULE_MAX = 33_000L
+    const val SMALL_BYTES_RULE_MAX = 110_000_000L
+    const val CT_MAX_CHARS = 90_000
+    const val EXP_MAX_AHEAD_MS = 90_000_000L
+}

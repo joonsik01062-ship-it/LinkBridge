@@ -95,8 +95,15 @@ class LinkService : Service() {
 
     private fun statusText(s: LinkSnapshot): String {
         val connected = s.peers.filter { it.state == LinkState.CONNECTED }
+        // 같은 Wi-Fi 직접이 없고 인터넷(중계)으로 이어진 기기
+        val viaInternet = s.peers.filter { p ->
+            p.state != LinkState.CONNECTED &&
+                RelayRuntime.status.peers[p.deviceId.lowercase()]?.state == app.linkbridge.core.relay.RelayPeerState.CONNECTED
+        }
         return when {
             !s.running -> getString(R.string.link_notif_starting)
+            connected.isEmpty() && viaInternet.size == 1 -> getString(R.string.link_notif_connected_relay, viaInternet[0].name)
+            connected.isEmpty() && viaInternet.size > 1 -> getString(R.string.link_notif_connected_n, viaInternet.size)
             connected.size == 1 -> getString(R.string.link_notif_connected, connected[0].name)
             connected.size > 1 -> getString(R.string.link_notif_connected_n, connected.size)
             s.peers.isEmpty() && s.pending.isNotEmpty() -> getString(R.string.link_notif_delivering)

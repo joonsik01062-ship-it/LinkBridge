@@ -41,6 +41,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
     ) {
         item { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
         item { AlwaysOnCard(onOpenBattery) }
+        item { RelayCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
         items(Features.all, key = { it.id }) { FeatureRow(it) }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }

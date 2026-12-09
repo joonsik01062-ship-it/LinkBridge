@@ -28,6 +28,8 @@ tasks.test {
         "lb.vectors",
         rootProject.projectDir.parentFile.resolve("core/tests/vectors").absolutePath,
     )
+    // 보안 규칙 파일(firebase/database.rules.json): 중계 클라이언트가 쓰는 모든 노드가 이 규칙을 만족하는지 시험한다.
+    systemProperty("lb.rules", rootProject.projectDir.parentFile.resolve("firebase").absolutePath)
     testLogging {
         events("passed", "failed", "skipped")
         showStandardStreams = false

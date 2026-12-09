@@ -39,6 +39,9 @@ import app.linkbridge.core.link.AuthHint
 import app.linkbridge.core.link.LinkState
 import app.linkbridge.core.link.PeerEndReason
 import app.linkbridge.core.link.PeerView
+import app.linkbridge.core.relay.RelayPeerReason
+import app.linkbridge.core.relay.RelayPeerState
+import app.linkbridge.core.relay.RelayPeerView
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
 import java.text.SimpleDateFormat
@@ -157,13 +160,19 @@ private val timeFmt get() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
 @Composable
 fun DeviceStatusCard(
     d: PairedDevice, view: PeerView?, networkAvailable: Boolean, removing: Boolean,
-    platformLabel: String, onDelete: () -> Unit,
+    platformLabel: String, onDelete: () -> Unit, relay: RelayPeerView? = null,
 ) {
     val alwaysOn = LinkRuntime.alwaysOn
     val state = view?.state ?: LinkState.OFF
     val authBad = state != LinkState.CONNECTED && view != null && view.authHint != AuthHint.NONE
+    // 같은 Wi-Fi 직접 연결이 없을 때만 인터넷(중계) 경로를 보인다. 직접이 되면 항상 직접이다(상시 병행 없음).
+    val relayUp = state != LinkState.CONNECTED && relay?.state == RelayPeerState.CONNECTED
+    val relayTrying = state != LinkState.CONNECTED && !relayUp && relay != null &&
+        (relay.state == RelayPeerState.CONNECTING || relay.state == RelayPeerState.WAITING_PEER)
     val statusText = when {
-        authBad -> R.string.link_state_auth_failed
+        relayUp -> R.string.link_state_relay
+        authBad && !relayTrying -> R.string.link_state_auth_failed
+        relayTrying && state != LinkState.OFF -> R.string.link_state_connecting
         else -> when (state) {
             LinkState.CONNECTED -> R.string.link_state_connected
             LinkState.CONNECTING -> R.string.link_state_connecting
@@ -178,10 +187,28 @@ fun DeviceStatusCard(
         else -> null
     }
     // 연결 안 됨은 ⚪ + 이유 한 줄(노트북 화면과 같은 방식).
+    val relayHint: Int? = if (state == LinkState.CONNECTED || relayUp || relay == null) null else when (relay.state) {
+        RelayPeerState.NONE -> null
+        RelayPeerState.CONNECTING ->
+            if (relay.reason == RelayPeerReason.EXCHANGING) R.string.link_hint_relay_exchanging else R.string.link_hint_relay_connecting
+        RelayPeerState.WAITING_PEER -> R.string.link_hint_relay_peer_offline
+        RelayPeerState.CONNECTED -> null
+        RelayPeerState.BLOCKED -> when (relay.reason) {
+            RelayPeerReason.NEEDS_LOGIN -> R.string.link_hint_relay_relogin
+            RelayPeerReason.QUOTA -> R.string.link_hint_relay_quota
+            RelayPeerReason.NO_INTERNET -> R.string.link_hint_relay_nonet
+            RelayPeerReason.SERVER_ERROR -> R.string.link_hint_relay_server
+            RelayPeerReason.ACCESS_DENIED -> R.string.link_hint_relay_denied
+            RelayPeerReason.KEY_PROBLEM -> R.string.link_hint_relay_key
+            else -> null
+        }
+    }
     val hint: Int? = when {
         state == LinkState.CONNECTED -> null
+        relayUp -> null
         view?.authHint == AuthHint.PEER_REJECTS_US -> R.string.link_hint_rejects
         view?.authHint == AuthHint.WRONG_IDENTITY -> R.string.link_hint_wrong_identity
+        relayHint != null && alwaysOn -> relayHint // 인터넷 경로를 시도 중이거나 막힌 이유(더 도움이 되는 한 줄)
         state == LinkState.OFF -> when {
             !alwaysOn -> R.string.link_hint_off
             LinkRuntime.startFailure != null || LinkRuntime.startBlocked -> R.string.link_hint_start_failed
@@ -195,7 +222,7 @@ fun DeviceStatusCard(
     var helpOpen by remember { mutableStateOf(false) }
     val last = view?.lastConnectedMs
     val lastText = when {
-        state == LinkState.CONNECTED -> stringResource(R.string.link_last_now)
+        state == LinkState.CONNECTED || relayUp -> stringResource(R.string.link_last_now)
         last != null -> stringResource(R.string.link_last_at, timeFmt.format(Date(last)))
         else -> stringResource(R.string.link_last_never)
     }
