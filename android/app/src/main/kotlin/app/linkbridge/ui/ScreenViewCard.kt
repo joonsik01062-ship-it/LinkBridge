@@ -27,7 +27,7 @@ fun ScreenViewCard() {
             Text(stringResource(R.string.screenview_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.screenview_desc), style = MaterialTheme.typography.bodyMedium)
             Button(
-                onClick = { direct?.let { ctx.startActivity(ScreenViewerActivity.intent(ctx, it.deviceId, LinkRuntime.screenSupport(it.deviceId).second)) } },
+                onClick = { direct?.let { ctx.startActivity(ScreenViewerActivity.intent(ctx, it.deviceId, true)) } },
                 enabled = direct != null,
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(if (direct != null) R.string.screenview_start else R.string.screenview_none)) }
