@@ -10,6 +10,7 @@ pub mod frame;
 pub mod json;
 pub mod message;
 pub mod offer;
+pub mod page_handoff;
 pub mod pair_state;
 pub mod pairing;
 pub mod relay;

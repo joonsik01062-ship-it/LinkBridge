@@ -216,3 +216,15 @@
 - 손잡이: **오른쪽 가장자리, 얇고 반투명한 막대, 위치(왼/오른쪽·높이·투명도)는 설정에서 변경.** 폰 내비게이션은 **3버튼**(가장자리 제스처와 겹침 적음; 실기기에서 확인 필요).
 - 주소가 없는 앱(브라우저 아님): 4단계에서는 "주소가 없어요. 화면 영상으로 넘기기는 준비 중이에요" 안내만, 5단계(화면 영상)에서 실제 연결. 링크가 있는 앱(유튜브 등)은 앱의 [공유]→LinkBridge로 링크 전달(부가 수단).
 - (10차 결정 2) **페이지 주소 넘기기는 인터넷(Firebase 중계)으로도 보낸다**(규격 6.6·2.5의 "중계 불가(LAN만)" 확정을 고침: 주소는 수십 바이트라 한도 부담이 거의 없고 종단 간 암호화됨). 받은 주소는 **http/https만**, 신뢰하는 사이트는 **바로 열고, 처음 보는 사이트는 확인 창**(제안: [이번만 열기]/[이 사이트는 항상 열기]/[열지 않기]; "항상 열기"를 누른 도메인이 신뢰 목록에 쌓이고 설정에서 관리). 4단계는 **폰→노트북 한 방향(공유 메뉴·앱 안 보내기)**부터, 이어서 접근성 주소 읽기+손잡이, 노트북→폰·가장자리 탐지 순으로 나눠 만든다.
+
+## 4단계-1 공용 규칙 (규격·core 담당, 2026-12-09)
+노트북(Rust: `lb_core::page_handoff`를 그대로 사용)과 폰(Kotlin: 같은 규칙으로 포팅)이 같은 규칙을 쓴다. 기준 코드 `core/src/page_handoff.rs`(시험 22개). 규격은 2.5·6.6·10.1 5번(변경 이력 2026-12-09).
+- **경로**: PAGE_HANDOFF(0x0302)·ACK(0x0303)는 직접·중계 모두 가능(중계는 소형 메시지로 small 사용량에 포함). 신뢰 목록은 받는 기기 로컬 전용, 동기화·설정 키 없음.
+- **`validate_url(&str) -> Result<ValidUrl, UrlReject>`**: 검사 순서 고정: 길이 -> 빈 값 -> 제어문자 -> 공백 -> 스킴 -> 권한부(역슬래시, `@`, 호스트, 포트). `ValidUrl { url(받은 그대로), scheme(Http|Https), host(소문자, 끝 점 제거, IPv6는 `[..]`, IDN은 변환 안 함), port: Option<u16>, host_non_ascii }`, `trust_key()`.
+- **거부 사유 코드(`UrlReject::code()`)**: `empty`, `too_long`(4,096바이트 초과), `control_char`(제어문자·제로폭·방향 전환 문자), `whitespace`(앞뒤·유니코드 공백 포함), `bad_scheme`(http/https 아님, `scheme://` 모양 아님, `//evil`·`javascript:`·`file:`·`data:`), `no_host`, `user_info`(권한부에 `@`), `bad_host`(허용 밖 문자·빈 라벨·라벨 63/호스트 253 초과·역슬래시·`%`), `bad_port`(비어 있음·0·65535 초과·숫자 아님). 거부하면 열지 않고 ACK `shown=false`(ERROR 없음).
+- **`registrable_key(host) -> String`**: 소문자, 끝 점 하나 제거, 앞 `www.` 하나 제거(나머지가 비면 그대로). 공개 접미사 목록 없음: 정확히 같은 호스트만 같은 키(`m.example.com` != `example.com`). 포트·스킴 무관. `is_trusted(&ValidUrl, &[목록]) -> bool`(목록 항목도 같은 규칙으로 정규화해 비교).
+- **메시지**: `PageHandoff { handoff_id(UUID, 소문자로 정규화), url, title: Option, source(share_button|quick_tile|auto_accessibility|auto_browser_read), app: Option }`. `PageHandoff::parse(&[u8]) -> Result<_, ErrorCode>`(중복 키·형식 오류 Malformed, 필드 없음 MissingField, UUID·source 틀림 Malformed; title 300자 자르기+제어문자는 공백, app 128자; **URL은 파싱 때 검사하지 않음**), `encode()`(UUID·URL 검사 실패 시 Malformed), `validate()`, `ack(shown) -> PageHandoffAck`. `PageHandoffAck { handoff_id, shown }`: `parse`/`encode`.
+- **중복 방지 `HandoffDedup`**: `check(handoff_id, url, now_ms) -> New | DuplicateId | DuplicateUrl`. 같은 id는 한 번만(256개 기억, 메모리), 같은 URL(문자열 정확히 같음)은 처음 도착 후 60,000ms 안이면 DuplicateUrl. **URL 검사를 통과한 도착에만** 호출한다.
+- **종합 `evaluate(&PageHandoff, &trusted, &mut HandoffDedup, now_ms) -> HandoffDecision`**: `Reject{reason, ack(false)}` | `DuplicateId`(아무것도 안 함, ACK 없음) | `DuplicateUrl{ack(true)}` | `OpenNow{url}`(신뢰 도메인, 열고 ack(true)) | `AskUser{url}`(처음 보는 도메인: 확인 창 [이번만 열기]/[이 사이트는 항상 열기]/[열지 않기], 창을 띄우면 ack(true); "항상 열기"는 `url.trust_key()`를 로컬 목록에 추가).
+- **UI 주의**: 확인 창과 알림에는 호스트(`url.host`)를 눈에 띄게 보이고 `host_non_ascii`이면 경고한다. title은 일반 글자로만 표시(링크화 금지). 로그에 URL 전체를 남기지 않는다(10.2). 열기는 OS 기본 브라우저에 `ValidUrl.url`을 그대로 넘긴다.
+- **확인 못 함·한계**: Kotlin 포팅본은 아직 없다(같은 시험 입력으로 맞출 것). IDN punycode 변환·PSL·IP 숫자 변형 처리 없음, 맥→폰 자동 전송의 중계 사용 미정(`docs/OPEN_QUESTIONS_SPEC.md` F장 38~44).
