@@ -3,22 +3,19 @@ package app.linkbridge.core
 import java.util.Locale
 
 /**
- * 웹 페이지 넘기기(PAGE_HANDOFF 0x0302, PAGE_HANDOFF_ACK 0x0303)의 공용 규칙과 메시지 모양(규격 2.1, 4단계-1).
+ * 웹 페이지 넘기기(PAGE_HANDOFF 0x0302, PAGE_HANDOFF_ACK 0x0303)의 공용 규칙과 메시지 모양(규격 2.1·2.5, 4단계-1).
  * 순수 JVM 코드이고 안드로이드 API를 쓰지 않는다.
  *
- * **URL 규칙**(규격 PAGE_HANDOFF 설명, 노트북 `core::page_handoff::validate_url`과 같은 결과여야 한다):
- * 1. 비어 있으면 거부.
- * 2. UTF-8로 4096바이트를 넘으면 거부.
- * 3. 제어 문자(U+0000~001F, U+007F, U+0080~009F)와 모든 공백(ASCII 공백·탭·줄바꿈, 유니코드 공백·구분자, 줄 바꿈 U+2028/2029)이 하나라도 있으면 거부.
- * 4. 스킴은 `http` 또는 `https`(대소문자 무시) 다음 `://`. 그 밖의 스킴(javascript:, file:, intent:, data: 등)은 거부.
- * 5. 권한부(`://` 뒤 첫 `/`·`?`·`#` 앞까지)에 `@`가 있으면(user:pass@) 거부, 역슬래시(`\`)가 있어도 거부(브라우저는 `/`로 읽는다).
- * 6. 호스트가 비어 있으면(`http://`, `http:///x`, `http://:80`, `http://[]`) 거부.
- * 7. 포트는 보지 않는다(받는 쪽 브라우저가 판단). 주소를 고쳐 쓰지도 않는다(보낼 때 원문 그대로).
+ * **URL 검사는 노트북과 같은 결과여야 한다**: `core/src/page_handoff.rs`의 `validate_url`을 그대로 옮겼다(docs/STATE.md "4단계-1 공용 규칙").
+ * 검사 순서(고정): 길이(UTF-8 4096바이트 초과) -> 빈 값 -> 제어문자(Cc, 제로폭·방향 전환·소프트 하이픈) -> 공백(유니코드 공백 포함) ->
+ * 스킴(`http`/`https` 대소문자 무시 + `://`) -> 권한부(`/?#` 앞까지: 역슬래시 -> bad_host, `@` -> user_info, 호스트 비어 있음 -> no_host,
+ * 호스트 모양 -> bad_host, 포트 1~65535 -> bad_port). 주소를 고쳐 쓰지 않는다(보낼 때 원문 그대로).
+ * 같은 입력 표는 `android/lbcore/src/test/resources/page_handoff_url_vectors.json`(core 시험의 입력을 옮긴 것)이다.
  */
 object PageHandoff {
     const val MAX_URL_BYTES = 4096
     const val MAX_TITLE_CHARS = 300
-    const val MAX_APP_CHARS = 100
+    const val MAX_APP_CHARS = 128
 
     /** `source` 값(규격). 이 조각은 `share_button`만 쓴다. */
     const val SOURCE_SHARE_BUTTON = "share_button"
@@ -27,53 +24,137 @@ object PageHandoff {
     /** DEVICE_INFO.features 이름. */
     const val FEATURE = "page_handoff"
 
-    enum class UrlProblem { EMPTY, TOO_LONG, BAD_SCHEME, CONTROL_OR_SPACE, USERINFO, NO_HOST }
-
-    /** [problem]이 null이면 통과. */
-    class UrlCheck(val problem: UrlProblem?) {
-        val ok: Boolean get() = problem == null
-        override fun toString() = problem?.name ?: "OK"
+    /** 거부 사유. [code]는 core `UrlReject::code()`와 같은 문자열이다. */
+    enum class UrlProblem(val code: String) {
+        EMPTY("empty"), TOO_LONG("too_long"), CONTROL_CHAR("control_char"), WHITESPACE("whitespace"), BAD_SCHEME("bad_scheme"),
+        NO_HOST("no_host"), USER_INFO("user_info"), BAD_HOST("bad_host"), BAD_PORT("bad_port"),
     }
 
-    fun validateUrl(url: String): UrlCheck = UrlCheck(problemOf(url))
+    /** 검사를 통과한 주소. [url]은 받은 그대로, [host]는 소문자(끝 점 하나 제거, IPv6는 `[..]`, IDN은 변환 안 함). */
+    class ValidUrl(val url: String, val https: Boolean, val host: String, val port: Int?, val hostNonAscii: Boolean)
 
-    private fun problemOf(url: String): UrlProblem? {
-        if (url.isEmpty()) return UrlProblem.EMPTY
-        if (url.toByteArray(Charsets.UTF_8).size > MAX_URL_BYTES) return UrlProblem.TOO_LONG
-        var i = 0
-        while (i < url.length) {
-            val cp = url.codePointAt(i)
-            if (isControlOrSpace(cp)) return UrlProblem.CONTROL_OR_SPACE
-            i += Character.charCount(cp)
+    /** [problem]이 null이면 통과([valid]가 있다). */
+    class UrlCheck(val problem: UrlProblem?, val valid: ValidUrl? = null) {
+        val ok: Boolean get() = problem == null
+        override fun toString() = problem?.code ?: "ok"
+    }
+
+    private class Reject(val problem: UrlProblem) : Exception(null, null, false, false)
+
+    fun validateUrl(url: String): UrlCheck = try {
+        UrlCheck(null, check(url))
+    } catch (r: Reject) {
+        UrlCheck(r.problem)
+    }
+
+    private fun check(input: String): ValidUrl {
+        if (input.toByteArray(Charsets.UTF_8).size > MAX_URL_BYTES) throw Reject(UrlProblem.TOO_LONG)
+        if (input.isEmpty()) throw Reject(UrlProblem.EMPTY)
+        forEachCodePoint(input) { if (isControl(it) || isInvisibleFormat(it)) throw Reject(UrlProblem.CONTROL_CHAR) }
+        forEachCodePoint(input) { if (isUnicodeWhiteSpace(it)) throw Reject(UrlProblem.WHITESPACE) }
+        // 스킴: 첫 ':' 앞이 http/https(ASCII 대소문자 무시), 뒤가 "//"
+        val colon = input.indexOf(':')
+        if (colon < 0) throw Reject(UrlProblem.BAD_SCHEME)
+        val schemeText = input.substring(0, colon)
+        val https = when {
+            asciiEqIgnoreCase(schemeText, "http") -> false
+            asciiEqIgnoreCase(schemeText, "https") -> true
+            else -> throw Reject(UrlProblem.BAD_SCHEME)
         }
-        val lower = url.lowercase(Locale.ROOT)
-        val rest = when {
-            lower.startsWith("https://") -> url.substring(8)
-            lower.startsWith("http://") -> url.substring(7)
-            else -> return UrlProblem.BAD_SCHEME
-        }
+        val afterColon = input.substring(colon + 1)
+        if (!afterColon.startsWith("//")) throw Reject(UrlProblem.BAD_SCHEME)
+        val rest = afterColon.substring(2)
         val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
         val authority = if (end < 0) rest else rest.substring(0, end)
-        if (authority.contains('@')) return UrlProblem.USERINFO
-        if (authority.contains('\\')) return UrlProblem.USERINFO
-        return if (hostOf(authority).isEmpty()) UrlProblem.NO_HOST else null
+        if (authority.contains('\\')) throw Reject(UrlProblem.BAD_HOST)
+        if (authority.contains('@')) throw Reject(UrlProblem.USER_INFO)
+        val (hostRaw, portRaw) = splitHostPort(authority)
+        if (hostRaw.isEmpty()) throw Reject(UrlProblem.NO_HOST)
+        val host = normalizeHost(hostRaw)
+        val port = portRaw?.let { parsePort(it) }
+        return ValidUrl(input, https, host, port, host.any { it.code > 0x7F })
     }
 
-    /** `host`, `host:port`, `[v6]`, `[v6]:port`에서 호스트 부분(대괄호 안이 비면 빈 문자열). */
-    private fun hostOf(authority: String): String {
-        if (authority.startsWith("[")) {
-            val close = authority.indexOf(']')
-            if (close < 0) return "" // 닫는 괄호가 없으면 호스트 없음으로 본다
-            return authority.substring(1, close)
+    private inline fun forEachCodePoint(s: String, f: (Int) -> Unit) {
+        var i = 0
+        while (i < s.length) {
+            val cp = s.codePointAt(i)
+            f(cp)
+            i += Character.charCount(cp)
         }
-        val colon = authority.indexOf(':')
-        return if (colon < 0) authority else authority.substring(0, colon)
     }
 
-    private fun isControlOrSpace(cp: Int): Boolean =
-        cp <= 0x1F || cp == 0x7F || cp in 0x80..0x9F ||
-            Character.isWhitespace(cp) || Character.isSpaceChar(cp) ||
-            cp == 0x2028 || cp == 0x2029
+    /** 유니코드 Cc(제어 문자): U+0000~001F, U+007F~009F. */
+    private fun isControl(cp: Int) = cp <= 0x1F || cp in 0x7F..0x9F
+
+    private fun isInvisibleFormat(cp: Int) =
+        cp in 0x200B..0x200F || cp in 0x202A..0x202E || cp in 0x2060..0x2064 || cp in 0x2066..0x2069 || cp == 0xFEFF || cp == 0x00AD
+
+    /** 유니코드 White_Space 속성(Rust `char::is_whitespace`와 같다). */
+    private fun isUnicodeWhiteSpace(cp: Int) =
+        cp in 0x09..0x0D || cp == 0x20 || cp == 0x85 || cp == 0xA0 || cp == 0x1680 || cp in 0x2000..0x200A ||
+            cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000
+
+    /** ASCII 글자만 대소문자를 무시한다(유니코드 접기로 `httpſ` 같은 글자가 http로 읽히지 않게). */
+    private fun asciiEqIgnoreCase(a: String, lowerAscii: String): Boolean {
+        if (a.length != lowerAscii.length) return false
+        for (i in a.indices) {
+            var c = a[i]
+            if (c in 'A'..'Z') c = c + 32
+            if (c != lowerAscii[i]) return false
+        }
+        return true
+    }
+
+    /** 권한부 -> (호스트, 포트 문자열). 대괄호 IPv6 지원. */
+    private fun splitHostPort(a: String): Pair<String, String?> {
+        if (a.startsWith("[")) {
+            val inner = a.substring(1)
+            val close = inner.indexOf(']')
+            if (close < 0) throw Reject(UrlProblem.BAD_HOST)
+            val host = a.substring(0, close + 2)
+            val after = inner.substring(close + 1)
+            if (after.isEmpty()) return host to null
+            if (!after.startsWith(":")) throw Reject(UrlProblem.BAD_HOST)
+            return host to after.substring(1)
+        }
+        val i = a.indexOf(':')
+        return if (i < 0) a to null else a.substring(0, i) to a.substring(i + 1)
+    }
+
+    private fun parsePort(p: String): Int {
+        if (p.isEmpty() || p.toByteArray(Charsets.UTF_8).size > 5 || !p.all { it in '0'..'9' }) throw Reject(UrlProblem.BAD_PORT)
+        val n = p.toInt()
+        if (n !in 1..65535) throw Reject(UrlProblem.BAD_PORT)
+        return n
+    }
+
+    private fun normalizeHost(h0: String): String {
+        if (h0.startsWith("[")) {
+            val inner = h0.substring(1, h0.length - 1)
+            val ok = inner.isNotEmpty() && inner.contains(':') &&
+                inner.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+            if (!ok) throw Reject(UrlProblem.BAD_HOST)
+            return h0.lowercase(Locale.ROOT)
+        }
+        val h = if (h0.endsWith(".")) h0.dropLast(1) else h0
+        if (h.isEmpty() || h.toByteArray(Charsets.UTF_8).size > 253) throw Reject(UrlProblem.BAD_HOST)
+        val lower = h.lowercase(Locale.ROOT)
+        for (label in lower.split('.')) {
+            if (label.isEmpty() || label.codePointCount(0, label.length) > 63 || label.startsWith("-") || label.endsWith("-")) throw Reject(UrlProblem.BAD_HOST)
+            forEachCodePoint(label) { cp ->
+                val ok = if (cp < 0x80) {
+                    (cp in '0'.code..'9'.code) || (cp in 'a'.code..'z'.code) || (cp in 'A'.code..'Z'.code) || cp == '-'.code || cp == '_'.code
+                } else {
+                    Character.isAlphabetic(cp) || Character.getType(cp).let {
+                        it == Character.DECIMAL_DIGIT_NUMBER.toInt() || it == Character.LETTER_NUMBER.toInt() || it == Character.OTHER_NUMBER.toInt()
+                    }
+                }
+                if (!ok) throw Reject(UrlProblem.BAD_HOST)
+            }
+        }
+        return lower
+    }
 
     /**
      * 공유 글에서 첫 http/https 주소 후보를 뽑는다(앞뒤에 글이 붙어 있어도). 공백·`<>"`에서 끝나고, 끝에 붙은 문장부호
@@ -94,7 +175,7 @@ object PageHandoff {
             var e = h + schemeLen
             while (e < text.length) {
                 val cp = text.codePointAt(e)
-                if (isControlOrSpace(cp) || cp == '<'.code || cp == '>'.code || cp == '"'.code) break
+                if (isControl(cp) || isUnicodeWhiteSpace(cp) || cp == '<'.code || cp == '>'.code || cp == '"'.code) break
                 e += Character.charCount(cp)
             }
             var s = text.substring(h, e)
@@ -121,18 +202,8 @@ object PageHandoff {
         return s
     }
 
-    /** 화면·기록에 보일 호스트(`https://user.example.com:8080/a?b` -> `user.example.com`). 못 뽑으면 빈 문자열. 주소 전체는 남기지 않는다. */
-    fun displayHost(url: String): String {
-        val lower = url.lowercase(Locale.ROOT)
-        val rest = when {
-            lower.startsWith("https://") -> url.substring(8)
-            lower.startsWith("http://") -> url.substring(7)
-            else -> return ""
-        }
-        val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
-        val authority = (if (end < 0) rest else rest.substring(0, end)).substringAfterLast('@')
-        return hostOf(authority).lowercase(Locale.ROOT).take(100)
-    }
+    /** 화면·기록에 보일 호스트(`https://user.example.com:8080/a?b` -> `user.example.com`). 검사에 못 통과하면 빈 문자열. 주소 전체는 남기지 않는다. */
+    fun displayHost(url: String): String = validateUrl(url).valid?.host?.take(100) ?: ""
 
     /** 제목: 제어 문자는 공백으로 바꾸고 앞뒤를 다듬어 300자(코드포인트)로 자른다. 비면 null. */
     fun cleanTitle(title: String?): String? {
@@ -141,7 +212,7 @@ object PageHandoff {
         var i = 0
         while (i < title.length) {
             val cp = title.codePointAt(i)
-            sb.appendCodePoint(if (cp <= 0x1F || cp == 0x7F || cp in 0x80..0x9F || cp == 0x2028 || cp == 0x2029) ' '.code else cp)
+            sb.appendCodePoint(if (isControl(cp) || cp == 0x2028 || cp == 0x2029) ' '.code else cp)
             i += Character.charCount(cp)
         }
         val t = sb.toString().trim()
@@ -164,7 +235,7 @@ class PageHandoffMsg(val handoffId: String, val url: String, val title: String?,
     }
 
     companion object {
-        /** 받은 본문을 읽는다(다음 단계: 노트북→폰). 검증 실패는 [FrameException]. */
+        /** 받은 본문을 읽는다(다음 단계: 노트북→폰). 형식 오류는 [FrameException]. **URL은 여기서 검사하지 않는다**(거부해도 ACK `shown=false`를 보내야 하므로, core와 같다). */
         fun parse(payload: ByteArray): PageHandoffMsg {
             val f = Fields(Json.parseObject(payload))
             val id = f.req("handoff_id")?.str()
@@ -174,9 +245,8 @@ class PageHandoffMsg(val handoffId: String, val url: String, val title: String?,
             val app = f.opt("app")?.str()
             f.done()
             if (uuidOrNull(id!!) == null) throw malformed()
-            if (!PageHandoff.validateUrl(url!!).ok) throw malformed()
             if (title != null && title.codePointCount(0, title.length) > PageHandoff.MAX_TITLE_CHARS) throw malformed()
-            return PageHandoffMsg(id.lowercase(), url, title, source!!, app)
+            return PageHandoffMsg(id.lowercase(), url!!, title, source!!, app)
         }
     }
 }

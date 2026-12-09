@@ -1,293 +1,603 @@
 {
- "_설명": "PAGE_HANDOFF URL 검증 시험 표. 노트북(core page_handoff::validate_url)도 같은 표로 같은 결과여야 한다. problem은 거부 이유 이름(Kotlin PageHandoff.UrlProblem). 길이 경계(4096바이트)는 표가 아니라 시험 코드가 만든다.",
+ "_설명": "PAGE_HANDOFF URL 검증 표. 앞부분은 core/src/page_handoff.rs 시험의 입력과 기대값을 옮긴 것이고 노트북(Rust)도 같은 표로 같은 결과여야 한다. ok=true이면 host(소문자 정규화)·port·host_non_ascii도 맞아야 하고, false이면 problem(core UrlReject::code())이 맞아야 한다. 길이 경계(4096바이트)·긴 한 줄 시험은 표가 아니라 시험 코드가 만든다.",
  "cases": [
   {
-   "name": "https 기본",
-   "url": "https://example.com/",
+   "name": "기본 https",
+   "url": "https://Example.COM/a?b=1#c",
    "ok": true,
-   "problem": null
+   "host": "example.com",
+   "port": null,
+   "host_non_ascii": false
   },
   {
-   "name": "http 기본",
-   "url": "http://example.com",
+   "name": "http 포트",
+   "url": "HTTP://a.b:8080",
    "ok": true,
-   "problem": null
+   "host": "a.b",
+   "port": 8080,
+   "host_non_ascii": false
   },
   {
-   "name": "경로·질의·조각",
-   "url": "https://www.youtube.com/watch?v=abc123&t=30s#top",
+   "name": "혼합 대소문자 스킴 질의",
+   "url": "hTtPs://x.co?q=1",
    "ok": true,
-   "problem": null
+   "host": "x.co",
+   "port": null,
+   "host_non_ascii": false
   },
   {
-   "name": "대문자 스킴",
-   "url": "HTTPS://Example.COM/Path",
+   "name": "조각",
+   "url": "http://a.com#f",
    "ok": true,
-   "problem": null
+   "host": "a.com",
+   "port": null,
+   "host_non_ascii": false
   },
   {
-   "name": "섞인 대소문자 스킴",
-   "url": "hTtP://example.com",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 javascript:alert(1)",
+   "url": "javascript:alert(1)",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "포트",
-   "url": "http://localhost:8080/x",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 JAVASCRIPT://x",
+   "url": "JAVASCRIPT://x",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "IPv4",
-   "url": "http://192.168.0.10/",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 file:///etc/passwd",
+   "url": "file:///etc/passwd",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "IPv6",
-   "url": "http://[::1]:3000/",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 data:text/html,<b>",
+   "url": "data:text/html,<b>",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "한글 경로",
-   "url": "https://ko.wikipedia.org/wiki/한국",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 ftp://a.com",
+   "url": "ftp://a.com",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "퍼센트 인코딩",
-   "url": "https://example.com/a%20b?q=%EA%B0%80",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 //evil.com/x",
+   "url": "//evil.com/x",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "물음표 바로 뒤",
-   "url": "https://example.com?x=1",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 evil.com",
+   "url": "evil.com",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "조각 바로 뒤",
-   "url": "https://example.com#x",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 http:evil.com",
+   "url": "http:evil.com",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "@ 는 경로에서 허용",
-   "url": "https://example.com/@user/post",
-   "ok": true,
-   "problem": null
+   "name": "스킴 거부 http:/evil.com",
+   "url": "http:/evil.com",
+   "ok": false,
+   "problem": "bad_scheme"
   },
   {
-   "name": "@ 는 질의에서 허용",
-   "url": "https://example.com/?email=a@b.com",
+   "name": "스킴 거부 http//evil.com",
+   "url": "http//evil.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 httpx://a.com",
+   "url": "httpx://a.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 ws://a.com",
+   "url": "ws://a.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 intent://x#Intent;end",
+   "url": "intent://x#Intent;end",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 :",
+   "url": ":",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 ://a.com",
+   "url": "://a.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 거부 mailto:a@b.com",
+   "url": "mailto:a@b.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "사용자 정보 http://a@b.com",
+   "url": "http://a@b.com",
+   "ok": false,
+   "problem": "user_info"
+  },
+  {
+   "name": "사용자 정보 http://user:pass@b.com/",
+   "url": "http://user:pass@b.com/",
+   "ok": false,
+   "problem": "user_info"
+  },
+  {
+   "name": "사용자 정보 https://good.com@evil.com",
+   "url": "https://good.com@evil.com",
+   "ok": false,
+   "problem": "user_info"
+  },
+  {
+   "name": "사용자 정보 http://:@b.com",
+   "url": "http://:@b.com",
+   "ok": false,
+   "problem": "user_info"
+  },
+  {
+   "name": "사용자 정보 http://@b.com",
+   "url": "http://@b.com",
+   "ok": false,
+   "problem": "user_info"
+  },
+  {
+   "name": "경로의 @",
+   "url": "http://b.com/@x",
    "ok": true,
-   "problem": null
+   "host": "b.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "질의의 @",
+   "url": "http://b.com/?u=a@b",
+   "ok": true,
+   "host": "b.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "조각의 @",
+   "url": "http://b.com#a@b",
+   "ok": true,
+   "host": "b.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "문자 줄바꿈",
+   "url": "http://a.com/\n",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 CRLF",
+   "url": "http://a.com/\r\nHost: x",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 탭",
+   "url": "http://a.com/\t",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 NUL",
+   "url": "http://a.com/\u0000",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 DEL",
+   "url": "http://a.com/",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 C1 NEL",
+   "url": "http://a.com/",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 방향 전환",
+   "url": "http://a.com/‮x",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 제로폭",
+   "url": "http://a.com/​",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 소프트 하이픈",
+   "url": "http://a.com/­",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 공백 가운데",
+   "url": "http://a.com/x y",
+   "ok": false,
+   "problem": "whitespace"
+  },
+  {
+   "name": "문자 앞 공백",
+   "url": " http://a.com",
+   "ok": false,
+   "problem": "whitespace"
+  },
+  {
+   "name": "문자 뒤 공백",
+   "url": "http://a.com ",
+   "ok": false,
+   "problem": "whitespace"
+  },
+  {
+   "name": "문자 전각 공백",
+   "url": "http://a.com/　",
+   "ok": false,
+   "problem": "whitespace"
+  },
+  {
+   "name": "문자 NBSP",
+   "url": "http://a.com/ ",
+   "ok": false,
+   "problem": "whitespace"
+  },
+  {
+   "name": "문자 줄 구분자",
+   "url": "http://a.com/ ",
+   "ok": false,
+   "problem": "whitespace"
   },
   {
    "name": "빈 문자열",
    "url": "",
    "ok": false,
-   "problem": "EMPTY"
+   "problem": "empty"
   },
   {
-   "name": "스킴 없음",
-   "url": "example.com/page",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "ftp",
-   "url": "ftp://example.com/",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "javascript",
-   "url": "javascript:alert(1)",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "file",
-   "url": "file:///etc/passwd",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "intent",
-   "url": "intent://scan/#Intent;scheme=zxing;end",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "data",
-   "url": "data:text/html,<b>x</b>",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "슬래시 하나",
-   "url": "http:/example.com",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "스킴 앞 글자",
-   "url": "xhttp://example.com",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "스킴 앞 공백",
-   "url": " http://example.com",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "스킴만 있는 상대 경로",
-   "url": "//example.com/x",
-   "ok": false,
-   "problem": "BAD_SCHEME"
-  },
-  {
-   "name": "공백 포함",
-   "url": "https://example.com/a b",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "끝 공백",
-   "url": "https://example.com/ ",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "탭",
-   "url": "https://example.com/\ta",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "줄바꿈",
-   "url": "https://example.com/\nfoo",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "캐리지 리턴",
-   "url": "https://example.com/\rfoo",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "NUL",
-   "url": "https://example.com/\u0000",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "DEL",
-   "url": "https://example.com/",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "C1 제어",
-   "url": "https://example.com/",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "줄 구분자",
-   "url": "https://example.com/ x",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "줄바꿈 없는 공백",
-   "url": "https://example.com/ x",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "전각 공백",
-   "url": "https://example.com/　x",
-   "ok": false,
-   "problem": "CONTROL_OR_SPACE"
-  },
-  {
-   "name": "사용자 정보",
-   "url": "https://user:pass@example.com/",
-   "ok": false,
-   "problem": "USERINFO"
-  },
-  {
-   "name": "사용자만",
-   "url": "https://user@example.com/",
-   "ok": false,
-   "problem": "USERINFO"
-  },
-  {
-   "name": "속이기: 앞이 진짜처럼",
-   "url": "https://good.com@evil.com/",
-   "ok": false,
-   "problem": "USERINFO"
-  },
-  {
-   "name": "역슬래시 속이기",
-   "url": "https://evil.com\\@good.com/",
-   "ok": false,
-   "problem": "USERINFO"
-  },
-  {
-   "name": "역슬래시 권한부",
-   "url": "https://example.com\\x",
-   "ok": false,
-   "problem": "USERINFO"
-  },
-  {
-   "name": "호스트 없음",
+   "name": "호스트 http://",
    "url": "http://",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "no_host"
   },
   {
-   "name": "호스트 없음 경로",
+   "name": "호스트 http:///x",
    "url": "http:///x",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "no_host"
   },
   {
-   "name": "호스트 없음 포트만",
+   "name": "호스트 http://:80/",
    "url": "http://:80/",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "no_host"
   },
   {
-   "name": "호스트 없음 질의",
-   "url": "https://?x=1",
+   "name": "호스트 http://?a",
+   "url": "http://?a",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "no_host"
   },
   {
-   "name": "호스트 없음 조각",
-   "url": "https://#x",
+   "name": "호스트 http://a..com",
+   "url": "http://a..com",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "bad_host"
   },
   {
-   "name": "빈 IPv6 괄호",
+   "name": "호스트 http://.a.com",
+   "url": "http://.a.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://-a.com",
+   "url": "http://-a.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a-.com",
+   "url": "http://a-.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a.com..",
+   "url": "http://a.com..",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a%2ecom",
+   "url": "http://a%2ecom",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a.com\\@evil.com",
+   "url": "http://a.com\\@evil.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a.com\\evil.com/",
+   "url": "http://a.com\\evil.com/",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a<b>.com",
+   "url": "http://a<b>.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://a\"b.com",
+   "url": "http://a\"b.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://[::1",
+   "url": "http://[::1",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://[zz]/",
+   "url": "http://[zz]/",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 http://[]/",
    "url": "http://[]/",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "bad_host"
   },
   {
-   "name": "닫히지 않은 IPv6",
-   "url": "http://[::1/",
+   "name": "호스트 http://[::1]x/",
+   "url": "http://[::1]x/",
    "ok": false,
-   "problem": "NO_HOST"
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 63자 라벨",
+   "url": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+   "ok": true,
+   "host": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "호스트 64자 라벨",
+   "url": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "호스트 253 초과",
+   "url": "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "끝 점 하나",
+   "url": "http://A.com./",
+   "ok": true,
+   "host": "a.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "localhost 포트",
+   "url": "http://localhost:3000/",
+   "ok": true,
+   "host": "localhost",
+   "port": 3000,
+   "host_non_ascii": false
+  },
+  {
+   "name": "IPv4",
+   "url": "http://192.168.0.1/",
+   "ok": true,
+   "host": "192.168.0.1",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "IPv6 포트",
+   "url": "http://[::1]:8080/x",
+   "ok": true,
+   "host": "[::1]",
+   "port": 8080,
+   "host_non_ascii": false
+  },
+  {
+   "name": "IPv6 대문자",
+   "url": "http://[2001:DB8::1]/",
+   "ok": true,
+   "host": "[2001:db8::1]",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "밑줄 호스트",
+   "url": "http://my_host.example/",
+   "ok": true,
+   "host": "my_host.example",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "포트 http://a.com:/",
+   "url": "http://a.com:/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:0/",
+   "url": "http://a.com:0/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:65536/",
+   "url": "http://a.com:65536/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:99999999999/",
+   "url": "http://a.com:99999999999/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:8o/",
+   "url": "http://a.com:8o/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:-1/",
+   "url": "http://a.com:-1/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 http://a.com:1:2/",
+   "url": "http://a.com:1:2/",
+   "ok": false,
+   "problem": "bad_port"
+  },
+  {
+   "name": "포트 65535",
+   "url": "http://a.com:65535",
+   "ok": true,
+   "host": "a.com",
+   "port": 65535,
+   "host_non_ascii": false
+  },
+  {
+   "name": "포트 1",
+   "url": "http://a.com:1",
+   "ok": true,
+   "host": "a.com",
+   "port": 1,
+   "host_non_ascii": false
+  },
+  {
+   "name": "포트 앞 0",
+   "url": "http://a.com:00080",
+   "ok": true,
+   "host": "a.com",
+   "port": 80,
+   "host_non_ascii": false
+  },
+  {
+   "name": "한글 호스트",
+   "url": "https://한글.도메인/경로",
+   "ok": true,
+   "host": "한글.도메인",
+   "port": null,
+   "host_non_ascii": true
+  },
+  {
+   "name": "대문자 유니코드",
+   "url": "http://ÄPFEL.de",
+   "ok": true,
+   "host": "äpfel.de",
+   "port": null,
+   "host_non_ascii": true
+  },
+  {
+   "name": "punycode 그대로",
+   "url": "http://xn--bcher-kva.example",
+   "ok": true,
+   "host": "xn--bcher-kva.example",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "유니코드 점",
+   "url": "http://a。com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "전각 슬래시",
+   "url": "http://a／b.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "이모지 호스트",
+   "url": "http://😀.com",
+   "ok": false,
+   "problem": "bad_host"
+  },
+  {
+   "name": "경로의 한글",
+   "url": "http://a.com/한글?q=가",
+   "ok": true,
+   "host": "a.com",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "YouTube 공유 주소",
+   "url": "https://youtu.be/dQw4w9WgXcQ?si=abc",
+   "ok": true,
+   "host": "youtu.be",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "위키 괄호",
+   "url": "https://ko.wikipedia.org/wiki/Foo_(bar)",
+   "ok": true,
+   "host": "ko.wikipedia.org",
+   "port": null,
+   "host_non_ascii": false
+  },
+  {
+   "name": "httpſ 는 스킴 아님",
+   "url": "httpſ://a.com",
+   "ok": false,
+   "problem": "bad_scheme"
+  },
+  {
+   "name": "스킴 뒤 슬래시 하나",
+   "url": "https:/a.com",
+   "ok": false,
+   "problem": "bad_scheme"
   }
  ]
 }

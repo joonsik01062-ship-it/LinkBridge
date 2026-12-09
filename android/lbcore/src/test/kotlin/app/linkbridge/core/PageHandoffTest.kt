@@ -17,29 +17,65 @@ class PageHandoffTest {
     }
 
     @Test
-    fun `URL 검증 표 전체`() {
+    fun `URL 검증 표 전체는 core 시험 입력과 같은 결과다`() {
         val cases = vectors()
-        assertTrue(cases.size >= 40, "표가 너무 짧다: ${cases.size}")
+        assertTrue(cases.size >= 80, "표가 너무 짧다: ${cases.size}")
         for (c in cases) {
+            val name = "${c.getString("name")}: ${c.getString("url")}"
             val r = PageHandoff.validateUrl(c.getString("url"))
-            val want = if (c.getBoolean("ok")) null else UrlProblem.valueOf(c.getString("problem"))
-            assertEquals(want, r.problem, "${c.getString("name")}: ${c.getString("url")}")
+            if (c.getBoolean("ok")) {
+                val v = r.valid
+                assertTrue(r.ok && v != null, "통과해야 함 $name (사유 ${r.problem})")
+                assertEquals(c.getString("host"), v.host, "host $name")
+                assertEquals(if (c.isNull("port")) null else c.getInt("port"), v.port, "port $name")
+                assertEquals(c.getBoolean("host_non_ascii"), v.hostNonAscii, "host_non_ascii $name")
+                assertEquals(c.getString("url"), v.url, "원문 그대로 $name")
+            } else {
+                assertEquals(c.getString("problem"), r.problem?.code, name)
+            }
         }
     }
 
     @Test
-    fun `길이 경계 4096바이트`() {
-        val base = "https://example.com/"
-        val ok = base + "a".repeat(4096 - base.length)
+    fun `거부 사유 코드는 core 의 UrlReject 코드와 같은 아홉 개`() {
+        assertEquals(
+            listOf("empty", "too_long", "control_char", "whitespace", "bad_scheme", "no_host", "user_info", "bad_host", "bad_port"),
+            PageHandoff.UrlProblem.entries.map { it.code },
+        )
+    }
+
+    @Test
+    fun `길이 경계 4096바이트는 core 시험과 같다`() {
+        val prefix = "http://a.com/"
+        val ok = prefix + "a".repeat(4096 - prefix.length)
         assertEquals(4096, ok.toByteArray().size)
         assertTrue(PageHandoff.validateUrl(ok).ok)
         assertEquals(UrlProblem.TOO_LONG, PageHandoff.validateUrl(ok + "a").problem)
-        // 한글은 3바이트: 글자 수가 아니라 바이트로 센다
-        val kr = base + "가".repeat((4096 - base.length) / 3)
-        assertTrue(kr.toByteArray().size <= 4096)
+        // 한글은 3바이트: 바이트로 센다(13 + 4083 = 4096)
+        val kr = prefix + "가".repeat(1361)
+        assertEquals(4096, kr.toByteArray().size)
         assertTrue(PageHandoff.validateUrl(kr).ok)
-        assertEquals(UrlProblem.TOO_LONG, PageHandoff.validateUrl(kr + "가가").problem)
-        assertTrue(PageHandoff.validateUrl(base + "가".repeat(1400)).problem == UrlProblem.TOO_LONG, "1400자 x 3바이트 = 4200바이트")
+        assertEquals(UrlProblem.TOO_LONG, PageHandoff.validateUrl(prefix + "가".repeat(1362)).problem)
+        // 아주 길면 다른 검사보다 먼저 너무 길다
+        assertEquals(UrlProblem.TOO_LONG, PageHandoff.validateUrl("x".repeat(1_000_000)).problem)
+        assertEquals(UrlProblem.TOO_LONG, PageHandoff.validateUrl(" ".repeat(5000)).problem)
+        // 호스트 길이: 라벨 63/64자, 전체 253 초과
+        assertTrue(PageHandoff.validateUrl("http://" + "a".repeat(63) + ".com").ok)
+        assertEquals(UrlProblem.BAD_HOST, PageHandoff.validateUrl("http://" + "a".repeat(64) + ".com").problem)
+    }
+
+    @Test
+    fun `검사 순서는 길이 빈값 제어 공백 스킴 권한부`() {
+        // 제어문자가 공백보다, 공백이 스킴보다, 스킴이 권한부보다 먼저다
+        assertEquals(UrlProblem.CONTROL_CHAR, PageHandoff.validateUrl("ftp://a b\n").problem)
+        assertEquals(UrlProblem.WHITESPACE, PageHandoff.validateUrl("ftp://a b").problem)
+        assertEquals(UrlProblem.BAD_SCHEME, PageHandoff.validateUrl("ftp://u@:99999").problem)
+        // 권한부 안: 역슬래시(bad_host) -> @(user_info) -> 호스트 없음 -> 호스트 모양 -> 포트
+        assertEquals(UrlProblem.BAD_HOST, PageHandoff.validateUrl("http://u@a\\b").problem)
+        assertEquals(UrlProblem.USER_INFO, PageHandoff.validateUrl("http://u@:99999").problem)
+        assertEquals(UrlProblem.NO_HOST, PageHandoff.validateUrl("http://:99999").problem)
+        assertEquals(UrlProblem.BAD_HOST, PageHandoff.validateUrl("http://a_b!:99999").problem)
+        assertEquals(UrlProblem.BAD_PORT, PageHandoff.validateUrl("http://a:99999").problem)
     }
 
     @Test
@@ -71,7 +107,7 @@ class PageHandoffTest {
         val t = "https://user:pw@a.com/x 그리고 https://b.com/"
         val u = PageHandoff.extractFirstUrl(t)
         assertEquals("https://user:pw@a.com/x", u)
-        assertEquals(UrlProblem.USERINFO, PageHandoff.validateUrl(u!!).problem)
+        assertEquals(UrlProblem.USER_INFO, PageHandoff.validateUrl(u!!).problem)
     }
 
     @Test
@@ -90,8 +126,8 @@ class PageHandoffTest {
     @Test
     fun `표시용 호스트에는 사용자 정보와 경로가 없다`() {
         assertEquals("example.com", PageHandoff.displayHost("https://Example.com:8080/a?b#c"))
-        assertEquals("example.com", PageHandoff.displayHost("https://u:p@example.com/x"))
-        assertEquals("::1", PageHandoff.displayHost("http://[::1]:3000/"))
+        assertEquals("", PageHandoff.displayHost("https://u:p@example.com/x"), "사용자 정보가 있는 주소는 보내지 않으므로 호스트도 없다")
+        assertEquals("[::1]", PageHandoff.displayHost("http://[::1]:3000/"))
         assertEquals("", PageHandoff.displayHost("ftp://x"))
     }
 
@@ -104,13 +140,13 @@ class PageHandoffTest {
         // 제목·app은 선택
         val j = String(PageHandoffMsg(id, "https://example.com/", null, "share_button").toBytes())
         assertFalse(j.contains("title")); assertFalse(j.contains("\"app\""))
-        // 잘못된 UUID, 나쁜 주소, 필수 필드 없음
+        // 잘못된 UUID, 필수 필드 없음. 나쁜 주소는 파싱에서 막지 않는다(받은 쪽이 ACK shown=false를 보내야 하므로 core와 같다).
         fun bad(s: String, code: ErrorCode) {
             val e = runCatching { PageHandoffMsg.parse(s.toByteArray()) }.exceptionOrNull() as? FrameException
             assertEquals(code, e?.error, s)
         }
         bad("""{"handoff_id":"x","url":"https://a.com","source":"share_button"}""", ErrorCode.ERR_MALFORMED)
-        bad("""{"handoff_id":"$id","url":"javascript:1","source":"share_button"}""", ErrorCode.ERR_MALFORMED)
+        assertEquals("javascript:1", PageHandoffMsg.parse("""{"handoff_id":"$id","url":"javascript:1","source":"share_button"}""".toByteArray()).url)
         bad("""{"handoff_id":"$id","source":"share_button"}""", ErrorCode.ERR_MISSING_FIELD)
     }
 

@@ -228,7 +228,8 @@
     <string name="handoff_url_bad_scheme">http나 https로 시작하는 주소만 보낼 수 있어요</string>
     <string name="handoff_url_space">주소에 공백이나 이상한 글자가 있어요</string>
     <string name="handoff_url_userinfo">아이디나 비밀번호가 들어 있는 주소는 보낼 수 없어요</string>
-    <string name="handoff_url_no_host">사이트 이름이 없는 주소예요</string>
+    <string name="handoff_url_no_host">사이트 이름이 없거나 올바르지 않은 주소예요</string>
+    <string name="handoff_url_bad_port">주소의 포트 번호가 올바르지 않아요</string>
 
     <string name="pagesend_title">페이지 주소 보내기</string>
     <string name="pagesend_desc">웹 주소를 붙여 넣으면 노트북에서 열어 줘요. 브라우저의 [공유] 메뉴에서 LinkBridge를 골라도 돼요.</string>

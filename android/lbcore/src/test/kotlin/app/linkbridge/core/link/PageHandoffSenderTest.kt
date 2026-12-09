@@ -128,8 +128,8 @@ class PageHandoffSenderTest {
         val e = Env(directUp = true)
         for ((bad, p) in listOf(
             "ftp://x.com/" to PageHandoff.UrlProblem.BAD_SCHEME,
-            "https://a:b@x.com/" to PageHandoff.UrlProblem.USERINFO,
-            "https://x.com/a b" to PageHandoff.UrlProblem.CONTROL_OR_SPACE,
+            "https://a:b@x.com/" to PageHandoff.UrlProblem.USER_INFO,
+            "https://x.com/a b" to PageHandoff.UrlProblem.WHITESPACE,
             "" to PageHandoff.UrlProblem.EMPTY,
         )) {
             val r = e.sender.sendPageHandoff(dev, bad)
@@ -152,9 +152,24 @@ class PageHandoffSenderTest {
         assertTrue(e.sent.isEmpty())
         e.features = listOf("file", "page_handoff"); e.ackWith(true)
         assertEquals(HandoffOutcome.OPENED, e.sender.sendPageHandoff(dev, url).outcome)
+        // 기능 목록이 비어 있는 앱(기능을 아직 알리지 않는 노트북 앱)은 막지 않는다
+        val e3 = Env(directUp = true, features = emptyList()).also { it.ackWith(true) }
+        assertEquals(HandoffOutcome.OPENED, e3.sender.sendPageHandoff(dev, url).outcome)
         // 기능 목록을 아직 모르면(null) 막지 않는다
         val e2 = Env(directUp = true, features = null).also { it.ackWith(true) }
         assertEquals(HandoffOutcome.OPENED, e2.sender.sendPageHandoff(dev, url).outcome)
+    }
+
+    @Test
+    fun `현재 노트북의 ACK 는 shown 만 있어 shown true 가 열었어요 shown false 가 열지 못했어요`() {
+        val e = Env(directUp = true).also { it.ackWith(true) }
+        assertEquals(HandoffOutcome.OPENED, e.sender.sendPageHandoff(dev, url).outcome)
+        val f = Env(directUp = true).also { it.ackWith(false) }
+        val r = f.sender.sendPageHandoff(dev, url)
+        assertEquals(HandoffOutcome.REJECTED, r.outcome); assertNull(r.reason)
+        // shown:true 라도 state 가 확인 대기를 알리면(규격이 정하면 쓸 선택 필드) 확인 대기
+        val g = Env(directUp = true).also { it.ackWith(true, state = "asked") }
+        assertEquals(HandoffOutcome.CONFIRM_PENDING, g.sender.sendPageHandoff(dev, url).outcome)
     }
 
     @Test

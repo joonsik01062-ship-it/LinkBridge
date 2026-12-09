@@ -167,8 +167,9 @@ class PageHandoffSender(
         val directUp = direct.isConnected(dev)
         val relayUp = !directUp && relay.isConnected(dev)
         if (!directUp && !relayUp) return HandoffResult(HandoffOutcome.NOT_CONNECTED)
+        // 상대가 기능 목록을 알렸는데 page_handoff가 없으면 보내지 않는다. 목록이 비어 있으면(기능을 아직 알리지 않는 앱) 막지 않고 보낸다.
         val feats = peerFeatures(dev)
-        if (feats != null && PageHandoff.FEATURE !in feats) return HandoffResult(HandoffOutcome.UNSUPPORTED_BY_PEER)
+        if (feats != null && feats.isNotEmpty() && PageHandoff.FEATURE !in feats) return HandoffResult(HandoffOutcome.UNSUPPORTED_BY_PEER)
 
         val id = newId().lowercase()
         val body = PageHandoffMsg(id, url, PageHandoff.cleanTitle(title), source, app?.take(PageHandoff.MAX_APP_CHARS)).toBytes()
@@ -202,8 +203,8 @@ class PageHandoffSender(
     }
 
     private fun fromAck(ack: PageHandoffAck, route: HandoffRoute, id: String): HandoffResult {
-        if (ack.shown) return HandoffResult(HandoffOutcome.OPENED, route, id)
         val pending = ack.state?.let { it in PENDING_WORDS } == true || ack.reason?.let { it in PENDING_WORDS } == true
+        if (ack.shown && !pending) return HandoffResult(HandoffOutcome.OPENED, route, id)
         return if (pending) HandoffResult(HandoffOutcome.CONFIRM_PENDING, route, id, ack.reason)
         else HandoffResult(HandoffOutcome.REJECTED, route, id, ack.reason)
     }
@@ -216,9 +217,10 @@ class PageHandoffSender(
         )
 
         /**
-         * ACK가 `shown:false`일 때 `state` 또는 `reason`이 이 값이면 "사용자 확인 대기"로 본다. 규격이 ACK의 보조 필드를 확정하면
-         * 그 이름에 맞춘다(OPEN_QUESTIONS 참고).
+         * ACK의 선택 필드 `state` 또는 `reason`이 이 값이면(`shown`이 true든 false든) "사용자 확인 대기"로 본다. **현재 노트북의 ACK는
+         * `{handoff_id, shown}`뿐**이고, 처음 보는 사이트의 확인 창을 띄운 뒤에도 `shown:true`를 보낸다(core 규칙). 그래서 지금은 이 경로가
+         * 쓰이지 않고 `shown:true`는 "열었어요"로 보인다. 규격이 보조 필드를 확정하면 그 이름에 맞춘다(OPEN_QUESTIONS 참고).
          */
-        val PENDING_WORDS = setOf("pending", "pending_confirm", "confirm_pending", "needs_confirm", "waiting_confirm", "ask")
+        val PENDING_WORDS = setOf("pending", "pending_confirm", "confirm_pending", "needs_confirm", "waiting_confirm", "ask", "asked")
     }
 }

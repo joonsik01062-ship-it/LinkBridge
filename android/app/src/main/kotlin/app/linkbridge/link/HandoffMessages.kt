@@ -24,9 +24,10 @@ object HandoffMessages {
             PageHandoff.UrlProblem.EMPTY, null -> R.string.share_no_url
             PageHandoff.UrlProblem.TOO_LONG -> R.string.handoff_url_too_long
             PageHandoff.UrlProblem.BAD_SCHEME -> R.string.handoff_url_bad_scheme
-            PageHandoff.UrlProblem.CONTROL_OR_SPACE -> R.string.handoff_url_space
-            PageHandoff.UrlProblem.USERINFO -> R.string.handoff_url_userinfo
-            PageHandoff.UrlProblem.NO_HOST -> R.string.handoff_url_no_host
+            PageHandoff.UrlProblem.CONTROL_CHAR, PageHandoff.UrlProblem.WHITESPACE -> R.string.handoff_url_space
+            PageHandoff.UrlProblem.USER_INFO -> R.string.handoff_url_userinfo
+            PageHandoff.UrlProblem.NO_HOST, PageHandoff.UrlProblem.BAD_HOST -> R.string.handoff_url_no_host
+            PageHandoff.UrlProblem.BAD_PORT -> R.string.handoff_url_bad_port
         }
     }
 
