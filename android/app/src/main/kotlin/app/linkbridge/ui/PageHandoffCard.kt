@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 import app.linkbridge.link.HandoffMessages
 import app.linkbridge.link.PageHandoffPrefs
+import app.linkbridge.link.UrlReaderService
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,15 +51,33 @@ fun PageHandoffCard() {
             }
             Text(stringResource(R.string.pagehandoff_desc), style = MaterialTheme.typography.bodyMedium)
 
-            for (label in listOf(R.string.pagehandoff_handle, R.string.pagehandoff_access)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.pagehandoff_next_step), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Switch(checked = false, enabled = false, onCheckedChange = {})
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.pagehandoff_handle), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.pagehandoff_next_step), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 }
+                Switch(checked = false, enabled = false, onCheckedChange = {})
             }
+
+            // 접근성 주소 읽기: 실제 동작한다(서비스를 설정에서 켜야 한다). 켜졌는지는 화면에 돌아올 때마다 다시 본다.
+            val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+            var a11yOn by remember { mutableStateOf(UrlReaderService.isEnabled(ctx)) }
+            androidx.compose.runtime.DisposableEffect(lifecycle) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+                    if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) a11yOn = UrlReaderService.isEnabled(ctx)
+                }
+                lifecycle.addObserver(obs)
+                onDispose { lifecycle.removeObserver(obs) }
+            }
+            Text(stringResource(R.string.pagehandoff_access), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                stringResource(if (a11yOn) R.string.pagehandoff_access_on else R.string.pagehandoff_access_off),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            OutlinedButton(
+                onClick = { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                modifier = Modifier.minTouch(),
+            ) { Text(stringResource(R.string.pagehandoff_access_open)) }
 
             Text(stringResource(R.string.pagehandoff_history_title), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 4.dp))
             if (history.isEmpty()) {

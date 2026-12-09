@@ -388,4 +388,9 @@
     <string name="link_hint_relay_denied">이 계정으로는 인터넷 연결용 데이터를 쓸 수 없어요. 설정 > 인터넷으로 연결을 확인해 주세요.</string>
     <string name="link_hint_relay_key">인터넷으로 보내는 데 쓸 보안 키가 맞지 않아요. 두 기기를 같은 Wi-Fi에서 다시 폰 연결해 주세요.</string>
     <string name="link_notif_connected_relay">연결됨(인터넷) · %1$s</string>
+    <string name="pagehandoff_access_on">켜져 있어요. 손잡이를 당기면 브라우저의 주소를 읽어요(주소창 글 한 줄만, 저장하지 않아요).</string>
+    <string name="pagehandoff_access_off">꺼져 있어요. [접근성 설정 열기]에서 "LinkBridge 주소 읽기"를 켜 주세요. 켜기 전엔 공유 메뉴로 보낼 수 있어요.</string>
+    <string name="pagehandoff_access_open">접근성 설정 열기</string>
+    <string name="a11y_label">LinkBridge 주소 읽기</string>
+    <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
 </resources>
