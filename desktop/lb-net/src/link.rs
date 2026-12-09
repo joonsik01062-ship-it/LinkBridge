@@ -75,6 +75,8 @@ const RBUF_CAP: usize = HEADER_LEN + 1024 * 1024 + 32 * 1024;
 const MAX_BAD_FRAMES: u32 = 20;
 /// 소켓 대기 조각. 중지·명령·PING 시각을 이 간격으로 확인한다.
 const SLICE: Duration = Duration::from_millis(100);
+/// 화면 공유 중 읽기 조각(보낼 영상이 기다리는 시간을 줄인다).
+const FAST_SLICE: Duration = Duration::from_millis(4);
 /// 이벤트 기록 상한(오래된 것부터 버림).
 const MAX_EVENTS: usize = 256;
 const MAX_NOTICES: usize = 16;
@@ -543,6 +545,9 @@ pub trait FrameHandler: Send + Sync {
     fn features(&self) -> Vec<String> {
         Vec::new()
     }
+
+    /// 데이터 채널 프레임(화면 영상 `SCREEN_DATA`)의 본문을 받았다. 기본은 버린다. 프레임이 올 때마다 연결 스레드에서 불리므로 오래 걸리면 안 된다.
+    fn on_data(&self, _device_id: &str, _msg_type: MsgType, _payload: &[u8]) {}
 }
 
 // ───────────────────────── 내부 공용 ─────────────────────────
@@ -778,6 +783,8 @@ struct FrameIo {
     /// 이 연결에서 마지막으로 받아들인 request_id(연결 단위 단조 증가 검사, 규격 1.2). 연결 시작 때
     /// 기기별 영속 하한으로 채운다.
     rid_last: Option<u64>,
+    /// 소켓 읽기 한 조각의 길이(화면 공유 중에는 짧게: 보낼 영상이 기다리는 시간이 이만큼 늘어난다).
+    slice: Duration,
 }
 
 impl FrameIo {
@@ -790,6 +797,7 @@ impl FrameIo {
             timing,
             authed: false,
             rid_last: None,
+            slice: SLICE,
         }
     }
 
@@ -868,7 +876,7 @@ impl FrameIo {
             }
             self.tls
                 .sock()
-                .set_read_timeout(Some(SLICE))
+                .set_read_timeout(Some(self.slice))
                 .map_err(|_| End::Io)?;
             let mut tmp = [0u8; 16 * 1024];
             match self.tls.read(&mut tmp) {
@@ -902,6 +910,18 @@ impl FrameIo {
         Ok(rid)
     }
 
+    /// 완성된 본문을 그대로 프레임에 싣는다(데이터 채널).
+    fn send_raw(&mut self, sh: &Shared, t: MsgType, flags: Flags, body: &[u8]) -> Result<u64, End> {
+        let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
+        let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
+        self.tls
+            .sock()
+            .set_write_timeout(Some(self.timing.write))
+            .map_err(|_| End::Io)?;
+        self.tls.write_all(&frame).map_err(|_| End::Io)?;
+        Ok(rid)
+    }
+
     /// ERROR는 응답 비트를 켜고 `in_reply_to`를 담는다(대상 요청이 없으면 0, 규격 2.1.1).
     fn send_error(&mut self, sh: &Shared, code: ErrorCode, in_reply_to: u64) {
         let m = Message::Error(ErrorMsg::new(code, in_reply_to, code.name()));
@@ -920,6 +940,8 @@ impl FrameIo {
 
 enum Cmd {
     Send(MsgType, Message),
+    /// 데이터 채널 프레임(본문은 이미 완성된 바이트).
+    SendData(MsgType, Vec<u8>),
     Unpair(PendingUnpair),
     Close(End),
 }
@@ -993,6 +1015,8 @@ enum HsKind {
 }
 
 struct Shared {
+    /// 화면 공유 중이면 true: 연결 스레드가 짧게 읽어 보낼 영상이 오래 기다리지 않게 한다.
+    fast_poll: AtomicBool,
     store: Arc<AppStore>,
     id: Arc<Identity>,
     my_id: [u8; 16],
@@ -2082,6 +2106,11 @@ fn session_main(
                         return e;
                     }
                 }
+                Cmd::SendData(mt, body) => {
+                    if let Err(e) = io.send_raw(sh, mt, Flags::data(), &body) {
+                        return e;
+                    }
+                }
                 Cmd::Unpair(p) => {
                     let m = Message::Unpair(Unpair {
                         reason: Some("removed_by_user".into()),
@@ -2122,6 +2151,11 @@ fn session_main(
                 Err(e) => return e,
             }
         }
+        io.slice = if sh.fast_poll.load(Ordering::Relaxed) {
+            FAST_SLICE
+        } else {
+            SLICE
+        };
         let (h, payload) = match io.poll(ConnState::Authenticated) {
             Err(e) => return e,
             Ok(Got::Nothing) => continue,
@@ -2145,8 +2179,14 @@ fn session_main(
         let Some(mt) = MsgType::from_u16(h.msg_type) else {
             continue;
         };
-        // 데이터 채널(파일·화면)은 아직 받는 기능이 없다: 본문은 이미 읽어서 버렸다.
+        // 데이터 채널: 화면 영상만 핸들러에 넘기고(5단계), 파일 등 나머지는 아직 받는 기능이 없어 버린다.
         if mt.channel() == lb_core::frame::Channel::Data {
+            if mt == MsgType::ScreenData {
+                let hd = lock(&sh.handler).clone();
+                if let Some(hd) = hd {
+                    hd.on_data(&dev, mt, &payload);
+                }
+            }
             continue;
         }
         let msg = match Message::decode_frame(mt, h.flags, &payload) {
@@ -2931,6 +2971,7 @@ impl LinkEngine {
             Platform::Windows
         };
         let sh = Arc::new(Shared {
+            fast_poll: AtomicBool::new(false),
             store,
             id,
             my_id,
@@ -3071,6 +3112,24 @@ impl LinkEngine {
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
         c.tx.send(Cmd::Send(t, msg))
             .map_err(|_| "연결이 방금 끊겼어요.".to_string())
+    }
+
+    /// 데이터 채널 프레임(화면 영상)을 보낸다. `body`는 규격 2.7 `SCREEN_DATA` 본문이다.
+    pub fn send_data(&self, device_id: &str, t: MsgType, body: Vec<u8>) -> Result<(), String> {
+        let id = crate::appstore::normalize_device_id(device_id);
+        let st = self.sh.st();
+        let c = st
+            .conns
+            .values()
+            .find(|c| c.device_id == id)
+            .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
+        c.tx.send(Cmd::SendData(t, body))
+            .map_err(|_| "연결이 방금 끊겼어요.".to_string())
+    }
+
+    /// 화면 공유 중에 켠다(연결 스레드가 소켓을 4ms 조각으로 읽어 영상 지연을 줄인다).
+    pub fn set_fast_poll(&self, on: bool) {
+        self.sh.fast_poll.store(on, Ordering::Relaxed);
     }
 
     /// 상대 서버 주소를 알려 준다(수동 입력·시험). 다음 재시도에 쓴다.

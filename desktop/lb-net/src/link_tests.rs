@@ -361,6 +361,43 @@ impl Wire {
         self.recv_for(Duration::from_secs(5))
     }
 
+    /// 데이터 채널 프레임 하나의 (헤더, 본문)을 기다린다(그 앞의 제어 프레임은 건너뛴다).
+    fn recv_data(&mut self, secs: u64) -> Result<(Header, Vec<u8>), String> {
+        let end = Instant::now() + Duration::from_secs(secs);
+        loop {
+            if self.rbuf.len() >= HEADER_LEN {
+                let h = Header::decode(&self.rbuf).map_err(|e| format!("{e:?}"))?;
+                let total = HEADER_LEN + h.length as usize;
+                if self.rbuf.len() >= total {
+                    let payload = self.rbuf[HEADER_LEN..total].to_vec();
+                    self.rbuf.drain(..total);
+                    if h.flags.channel() == lb_core::frame::Channel::Data {
+                        return Ok((h, payload));
+                    }
+                    continue;
+                }
+            }
+            let left = end
+                .checked_duration_since(Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or("timeout")?;
+            if self
+                .sock
+                .set_read_timeout(Some(left.min(Duration::from_millis(200))))
+                .is_err()
+            {
+                return Err("closed".into());
+            }
+            let mut tmp = [0u8; 4096];
+            match self.io.read(&mut tmp) {
+                Ok(0) => return Err("closed".into()),
+                Ok(n) => self.rbuf.extend_from_slice(&tmp[..n]),
+                Err(e) if is_timeout(&e) => {}
+                Err(e) => return Err(format!("io {e}")),
+            }
+        }
+    }
+
     /// PING에는 PONG으로 답하며 `pred`에 맞는 첫 프레임을 기다린다.
     fn recv_until(
         &mut self,
@@ -859,6 +896,55 @@ fn handler_receives_feature_messages_and_send_reaches_the_phone() {
             "00000000-0000-4000-8000-000000000000",
             MsgType::Ping,
             Message::Bye(Bye::default())
+        )
+        .is_err());
+}
+
+struct DataCollect(Mutex<Vec<Vec<u8>>>);
+impl FrameHandler for DataCollect {
+    fn on_frame(&self, _d: &str, _t: MsgType, _f: Flags, _r: u64, _m: &Message) -> bool {
+        true
+    }
+    fn on_data(&self, _d: &str, t: MsgType, p: &[u8]) {
+        assert_eq!(t, MsgType::ScreenData);
+        lock(&self.0).push(p.to_vec());
+    }
+}
+
+/// 5단계: 화면 영상(SCREEN_DATA)은 데이터 채널로 양방향 오가고, 연결은 끊기지 않는다.
+#[test]
+fn screen_data_frames_flow_both_ways_over_the_link() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let h = Arc::new(DataCollect(Mutex::new(vec![])));
+    env.engine.set_handler(Some(h.clone()));
+    env.engine.set_fast_poll(true);
+    let mut w = connected(&env, &phone);
+    // 폰 -> 노트북(본문 300 KiB: 데이터 한도 1 MiB 안)
+    let body: Vec<u8> = (0..300 * 1024).map(|i| (i % 251) as u8).collect();
+    w.rid += 1;
+    let f = encode_frame(MsgType::ScreenData, Flags::data(), w.sender, w.rid, &body).unwrap();
+    w.send_raw(&f);
+    let end = Instant::now() + Duration::from_secs(5);
+    while lock(&h.0).is_empty() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(lock(&h.0)[0], body);
+    // 노트북 -> 폰
+    env.engine
+        .send_data(&phone.id_str, MsgType::ScreenData, vec![7u8; 5000])
+        .unwrap();
+    let (hd, p) = w.recv_data(5).unwrap();
+    assert_eq!(hd.msg_type, MsgType::ScreenData as u16);
+    assert_eq!(p, vec![7u8; 5000]);
+    assert!(env
+        .engine
+        .send_data(
+            "00000000-0000-4000-8000-000000000000",
+            MsgType::ScreenData,
+            vec![1]
         )
         .is_err());
 }
