@@ -386,6 +386,9 @@ pub fn truncate_bytes(s: &mut String, max: usize) {
     s.truncate(end);
 }
 
+/// 인증서 거절을 이 횟수만큼 연속으로 받아야 '상대가 해제했어요'로 표시한다.
+pub const REJECT_CONFIRM_COUNT: u32 = 3;
+
 /// 상대가 우리 인증서를 거절했다는 TLS 알림인지(상대가 우리를 지웠을 때): 문자열이 아니라 오류 형식으로 본다.
 pub fn is_cert_rejection(e: &std::io::Error) -> bool {
     use rustls::AlertDescription as A;
@@ -948,6 +951,9 @@ struct PeerRt {
     /// 마지막 연결 시도에서 상대가 우리 인증서를 거절했다(상대가 지웠을 수 있음). 연결이 성립하면 풀린다.
     rejected: bool,
     rejected_noticed: bool,
+    /// 연속으로 인증서 거절을 받은 횟수(연결이 성립하면 0). 상대 앱이 꺼지는 순간의 일시적인 끊김을
+    /// '해제함'으로 오해하지 않도록 `REJECT_CONFIRM_COUNT`번 이상 연속일 때만 해제로 본다.
+    reject_count: u32,
     meta: crate::appstore::LinkMeta,
     /// 마지막으로 보낸 "버전이 맞지 않아요" 알림을 이미 냈는지(연결이 성립하면 다시 낼 수 있다).
     version_noticed: bool,
@@ -1171,6 +1177,7 @@ impl Shared {
                     discovered_at: None,
                     rejected: false,
                     rejected_noticed: false,
+                    reject_count: 0,
                     meta: metas.remove(&d.device_id).unwrap_or_default(),
                     version_noticed: false,
                 });
@@ -1204,6 +1211,7 @@ impl Shared {
                     discovered_at: None,
                     rejected: false,
                     rejected_noticed: false,
+                    reject_count: 0,
                     meta: crate::appstore::LinkMeta {
                         last_addr: p.last_addr.clone(),
                         ..Default::default()
@@ -1320,7 +1328,11 @@ impl Shared {
             p.version_noticed = false;
             p.rejected = false;
             p.rejected_noticed = false;
+            p.reject_count = 0;
         }
+        // 연결이 성립했으니 '해제했어요' 알림은 사실이 아니다: 남아 있으면 지운다.
+        st.notices
+            .retain(|n| !(n.kind == "peer_rejected" && n.device_id == dev));
         true
     }
 
@@ -1394,6 +1406,10 @@ impl Shared {
             let mut st = self.st();
             match st.peers.get_mut(device_id) {
                 Some(p) if !p.pending_only => {
+                    p.reject_count += 1;
+                    if p.reject_count < REJECT_CONFIRM_COUNT {
+                        return;
+                    }
                     p.rejected = true;
                     let first = !p.rejected_noticed;
                     p.rejected_noticed = true;

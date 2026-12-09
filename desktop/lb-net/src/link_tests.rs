@@ -2151,9 +2151,12 @@ fn peer_that_rejects_our_certificate_shows_unpaired_state_and_notice() {
     // 이 폰은 노트북 지문을 모른다(지웠다): 다른 지문만 허용.
     let srv = PhoneServer::start(&phone, [9u8; 32]);
     env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
-    let end = Instant::now() + Duration::from_secs(8);
+    // 연속 3번 거절돼야 '해제함'으로 본다(재시도 간격 때문에 여유를 둔다).
+    let end = Instant::now() + Duration::from_secs(15);
     loop {
         let _ = srv.accept(&phone, 1);
+        // 가짜 시계라 재시도 간격이 저절로 지나가지 않는다: 앞으로 보낸다.
+        env.advance(20_000);
         let st = env.engine.status();
         if st.peers[0].state == LinkState::AuthFailed {
             assert!(st.peers[0].text.contains("해제"));
@@ -2693,4 +2696,20 @@ fn local_network_hint_rules() {
     assert!(needs_local_network_hint(
         false, None, false, false, true, true
     ));
+}
+
+/// 상대 앱이 꺼지는 순간의 일시적인 거절 한 번을 '해제했어요'로 오해하지 않는다.
+#[test]
+fn a_single_certificate_rejection_is_not_shown_as_unpaired() {
+    let env = env();
+    let phone = Phone::ordered(&env.my_id, false);
+    phone.register(&env.store, 1);
+    let srv = PhoneServer::start(&phone, [9u8; 32]);
+    env.engine.set_peer_addr(&phone.id_str, srv.addr).unwrap();
+    let _ = srv.accept(&phone, 8); // 한 번만 거절하고 그 뒤로는 받지 않는다.
+    drop(srv);
+    std::thread::sleep(Duration::from_millis(800));
+    let st = env.engine.status();
+    assert_ne!(st.peers[0].state, LinkState::AuthFailed);
+    assert!(!st.notices.iter().any(|n| n.kind == "peer_rejected"));
 }
