@@ -167,6 +167,9 @@ impl MockServer {
                 while !sh2.stop.load(Ordering::SeqCst) {
                     match l.accept() {
                         Ok((s, _)) => {
+                            // 리스너가 non-blocking이면 macOS·Windows는 받은 소켓도 그 상태를 물려받아
+                            // 읽기가 WouldBlock으로 끝나 연결이 끊긴다(Linux는 안 그렇다). 막힘 모드로 되돌린다.
+                            let _ = s.set_nonblocking(false);
                             let sh3 = sh2.clone();
                             let _ = std::thread::Builder::new()
                                 .name("relay-mock-conn".into())
