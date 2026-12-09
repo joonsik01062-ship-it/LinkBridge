@@ -269,6 +269,21 @@ object LinkRuntime {
     /** 지금 페이지를 보낼 수 있는 노트북: [viaRelay]는 직접 연결이 없어 인터넷으로 가는 경우. 화면 상태([snapshot]·중계 상태)만 읽는다. */
     class Reach(val deviceId: String, val name: String, val viaRelay: Boolean)
 
+    /**
+     * 노트북과 **연결하는 중**인가(아직 연결이 아님): 서비스를 막 켜는 중이거나, 등록 기기 중 직접·중계 연결을 시도하는 기기가 있다.
+     * 연결 직후 최대 약 15초는 보낼 수 없어서, 문구를 "연결 안 됨"과 구분하는 데 쓴다(실기기에서는 확인하지 못했다).
+     */
+    fun connecting(ctx: Context): Boolean {
+        if (reachable().isNotEmpty()) return false
+        val relayPeers = RelayRuntime.status.peers
+        val peersTrying = snapshot.peers.any { p ->
+            p.state == LinkState.CONNECTING ||
+                relayPeers.entries.any { it.key.equals(p.deviceId, ignoreCase = true) && it.value.state == RelayPeerState.CONNECTING }
+        }
+        val serviceStarting = engine == null && wantRunning && LinkPrefs.hasPeers(ctx.applicationContext)
+        return peersTrying || serviceStarting
+    }
+
     fun reachable(): List<Reach> {
         val relayPeers = RelayRuntime.status.peers
         return snapshot.peers.mapNotNull { p ->
@@ -286,15 +301,17 @@ object LinkRuntime {
     /**
      * [deviceId]의 노트북으로 [url]을 보낸다. 백그라운드 스레드에서 ACK(최대 15초)까지 기다리고 [done]을 **그 스레드에서** 부른다
      * (화면은 메인 스레드로 옮겨 쓸 것). 서비스가 안 돌고 있으면 기다리지 않고 "연결 안 됨"으로 돌려준다.
+     * 결과가 "확인 대기"이면 노트북 사용자가 고른 뒤(최대 60초) [onUpdate]가 최종 결과로 한 번 더 불린다(같은 스레드 규칙).
      */
     fun sendPageHandoffAsync(
         deviceId: String, url: String, title: String? = null, source: String = PageHandoff.SOURCE_SHARE_BUTTON,
+        onUpdate: ((HandoffResult) -> Unit)? = null,
         done: (HandoffResult) -> Unit,
     ) {
         handoffPool.execute {
             val h = engine?.handoff
             val r = if (h == null) HandoffResult(HandoffOutcome.NOT_CONNECTED)
-            else try { h.sendPageHandoff(deviceId, url, title, source) } catch (e: Exception) { HandoffResult(HandoffOutcome.SEND_FAILED) }
+            else try { h.sendPageHandoff(deviceId, url, title, source, onUpdate = onUpdate) } catch (e: Exception) { HandoffResult(HandoffOutcome.SEND_FAILED) }
             runCatching { done(r) }
         }
     }
@@ -366,6 +383,7 @@ object LinkRuntime {
                 peerFeatures = { id -> if (manager.isDirectConnected(id)) manager.peerInfo(id)?.features else rl.peerInfo(id)?.features },
                 enabled = { PageHandoffPrefs.enabled(app) },
                 clock = LinkClock { android.os.SystemClock.elapsedRealtime() },
+                onUpdate = { host, r -> runCatching { PageHandoffPrefs.resolvePending(app, host, r.outcome) } },
                 onResult = { host, r ->
                     // 주소 전체는 남기지 않는다(사이트 이름만). 보내지 않은 결과(주소 오류·꺼짐)는 기록하지 않는다.
                     if (r.outcome != HandoffOutcome.INVALID_URL && r.outcome != HandoffOutcome.DISABLED) {

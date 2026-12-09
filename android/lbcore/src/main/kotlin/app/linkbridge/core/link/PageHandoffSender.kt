@@ -17,8 +17,14 @@ enum class HandoffOutcome {
     /** 노트북이 열었거나 화면에 보였다(ACK `shown:true`). */
     OPENED,
 
-    /** 노트북이 "확인 대기"로 답했다(처음 보는 사이트라 사용자 확인을 기다리는 중). */
+    /**
+     * 노트북이 "확인 대기"(`state:"asked"`)로 답했다(처음 보는 사이트라 사용자 확인을 기다리는 중). 사용자가 고르면 같은 handoff_id의
+     * 두 번째 ACK가 와서 [OPENED]/[DISMISSED]/[REJECTED]로 갱신된다(`onUpdate`).
+     */
     CONFIRM_PENDING,
+
+    /** 노트북 사용자가 확인 창에서 열지 않기를 골랐다(`state:"dismissed"`). */
+    DISMISSED,
 
     /** 노트북이 열지 않았다(ACK `shown:false`). [HandoffResult.reason]에 사유. */
     REJECTED,
@@ -96,10 +102,23 @@ class PageHandoffSender(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     /** 결과를 기록하는 곳(설정의 지난 기록). 주소 전체가 아니라 호스트만 넘긴다. */
     private val onResult: (host: String, result: HandoffResult) -> Unit = { _, _ -> },
+    /** "확인 대기" 뒤에 두 번째 ACK로 결과가 바뀔 때 부른다(설정의 지난 기록을 고치는 곳). 받은 스레드에서 불린다. */
+    private val onUpdate: (host: String, result: HandoffResult) -> Unit = { _, _ -> },
 ) {
-    data class Timing(val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000)
+    /** [followUpMs]: `asked` ACK를 받은 뒤 두 번째 ACK를 기다리는 시간. */
+    data class Timing(val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000, val followUpMs: Long = 60_000)
 
-    private class Waiter(val deviceId: String, val future: CompletableFuture<PageHandoffAck> = CompletableFuture())
+    private class Waiter(
+        val deviceId: String,
+        val host: String,
+        val onUpdate: ((HandoffResult) -> Unit)?,
+        val future: CompletableFuture<PageHandoffAck> = CompletableFuture(),
+    ) {
+        /** `asked`를 받은 시각(clock 기준)과 보낸 길. asked 전에는 null. 두 번째 ACK를 받거나 기한이 지나면 끝난다. */
+        var askedAt: Long? = null
+        @Volatile var route: HandoffRoute? = null
+        var finished = false
+    }
 
     private class Sent(val sentAt: Long, val future: CompletableFuture<HandoffResult>)
 
@@ -113,7 +132,31 @@ class PageHandoffSender(
         val ack = runCatching { PageHandoffAck.parse(body) }.getOrNull() ?: return
         val w = waiters[ack.handoffId] ?: return
         if (!w.deviceId.equals(peerId, ignoreCase = true)) return // 다른 기기가 남의 요청에 답한 것은 무시
-        w.future.complete(ack)
+        var update: HandoffResult? = null
+        synchronized(w) {
+            if (w.finished) return
+            val at = w.askedAt
+            if (at != null) {
+                // 두 번째 ACK: 기한 안이고 asked가 아닐 때만 결과를 갱신한다.
+                if (clock.nowMs() - at > timing.followUpMs) { w.finished = true; waiters.remove(ack.handoffId, w); return }
+                if (isAsked(ack)) return
+                w.finished = true
+                waiters.remove(ack.handoffId, w)
+                update = fromAck(ack, w.route ?: HandoffRoute.DIRECT, ack.handoffId)
+            } else if (w.future.isDone) {
+                return // 첫 ACK는 이미 받았다(이 순간만 두 번째와 겹친 드문 경우는 무시)
+            } else if (isAsked(ack)) {
+                w.askedAt = clock.nowMs() // 첫 결과(확인 대기)는 sendPageHandoff가 돌려주고, 이 대기자는 두 번째 ACK를 위해 남는다
+                w.future.complete(ack)
+                return
+            } else {
+                w.future.complete(ack)
+                return
+            }
+        }
+        val r = update ?: return
+        runCatching { w.onUpdate?.invoke(r) }
+        runCatching { onUpdate(w.host, r) }
     }
 
     fun sendPageHandoff(
@@ -122,6 +165,11 @@ class PageHandoffSender(
         title: String? = null,
         source: String = PageHandoff.SOURCE_SHARE_BUTTON,
         app: String? = null,
+        /**
+         * 결과가 [HandoffOutcome.CONFIRM_PENDING]이었을 때, 노트북 사용자가 고른 뒤 도착한 두 번째 ACK(같은 handoff_id)의 최종 결과를
+         * 받는다(asked 뒤 [Timing.followUpMs]까지, 받은 스레드에서 불린다). 최종 결과가 [HandoffOutcome.OPENED]/[HandoffOutcome.DISMISSED]/[HandoffOutcome.REJECTED]다.
+         */
+        onUpdate: ((HandoffResult) -> Unit)? = null,
     ): HandoffResult {
         require(source in PageHandoff.SOURCES) { "알 수 없는 source" }
         val host = PageHandoff.displayHost(url)
@@ -152,18 +200,25 @@ class PageHandoffSender(
         }
 
         val result = try {
-            transmitAndWait(dev, url, title, source, app)
+            transmitAndWait(dev, url, title, source, app, host, onUpdate)
         } catch (t: Throwable) {
             HandoffResult(HandoffOutcome.SEND_FAILED)
         }
         // 실제로 전송에 성공하지 못한 요청은 기록에서 지운다(곧바로 다시 눌러 새로 보낼 수 있게).
         val transmitted = result.handoffId != null && result.outcome !in NOT_TRANSMITTED
-        synchronized(lock) { if (!transmitted && sent[key]?.future === mine) sent.remove(key) }
+        synchronized(lock) {
+            if (!transmitted && sent[key]?.future === mine) sent.remove(key)
+            // 두 번째 ACK를 기다리다 기한이 지난 대기자를 치운다.
+            val now = clock.nowMs()
+            waiters.entries.removeIf { (_, w) -> synchronized(w) { w.askedAt?.let { now - it > timing.followUpMs } == true } }
+        }
         mine.complete(result)
         return done(result)
     }
 
-    private fun transmitAndWait(dev: String, url: String, title: String?, source: String, app: String?): HandoffResult {
+    private fun transmitAndWait(
+        dev: String, url: String, title: String?, source: String, app: String?, host: String, onUpdate: ((HandoffResult) -> Unit)?,
+    ): HandoffResult {
         val directUp = direct.isConnected(dev)
         val relayUp = !directUp && relay.isConnected(dev)
         if (!directUp && !relayUp) return HandoffResult(HandoffOutcome.NOT_CONNECTED)
@@ -173,8 +228,9 @@ class PageHandoffSender(
 
         val id = newId().lowercase()
         val body = PageHandoffMsg(id, url, PageHandoff.cleanTitle(title), source, app?.take(PageHandoff.MAX_APP_CHARS)).toBytes()
-        val waiter = Waiter(dev)
+        val waiter = Waiter(dev, host, onUpdate)
         waiters[id] = waiter // 보내기 전에 등록한다(ACK가 아주 빨리 와도 놓치지 않게)
+        var keep = false
         try {
             var route: HandoffRoute? = null
             var failure = HandoffOutcome.SEND_FAILED
@@ -188,6 +244,7 @@ class PageHandoffSender(
                 }
             }
             if (route == null) return HandoffResult(failure, handoffId = null)
+            waiter.route = route
             val ack = try {
                 waiter.future.get(timing.ackWaitMs, TimeUnit.MILLISECONDS)
             } catch (e: TimeoutException) {
@@ -196,17 +253,27 @@ class PageHandoffSender(
                 Thread.currentThread().interrupt()
                 return HandoffResult(HandoffOutcome.SENT_NO_ACK, route, id)
             }
+            // asked면 대기자를 남겨 두 번째 ACK를 받는다(onFrame이 끝낸다).
+            keep = synchronized(waiter) { waiter.askedAt != null && !waiter.finished }
             return fromAck(ack, route, id)
         } finally {
-            waiters.remove(id)
+            if (!keep) waiters.remove(id)
         }
     }
 
-    private fun fromAck(ack: PageHandoffAck, route: HandoffRoute, id: String): HandoffResult {
-        val pending = ack.state?.let { it in PENDING_WORDS } == true || ack.reason?.let { it in PENDING_WORDS } == true
-        if (ack.shown && !pending) return HandoffResult(HandoffOutcome.OPENED, route, id)
-        return if (pending) HandoffResult(HandoffOutcome.CONFIRM_PENDING, route, id, ack.reason)
-        else HandoffResult(HandoffOutcome.REJECTED, route, id, ack.reason)
+    private fun isAsked(ack: PageHandoffAck) = ack.state == STATE_ASKED
+
+    /**
+     * ACK 해석. `state`가 있으면 그 값: opened·duplicate=열었어요, asked=확인 대기, dismissed=열지 않았어요, rejected·disabled=열지 못했어요.
+     * state가 없거나 모르는 값이면 `shown`만 본다(true=열었어요, false=열지 못했어요).
+     */
+    private fun fromAck(ack: PageHandoffAck, route: HandoffRoute, id: String): HandoffResult = when (ack.state) {
+        STATE_ASKED -> HandoffResult(HandoffOutcome.CONFIRM_PENDING, route, id, ack.reason)
+        "dismissed" -> HandoffResult(HandoffOutcome.DISMISSED, route, id, ack.reason)
+        "disabled" -> HandoffResult(HandoffOutcome.REJECTED, route, id, ack.reason ?: "disabled")
+        "rejected" -> HandoffResult(HandoffOutcome.REJECTED, route, id, ack.reason)
+        "opened", "duplicate" -> HandoffResult(HandoffOutcome.OPENED, route, id)
+        else -> if (ack.shown) HandoffResult(HandoffOutcome.OPENED, route, id) else HandoffResult(HandoffOutcome.REJECTED, route, id, ack.reason)
     }
 
     companion object {
@@ -216,11 +283,6 @@ class PageHandoffSender(
             HandoffOutcome.INVALID_URL, HandoffOutcome.DISABLED,
         )
 
-        /**
-         * ACK의 선택 필드 `state` 또는 `reason`이 이 값이면(`shown`이 true든 false든) "사용자 확인 대기"로 본다. **현재 노트북의 ACK는
-         * `{handoff_id, shown}`뿐**이고, 처음 보는 사이트의 확인 창을 띄운 뒤에도 `shown:true`를 보낸다(core 규칙). 그래서 지금은 이 경로가
-         * 쓰이지 않고 `shown:true`는 "열었어요"로 보인다. 규격이 보조 필드를 확정하면 그 이름에 맞춘다(OPEN_QUESTIONS 참고).
-         */
-        val PENDING_WORDS = setOf("pending", "pending_confirm", "confirm_pending", "needs_confirm", "waiting_confirm", "ask", "asked")
+        const val STATE_ASKED = "asked"
     }
 }

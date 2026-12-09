@@ -80,10 +80,14 @@ fun PageSendCard() {
                         val url = PageHandoff.extractFirstUrl(input) ?: input.trim()
                         val t = target
                         if (t == null) {
-                            result = ctx.getString(R.string.handoff_not_connected)
+                            result = ctx.getString(if (LinkRuntime.connecting(ctx)) R.string.handoff_connecting else R.string.handoff_not_connected)
                         } else {
                             sending = true; result = null
-                            LinkRuntime.sendPageHandoffAsync(t.deviceId, url) { r ->
+                            LinkRuntime.sendPageHandoffAsync(
+                                t.deviceId, url,
+                                // 노트북 사용자가 확인 창에서 고른 뒤 도착하는 두 번째 ACK: 카드를 최종 상태로 바꾼다.
+                                onUpdate = { r -> mainHandler.post { result = HandoffMessages.text(ctx, r) } },
+                            ) { r ->
                                 mainHandler.post { sending = false; result = HandoffMessages.text(ctx, r) }
                             }
                         }
@@ -110,7 +114,7 @@ fun PageSendCard() {
                 !enabled -> Text(stringResource(R.string.pagesend_off), style = MaterialTheme.typography.bodyMedium)
                 sending -> Text(stringResource(R.string.pagesend_sending), style = MaterialTheme.typography.bodyMedium)
                 result != null -> Text(result!!, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-                target == null -> Text(stringResource(R.string.pagesend_waiting), style = MaterialTheme.typography.bodyMedium)
+                target == null -> Text(stringResource(if (LinkRuntime.connecting(ctx)) R.string.handoff_connecting else R.string.pagesend_waiting), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

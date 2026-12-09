@@ -30,6 +30,16 @@ object PageHandoffPrefs {
         sp(c).edit().putString(KEY_HISTORY, encode(next.take(HISTORY_MAX))).apply()
     }
 
+    /** "확인 대기"로 남은 가장 최근의 같은 사이트 기록을 최종 결과로 바꾼다(두 번째 ACK). 없으면 아무것도 안 한다. */
+    @Synchronized
+    fun resolvePending(c: Context, host: String, outcome: HandoffOutcome) {
+        val list = history(c)
+        val i = list.indexOfFirst { it.outcome == HandoffOutcome.CONFIRM_PENDING && it.host == host }
+        if (i < 0) return
+        val next = list.toMutableList().also { it[i] = Entry(it[i].atMs, outcome, host) }
+        sp(c).edit().putString(KEY_HISTORY, encode(next)).apply()
+    }
+
     fun clearHistory(c: Context) = sp(c).edit().remove(KEY_HISTORY).apply()
 
     internal fun encode(list: List<Entry>): String =

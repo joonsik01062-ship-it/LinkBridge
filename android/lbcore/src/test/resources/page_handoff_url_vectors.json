@@ -598,6 +598,60 @@
    "url": "https:/a.com",
    "ok": false,
    "problem": "bad_scheme"
+  },
+  {
+   "name": "문자 LRM U+200E",
+   "url": "http://a.com/\u200e",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 RLM U+200F",
+   "url": "http://a.com/\u200f",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 LRE U+202A",
+   "url": "http://a.com/\u202a",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 PDF U+202C",
+   "url": "http://a.com/\u202c",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 워드조이너 U+2060",
+   "url": "http://a.com/\u2060",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 보이지 않는 연산자 U+2064",
+   "url": "http://a.com/\u2064",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 LRI U+2066",
+   "url": "http://a.com/\u2066",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 PDI U+2069",
+   "url": "http://a.com/\u2069",
+   "ok": false,
+   "problem": "control_char"
+  },
+  {
+   "name": "문자 BOM U+FEFF 호스트 앞",
+   "url": "http://\ufeffa.com/",
+   "ok": false,
+   "problem": "control_char"
   }
  ]
 }

@@ -95,6 +95,9 @@ data class RelayTiming(
     val usageFlushBytes: Long = 5_000_000,
     val sseReadTimeoutMs: Int = 75_000,
     val messageTtlMs: Long = 3_600_000,
+    /** PAGE_HANDOFF의 중계 만료(5분)와 그 ACK의 만료(2분). */
+    val handoffTtlMs: Long = 300_000,
+    val handoffAckTtlMs: Long = 120_000,
     val backoffBaseMs: Long = 1_000,
     val backoffMaxMs: Long = 60_000,
     /** 수신 연결이 이만큼 이어진 뒤에 끝나야 백오프를 처음으로 되돌린다(A1). */

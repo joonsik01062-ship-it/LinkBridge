@@ -130,11 +130,19 @@ class PageHandoffInteropTest {
     @Test
     fun unknownSiteAsksTheUserThenOpensWhenDecided() {
         run(listOf("--handoff-decide", "open_once")) { lc, sender, peerId ->
-            val r = sender.sendPageHandoff(peerId, "https://new-site.example/a")
-            // 노트북은 확인 창을 띄운 뒤 shown=true로 답한다(core 규칙): 폰에는 "열었어요"로 보인다
-            assertEquals(HandoffOutcome.OPENED, r.outcome, "link_cli 출력: ${lc.all}")
+            val update = java.util.concurrent.CompletableFuture<HandoffResult>()
+            val r = sender.sendPageHandoff(peerId, "https://new-site.example/a", onUpdate = { update.complete(it) })
+            // 새 노트북: 곧바로 {shown:false,state:"asked"} -> 확인 대기, 사용자가 고르면 두 번째 ACK {shown:true,state:"opened"}로 갱신.
+            // 옛 노트북: 확인 창을 띄운 뒤 shown=true 한 번으로 "열었어요".
+            val final = when (r.outcome) {
+                HandoffOutcome.CONFIRM_PENDING -> update.get(40, java.util.concurrent.TimeUnit.SECONDS)
+                else -> r
+            }
+            assertEquals(HandoffOutcome.OPENED, final.outcome, "link_cli 출력: ${lc.all}")
+            assertEquals(r.handoffId, final.handoffId)
             lc.line("HANDOFF_PENDING ")
             assertEquals("HANDOFF_OPEN https://new-site.example/a", lc.line("HANDOFF_OPEN "))
+            lc.line("HANDOFF_ACK ${r.handoffId} true") // 새 출력은 뒤에 state가 붙는다: `HANDOFF_ACK <id> true opened`
         }
     }
 }

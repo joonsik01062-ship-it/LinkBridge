@@ -212,6 +212,7 @@
     <string name="share_via_internet">%1$s (인터넷으로)</string>
     <string name="handoff_opened">노트북에서 열었어요</string>
     <string name="handoff_confirm_pending">노트북에서 확인하면 열려요</string>
+    <string name="handoff_dismissed">노트북에서 열지 않았어요</string>
     <string name="handoff_rejected">노트북에서 열지 못했어요</string>
     <string name="handoff_rejected_with_reason">노트북에서 열지 못했어요 (%1$s)</string>
     <string name="handoff_reason_blocked">막아 둔 주소예요</string>
@@ -219,6 +220,7 @@
     <string name="handoff_reason_disabled">노트북에서 이 기능을 꺼 두었어요</string>
     <string name="handoff_reason_bad_url">노트북이 주소를 읽지 못했어요</string>
     <string name="handoff_sent_no_ack">보냈어요. 노트북이 열었는지는 확인하지 못했어요</string>
+    <string name="handoff_connecting">노트북과 연결하는 중이에요(최대 약 15초). 잠시 뒤 다시 보내 주세요</string>
     <string name="handoff_not_connected">노트북과 연결되어 있지 않아요</string>
     <string name="handoff_disabled">페이지 넘기기를 꺼 두었어요. 설정에서 켜 주세요</string>
     <string name="handoff_unsupported">노트북 앱이 이 기능을 아직 몰라요. 노트북 앱을 새로 받아 주세요</string>

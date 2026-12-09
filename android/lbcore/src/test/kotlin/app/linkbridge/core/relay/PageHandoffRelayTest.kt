@@ -55,7 +55,7 @@ class PageHandoffRelayTest {
         val got = e.peer.drain().single { it.type == MsgType.PAGE_HANDOFF }
         val m = PageHandoffMsg.parse(got.body)
         assertEquals(id, m.handoffId); assertEquals(url, m.url); assertEquals("share_button", m.source)
-        assertTrue(got.exp > e.clock.wall)
+        assertTrue(Math.abs(got.exp - (e.clock.wall + 300_000)) <= 2_000, "PAGE_HANDOFF 중계 만료는 보낸 시각 + 5분: ${got.exp - e.clock.wall}")
         // 사용량: 건수 +1, 바이트는 올라간 항목(암호문 포함) 크기만큼 늘어난다
         val u1 = e.engine.currentStatus().usage!!
         assertEquals(u0.count + 1, u1.count)
@@ -113,6 +113,16 @@ class PageHandoffRelayTest {
     ).also { s -> e.engine.frameHandler = RelayFrameHandler { id, t, h, b -> s.onFrame(id, t, h, b) } }
 
     @Test
+    fun `PAGE_HANDOFF_ACK 의 중계 만료는 2분이고 다른 유형은 1시간 그대로다`(): Unit = RelayEnv().use { e ->
+        connect(e)
+        e.peer.drain()
+        val id = java.util.UUID.randomUUID().toString()
+        assertEquals(RelaySendResult.OK, e.engine.sendFeatureFrame(e.peer.id, MsgType.PAGE_HANDOFF_ACK, PageHandoffAck(id, true, state = "opened").toBytes()))
+        val got = e.peer.drain().single { it.type == MsgType.PAGE_HANDOFF_ACK }
+        assertTrue(Math.abs(got.exp - (e.clock.wall + 120_000)) <= 2_000, "ACK 만료는 2분: ${got.exp - e.clock.wall}")
+    }
+
+    @Test
     fun `보내기 창구가 중계로 보내고 노트북의 ACK 로 열렸다고 돌려준다`(): Unit = RelayEnv().use { e ->
         connect(e)
         e.peer.drain()
@@ -134,7 +144,7 @@ class PageHandoffRelayTest {
         connect(e)
         e.peer.drain()
         val sender = senderFor(e)
-        val t1 = e.answerWith(false, reason = "pending_confirm", startRid = 3000)
+        val t1 = e.answerWith(false, state = "asked", startRid = 3000)
         assertEquals(HandoffOutcome.CONFIRM_PENDING, sender.sendPageHandoff(e.peer.id, url).outcome)
         t1.join(10_000)
         val t2 = e.answerWith(false, reason = "blocked", startRid = 4000)

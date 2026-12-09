@@ -892,6 +892,13 @@ class RelayEngine(
         }
     }
 
+    /** 중계 만료 시간: 페이지 넘기기는 낡은 주소가 뒤늦게 열리지 않게 5분, 그 ACK는 2분, 나머지는 기본(1시간). */
+    private fun ttlFor(type: MsgType): Long = when (type) {
+        MsgType.PAGE_HANDOFF -> timing.handoffTtlMs
+        MsgType.PAGE_HANDOFF_ACK -> timing.handoffAckTtlMs
+        else -> timing.messageTtlMs
+    }
+
     /** 프레임 하나를 종단 암호화해 [peerId]의 inbox에 올린다. 소형 한도·키·크기를 확인한다. */
     internal fun sendFrame(peerId: String, type: MsgType, body: ByteArray): SendResult {
         val peer = runCatching { store.find(peerId) }.getOrNull() ?: return SendResult.NO_KEY
@@ -904,7 +911,7 @@ class RelayEngine(
             val rid = requestIds.next()
             val frame = Header(0, type.value, myIdBytes, rid, body.size.toLong()).encode() + body
             val peerBytes = Bytes.uuidToBytes(peerId)
-            val exp = serverNow() + timing.messageTtlMs
+            val exp = serverNow() + ttlFor(type)
             val ke = peer.device.keyEpoch
             val nonce = ByteArray(12).also { random.nextBytes(it) }
             val key = RelayCrypto.deriveCtlKey(peer.relayKey, myIdBytes, peerBytes)

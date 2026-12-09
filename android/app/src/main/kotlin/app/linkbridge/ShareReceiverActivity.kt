@@ -41,7 +41,7 @@ class ShareReceiverActivity : Activity() {
         LinkRuntime.ensureStarted(this)
         val reach = LinkRuntime.reachable()
         when {
-            reach.isEmpty() -> toastAndFinish(R.string.handoff_not_connected)
+            reach.isEmpty() -> toastAndFinish(if (LinkRuntime.connecting(this)) R.string.handoff_connecting else R.string.handoff_not_connected)
             reach.size == 1 -> send(reach[0].deviceId, url, title)
             else -> {
                 val names = reach.map { if (it.viaRelay) getString(R.string.share_via_internet, it.name) else it.name }.toTypedArray()

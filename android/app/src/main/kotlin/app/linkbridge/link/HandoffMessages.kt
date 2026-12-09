@@ -13,6 +13,7 @@ object HandoffMessages {
     fun res(outcome: HandoffOutcome, problem: PageHandoff.UrlProblem? = null): Int = when (outcome) {
         HandoffOutcome.OPENED -> R.string.handoff_opened
         HandoffOutcome.CONFIRM_PENDING -> R.string.handoff_confirm_pending
+        HandoffOutcome.DISMISSED -> R.string.handoff_dismissed
         HandoffOutcome.REJECTED -> R.string.handoff_rejected
         HandoffOutcome.SENT_NO_ACK -> R.string.handoff_sent_no_ack
         HandoffOutcome.NOT_CONNECTED -> R.string.handoff_not_connected
@@ -35,7 +36,7 @@ object HandoffMessages {
     @StringRes
     private fun reasonRes(reason: String?): Int? = when (reason) {
         "blocked" -> R.string.handoff_reason_blocked
-        "declined", "user_declined", "rejected" -> R.string.handoff_reason_declined
+        "dismissed", "declined", "user_declined", "rejected" -> R.string.handoff_reason_declined
         "disabled", "off" -> R.string.handoff_reason_disabled
         "invalid_url", "bad_url" -> R.string.handoff_reason_bad_url
         else -> null

@@ -38,6 +38,7 @@ class PageHandoffSenderTest {
         val clock = FakeClock()
         val sent = CopyOnWriteArrayList<Sent>()
         val results = CopyOnWriteArrayList<Pair<String, HandoffResult>>()
+        val globalUpdates = CopyOnWriteArrayList<Pair<String, HandoffResult>>()
         var directOk = true
         var relayResult = RelaySendResult.OK
         @Volatile var onSend: (Sent) -> Unit = {}
@@ -67,6 +68,7 @@ class PageHandoffSenderTest {
                 timing = PageHandoffSender.Timing(ackWaitMs = ackWaitMs, dedupeMs = 60_000),
                 newId = { java.util.UUID.randomUUID().toString() },
                 onResult = { host, r -> results.add(host to r) },
+                onUpdate = { host, r -> globalUpdates.add(host to r) },
             )
         }
 
@@ -179,12 +181,77 @@ class PageHandoffSenderTest {
         assertEquals(HandoffOutcome.REJECTED, r.outcome); assertEquals("blocked", r.reason)
     }
 
+    private fun Env.ack(id: String, shown: Boolean, state: String?, reason: String? = null, from: String = dev) =
+        sender.onFrame(from, MsgType.PAGE_HANDOFF_ACK, Header(0, MsgType.PAGE_HANDOFF_ACK.value, ByteArray(16), 1, 0), PageHandoffAck(id, shown, reason, state).toBytes())
+
     @Test
-    fun `ACK 가 확인 대기를 알리면 확인 대기 중`() {
-        for ((reason, state) in listOf("pending_confirm" to null, null to "pending", "needs_confirm" to null)) {
-            val e = Env(directUp = true).also { it.ackWith(false, reason, state) }
-            assertEquals(HandoffOutcome.CONFIRM_PENDING, e.sender.sendPageHandoff(dev, url).outcome, "$reason $state")
+    fun `state 별 해석 opened duplicate asked dismissed rejected disabled 와 모르는 state 는 shown 으로`() {
+        val table = listOf(
+            Triple(true, "opened", HandoffOutcome.OPENED), Triple(true, "duplicate", HandoffOutcome.OPENED),
+            Triple(false, "asked", HandoffOutcome.CONFIRM_PENDING), Triple(false, "dismissed", HandoffOutcome.DISMISSED),
+            Triple(false, "rejected", HandoffOutcome.REJECTED), Triple(false, "disabled", HandoffOutcome.REJECTED),
+            Triple(true, "future_state", HandoffOutcome.OPENED), Triple(false, "future_state", HandoffOutcome.REJECTED),
+        )
+        for ((shown, state, want) in table) {
+            val e = Env(directUp = true).also { it.ackWith(shown, state = state) }
+            assertEquals(want, e.sender.sendPageHandoff(dev, url).outcome, "shown=$shown state=$state")
         }
+        // 옛 이름(reason 에 pending)은 이제 확인 대기가 아니라 shown 만 본다
+        val old = Env(directUp = true).also { it.ackWith(false, reason = "pending_confirm") }
+        assertEquals(HandoffOutcome.REJECTED, old.sender.sendPageHandoff(dev, url).outcome)
+    }
+
+    private fun askedThen(e: Env, updates: CopyOnWriteArrayList<HandoffResult>): HandoffResult {
+        e.ackWith(false, state = "asked")
+        return e.sender.sendPageHandoff(dev, url, onUpdate = { updates.add(it) })
+    }
+
+    @Test
+    fun `asked 뒤 같은 handoff_id 의 두 번째 ACK 가 열었어요 또는 열지 않았어요로 갱신한다`() {
+        for ((shown, state, want) in listOf(
+            Triple(true, "opened", HandoffOutcome.OPENED), Triple(false, "dismissed", HandoffOutcome.DISMISSED), Triple(false, "rejected", HandoffOutcome.REJECTED),
+        )) {
+            val e = Env(directUp = true)
+            val updates = CopyOnWriteArrayList<HandoffResult>()
+            val history = CopyOnWriteArrayList<HandoffResult>()
+            val first = askedThen(e, updates)
+            assertEquals(HandoffOutcome.CONFIRM_PENDING, first.outcome)
+            assertTrue(updates.isEmpty())
+            // 사용자가 고르는 데 걸린 시간(가짜 시계를 같이 민다)
+            e.clock.advance(20_000)
+            e.ack(first.handoffId!!, shown, state)
+            assertEquals(listOf(want), updates.map { it.outcome }, state)
+            assertEquals(first.handoffId, updates[0].handoffId)
+            assertEquals(first.route, updates[0].route)
+            // 세 번째 ACK 는 무시(한 번만 갱신)
+            e.ack(first.handoffId!!, !shown, state)
+            assertEquals(1, updates.size)
+            history.addAll(updates)
+        }
+    }
+
+    @Test
+    fun `두 번째 ACK 도 asked 면 계속 기다리고 60초가 지나면 무시한다`() {
+        val e = Env(directUp = true)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        val first = askedThen(e, updates)
+        e.ack(first.handoffId!!, false, "asked")
+        assertTrue(updates.isEmpty())
+        e.clock.advance(60_001)
+        e.ack(first.handoffId!!, true, "opened")
+        assertTrue(updates.isEmpty(), "기한(asked 뒤 60초)이 지난 ACK 는 무시")
+    }
+
+    @Test
+    fun `두 번째 ACK 는 다른 기기가 보낸 것이면 무시하고 맞는 기기의 것이면 전역 onUpdate 도 부른다`() {
+        val e = Env(directUp = true)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        val first = askedThen(e, updates)
+        e.ack(first.handoffId!!, true, "opened", from = "99999999-2222-4333-8444-555555555555")
+        assertTrue(updates.isEmpty() && e.globalUpdates.isEmpty())
+        e.ack(first.handoffId!!, true, "opened")
+        assertEquals(1, updates.size)
+        assertEquals(listOf("example.com" to HandoffOutcome.OPENED), e.globalUpdates.map { it.first to it.second.outcome })
     }
 
     @Test
