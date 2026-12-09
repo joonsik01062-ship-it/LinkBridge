@@ -3025,6 +3025,16 @@ impl LinkEngine {
         *lock(&self.sh.handler) = h;
     }
 
+    /// 그 기기와 지금 직접(`lb/1`) 연결돼 있는지(인터넷 중계의 경로 선택용, 가볍다).
+    pub fn is_connected(&self, device_id: &str) -> bool {
+        let id = crate::appstore::normalize_device_id(device_id);
+        self.sh
+            .st()
+            .peers
+            .get(&id)
+            .is_some_and(|p| p.connected.is_some())
+    }
+
     /// 저장소가 바뀐 뒤(등록·삭제) 대상 목록을 바로 맞춘다.
     pub fn refresh(&self) {
         self.sh.sync_targets();

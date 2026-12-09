@@ -20,6 +20,12 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(ring::default_provider())
 }
 
+/// 다른 모듈(인터넷 중계 HTTP 클라이언트)이 같은 ring 공급자를 쓰게 한다.
+pub fn ring_provider() -> CryptoProvider {
+    #[allow(deprecated)]
+    ring::default_provider()
+}
+
 fn check_pin(end_entity: &CertificateDer<'_>, pin: &Option<[u8; 32]>) -> Result<(), Error> {
     let Some(pin) = pin else {
         // 지문을 지정하지 않으면 인증서가 올바른 P-256 키인지만 보고 통과(시험 전용, 상대 지문은 로그로 확인).

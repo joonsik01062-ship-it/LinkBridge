@@ -38,6 +38,8 @@ pub struct MockConfig {
     pub token_ttl_secs: u64,
     /// 틀린 비밀번호에 옛 이름(`INVALID_PASSWORD`)을 쓴다(기본은 `INVALID_LOGIN_CREDENTIALS`).
     pub legacy_errors: bool,
+    /// 로그인 때 발급하는 UID(기본은 `uid`). 규칙이 허용하는 계정과 다른 계정 시험용.
+    pub login_uid: Option<String>,
 }
 
 impl MockConfig {
@@ -50,6 +52,7 @@ impl MockConfig {
             keepalive_ms: 30_000,
             token_ttl_secs: 3600,
             legacy_errors: false,
+            login_uid: None,
         }
     }
 }
@@ -76,6 +79,7 @@ struct St {
     push_last: u64,
     push_n: u64,
     requests: u64,
+    hits: HashMap<String, u64>,
 }
 
 struct Shared {
@@ -147,6 +151,7 @@ impl MockServer {
                 push_last: 0,
                 push_n: 0,
                 requests: 0,
+                hits: HashMap::new(),
             }),
             cfg,
             stop: AtomicBool::new(false),
@@ -220,6 +225,16 @@ impl MockServer {
     /// 규칙 검사 없이 값을 쓴다(시험이 만료·잘못된 항목을 심을 때).
     pub fn put_raw(&self, path: &str, v: Value) {
         self.sh.put_raw(path, v);
+    }
+
+    /// 경로가 `prefix`로 시작하는 요청의 누적 횟수(시험용).
+    pub fn hits(&self, prefix: &str) -> u64 {
+        lock(&self.sh.st)
+            .hits
+            .iter()
+            .filter(|(k, _)| k.starts_with(prefix))
+            .map(|(_, v)| *v)
+            .sum()
     }
 
     pub fn request_count(&self) -> u64 {
@@ -780,6 +795,7 @@ fn handle(sh: &Arc<Shared>, mut s: TcpStream) -> std::io::Result<()> {
     let date = {
         let mut st = lock(&sh.st);
         st.requests += 1;
+        *st.hits.entry(req.path.clone()).or_insert(0) += 1;
         http_date(sh.now(&st))
     };
     let p = req.path.clone();
@@ -867,12 +883,13 @@ fn sign_in(sh: &Arc<Shared>, req: &Req) -> Resp {
             },
         );
     }
-    let (tok, _) = make_id_token(sh, &st, &sh.cfg.uid);
+    let uid = sh.cfg.login_uid.as_deref().unwrap_or(&sh.cfg.uid);
+    let (tok, _) = make_id_token(sh, &st, uid);
     jr(
         200,
         json!({"kind": "identitytoolkit#VerifyPasswordResponse", "idToken": tok,
-               "refreshToken": format!("mockrt.{}.{}", sh.cfg.uid, st.gen), "expiresIn": sh.cfg.token_ttl_secs.to_string(),
-               "localId": sh.cfg.uid, "email": sh.cfg.email, "registered": true}),
+               "refreshToken": format!("mockrt.{}.{}", uid, st.gen), "expiresIn": sh.cfg.token_ttl_secs.to_string(),
+               "localId": uid, "email": sh.cfg.email, "registered": true}),
     )
 }
 
