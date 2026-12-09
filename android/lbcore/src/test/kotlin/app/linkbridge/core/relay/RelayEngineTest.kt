@@ -164,8 +164,8 @@ class RelayEngineTest {
         // 끊겨 있는 동안 쌓인 항목은 다시 열 때 받는다
         e.mock.closeStreams(); await { e.mock.openStreams() == 0 }
         assertNull(e.peer.send(e.peer.entry(e.peer.frame(MsgType.CLIPBOARD_UPDATE, "{}".toByteArray(), requestId = 1000))))
-        e.run(5_000)
-        await(what = "delivered after reconnect") { seen.contains(1000L) }
+        // 느린 CI에서는 끊김 감지·재연결 백오프가 한 번에 안 풀릴 수 있어, 받을 때까지 가짜 시계를 조금씩 보내며 기다린다.
+        await(what = "delivered after reconnect") { e.run(1_000); seen.contains(1000L) }
         await { e.mock.get("v1/devices/${e.phoneId}/inbox") == null }
         // 네트워크 변경: 기존 연결을 닫고 즉시 다시 연다(재시도 대기 없음)
         val before = e.mock.streamCount.get()
