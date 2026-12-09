@@ -3,6 +3,7 @@ use lb_net::{
     appstore::{AppStore, IdentityState, OsSecrets},
     link::{LinkEngine, LinkOptions, LinkState, LinkStatus},
     pair::{DeviceView, PairInfo, PairOptions, PairSession, PairStatus},
+    relay::{DirectProbe, RelayEngine, RelayOptions, RelayStatus},
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,136 @@ struct PairApp {
     store: Result<Arc<AppStore>, String>,
     session: Mutex<Option<PairSession>>,
     link: LinkApp,
+    /// 인터넷(Firebase) 중계 클라이언트. 설정 전에는 아무것도 하지 않는다.
+    relay: Mutex<Option<Arc<RelayEngine>>>,
+}
+
+/// 직접(같은 Wi-Fi) 연결 상태를 중계 엔진에 알려 준다.
+struct LinkProbe(AppHandle);
+
+impl DirectProbe for LinkProbe {
+    fn active(&self) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .is_some_and(|p| p.link.engine().is_some())
+    }
+    fn direct_connected(&self, device_id: &str) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.is_connected(device_id))
+    }
+}
+
+/// 중계가 쓰는 단조 시계(ms).
+struct MonoClock(std::time::Instant);
+
+impl lb_core::clock::Clock for MonoClock {
+    fn now_ms(&self) -> u64 {
+        self.0.elapsed().as_millis() as u64 + 1_000_000
+    }
+}
+
+/// 중계 엔진을 켠다(보안 저장소를 읽으므로 별도 스레드에서). 설정이 없어도 켜 두고, 아무것도 보내지 않는다.
+fn spawn_relay_start(handle: &AppHandle) {
+    let h = handle.clone();
+    let _ = std::thread::Builder::new()
+        .name("lb-relay-start".into())
+        .spawn(move || {
+            let Some(p) = h.try_state::<PairApp>() else {
+                return;
+            };
+            let (Ok(store), Ok(dir)) = (p.store.clone(), h.path().app_data_dir()) else {
+                return;
+            };
+            let r = RelayEngine::start(
+                dir,
+                store,
+                Arc::new(OsSecrets),
+                Arc::new(LinkProbe(h.clone())),
+                Arc::new(MonoClock(std::time::Instant::now())),
+                Arc::new(lb_core::clock::SystemClock),
+                RelayOptions::default(),
+            );
+            let Ok(e) = r else {
+                return;
+            };
+            if p.link.quitting.load(Ordering::SeqCst) {
+                e.shutdown();
+            } else if let Ok(mut g) = p.relay.lock() {
+                *g = Some(Arc::new(e));
+            }
+        });
+}
+
+impl PairApp {
+    fn relay(&self) -> Option<Arc<RelayEngine>> {
+        self.relay.lock().ok().and_then(|g| g.clone())
+    }
+}
+
+fn relay_of(app: &tauri::State<PairApp>) -> Result<Arc<RelayEngine>, String> {
+    app.relay().ok_or_else(|| {
+        "인터넷 연결 기능을 아직 준비하는 중이에요. 잠시 뒤에 다시 해 주세요.".to_string()
+    })
+}
+
+/// 화면용 중계 상태. 비밀은 들어 있지 않다.
+#[tauri::command]
+fn relay_status(app: tauri::State<PairApp>) -> RelayStatus {
+    app.relay()
+        .map(|e| e.status())
+        .unwrap_or_else(RelayStatus::empty)
+}
+
+/// [로그인 확인]: 저장하지 않고 로그인만 시험한다. 비밀번호를 비우면 저장된 것으로 확인한다.
+#[tauri::command]
+async fn relay_login_check(
+    app: tauri::State<'_, PairApp>,
+    email: String,
+    password: Option<String>,
+    api_key: String,
+) -> Result<(), String> {
+    let e = relay_of(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        e.login_check(
+            &email,
+            password.as_deref().filter(|p| !p.is_empty()),
+            &api_key,
+        )
+    })
+    .await
+    .map_err(|_| "확인하지 못했어요".to_string())?
+}
+
+/// 로그인을 확인한 뒤 저장한다(비밀번호는 OS 보안 저장소, 나머지는 설정 파일).
+#[tauri::command]
+async fn relay_save_login(
+    app: tauri::State<'_, PairApp>,
+    email: String,
+    password: Option<String>,
+    api_key: String,
+) -> Result<(), String> {
+    let e = relay_of(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        e.save_login(
+            &email,
+            password.as_deref().filter(|p| !p.is_empty()),
+            &api_key,
+        )
+    })
+    .await
+    .map_err(|_| "저장하지 못했어요".to_string())?
+}
+
+#[tauri::command]
+fn relay_set_enabled(app: tauri::State<PairApp>, enabled: bool) -> Result<(), String> {
+    relay_of(&app)?.set_enabled(enabled)
+}
+
+#[tauri::command]
+fn relay_forget_password(app: tauri::State<PairApp>) -> Result<(), String> {
+    relay_of(&app)?.forget_password()
 }
 
 /// 앱 설정(앱 데이터 폴더의 settings.json). 비밀은 없다.
@@ -669,6 +800,9 @@ fn shutdown_all(handle: &AppHandle) {
     if let Some(p) = handle.try_state::<PairApp>() {
         p.link.quitting.store(true, Ordering::SeqCst);
         p.cancel();
+        if let Some(r) = p.relay() {
+            r.shutdown();
+        }
         p.link.stop("shutdown");
     }
 }
@@ -731,7 +865,9 @@ pub fn run() {
                 store,
                 session: Mutex::new(None),
                 link,
+                relay: Mutex::new(None),
             });
+            spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
             spawn_engine_start(app.handle());
             let handle = app.handle().clone();
@@ -799,6 +935,11 @@ pub fn run() {
         link_status,
         link_set_enabled,
         link_retry,
+        relay_status,
+        relay_login_check,
+        relay_save_login,
+        relay_set_enabled,
+        relay_forget_password,
         link_dismiss_notice,
         autostart_set,
         quit_on_close_get,
@@ -819,6 +960,11 @@ pub fn run() {
         link_status,
         link_set_enabled,
         link_retry,
+        relay_status,
+        relay_login_check,
+        relay_save_login,
+        relay_set_enabled,
+        relay_forget_password,
         link_dismiss_notice,
         autostart_set,
         quit_on_close_get,

@@ -309,6 +309,12 @@
       total++;
       let p = null;
       if (info && info.running && info.status) p = info.status.peers.find((x) => x.device_id === id) || null;
+      const rp = lastRelay && lastRelay.peers ? lastRelay.peers.find((x) => x.device_id === id) : null;
+      if ((!p || p.state !== "connected") && rp && rp.phase === "connected") {
+        el.textContent = "🟢 " + rp.text;
+        infoEl.textContent = "같은 Wi-Fi에서 직접 연결되면 자동으로 바뀌어요.";
+        return;
+      }
       if (!p) {
         notUp++;
         el.textContent = stateLabel.disconnected;
@@ -326,6 +332,7 @@
       if (p.state === "disconnected" && p.retry_in_secs != null) parts.push(p.retry_in_secs + "초 뒤에 다시 시도해요");
       parts.push(p.last_connected_ms ? "마지막 연결 " + fmtDate(p.last_connected_ms) : "아직 연결한 적 없어요");
       if (p.peer_app_version) parts.push("폰 앱 버전 " + p.peer_app_version);
+      if (p.state !== "connected" && rp && !["off", "direct", "waiting"].includes(rp.phase)) parts.push("인터넷: " + rp.text);
       infoEl.textContent = parts.join(" · ");
     });
     $("check-box").hidden = !(total > 0 && notUp > 0 && info && info.enabled);
@@ -411,6 +418,65 @@
     }
     renderDeviceStates();
   }
+
+  // ───────── 인터넷(Firebase) 연결 ─────────
+  let lastRelay = null;
+  let relayEditing = false;
+  function relayMsg(t, ok) {
+    const el = $("relay-msg");
+    el.textContent = t || ""; el.hidden = !t;
+    el.className = "note" + (t && !ok ? " warn" : "");
+  }
+  function renderRelay(st) {
+    lastRelay = st;
+    const sw = $("relay-switch");
+    sw.disabled = !st.configured;
+    sw.checked = st.enabled;
+    $("relay-state").textContent = !st.configured ? "먼저 아래에서 로그인해 주세요" : st.enabled ? "켜짐" : "꺼짐(같은 Wi-Fi 직접 연결만 써요)";
+    $("relay-login-text").textContent = st.login_text || "";
+    $("relay-login-text").className = "note" + (["need_login", "not_allowed", "network_down"].includes(st.login) ? " warn" : "");
+    if (!relayEditing) {
+      if (document.activeElement !== $("relay-email")) $("relay-email").value = st.email || "";
+      $("relay-key").placeholder = st.has_api_key ? "저장돼 있어요(바꾸려면 새로 입력)" : "Firebase 콘솔 > 프로젝트 설정 > 일반 > 웹 API 키";
+    }
+    $("relay-pw-saved").hidden = !st.has_password;
+    $("relay-forget").hidden = !st.has_password;
+    const u = st.usage;
+    let t = st.quota_text || "";
+    if (!t && u) t = "이번 달 사용량: 메시지 " + u.count.toLocaleString() + " / " + u.count_limit.toLocaleString() + "건 (다음 초기화까지 " + u.days_until_reset + "일)";
+    $("relay-usage").textContent = t;
+    $("relay-usage").className = "note" + (st.quota_stopped ? " warn" : "");
+    $("relay-big").checked = false; $("relay-big").disabled = true;
+    renderDeviceStates();
+  }
+  async function refreshRelay() {
+    try { renderRelay(await invoke("relay_status")); } catch (_) { /* 앱 밖 */ }
+  }
+  ["relay-email", "relay-pw", "relay-key"].forEach((id) => {
+    $(id).addEventListener("input", () => { relayEditing = true; });
+  });
+  $("relay-check").addEventListener("click", async () => {
+    const b = $("relay-check");
+    b.disabled = true; relayMsg("확인하는 중…", true);
+    try {
+      await invoke("relay_save_login", { email: $("relay-email").value.trim(), password: $("relay-pw").value, apiKey: $("relay-key").value.trim() });
+      $("relay-pw").value = ""; $("relay-key").value = ""; relayEditing = false;
+      relayMsg("로그인이 확인돼서 저장했어요.", true);
+    } catch (e) { relayMsg(plainErr(e, "확인하지 못했어요."), false); }
+    b.disabled = false;
+    refreshRelay();
+  });
+  $("relay-switch").addEventListener("change", async (e) => {
+    e.target.disabled = true;
+    try { await invoke("relay_set_enabled", { enabled: e.target.checked }); } catch (err) { relayMsg(plainErr(err, GENERIC), false); }
+    refreshRelay();
+  });
+  $("relay-forget").addEventListener("click", async () => {
+    try { await invoke("relay_forget_password"); relayMsg("저장된 비밀번호를 지웠어요. 다시 쓰려면 로그인을 확인해 주세요.", true); } catch (err) { relayMsg(plainErr(err, GENERIC), false); }
+    refreshRelay();
+  });
+  refreshRelay();
+  setInterval(() => { if (!document.hidden) refreshRelay(); }, 2000);
 
   let linkBusy = false;
   async function refreshLink() {
