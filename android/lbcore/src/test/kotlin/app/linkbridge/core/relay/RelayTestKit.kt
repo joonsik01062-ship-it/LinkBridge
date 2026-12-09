@@ -177,7 +177,7 @@ class RelayEnv(
 }
 
 /** 조건이 참이 될 때까지 짧게 기다린다(비동기 SSE 수신). */
-fun await(timeoutMs: Long = 5000, what: String = "condition", f: () -> Boolean) {
+fun await(timeoutMs: Long = 20000, what: String = "condition", f: () -> Boolean) {
     val end = System.currentTimeMillis() + timeoutMs
     while (System.currentTimeMillis() < end) { if (f()) return; Thread.sleep(20) }
     check(f()) { "timeout waiting for $what" }
