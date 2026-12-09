@@ -3193,7 +3193,7 @@ fn peer_view(id: &str, p: &PeerRt, now: u64, search_ms: u64) -> PeerView {
             LinkState::AuthFailed,
             "상대가 연결을 해제했어요. 다시 등록이 필요해요".to_string(),
         )
-    } else if p.connecting > 0 || p.dialing {
+    } else if (p.connecting > 0 || p.dialing) && waiting_ms < search_ms {
         (LinkState::Connecting, "연결하는 중이에요".to_string())
     } else if waiting_ms < search_ms {
         (
