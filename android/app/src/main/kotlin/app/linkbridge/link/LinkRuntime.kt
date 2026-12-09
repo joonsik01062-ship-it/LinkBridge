@@ -33,6 +33,7 @@ import app.linkbridge.core.link.DirectPort
 import app.linkbridge.core.link.HandoffOutcome
 import app.linkbridge.core.link.HandoffResult
 import app.linkbridge.core.link.LinkFrameHandler
+import app.linkbridge.core.link.LinkFrames
 import app.linkbridge.core.link.PageHandoffSender
 import app.linkbridge.core.link.RelayPort
 import app.linkbridge.core.relay.RelayFrameHandler
@@ -285,6 +286,15 @@ object LinkRuntime {
         return peersTrying || serviceStarting
     }
 
+    /** 직접 연결된 기기에 화면 관련 프레임을 보낸다(블로킹일 수 있다: 메인 스레드에서 부르지 않는다). 직접 연결이 없으면 false. */
+    fun sendScreenFrame(deviceId: String, type: MsgType, body: ByteArray): Boolean = engine?.manager?.sendFrame(deviceId, type, body) == true
+
+    /** 직접 연결된 노트북이 화면 보내기(`screen_view`)를 지원하는가, 조작(`remote_control`)도 되는가. */
+    fun screenSupport(deviceId: String): Pair<Boolean, Boolean> {
+        val f = engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features ?: return Pair(false, false)
+        return Pair("screen_view" in f, "remote_control" in f)
+    }
+
     /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
     fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
 
@@ -426,7 +436,11 @@ object LinkRuntime {
                 }
             }
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
-                if (t == MsgType.PAGE_HANDOFF) PageHandoffReceiver.onFrame(app, b, ackBack(id, false)) else sender.onFrame(id, t, h, b)
+                when {
+                    t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
+                    t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
+                    else -> sender.onFrame(id, t, h, b)
+                }
             }
             rl.frameHandler = RelayFrameHandler { id, t, h, b ->
                 if (t == MsgType.PAGE_HANDOFF) PageHandoffReceiver.onFrame(app, b, ackBack(id, true)) else sender.onFrame(id, t, h, b)

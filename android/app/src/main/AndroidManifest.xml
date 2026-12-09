@@ -91,6 +91,15 @@
                 android:resource="@xml/accessibility_url_reader" />
         </service>
 
+        <!-- 노트북 화면을 가로로 보며 조작하는 화면(5단계). 항상 가로, 화면을 떠나면 세션을 끝낸다. -->
+        <activity
+            android:name=".ScreenViewerActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge.Share" />
+
         <!-- 상시 연결 서비스: 알림 1개를 띄우는 포그라운드 서비스(connectedDevice). 시스템이 켜는 일은 없고 앱·부팅 수신기만 켠다. -->
         <service
             android:name=".link.LinkService"

@@ -1,0 +1,60 @@
+package app.linkbridge.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ScreenMessagesTest {
+    private val sid = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11"
+
+    @Test fun `시작 요청 모양`() {
+        val o = Json.parseObject(ScreenMessages.startRequest(sid, 1280, 720, 30, true))
+        assertEquals(Json.Str(sid), o["session_id"])
+        assertEquals(Json.Bool(true), o["control"])
+        assertEquals(Json.Arr(listOf(Json.Str("mjpeg"))), o["codecs"])
+        assertEquals(Json.Str("landscape"), o["orientation"])
+    }
+
+    @Test fun `수락과 거절 읽기`() {
+        val ok = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true,"codec":"mjpeg","width":1280,"height":720,"fps":30,"control_granted":true,"x":1}""".toByteArray())!!
+        assertTrue(ok.accept && ok.controlGranted); assertEquals(1280, ok.width); assertEquals("mjpeg", ok.codec)
+        val no = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":false,"reason":"busy"}""".toByteArray())!!
+        assertEquals("busy", no.reason); assertEquals(false, no.accept)
+        assertNull(ScreenMessages.parseAccept("""{"accept":true}""".toByteArray()))
+        assertNull(ScreenMessages.parseAccept("쓰레기".toByteArray()))
+    }
+
+    @Test fun `입력 묶음은 32개까지`() {
+        val evs = (0 until 40).map { ScreenMessages.click(it, it) }
+        val o = Json.parseObject(ScreenMessages.inputEvent(sid, 5, evs))
+        assertEquals(32, (o["events"] as Json.Arr).items.size)
+        assertEquals("""{"k":"click","x":1,"y":1,"b":"l"}""", evs[1].toBytes().decodeToString())
+        assertEquals("""{"k":"key","key":"Enter","mods":[],"a":"press"}""", ScreenMessages.key("Enter").toBytes().decodeToString())
+        assertEquals(256, (ScreenMessages.text("가".repeat(300))["text"] as Json.Str).v.length)
+    }
+
+    @Test fun `영상 조각 읽기와 다른 세션 거르기`() {
+        val b = ByteArray(25 + 3)
+        val raw = sid.replace("-", "")
+        for (i in 0 until 16) b[i] = raw.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        b[19] = 7; b[23] = 9; b[24] = 1; b[25] = 0xFF.toByte()
+        val f = assertNotNull(ScreenMessages.unpackData(b, sid))
+        assertEquals(7L, f.seq); assertEquals(9L, f.ptsMs); assertEquals(1, f.flags); assertEquals(25, f.dataOffset)
+        assertNull(ScreenMessages.unpackData(b, "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22"))
+        assertNull(ScreenMessages.unpackData(ByteArray(10), sid))
+    }
+
+    @Test fun `좌표 변환 letterbox`() {
+        // 뷰 2000x1000, 영상 1280x720 -> 배율 1.3889, 폭 1777, 좌우 여백 111
+        val edge = ScreenMessages.toNormalized(112f, 0f, 2000, 1000, 1280, 720)!!
+        assertTrue(edge.first <= 10 && edge.second == 0)
+        val c = ScreenMessages.toNormalized(1000f, 500f, 2000, 1000, 1280, 720)!!
+        assertTrue(kotlin.math.abs(c.first - 5000) <= 2 && kotlin.math.abs(c.second - 5000) <= 2)
+        assertNull(ScreenMessages.toNormalized(50f, 500f, 2000, 1000, 1280, 720), "검은 띠")
+        val br = ScreenMessages.toNormalized(1888f, 1000f, 2000, 1000, 1280, 720)!!
+        assertTrue(br.first >= 9990 && br.second == 10000)
+        assertNull(ScreenMessages.toNormalized(1f, 1f, 0, 0, 1280, 720))
+    }
+}

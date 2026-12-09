@@ -413,6 +413,22 @@
     <string name="onb_done">확인</string>
     <string name="incoming_channel">노트북에서 넘어온 페이지</string>
     <string name="incoming_title">노트북에서 넘어온 페이지 · 탭하면 열기</string>
+    <string name="screenview_title">노트북 화면 보기·조작</string>
+    <string name="screenview_desc">같은 Wi-Fi로 연결된 노트북의 화면을 폰을 가로로 돌려 보고, 터치로 마우스처럼 조작해요. 오른쪽 위 ✕로 끝내요.</string>
+    <string name="screenview_start">노트북 화면 열기</string>
+    <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
+    <string name="screen_connecting">노트북에 연결하는 중…</string>
+    <string name="screen_close">✕ 종료</string>
+    <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>
+    <string name="screen_lost">노트북 화면이 오지 않아 끝냈어요.</string>
+    <string name="screen_end_busy">노트북이 이미 다른 화면 공유 중이에요.</string>
+    <string name="screen_end_disabled">노트북에서 "폰이 화면 보기·조작 허용"이 꺼져 있어요.</string>
+    <string name="screen_end_unsupported">이 노트북은 화면 공유를 지원하지 않아요(맥은 아직 준비 중이에요).</string>
+    <string name="screen_end_timeout">노트북이 응답하지 않아요. 노트북 앱이 켜져 있는지 확인하세요.</string>
+    <string name="screen_end_send">요청을 보내지 못했어요. 같은 Wi-Fi로 연결돼 있는지 확인하세요.</string>
+    <string name="screen_end_other">화면 공유가 끝났어요.</string>
+    <string name="screen_type_hint">노트북에 입력할 글자</string>
+    <string name="screen_type_send">보내기</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
     <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
 </resources>
