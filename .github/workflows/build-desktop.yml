@@ -34,16 +34,22 @@ jobs:
       - name: lb-net cargo test
         run: cargo test -p lb-net
         working-directory: desktop
+      # 중계(Firebase) 클라이언트: 모의 서버 예제(relay_mock)와 그 위의 시험을 함께 만든다(실제 Firebase 없이).
+      - name: lb-net relay mock example and tests (relay-mock)
+        run: |
+          cargo build -p lb-net --features relay-mock --example relay_mock
+          cargo test -p lb-net --features relay-mock relay
+        working-directory: desktop
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
       # 릴리스 빌드에는 개발자 전용 기능(dev-tools → open-pin-test: 상대 지문을 확인하지 않는 시험용 연결)이 없어야 한다.
-      - name: release graph must not contain open-pin-test / dev-tools
+      - name: release graph must not contain open-pin-test / dev-tools / relay-mock
         shell: bash
         run: |
           cargo tree -p linkbridge-desktop -e features --prefix none > /tmp/feat.txt
-          if grep -E 'open-pin-test|dev-tools' /tmp/feat.txt; then
-            echo "::error::릴리스 의존 그래프에 open-pin-test/dev-tools가 켜져 있습니다"; exit 1
+          if grep -E 'open-pin-test|dev-tools|relay-mock' /tmp/feat.txt; then
+            echo "::error::릴리스 의존 그래프에 open-pin-test/dev-tools/relay-mock이 켜져 있습니다"; exit 1
           fi
           echo "ok: no open-pin-test in release feature graph"
         working-directory: desktop

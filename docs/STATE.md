@@ -173,3 +173,18 @@
 - 폰 쪽 설정 `앱 닫으면 연결 끄기`도 **기본 켜짐**으로 정해졌다(폰 구현은 android/ 담당).
 - [안드로이드 반영] 폰 설정 `stopOnTaskRemoved`(기본 켜짐, 화면 문구 "앱을 닫으면 연결도 끄기"). 켜짐이면 최근 앱에서 밀어 끌 때(`LinkService.onTaskRemoved`) `LinkRuntime.stopAll(.., "user_quit")`로 BYE 후 서비스 중지(노트북에는 '상대가 앱을 껐어요'), 부팅(BOOT_COMPLETED)·업데이트(MY_PACKAGE_REPLACED) 뒤에는 자동 시작하지 않는다(앱을 열기 전까지 '닫힌 상태'). 꺼짐이면 지금처럼 서비스가 연결을 유지하고 부팅·업데이트 뒤에도 시작. 앱이 켜져 있거나 다른 앱을 보는 동안(태스크 생존)은 항상 유지. 상시 연결 스위치는 태스크 제거로 바뀌지 않고, 앱을 열면(`MainActivity.onStart`→`ensureStarted`) 스위치가 켜져 있고 등록 기기가 있으면 다시 시작. 판단은 순수 규칙 `LinkLifecyclePolicy`(단위 시험). [확인 못 함·실기기] 최근 앱 밀기에서 `onTaskRemoved`가 실제로 불리는지, 삼성 등 제조사가 태스크 제거 때 서비스를 다르게 죽이는 경우(BYE 없이 끊김 가능), 앱을 열 때 다시 연결되는 데 걸리는 시간.
 - [확인 못 함·실기기] 맥·Windows 실기기에서 창 닫기→종료 때 폰에 BYE가 실제로 가는지, 맥 빨간 버튼·Cmd+Q·독 Reopen 동작, 설정 화면을 실제 창에서 본 모양. 순수 판단 함수 단위 시험과 설정 저장 시험까지만 했다.
+
+## 9차: 릴레이 클라이언트 (노트북·규격, 2026-12-09)
+**결정(사용자 확정)**
+- 직접(같은 Wi-Fi, `lb/1`)이 우선. 직접이 15초 안에 안 되고 중계가 설정·로그인·켜짐이면 그 기기에 한해 중계 세션을 연다. 둘을 병행하지 않고, 중계 중에도 직접을 계속 찾다가 성립하면 중계 세션을 닫고 presence를 내린다.
+- Spark(무료·카드 없음). 월 소형 한도(30,000건·100 MB)에 닿으면 중계를 멈추고 정직하게 알리며 다음 달(KST 1일)에 자동 재개.
+- 이번 단계 범위는 작은 제어 메시지만(일반 소형 프레임 송수신, DEVICE_INFO 교환, 상태). 파일 청크는 없음. UI의 "큰 데이터(파일) 허용"은 비활성 + "준비 중".
+- 이메일·비밀번호 공유 계정 1개. 비밀번호는 기기마다 한 번 입력해 OS 보안 저장소에, 웹 API 키는 설정 칸에 한 번 입력해 설정 파일(`relay.json`)에 저장(코드에 없음, 로그·상태·오류 문장에 안 나옴).
+- SDK 없이 REST + SSE(Identity Toolkit, securetoken, DB REST `?auth=`, SSE). 규격은 **protocol/LB-PROTOCOL-v1.md 6.9**(폰도 같은 규격을 구현).
+**구현(desktop/lb-net/src/relay/)**
+- `http.rs`(ureq 3 + rustls ring, URL을 담지 않는 오류 분류), `auth.rs`(로그인·갱신, 오류를 쉬운 말로), `db.rs`(REST, 401 본문으로 규칙 거부/인증 만료 구분, ETag 조건부 쓰기), `sse.rs`(스트림 해석·자동 재연결·백오프), `config.rs`(설정·입력 검증·영속 상태), `wire.rs`(inbox 항목 봉인·해석), `usage.rs`(소형 사용량 ETag 갱신), `engine.rs`(경로 전환, presence, 수신 처리 순서, DEVICE_INFO 교환, 한도 처리), `mock.rs`(모의 RTDB + 규칙 흉내; 예제 `relay_mock`), `tests.rs`(38개).
+- 의존성 추가 이유: ureq 3(`rustls-no-provider`+`rustls-webpki-roots`, 블로킹). 이미 쓰는 rustls 0.23 ring 설정과 맞추고(`aws-lc-rs`는 끌어오지 않음, Cargo.lock에서 확인), 비동기 런타임 없이 REST·SSE를 쓸 수 있고 순수 Rust라 맥·Windows CI에서 별도 준비가 없다.
+- Tauri: `relay_status`/`relay_login_check`/`relay_save_login`/`relay_set_enabled`/`relay_forget_password`. 설정 화면 카드 "인터넷으로 연결(Firebase)", 기기 목록에 "🟢 연결됨 · 인터넷으로(느릴 수 있어요)".
+- 규칙은 바꾸지 않았다. 앱이 쓰는 모든 노드가 현재 규칙을 만족하는지 시험(`client_constants_match_firebase_database_rules_json`, `payloads_the_client_writes_satisfy_the_rules_and_violations_are_denied`)과 규칙 에뮬레이터(`firebase/tests`, 20개 통과)로 확인.
+**정한 세부**: presence 60초 갱신·150초 이내만 신선(11.1의 90초를 대체). 사용량은 보낸 쪽이 성공 뒤 세고 30초/5 MB마다 ETag 조건부로 반영(트랜잭션 대신). DEVICE_INFO는 응답 비트가 없어 "내 마지막 DEVICE_INFO가 20초 넘었을 때만 답"으로 루프를 막고 30분마다 갱신. 중계 중에는 PING 없이 presence 신선도 + DEVICE_INFO 교환으로 "연결됨" 판단. 기기별 사용량 노드(`usage/.../devices`)는 쓰지 않음.
+**확인 못 한 것**: 실제 Firebase(콘솔·실계정·실제 SSE keep-alive 간격·실제 오류 문구)와의 통신은 이 환경(인터넷 격리)에서 못 했다 — 모의 서버 시험만. 규칙 에뮬레이터는 규칙 자체만 시험했고 Rust 클라이언트를 에뮬레이터에 붙여 보지는 않았다. 맥·Windows 실기기에서 키체인 저장·UI 모양·방화벽. 폰(안드로이드) 구현과의 실제 상호운용(DEVICE_INFO 교환, 서로의 시계 차이).
