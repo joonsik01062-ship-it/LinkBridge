@@ -8,7 +8,7 @@ import java.util.Locale
  *
  * **URL 검사는 노트북과 같은 결과여야 한다**: `core/src/page_handoff.rs`의 `validate_url`을 그대로 옮겼다(docs/STATE.md "4단계-1 공용 규칙").
  * 검사 순서(고정): 길이(UTF-8 4096바이트 초과) -> 빈 값 -> 제어문자(Cc, 제로폭·방향 전환·소프트 하이픈) -> 공백(유니코드 공백 포함) ->
- * 스킴(`http`/`https` 대소문자 무시 + `://`) -> 권한부(`/?#` 앞까지: 역슬래시 -> bad_host, `@` -> user_info, 호스트 비어 있음 -> no_host,
+ * 스킴(`http`/`https` 대소문자 무시 + `://`) -> 권한부(`/?#` 앞까지: 역슬래시 -> bad_host; 경로·질의·조각의 역슬래시·큰따옴표 -> control_char, `@` -> user_info, 호스트 비어 있음 -> no_host,
  * 호스트 모양 -> bad_host, 포트 1~65535 -> bad_port). 주소를 고쳐 쓰지 않는다(보낼 때 원문 그대로).
  * 같은 입력 표는 `android/lbcore/src/test/resources/page_handoff_url_vectors.json`(core 시험의 입력을 옮긴 것)이다.
  */
@@ -67,6 +67,10 @@ object PageHandoff {
         val end = rest.indexOfFirst { it == '/' || it == '?' || it == '#' }
         val authority = if (end < 0) rest else rest.substring(0, end)
         if (authority.contains('\\')) throw Reject(UrlProblem.BAD_HOST)
+        // 경로·질의·조각의 역슬래시와 큰따옴표도 거부한다(브라우저가 `\`를 `/`로 읽어 호스트가 달라지거나, 윈도 명령행에서 인자가 갈라질 수 있다).
+        // 호스트 자리의 `"`는 호스트 글자 검사에서 bad_host가 된다. core `validate_url`과 같은 순서다.
+        val tail = rest.substring(authority.length)
+        if (tail.contains('\\') || tail.contains('"')) throw Reject(UrlProblem.CONTROL_CHAR)
         if (authority.contains('@')) throw Reject(UrlProblem.USER_INFO)
         val (hostRaw, portRaw) = splitHostPort(authority)
         if (hostRaw.isEmpty()) throw Reject(UrlProblem.NO_HOST)
@@ -205,6 +209,20 @@ object PageHandoff {
     /** 화면·기록에 보일 호스트(`https://user.example.com:8080/a?b` -> `user.example.com`). 검사에 못 통과하면 빈 문자열. 주소 전체는 남기지 않는다. */
     fun displayHost(url: String): String = validateUrl(url).valid?.host?.take(100) ?: ""
 
+    /** 받은 글(제목·앱 이름): 앞에서 [max] 코드포인트만 남기고 제어 문자(Cc)는 공백으로 바꾼다. 다듬지는 않는다(core `clean_text`와 같다). */
+    fun cleanText(s: String, max: Int): String {
+        val sb = StringBuilder()
+        var i = 0
+        var n = 0
+        while (i < s.length && n < max) {
+            val cp = s.codePointAt(i)
+            sb.appendCodePoint(if (isControl(cp)) ' '.code else cp)
+            i += Character.charCount(cp)
+            n++
+        }
+        return sb.toString()
+    }
+
     /** 제목: 제어 문자는 공백으로 바꾸고 앞뒤를 다듬어 300자(코드포인트)로 자른다. 비면 null. */
     fun cleanTitle(title: String?): String? {
         if (title == null) return null
@@ -245,8 +263,11 @@ class PageHandoffMsg(val handoffId: String, val url: String, val title: String?,
             val app = f.opt("app")?.str()
             f.done()
             if (uuidOrNull(id!!) == null) throw malformed()
-            if (title != null && title.codePointCount(0, title.length) > PageHandoff.MAX_TITLE_CHARS) throw malformed()
-            return PageHandoffMsg(id.lowercase(), url!!, title, source!!, app)
+            // core와 같다: 길면 자르고(형식 오류 아님) 제어 문자는 공백으로 바꾼다.
+            return PageHandoffMsg(
+                id.lowercase(), url!!, title?.let { PageHandoff.cleanText(it, PageHandoff.MAX_TITLE_CHARS) }, source!!,
+                app?.let { PageHandoff.cleanText(it, PageHandoff.MAX_APP_CHARS) },
+            )
         }
     }
 }

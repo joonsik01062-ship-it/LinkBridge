@@ -34,11 +34,14 @@ class PageHandoffSenderTest {
         var features: List<String>? = null,
         var enabled: Boolean = true,
         ackWaitMs: Long = 20_000,
+        maxPending: Int = 20,
     ) {
         val clock = FakeClock()
         val sent = CopyOnWriteArrayList<Sent>()
         val results = CopyOnWriteArrayList<Pair<String, HandoffResult>>()
         val globalUpdates = CopyOnWriteArrayList<Pair<String, HandoffResult>>()
+        /** 기록하는 곳에 알린 순서("result:..."·"update:..."). */
+        val events = CopyOnWriteArrayList<String>()
         var directOk = true
         var relayResult = RelaySendResult.OK
         @Volatile var onSend: (Sent) -> Unit = {}
@@ -65,10 +68,10 @@ class PageHandoffSenderTest {
                 peerFeatures = { features },
                 enabled = { enabled },
                 clock = clock,
-                timing = PageHandoffSender.Timing(ackWaitMs = ackWaitMs, dedupeMs = 60_000),
+                timing = PageHandoffSender.Timing(ackWaitMs = ackWaitMs, dedupeMs = 60_000, maxPending = maxPending),
                 newId = { java.util.UUID.randomUUID().toString() },
-                onResult = { host, r -> results.add(host to r) },
-                onUpdate = { host, r -> globalUpdates.add(host to r) },
+                onResult = { host, r -> results.add(host to r); events.add("result:${r.outcome}") },
+                onUpdate = { host, r -> globalUpdates.add(host to r); events.add("update:${r.outcome}") },
             )
         }
 
@@ -261,6 +264,110 @@ class PageHandoffSenderTest {
         assertEquals(HandoffOutcome.SENT_NO_ACK, r.outcome)
         assertEquals(1, e.sent.size)
         assertNotNull(r.handoffId)
+    }
+
+    private fun noAck(e: Env, updates: CopyOnWriteArrayList<HandoffResult>, u: String = url): HandoffResult =
+        e.sender.sendPageHandoff(dev, u, onUpdate = { updates.add(it) }).also { assertEquals(HandoffOutcome.SENT_NO_ACK, it.outcome) }
+
+    @Test
+    fun `15초 뒤 SENT_NO_ACK 를 돌려준 뒤 늦은 ACK 가 오면 기록과 카드를 최종 결과로 고친다`() {
+        for ((shown, state, want) in listOf(
+            Triple(true, "opened", HandoffOutcome.OPENED), Triple(false, "dismissed", HandoffOutcome.DISMISSED), Triple(false, "rejected", HandoffOutcome.REJECTED),
+        )) {
+            val e = Env(directUp = true, ackWaitMs = 200)
+            val updates = CopyOnWriteArrayList<HandoffResult>()
+            val first = noAck(e, updates)
+            assertEquals(listOf("result:SENT_NO_ACK"), e.events)
+            e.clock.advance(120_000) // 노트북이 늦게 켜졌다
+            e.ack(first.handoffId!!, shown, state)
+            assertEquals(listOf(want), updates.map { it.outcome }, state)
+            assertEquals(listOf("result:SENT_NO_ACK", "update:$want"), e.events)
+            assertEquals("example.com", e.globalUpdates[0].first)
+            assertEquals(0, e.sender.pendingCount())
+            e.ack(first.handoffId!!, !shown, state) // 두 번째는 무시
+            assertEquals(1, updates.size)
+        }
+    }
+
+    @Test
+    fun `늦은 ACK 는 보낸 지 5분까지만 받고 그 뒤는 무시한다`() {
+        val e = Env(directUp = true, ackWaitMs = 100)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        val ok = noAck(e, updates)
+        e.clock.advance(299_000)
+        e.ack(ok.handoffId!!, true, "opened")
+        assertEquals(1, updates.size, "4분 59초는 받는다")
+
+        val e2 = Env(directUp = true, ackWaitMs = 100)
+        val u2 = CopyOnWriteArrayList<HandoffResult>()
+        val late = noAck(e2, u2)
+        e2.clock.advance(300_001)
+        e2.ack(late.handoffId!!, true, "opened")
+        assertTrue(u2.isEmpty() && e2.globalUpdates.isEmpty(), "5분이 지난 ACK 는 무시")
+        assertEquals(0, e2.sender.pendingCount(), "기한이 지난 대기자는 치운다")
+    }
+
+    @Test
+    fun `늦은 ACK 가 asked 면 확인 대기로 바꾸고 그 뒤 두 번째 ACK 로 최종 결과가 된다`() {
+        val e = Env(directUp = true, ackWaitMs = 100)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        val first = noAck(e, updates)
+        e.clock.advance(30_000)
+        e.ack(first.handoffId!!, false, "asked")
+        e.clock.advance(20_000)
+        e.ack(first.handoffId!!, true, "opened")
+        assertEquals(listOf(HandoffOutcome.CONFIRM_PENDING, HandoffOutcome.OPENED), updates.map { it.outcome })
+        assertEquals(listOf("result:SENT_NO_ACK", "update:CONFIRM_PENDING", "update:OPENED"), e.events)
+    }
+
+    @Test
+    fun `기다리는 대기자는 최대 20개이고 넘으면 가장 오래된 것부터 버린다`() {
+        val e = Env(directUp = true, ackWaitMs = 30, maxPending = 20)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        val ids = (1..25).map { i ->
+            e.clock.advance(1_000)
+            noAck(e, updates, "https://example.com/p$i").handoffId!!
+        }
+        assertEquals(20, e.sender.pendingCount())
+        e.ack(ids[0], true, "opened") // 가장 오래된 것은 버려졌다
+        assertTrue(updates.isEmpty())
+        e.ack(ids[24], true, "opened") // 가장 새 것은 남아 있다
+        assertEquals(1, updates.size)
+        assertEquals(19, e.sender.pendingCount())
+    }
+
+    @Test
+    fun `asked 직후 수 ms 안에 두 번째 ACK 가 와도 기록은 확인 대기가 아니라 최종 결과로 끝난다`() {
+        val e = Env(directUp = true)
+        val updates = CopyOnWriteArrayList<HandoffResult>()
+        // 보내는 순간 asked 와 opened 가 연달아 도착한다(첫 결과를 돌려주는 스레드가 깨기 전에 갱신이 먼저 처리되는 경우)
+        e.onSend = { s ->
+            val h = Header(0, MsgType.PAGE_HANDOFF_ACK.value, ByteArray(16), 1, 0)
+            e.sender.onFrame(dev, MsgType.PAGE_HANDOFF_ACK, h, PageHandoffAck(s.msg.handoffId, false, state = "asked").toBytes())
+            e.sender.onFrame(dev, MsgType.PAGE_HANDOFF_ACK, h, PageHandoffAck(s.msg.handoffId, true, state = "opened").toBytes())
+        }
+        val first = e.sender.sendPageHandoff(dev, url, onUpdate = { updates.add(it) })
+        assertEquals(HandoffOutcome.CONFIRM_PENDING, first.outcome)
+        assertEquals(listOf("result:CONFIRM_PENDING", "update:OPENED"), e.events, "첫 결과가 먼저, 갱신이 나중")
+        assertEquals(listOf(HandoffOutcome.OPENED), updates.map { it.outcome })
+    }
+
+    @Test
+    fun `갱신은 첫 결과 기록 뒤에만 알린다(여러 번 되풀이해도)`() {
+        repeat(30) {
+            val e = Env(directUp = true)
+            e.onSend = { s ->
+                val h = Header(0, MsgType.PAGE_HANDOFF_ACK.value, ByteArray(16), 1, 0)
+                kotlin.concurrent.thread {
+                    e.sender.onFrame(dev, MsgType.PAGE_HANDOFF_ACK, h, PageHandoffAck(s.msg.handoffId, false, state = "asked").toBytes())
+                    e.sender.onFrame(dev, MsgType.PAGE_HANDOFF_ACK, h, PageHandoffAck(s.msg.handoffId, true, state = "opened").toBytes())
+                }
+            }
+            e.sender.sendPageHandoff(dev, url)
+            val deadline = System.nanoTime() + 5_000_000_000
+            while (e.events.size < 2 && System.nanoTime() < deadline) Thread.sleep(2)
+            assertEquals(listOf("result:CONFIRM_PENDING", "update:OPENED"), e.events.toList())
+        }
     }
 
     @Test

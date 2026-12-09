@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 import app.linkbridge.core.PageHandoff
 import app.linkbridge.link.HandoffMessages
+import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.PageHandoffPrefs
 
@@ -80,7 +81,7 @@ fun PageSendCard() {
                         val url = PageHandoff.extractFirstUrl(input) ?: input.trim()
                         val t = target
                         if (t == null) {
-                            result = ctx.getString(if (LinkRuntime.connecting(ctx)) R.string.handoff_connecting else R.string.handoff_not_connected)
+                            result = ctx.getString(noTargetRes(ctx))
                         } else {
                             sending = true; result = null
                             LinkRuntime.sendPageHandoffAsync(
@@ -114,10 +115,16 @@ fun PageSendCard() {
                 !enabled -> Text(stringResource(R.string.pagesend_off), style = MaterialTheme.typography.bodyMedium)
                 sending -> Text(stringResource(R.string.pagesend_sending), style = MaterialTheme.typography.bodyMedium)
                 result != null -> Text(result!!, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-                target == null -> Text(stringResource(if (LinkRuntime.connecting(ctx)) R.string.handoff_connecting else R.string.pagesend_waiting), style = MaterialTheme.typography.bodyMedium)
+                target == null -> Text(stringResource(if (!LinkPrefs.hasPeers(ctx)) R.string.handoff_no_peers else if (LinkRuntime.connecting(ctx)) R.string.handoff_connecting else R.string.pagesend_waiting), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
+}
+
+private fun noTargetRes(ctx: Context): Int = when {
+    !LinkPrefs.hasPeers(ctx) -> R.string.handoff_no_peers
+    LinkRuntime.connecting(ctx) -> R.string.handoff_connecting
+    else -> R.string.handoff_not_connected
 }
 
 private fun clipboardText(ctx: Context): String? =

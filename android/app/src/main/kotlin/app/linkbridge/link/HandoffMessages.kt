@@ -17,6 +17,7 @@ object HandoffMessages {
         HandoffOutcome.REJECTED -> R.string.handoff_rejected
         HandoffOutcome.SENT_NO_ACK -> R.string.handoff_sent_no_ack
         HandoffOutcome.NOT_CONNECTED -> R.string.handoff_not_connected
+        HandoffOutcome.CONNECT_TIMEOUT -> R.string.handoff_connect_timeout
         HandoffOutcome.DISABLED -> R.string.handoff_disabled
         HandoffOutcome.UNSUPPORTED_BY_PEER -> R.string.handoff_unsupported
         HandoffOutcome.QUOTA -> R.string.handoff_quota

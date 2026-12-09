@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import app.linkbridge.BuildConfig
 import app.linkbridge.core.Platform
 import app.linkbridge.core.StoreUnavailableException
+import app.linkbridge.core.link.ConnectWait
 import app.linkbridge.core.link.Endpoint
 import app.linkbridge.core.link.LinkClock
 import app.linkbridge.core.link.LinkListener
@@ -284,6 +285,9 @@ object LinkRuntime {
         return peersTrying || serviceStarting
     }
 
+    /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
+    fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
+
     fun reachable(): List<Reach> {
         val relayPeers = RelayRuntime.status.peers
         return snapshot.peers.mapNotNull { p ->
@@ -308,11 +312,33 @@ object LinkRuntime {
         onUpdate: ((HandoffResult) -> Unit)? = null,
         done: (HandoffResult) -> Unit,
     ) {
+        handoffPool.execute { runCatching { done(sendNow(deviceId, url, title, source, onUpdate)) } }
+    }
+
+    private fun sendNow(deviceId: String, url: String, title: String?, source: String, onUpdate: ((HandoffResult) -> Unit)?): HandoffResult {
+        val h = engine?.handoff ?: return HandoffResult(HandoffOutcome.NOT_CONNECTED)
+        return try { h.sendPageHandoff(deviceId, url, title, source, onUpdate = onUpdate) } catch (e: Exception) { HandoffResult(HandoffOutcome.SEND_FAILED) }
+    }
+
+    /**
+     * 연결하는 중일 때(공유 메뉴를 막 켠 직후): 최대 [ConnectWait.TIMEOUT_MS](15초)까지 0.5초마다 확인하며 기다렸다가 연결되면 자동으로 보낸다.
+     * [deviceId]가 null이면 가장 먼저 연결된 노트북으로 보낸다. 15초가 지나도 안 되면 [HandoffOutcome.CONNECT_TIMEOUT]로 [done]을 부른다.
+     * 기다림은 앱 프로세스의 백그라운드 스레드가 한다: 이 호출을 한 창(액티비티)이 먼저 끝나도 이어지고, 창을 붙들지 않는다(위젯·액티비티를 잡지 않고
+     * 값만 넘긴다). 스레드는 15초(+ACK 15초) 뒤 저절로 끝난다. [done]·[onUpdate]는 그 스레드에서 불린다.
+     */
+    fun sendWhenConnectedAsync(
+        deviceId: String?, url: String, title: String? = null, source: String = PageHandoff.SOURCE_SHARE_BUTTON,
+        onUpdate: ((HandoffResult) -> Unit)? = null,
+        done: (HandoffResult) -> Unit,
+    ) {
         handoffPool.execute {
-            val h = engine?.handoff
-            val r = if (h == null) HandoffResult(HandoffOutcome.NOT_CONNECTED)
-            else try { h.sendPageHandoff(deviceId, url, title, source, onUpdate = onUpdate) } catch (e: Exception) { HandoffResult(HandoffOutcome.SEND_FAILED) }
-            runCatching { done(r) }
+            val target = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            val ready = ConnectWait.await(clock = LinkClock { android.os.SystemClock.elapsedRealtime() }) {
+                val r = reachable().let { list -> if (deviceId == null) list.firstOrNull() else list.firstOrNull { it.deviceId.equals(deviceId, ignoreCase = true) } }
+                if (r != null && engine?.handoff != null) { target.set(r.deviceId); true } else false
+            }
+            val result = if (!ready) HandoffResult(HandoffOutcome.CONNECT_TIMEOUT) else sendNow(target.get()!!, url, title, source, onUpdate)
+            runCatching { done(result) }
         }
     }
 
@@ -383,11 +409,11 @@ object LinkRuntime {
                 peerFeatures = { id -> if (manager.isDirectConnected(id)) manager.peerInfo(id)?.features else rl.peerInfo(id)?.features },
                 enabled = { PageHandoffPrefs.enabled(app) },
                 clock = LinkClock { android.os.SystemClock.elapsedRealtime() },
-                onUpdate = { host, r -> runCatching { PageHandoffPrefs.resolvePending(app, host, r.outcome) } },
+                onUpdate = { host, r -> runCatching { PageHandoffPrefs.resolvePending(app, host, r.outcome, r.handoffId) } },
                 onResult = { host, r ->
                     // 주소 전체는 남기지 않는다(사이트 이름만). 보내지 않은 결과(주소 오류·꺼짐)는 기록하지 않는다.
                     if (r.outcome != HandoffOutcome.INVALID_URL && r.outcome != HandoffOutcome.DISABLED) {
-                        runCatching { PageHandoffPrefs.addHistory(app, System.currentTimeMillis(), r.outcome, host) }
+                        runCatching { PageHandoffPrefs.addHistory(app, System.currentTimeMillis(), r.outcome, host, r.handoffId) }
                     }
                 },
             )

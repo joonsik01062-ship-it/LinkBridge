@@ -32,6 +32,9 @@ enum class HandoffOutcome {
     /** 보냈지만 제한 시간(15초) 안에 ACK를 못 받았다. 열렸는지는 모른다. */
     SENT_NO_ACK,
 
+    /** 연결되기를 15초 기다렸지만 노트북과 연결되지 않았다(공유 메뉴가 막 켜진 직후). 아무것도 보내지 않았다. 이 클래스가 아니라 앱의 기다림 로직이 만든다. */
+    CONNECT_TIMEOUT,
+
     /** 직접 연결도 중계 연결도 없다(연결 대기 중). 아무것도 보내지 않았다. */
     NOT_CONNECTED,
 
@@ -50,6 +53,9 @@ enum class HandoffOutcome {
     /** 보내는 중 실패했다(네트워크·권한 거부·쓰기 오류). */
     SEND_FAILED,
 }
+
+/** 더 바뀔 수 있는 결과(확인 대기, 확인 못 함)가 아니라 끝난 결과인가. */
+val HandoffOutcome.isFinal: Boolean get() = this != HandoffOutcome.CONFIRM_PENDING && this != HandoffOutcome.SENT_NO_ACK
 
 enum class HandoffRoute { DIRECT, RELAY }
 
@@ -105,12 +111,21 @@ class PageHandoffSender(
     /** "확인 대기" 뒤에 두 번째 ACK로 결과가 바뀔 때 부른다(설정의 지난 기록을 고치는 곳). 받은 스레드에서 불린다. */
     private val onUpdate: (host: String, result: HandoffResult) -> Unit = { _, _ -> },
 ) {
-    /** [followUpMs]: `asked` ACK를 받은 뒤 두 번째 ACK를 기다리는 시간. */
-    data class Timing(val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000, val followUpMs: Long = 60_000)
+    /**
+     * [followUpMs]: `asked` ACK를 받은 뒤 두 번째 ACK를 기다리는 시간. [lateAckMs]: 15초 안에 ACK가 없어 [HandoffOutcome.SENT_NO_ACK]를 돌려준 뒤에도
+     * 같은 handoff_id의 늦은 ACK를 받아 주는 시간(보낸 때부터, 중계 보관 시간 5분과 같다). [maxPending]: 늦은 ACK·두 번째 ACK를 기다리며 남겨 두는
+     * 대기자의 상한(넘으면 가장 오래된 것부터 버린다: 메모리가 새지 않게).
+     */
+    data class Timing(
+        val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000, val followUpMs: Long = 60_000,
+        val lateAckMs: Long = 300_000, val maxPending: Int = 20,
+    )
 
     private class Waiter(
+        val id: String,
         val deviceId: String,
         val host: String,
+        val sentAt: Long,
         val onUpdate: ((HandoffResult) -> Unit)?,
         val future: CompletableFuture<PageHandoffAck> = CompletableFuture(),
     ) {
@@ -118,6 +133,13 @@ class PageHandoffSender(
         var askedAt: Long? = null
         @Volatile var route: HandoffRoute? = null
         var finished = false
+
+        /** 15초 안에 ACK가 없었다(SENT_NO_ACK를 돌려줬다). 늦은 ACK를 [Timing.lateAckMs]까지 받는다. */
+        var late = false
+
+        /** 첫 결과(`onResult`)를 이미 알렸는가. 그 전에 온 갱신은 [pending]에 쌓아 두었다가 첫 결과 뒤에 차례로 알린다(순서가 뒤집히지 않게). */
+        var reported = false
+        val pending = ArrayList<HandoffResult>()
     }
 
     private class Sent(val sentAt: Long, val future: CompletableFuture<HandoffResult>)
@@ -132,32 +154,62 @@ class PageHandoffSender(
         val ack = runCatching { PageHandoffAck.parse(body) }.getOrNull() ?: return
         val w = waiters[ack.handoffId] ?: return
         if (!w.deviceId.equals(peerId, ignoreCase = true)) return // 다른 기기가 남의 요청에 답한 것은 무시
-        var update: HandoffResult? = null
+        // 결과를 반영하는 길은 이 한 곳이다: 판정과 알림을 같은 잠금 안에서 해서, 나중에 온 ACK가 항상 나중에 반영된다.
         synchronized(w) {
             if (w.finished) return
+            val now = clock.nowMs()
+            val route = w.route ?: HandoffRoute.DIRECT
             val at = w.askedAt
-            if (at != null) {
-                // 두 번째 ACK: 기한 안이고 asked가 아닐 때만 결과를 갱신한다.
-                if (clock.nowMs() - at > timing.followUpMs) { w.finished = true; waiters.remove(ack.handoffId, w); return }
-                if (isAsked(ack)) return
-                w.finished = true
-                waiters.remove(ack.handoffId, w)
-                update = fromAck(ack, w.route ?: HandoffRoute.DIRECT, ack.handoffId)
-            } else if (w.future.isDone) {
-                return // 첫 ACK는 이미 받았다(이 순간만 두 번째와 겹친 드문 경우는 무시)
-            } else if (isAsked(ack)) {
-                w.askedAt = clock.nowMs() // 첫 결과(확인 대기)는 sendPageHandoff가 돌려주고, 이 대기자는 두 번째 ACK를 위해 남는다
-                w.future.complete(ack)
-                return
-            } else {
-                w.future.complete(ack)
-                return
+            when {
+                w.late -> {
+                    // 15초 안에 못 받은 ACK가 늦게 왔다. 보낸 지 5분이 지났으면 무시한다.
+                    if (now - w.sentAt > timing.lateAckMs) { finish(w); return }
+                    if (isAsked(ack)) {
+                        w.late = false; w.askedAt = now // 이제부터는 두 번째 ACK를 기다린다
+                    } else finish(w)
+                    emit(w, fromAck(ack, route, ack.handoffId))
+                }
+                at != null -> {
+                    // 두 번째 ACK: 기한 안이고 asked가 아닐 때만 결과를 갱신한다.
+                    if (now - at > timing.followUpMs) { finish(w); return }
+                    if (isAsked(ack)) return
+                    finish(w)
+                    emit(w, fromAck(ack, route, ack.handoffId))
+                }
+                w.future.isDone -> return // 첫 ACK는 이미 받았다(이 순간만 두 번째와 겹친 드문 경우는 무시)
+                isAsked(ack) -> {
+                    w.askedAt = now // 첫 결과(확인 대기)는 sendPageHandoff가 돌려주고, 이 대기자는 두 번째 ACK를 위해 남는다
+                    w.future.complete(ack)
+                }
+                else -> w.future.complete(ack)
             }
         }
-        val r = update ?: return
+    }
+
+    private fun finish(w: Waiter) {
+        w.finished = true
+        waiters.remove(w.id, w)
+    }
+
+    /** [w]의 잠금 안에서 부른다. 첫 결과가 아직 안 알려졌으면 쌓아 두고, 아니면 바로 알린다. */
+    private fun emit(w: Waiter, r: HandoffResult) {
+        if (!w.reported) { w.pending.add(r); return }
         runCatching { w.onUpdate?.invoke(r) }
         runCatching { onUpdate(w.host, r) }
     }
+
+    /** 첫 결과를 알린 뒤 부른다: 그 사이에 쌓인 갱신을 순서대로 알린다. */
+    private fun markReported(w: Waiter) {
+        synchronized(w) {
+            w.reported = true
+            val list = w.pending.toList()
+            w.pending.clear()
+            for (r in list) emit(w, r)
+        }
+    }
+
+    /** 늦은 ACK·두 번째 ACK를 기다리며 남아 있는 대기자 수(시험·점검용). */
+    internal fun pendingCount(): Int = waiters.values.count { synchronized(it) { !it.finished && (it.late || it.askedAt != null) } }
 
     fun sendPageHandoff(
         deviceId: String,
@@ -199,8 +251,9 @@ class PageHandoffSender(
             return r.asDuplicate() // 기록(onResult)은 처음 요청이 이미 했다
         }
 
+        var waiter: Waiter? = null
         val result = try {
-            transmitAndWait(dev, url, title, source, app, host, onUpdate)
+            transmitAndWait(dev, url, title, source, app, host, onUpdate) { waiter = it }
         } catch (t: Throwable) {
             HandoffResult(HandoffOutcome.SEND_FAILED)
         }
@@ -208,16 +261,27 @@ class PageHandoffSender(
         val transmitted = result.handoffId != null && result.outcome !in NOT_TRANSMITTED
         synchronized(lock) {
             if (!transmitted && sent[key]?.future === mine) sent.remove(key)
-            // 두 번째 ACK를 기다리다 기한이 지난 대기자를 치운다.
-            val now = clock.nowMs()
-            waiters.entries.removeIf { (_, w) -> synchronized(w) { w.askedAt?.let { now - it > timing.followUpMs } == true } }
+            sweepPending(clock.nowMs())
         }
         mine.complete(result)
-        return done(result)
+        val r = done(result)
+        waiter?.let { markReported(it) } // 첫 결과를 알린 뒤에야 그 사이에 온 갱신을 알린다
+        return r
+    }
+
+    /** 기한이 지난 대기자를 치우고, 남은 대기자가 [Timing.maxPending]을 넘으면 가장 오래된 것부터 버린다. [lock] 안에서 부른다. */
+    private fun sweepPending(now: Long) {
+        for (w in waiters.values.toTypedArray()) synchronized(w) {
+            val expired = (w.askedAt?.let { now - it > timing.followUpMs } == true) || (w.late && now - w.sentAt > timing.lateAckMs)
+            if (expired) finish(w)
+        }
+        val kept = waiters.values.filter { synchronized(it) { !it.finished && (it.late || it.askedAt != null) } }.sortedBy { it.sentAt }
+        for (w in kept.take((kept.size - timing.maxPending).coerceAtLeast(0))) synchronized(w) { finish(w) }
     }
 
     private fun transmitAndWait(
         dev: String, url: String, title: String?, source: String, app: String?, host: String, onUpdate: ((HandoffResult) -> Unit)?,
+        registered: (Waiter) -> Unit,
     ): HandoffResult {
         val directUp = direct.isConnected(dev)
         val relayUp = !directUp && relay.isConnected(dev)
@@ -228,7 +292,8 @@ class PageHandoffSender(
 
         val id = newId().lowercase()
         val body = PageHandoffMsg(id, url, PageHandoff.cleanTitle(title), source, app?.take(PageHandoff.MAX_APP_CHARS)).toBytes()
-        val waiter = Waiter(dev, host, onUpdate)
+        val waiter = Waiter(id, dev, host, clock.nowMs(), onUpdate)
+        registered(waiter)
         waiters[id] = waiter // 보내기 전에 등록한다(ACK가 아주 빨리 와도 놓치지 않게)
         var keep = false
         try {
@@ -248,10 +313,10 @@ class PageHandoffSender(
             val ack = try {
                 waiter.future.get(timing.ackWaitMs, TimeUnit.MILLISECONDS)
             } catch (e: TimeoutException) {
-                return HandoffResult(HandoffOutcome.SENT_NO_ACK, route, id)
+                lateOrAck(waiter) ?: run { keep = true; return HandoffResult(HandoffOutcome.SENT_NO_ACK, route, id) }
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return HandoffResult(HandoffOutcome.SENT_NO_ACK, route, id)
+                lateOrAck(waiter) ?: run { keep = true; return HandoffResult(HandoffOutcome.SENT_NO_ACK, route, id) }
             }
             // asked면 대기자를 남겨 두 번째 ACK를 받는다(onFrame이 끝낸다).
             keep = synchronized(waiter) { waiter.askedAt != null && !waiter.finished }
@@ -259,6 +324,11 @@ class PageHandoffSender(
         } finally {
             if (!keep) waiters.remove(id)
         }
+    }
+
+    /** 15초가 지났다: 그 순간에 ACK가 이미 들어왔으면 그것을 돌려주고, 아니면 이 대기자를 "늦은 ACK 대기"로 바꾸고 null. */
+    private fun lateOrAck(w: Waiter): PageHandoffAck? = synchronized(w) {
+        if (w.future.isDone) w.future.getNow(null) else { w.late = true; null }
     }
 
     private fun isAsked(ack: PageHandoffAck) = ack.state == STATE_ASKED
@@ -280,7 +350,7 @@ class PageHandoffSender(
         /** 보낸 적이 없는(handoffId 없음) 결과들. 기록하지 않는다. */
         private val NOT_TRANSMITTED = setOf(
             HandoffOutcome.NOT_CONNECTED, HandoffOutcome.UNSUPPORTED_BY_PEER, HandoffOutcome.QUOTA, HandoffOutcome.SEND_FAILED,
-            HandoffOutcome.INVALID_URL, HandoffOutcome.DISABLED,
+            HandoffOutcome.INVALID_URL, HandoffOutcome.DISABLED, HandoffOutcome.CONNECT_TIMEOUT,
         )
 
         const val STATE_ASKED = "asked"

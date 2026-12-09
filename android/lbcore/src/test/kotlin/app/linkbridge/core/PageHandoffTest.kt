@@ -151,6 +151,20 @@ class PageHandoffTest {
     }
 
     @Test
+    fun `받은 제목이 300자를 넘으면 형식 오류가 아니라 자른다`() {
+        val id = java.util.UUID.randomUUID().toString()
+        fun parse(title: String, app: String? = null): PageHandoffMsg {
+            val extra = if (app != null) ",\"app\":\"$app\"" else ""
+            return PageHandoffMsg.parse("{\"handoff_id\":\"$id\",\"url\":\"https://a.com/\",\"title\":\"$title\"$extra,\"source\":\"share_button\"}".toByteArray())
+        }
+        assertEquals(300, parse("가".repeat(400)).title!!.length)
+        assertEquals(300, parse("😀".repeat(305)).title!!.let { it.codePointCount(0, it.length) })
+        assertEquals("가".repeat(300), parse("가".repeat(300)).title)
+        assertEquals("a b", parse("a\\nb").title, "제어 문자는 공백으로")
+        assertEquals(128, parse("t", "x".repeat(200)).app!!.length)
+    }
+
+    @Test
     fun `ACK 본문은 모르는 필드를 무시하고 필수만 본다`() {
         val id = java.util.UUID.randomUUID().toString()
         val a = PageHandoffAck.parse("""{"handoff_id":"$id","shown":false,"reason":"blocked","extra":1,"state":"x"}""".toByteArray())
