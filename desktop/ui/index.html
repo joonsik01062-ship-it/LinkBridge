@@ -18,11 +18,6 @@
     <section id="devices" class="view">
       <h2>기기</h2>
       <p id="summary" class="summary" role="status" aria-live="polite">상태를 확인하는 중…</p>
-      <div id="dialog-close-hint" class="card modal" role="alertdialog" aria-labelledby="chh" hidden>
-        <h3 id="chh">창을 닫아도 앱은 꺼지지 않아요</h3>
-        <p>LinkBridge는 창을 닫으면 <span data-only="mac">화면 위쪽 <b>메뉴 막대</b></span><span data-only="windows">작업 표시줄 구석의 <b>트레이</b></span><span data-only="other">알림 영역</span>에 남아서 폰과 계속 연결돼요. 완전히 끝내려면 그 아이콘의 메뉴에서 <b>[끝내기]</b>를 누르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
-        <div class="row"><button id="close-hint-ok">알겠어요</button></div>
-      </div>
       <div class="card" id="link-card">
         <label class="switch-row">
           <input type="checkbox" id="link-switch" role="switch" disabled>
@@ -40,7 +35,7 @@
             <li><b>키체인 팝업</b>: "LinkBridge가 키체인을 쓰려고 해요"가 뜨면 맥 로그인 암호를 넣고 <b>[항상 허용]</b>을 누르세요. [허용]만 누르면 앱을 켤 때마다 다시 물어요.</li>
             <li><b>"로컬 네트워크" 허용</b>: 폰을 찾으려면 허용해야 해요. 놓쳤다면 <b>시스템 설정 &gt; 개인정보 보호 및 보안 &gt; 로컬 네트워크</b>에서 LinkBridge를 켜세요.</li>
             <li><b>방화벽 팝업</b>: "들어오는 연결을 허용할까요?"가 뜨면 <b>[허용]</b>을 누르세요.</li>
-            <li><b>메뉴 막대 아이콘</b>: 창을 닫아도 화면 위쪽 메뉴 막대에 남아 폰과 계속 연결돼요. 완전히 끝내려면 아이콘 메뉴의 [끝내기] 또는 Cmd+Q.</li>
+            <li><b>창 닫기와 메뉴 막대</b>: 처음에는 창을 닫으면(빨간 버튼) 앱도 끝나고 연결도 끊겨요. [설정]에서 "창을 닫아도 계속 켜 두기"를 켜면 메뉴 막대에 남아요. Cmd+Q나 아이콘 메뉴의 [끝내기]는 언제나 완전히 끝내요.</li>
             <li><b>자동 시작</b>: [설정]에서 켜면 시스템 설정 &gt; 일반 &gt; <b>로그인 항목</b>에 LinkBridge가 들어가요. 거기서 끌 수도 있어요.</li>
           </ol>
         </details>
@@ -163,8 +158,15 @@
         <input type="checkbox" id="autostart" role="switch" disabled>
         <span class="switch-label"><b><span data-only="mac">로그인할 때 LinkBridge 자동 시작 (시스템 설정 &gt; 일반 &gt; 로그인 항목)</span><span data-only="windows">컴퓨터를 켜면 LinkBridge도 자동으로 시작</span><span data-only="other">로그인할 때 LinkBridge 자동 시작</span></b> <span id="autostart-state" class="note"></span></span>
       </label>
-      <p class="note">켜 두면 로그인할 때 창 없이 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 조용히 시작해서 폰을 자동으로 찾아요. 앱을 완전히 끝내려면 그 아이콘 메뉴의 [끝내기]를 쓰세요(창의 X 버튼은 창만 숨겨요).</p>
+      <p class="note">켜 두면 로그인할 때 창 없이 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 조용히 시작해서 폰을 자동으로 찾아요. 이때는 창이 없으니 아래 "창을 닫으면" 설정과 부딪히지 않아요(창을 열었다가 닫을 때부터 그 설정을 따라요).</p>
       <p class="note warn" id="autostart-msg" role="status" hidden></p>
+      <label class="switch-row">
+        <input type="checkbox" id="keep-on-close" role="switch" disabled>
+        <span class="switch-label"><b>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜 두기</b> <span id="keep-on-close-state" class="note"></span></span>
+      </label>
+      <p class="note" id="keep-on-close-text">꺼 두면(기본) 창을 닫을 때 앱도 완전히 끝나고 폰과의 연결도 끊겨요. 켜면 창만 사라지고 폰과 계속 연결돼요. 창을 내리기만 하고 싶다면 최소화를 쓰세요: 최소화는 어느 쪽이든 연결이 유지돼요.</p>
+      <p class="note" id="keep-on-close-note" hidden>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
+      <p class="note warn" id="keep-on-close-msg" role="status" hidden></p>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
       <details id="exp" hidden>
         <summary>실험 (개발용) · 일반 등록은 [기기] 탭을 쓰세요</summary>

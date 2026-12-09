@@ -361,7 +361,7 @@
     $("link-state").textContent = !info.enabled ? "꺼짐" : info.starting ? "시작하는 중…" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
     const where = os === "mac" ? "화면 위쪽 메뉴 막대" : os === "windows" ? "트레이(작업 표시줄 구석)" : "알림 영역";
     $("link-text").textContent = info.enabled
-      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. 창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요."
+      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. " + (info.quit_on_close !== false ? "창을 닫으면 앱도 끝나요(연결도 끊겨요). 창을 닫아도 켜 두려면 [설정]에서 바꾸세요." : "창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요.")
       : "꺼져 있어요. 폰을 찾지도, 이 노트북을 알리지도 않아요. 다시 켜면 자동으로 연결돼요.";
     $("link-error").hidden = !info.error || info.starting;
     $("link-error").textContent = info.error || "";
@@ -393,6 +393,10 @@
       mm.textContent = "지웠어요. 폰이 다시 연결되면 해제를 알려요(최대 30일).";
       l.append(nm, mm); li.appendChild(l); pl.appendChild(li);
     });
+    const kp = $("keep-on-close");
+    kp.disabled = false; kp.checked = info.quit_on_close === false;
+    $("keep-on-close-state").textContent = kp.checked ? "켜짐" : "꺼짐";
+    $("keep-on-close-note").hidden = !kp.checked;
     const au = $("autostart");
     if (info.autostart === null || info.autostart === undefined) {
       au.disabled = true; au.checked = false;
@@ -429,14 +433,13 @@
     await refreshLink();
     setTimeout(() => { $("link-retry").disabled = false; }, 1500);
   });
-  // 처음 창을 닫을 때의 안내(앱은 꺼지지 않는다). [알겠어요]를 누르면 창을 숨긴다.
-  const closeHint = () => { $("dialog-close-hint").hidden = false; $("close-hint-ok").focus(); };
-  if (window.__TAURI__ && window.__TAURI__.event) {
-    window.__TAURI__.event.listen("close-hint", closeHint).catch(() => {});
-  }
-  $("close-hint-ok").addEventListener("click", async () => {
-    $("dialog-close-hint").hidden = true;
-    try { await invoke("close_hint_ack"); } catch (_) {}
+  $("keep-on-close").addEventListener("change", async (e) => {
+    const keep = e.target.checked;
+    e.target.disabled = true;
+    $("keep-on-close-msg").hidden = true;
+    try { await invoke("quit_on_close_set", { enabled: !keep }); }
+    catch (err) { $("keep-on-close-msg").textContent = plainErr(err, GENERIC); $("keep-on-close-msg").hidden = false; }
+    await refreshLink();
   });
   $("autostart").addEventListener("change", async (e) => {
     const on = e.target.checked;

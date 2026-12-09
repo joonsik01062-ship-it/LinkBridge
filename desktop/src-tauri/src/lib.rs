@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 #[cfg(feature = "dev-tools")]
@@ -32,8 +32,10 @@ struct Settings {
     /// 로그인 때 자동 시작을 처음 한 번 켰는지(처음 실행 때만 기본값을 적용한다). 켜는 데 실패했거나
     /// (맥) 응용 프로그램 폴더 밖에서 실행 중이면 올리지 않는다: 나중에 다시 시도한다.
     autostart_initialized: bool,
-    /// "창을 닫아도 꺼지지 않아요" 안내를 이미 봤는지(처음 닫을 때 한 번만 보인다).
-    close_hint_seen: bool,
+    /// 창을 닫으면(X, 맥 빨간 버튼) 앱도 완전히 종료하는지. 기본 켜짐(연결도 끊긴다).
+    /// 끄면 창만 숨고 앱은 트레이/메뉴 막대에서 계속 켜져 있다. 최소화는 어느 쪽이든 창만 내린다.
+    /// (예전 `close_hint_seen`이 있는 파일은 무시하고 이 기본값을 따른다.)
+    quit_on_close: bool,
 }
 
 impl Default for Settings {
@@ -41,7 +43,7 @@ impl Default for Settings {
         Settings {
             link_enabled: true,
             autostart_initialized: false,
-            close_hint_seen: false,
+            quit_on_close: true,
         }
     }
 }
@@ -58,8 +60,6 @@ struct LinkApp {
     quitting: AtomicBool,
     /// 엔진을 켜는 중(맥 키체인 팝업 등을 기다릴 수 있다). 메인 스레드를 막지 않으려고 별도 스레드에서 켠다.
     starting: AtomicBool,
-    /// 창을 처음 닫았다: 안내를 보여 줄 차례(안내 확인 전에는 창을 숨기지 않는다).
-    close_hint_pending: AtomicBool,
     /// 마지막으로 "창 숨김" 때문에 닫기를 막은 시각(ms). 이 직후의 종료 요청만 막는다.
     last_hide_ms: AtomicU64,
 }
@@ -79,7 +79,6 @@ impl LinkApp {
             tray_ok: AtomicBool::new(false),
             quitting: AtomicBool::new(false),
             starting: AtomicBool::new(false),
-            close_hint_pending: AtomicBool::new(false),
             last_hide_ms: AtomicU64::new(0),
         }
     }
@@ -345,6 +344,8 @@ struct LinkInfo {
     autostart: Option<bool>,
     /// 트레이 아이콘이 있는지(없으면 창을 닫으면 앱이 종료된다).
     tray: bool,
+    /// 창을 닫으면 앱도 종료하는지(설정).
+    quit_on_close: bool,
     /// 엔진을 켜는 중(맥 키체인 팝업을 기다리는 중일 수 있다).
     starting: bool,
     /// 로그인 때 자동 시작을 지금 켤 수 있는지. 맥에서 응용 프로그램 폴더 밖이면 false.
@@ -362,6 +363,7 @@ fn link_status(app: tauri::State<PairApp>, handle: AppHandle) -> LinkInfo {
         status: app.link.engine().map(|e| e.status()),
         autostart: handle.autolaunch().is_enabled().ok(),
         tray: app.link.tray_ok.load(Ordering::Relaxed),
+        quit_on_close: app.link.settings().quit_on_close,
         starting: app.link.starting.load(Ordering::SeqCst),
         autostart_ok: autostart_allowed(),
         autostart_hint: (!autostart_allowed()).then(|| MOVE_TO_APPS_HINT.to_string()),
@@ -460,12 +462,17 @@ fn init_autostart(app: &tauri::App, link: &LinkApp) {
     }
 }
 
-/// 창을 처음 닫을 때의 안내를 확인했다: 안내를 다시 보이지 않고 창을 숨긴다.
+/// "창을 닫으면 앱도 종료" 설정 읽기.
 #[tauri::command]
-fn close_hint_ack(app: tauri::State<PairApp>, handle: AppHandle) {
-    app.link.update_settings(|s| s.close_hint_seen = true);
-    app.link.close_hint_pending.store(false, Ordering::SeqCst);
-    hide_main(&handle);
+fn quit_on_close_get(app: tauri::State<PairApp>) -> bool {
+    app.link.settings().quit_on_close
+}
+
+/// "창을 닫으면 앱도 종료" 설정 쓰기(저장 뒤 실제 값을 돌려준다).
+#[tauri::command]
+fn quit_on_close_set(app: tauri::State<PairApp>, enabled: bool) -> bool {
+    app.link.update_settings(|s| s.quit_on_close = enabled);
+    app.link.settings().quit_on_close
 }
 
 fn hide_main(handle: &AppHandle) {
@@ -550,10 +557,10 @@ fn build_tray(app: &tauri::App) -> Result<MenuItem<tauri::Wry>, tauri::Error> {
         .show_menu_on_left_click(false)
         .on_menu_event(|h, e| match e.id().as_ref() {
             "open" => show_main(h),
+            // 트레이 [끝내기]는 설정과 상관없이 항상 완전 종료.
             "quit" => {
-                if let Some(p) = h.try_state::<PairApp>() {
-                    p.link.quitting.store(true, Ordering::SeqCst);
-                }
+                debug_assert_eq!(decide(true, true, UserEvent::TrayQuit), Action::ExitApp);
+                shutdown_all(h);
                 h.exit(0);
             }
             _ => {}
@@ -593,16 +600,64 @@ fn started_hidden() -> bool {
     std::env::args().any(|a| a == "--hidden")
 }
 
-/// 종료 요청을 막아야 하는지: 창을 숨긴 직후(1.5초 이내)의 "창이 없어짐" 종료만 막는다.
-/// 사용자가 직접 고른 종료(맥 Cmd+Q, 트레이 끝내기, 시스템 종료)는 통과시킨다.
+/// 사용자가 한 동작(또는 OS가 보낸 이벤트).
+// QuitShortcut·Minimize는 OS가 처리하고 Reopen은 맥에서만 쓰여, 플랫폼에 따라 안 쓰이는 값이 있다(시험에서 전부 확인).
+#[allow(dead_code)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum UserEvent {
+    /// 창 닫기(X, 맥 빨간 버튼).
+    CloseWindow,
+    /// 맥 Cmd+Q(앱 종료 메뉴).
+    QuitShortcut,
+    /// 트레이/메뉴 막대의 [끝내기].
+    TrayQuit,
+    /// 창 최소화.
+    Minimize,
+    /// 맥 독/Finder에서 앱을 다시 누름.
+    Reopen,
+}
+
+/// 이벤트에 대한 처리.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Action {
+    /// 엔진을 멈추고(BYE) 앱을 완전히 끝낸다.
+    ExitApp,
+    /// 창만 숨기고 앱·연결은 유지한다.
+    HideWindow,
+    /// 아무것도 하지 않는다(창만 내려가고 연결 유지 / 종료 모드의 Reopen).
+    Nothing,
+    /// 창을 다시 연다.
+    ShowWindow,
+}
+
+/// 종료 판단(순수 함수). 모드(`quit_on_close`)와 트레이 유무에 따라:
+/// - 창 닫기: 종료 모드이거나 트레이가 없으면 종료(보이지 않는 앱이 남지 않게), 아니면 창 숨김.
+/// - Cmd+Q·트레이 끝내기: 항상 종료.
+/// - 최소화: 항상 창만 내리고 연결 유지(OS가 처리하므로 우리는 아무것도 안 함).
+/// - Reopen: 유지 모드에서만 창을 연다.
+fn decide(quit_on_close: bool, tray_ok: bool, ev: UserEvent) -> Action {
+    match ev {
+        UserEvent::CloseWindow if quit_on_close || !tray_ok => Action::ExitApp,
+        UserEvent::CloseWindow => Action::HideWindow,
+        UserEvent::QuitShortcut | UserEvent::TrayQuit => Action::ExitApp,
+        UserEvent::Minimize => Action::Nothing,
+        UserEvent::Reopen if quit_on_close => Action::Nothing,
+        UserEvent::Reopen => Action::ShowWindow,
+    }
+}
+
+/// 종료 요청을 막아야 하는지: **유지 모드에서** 창을 숨긴 직후(1.5초 이내)의 "창이 없어짐" 종료만 막는다.
+/// 종료 모드에서는 막지 않는다. 사용자가 직접 고른 종료(맥 Cmd+Q, 트레이 끝내기, 시스템 종료)도 통과.
 fn should_block_exit(
     code: Option<i32>,
+    quit_on_close: bool,
     tray_ok: bool,
     quitting: bool,
     last_hide_ms: u64,
     now: u64,
 ) -> bool {
     code.is_none()
+        && !quit_on_close
         && tray_ok
         && !quitting
         && last_hide_ms != 0
@@ -640,20 +695,26 @@ pub fn run() {
                 let Some(p) = handle.try_state::<PairApp>() else {
                     return;
                 };
-                // 창을 닫아도 앱은 트레이에 남아 연결을 유지한다. 열려 있던 등록 모드는 끝낸다(코드 폐기, 규격 4.3).
-                // 트레이가 없으면(만들지 못함) 숨기면 다시 열 방법이 없으므로 그냥 종료한다.
+                // 열려 있던 등록 모드는 어느 쪽이든 끝낸다(코드 폐기, 규격 4.3).
                 p.cancel();
-                if p.link.tray_ok.load(Ordering::Relaxed) && !p.link.quitting.load(Ordering::SeqCst)
-                {
-                    api.prevent_close();
-                    if p.link.settings().close_hint_seen
-                        || p.link.close_hint_pending.swap(true, Ordering::SeqCst)
-                    {
-                        hide_main(handle);
-                    } else {
-                        // 처음 닫을 때 한 번: 창에서 안내를 보여 주고 [확인]을 누르면 숨긴다.
-                        let _ = handle.emit("close-hint", ());
+                let s = p.link.settings();
+                match decide(
+                    s.quit_on_close,
+                    p.link.tray_ok.load(Ordering::Relaxed),
+                    UserEvent::CloseWindow,
+                ) {
+                    Action::ExitApp => {
+                        // 엔진을 멈춰 폰에 BYE를 보낸 뒤 종료한다(shutdown_all은 BYE 전송을 기다린다).
+                        // 먼저 닫기를 막아 두고 직접 끝내므로 "창 없음" 종료 요청과 겹치지 않는다.
+                        api.prevent_close();
+                        shutdown_all(handle);
+                        handle.exit(0);
                     }
+                    Action::HideWindow => {
+                        api.prevent_close();
+                        hide_main(handle);
+                    }
+                    _ => {}
                 }
             }
         })
@@ -740,7 +801,8 @@ pub fn run() {
         link_retry,
         link_dismiss_notice,
         autostart_set,
-        close_hint_ack,
+        quit_on_close_get,
+        quit_on_close_set,
         app_os,
         dev_tools_enabled
     ]);
@@ -759,7 +821,8 @@ pub fn run() {
         link_retry,
         link_dismiss_notice,
         autostart_set,
-        close_hint_ack,
+        quit_on_close_get,
+        quit_on_close_set,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,
@@ -782,6 +845,7 @@ pub fn run() {
             if let Some(p) = handle.try_state::<PairApp>() {
                 if should_block_exit(
                     code,
+                    p.link.settings().quit_on_close,
                     p.link.tray_ok.load(Ordering::Relaxed),
                     p.link.quitting.load(Ordering::SeqCst),
                     p.link.last_hide_ms.load(Ordering::SeqCst),
@@ -795,7 +859,14 @@ pub fn run() {
         }
         // 맥: 독(Dock)/Finder에서 앱을 다시 눌렀을 때(창이 숨어 있어도) 창을 연다.
         #[cfg(target_os = "macos")]
-        tauri::RunEvent::Reopen { .. } => show_main(handle),
+        tauri::RunEvent::Reopen { .. } => {
+            let quit = handle
+                .try_state::<PairApp>()
+                .is_none_or(|p| p.link.settings().quit_on_close);
+            if decide(quit, true, UserEvent::Reopen) == Action::ShowWindow {
+                show_main(handle);
+            }
+        }
         tauri::RunEvent::Exit => shutdown_all(handle),
         _ => {}
     });
@@ -848,17 +919,82 @@ mod tests {
     }
 
     #[test]
-    fn exit_is_blocked_only_right_after_hiding_the_window() {
+    fn exit_is_blocked_only_in_keep_mode_right_after_hiding() {
         let now = 100_000;
-        // 창을 방금 숨긴 직후의 "창 없음" 종료 요청: 막는다.
-        assert!(should_block_exit(None, true, false, now - 100, now));
+        // 유지 모드: 창을 방금 숨긴 직후의 "창 없음" 종료 요청은 막는다.
+        assert!(should_block_exit(None, false, true, false, now - 100, now));
+        // 종료 모드에서는 막지 않는다.
+        assert!(!should_block_exit(None, true, true, false, now - 100, now));
         // Cmd+Q 같은 사용자가 고른 종료(숨긴 적 없거나 오래됨)는 통과.
-        assert!(!should_block_exit(None, true, false, 0, now));
-        assert!(!should_block_exit(None, true, false, now - 60_000, now));
+        assert!(!should_block_exit(None, false, true, false, 0, now));
+        assert!(!should_block_exit(
+            None,
+            false,
+            true,
+            false,
+            now - 60_000,
+            now
+        ));
         // 끝내기(코드 있음)·종료 중·트레이 없음은 항상 통과.
-        assert!(!should_block_exit(Some(0), true, false, now - 100, now));
-        assert!(!should_block_exit(None, true, true, now - 100, now));
-        assert!(!should_block_exit(None, false, false, now - 100, now));
+        assert!(!should_block_exit(
+            Some(0),
+            false,
+            true,
+            false,
+            now - 100,
+            now
+        ));
+        assert!(!should_block_exit(None, false, true, true, now - 100, now));
+        assert!(!should_block_exit(
+            None,
+            false,
+            false,
+            false,
+            now - 100,
+            now
+        ));
+    }
+
+    #[test]
+    fn decide_by_mode_and_event() {
+        use Action::*;
+        use UserEvent::*;
+        // 종료 모드(기본)
+        assert_eq!(decide(true, true, CloseWindow), ExitApp);
+        assert_eq!(decide(true, true, QuitShortcut), ExitApp);
+        assert_eq!(decide(true, true, TrayQuit), ExitApp);
+        assert_eq!(decide(true, true, Minimize), Nothing);
+        assert_eq!(decide(true, true, Reopen), Nothing);
+        // 유지 모드
+        assert_eq!(decide(false, true, CloseWindow), HideWindow);
+        assert_eq!(decide(false, true, QuitShortcut), ExitApp);
+        assert_eq!(decide(false, true, TrayQuit), ExitApp);
+        assert_eq!(decide(false, true, Minimize), Nothing);
+        assert_eq!(decide(false, true, Reopen), ShowWindow);
+        // 트레이가 없으면 유지 모드여도 창 닫기는 종료.
+        assert_eq!(decide(false, false, CloseWindow), ExitApp);
+        assert_eq!(decide(false, false, Minimize), Nothing);
+    }
+
+    #[test]
+    fn quit_on_close_defaults_to_true_and_persists() {
+        let dir = std::env::temp_dir().join(format!("lb-settings-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("settings.json");
+        let _ = std::fs::remove_file(&path);
+        // 파일 없음 = 기본값.
+        assert!(LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        assert!(Settings::default().quit_on_close);
+        // 예전 파일(close_hint_seen만 있음)도 새 기본값을 따른다.
+        std::fs::write(&path, br#"{"link_enabled":true,"close_hint_seen":true}"#).unwrap();
+        assert!(LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        // 쓰기 후 다시 읽으면 유지된다.
+        let l = LinkApp::new(Some(path.clone()));
+        l.update_settings(|s| s.quit_on_close = false);
+        assert!(!LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        l.update_settings(|s| s.quit_on_close = true);
+        assert!(LinkApp::new(Some(path)).settings().quit_on_close);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
