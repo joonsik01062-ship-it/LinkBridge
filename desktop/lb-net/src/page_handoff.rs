@@ -3,14 +3,14 @@
 //!
 //! 정책(STATE 10차 결정):
 //! * 같은 `handoff_id`는 한 번만 처리한다(다시 오면 이전 ACK를 되풀이한다).
-//! * 60초 안에 같은 URL이 다시 오면 한 번으로 친다.
+//! * 같은 URL: 앞선 것이 확인 대기·여는 중이면 60초 동안 한 번으로 합치고, 이미 끝났으면 5초(연타)까지만 한 번으로 친다.
 //! * 검증 실패(스킴·길이·제어 문자·`user:pass@` 등)는 ACK `{shown:false, state:"rejected"}`만 보내고 열지 않는다.
 //! * 신뢰 목록(호스트 소문자·`www.` 제거 키)에 있으면 바로 연다. 없으면 확인 대기(최대 10개)로 두고
 //!   화면에서 [이번만 열기]/[이 사이트는 항상 열기]/[열지 않기]를 받는다. 대기는 앱이 꺼지면 사라진다.
 //! * ACK `state`(규격 2.5): 처음 보는 사이트는 확인 카드를 만들 때 **즉시** `{false, asked}`, 사용자가 고르면
 //!   `{true, opened}` 또는 `{false, dismissed}`(열기 실패는 `{false, rejected}`). 신뢰 사이트는 열고 나서
 //!   `{true, opened}`. 기능이 꺼져 있으면 `{false, disabled}`. 같은 id가 다시 오면 이전 ACK를 그대로 되풀이,
-//!   60초 안 같은 URL은 `{true, duplicate}`.
+//!   위 규칙 안의 같은 URL은 `{true, duplicate}`(대기 중이면 asked).
 //!
 //! **URL 검증**: 공용 규칙 `lb_core::page_handoff::validate_url`을 그대로 쓴다(여기에 따로 두지 않는다).
 use crate::link::FrameHandler;
@@ -32,6 +32,8 @@ pub const PENDING_MAX: usize = 10;
 pub const RECENT_MAX: usize = 5;
 /// 같은 URL을 한 번으로 치는 시간.
 pub const URL_DEDUP_MS: u64 = URL_DEDUP_WINDOW_MS;
+/// 이미 끝난(열림·거절·실패) 같은 주소는 연타(5초)만 막는다. 그 뒤의 같은 주소는 일부러 다시 보낸 것이다.
+pub const URL_RESOLVED_DEDUP_MS: u64 = 5_000;
 /// 신뢰 사이트 상한.
 pub const TRUST_MAX: usize = 500;
 const SEEN_MAX: usize = 256;
@@ -620,6 +622,12 @@ impl PageHandoffService {
                     .iter()
                     .find(|i| i.local_id == prior)
                     .map(|i| i.status);
+                let finished = matches!(
+                    status,
+                    Some(Status::Opened | Status::Declined | Status::Failed)
+                );
+                let recent = now.saturating_sub(st.urls[&v.url].0) < URL_RESOLVED_DEDUP_MS;
+                let status = if finished && !recent { None } else { status };
                 let ack = match status {
                     // 먼저 온 것이 확인 대기(또는 여는 중): 이 번호에도 "묻는 중"만 알린다(결과는 그쪽 번호로 간다).
                     Some(Status::Waiting | Status::Opening) => Some(ACK_ASKED),

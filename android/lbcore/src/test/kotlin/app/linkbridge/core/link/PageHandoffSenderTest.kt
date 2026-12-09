@@ -397,12 +397,12 @@ class PageHandoffSenderTest {
     }
 
     @Test
-    fun `60초 안의 같은 주소는 한 번만 보내고 새 UUID 는 60초 뒤나 실패 뒤에 쓴다`() {
+    fun `끝난 같은 주소는 5초 안 연타만 막고 그 뒤엔 새 UUID 로 다시 보낸다`() {
         val e = Env(directUp = true).also { it.ackWith(true) }
         val first = e.sender.sendPageHandoff(dev, url)
         assertEquals(HandoffOutcome.OPENED, first.outcome)
         // 연타: 새로 보내지 않고 앞선 결과를 돌려준다
-        repeat(5) {
+        repeat(4) {
             e.clock.advance(1_000)
             val again = e.sender.sendPageHandoff(dev, url)
             assertEquals(HandoffOutcome.OPENED, again.outcome); assertTrue(again.duplicate)
@@ -412,8 +412,8 @@ class PageHandoffSenderTest {
         // 다른 주소는 바로 보낸다
         e.sender.sendPageHandoff(dev, "https://other.example/")
         assertEquals(2, e.sent.size)
-        // 60초가 지나면 새 handoff_id 로 다시 보낸다
-        e.clock.advance(60_000)
+        // 끝난 요청은 5초가 지나면(연타가 아니면) 새 handoff_id 로 다시 보낸다
+        e.clock.advance(1_000)
         val later = e.sender.sendPageHandoff(dev, url)
         assertTrue(!later.duplicate)
         assertEquals(3, e.sent.size)

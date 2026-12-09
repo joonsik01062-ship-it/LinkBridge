@@ -91,7 +91,7 @@ interface RelayPort {
  * - 보내기 전에 [PageHandoff.validateUrl]로 검증한다(규칙을 어기면 아무것도 보내지 않는다).
  * - 경로: 직접 연결 -> 중계 순. **연결이 없으면 기다리지 않고** [HandoffOutcome.NOT_CONNECTED]로 돌려준다.
  *   직접 쓰기가 실패하면 중계가 연결돼 있을 때 한 번 더 중계로 보낸다.
- * - 같은 기기에 같은 주소는 [Timing.dedupeMs](60초) 안에 한 번만 보낸다: 그 안의 같은 요청(연타)은 앞선 요청의 결과를 기다려 돌려준다
+ * - 같은 기기에 같은 주소는 연타(끝난 요청은 [Timing.resolvedDedupeMs] 5초, 아직 진행 중이면 [Timing.dedupeMs] 60초) 안에 한 번만 보낸다: 그 안의 같은 요청은 앞선 요청의 결과를 기다려 돌려준다
  *   (`duplicate=true`). 실제로 전송에 성공한 요청만 기록하므로, 실패 뒤 다시 누르면 새 handoff_id(UUID)로 다시 보낸다.
  * - 보낸 뒤 ACK(`shown`)를 [Timing.ackWaitMs](15초)까지 기다린다. 못 받으면 [HandoffOutcome.SENT_NO_ACK].
  * - [sendPageHandoff]는 **블로킹**이다(최대 ACK 대기 시간). 메인 스레드에서 부르지 말 것.
@@ -117,7 +117,7 @@ class PageHandoffSender(
      * 대기자의 상한(넘으면 가장 오래된 것부터 버린다: 메모리가 새지 않게).
      */
     data class Timing(
-        val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000, val followUpMs: Long = 60_000,
+        val ackWaitMs: Long = 15_000, val dedupeMs: Long = 60_000, val resolvedDedupeMs: Long = 5_000, val followUpMs: Long = 60_000,
         val lateAckMs: Long = 300_000, val maxPending: Int = 20,
     )
 
@@ -236,9 +236,12 @@ class PageHandoffSender(
         val mine = CompletableFuture<HandoffResult>()
         val earlier: Sent? = synchronized(lock) {
             val now = clock.nowMs()
-            sent.entries.removeIf { now - it.value.sentAt >= timing.dedupeMs && it.value.future.isDone }
+            // 연타(5초 안)만 막는다. 앞선 요청이 이미 끝났으면(열었어요·열지 않았어요 등) 같은 페이지를 일부러 다시 보내는 것이므로 새로 보낸다.
+            // 아직 진행 중(확인 대기·결과 기다림)인 같은 주소만 60초 동안 하나로 합친다.
+            fun live(e: Sent) = now - e.sentAt < (if (e.future.isDone) timing.resolvedDedupeMs else timing.dedupeMs)
+            sent.entries.removeIf { !live(it.value) && it.value.future.isDone }
             val e = sent[key]
-            if (e != null && now - e.sentAt < timing.dedupeMs) e else {
+            if (e != null && live(e)) e else {
                 sent[key] = Sent(now, mine); null
             }
         }

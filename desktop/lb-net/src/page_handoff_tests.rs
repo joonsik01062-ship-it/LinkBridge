@@ -344,19 +344,20 @@ fn same_handoff_id_is_processed_once_and_resends_the_earlier_ack() {
 }
 
 #[test]
-fn same_url_within_60_seconds_counts_once_and_opens_again_after() {
+fn finished_same_url_only_blocks_a_quick_double_tap_then_opens_again() {
     let r = rig();
     send(&r, H1, "https://example.com/");
     r.svc.decide(1, Decision::OpenAlways).unwrap();
     send(&r, &uid(2), "https://example.com/p");
     assert_eq!(r.opened().len(), 2);
-    r.advance(30_000);
+    r.advance(2_000);
     send(&r, &uid(3), "https://example.com/p");
-    assert_eq!(r.opened().len(), 2, "60초 안 같은 URL은 한 번");
+    assert_eq!(r.opened().len(), 2, "5초 안 연타는 한 번");
     assert_eq!(r.acks().last().unwrap(), &a(&uid(3), true, "duplicate"));
-    r.advance(30_000); // 처음 도착에서 60초
+    r.advance(10_000); // 처음 도착에서 12초: 일부러 다시 보낸 것
     send(&r, &uid(4), "https://example.com/p");
-    assert_eq!(r.opened().len(), 3, "60초가 지나면 새로 연다");
+    assert_eq!(r.opened().len(), 3, "끝난 건 5초 뒤 다시 보내면 새로 연다");
+    assert_eq!(r.acks().last().unwrap(), &a(&uid(4), true, "opened"));
 }
 
 #[test]
@@ -369,11 +370,15 @@ fn duplicate_of_a_waiting_url_does_not_add_a_second_card() {
         r.acks(),
         vec![a(H1, false, "asked"), a(&uid(2), false, "asked")]
     );
-    // 거절된 URL이 다시 오면 60초 안에는 열지 않음으로만 답한다.
+    // 거절된 URL이 5초 안에 다시 오면(연타) 열지 않음으로만 답한다.
     r.svc.decide(1, Decision::Dismiss).unwrap();
     send(&r, &uid(3), "https://example.com/p");
     assert!(r.svc.state().pending.is_empty());
     assert_eq!(r.acks().last().unwrap(), &a(&uid(3), false, "dismissed"));
+    // 5초 뒤에 다시 보내면 새 확인 카드가 뜬다.
+    r.advance(6_000);
+    send(&r, &uid(4), "https://example.com/p");
+    assert_eq!(r.svc.state().pending.len(), 1);
 }
 
 #[test]
