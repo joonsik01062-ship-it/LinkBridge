@@ -919,8 +919,19 @@ fn should_block_exit(
 
 /// 앱을 끝내는 정리: 등록 모드를 닫고 엔진을 멈춘다(연결 중인 폰에 BYE). 여러 번 불려도 안전하다.
 fn shutdown_all(handle: &AppHandle) {
+    // 연결 정리(BYE 전송 등)가 어떤 이유로든 멈춰도 앱은 반드시 끝나게 하는 안전장치.
+    std::thread::Builder::new()
+        .name("lb-exit-guard".into())
+        .spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            std::process::exit(0);
+        })
+        .ok();
     if let Some(p) = handle.try_state::<PairApp>() {
         p.link.quitting.store(true, Ordering::SeqCst);
+        // 화면 공유 중이었다면 먼저 끝낸다(폰에 종료를 알리고 캡처 스레드를 멈춘다).
+        p.screen.stop_current("user");
+        p.viewer.svc.stop("user");
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
