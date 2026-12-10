@@ -83,19 +83,19 @@ object HandleOverlay {
         buzz(c, 40)
         if (!HandlePrefs.enabled(c)) return
         if (!PageHandoffPrefs.enabled(c)) { toast(c, R.string.handoff_disabled); return }
-        val url = UrlReaderService.currentUrl()
-        if (url == null) {
-            if (UrlReaderService.isEnabled(c) && !UrlReaderService.isRunning()) {
+        UrlReaderService.currentUrlFull { url ->
+            if (url != null) {
+                c.startActivity(
+                    Intent(c, ShareReceiverActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            } else if (UrlReaderService.isEnabled(c) && !UrlReaderService.isRunning()) {
                 Toast.makeText(c, "접근성 서비스가 멈춰 있어요. 설정에서 'LinkBridge 주소 읽기'를 껐다 켜 주세요.", Toast.LENGTH_LONG).show()
             } else if (UrlReaderService.isEnabled(c)) {
-                Toast.makeText(c, c.getString(R.string.handle_no_url) + " (앞 앱: " + (UrlReaderService.lastPackage ?: "?") + ")", Toast.LENGTH_LONG).show()
+                // 브라우저가 아닌 앱(유튜브 앱 등): 클립보드에 복사해 둔 링크가 있으면 그걸 보내고, 없으면 방법을 알려 준다.
+                c.startActivity(Intent(c, app.linkbridge.ClipboardSendActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } else toast(c, R.string.handle_need_accessibility)
-            return
         }
-        c.startActivity(
-            Intent(c, ShareReceiverActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
     }
 
     @SuppressLint("ViewConstructor")

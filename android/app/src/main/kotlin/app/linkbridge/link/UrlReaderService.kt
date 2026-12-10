@@ -52,6 +52,37 @@ class UrlReaderService : AccessibilityService() {
         return null
     }
 
+    private fun barNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val ids = BrowserUrl.ADDRESS_BAR_IDS[root.packageName?.toString()] ?: return null
+        for (id in ids) root.findAccessibilityNodeInfosByViewId(id).firstOrNull()?.let { return it }
+        return null
+    }
+
+    private fun hasPath(url: String): Boolean {
+        val rest = url.substringAfter("://")
+        return rest.substringAfter('/', "").isNotEmpty() || '?' in rest
+    }
+
+    /**
+     * 크롬 등은 평소 주소창에 도메인만 보여 줘서(예: m.youtube.com) 동영상·글 주소를 못 얻는다.
+     * 도메인만 읽혔으면 주소창을 한 번 눌러 전체 주소가 나오게 한 뒤 다시 읽고, 포커스를 풀어 원래대로 돌린다.
+     */
+    private fun readFull(cb: (String?) -> Unit) {
+        val first = readUrl()
+        if (first == null || hasPath(first)) { cb(first); return }
+        val root = rootInActiveWindow
+        val node = root?.let { barNode(it) }
+        if (node == null) { cb(first); return }
+        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        mainHandler.postDelayed({
+            val full = readUrl()
+            rootInActiveWindow?.let { r -> barNode(r)?.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS) }
+            cb(if (full != null && hasPath(full)) full else first)
+        }, 450)
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     /** 손가락 하나의 움직임을 한 번에 재생한다(탭이면 점 하나). 주 스레드에서 부른다. */
     private fun stroke(points: List<Pair<Float, Float>>, durationMs: Long) {
         val path = Path()
@@ -92,6 +123,9 @@ class UrlReaderService : AccessibilityService() {
 
         /** 지금 앞 브라우저의 주소. 서비스가 꺼져 있거나 알려진 브라우저가 아니면 null. */
         fun currentUrl(): String? = instance?.readUrl()
+
+        /** [currentUrl]에 더해, 도메인만 보이는 브라우저는 주소창을 눌러 전체 주소를 읽는다(0.5초쯤). 결과는 주 스레드로 온다. */
+        fun currentUrlFull(cb: (String?) -> Unit) { val i = instance; if (i == null) cb(null) else i.readFull(cb) }
 
         /** 조작(제스처)을 넣을 수 있는가: 서비스가 켜져 있어야 한다. */
         fun canControl(): Boolean = instance != null
