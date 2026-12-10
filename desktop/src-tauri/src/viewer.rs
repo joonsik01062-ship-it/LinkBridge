@@ -138,6 +138,8 @@ pub struct ViewerState {
     frames: u64,
     /// 마지막으로 받은 영상 크기(바이트, 진단용).
     last_bytes: usize,
+    /// 이 프로그램을 만든 커밋(앞 7자리, CI 빌드만). 어느 빌드가 돌고 있는지 확인용.
+    build: &'static str,
     #[serde(flatten)]
     info: Info,
 }
@@ -156,6 +158,10 @@ pub async fn viewer_state(app: tauri::State<'_, PairApp>) -> Result<ViewerState,
         active: v.active,
         frames: v.frames,
         last_bytes: lock(&app.viewer.shared.frame).1.len(),
+        build: match option_env!("GITHUB_SHA") {
+            Some(s) if s.len() >= 7 => &s[..7],
+            _ => "local",
+        },
         info: lock(&app.viewer.shared.info).clone(),
     })
 }

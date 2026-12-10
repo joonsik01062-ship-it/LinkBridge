@@ -97,7 +97,7 @@
       try {
         const st = await invoke("viewer_state");
         control = !!st.control && st.accepted;
-        diag = ` · 받은 영상 ${st.frames}장${st.last_bytes ? " (" + Math.round(st.last_bytes / 1024) + "KB)" : ""}${decodeErr ? " · 그리기 오류: " + decodeErr : ""}`;
+        diag = ` · 빌드 ${st.build || "?"} · 받은 영상 ${st.frames}장${st.last_bytes ? " (" + Math.round(st.last_bytes / 1024) + "KB)" : ""}${decodeErr ? " · 그리기 오류: " + decodeErr : ""}`;
         if (st.accepted && !img && !ended) {
           msg.hidden = false;
           msg.textContent = st.frames > 0 ? `영상을 받았는데 그리지 못했어요 (받은 영상 ${st.frames}장${decodeErr ? ", 오류: " + decodeErr : ""})`

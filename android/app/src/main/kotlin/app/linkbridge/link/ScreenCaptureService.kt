@@ -155,8 +155,10 @@ class ScreenCaptureService : Service() {
         lastSentAt = t0
         val sentOk = LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body)
         val took = SystemClock.elapsedRealtime() - t0
-        if (took > minGapMs * 1.5) { quality = (quality - 8).coerceAtLeast(40); calm = 0 }
-        else if (took < minGapMs / 2 && ++calm >= 20) { quality = (quality + 3).coerceAtMost(80); calm = 0 }
+        // 한 장이 크면(와이파이에 쌓여 0.5초씩 늦어진다) 화질을 바로 낮추고, 작고 한가하면 천천히 올린다.
+        if (jpeg.size > 140_000) { quality = (quality - 6).coerceAtLeast(35); calm = 0 }
+        else if (took > minGapMs * 1.5) { quality = (quality - 8).coerceAtLeast(35); calm = 0 }
+        else if (jpeg.size < 80_000 && took < minGapMs / 2 && ++calm >= 10) { quality = (quality + 3).coerceAtMost(85); calm = 0 }
         if (sentOk) ScreenSource.sentFrames++
         else if (!closed) { ScreenSource.captureLost("peer_gone"); stopSelf() }
     }
