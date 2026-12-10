@@ -30,20 +30,23 @@ pub fn scale_to_rgb(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
     let xs: Vec<usize> = (0..dw)
         .map(|x| (x as u64 * w as u64 / dw as u64) as usize * 4)
         .collect();
-    for (y, orow) in out.chunks_exact_mut(dwu * 3).enumerate() {
+    for y in 0..dhu {
         let sy = (y as u64 * h as u64 / dh as u64) as usize;
         let row = &bgra[sy * stride..];
+        let orow = &mut out[y * dwu * 3..(y + 1) * dwu * 3];
         if dw == w {
-            for (px, o) in row.chunks_exact(4).zip(orow.chunks_exact_mut(3)) {
-                o[0] = px[2];
-                o[1] = px[1];
-                o[2] = px[0];
+            for x in 0..dwu {
+                let (i, o) = (x * 4, x * 3);
+                orow[o] = row[i + 2];
+                orow[o + 1] = row[i + 1];
+                orow[o + 2] = row[i];
             }
         } else {
-            for (o, &sx) in orow.chunks_exact_mut(3).zip(&xs) {
-                o[0] = row[sx + 2];
-                o[1] = row[sx + 1];
-                o[2] = row[sx];
+            for (x, &sx) in xs.iter().enumerate() {
+                let o = x * 3;
+                orow[o] = row[sx + 2];
+                orow[o + 1] = row[sx + 1];
+                orow[o + 2] = row[sx];
             }
         }
     }
