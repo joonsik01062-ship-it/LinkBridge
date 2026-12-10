@@ -180,6 +180,10 @@ impl Backend for OsBackend {
                             .collect()
                     })
                     .unwrap_or_default();
+                // 보안: Windows 키 조합(Win+R·Win+X 등으로 프로그램 실행)은 원격에서 받지 않는다.
+                if mods.contains(&0x5B) || mods.contains(&0x5C) || vk == 0x5B || vk == 0x5C {
+                    return;
+                }
                 // Ctrl+Alt+Del 은 넣지 않는다(OS도 막는다).
                 if vk == 0x2E && mods.contains(&0x11) && mods.contains(&0x12) {
                     return;

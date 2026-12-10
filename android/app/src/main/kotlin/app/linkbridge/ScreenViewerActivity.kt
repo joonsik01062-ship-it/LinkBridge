@@ -59,7 +59,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 보안: 노트북 화면이 스크린샷·화면 녹화·최근 앱 미리보기에 남지 않게 한다.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
         val device = intent.getStringExtra(EXTRA_DEVICE)
         val control = intent.getBooleanExtra(EXTRA_CONTROL, true)
         view = FrameView(this)
@@ -168,7 +169,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(b("Del") { ScreenMessages.key("Delete") })
             addView(b("←") { ScreenMessages.key("ArrowLeft") }); addView(b("↑") { ScreenMessages.key("ArrowUp") })
             addView(b("↓") { ScreenMessages.key("ArrowDown") }); addView(b("→") { ScreenMessages.key("ArrowRight") })
-            addView(b("Alt+Tab") { ScreenMessages.key("Tab", listOf("alt")) }); addView(b("Win") { ScreenMessages.key("Escape", listOf("meta")) })
+            addView(b("Alt+Tab") { ScreenMessages.key("Tab", listOf("alt")) })
             addView(b("Ctrl+C") { ScreenMessages.key("c", listOf("ctrl")) }); addView(b("Ctrl+V") { ScreenMessages.key("v", listOf("ctrl")) })
             addView(b("Ctrl+A") { ScreenMessages.key("a", listOf("ctrl")) }); addView(b("Ctrl+Z") { ScreenMessages.key("z", listOf("ctrl")) })
         }

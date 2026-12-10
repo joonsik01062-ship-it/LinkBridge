@@ -258,7 +258,7 @@ impl Default for Settings {
             autostart_initialized: false,
             quit_on_close: true,
             edge_enabled: true,
-            screen_enabled: true,
+            screen_enabled: false,
         }
     }
 }
