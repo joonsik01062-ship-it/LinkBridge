@@ -181,6 +181,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         private var downX = 0f; private var downY = 0f
         private var mode = 0 // 0 대기, 1 드래그, 2 긴 누름 처리됨, 3 두 손가락 스크롤
         private var lastMoveSent = 0L
+        private var lastTapAt = 0L; private var lastTapX = 0f; private var lastTapY = 0f
         private var scrollAcc = 0f; private var lastAvgY = 0f
         private val longPress = Runnable {
             if (mode == 0) {
@@ -240,7 +241,14 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 MotionEvent.ACTION_UP -> {
                     main.removeCallbacks(longPress)
                     when (mode) {
-                        0 -> norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.click(x, y))) }
+                        0 -> {
+                            // 두 번 빠르게 탭하면 첫 탭 위치에 한 번 더 클릭해 윈도우가 더블클릭(앱 열기)으로 받게 한다.
+                            val now = SystemClock.uptimeMillis()
+                            val dbl = now - lastTapAt < 400 && abs(downX - lastTapX) < slop * 4 && abs(downY - lastTapY) < slop * 4
+                            val (px, py) = if (dbl) lastTapX to lastTapY else downX to downY
+                            norm(px, py)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.click(x, y))) }
+                            if (dbl) lastTapAt = 0L else { lastTapAt = now; lastTapX = downX; lastTapY = downY }
+                        }
                         1 -> norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
                     }
                     mode = 0

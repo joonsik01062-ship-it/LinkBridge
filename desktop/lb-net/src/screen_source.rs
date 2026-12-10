@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
 pub const MAX_EVENTS_PER_SEC: usize = 120;
-pub const START_W: u32 = 1280;
-pub const START_H: u32 = 720;
-pub const START_FPS: u32 = 30;
-const QUALITY: u8 = 60;
+pub const START_W: u32 = 1920;
+pub const START_H: u32 = 1080;
+pub const START_FPS: u32 = 20;
+const QUALITY: u8 = 75;
 const BODY_LIMIT: usize = codec::MAX_BODY - 4096;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -194,7 +194,7 @@ impl ScreenSourceService {
             }
         };
         let (sw, sh) = grabber.size();
-        // 시작은 720p·30fps(지연 최소): 요청 한도와 시작값 중 작은 쪽.
+        // 시작은 1080p·20fps(글자가 읽히게): 요청 한도와 시작값 중 작은 쪽.
         let (w, h) = codec::fit(sw, sh, max_w.min(START_W), max_h.min(START_H));
         let fps = max_fps.min(START_FPS);
         let control = want_control && self.backend.can_inject();
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(a["accept"], true);
         assert_eq!(
             (a["width"].as_u64(), a["height"].as_u64(), a["fps"].as_u64()),
-            (Some(1280), Some(720), Some(30))
+            (Some(1280), Some(720), Some(20))
         );
         assert_eq!(a["codec"], "mjpeg");
         assert_eq!(a["control_granted"], true);
