@@ -19,6 +19,8 @@ pub const START_W: u32 = 1920;
 pub const START_H: u32 = 1080;
 pub const START_FPS: u32 = 30;
 const QUALITY: u8 = 80;
+/// 한 장의 목표 크기(바이트). 영상처럼 움직임이 많은 화면은 한 장이 수백 KB가 되어 와이파이가 막히므로, 이 크기에 맞춰 화질을 자동으로 낮춘다.
+const FRAME_TARGET: usize = 90_000;
 const BODY_LIMIT: usize = codec::MAX_BODY - 4096;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -272,6 +274,13 @@ impl ScreenSourceService {
                     let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, q, BODY_LIMIT) else {
                         continue;
                     };
+                    // 크기 기준 조절: 목표보다 크면 바로 낮추고, 많이 작으면 천천히 올린다.
+                    if jpeg.len() > FRAME_TARGET + FRAME_TARGET / 4 {
+                        q = q.saturating_sub(8).max(30);
+                        calm = 0;
+                    } else if jpeg.len() < FRAME_TARGET / 2 && q < QUALITY {
+                        q = (q + 2).min(QUALITY);
+                    }
                     let Some(body) = codec::pack(
                         id,
                         seq,
