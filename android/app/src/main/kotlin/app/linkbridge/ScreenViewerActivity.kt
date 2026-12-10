@@ -87,6 +87,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 v.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, r - l, b - t))
             }
         }
+        // 화면 고정(앱 고정)을 켜 두면 알림창·뒤로가기/최근 앱 제스처가 막힌다. 꺼져 있으면 안내만 한다.
+        runCatching { startLockTask() }
+        main.postDelayed({
+            val am = getSystemService(android.app.ActivityManager::class.java)
+            if (!ended && am.lockTaskModeState == android.app.ActivityManager.LOCK_TASK_MODE_NONE)
+                Toast.makeText(this, R.string.screen_pin_hint, Toast.LENGTH_LONG).show()
+        }, 1_500)
         if (device == null || ScreenViewer.active) { finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         ScreenViewer.start(device, control, this)
@@ -140,6 +147,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     override fun onDestroy() {
         main.removeCallbacks(watchdog)
         ScreenViewer.attach(null)
+        runCatching { stopLockTask() }
         app.linkbridge.link.HandleOverlay.sync(this)
         super.onDestroy()
     }

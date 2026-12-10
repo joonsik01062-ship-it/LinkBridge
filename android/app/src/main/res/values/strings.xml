@@ -417,6 +417,7 @@
     <string name="screenview_desc">같은 Wi-Fi로 연결된 노트북의 화면을 폰을 가로로 돌려 보고, 터치로 마우스처럼 조작해요. 오른쪽 위 ✕로 끝내요.</string>
     <string name="screenview_start">노트북 화면 열기</string>
     <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
+    <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
     <string name="screen_connecting">노트북에 연결하는 중…</string>
     <string name="screen_close">✕ 종료</string>
     <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>
