@@ -81,7 +81,7 @@ class EncryptedFileStoreTest {
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains("relay_key"), "필드 이름도 보이면 안 됨(통째 암호화)")
         assertFalse(String(bytes, Charsets.ISO_8859_1).contains(p.device.deviceId))
         assertFalse(File(file.path + ".tmp").exists(), "임시 파일이 남으면 안 됨")
-        assertFalse(p.toString().contains("160"), "toString에 키가 나오면 안 됨")
+        assertFalse(p.toString().contains("-96, -95"), "toString에 키가 나오면 안 됨")
     }
 
     private fun indexOf(h: ByteArray, n: ByteArray): Int {
