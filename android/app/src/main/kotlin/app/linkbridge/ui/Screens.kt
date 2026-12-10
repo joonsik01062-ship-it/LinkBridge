@@ -26,8 +26,11 @@ fun TransferScreen() {
     ) {
         Text(stringResource(R.string.transfer_title), style = MaterialTheme.typography.headlineMedium)
         Text(stringResource(R.string.transfer_empty), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.transfer_sec_send), style = MaterialTheme.typography.titleMedium)
         PageSendCard()
+        Text(stringResource(R.string.transfer_sec_view), style = MaterialTheme.typography.titleMedium)
         ScreenViewCard()
+        Text(stringResource(R.string.transfer_sec_allow), style = MaterialTheme.typography.titleMedium)
         ScreenShareCard()
         Spacer(Modifier.height(4.dp))
         Button(onClick = {}, enabled = false) {

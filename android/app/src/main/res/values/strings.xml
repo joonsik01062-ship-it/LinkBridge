@@ -4,7 +4,7 @@
 
     <!-- 하단 탭 -->
     <string name="tab_devices">기기</string>
-    <string name="tab_transfer">전송</string>
+    <string name="tab_transfer">전송·조작</string>
     <string name="tab_settings">설정</string>
 
     <!-- 기기 탭 -->
@@ -86,8 +86,8 @@
     <string name="devices_empty">연결된 기기가 없어요.</string>
 
     <!-- 전송 탭 -->
-    <string name="transfer_title">전송</string>
-    <string name="transfer_empty">아직 전송한 파일이 없어요.</string>
+    <string name="transfer_title">전송·조작</string>
+    <string name="transfer_empty">노트북으로 보내고, 노트북을 보며 조작하는 기능이 여기 있어요.</string>
     <string name="transfer_send_file">파일 보내기</string>
 
     <!-- 설정 탭 -->
@@ -447,4 +447,7 @@
     <string name="screen_type_send">보내기</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
     <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
+    <string name="transfer_sec_send">웹 페이지 보내기</string>
+    <string name="transfer_sec_view">노트북 보기·조작</string>
+    <string name="transfer_sec_allow">노트북이 내 폰 보기 허용</string>
 </resources>
