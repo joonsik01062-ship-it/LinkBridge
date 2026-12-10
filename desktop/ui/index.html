@@ -187,6 +187,14 @@
         <p class="note" id="screen-active" role="status" hidden></p>
         <button id="screen-stop" class="secondary" hidden>지금 종료</button>
       </div>
+      <div class="card" id="notify-card">
+        <h3>폰 알림 받기</h3>
+        <p class="note">폰에 뜬 알림이 이 노트북 화면 오른쪽 아래에 잠깐 떠요(7초). 어떤 앱을 보낼지는 <b>폰 앱 설정 → 폰 알림을 노트북에 보여 주기</b>에서 정해요. 인증번호·금융 앱 알림은 폰이 보내지 않고, 카톡 같은 메신저는 기본으로 앱 이름만 와요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="notify-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
+        </label>
+      </div>
       <button disabled>파일 보내기 (준비 중)</button>
     </section>
 

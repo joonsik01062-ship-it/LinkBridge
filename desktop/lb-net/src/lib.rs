@@ -8,6 +8,7 @@ pub mod edge_drag;
 pub mod link;
 pub mod mdns;
 pub mod netsel;
+pub mod notify_mirror;
 pub mod page_handoff;
 pub mod pair;
 pub mod peer;

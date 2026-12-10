@@ -694,6 +694,21 @@
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);
+  // ── 폰 알림 받기 ──
+  async function refreshNotify() {
+    try {
+      const st = await invoke("notify_state");
+      const sw = $("notify-switch");
+      sw.disabled = false; sw.checked = st.enabled;
+      $("notify-state").textContent = st.enabled ? `켜짐 · 지금까지 ${st.shown}건 받음` : "꺼짐";
+    } catch (_) { $("notify-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("notify-switch").addEventListener("change", async (e) => {
+    try { await invoke("notify_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshNotify();
+  });
+  refreshNotify();
+  setInterval(refreshNotify, 3000);
   // ── 노트북 -> 폰 화면 보기·조작 ──
   const VIEW_ERR = { busy: "이미 폰 화면을 보고 있어요.", busy_other: "폰이 지금 이 노트북 화면을 보고 있어요. 먼저 그걸 끝내 주세요.", not_connected: "폰이 연결돼 있지 않아요.", send_failed: "폰에 요청을 보내지 못했어요.", error: "시작하지 못했어요." };
   async function refreshViewer() {

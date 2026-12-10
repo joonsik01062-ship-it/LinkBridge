@@ -20,6 +20,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
+mod notify;
 mod screen;
 mod viewer;
 
@@ -39,6 +40,8 @@ struct PairApp {
     /// 폰이 노트북 화면을 보며 조작하는 세션(노트북이 source).
     screen: Arc<lb_net::screen_source::ScreenSourceService>,
     viewer: viewer::Viewer,
+    notify: Arc<lb_net::notify_mirror::NotifyService>,
+    toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
 }
@@ -138,7 +141,8 @@ fn spawn_relay_start(handle: &AppHandle) {
             if let Ok(mut g) = p.relay_start_error.lock() {
                 *g = None;
             }
-            let handler: Arc<dyn FrameHandler> = p.handoff.clone();
+            let handler: Arc<dyn FrameHandler> =
+                Arc::new(screen::Multi(vec![p.handoff.clone(), p.notify.clone()]));
             e.set_handler(Some(handler));
             if p.link.quitting.load(Ordering::SeqCst) {
                 e.shutdown();
@@ -249,6 +253,8 @@ struct Settings {
     edge_enabled: bool,
     /// 폰이 노트북 화면을 보고 조작하도록 허용(등록된 내 기기만). 기본 켜짐.
     screen_enabled: bool,
+    /// 폰 알림을 노트북에 띄우기. 기본 켜짐.
+    notify_enabled: bool,
 }
 
 impl Default for Settings {
@@ -259,6 +265,7 @@ impl Default for Settings {
             quit_on_close: true,
             edge_enabled: true,
             screen_enabled: false,
+            notify_enabled: true,
         }
     }
 }
@@ -1016,9 +1023,12 @@ pub fn run() {
             edge::start(app.handle().clone(), edge.clone());
             let screen = screen::new_service(app.handle().clone(), link.settings().screen_enabled);
             let viewer = viewer::new(app.handle().clone());
+            let (notify, toasts) =
+                notify::new(app.handle().clone(), link.settings().notify_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 viewer.svc.clone(),
                 handoff.clone(),
+                notify.clone(),
                 screen::handler(&screen),
             ]));
             app.manage(PairApp {
@@ -1031,6 +1041,8 @@ pub fn run() {
                 edge,
                 screen,
                 viewer,
+                notify,
+                toasts,
                 direct_handler,
             });
             spawn_relay_start(app.handle());
@@ -1126,6 +1138,8 @@ pub fn run() {
         viewer::viewer_frame,
         viewer::viewer_input,
         viewer::viewer_stop,
+        notify::notify_state,
+        notify::notify_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1167,6 +1181,8 @@ pub fn run() {
         viewer::viewer_frame,
         viewer::viewer_input,
         viewer::viewer_stop,
+        notify::notify_state,
+        notify::notify_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,
