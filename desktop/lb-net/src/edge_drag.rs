@@ -4,10 +4,17 @@
 //! [`EDGE_PX`] 안에 닿아 있고, 창이 그 끝으로 [`Config::min_outside`](창 너비 비율) 이상 화면 밖으로 나가 있는 채로
 //! **버튼을 떼면** 그 쪽으로 보낸다([`Event::Fire`]). 끝에 닿은 동안은 [`Event::Armed`]를 한 번 알린다(진동·표시용).
 //!
+//! 창 끌 때 "내용 표시"가 꺼져 있으면(윤곽선만 움직임) 창 위치가 끝까지 바뀌지 않는다. 그때는 **제목줄을 잡고** 120px 이상 끌어서
+//! 끝에 닿은 채 놓으면 보낸다(창이 얼마나 나갔는지는 알 수 없으므로 비율 조건은 보지 않는다).
+//!
 //! 기하 한계: 창을 제목줄에서 잡고 끌면 마우스는 화면 안에 있으므로 밖으로 나가는 비율의 최대값은 `1 - (잡은 위치 비율)`이다.
 //! 창 너비의 60~80%를 밖으로 내려면 창의 바깥쪽 20~40% 부분을 잡아야 한다. 그래서 기본값은 낮게(20%) 둔다.
 
 pub const EDGE_PX: i32 = 3;
+/// 제목줄(탭 줄 포함)로 보는 창 위쪽 높이(px). 여기서 잡고 끌어야 "창 끌기"로 본다.
+const TITLE_H: i32 = 56;
+/// 끌기를 시작한 곳에서 마우스가 이만큼(px) 이상 움직여야 한다(끝에서 그냥 누르는 것과 구분).
+const MIN_TRAVEL: i32 = 120;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -34,6 +41,7 @@ pub enum Side {
 pub struct Sample {
     pub button_down: bool,
     pub cursor_x: i32,
+    pub cursor_y: i32,
     /// 앞에 있는 창이 브라우저(Chrome·Edge)인가와 그 창의 위치. 브라우저가 아니면 `None`.
     pub browser_window: Option<Rect>,
     /// 마우스가 있는 화면의 영역.
@@ -71,6 +79,9 @@ pub struct Detector {
     prev_window: Option<Rect>,
     moving: bool,
     armed: Option<Side>,
+    /// 버튼을 누른 순간 제목줄을 잡았는가, 그때의 마우스 x.
+    grabbed: bool,
+    down_x: i32,
 }
 
 impl Detector {
@@ -98,13 +109,20 @@ impl Detector {
                 None => Event::None,
             };
         };
-        if let Some(p) = self.prev_window {
-            if p != win {
-                self.moving = true;
+        match self.prev_window {
+            Some(p) if p != win => self.moving = true,
+            None => {
+                // 버튼을 누른 첫 관측: 제목줄을 잡았는지와 시작 위치를 기억한다.
+                self.grabbed = s.cursor_y >= win.top - 8 && s.cursor_y <= win.top + TITLE_H;
+                self.down_x = s.cursor_x;
             }
+            _ => {}
         }
         self.prev_window = Some(win);
-        if !self.moving {
+        // 윤곽선 끌기: 창은 안 움직이지만 제목줄을 잡고 충분히 끌었다.
+        let outline =
+            self.grabbed && !self.moving && (s.cursor_x - self.down_x).abs() >= MIN_TRAVEL;
+        if !self.moving && !outline {
             return Event::None;
         }
         let w = win.width().max(1) as f32;
@@ -112,9 +130,9 @@ impl Detector {
         let out_right = (win.right - s.screen.right).max(0) as f32 / w;
         let at_left = s.cursor_x <= s.screen.left + EDGE_PX;
         let at_right = s.cursor_x >= s.screen.right - 1 - EDGE_PX;
-        let side = if at_right && out_right >= cfg.min_outside {
+        let side = if at_right && (outline || out_right >= cfg.min_outside) {
             Some(Side::Right)
-        } else if at_left && out_left >= cfg.min_outside {
+        } else if at_left && (outline || out_left >= cfg.min_outside) {
             Some(Side::Left)
         } else {
             None
@@ -141,6 +159,8 @@ impl Detector {
         self.prev_window = None;
         self.moving = false;
         self.armed = None;
+        self.grabbed = false;
+        self.down_x = 0;
     }
 }
 
@@ -162,9 +182,13 @@ mod tests {
         })
     }
     fn s(down: bool, x: i32, w: Option<Rect>) -> Sample {
+        sy(down, x, 130, w) // 130 = 제목줄(창 위가 100)
+    }
+    fn sy(down: bool, x: i32, y: i32, w: Option<Rect>) -> Sample {
         Sample {
             button_down: down,
             cursor_x: x,
+            cursor_y: y,
             browser_window: w,
             screen: SCREEN,
         }
@@ -193,9 +217,29 @@ mod tests {
     fn clicking_inside_a_still_window_never_arms() {
         let mut d = Detector::new(Config::default());
         for _ in 0..5 {
-            assert_eq!(d.feed(s(true, 1919, win(1200))), Event::None);
+            assert_eq!(d.feed(sy(true, 1919, 500, win(1200))), Event::None); // 본문(제목줄 아님)
         }
-        assert_eq!(d.feed(s(false, 1919, win(1200))), Event::None);
+        assert_eq!(d.feed(sy(false, 1919, 500, win(1200))), Event::None);
+    }
+    #[test]
+    fn outline_drag_from_the_title_bar_to_the_edge_fires() {
+        let mut d = Detector::new(Config::default());
+        // 창 윤곽만 움직이는 설정: 창 위치(win)는 그대로
+        assert_eq!(d.feed(s(true, 500, win(100))), Event::None);
+        assert_eq!(d.feed(s(true, 1200, win(100))), Event::None);
+        assert_eq!(d.feed(s(true, 1919, win(100))), Event::Armed(Side::Right));
+        assert_eq!(d.feed(s(false, 1919, win(100))), Event::Fire(Side::Right));
+    }
+    #[test]
+    fn pressing_at_the_edge_or_dragging_a_scrollbar_does_not_fire() {
+        let mut d = Detector::new(Config::default());
+        // 가장자리에서 그냥 누름(예: 오른쪽 위 닫기 단추)
+        assert_eq!(d.feed(s(true, 1919, win(920))), Event::None);
+        assert_eq!(d.feed(s(false, 1919, win(920))), Event::None);
+        // 본문(스크롤바)에서 잡고 끌기
+        assert_eq!(d.feed(sy(true, 1500, 500, win(920))), Event::None);
+        assert_eq!(d.feed(sy(true, 1919, 700, win(920))), Event::None);
+        assert_eq!(d.feed(sy(false, 1919, 700, win(920))), Event::None);
     }
     #[test]
     fn not_enough_of_the_window_outside_does_not_arm() {

@@ -91,6 +91,11 @@
         const st = await invoke("viewer_state");
         control = !!st.control && st.accepted;
         diag = ` · 받은 영상 ${st.frames}장${st.last_bytes ? " (" + Math.round(st.last_bytes / 1024) + "KB)" : ""}${decodeErr ? " · 그리기 오류: " + decodeErr : ""}`;
+        if (st.accepted && !img && !ended) {
+          msg.hidden = false;
+          msg.textContent = st.frames > 0 ? `영상을 받았는데 그리지 못했어요 (받은 영상 ${st.frames}장${decodeErr ? ", 오류: " + decodeErr : ""})`
+            : "폰이 허용했어요. 영상을 기다리는 중… (받은 영상 0장 — 폰 앱 카드의 '보낸 영상' 숫자를 확인해 주세요)";
+        }
         if (st.accepted) hint.textContent = control ? "클릭=터치 · 오른쪽 클릭=뒤로 · 휠=스크롤 · 키보드=입력" + diag : "보기 전용(폰이 조작을 허용하지 않았어요)" + diag;
         if (st.ended !== null && st.ended !== undefined && !ended) {
           ended = true; msg.hidden = false;

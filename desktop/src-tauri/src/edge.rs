@@ -115,6 +115,7 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
         let ev = det.feed(Sample {
             button_down: pr.button_down,
             cursor_x: pr.cursor_x,
+            cursor_y: pr.cursor_y,
             browser_window: browser,
             screen: conv(pr.screen),
         });
