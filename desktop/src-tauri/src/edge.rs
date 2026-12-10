@@ -120,6 +120,7 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
         });
         match ev {
             Event::Armed(Side::Right) | Event::Armed(Side::Left) => {
+                st.say("화면 끝에 닿았어요. 지금 마우스를 놓으면 폰으로 보내요.");
                 set_strip(&handle, Some(pr.screen));
                 strip_shown = true;
             }

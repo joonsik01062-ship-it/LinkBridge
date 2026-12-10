@@ -432,6 +432,7 @@
     <string name="screenshare_open_a11y">접근성 설정 열기</string>
     <string name="screenshare_active">지금 노트북이 폰 화면을 보고 있어요.</string>
     <string name="screenshare_stop">지금 끝내기</string>
+    <string name="screenview_busy">다른 화면 공유가 진행 중이에요. 먼저 끝내 주세요.</string>
     <string name="screen_connecting">노트북에 연결하는 중…</string>
     <string name="screen_close">✕ 종료</string>
     <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>

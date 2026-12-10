@@ -64,7 +64,7 @@ object ScreenSource {
 
     private fun start(c: Context, peer: String, req: ScreenMessages.StartRequest) {
         if (!ScreenSourcePrefs.enabled(c)) return send(peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.reject(req.sessionId, "disabled"))
-        if (active) return send(peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.reject(req.sessionId, "busy"))
+        if (active || ScreenViewer.active) return send(peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.reject(req.sessionId, "busy"))
         val to = Runnable { onDeclined(req.sessionId, "timeout") }
         pending = Pending(req, peer, to)
         main.postDelayed(to, CONSENT_TIMEOUT_MS)

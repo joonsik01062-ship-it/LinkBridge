@@ -695,7 +695,7 @@
   refreshScreen();
   setInterval(refreshScreen, 1000);
   // ── 노트북 -> 폰 화면 보기·조작 ──
-  const VIEW_ERR = { busy: "이미 폰 화면을 보고 있어요.", not_connected: "폰이 연결돼 있지 않아요.", send_failed: "폰에 요청을 보내지 못했어요.", error: "시작하지 못했어요." };
+  const VIEW_ERR = { busy: "이미 폰 화면을 보고 있어요.", busy_other: "폰이 지금 이 노트북 화면을 보고 있어요. 먼저 그걸 끝내 주세요.", not_connected: "폰이 연결돼 있지 않아요.", send_failed: "폰에 요청을 보내지 못했어요.", error: "시작하지 못했어요." };
   async function refreshViewer() {
     try {
       const peers = await invoke("viewer_peers");

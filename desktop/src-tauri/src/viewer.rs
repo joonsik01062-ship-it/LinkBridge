@@ -67,8 +67,9 @@ pub struct PeerOpt {
 
 /// 지금 같은 Wi-Fi로 직접 연결된 폰들.
 #[tauri::command]
-pub fn viewer_peers(app: tauri::State<PairApp>) -> Vec<PeerOpt> {
-    app.link
+pub async fn viewer_peers(app: tauri::State<'_, PairApp>) -> Result<Vec<PeerOpt>, String> {
+    Ok(app
+        .link
         .engine()
         .map(|e| {
             e.status()
@@ -81,7 +82,7 @@ pub fn viewer_peers(app: tauri::State<PairApp>) -> Vec<PeerOpt> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 // 창 만들기는 동기 명령(메인 스레드)에서 하면 Windows에서 멈출 수 있어 async로 둔다.
@@ -94,6 +95,9 @@ pub async fn viewer_start(
     if let Some(w) = handle.get_webview_window("viewer") {
         let _ = w.set_focus();
         return Err("busy".into());
+    }
+    if app.screen.view().active {
+        return Err("busy_other".into());
     }
     if !app
         .link
@@ -135,7 +139,7 @@ pub struct ViewerState {
 }
 
 #[tauri::command]
-pub fn viewer_state(app: tauri::State<PairApp>) -> ViewerState {
+pub async fn viewer_state(app: tauri::State<'_, PairApp>) -> Result<ViewerState, String> {
     let v = app.viewer.svc.view();
     // 연결이 끊겼는데 알림을 못 받은 경우를 여기서 잡는다.
     if let Some(id) = v.device_id.as_deref() {
@@ -143,34 +147,42 @@ pub fn viewer_state(app: tauri::State<PairApp>) -> ViewerState {
             app.viewer.svc.device_gone(id);
         }
     }
-    ViewerState {
+    Ok(ViewerState {
         active: app.viewer.svc.view().active,
         info: lock(&app.viewer.shared.info).clone(),
-    }
+    })
 }
 
 /// 번호(`last`)보다 새 영상이 있으면 앞 8바이트 번호(BE) + JPEG, 없으면 빈 응답.
 #[tauri::command]
-pub fn viewer_frame(app: tauri::State<PairApp>, last: u64) -> tauri::ipc::Response {
+pub async fn viewer_frame(
+    app: tauri::State<'_, PairApp>,
+    last: u64,
+) -> Result<tauri::ipc::Response, String> {
     let f = lock(&app.viewer.shared.frame);
     if f.0 <= last || f.1.is_empty() {
-        return tauri::ipc::Response::new(Vec::<u8>::new());
+        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
     }
     let mut out = Vec::with_capacity(8 + f.1.len());
     out.extend_from_slice(&f.0.to_be_bytes());
     out.extend_from_slice(&f.1);
-    tauri::ipc::Response::new(out)
+    Ok(tauri::ipc::Response::new(out))
 }
 
 #[tauri::command]
-pub fn viewer_input(app: tauri::State<PairApp>, events: Vec<Value>) {
+pub async fn viewer_input(
+    app: tauri::State<'_, PairApp>,
+    events: Vec<Value>,
+) -> Result<(), String> {
     app.viewer.svc.send_input(events);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn viewer_stop(app: tauri::State<PairApp>, handle: AppHandle) {
+pub async fn viewer_stop(app: tauri::State<'_, PairApp>, handle: AppHandle) -> Result<(), String> {
     app.viewer.svc.stop("user");
     if let Some(w) = handle.get_webview_window("viewer") {
         let _ = w.close();
     }
+    Ok(())
 }
