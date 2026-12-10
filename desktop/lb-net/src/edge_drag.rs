@@ -10,7 +10,9 @@
 //! 기하 한계: 창을 제목줄에서 잡고 끌면 마우스는 화면 안에 있으므로 밖으로 나가는 비율의 최대값은 `1 - (잡은 위치 비율)`이다.
 //! 창 너비의 60~80%를 밖으로 내려면 창의 바깥쪽 20~40% 부분을 잡아야 한다. 그래서 기본값은 낮게(20%) 둔다.
 
-pub const EDGE_PX: i32 = 16;
+pub const EDGE_PX: i32 = 56;
+/// 끌기를 "시작했다"고 보고 놓는 띠를 미리 보여 주는 거리(px).
+const SHOW_TRAVEL: i32 = 40;
 /// 제목줄(탭 줄 포함)로 보는 창 위쪽 높이(px). 여기서 잡고 끌어야 "창 끌기"로 본다.
 const TITLE_H: i32 = 56;
 /// 끌기를 시작한 곳에서 마우스가 이만큼(px) 이상 움직여야 한다(끝에서 그냥 누르는 것과 구분).
@@ -82,6 +84,8 @@ pub struct Detector {
     /// 버튼을 누른 순간 제목줄을 잡았는가, 그때의 마우스 x.
     grabbed: bool,
     down_x: i32,
+    /// 제목줄을 잡고 [`SHOW_TRAVEL`] 이상 움직였다(띠를 보여 줄 때).
+    far: bool,
 }
 
 impl Detector {
@@ -119,6 +123,9 @@ impl Detector {
             _ => {}
         }
         self.prev_window = Some(win);
+        if self.grabbed && (s.cursor_x - self.down_x).abs() >= SHOW_TRAVEL {
+            self.far = true;
+        }
         // 윤곽선 끌기: 창은 안 움직이지만 제목줄을 잡고 충분히 끌었다.
         // 창이 실제로 움직였는지와 상관없이(스냅·DPI 배율·윤곽선 끌기로 창 위치가 어긋나도) 제목줄을 잡고 충분히 끌었으면 된다.
         let outline = self.grabbed && (s.cursor_x - self.down_x).abs() >= MIN_TRAVEL;
@@ -161,6 +168,12 @@ impl Detector {
         self.armed = None;
         self.grabbed = false;
         self.down_x = 0;
+        self.far = false;
+    }
+
+    /// 브라우저 창(제목줄)을 끌고 있는 중인가 — 놓는 띠를 미리 보여 줄 때 쓴다.
+    pub fn dragging(&self) -> bool {
+        self.moving || self.far
     }
 }
 

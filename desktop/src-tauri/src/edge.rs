@@ -4,7 +4,7 @@
 use lb_core::frame::MsgType;
 use lb_core::message::Message;
 use lb_net::appstore::random_uuid;
-use lb_net::edge_drag::{Config, Detector, Event, Rect, Sample, Side};
+use lb_net::edge_drag::{Config, Detector, Event, Rect, Sample};
 use lb_net::tab_bridge::TabBridge;
 use serde::Serialize;
 use serde_json::json;
@@ -122,7 +122,7 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
         }
         if !st.enabled.load(Ordering::Relaxed) {
             if strip_shown {
-                set_strip(&handle, None);
+                set_strip(&handle, None, false);
                 strip_shown = false;
             }
             continue;
@@ -141,22 +141,37 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
             screen: conv(pr.screen),
         });
         match ev {
-            Event::Armed(Side::Right) | Event::Armed(Side::Left) => {
+            Event::Armed(_) => {
                 st.say("화면 끝에 닿았어요. 지금 마우스를 놓으면 폰으로 보내요.");
-                set_strip(&handle, Some(pr.screen));
+                set_strip(&handle, Some(pr.screen), true);
                 strip_shown = true;
             }
             Event::Disarmed => {
-                set_strip(&handle, None);
-                strip_shown = false;
+                if det.dragging() {
+                    set_strip(&handle, Some(pr.screen), false);
+                } else {
+                    set_strip(&handle, None, false);
+                    strip_shown = false;
+                }
             }
             Event::Fire(_) => {
-                set_strip(&handle, None);
+                set_strip(&handle, None, false);
                 strip_shown = false;
                 let msg = send_current_tab(&handle, &st);
                 st.say(&msg);
             }
-            Event::None => {}
+            Event::None => {
+                // 끌기가 시작되면 오른쪽 끝에 "여기에 놓기" 띠를 미리 보여 준다(놓는 곳이 어딘지 알 수 있게).
+                if det.dragging() {
+                    if !strip_shown {
+                        set_strip(&handle, Some(pr.screen), false);
+                        strip_shown = true;
+                    }
+                } else if strip_shown {
+                    set_strip(&handle, None, false);
+                    strip_shown = false;
+                }
+            }
         }
     }
 }
@@ -244,7 +259,7 @@ fn read_url_by_keys() -> Option<String> {
 }
 
 /// 화면 오른쪽 끝의 파란 띠를 보이거나(`Some(화면)`) 숨긴다. 클릭은 통과시킨다.
-fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>) {
+fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>, hot: bool) {
     let win = match handle.get_webview_window("edge") {
         Some(w) => w,
         None => {
@@ -254,6 +269,8 @@ fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>) {
                 .always_on_top(true)
                 .skip_taskbar(true)
                 .focused(false)
+                // 띠가 뜰 때 앞 창(브라우저)의 활성 상태를 빼앗으면 끌기가 끊긴다: 활성화되지 않는 창으로 만든다.
+                .focusable(false)
                 .visible(false)
                 .resizable(false)
                 .build()
@@ -268,12 +285,17 @@ fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>) {
     };
     match screen {
         Some(s) => {
-            let w = 8;
+            let w = lb_net::edge_drag::EDGE_PX;
             let _ = win.set_size(PhysicalSize::new(
                 w as u32,
                 (s.bottom - s.top).max(1) as u32,
             ));
             let _ = win.set_position(PhysicalPosition::new(s.right - w, s.top));
+            let _ = win.eval(if hot {
+                "document.body.className='hot'"
+            } else {
+                "document.body.className=''"
+            });
             let _ = win.show();
         }
         None => {
