@@ -155,6 +155,13 @@ impl Backend for OsBackend {
             Some("click") => {
                 let Some((x, y)) = pos(ev) else { return };
                 let b = if btn(ev) == 'r' { 'r' } else { 'l' };
+                // 이전 끌기의 "놓기"가 유실돼 왼쪽 버튼이 눌린 채 남았으면 먼저 놓아야 새 클릭이 먹는다.
+                if let Ok(mut h) = self.held_left.lock() {
+                    if *h {
+                        lb_os::mouse_button('l', false);
+                        *h = false;
+                    }
+                }
                 lb_os::mouse_move_abs(x, y);
                 lb_os::mouse_button(b, true);
                 lb_os::mouse_button(b, false);

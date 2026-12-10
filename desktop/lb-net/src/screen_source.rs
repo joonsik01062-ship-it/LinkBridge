@@ -2,7 +2,7 @@
 //! 화면 캡처·입력 주입은 [`Backend`]로 분리해 OS 없이 시험한다(Windows 구현은 `src-tauri`가 `lb-os`로 만든다).
 //!
 //! 규칙: 한 번에 세션 하나(`busy`), 내 등록 기기의 요청만(`FrameHandler`가 등록된 기기에서만 불린다), 사용자가 기능을 끄면 `disabled`.
-//! 입력은 `control_granted`일 때만, 초당 120개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
+//! 입력은 `control_granted`일 때만, 초당 240개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
 use crate::screen_codec as codec;
 use lb_core::frame::{Flags, MsgType};
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
-pub const MAX_EVENTS_PER_SEC: usize = 120;
+pub const MAX_EVENTS_PER_SEC: usize = 240;
 pub const START_W: u32 = 1920;
 pub const START_H: u32 = 1080;
 pub const START_FPS: u32 = 30;
@@ -625,8 +625,8 @@ mod tests {
             json!({"session_id": SID, "seq": 3, "events": many}),
         );
         assert_eq!(lock(&b.injected).len(), 2 + 32);
-        // 초당 120개 상한: 남은 88개까지만
-        for i in 0..5 {
+        // 초당 240개 상한
+        for i in 0..10 {
             let batch: Vec<Value> = (0..32).map(|_| ev.clone()).collect();
             send(
                 &h,
@@ -634,7 +634,7 @@ mod tests {
                 json!({"session_id": SID, "seq": 10 + i, "events": batch}),
             );
         }
-        assert_eq!(lock(&b.injected).len(), 120);
+        assert_eq!(lock(&b.injected).len(), 240);
         h.0.stop_current("user");
         // 조작을 요청하지 않은 세션
         let (h2, b2, _) = rig(true, true);
