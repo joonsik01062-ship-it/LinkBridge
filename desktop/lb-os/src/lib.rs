@@ -28,13 +28,18 @@ pub mod keys;
 mod win;
 #[cfg(windows)]
 pub use win::{
-    clipboard_text, key_vk, mouse_button, mouse_move_abs, mouse_wheel, probe, set_clipboard_text,
-    type_text, virtual_desktop, Capturer,
+    clipboard_text, key_down, key_vk, mouse_button, mouse_move_abs, mouse_wheel, probe,
+    set_clipboard_text, type_text, virtual_desktop, Capturer,
 };
 
 #[cfg(not(windows))]
 pub fn probe() -> Option<Probe> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn key_down(_vk: i32) -> bool {
+    false
 }
 
 /// Windows가 아닌 곳의 자리표시(화면 캡처·입력 주입은 아직 Windows만).

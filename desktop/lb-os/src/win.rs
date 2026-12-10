@@ -83,6 +83,12 @@ fn exe_name(hwnd: Hwnd) -> Option<String> {
     }
 }
 
+/// 키(가상 키 코드)가 지금 눌려 있는가.
+pub fn key_down(vk: i32) -> bool {
+    // SAFETY: 값 하나를 조회할 뿐이다.
+    unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
+}
+
 /// 지금의 마우스·앞 창·모니터. 어느 호출이 실패하면 `None`.
 pub fn probe() -> Option<Probe> {
     // SAFETY: Win32 조회 함수에 지역 변수 포인터만 넘긴다.

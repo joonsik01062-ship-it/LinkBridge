@@ -92,8 +92,22 @@ pub fn start(handle: AppHandle, st: Arc<EdgeState>) {
 fn run(handle: AppHandle, st: Arc<EdgeState>) {
     let mut det = Detector::new(Config::default());
     let mut strip_shown = false;
+    let mut hot_was = false;
     loop {
         std::thread::sleep(Duration::from_millis(25));
+        // 단축키 Ctrl+Alt+P: 끌기가 안 먹는 환경에서도 지금 보는 브라우저 탭을 폰으로 보낸다.
+        let hot = lb_os::key_down(0x11) && lb_os::key_down(0x12) && lb_os::key_down(0x50);
+        if hot && !hot_was {
+            let t0 = std::time::Instant::now();
+            while (lb_os::key_down(0x11) || lb_os::key_down(0x12) || lb_os::key_down(0x50))
+                && t0.elapsed() < Duration::from_secs(2)
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let msg = send_current_tab(&handle, &st);
+            st.say(&msg);
+        }
+        hot_was = hot;
         if let Some(p) = handle.try_state::<PairApp>() {
             if p.link.quitting.load(Ordering::SeqCst) {
                 return;
