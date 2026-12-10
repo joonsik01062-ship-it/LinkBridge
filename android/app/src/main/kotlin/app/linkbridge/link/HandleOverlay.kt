@@ -85,7 +85,11 @@ object HandleOverlay {
         if (!PageHandoffPrefs.enabled(c)) { toast(c, R.string.handoff_disabled); return }
         val url = UrlReaderService.currentUrl()
         if (url == null) {
-            toast(c, if (UrlReaderService.isEnabled(c)) R.string.handle_no_url else R.string.handle_need_accessibility)
+            if (UrlReaderService.isEnabled(c) && !UrlReaderService.isRunning()) {
+                Toast.makeText(c, "접근성 서비스가 멈춰 있어요. 설정에서 'LinkBridge 주소 읽기'를 껐다 켜 주세요.", Toast.LENGTH_LONG).show()
+            } else if (UrlReaderService.isEnabled(c)) {
+                Toast.makeText(c, c.getString(R.string.handle_no_url) + " (앞 앱: " + (UrlReaderService.lastPackage ?: "?") + ")", Toast.LENGTH_LONG).show()
+            } else toast(c, R.string.handle_need_accessibility)
             return
         }
         c.startActivity(

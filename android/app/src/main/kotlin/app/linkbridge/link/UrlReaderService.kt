@@ -22,9 +22,11 @@ class UrlReaderService : AccessibilityService() {
     override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
 
     private fun readUrl(): String? {
-        val root = rootInActiveWindow ?: return null
+        val root = rootInActiveWindow ?: run { lastPackage = "(창 없음)"; return null }
         try {
-            val ids = BrowserUrl.ADDRESS_BAR_IDS[root.packageName?.toString()] ?: return null
+            val pkg = root.packageName?.toString()
+            lastPackage = pkg
+            val ids = BrowserUrl.ADDRESS_BAR_IDS[pkg] ?: return null
             for (id in ids) {
                 val nodes = root.findAccessibilityNodeInfosByViewId(id)
                 try {
@@ -32,8 +34,22 @@ class UrlReaderService : AccessibilityService() {
                     if (url != null) return url
                 } finally { nodes.forEach { it.recycleCompat() } }
             }
-            return null
+            // 브라우저가 주소창 이름을 바꿨을 때를 위한 대비: 알려진 브라우저 안에서 이름에 url/location이 든 칸의 글만 본다.
+            return scanForUrl(root, 0, intArrayOf(0))
         } finally { root.recycleCompat() }
+    }
+
+    private fun scanForUrl(n: AccessibilityNodeInfo, depth: Int, count: IntArray): String? {
+        if (depth > 14 || count[0]++ > 600) return null
+        val name = n.viewIdResourceName?.lowercase()
+        if (name != null && ("url" in name || "location" in name) && n.childCount == 0) {
+            BrowserUrl.fromAddressBarText(n.text?.toString())?.let { return it }
+        }
+        for (i in 0 until n.childCount) {
+            val c = n.getChild(i) ?: continue
+            try { scanForUrl(c, depth + 1, count)?.let { return it } } finally { c.recycleCompat() }
+        }
+        return null
     }
 
     /** 손가락 하나의 움직임을 한 번에 재생한다(탭이면 점 하나). 주 스레드에서 부른다. */
@@ -61,6 +77,8 @@ class UrlReaderService : AccessibilityService() {
 
     companion object {
         @Volatile private var instance: UrlReaderService? = null
+        /** 마지막으로 읽으려 한 앞 앱 이름(주소를 못 읽었을 때 안내용). */
+        @Volatile var lastPackage: String? = null
 
         /** 서비스가 켜져 있고 연결됐는가. */
         fun isRunning(): Boolean = instance != null
