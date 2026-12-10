@@ -120,8 +120,8 @@ impl Detector {
         }
         self.prev_window = Some(win);
         // 윤곽선 끌기: 창은 안 움직이지만 제목줄을 잡고 충분히 끌었다.
-        let outline =
-            self.grabbed && !self.moving && (s.cursor_x - self.down_x).abs() >= MIN_TRAVEL;
+        // 창이 실제로 움직였는지와 상관없이(스냅·DPI 배율·윤곽선 끌기로 창 위치가 어긋나도) 제목줄을 잡고 충분히 끌었으면 된다.
+        let outline = self.grabbed && (s.cursor_x - self.down_x).abs() >= MIN_TRAVEL;
         if !self.moving && !outline {
             return Event::None;
         }
@@ -242,16 +242,22 @@ mod tests {
         assert_eq!(d.feed(sy(false, 1919, 700, win(920))), Event::None);
     }
     #[test]
-    fn not_enough_of_the_window_outside_does_not_arm() {
+    fn title_bar_drag_to_the_edge_arms_even_if_the_window_barely_moved() {
+        // 스냅·DPI 배율 때문에 창 위치가 거의 안 변해도, 제목줄을 잡고 충분히 끌어 끝에 닿으면 보낸다.
         let mut d = Detector::new(Config {
             min_outside: 0.6,
             only_side: None,
         });
         d.feed(s(true, 500, win(100)));
-        assert_eq!(d.feed(s(true, 1919, win(1200))), Event::None); // 280/1000 만 밖
-        assert_eq!(d.feed(s(false, 1919, win(1200))), Event::None);
-        d.feed(s(true, 500, win(100)));
-        assert_eq!(d.feed(s(true, 1919, win(1600))), Event::Armed(Side::Right));
+        assert_eq!(d.feed(s(true, 1919, win(1200))), Event::Armed(Side::Right));
+        assert_eq!(d.feed(s(false, 1919, win(1200))), Event::Fire(Side::Right));
+    }
+    #[test]
+    fn a_short_press_at_the_edge_does_not_arm() {
+        let mut d = Detector::new(Config::default());
+        d.feed(s(true, 1900, win(900)));
+        assert_eq!(d.feed(s(true, 1919, win(900))), Event::None); // 120px 이상 끌지 않았다
+        assert_eq!(d.feed(s(false, 1919, win(900))), Event::None);
     }
     #[test]
     fn default_ignores_the_left_edge_but_both_sides_works() {

@@ -33,12 +33,27 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
         }
     }
 
+    /** 폰의 내비게이션 줄(최근·홈·뒤로)을 눌렀는지 — 노트북 화면에 비친 폰 버튼을 그대로 누를 수 있게 한다. */
+    private var navDownX = -1f
+
+    private fun navAction(x: Float) {
+        val a = when {
+            x < screenW * 0.38f -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            x > screenW * 0.62f -> AccessibilityService.GLOBAL_ACTION_BACK
+            else -> AccessibilityService.GLOBAL_ACTION_HOME
+        }
+        UrlReaderService.global(a)
+    }
+
     private fun pointer(e: Json.Obj) {
         val p = px(e.num("x"), e.num("y"))
         when (e.str("a")) {
-            "down" -> UrlReaderService.dragBegin(p)
-            "move" -> UrlReaderService.dragTo(p, false)
-            "up" -> UrlReaderService.dragTo(p, true)
+            "down" -> {
+                if (p.second >= screenH - UrlReaderService.navZonePx(screenH).coerceAtLeast(0) && UrlReaderService.navZonePx(screenH) > 0) navDownX = p.first
+                else { navDownX = -1f; UrlReaderService.dragBegin(p) }
+            }
+            "move" -> if (navDownX < 0f) UrlReaderService.dragTo(p, false)
+            "up" -> if (navDownX >= 0f) { navAction(navDownX); navDownX = -1f } else UrlReaderService.dragTo(p, true)
         }
     }
 
@@ -49,7 +64,7 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
         val (x, y) = px(e.num("x"), e.num("y"))
         val d = (screenH * 0.2f * dy).toFloat()
         val y2 = (y + d).coerceIn(2f, screenH - 2f)
-        UrlReaderService.performStroke(listOf(x to y, x to y2), 220)
+        UrlReaderService.performStroke(listOf(x to y, x to y2), 140)
     }
 
     private fun key(e: Json.Obj) {

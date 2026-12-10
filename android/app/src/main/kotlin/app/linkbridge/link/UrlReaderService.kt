@@ -123,7 +123,7 @@ class UrlReaderService : AccessibilityService() {
             if (from == to) lineTo(to.first + 0.1f, to.second) else lineTo(to.first, to.second)
         }
         // 한 번도 못 움직이고 놓았으면(누르고 있던 시간만큼) 탭·길게 누르기로 보낸다.
-        val dur = if (end && dragCur == null) (android.os.SystemClock.uptimeMillis() - dragDownAt).coerceIn(20, 3_000) else 40L
+        val dur = if (end && dragCur == null) (android.os.SystemClock.uptimeMillis() - dragDownAt).coerceIn(20, 3_000) else 24L
         val cur = dragCur
         val sd = try {
             if (cur == null) GestureDescription.StrokeDescription(path, 0, dur, !end) else cur.continueStroke(path, 0, dur, !end)
@@ -184,6 +184,19 @@ class UrlReaderService : AccessibilityService() {
         fun dragTo(p: Pair<Float, Float>, end: Boolean) { instance?.let { i -> i.mainHandler.post { i.dragTo(p, end) } } }
         fun performStroke(points: List<Pair<Float, Float>>, durationMs: Long) { instance?.stroke(points, durationMs) }
         fun global(action: Int): Boolean = instance?.performGlobalAction(action) == true
+
+        /** 폰 화면 맨 아래 내비게이션 줄의 높이(px). 3버튼 방식이면 실제 높이, 제스처 방식이면 바닥 얇은 띠(화면 높이 2%). 못 구하면 0. */
+        fun navZonePx(screenH: Int): Int {
+            val i = instance ?: return 0
+            return try {
+                val mode = android.provider.Settings.Secure.getInt(i.contentResolver, "navigation_mode", 0)
+                if (mode == 2) (screenH * 0.02f).toInt()
+                else {
+                    val id = i.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+                    if (id > 0) i.resources.getDimensionPixelSize(id) else (screenH * 0.05f).toInt()
+                }
+            } catch (e: Exception) { 0 }
+        }
         fun editText(text: String?, backspace: Boolean): Boolean = instance?.editFocused(text, backspace) == true
     }
 }

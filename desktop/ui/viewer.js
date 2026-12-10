@@ -68,7 +68,6 @@
       send([{ k: "key", key: k, mods: [e.ctrlKey && "ctrl", e.altKey && "alt", e.shiftKey && "shift"].filter(Boolean), a: "press" }]);
     } else { e.preventDefault(); send([{ k: "text", text: e.key }]); }
   });
-  document.querySelectorAll("#nav button").forEach((b) => b.addEventListener("click", () => send([{ k: "key", key: b.dataset.k, mods: [], a: "press" }])));
   document.getElementById("close").addEventListener("click", () => invoke("viewer_stop").catch(() => {}));
 
   async function pump() {
@@ -104,7 +103,7 @@
           msg.textContent = st.frames > 0 ? `영상을 받았는데 그리지 못했어요 (받은 영상 ${st.frames}장${decodeErr ? ", 오류: " + decodeErr : ""})`
             : "폰이 허용했어요. 영상을 기다리는 중… (받은 영상 0장 — 폰 앱 카드의 '보낸 영상' 숫자를 확인해 주세요)";
         }
-        if (st.accepted) hint.textContent = control ? "클릭=터치 · 오른쪽 클릭=뒤로 · 휠=스크롤 · 키보드=입력" + diag : "보기 전용(폰이 조작을 허용하지 않았어요)" + diag;
+        if (st.accepted) hint.textContent = control ? "클릭=터치(맨 아래 폰 버튼도 그대로 눌러요) · 오른쪽 클릭=뒤로 · 휠=스크롤 · 키보드=입력" + diag : "보기 전용(폰이 조작을 허용하지 않았어요)" + diag;
         if (st.ended !== null && st.ended !== undefined && !ended) {
           ended = true; msg.hidden = false;
           msg.textContent = (REASONS[st.ended] !== undefined ? REASONS[st.ended] : "화면 공유가 끝났어요.") || "종료했어요.";

@@ -245,61 +245,80 @@ impl ScreenSourceService {
     ) {
         let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
         let t0 = Instant::now();
-        let mut seq = 0u32;
-        let mut next = Instant::now();
-        // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
-        let mut q = QUALITY;
-        let mut calm = 0u32;
-        while !stop.load(Ordering::Relaxed) {
-            let now = Instant::now();
-            if now < next {
-                std::thread::sleep((next - now).min(Duration::from_millis(20)));
-                continue;
-            }
-            // 박자는 이전 박자에 더해 맞추고(밀리면 한 박자 안으로만 따라잡는다), 보내는 길이 꽉 찼으면 캡처·압축을 통째로 건너뛴다.
-            next += interval;
-            if next + interval < now {
-                next = now + interval;
-            }
-            if self.sink.backlog() >= 2 {
-                continue;
-            }
-            let Some(bgra) = grabber.grab() else {
-                // 일시적인 실패(화면 전환 등)는 건너뛴다.
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            };
-            let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
-            if self.sink.backlog() >= 1 {
-                q = q.saturating_sub(4).max(40);
-                calm = 0;
-            } else {
-                calm += 1;
-                if calm >= 20 && q < QUALITY {
-                    q = (q + 3).min(QUALITY);
-                    calm = 0;
+        // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
+        // 사이 통로는 한 칸뿐이라 밀리면 오래된 장은 버리고 최신 것만 쓴다(지연이 쌓이지 않음).
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+        std::thread::scope(|sc| {
+            let (stop, device, frames, id) = (&stop, &device, &frames, &id);
+            sc.spawn(move || {
+                // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
+                let mut q = QUALITY;
+                let mut calm = 0u32;
+                let mut seq = 0u32;
+                while let Ok(rgb) = rx.recv() {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if self.sink.backlog() >= 1 {
+                        q = q.saturating_sub(4).max(40);
+                        calm = 0;
+                    } else {
+                        calm += 1;
+                        if calm >= 20 && q < QUALITY {
+                            q = (q + 3).min(QUALITY);
+                            calm = 0;
+                        }
+                    }
+                    let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, q, BODY_LIMIT) else {
+                        continue;
+                    };
+                    let Some(body) = codec::pack(
+                        id,
+                        seq,
+                        t0.elapsed().as_millis() as u32,
+                        codec::FLAG_KEY,
+                        &jpeg,
+                    ) else {
+                        continue;
+                    };
+                    if !self.sink.send_data(device, body) {
+                        // 연결이 끊겼다: 세션을 정리한다.
+                        self.device_gone(device);
+                        return;
+                    }
+                    seq = seq.wrapping_add(1);
+                    *lock(frames) += 1;
+                }
+            });
+            let mut next = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                let now = Instant::now();
+                if now < next {
+                    std::thread::sleep((next - now).min(Duration::from_millis(20)));
+                    continue;
+                }
+                // 박자는 이전 박자에 더해 맞추고(밀리면 한 박자 안으로만 따라잡는다), 보내는 길이 꽉 찼으면 캡처를 건너뛴다.
+                next += interval;
+                if next + interval < now {
+                    next = now + interval;
+                }
+                if self.sink.backlog() >= 2 {
+                    continue;
+                }
+                let Some(bgra) = grabber.grab() else {
+                    // 일시적인 실패(화면 전환 등)는 건너뛴다.
+                    std::thread::sleep(Duration::from_millis(50));
+                    continue;
+                };
+                let rgb =
+                    codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
+                match tx.try_send(rgb) {
+                    Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                 }
             }
-            let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, q, BODY_LIMIT) else {
-                continue;
-            };
-            let Some(body) = codec::pack(
-                &id,
-                seq,
-                t0.elapsed().as_millis() as u32,
-                codec::FLAG_KEY,
-                &jpeg,
-            ) else {
-                continue;
-            };
-            if !self.sink.send_data(&device, body) {
-                // 연결이 끊겼다: 세션을 정리한다.
-                self.device_gone(&device);
-                return;
-            }
-            seq = seq.wrapping_add(1);
-            *lock(&frames) += 1;
-        }
+            drop(tx);
+        });
     }
 
     fn input(&self, v: &Value) {
