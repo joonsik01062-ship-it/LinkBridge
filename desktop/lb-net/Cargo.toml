@@ -22,6 +22,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 # 인터넷 중계(Firebase REST/SSE) 클라이언트용 블로킹 HTTP. rustls + 웹 PKI 루트만 켠다(gzip·json 등 불필요).
 # 공급자는 ring을 직접 넘긴다(`rustls` 기능은 aws-lc-rs를 끌어오므로 쓰지 않는다). 사유는 desktop/README.md '중계' 참고.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+socket2 = "0.5"
 jpeg-encoder = { version = "0.6", default-features = false, features = ["simd"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

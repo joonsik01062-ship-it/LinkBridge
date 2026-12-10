@@ -76,6 +76,14 @@ const MAX_BAD_FRAMES: u32 = 20;
 /// 소켓 대기 조각. 중지·명령·PING 시각을 이 간격으로 확인한다.
 const SLICE: Duration = Duration::from_millis(100);
 /// 화면 공유 중 읽기 조각(보낼 영상이 기다리는 시간을 줄인다).
+/// 보내기 버퍼를 작게 묶는다. 운영체제가 영상 몇 장을 통째로 쌓아 두면 화면이 0.5초씩 늦다가 한꺼번에 몰려 온다.
+/// 작게 묶으면 와이파이가 못 따라갈 때 쓰기가 바로 막히고, 화면 보내는 쪽이 오래된 장을 건너뛰고 최신 장만 보낸다.
+const SEND_BUF: usize = 128 * 1024;
+
+fn limit_send_buffer(tcp: &TcpStream) {
+    let _ = socket2::SockRef::from(tcp).set_send_buffer_size(SEND_BUF);
+}
+
 const FAST_SLICE: Duration = Duration::from_millis(2);
 /// 이벤트 기록 상한(오래된 것부터 버림).
 const MAX_EVENTS: usize = 256;
@@ -1648,6 +1656,7 @@ fn inbound_handshake(
     tcp.set_nonblocking(false)
         .map_err(|e| HsErr::Other(e.to_string()))?;
     tcp.set_nodelay(true).ok();
+    limit_send_buffer(&tcp);
     let t = sh.opts.timing;
     let deadline = Instant::now() + t.handshake;
     let accepted = read_client_hello(&mut tcp, deadline, t.first_byte, &sh.stop)?;
@@ -2536,6 +2545,7 @@ fn dial(sh: &Arc<Shared>, tg: &Target) -> (bool, Option<String>) {
             }
         };
         tcp.set_nodelay(true).ok();
+        limit_send_buffer(&tcp);
         let cfg = match client_config(&sh.id, tg.fp) {
             Ok(c) => c,
             Err(_) => return (false, Some("보안 연결을 준비하지 못했어요.".into())),
