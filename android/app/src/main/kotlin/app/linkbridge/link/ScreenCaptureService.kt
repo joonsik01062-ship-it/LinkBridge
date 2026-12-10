@@ -48,11 +48,16 @@ class ScreenCaptureService : Service() {
     private val out = ByteArrayOutputStream(256 * 1024)
     @Volatile private var closed = false
 
+    private val retry = Runnable { if (!closed) reader?.let { rd -> onImage(rd) } }
+
     private val keepAlive = object : Runnable {
         override fun run() {
             if (closed) return
+            // 알림이 놓쳤을 수 있는 최신 장을 직접 가져와 본다(없으면 null).
+            reader?.let { rd -> runCatching { onImage(rd) } }
+            if (lastJpeg == null && SystemClock.elapsedRealtime() - startedAt > 3_000 && ScreenSource.lastError == null) ScreenSource.lastError = "화면 첫 장이 안 와요"
             if (SystemClock.elapsedRealtime() - lastSentAt >= 1_400) lastJpeg?.let { sendJpeg(it) }
-            handler?.postDelayed(this, 500)
+            handler?.postDelayed(this, 300)
         }
     }
 
@@ -86,13 +91,14 @@ class ScreenCaptureService : Service() {
         }, hd)
         val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         reader = r
+        // 화면 첫 장은 가상 화면이 만들어지자마자 온다. 받는 쪽을 먼저 달아 두지 않으면 첫 장을 놓치고, 멈춰 있는 화면은 새 장이 안 와서 영상이 영영 없다.
+        r.setOnImageAvailableListener({ rd -> onImage(rd) }, hd)
         display = mp.createVirtualDisplay("LinkBridge", w, h, resources.displayMetrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, hd)
         startedAt = SystemClock.elapsedRealtime()
         val s = ScreenSource.onCaptureReady(sid!!)
         if (s == null) { stopSelf(); return }
         peer = s.peer
-        r.setOnImageAvailableListener({ rd -> onImage(rd) }, hd)
-        hd.postDelayed(keepAlive, 500)
+        hd.postDelayed(keepAlive, 300)
     }
 
     private fun onImage(rd: ImageReader) {
@@ -107,7 +113,11 @@ class ScreenCaptureService : Service() {
     private fun handleImage(img: android.media.Image) {
         run {
             val now = SystemClock.elapsedRealtime()
-            if (closed || now - lastSentAt < minGapMs) return
+            if (closed) return
+            if (now - lastSentAt < minGapMs) { // 너무 빨리 왔다: 버리지 말고 간격이 지난 뒤 최신 장을 다시 가져온다
+                handler?.removeCallbacks(retry); handler?.postDelayed(retry, minGapMs - (now - lastSentAt) + 2)
+                return
+            }
             val plane = img.planes[0]
             val bw = plane.rowStride / plane.pixelStride
             var b = bmp
