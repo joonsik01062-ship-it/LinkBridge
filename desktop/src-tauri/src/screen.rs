@@ -186,12 +186,8 @@ impl Backend for OsBackend {
                             .collect()
                     })
                     .unwrap_or_default();
-                // 보안: Windows 키 조합(Win+R·Win+X 등으로 프로그램 실행)은 원격에서 받지 않는다.
-                if mods.contains(&0x5B) || mods.contains(&0x5C) || vk == 0x5B || vk == 0x5C {
-                    return;
-                }
-                // Ctrl+Alt+Del 은 넣지 않는다(OS도 막는다).
-                if vk == 0x2E && mods.contains(&0x11) && mods.contains(&0x12) {
+                // 보안: 프로그램 실행·작업 관리자·창 전환으로 이어지는 조합은 원격에서 받지 않는다.
+                if key_blocked(vk, &mods) {
                     return;
                 }
                 let action = ev.get("a").and_then(Value::as_str).unwrap_or("press");
@@ -263,4 +259,39 @@ pub fn screen_stop(app: tauri::State<PairApp>) {
 pub fn screen_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
     app.screen.set_enabled(enabled);
     app.link.update_settings(|s| s.screen_enabled = enabled);
+}
+
+/// 원격에서 넣지 않는 키 조합: Windows 키, Ctrl+Alt+아무 키, Ctrl+Esc(시작 메뉴), Ctrl+Shift+Esc(작업 관리자), Alt+F4, Alt+Tab.
+#[cfg(any(windows, test))]
+fn key_blocked(vk: u16, mods: &[u16]) -> bool {
+    let has = |m: u16| mods.contains(&m);
+    let ctrl = has(0x11);
+    let alt = has(0x12);
+    if has(0x5B) || has(0x5C) || vk == 0x5B || vk == 0x5C {
+        return true;
+    }
+    if ctrl && alt {
+        return true;
+    }
+    if ctrl && vk == 0x1B {
+        return true;
+    }
+    alt && (vk == 0x73 || vk == 0x09)
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::key_blocked;
+
+    #[test]
+    fn dangerous_combos_are_blocked() {
+        assert!(key_blocked(0x52, &[0x5B])); // Win+R
+        assert!(key_blocked(0x2E, &[0x11, 0x12])); // Ctrl+Alt+Del
+        assert!(key_blocked(0x1B, &[0x11])); // Ctrl+Esc
+        assert!(key_blocked(0x1B, &[0x11, 0x10])); // Ctrl+Shift+Esc
+        assert!(key_blocked(0x73, &[0x12])); // Alt+F4
+        assert!(key_blocked(0x09, &[0x12])); // Alt+Tab
+        assert!(!key_blocked(0x43, &[0x11])); // Ctrl+C
+        assert!(!key_blocked(0x1B, &[])); // Esc
+    }
 }

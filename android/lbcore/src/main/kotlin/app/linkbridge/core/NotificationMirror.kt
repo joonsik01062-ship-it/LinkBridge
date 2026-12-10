@@ -40,9 +40,13 @@ object NotificationMirror {
     fun isMessenger(pkg: String) = pkg in MESSENGERS
     fun isBank(pkg: String) = BANK_PREFIXES.any { pkg.startsWith(it) }
 
+    private val CODE_WORDS = listOf("code", "코드", "pin", "인증", "otp", "passcode", "승인", "security", "verify", "확인번호", "비밀")
+
     fun looksLikeOtp(title: String?, text: String?): Boolean {
         val s = ((title ?: "") + " " + (text ?: "")).lowercase()
-        return OTP_WORDS.any { it in s } && DIGITS.containsMatchIn(s)
+        if (OTP_WORDS.any { it in s } && DIGITS.containsMatchIn(s)) return true
+        // "Your code is 123456", "G-123456", "PIN 1234"처럼 말이 달라도 코드 말과 숫자가 같이 있으면 막는다.
+        return CODE_WORDS.any { it in s } && Regex("(?<![\\d])\\d{4,8}(?![\\d])").containsMatchIn(s)
     }
 
     fun decide(r: Raw, rules: Rules): Verdict {

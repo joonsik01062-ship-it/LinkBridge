@@ -87,7 +87,7 @@ class LinkServer(
     private fun acceptLoop() {
         while (!closed) {
             val raw = try {
-                ss.accept()
+                ss.accept().also { s -> runCatching { s.tcpNoDelay = true } }
             } catch (e: Exception) {
                 if (closed) return
                 // 파일 기술자 부족(EMFILE) 등: 바쁘게 돌지 않도록 잠깐 쉰다.

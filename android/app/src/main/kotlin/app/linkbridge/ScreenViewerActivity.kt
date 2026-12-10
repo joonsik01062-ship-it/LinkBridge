@@ -95,7 +95,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             if (!ended && am.lockTaskModeState == android.app.ActivityManager.LOCK_TASK_MODE_NONE)
                 Toast.makeText(this, R.string.screen_pin_hint, Toast.LENGTH_LONG).show()
         }, 1_500)
-        if (device == null || ScreenViewer.active) { finish(); return }
+        if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         ScreenViewer.start(device, control, this)
         main.postDelayed(watchdog, 1_000)
@@ -139,6 +139,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         finish()
     }
 
+    private var duplicate = false
+
     override fun onStop() {
         super.onStop()
         // 앱을 떠나면 세션을 끝낸다(영상이 계속 오지 않게).
@@ -147,9 +149,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onDestroy() {
         main.removeCallbacks(watchdog)
-        ScreenViewer.attach(null)
-        runCatching { stopLockTask() }
-        app.linkbridge.link.HandleOverlay.sync(this)
+        // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
+        if (!duplicate) {
+            ScreenViewer.attach(null)
+            runCatching { stopLockTask() }
+            app.linkbridge.link.HandleOverlay.sync(this)
+        }
         super.onDestroy()
     }
 

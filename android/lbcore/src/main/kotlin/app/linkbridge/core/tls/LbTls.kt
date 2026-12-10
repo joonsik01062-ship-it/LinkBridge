@@ -104,7 +104,7 @@ object LbTls {
         fun acceptOnce(): TlsResult {
             val tm = PinnedTrustManager(pinsHex)
             val raw = try {
-                ss.accept()
+                ss.accept().also { s -> runCatching { s.tcpNoDelay = true } } // 작은 입력 프레임이 Nagle로 지연되지 않게
             } catch (e: Exception) {
                 return TlsResult(false, TlsResult.Cause.CONNECT_FAILED, detail = e.javaClass.simpleName)
             }
@@ -202,6 +202,7 @@ object LbTls {
         try {
             binder(raw)
             raw.connect(InetSocketAddress(host, port), timeoutMs)
+            runCatching { raw.tcpNoDelay = true }
         } catch (e: SocketTimeoutException) {
             runCatching { raw.close() }
             return TlsSessionResult(null, TlsResult(false, TlsResult.Cause.TIMEOUT, detail = "연결 시간 초과"))

@@ -76,7 +76,7 @@ const MAX_BAD_FRAMES: u32 = 20;
 /// 소켓 대기 조각. 중지·명령·PING 시각을 이 간격으로 확인한다.
 const SLICE: Duration = Duration::from_millis(100);
 /// 화면 공유 중 읽기 조각(보낼 영상이 기다리는 시간을 줄인다).
-const FAST_SLICE: Duration = Duration::from_millis(4);
+const FAST_SLICE: Duration = Duration::from_millis(2);
 /// 이벤트 기록 상한(오래된 것부터 버림).
 const MAX_EVENTS: usize = 256;
 const MAX_NOTICES: usize = 16;
@@ -2110,7 +2110,9 @@ fn session_main(
                 }
                 Cmd::SendData(mt, body) => {
                     let r = io.send_raw(sh, mt, Flags::data(), &body);
-                    sh.data_pending.fetch_sub(1, Ordering::SeqCst);
+                    let _ = sh
+                        .data_pending
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1));
                     if let Err(e) = r {
                         return e;
                     }

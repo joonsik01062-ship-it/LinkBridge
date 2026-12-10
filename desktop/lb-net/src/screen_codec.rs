@@ -24,14 +24,27 @@ pub fn fit(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
 
 /// BGRA(32비트, 한 줄 `stride` 바이트) 이미지를 `dw` x `dh` 로 줄인 RGB 바이트(3바이트/픽셀)로 만든다(가까운 픽셀 표본 추출: 빠르다).
 pub fn scale_to_rgb(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(dw as usize * dh as usize * 3);
-    for y in 0..dh {
+    let (dwu, dhu) = (dw as usize, dh as usize);
+    let mut out = vec![0u8; dwu * dhu * 3];
+    // 가로 위치 표는 한 번만 만든다(픽셀마다 나눗셈을 하지 않는다).
+    let xs: Vec<usize> = (0..dw)
+        .map(|x| (x as u64 * w as u64 / dw as u64) as usize * 4)
+        .collect();
+    for (y, orow) in out.chunks_exact_mut(dwu * 3).enumerate() {
         let sy = (y as u64 * h as u64 / dh as u64) as usize;
-        let row = sy * stride;
-        for x in 0..dw {
-            let sx = (x as u64 * w as u64 / dw as u64) as usize;
-            let i = row + sx * 4;
-            out.extend_from_slice(&[bgra[i + 2], bgra[i + 1], bgra[i]]);
+        let row = &bgra[sy * stride..];
+        if dw == w {
+            for (px, o) in row.chunks_exact(4).zip(orow.chunks_exact_mut(3)) {
+                o[0] = px[2];
+                o[1] = px[1];
+                o[2] = px[0];
+            }
+        } else {
+            for (o, &sx) in orow.chunks_exact_mut(3).zip(&xs) {
+                o[0] = row[sx + 2];
+                o[1] = row[sx + 1];
+                o[2] = row[sx];
+            }
         }
     }
     out

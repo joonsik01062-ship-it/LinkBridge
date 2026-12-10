@@ -164,15 +164,19 @@ pub async fn viewer_state(app: tauri::State<'_, PairApp>) -> Result<ViewerState,
 #[tauri::command]
 pub async fn viewer_frame(app: tauri::State<'_, PairApp>, last: u64) -> Result<String, String> {
     use base64::Engine;
-    let f = lock(&app.viewer.shared.frame);
-    if f.0 <= last || f.1.is_empty() {
-        return Ok(String::new());
-    }
+    // 잠금은 복사하는 동안만 잡는다(base64 변환 중에 영상 받기를 막지 않는다).
+    let (seq, bytes) = {
+        let f = lock(&app.viewer.shared.frame);
+        if f.0 <= last || f.1.is_empty() {
+            return Ok(String::new());
+        }
+        (f.0, f.1.clone())
+    };
     // 이진 응답 대신 글자(base64)로 넘긴다: 어떤 환경에서도 같은 모양으로 오고 화면 쪽에서 바로 풀 수 있다.
     Ok(format!(
         "{}:{}",
-        f.0,
-        base64::engine::general_purpose::STANDARD.encode(&f.1)
+        seq,
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
     ))
 }
 

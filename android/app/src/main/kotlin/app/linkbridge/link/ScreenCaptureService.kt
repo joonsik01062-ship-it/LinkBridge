@@ -43,6 +43,9 @@ class ScreenCaptureService : Service() {
     private var lastSentAt = 0L
     private var startedAt = 0L
     private var seq = 0L
+    // 보내는 길이 막히면 낮추고 한가하면 올린다(밀려서 화면이 늦어지는 것 방지).
+    private var quality = 72
+    private var calm = 0
     private var lastJpeg: ByteArray? = null
     private var bmp: Bitmap? = null
     private val out = ByteArrayOutputStream(256 * 1024)
@@ -131,7 +134,7 @@ class ScreenCaptureService : Service() {
             }
             b.copyPixelsFromBuffer(buf)
             val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
-            var q = 85
+            var q = quality
             var jpeg: ByteArray
             while (true) {
                 out.reset(); src.compress(Bitmap.CompressFormat.JPEG, q, out)
@@ -148,8 +151,13 @@ class ScreenCaptureService : Service() {
     private fun sendJpeg(jpeg: ByteArray) {
         val id = sid ?: return
         val body = ScreenMessages.packData(id, seq++, SystemClock.elapsedRealtime() - startedAt, ScreenMessages.FLAG_KEY, jpeg) ?: return
-        lastSentAt = SystemClock.elapsedRealtime()
-        if (LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body)) ScreenSource.sentFrames++
+        val t0 = SystemClock.elapsedRealtime()
+        lastSentAt = t0
+        val sentOk = LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body)
+        val took = SystemClock.elapsedRealtime() - t0
+        if (took > minGapMs * 1.5) { quality = (quality - 8).coerceAtLeast(40); calm = 0 }
+        else if (took < minGapMs / 2 && ++calm >= 20) { quality = (quality + 3).coerceAtMost(80); calm = 0 }
+        if (sentOk) ScreenSource.sentFrames++
         else if (!closed) { ScreenSource.captureLost("peer_gone"); stopSelf() }
     }
 

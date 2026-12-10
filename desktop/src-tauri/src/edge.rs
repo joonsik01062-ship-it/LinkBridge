@@ -104,7 +104,14 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
             {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let msg = send_current_tab(&handle, &st);
+            let in_browser = lb_os::probe()
+                .and_then(|p| p.window)
+                .is_some_and(|(_, exe)| lb_os::is_browser_exe(&exe));
+            let msg = if in_browser {
+                send_current_tab(&handle, &st)
+            } else {
+                "브라우저 창을 앞에 두고 눌러 주세요.".to_string()
+            };
             st.say(&msg);
         }
         hot_was = hot;

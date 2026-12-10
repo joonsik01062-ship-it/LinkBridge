@@ -108,7 +108,12 @@ object ScreenViewer {
             val body = pending.getAndSet(null) ?: return
             if (sessionId != sid) return
             val f = ScreenMessages.unpackData(body, sid) ?: continue
-            val bmp = runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, f.data.size - f.dataOffset) }.getOrNull() ?: continue
+            // 그림 크기를 먼저 확인한다: 터무니없이 큰 그림은 풀지 않고, 큰 그림은 줄여서 푼다(메모리 보호).
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, f.data.size - f.dataOffset, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > 8192 || bounds.outHeight > 8192) continue
+            val opts = BitmapFactory.Options().apply { inSampleSize = if (bounds.outWidth.toLong() * bounds.outHeight > 4096L * 2304L) 2 else 1 }
+            val bmp = runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, f.data.size - f.dataOffset, opts) }.getOrNull() ?: continue
             if (sessionId != sid) return
             imgW = bmp.width; imgH = bmp.height
             val l = listener

@@ -6,14 +6,12 @@ import app.linkbridge.core.Json
 
 /**
  * 노트북이 보낸 입력(규격 2.7 events)을 폰에 넣는다(접근성 서비스의 제스처·전역 동작·글자 입력).
- * 좌표는 0~10000 정규화 → 실제 화면 픽셀. 끌기는 놓을 때 한 번에 재생한다(눌러서 끄는 동안 실시간으로 따라가지는 않는다).
+ * 좌표는 0~10000 정규화 → 실제 화면 픽셀. 끌기는 누른 채로 움직이는 동안 실시간으로 이어 보낸다(continueStroke).
  * 입력 내용은 로그에 남기지 않는다.
  */
 class RemoteInput(private val size: () -> Pair<Int, Int>) {
     private val screenW get() = size().first
     private val screenH get() = size().second
-    private var path = ArrayList<Pair<Float, Float>>()
-    private var downAt = 0L
 
     private fun px(x: Double, y: Double) = (x / 10000.0 * screenW).toFloat() to (y / 10000.0 * screenH).toFloat()
     private fun Json.Obj.num(k: String): Double = (this[k] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0
@@ -38,16 +36,9 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
     private fun pointer(e: Json.Obj) {
         val p = px(e.num("x"), e.num("y"))
         when (e.str("a")) {
-            "down" -> { path = arrayListOf(p); downAt = SystemClock.uptimeMillis() }
-            "move" -> if (path.isNotEmpty() && path.size < 400) path.add(p)
-            "up" -> {
-                if (path.isEmpty()) return
-                path.add(p)
-                val held = SystemClock.uptimeMillis() - downAt
-                val pts = if (path.size > 60) path.filterIndexed { i, _ -> i % (path.size / 60 + 1) == 0 || i == path.size - 1 } else path
-                UrlReaderService.performStroke(pts, held)
-                path = ArrayList()
-            }
+            "down" -> UrlReaderService.dragBegin(p)
+            "move" -> UrlReaderService.dragTo(p, false)
+            "up" -> UrlReaderService.dragTo(p, true)
         }
     }
 

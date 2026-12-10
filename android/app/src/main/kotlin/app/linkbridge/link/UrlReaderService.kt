@@ -92,6 +92,56 @@ class UrlReaderService : AccessibilityService() {
         runCatching { dispatchGesture(g, null, null) }
     }
 
+    // ── 실시간 끌기: 손가락이 아직 떨어지지 않은 선(continueStroke)을 조금씩 이어 보낸다 ──
+    private var dragCur: GestureDescription.StrokeDescription? = null
+    private var dragLast: Pair<Float, Float>? = null
+    private var dragPending: Pair<Float, Float>? = null
+    private var dragEnd = false
+    private var dragBusy = false
+    private var dragDownAt = 0L
+
+    private fun dragBegin(p: Pair<Float, Float>) {
+        dragCur = null; dragLast = p; dragPending = null; dragEnd = false; dragBusy = false
+        dragDownAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    private fun dragTo(p: Pair<Float, Float>, end: Boolean) {
+        if (dragLast == null) return
+        dragPending = p
+        dragEnd = dragEnd || end
+        dragPump()
+    }
+
+    private fun dragPump() {
+        if (dragBusy) return
+        val from = dragLast ?: return
+        val to = dragPending ?: return
+        dragPending = null
+        val end = dragEnd
+        val path = Path().apply {
+            moveTo(from.first, from.second)
+            if (from == to) lineTo(to.first + 0.1f, to.second) else lineTo(to.first, to.second)
+        }
+        // 한 번도 못 움직이고 놓았으면(누르고 있던 시간만큼) 탭·길게 누르기로 보낸다.
+        val dur = if (end && dragCur == null) (android.os.SystemClock.uptimeMillis() - dragDownAt).coerceIn(20, 3_000) else 40L
+        val cur = dragCur
+        val sd = try {
+            if (cur == null) GestureDescription.StrokeDescription(path, 0, dur, !end) else cur.continueStroke(path, 0, dur, !end)
+        } catch (e: Exception) { dragLast = null; dragCur = null; return }
+        dragCur = if (end) null else sd
+        dragBusy = true
+        val done = object : GestureResultCallback() {
+            override fun onCompleted(g: GestureDescription?) {
+                dragBusy = false; dragLast = to
+                if (end) { dragLast = null; dragEnd = false } else dragPump()
+            }
+            override fun onCancelled(g: GestureDescription?) { dragBusy = false; dragCur = null; if (end) { dragLast = null; dragEnd = false } else dragLast = to }
+        }
+        if (!runCatching { dispatchGesture(GestureDescription.Builder().addStroke(sd).build(), done, null) }.getOrDefault(false)) {
+            dragBusy = false; dragCur = null
+        }
+    }
+
     /** 입력 칸(포커스)에 글자를 붙이거나(`text`) 마지막 글자를 지운다(`backspace`). */
     private fun editFocused(text: String?, backspace: Boolean): Boolean {
         val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
@@ -130,6 +180,8 @@ class UrlReaderService : AccessibilityService() {
         /** 조작(제스처)을 넣을 수 있는가: 서비스가 켜져 있어야 한다. */
         fun canControl(): Boolean = instance != null
 
+        fun dragBegin(p: Pair<Float, Float>) { instance?.let { i -> i.mainHandler.post { i.dragBegin(p) } } }
+        fun dragTo(p: Pair<Float, Float>, end: Boolean) { instance?.let { i -> i.mainHandler.post { i.dragTo(p, end) } } }
         fun performStroke(points: List<Pair<Float, Float>>, durationMs: Long) { instance?.stroke(points, durationMs) }
         fun global(action: Int): Boolean = instance?.performGlobalAction(action) == true
         fun editText(text: String?, backspace: Boolean): Boolean = instance?.editFocused(text, backspace) == true

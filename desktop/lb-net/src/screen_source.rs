@@ -256,7 +256,14 @@ impl ScreenSourceService {
                 std::thread::sleep((next - now).min(Duration::from_millis(20)));
                 continue;
             }
-            next = now + interval;
+            // 박자는 이전 박자에 더해 맞추고(밀리면 한 박자 안으로만 따라잡는다), 보내는 길이 꽉 찼으면 캡처·압축을 통째로 건너뛴다.
+            next += interval;
+            if next + interval < now {
+                next = now + interval;
+            }
+            if self.sink.backlog() >= 2 {
+                continue;
+            }
             let Some(bgra) = grabber.grab() else {
                 // 일시적인 실패(화면 전환 등)는 건너뛴다.
                 std::thread::sleep(Duration::from_millis(50));
@@ -264,7 +271,7 @@ impl ScreenSourceService {
             };
             let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
             if self.sink.backlog() >= 1 {
-                q = q.saturating_sub(10).max(35);
+                q = q.saturating_sub(4).max(40);
                 calm = 0;
             } else {
                 calm += 1;

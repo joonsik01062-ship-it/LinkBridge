@@ -52,6 +52,7 @@ object ScreenSource {
                 else if (pending?.req?.sessionId == st.sessionId) { clearPending(); cancelNotification() }
             }
             MsgType.INPUT_EVENT -> {
+                if (!allowInput()) return // 입력이 너무 빠르게 몰리면 버린다(접근성 서비스 보호)
                 val s = session ?: return
                 if (!s.peer.equals(peer, true)) return
                 val inp = ScreenMessages.parseInput(body) ?: return
@@ -59,6 +60,18 @@ object ScreenSource {
                 s.input?.handle(inp.events)
             }
             else -> {}
+        }
+    }
+
+    private var inputWindowStart = 0L
+    private var inputCount = 0
+
+    /** 1초에 입력 묶음 60개까지만 받는다(정상 조작은 16ms마다 한 묶음). */
+    private fun allowInput(): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(this) {
+            if (now - inputWindowStart >= 1_000) { inputWindowStart = now; inputCount = 0 }
+            return ++inputCount <= 60
         }
     }
 

@@ -90,7 +90,7 @@
           msg.hidden = true; decodeErr = ""; draw(); continue;
         }
       } catch (e) { decodeErr = String((e && e.message) || e).slice(0, 60); }
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 5));
     }
   }
   async function poll() {

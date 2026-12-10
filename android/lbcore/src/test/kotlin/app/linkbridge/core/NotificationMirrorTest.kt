@@ -34,3 +34,12 @@ class NotificationMirrorTest {
         assertTrue("\"redacted\":\"none\"" in String(NotificationMirror.body(raw(), false)).replace(" ", ""))
     }
 }
+
+class NotificationMirrorOtpTest {
+    @Test fun variedOtpPhrasesAreCaught() {
+        assertTrue(NotificationMirror.looksLikeOtp("Google", "Your code is 123456"))
+        assertTrue(NotificationMirror.looksLikeOtp(null, "G-123456 is your Google verification code"))
+        assertTrue(NotificationMirror.looksLikeOtp("PIN", "PIN 4821"))
+        assertFalse(NotificationMirror.looksLikeOtp("친구", "오늘 7시에 만나자"))
+    }
+}
