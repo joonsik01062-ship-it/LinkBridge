@@ -80,6 +80,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
         setContentView(root)
         hideBars()
+        // 화면 가장자리 끌기가 시스템(뒤로가기 제스처 등)이나 우리 손잡이에 먹히지 않게 한다.
+        app.linkbridge.link.HandleOverlay.stop(this)
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            view.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                v.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, r - l, b - t))
+            }
+        }
         if (device == null || ScreenViewer.active) { finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         ScreenViewer.start(device, control, this)
@@ -133,6 +140,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     override fun onDestroy() {
         main.removeCallbacks(watchdog)
         ScreenViewer.attach(null)
+        app.linkbridge.link.HandleOverlay.sync(this)
         super.onDestroy()
     }
 
