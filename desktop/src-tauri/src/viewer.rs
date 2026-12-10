@@ -84,9 +84,10 @@ pub fn viewer_peers(app: tauri::State<PairApp>) -> Vec<PeerOpt> {
         .unwrap_or_default()
 }
 
+// 창 만들기는 동기 명령(메인 스레드)에서 하면 Windows에서 멈출 수 있어 async로 둔다.
 #[tauri::command]
-pub fn viewer_start(
-    app: tauri::State<PairApp>,
+pub async fn viewer_start(
+    app: tauri::State<'_, PairApp>,
     handle: AppHandle,
     device_id: String,
 ) -> Result<(), String> {

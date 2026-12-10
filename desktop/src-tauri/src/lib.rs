@@ -664,7 +664,14 @@ fn link_set_enabled(
     if enabled {
         spawn_engine_start(&handle);
     } else {
-        app.link.stop("bg_off");
+        // 끄기는 연결 정리(BYE·광고 해제)에 시간이 걸릴 수 있다. 화면 명령은 메인 스레드에서 도므로 따로 돌려 화면이 멈추지 않게 한다.
+        // 엔진은 먼저 떼어 두므로(바로 다시 켜도 새로 켜진다) 정리만 따로 돈다.
+        let old = app.link.engine.lock().ok().and_then(|mut g| g.take());
+        if let Some(e) = old {
+            let _ = std::thread::Builder::new()
+                .name("lb-engine-stop".into())
+                .spawn(move || e.shutdown("bg_off"));
+        }
     }
     Ok(())
 }

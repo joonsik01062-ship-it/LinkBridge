@@ -3273,8 +3273,15 @@ impl LinkEngine {
     pub fn shutdown(&self, reason: &str) {
         *lock(&self.sh.stop_reason) = reason.to_string();
         self.sh.stop.store(true, Ordering::SeqCst);
+        // 스레드가 멈춰 있어도 끝없이 기다리지 않는다(3초 안에 안 끝난 스레드는 놓아 둔다).
+        let join_end = Instant::now() + Duration::from_secs(3);
         for h in std::mem::take(&mut *lock(&self.threads)) {
-            let _ = h.join();
+            while !h.is_finished() && Instant::now() < join_end {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if h.is_finished() {
+                let _ = h.join();
+            }
         }
         let end = Instant::now() + Duration::from_secs(5);
         while self.sh.threads.load(Ordering::SeqCst) > 0 && Instant::now() < end {
