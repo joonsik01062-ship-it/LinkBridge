@@ -694,6 +694,26 @@
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);
+  // ── 노트북 -> 폰 화면 보기·조작 ──
+  const VIEW_ERR = { busy: "이미 폰 화면을 보고 있어요.", not_connected: "폰이 연결돼 있지 않아요.", send_failed: "폰에 요청을 보내지 못했어요.", error: "시작하지 못했어요." };
+  async function refreshViewer() {
+    try {
+      const peers = await invoke("viewer_peers");
+      const box = $("viewer-peers");
+      box.replaceChildren();
+      if (!peers.length) { box.textContent = "같은 Wi-Fi로 연결된 폰이 없어요."; return; }
+      peers.forEach((p) => {
+        const b = document.createElement("button"); b.className = "secondary"; b.textContent = p.name + " 화면 열기";
+        b.addEventListener("click", async () => {
+          $("viewer-msg").textContent = "";
+          try { await invoke("viewer_start", { deviceId: p.device_id }); } catch (e) { $("viewer-msg").textContent = VIEW_ERR[e] || String(e); }
+        });
+        box.appendChild(b);
+      });
+    } catch (_) { $("viewer-peers").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  refreshViewer();
+  setInterval(refreshViewer, 3000);
   // ── 노트북 -> 폰 가장자리 밀기 ──
   async function refreshEdge() {
     try {

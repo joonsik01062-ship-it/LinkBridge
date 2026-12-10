@@ -21,6 +21,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 mod devtools;
 mod edge;
 mod screen;
+mod viewer;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
@@ -37,6 +38,7 @@ struct PairApp {
     edge: Arc<edge::EdgeState>,
     /// 폰이 노트북 화면을 보며 조작하는 세션(노트북이 source).
     screen: Arc<lb_net::screen_source::ScreenSourceService>,
+    viewer: viewer::Viewer,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
 }
@@ -995,7 +997,9 @@ pub fn run() {
             let edge = edge::EdgeState::new(link.settings().edge_enabled);
             edge::start(app.handle().clone(), edge.clone());
             let screen = screen::new_service(app.handle().clone(), link.settings().screen_enabled);
+            let viewer = viewer::new(app.handle().clone());
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                viewer.svc.clone(),
                 handoff.clone(),
                 screen::handler(&screen),
             ]));
@@ -1008,6 +1012,7 @@ pub fn run() {
                 handoff,
                 edge,
                 screen,
+                viewer,
                 direct_handler,
             });
             spawn_relay_start(app.handle());
@@ -1097,6 +1102,12 @@ pub fn run() {
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,
+        viewer::viewer_peers,
+        viewer::viewer_start,
+        viewer::viewer_state,
+        viewer::viewer_frame,
+        viewer::viewer_input,
+        viewer::viewer_stop,
         app_os,
         dev_tools_enabled
     ]);
@@ -1132,6 +1143,12 @@ pub fn run() {
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,
+        viewer::viewer_peers,
+        viewer::viewer_start,
+        viewer::viewer_state,
+        viewer::viewer_frame,
+        viewer::viewer_input,
+        viewer::viewer_stop,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

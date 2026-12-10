@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "기본 창 권한(코어 플러그인 없음, 앱 명령만 사용)",
-  "windows": ["main"],
+  "windows": ["main", "viewer"],
   "permissions": []
 }
