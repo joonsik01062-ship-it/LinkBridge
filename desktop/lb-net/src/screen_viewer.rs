@@ -169,10 +169,7 @@ impl ScreenViewerService {
         s.recent
             .retain(|t| now.duration_since(*t) < Duration::from_secs(1));
         let room = crate::screen_source::MAX_EVENTS_PER_SEC.saturating_sub(s.recent.len());
-        let take = events
-            .len()
-            .min(crate::screen_source::MAX_EVENTS)
-            .min(room);
+        let take = events.len().min(crate::screen_source::MAX_EVENTS).min(room);
         if take == 0 {
             return;
         }
@@ -241,7 +238,10 @@ impl FrameHandler for ScreenViewerService {
                 if !self.matches(device_id, sid) {
                     return false;
                 }
-                let r = v.get("reason").and_then(Value::as_str).unwrap_or("peer_gone");
+                let r = v
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("peer_gone");
                 self.finish(r, false);
                 true
             }
@@ -324,11 +324,19 @@ mod tests {
         let (s, c, e, sid) = setup();
         assert!(!s.view().accepted);
         // 다른 세션의 답은 무시
-        assert!(!feed(&s, MsgType::ScreenStartAccept, json!({"session_id": "00000000-0000-4000-8000-000000000000", "accept": true})));
+        assert!(!feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": "00000000-0000-4000-8000-000000000000", "accept": true})
+        ));
         // 받아들이기 전 입력은 나가지 않는다
         s.send_input(vec![json!({"k": "click", "x": 1, "y": 1})]);
         assert_eq!(lock(&c.0).len(), 1);
-        assert!(feed(&s, MsgType::ScreenStartAccept, json!({"session_id": sid, "accept": true, "width": 1080, "height": 2340, "control_granted": true})));
+        assert!(feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": true, "width": 1080, "height": 2340, "control_granted": true})
+        ));
         assert_eq!(lock(&e.accepted)[0], (1080, 2340, true));
         let id = uuid_to_bytes(&sid).unwrap();
         let body = codec::pack(&id, 0, 0, codec::FLAG_KEY, &[1, 2, 3]).unwrap();
@@ -349,10 +357,18 @@ mod tests {
     fn reject_view_only_busy_and_gone() {
         let (s, _c, e, sid) = setup();
         assert_eq!(s.start("dev", true), Err("busy".into()));
-        assert!(feed(&s, MsgType::ScreenStartAccept, json!({"session_id": sid, "accept": false, "reason": "disabled"})));
+        assert!(feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": false, "reason": "disabled"})
+        ));
         assert_eq!(lock(&e.ended)[0], "disabled");
         let (s, c, e, sid) = setup();
-        feed(&s, MsgType::ScreenStartAccept, json!({"session_id": sid, "accept": true, "width": 100, "height": 200, "control_granted": false}));
+        feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": true, "width": 100, "height": 200, "control_granted": false}),
+        );
         s.send_input(vec![json!({"k": "click", "x": 1, "y": 1})]);
         assert_eq!(lock(&c.0).len(), 1); // 보기 전용이면 입력은 안 나간다
         s.device_gone("dev");
@@ -363,8 +379,16 @@ mod tests {
     #[test]
     fn peer_stop_ends_session() {
         let (s, _c, e, sid) = setup();
-        feed(&s, MsgType::ScreenStartAccept, json!({"session_id": sid, "accept": true, "width": 1, "height": 1}));
-        assert!(feed(&s, MsgType::ScreenStop, json!({"session_id": sid, "reason": "permission_lost"})));
+        feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": true, "width": 1, "height": 1}),
+        );
+        assert!(feed(
+            &s,
+            MsgType::ScreenStop,
+            json!({"session_id": sid, "reason": "permission_lost"})
+        ));
         assert_eq!(lock(&e.ended)[0], "permission_lost");
     }
 }
