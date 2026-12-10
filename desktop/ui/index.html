@@ -10,9 +10,9 @@
 <div class="app">
   <nav class="list" aria-label="메뉴">
     <h1>LinkBridge</h1>
-    <button class="nav active" data-view="devices">기기</button>
-    <button class="nav" data-view="transfers">전송·조작</button>
-    <button class="nav" data-view="settings">설정</button>
+    <button class="nav active" data-view="devices">📱 기기</button>
+    <button class="nav" data-view="transfers">🔁 전송·조작</button>
+    <button class="nav" data-view="settings">⚙️ 설정</button>
   </nav>
   <main class="detail">
     <div id="handoff-pending" class="handoff-pending" role="alert" hidden></div>
@@ -142,7 +142,7 @@
 
     <section id="transfers" class="view" hidden>
       <h2>전송·조작</h2>
-      <p class="note">폰과 주고받는 기능이 모여 있어요. 연결·등록은 [기기], 인터넷 연결 같은 설정은 [설정]에 있어요.</p>
+      <p class="page-sub">폰과 주고받는 기능이 여기 모여 있어요.</p>
       <div class="card" id="viewer-card">
         <h3>폰 화면 보기·조작</h3>
         <p class="note">같은 Wi-Fi로 연결된 내 폰의 화면을 이 노트북에서 보면서 마우스로 터치하듯 조작해요. 폰에서 한 번 허용(화면 공유 확인 창)을 눌러야 시작돼요. 폰 앱의 접근성 권한이 있어야 조작이 돼요. 창의 오른쪽 위 <b>✕ 종료</b>로 끝내요.</p>
@@ -168,7 +168,7 @@
           <input type="checkbox" id="handoff-switch" role="switch" disabled>
           <span class="switch-label"><b>폰에서 넘긴 페이지 받기</b> <span id="handoff-state" class="note"></span></span>
         </label>
-        <p class="note">처음 보는 사이트는 열기 전에 꼭 물어봐요. [이 사이트는 항상 열기]를 누른 사이트만 다음부터 바로 열려요.</p>
+        <details class="more"><summary>사이트 확인 규칙</summary><p class="note">처음 보는 사이트는 열기 전에 꼭 물어봐요. [이 사이트는 항상 열기]를 누른 사이트만 다음부터 바로 열려요.</p></details>
         <p class="note warn" id="handoff-saveerr" role="status" hidden>신뢰 사이트 목록을 파일에 저장하지 못했어요. 앱을 끄면 이번에 바꾼 내용이 사라질 수 있어요.</p>
         <h3>항상 열기로 정한 사이트</h3>
         <ul id="handoff-trusted" class="dev-list"></ul>
@@ -195,7 +195,7 @@
           <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
         </label>
       </div>
-      <button disabled>파일 보내기 (준비 중)</button>
+      <p class="note">파일·클립보드 보내기는 곧 지원돼요.</p>
     </section>
 
     <section id="settings" class="view" hidden>
@@ -211,18 +211,18 @@
         <input type="checkbox" id="autostart" role="switch" disabled>
         <span class="switch-label"><b><span data-only="mac">로그인할 때 LinkBridge 자동 시작 (시스템 설정 &gt; 일반 &gt; 로그인 항목)</span><span data-only="windows">컴퓨터를 켜면 LinkBridge도 자동으로 시작</span><span data-only="other">로그인할 때 LinkBridge 자동 시작</span></b> <span id="autostart-state" class="note"></span></span>
       </label>
-      <p class="note">켜 두면 로그인할 때 창 없이 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 조용히 시작해서 폰을 자동으로 찾아요. 이때는 창이 없으니 아래 "창을 닫으면" 설정과 부딪히지 않아요(창을 열었다가 닫을 때부터 그 설정을 따라요).</p>
+      <details class="more"><summary>자세히 보기</summary><p class="note">켜 두면 로그인할 때 창 없이 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 조용히 시작해서 폰을 자동으로 찾아요. 이때는 창이 없으니 아래 "창을 닫으면" 설정과 부딪히지 않아요(창을 열었다가 닫을 때부터 그 설정을 따라요).</p></details>
       <p class="note warn" id="autostart-msg" role="status" hidden></p>
       <label class="switch-row">
         <input type="checkbox" id="keep-on-close" role="switch" disabled>
         <span class="switch-label"><b>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜 두기</b> <span id="keep-on-close-state" class="note"></span></span>
       </label>
-      <p class="note" id="keep-on-close-text">꺼 두면(기본) 창을 닫을 때 앱도 완전히 끝나고 폰과의 연결도 끊겨요. 켜면 창만 사라지고 폰과 계속 연결돼요. 창을 내리기만 하고 싶다면 최소화를 쓰세요: 최소화는 어느 쪽이든 연결이 유지돼요.</p>
+      <details class="more"><summary>자세히 보기</summary><p class="note" id="keep-on-close-text">꺼 두면(기본) 창을 닫을 때 앱도 완전히 끝나고 폰과의 연결도 끊겨요. 켜면 창만 사라지고 폰과 계속 연결돼요. 창을 내리기만 하고 싶다면 최소화를 쓰세요: 최소화는 어느 쪽이든 연결이 유지돼요.</p></details>
       <p class="note" id="keep-on-close-note" hidden>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
       <p class="note warn" id="keep-on-close-msg" role="status" hidden></p>
       <div class="card" id="relay-card">
         <h3>인터넷으로 연결</h3>
-        <p class="note">같은 Wi-Fi에서 15초 안에 연결이 안 될 때만, 인터넷(Firebase)을 거쳐 작은 메시지(기기 정보·상태)를 주고받아요. 같은 Wi-Fi에서 연결되면 바로 직접 연결로 돌아가요. 파일 같은 큰 데이터는 아직 보내지 않아요.</p>
+        <p class="note">같은 Wi-Fi가 아닐 때도 폰과 작은 메시지(페이지 주소·알림)를 주고받아요. 화면 공유는 같은 Wi-Fi에서만 돼요.</p>
         <label class="switch-row">
           <input type="checkbox" id="relay-switch" role="switch" disabled>
           <span class="switch-label"><b>인터넷으로도 연결</b> <span id="relay-state" class="note"></span></span>
@@ -230,6 +230,7 @@
         <p class="note" id="relay-login-text"></p>
         <p class="note warn" id="relay-secrets" role="status" hidden><span id="relay-secrets-text"></span> <button id="relay-reread" class="secondary">다시 읽기</button></p>
         <p class="note warn" id="relay-starterr" role="status" hidden><span id="relay-starterr-text"></span> <button id="relay-retry" class="secondary">다시 시도</button></p>
+        <details class="adv" id="relay-adv"><summary>접속 정보·사용량 (고급 설정)</summary>
         <div class="row"><label>이메일 <input type="email" id="relay-email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="me@example.com"></label></div>
         <p class="note">Firebase 콘솔에서 직접 만든 계정이에요(구글 계정이 아니에요).</p>
         <div class="row"><label>비밀번호 <input type="password" id="relay-pw" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="한 번만 입력해요(저장 뒤에는 보이지 않아요)"></label> <span class="note" id="relay-pw-saved" hidden>저장돼 있어요</span></div>
@@ -238,6 +239,7 @@
         <div class="row"><button id="relay-check">확인하고 저장</button> <button id="relay-forget" class="secondary" hidden>저장된 접속 정보 지우기</button></div>
         <p class="note" id="relay-msg" role="status" hidden></p>
         <p class="note" id="relay-usage"></p>
+        </details>
         <label class="switch-row">
           <input type="checkbox" id="relay-big" role="switch" disabled>
           <span class="switch-label"><b>큰 데이터(파일) 허용</b> <span class="note">준비 중</span></span>
@@ -245,7 +247,7 @@
         <p class="note">웹 API 키 찾는 법과 설정 순서는 docs/FIREBASE-SETUP.md에 있어요. 막혀 있는 와이파이(학교·회사)에서는 안 될 수 있어요.</p>
       </div>
       <p class="note">알림·클립보드·저장 폴더 설정: 준비 중</p>
-      <details id="exp" hidden>
+      <details id="exp" hidden data-dev="1">
         <summary>실험 (개발용) · 일반 등록은 [기기] 탭을 쓰세요</summary>
         <p class="note"><b>일반 등록은 [기기] 탭을 쓰세요.</b> 이 실험 화면은 개발자 확인용이에요.</p>
         <p class="note warn">1단계 기술 검증용입니다. 맥 키체인·방화벽·mDNS는 <b>실기기 미검증</b>입니다. 개인키는 화면에 표시하지 않습니다.</p>

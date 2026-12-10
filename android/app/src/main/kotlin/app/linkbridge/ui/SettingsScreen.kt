@@ -40,12 +40,15 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
+        item { SectionTitle("연결") }
         item { AlwaysOnCard(onOpenBattery) }
         item { RelayCard() }
+        item { SectionTitle("기능") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
-        items(Features.all, key = { it.id }) { FeatureRow(it) }
+        // 아직 못 쓰는 기능(준비 중)은 숨겨 화면을 깔끔하게 둔다.
+        items(Features.all.filter { it.available }, key = { it.id }) { FeatureRow(it) }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         item { Text(stringResource(R.string.settings_dev), style = MaterialTheme.typography.titleMedium) }
         item {
@@ -174,4 +177,9 @@ private fun AlwaysOnCard(onOpenBattery: () -> Unit) {
             OutlinedButton(onClick = onOpenBattery, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_battery_button)) }
         }
     }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
 }

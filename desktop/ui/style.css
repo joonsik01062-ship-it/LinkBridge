@@ -1,7 +1,7 @@
-:root { --bg:#fff; --bg2:#f2f4f7; --fg:#1b1f24; --mut:#475467; --acc:#2e6ee6; --bd:#d8dce2; --ok:#1a9e55; --warn:#b45309; }
-:root[data-theme="dark"] { --bg:#16191d; --bg2:#1f2328; --fg:#e6e8eb; --mut:#b8c0cc; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
+:root { --bg:#f6f7f9; --bg2:#fff; --fg:#1b1f24; --mut:#475467; --acc:#2457d6; --bd:#e3e6eb; --ok:#13804a; --warn:#9a4a05; --r:12px; --sh:0 1px 2px rgba(16,24,40,.08),0 1px 3px rgba(16,24,40,.06); }
+:root[data-theme="dark"] { --bg:#111418; --bg2:#1a1e24; --sh:none; --fg:#e6e8eb; --mut:#b8c0cc; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] { --bg:#16191d; --bg2:#1f2328; --fg:#e6e8eb; --mut:#b8c0cc; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
+  :root[data-theme="auto"] { --bg:#111418; --bg2:#1a1e24; --sh:none; --fg:#e6e8eb; --mut:#b8c0cc; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
 }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
@@ -9,14 +9,15 @@ body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui
 @media (max-width:560px) { .app { grid-template-columns:96px minmax(0,1fr); min-width:0; } .list h1 { font-size:14px; } .detail { padding:14px 12px; } }
 .list { background:var(--bg2); border-right:1px solid var(--bd); padding:16px 10px; display:flex; flex-direction:column; gap:4px; }
 .list h1 { font-size:17px; margin:0 8px 12px; }
-.nav { text-align:left; background:none; border:0; color:var(--fg); padding:9px 10px; border-radius:8px; font:inherit; cursor:pointer; }
-.nav.active { background:var(--acc); color:#fff; }
+.nav { text-align:left; background:none; border:0; color:var(--fg); padding:10px 12px; border-radius:10px; font:inherit; font-size:15px; cursor:pointer; }
+.nav:hover { background:rgba(127,127,127,.12); }
+.nav.active { background:var(--acc); color:#fff; font-weight:600; }
 .detail { padding:24px 28px; overflow-y:auto; overflow-x:hidden; overflow-wrap:anywhere; }
-h2 { margin:0 0 12px; font-size:20px; }
-h3 { margin:0 0 8px; font-size:15px; }
-button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--bd); background:var(--acc); color:#fff; cursor:pointer; }
+h2 { margin:0 0 6px; font-size:24px; font-weight:700; }
+h3 { margin:0 0 8px; font-size:17px; font-weight:600; }
+button { font:inherit; min-height:38px; padding:8px 16px; border-radius:10px; transition:filter .12s, background .12s; border:1px solid var(--bd); background:var(--acc); color:#fff; cursor:pointer; }
 button:disabled { background:var(--bg2); color:var(--mut); cursor:not-allowed; }
-.card { border:1px solid var(--bd); border-radius:10px; padding:14px; margin:14px 0; background:var(--bg2); }
+.card { border:1px solid var(--bd); border-radius:var(--r); padding:18px; margin:14px 0; background:var(--bg2); box-shadow:var(--sh); }
 .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
 .placeholder { border:2px dashed var(--bd); border-radius:10px; width:200px; height:200px; display:grid; place-items:center; color:var(--mut); }
 .placeholder.big { width:auto; height:70px; font-size:28px; letter-spacing:.3em; }
@@ -93,3 +94,12 @@ body:not([data-os="other"]) [data-only="other"] { display:none !important; }
 .handoff-card .row button.link, .dev-list button.link { background:none; border:0; color:var(--acc); padding:2px 4px; text-decoration:underline; }
 .dev-list .hurl { flex-basis:100%; font-size:13px; word-break:break-all; color:var(--mut); }
 .handoff-card .note.small { font-size:12px; margin:6px 0 0; }
+
+button:hover:not(:disabled) { filter:brightness(1.08); }
+button.secondary:hover:not(:disabled) { background:var(--bg2); filter:none; border-color:var(--acc); }
+button:focus-visible, .nav:focus-visible, summary:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+.card .card { box-shadow:none; }
+.page-sub { color:var(--mut); margin:0 0 14px; }
+details.more { margin:6px 0; } details.more > summary { font-weight:500; color:var(--acc); margin:6px 0; font-size:14px; }
+details.adv { margin:14px 0; } details.adv > summary { font-size:15px; }
+.note { font-size:14px; }

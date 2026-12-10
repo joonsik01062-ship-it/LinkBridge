@@ -33,8 +33,6 @@ fun TransferScreen() {
         Text(stringResource(R.string.transfer_sec_allow), style = MaterialTheme.typography.titleMedium)
         ScreenShareCard()
         Spacer(Modifier.height(4.dp))
-        Button(onClick = {}, enabled = false) {
-            Text("${stringResource(R.string.transfer_send_file)} · ${stringResource(R.string.not_ready)}")
-        }
+        Text("파일·클립보드 보내기는 곧 지원돼요.", style = MaterialTheme.typography.bodySmall)
     }
 }
