@@ -2110,9 +2110,19 @@ fn session_main(
                 }
                 Cmd::SendData(mt, body) => {
                     let r = io.send_raw(sh, mt, Flags::data(), &body);
-                    let _ = sh
-                        .data_pending
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1));
+                    // 0 아래로 내려가 거대한 값이 되지 않게 비교 교체로 줄인다.
+                    let mut cur = sh.data_pending.load(Ordering::SeqCst);
+                    while cur > 0 {
+                        match sh.data_pending.compare_exchange(
+                            cur,
+                            cur - 1,
+                            Ordering::SeqCst,
+                            Ordering::SeqCst,
+                        ) {
+                            Ok(_) => break,
+                            Err(v) => cur = v,
+                        }
+                    }
                     if let Err(e) = r {
                         return e;
                     }
