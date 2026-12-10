@@ -91,4 +91,58 @@ object ScreenMessages {
         if (x < -0.002f || x > 1.002f || y < -0.002f || y > 1.002f) return null
         return Pair((x * 10_000).toInt().coerceIn(0, 10_000), (y * 10_000).toInt().coerceIn(0, 10_000))
     }
+
+    // ───────── 이 기기가 보여 주는 쪽(source)일 때(노트북이 폰 화면을 본다) ─────────
+    class StartRequest(val sessionId: String, val maxW: Int, val maxH: Int, val maxFps: Int, val control: Boolean)
+
+    fun parseStartRequest(body: ByteArray): StartRequest? = runCatching {
+        val o = Json.parseObject(body)
+        fun int(k: String, d: Int) = (o[k] as? Json.Num)?.text?.toDoubleOrNull()?.toInt() ?: d
+        StartRequest(
+            (o["session_id"] as? Json.Str)?.v?.lowercase()?.takeIf { it.length == 36 } ?: return null,
+            int("max_width", 1920).coerceIn(160, 4096), int("max_height", 1080).coerceIn(90, 4096), int("max_fps", 20).coerceIn(1, 60),
+            (o["control"] as? Json.Bool)?.v ?: false,
+        )
+    }.getOrNull()
+
+    fun reject(sessionId: String, reason: String): ByteArray =
+        obj("session_id" to Json.Str(sessionId), "accept" to Json.Bool(false), "reason" to Json.Str(reason)).toBytes()
+
+    fun accept(sessionId: String, w: Int, h: Int, fps: Int, control: Boolean): ByteArray = obj(
+        "session_id" to Json.Str(sessionId), "accept" to Json.Bool(true), "codec" to Json.Str("mjpeg"),
+        "width" to n(w), "height" to n(h), "fps" to n(fps), "control_granted" to Json.Bool(control), "source_os" to Json.Str("android"), "monitor" to n(1),
+    ).toBytes()
+
+    class Input(val sessionId: String, val events: List<Json.Obj>)
+
+    /** 입력 묶음 읽기(한 번에 최대 32개). 모양이 틀리면 null. */
+    fun parseInput(body: ByteArray): Input? = runCatching {
+        val o = Json.parseObject(body)
+        Input(
+            (o["session_id"] as? Json.Str)?.v?.lowercase() ?: return null,
+            ((o["events"] as? Json.Arr)?.items ?: return null).filterIsInstance<Json.Obj>().take(32),
+        )
+    }.getOrNull()
+
+    /** 화면 크기를 한도 안으로 줄인다(비율 유지, 확대 없음, 짝수). 세로 폰은 긴 변을 큰 한도에, 짧은 변을 작은 한도에 맞춘다. */
+    fun fitSize(w: Int, h: Int, maxW: Int, maxH: Int): Pair<Int, Int> {
+        val longLimit = maxOf(maxW, maxH); val shortLimit = minOf(maxW, maxH)
+        val long = maxOf(w, h); val short = minOf(w, h)
+        val s = minOf(1.0, longLimit.toDouble() / long, shortLimit.toDouble() / short)
+        fun ev(v: Double) = maxOf(2, (v.toInt() / 2) * 2)
+        return ev(w * s) to ev(h * s)
+    }
+
+    /** SCREEN_DATA 본문(세션 16바이트 + 번호 + 시각 + 플래그 + JPEG). 본문이 1MiB를 넘으면 null. */
+    fun packData(sessionId: String, seq: Long, ptsMs: Long, flags: Int, jpeg: ByteArray, len: Int = jpeg.size): ByteArray? {
+        if (HEADER_LEN + len > 1_048_576) return null
+        val out = ByteArray(HEADER_LEN + len)
+        val hex = sessionId.replace("-", "")
+        if (hex.length != 32) return null
+        for (i in 0 until 16) out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        fun put(o: Int, v: Long) { out[o] = (v shr 24).toByte(); out[o + 1] = (v shr 16).toByte(); out[o + 2] = (v shr 8).toByte(); out[o + 3] = v.toByte() }
+        put(16, seq and 0xFFFFFFFFL); put(20, ptsMs and 0xFFFFFFFFL); out[24] = flags.toByte()
+        System.arraycopy(jpeg, 0, out, HEADER_LEN, len)
+        return out
+    }
 }

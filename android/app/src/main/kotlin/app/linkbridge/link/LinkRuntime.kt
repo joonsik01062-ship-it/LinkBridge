@@ -264,7 +264,7 @@ object LinkRuntime {
     private const val RETRY_MAX = 4
 
     /** DEVICE_INFO.features: 이 앱이 보낼 수 있는 기능. 페이지 넘기기는 보내기만 구현(받기는 다음 조각). 스위치는 보낼 때 따로 확인한다. */
-    private val FEATURES = listOf(PageHandoff.FEATURE)
+    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control")
 
     // ───────────── 웹 페이지 넘기기(폰→노트북) ─────────────
 
@@ -438,6 +438,8 @@ object LinkRuntime {
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
+                    t == MsgType.SCREEN_START_REQUEST || t == MsgType.INPUT_EVENT -> ScreenSource.onFrame(app, id, t, b)
+                    t == MsgType.SCREEN_STOP -> { ScreenViewer.onFrame(id, t, b); ScreenSource.onFrame(app, id, t, b) }
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
                     else -> sender.onFrame(id, t, h, b)
                 }

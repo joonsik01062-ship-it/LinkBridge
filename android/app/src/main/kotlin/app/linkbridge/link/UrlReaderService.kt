@@ -1,6 +1,9 @@
 package app.linkbridge.link
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
+import android.os.Bundle
 import android.content.Context
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
@@ -33,6 +36,26 @@ class UrlReaderService : AccessibilityService() {
         } finally { root.recycleCompat() }
     }
 
+    /** 손가락 하나의 움직임을 한 번에 재생한다(탭이면 점 하나). 주 스레드에서 부른다. */
+    private fun stroke(points: List<Pair<Float, Float>>, durationMs: Long) {
+        val path = Path()
+        points.forEachIndexed { i, (x, y) -> if (i == 0) path.moveTo(x, y) else path.lineTo(x, y) }
+        if (points.size == 1) path.lineTo(points[0].first + 0.1f, points[0].second)
+        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(20, 3_000))).build()
+        runCatching { dispatchGesture(g, null, null) }
+    }
+
+    /** 입력 칸(포커스)에 글자를 붙이거나(`text`) 마지막 글자를 지운다(`backspace`). */
+    private fun editFocused(text: String?, backspace: Boolean): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            val cur = n.text?.toString().orEmpty()
+            val next = if (backspace) cur.dropLast(1) else cur + (text ?: "")
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next) }
+            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally { n.recycleCompat() }
+    }
+
     @Suppress("DEPRECATION")
     private fun AccessibilityNodeInfo.recycleCompat() { if (android.os.Build.VERSION.SDK_INT < 33) recycle() }
 
@@ -51,5 +74,12 @@ class UrlReaderService : AccessibilityService() {
 
         /** 지금 앞 브라우저의 주소. 서비스가 꺼져 있거나 알려진 브라우저가 아니면 null. */
         fun currentUrl(): String? = instance?.readUrl()
+
+        /** 조작(제스처)을 넣을 수 있는가: 서비스가 켜져 있어야 한다. */
+        fun canControl(): Boolean = instance != null
+
+        fun performStroke(points: List<Pair<Float, Float>>, durationMs: Long) { instance?.stroke(points, durationMs) }
+        fun global(action: Int): Boolean = instance?.performGlobalAction(action) == true
+        fun editText(text: String?, backspace: Boolean): Boolean = instance?.editFocused(text, backspace) == true
     }
 }

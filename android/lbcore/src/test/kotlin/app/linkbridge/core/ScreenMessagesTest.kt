@@ -57,4 +57,25 @@ class ScreenMessagesTest {
         assertTrue(br.first >= 9990 && br.second == 10000)
         assertNull(ScreenMessages.toNormalized(1f, 1f, 0, 0, 1280, 720))
     }
+
+    @Test fun sourceSideRoundTrips() {
+        val sid = ScreenMessages.newSessionId()
+        val req = ScreenMessages.parseStartRequest(ScreenMessages.startRequest(sid, 1920, 1080, 20, true))!!
+        assertEquals(sid, req.sessionId); assertEquals(1920, req.maxW); assertTrue(req.control)
+        assertNull(ScreenMessages.parseStartRequest("{}".toByteArray()))
+        val acc = ScreenMessages.parseAccept(ScreenMessages.accept(sid, 886, 1920, 20, true))!!
+        assertTrue(acc.accept); assertEquals(886, acc.width); assertTrue(acc.controlGranted)
+        assertEquals("busy", ScreenMessages.parseAccept(ScreenMessages.reject(sid, "busy"))!!.reason)
+        val inp = ScreenMessages.parseInput(ScreenMessages.inputEvent(sid, 1, listOf(ScreenMessages.click(10, 20), ScreenMessages.text("a"))))!!
+        assertEquals(2, inp.events.size)
+        val packed = ScreenMessages.packData(sid, 7, 123, ScreenMessages.FLAG_KEY, byteArrayOf(1, 2, 3))!!
+        val f = ScreenMessages.unpackData(packed, sid)!!
+        assertEquals(7L, f.seq); assertEquals(123L, f.ptsMs); assertEquals(1, f.flags)
+        assertNull(ScreenMessages.packData(sid, 0, 0, 0, ByteArray(1_048_576)))
+    }
+
+    @Test fun fitSizeKeepsPhoneAspectAndEvenSizes() {
+        assertEquals(886 to 1920, ScreenMessages.fitSize(1080, 2340, 1920, 1080))
+        assertEquals(720 to 1280, ScreenMessages.fitSize(720, 1280, 1920, 1080))
+    }
 }

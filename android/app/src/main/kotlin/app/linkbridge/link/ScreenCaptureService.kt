@@ -1,0 +1,162 @@
+package app.linkbridge.link
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import app.linkbridge.R
+import app.linkbridge.core.MsgType
+import app.linkbridge.core.ScreenMessages
+import java.io.ByteArrayOutputStream
+
+/**
+ * 폰 화면을 캡처해 JPEG로 노트북에 보내는 포그라운드 서비스(mediaProjection). 알림에 [중지] 버튼이 있다.
+ * 화면이 멈춰 있으면 안드로이드가 새 장을 주지 않으므로 1.5초마다 마지막 장을 다시 보내 연결이 살아 있음을 알린다.
+ */
+class ScreenCaptureService : Service() {
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var sid: String? = null
+    private var peer = ""
+    private var w = 0; private var h = 0
+    private var minGapMs = 50L
+    private var lastSentAt = 0L
+    private var startedAt = 0L
+    private var seq = 0L
+    private var lastJpeg: ByteArray? = null
+    private var bmp: Bitmap? = null
+    private val out = ByteArrayOutputStream(256 * 1024)
+    @Volatile private var closed = false
+
+    private val keepAlive = object : Runnable {
+        override fun run() {
+            if (closed) return
+            if (SystemClock.elapsedRealtime() - lastSentAt >= 1_400) lastJpeg?.let { sendJpeg(it) }
+            handler?.postDelayed(this, 500)
+        }
+    }
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { ScreenSource.userStop(); stopSelf(); return START_NOT_STICKY }
+        val id = intent?.getStringExtra("sid")
+        val data = intent?.getParcelableExtra<Intent>("data")
+        if (id == null || data == null) { stopSelf(); return START_NOT_STICKY }
+        sid = id
+        w = intent.getIntExtra("w", 0); h = intent.getIntExtra("h", 0)
+        minGapMs = 1000L / intent.getIntExtra("fps", 20).coerceIn(1, 30)
+        // 알림을 먼저 띄워야 화면 캡처 권한을 쓸 수 있다.
+        ServiceCompat.startForeground(this, NOTIF, notification(), if (android.os.Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+        val ok = runCatching { begin(intent.getIntExtra("code", 0), data) }.isSuccess
+        if (!ok) { ScreenSource.onCaptureFailed(id); stopSelf() }
+        return START_NOT_STICKY
+    }
+
+    private fun begin(code: Int, data: Intent) {
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        val mp = mpm.getMediaProjection(code, data)
+        projection = mp
+        val t = HandlerThread("lb-capture").also { it.start() }
+        thread = t
+        val hd = Handler(t.looper)
+        handler = hd
+        mp.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { if (!closed) { ScreenSource.captureLost("permission_lost"); stopSelf() } }
+        }, hd)
+        val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+        reader = r
+        display = mp.createVirtualDisplay("LinkBridge", w, h, resources.displayMetrics.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, hd)
+        startedAt = SystemClock.elapsedRealtime()
+        val s = ScreenSource.onCaptureReady(sid!!)
+        if (s == null) { stopSelf(); return }
+        peer = s.peer
+        r.setOnImageAvailableListener({ rd -> onImage(rd) }, hd)
+        hd.postDelayed(keepAlive, 500)
+    }
+
+    private fun onImage(rd: ImageReader) {
+        val img = rd.acquireLatestImage() ?: return
+        try {
+            val now = SystemClock.elapsedRealtime()
+            if (closed || now - lastSentAt < minGapMs) return
+            val plane = img.planes[0]
+            val bw = plane.rowStride / plane.pixelStride
+            var b = bmp
+            if (b == null || b.width != bw || b.height != h) { b?.recycle(); b = Bitmap.createBitmap(bw, h, Bitmap.Config.ARGB_8888); bmp = b }
+            plane.buffer.rewind()
+            b.copyPixelsFromBuffer(plane.buffer)
+            val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
+            var q = 75
+            var jpeg: ByteArray
+            while (true) {
+                out.reset(); src.compress(Bitmap.CompressFormat.JPEG, q, out)
+                jpeg = out.toByteArray()
+                if (jpeg.size + ScreenMessages.HEADER_LEN <= 1_048_000 || q <= 30) break
+                q -= 20
+            }
+            if (src !== b) src.recycle()
+            lastJpeg = jpeg
+            sendJpeg(jpeg)
+        } finally { img.close() }
+    }
+
+    private fun sendJpeg(jpeg: ByteArray) {
+        val id = sid ?: return
+        val body = ScreenMessages.packData(id, seq++, SystemClock.elapsedRealtime() - startedAt, ScreenMessages.FLAG_KEY, jpeg) ?: return
+        lastSentAt = SystemClock.elapsedRealtime()
+        if (!LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body) && !closed) { ScreenSource.captureLost("peer_gone"); stopSelf() }
+    }
+
+    private fun notification(): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.screen_share_channel), NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 2, Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle(getString(R.string.screen_share_title))
+            .setContentText(getString(R.string.screen_share_text))
+            .setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(0, getString(R.string.screen_share_stop), stop)
+            .build()
+    }
+
+    override fun onDestroy() {
+        closed = true
+        handler?.removeCallbacksAndMessages(null)
+        runCatching { display?.release() }
+        runCatching { reader?.close() }
+        runCatching { projection?.stop() }
+        runCatching { thread?.quitSafely() }
+        bmp?.recycle(); bmp = null
+        // 서비스가 어떤 이유로든 사라지면 세션도 끝낸다(이미 끝났다면 아무 일도 없다).
+        if (ScreenSource.session != null) ScreenSource.captureLost("error")
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_STOP = "app.linkbridge.SCREEN_STOP"
+        private const val CHANNEL = "screen_share"
+        private const val NOTIF = 7302
+    }
+}

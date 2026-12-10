@@ -304,7 +304,8 @@ mod tests {
         let big = format!(r#"{{"url":"https://example.com/{}"}}"#, "a".repeat(9000));
         // 서버가 본문을 다 읽기 전에 닫으면 일부 OS에서는 응답 대신 연결 재설정(RST)이 와 빈 응답이 된다. 어느 쪽이든 저장되면 안 된다.
         let r = req(&b, "POST", "/tab", None, EXT, &big);
-        assert!(r.is_empty() || r.contains("400"), "{r}");
+        // 응답이 잘려 "HTTP/1.1 "만 올 수도 있다. 성공(2xx)으로 답하지만 않으면 된다.
+        assert!(!r.contains(" 200") && !r.contains(" 204"), "{r}");
         assert!(b.current().is_none());
     }
 }

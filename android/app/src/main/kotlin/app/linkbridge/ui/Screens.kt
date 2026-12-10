@@ -28,6 +28,7 @@ fun TransferScreen() {
         Text(stringResource(R.string.transfer_empty), style = MaterialTheme.typography.bodyLarge)
         PageSendCard()
         ScreenViewCard()
+        ScreenShareCard()
         Spacer(Modifier.height(4.dp))
         Button(onClick = {}, enabled = false) {
             Text("${stringResource(R.string.transfer_send_file)} · ${stringResource(R.string.not_ready)}")
