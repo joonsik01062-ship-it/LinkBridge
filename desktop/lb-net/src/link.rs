@@ -1017,6 +1017,8 @@ enum HsKind {
 struct Shared {
     /// 화면 공유 중이면 true: 연결 스레드가 짧게 읽어 보낼 영상이 오래 기다리지 않게 한다.
     fast_poll: AtomicBool,
+    /// 보내려고 줄 선 영상 프레임 수. 너무 쌓이면(느린 상대·Wi-Fi) 새 프레임을 버려 지연이 커지지 않게 한다.
+    data_pending: AtomicUsize,
     store: Arc<AppStore>,
     id: Arc<Identity>,
     my_id: [u8; 16],
@@ -2107,7 +2109,9 @@ fn session_main(
                     }
                 }
                 Cmd::SendData(mt, body) => {
-                    if let Err(e) = io.send_raw(sh, mt, Flags::data(), &body) {
+                    let r = io.send_raw(sh, mt, Flags::data(), &body);
+                    sh.data_pending.fetch_sub(1, Ordering::SeqCst);
+                    if let Err(e) = r {
                         return e;
                     }
                 }
@@ -2972,6 +2976,7 @@ impl LinkEngine {
         };
         let sh = Arc::new(Shared {
             fast_poll: AtomicBool::new(false),
+            data_pending: AtomicUsize::new(0),
             store,
             id,
             my_id,
@@ -3123,12 +3128,20 @@ impl LinkEngine {
             .values()
             .find(|c| c.device_id == id)
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
-        c.tx.send(Cmd::SendData(t, body))
-            .map_err(|_| "연결이 방금 끊겼어요.".to_string())
+        // 두 장 넘게 밀려 있으면 이 장은 버린다(영상은 최신 장이 중요하고, 쌓아 두면 화면이 점점 늦어진다).
+        if self.sh.data_pending.load(Ordering::SeqCst) >= 2 {
+            return Ok(());
+        }
+        self.sh.data_pending.fetch_add(1, Ordering::SeqCst);
+        c.tx.send(Cmd::SendData(t, body)).map_err(|_| {
+            self.sh.data_pending.fetch_sub(1, Ordering::SeqCst);
+            "연결이 방금 끊겼어요.".to_string()
+        })
     }
 
     /// 화면 공유 중에 켠다(연결 스레드가 소켓을 4ms 조각으로 읽어 영상 지연을 줄인다).
     pub fn set_fast_poll(&self, on: bool) {
+        self.sh.data_pending.store(0, Ordering::SeqCst); // 세션이 시작·끝날 때 밀린 장 수를 비운다
         self.sh.fast_poll.store(on, Ordering::Relaxed);
     }
 
