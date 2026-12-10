@@ -53,7 +53,7 @@ object LinkFrames {
     )
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
     val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN

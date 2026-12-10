@@ -450,4 +450,13 @@
     <string name="transfer_sec_send">웹 페이지 보내기</string>
     <string name="transfer_sec_view">노트북 보기·조작</string>
     <string name="transfer_sec_allow">노트북이 내 폰 보기 허용</string>
+    <string name="nm_title">폰 알림을 노트북에 보여 주기</string>
+    <string name="nm_desc">폰에 뜬 알림을 연결된 노트북 화면에도 띄워요. 인증번호와 은행·금융 앱 알림은 보내지 않고, 카톡 같은 메신저는 앱 이름만 보내요(아래에서 바꿀 수 있어요).</string>
+    <string name="nm_switch">알림 보내기</string>
+    <string name="nm_need_access">먼저 시스템 설정에서 LinkBridge의 \'알림 접근\'을 허용해야 해요.</string>
+    <string name="nm_open_access">알림 접근 허용하러 가기</string>
+    <string name="nm_access_ok">알림 접근이 허용돼 있어요.</string>
+    <string name="nm_messenger">메신저 알림은 내용도 보내기</string>
+    <string name="nm_apps">앱별로 끄기(알림이 한 번이라도 온 앱이 나와요)</string>
+    <string name="nm_stats">보낸 알림 %1$d건 · 막은 알림 %2$d건(인증번호·금융 앱)</string>
 </resources>

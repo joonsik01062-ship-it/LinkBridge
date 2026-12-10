@@ -36,6 +36,7 @@ import app.linkbridge.core.link.LinkFrameHandler
 import app.linkbridge.core.link.LinkFrames
 import app.linkbridge.core.link.PageHandoffSender
 import app.linkbridge.core.link.RelayPort
+import app.linkbridge.core.relay.RelaySendResult
 import app.linkbridge.core.relay.RelayFrameHandler
 import app.linkbridge.core.relay.RelayPeerState
 import app.linkbridge.core.relay.RelayEndpoints
@@ -264,7 +265,7 @@ object LinkRuntime {
     private const val RETRY_MAX = 4
 
     /** DEVICE_INFO.features: 이 앱이 보낼 수 있는 기능. 페이지 넘기기는 보내기만 구현(받기는 다음 조각). 스위치는 보낼 때 따로 확인한다. */
-    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control")
+    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control", app.linkbridge.core.NotificationMirror.FEATURE)
 
     // ───────────── 웹 페이지 넘기기(폰→노트북) ─────────────
 
@@ -288,6 +289,9 @@ object LinkRuntime {
 
     /** 직접 연결된 기기에 화면 관련 프레임을 보낸다(블로킹일 수 있다: 메인 스레드에서 부르지 않는다). 직접 연결이 없으면 false. */
     fun sendScreenFrame(deviceId: String, type: MsgType, body: ByteArray): Boolean = engine?.manager?.sendFrame(deviceId, type, body) == true
+
+    /** 연결된 모든 노트북에 작은 메시지(알림 등)를 보낸다: 직접 연결이 있으면 그쪽으로, 없으면 인터넷 중계로. 보낸 노트북 수를 돌려준다. */
+    fun sendSmallToAll(type: MsgType, body: ByteArray): Int = engine?.sendSmallToAll(type, body) ?: 0
 
     /** 직접 연결된 노트북이 화면 보내기(`screen_view`)를 지원하는가, 조작(`remote_control`)도 되는가. */
     fun screenSupport(deviceId: String): Pair<Boolean, Boolean> {
@@ -363,6 +367,17 @@ object LinkRuntime {
         private var net: NetWatcher? = null
         private var relay: RelayEngine? = null
         @Volatile var handoff: PageHandoffSender? = null
+
+        fun sendSmallToAll(type: MsgType, body: ByteArray): Int {
+            var n = 0
+            for (p in manager.snapshot().peers) {
+                val id = p.deviceId
+                val ok = if (manager.isDirectConnected(id)) manager.sendFrame(id, type, body)
+                else relay?.let { it.isPeerConnected(id) && it.sendFeatureFrame(id, type, body) == RelaySendResult.OK } == true
+                if (ok) n++
+            }
+            return n
+        }
         private var internet: RelayRuntime.InternetWatcher? = null
         private var server: LinkServer? = null
         private var nsd: NsdLink? = null
