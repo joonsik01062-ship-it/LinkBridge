@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
 pub const MAX_EVENTS_PER_SEC: usize = 120;
-pub const START_W: u32 = 1920;
-pub const START_H: u32 = 1080;
+pub const START_W: u32 = 1600;
+pub const START_H: u32 = 900;
 pub const START_FPS: u32 = 20;
 const QUALITY: u8 = 68;
 const BODY_LIMIT: usize = codec::MAX_BODY - 4096;

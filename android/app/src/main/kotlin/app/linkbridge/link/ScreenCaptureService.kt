@@ -112,8 +112,14 @@ class ScreenCaptureService : Service() {
             val bw = plane.rowStride / plane.pixelStride
             var b = bmp
             if (b == null || b.width != bw || b.height != h) { b?.recycle(); b = Bitmap.createBitmap(bw, h, Bitmap.Config.ARGB_8888); bmp = b }
-            plane.buffer.rewind()
-            b.copyPixelsFromBuffer(plane.buffer)
+            var buf = plane.buffer
+            buf.rewind()
+            val need = bw * h * 4
+            if (buf.remaining() < need) { // 마지막 줄 여백이 없는 기기: 모자란 만큼 채워 넣어야 복사가 안 터진다
+                val full = java.nio.ByteBuffer.allocate(need)
+                full.put(buf); full.rewind(); buf = full
+            }
+            b.copyPixelsFromBuffer(buf)
             val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
             var q = 75
             var jpeg: ByteArray

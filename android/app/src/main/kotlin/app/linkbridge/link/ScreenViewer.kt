@@ -51,7 +51,7 @@ object ScreenViewer {
         sessionId = sid; deviceId = device; listener = l; accepted = false; controlGranted = false; seq = 0
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
-            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 20, control))
+            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1600, 900, 20, control))
             if (!ok && sessionId == sid) end("send_failed", notifyPeer = false)
         }
         return true
