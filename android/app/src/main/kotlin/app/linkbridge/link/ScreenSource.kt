@@ -36,6 +36,10 @@ object ScreenSource {
     @Volatile var session: Session? = null; private set
     @Volatile private var app: Context? = null
 
+    /** 진단: 보낸 영상 장 수와 마지막 오류(화면 공유 카드에 보인다). 영상 내용은 담지 않는다. */
+    @Volatile var sentFrames = 0L
+    @Volatile var lastError: String? = null
+
     val active: Boolean get() = session != null || pending != null
 
     // ───────── 노트북에서 오는 프레임 ─────────
@@ -126,6 +130,7 @@ object ScreenSource {
         val (w, h) = ScreenMessages.fitSize(realSize(ctx).first, realSize(ctx).second, p.req.maxW, p.req.maxH)
         val control = p.req.control && UrlReaderService.canControl()
         val s = Session(sid, p.peer, control, w, h, p.req.maxFps.coerceAtMost(20), if (control) RemoteInput { realSize(ctx) } else null)
+        sentFrames = 0; lastError = null
         session = s
         send(p.peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.accept(sid, w, h, s.fps, control))
         return s

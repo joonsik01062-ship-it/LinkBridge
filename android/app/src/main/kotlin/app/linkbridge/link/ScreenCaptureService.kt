@@ -98,6 +98,14 @@ class ScreenCaptureService : Service() {
     private fun onImage(rd: ImageReader) {
         val img = rd.acquireLatestImage() ?: return
         try {
+            handleImage(img)
+        } catch (e: Throwable) {
+            ScreenSource.lastError = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(80)
+        } finally { img.close() }
+    }
+
+    private fun handleImage(img: android.media.Image) {
+        run {
             val now = SystemClock.elapsedRealtime()
             if (closed || now - lastSentAt < minGapMs) return
             val plane = img.planes[0]
@@ -118,14 +126,15 @@ class ScreenCaptureService : Service() {
             if (src !== b) src.recycle()
             lastJpeg = jpeg
             sendJpeg(jpeg)
-        } finally { img.close() }
+        }
     }
 
     private fun sendJpeg(jpeg: ByteArray) {
         val id = sid ?: return
         val body = ScreenMessages.packData(id, seq++, SystemClock.elapsedRealtime() - startedAt, ScreenMessages.FLAG_KEY, jpeg) ?: return
         lastSentAt = SystemClock.elapsedRealtime()
-        if (!LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body) && !closed) { ScreenSource.captureLost("peer_gone"); stopSelf() }
+        if (LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body)) ScreenSource.sentFrames++
+        else if (!closed) { ScreenSource.captureLost("peer_gone"); stopSelf() }
     }
 
     private fun notification(): Notification {

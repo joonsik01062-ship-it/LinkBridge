@@ -3,7 +3,7 @@
   const invoke = window.__TAURI__.core.invoke;
   const cv = document.getElementById("c"), ctx = cv.getContext("2d");
   const msg = document.getElementById("msg"), hint = document.getElementById("hint");
-  let img = null, last = 0, control = false, ended = false, drawn = { x: 0, y: 0, w: 1, h: 1 };
+  let diag = "", decodeErr = "", img = null, last = 0, control = false, ended = false, drawn = { x: 0, y: 0, w: 1, h: 1 };
   const REASONS = {
     busy: "폰이 이미 다른 화면 공유 중이에요.", disabled: "폰 앱에서 화면 공유가 꺼져 있어요.", unsupported: "이 폰은 화면 공유를 지원하지 않아요.",
     declined: "폰에서 허용하지 않았어요.", permission_lost: "폰에서 화면 공유 권한이 사라졌어요.", peer_gone: "폰과 연결이 끊겼어요.",
@@ -79,9 +79,9 @@
         if (buf && buf.byteLength > 8) {
           const dv = new DataView(buf); last = Number(dv.getBigUint64(0));
           img = await createImageBitmap(new Blob([buf.slice(8)], { type: "image/jpeg" }));
-          msg.hidden = true; draw(); continue;
+          msg.hidden = true; decodeErr = ""; draw(); continue;
         }
-      } catch (_) {}
+      } catch (e) { decodeErr = String((e && e.message) || e).slice(0, 60); }
       await new Promise((r) => setTimeout(r, 25));
     }
   }
@@ -90,7 +90,8 @@
       try {
         const st = await invoke("viewer_state");
         control = !!st.control && st.accepted;
-        if (st.accepted) hint.textContent = control ? "클릭=터치 · 오른쪽 클릭=뒤로 · 휠=스크롤 · 키보드=입력" : "보기 전용(폰이 조작을 허용하지 않았어요)";
+        diag = ` · 받은 영상 ${st.frames}장${st.last_bytes ? " (" + Math.round(st.last_bytes / 1024) + "KB)" : ""}${decodeErr ? " · 그리기 오류: " + decodeErr : ""}`;
+        if (st.accepted) hint.textContent = control ? "클릭=터치 · 오른쪽 클릭=뒤로 · 휠=스크롤 · 키보드=입력" + diag : "보기 전용(폰이 조작을 허용하지 않았어요)" + diag;
         if (st.ended !== null && st.ended !== undefined && !ended) {
           ended = true; msg.hidden = false;
           msg.textContent = (REASONS[st.ended] !== undefined ? REASONS[st.ended] : "화면 공유가 끝났어요.") || "종료했어요.";

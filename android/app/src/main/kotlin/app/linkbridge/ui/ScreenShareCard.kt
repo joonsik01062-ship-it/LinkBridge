@@ -13,6 +13,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,7 +35,16 @@ fun ScreenShareCard() {
     val tick = rememberResumeTick()
     var enabled by remember { mutableStateOf(ScreenSourcePrefs.enabled(ctx)) }
     val a11y = run { tick; UrlReaderService.isEnabled(ctx) }
-    val active = ScreenSource.active
+    var active by remember { mutableStateOf(ScreenSource.active) }
+    var sent by remember { mutableStateOf(0L) }
+    var err by remember { mutableStateOf<String?>(null) }
+    // 진행 중에는 1초마다 상태를 다시 읽는다(진단: 보낸 장 수·마지막 오류).
+    LaunchedEffect(Unit) {
+        while (true) {
+            active = ScreenSource.active; sent = ScreenSource.sentFrames; err = ScreenSource.lastError
+            kotlinx.coroutines.delay(1000)
+        }
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.screenshare_title), style = MaterialTheme.typography.titleMedium)
@@ -52,6 +62,7 @@ fun ScreenShareCard() {
             }
             if (active) {
                 Text(stringResource(R.string.screenshare_active), style = MaterialTheme.typography.bodyMedium)
+                Text("보낸 영상 ${sent}장" + (err?.let { " · 오류: $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = { ScreenSource.userStop() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.screenshare_stop)) }
             }
         }

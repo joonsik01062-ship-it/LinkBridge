@@ -134,6 +134,10 @@ pub async fn viewer_start(
 #[derive(Serialize)]
 pub struct ViewerState {
     active: bool,
+    /// 지금까지 받은 영상 장 수(진단용).
+    frames: u64,
+    /// 마지막으로 받은 영상 크기(바이트, 진단용).
+    last_bytes: usize,
     #[serde(flatten)]
     info: Info,
 }
@@ -147,8 +151,11 @@ pub async fn viewer_state(app: tauri::State<'_, PairApp>) -> Result<ViewerState,
             app.viewer.svc.device_gone(id);
         }
     }
+    let v = app.viewer.svc.view();
     Ok(ViewerState {
-        active: app.viewer.svc.view().active,
+        active: v.active,
+        frames: v.frames,
+        last_bytes: lock(&app.viewer.shared.frame).1.len(),
         info: lock(&app.viewer.shared.info).clone(),
     })
 }
