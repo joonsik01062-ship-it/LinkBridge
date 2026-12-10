@@ -49,6 +49,10 @@ pub trait Sink: Send + Sync {
     fn send_data(&self, device_id: &str, body: Vec<u8>) -> bool;
     /// 화면 공유 중 연결 스레드를 짧게 읽게 한다.
     fn set_fast(&self, on: bool);
+    /// 아직 못 나간 영상 장 수(밀리면 화질을 낮춰 지연이 쌓이지 않게 한다). 모르면 0.
+    fn backlog(&self) -> usize {
+        0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -243,6 +247,9 @@ impl ScreenSourceService {
         let t0 = Instant::now();
         let mut seq = 0u32;
         let mut next = Instant::now();
+        // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
+        let mut q = QUALITY;
+        let mut calm = 0u32;
         while !stop.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now < next {
@@ -256,7 +263,17 @@ impl ScreenSourceService {
                 continue;
             };
             let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
-            let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, QUALITY, BODY_LIMIT) else {
+            if self.sink.backlog() >= 1 {
+                q = q.saturating_sub(10).max(35);
+                calm = 0;
+            } else {
+                calm += 1;
+                if calm >= 20 && q < QUALITY {
+                    q = (q + 3).min(QUALITY);
+                    calm = 0;
+                }
+            }
+            let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, q, BODY_LIMIT) else {
                 continue;
             };
             let Some(body) = codec::pack(

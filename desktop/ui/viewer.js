@@ -75,10 +75,18 @@
     for (;;) {
       if (ended) return;
       try {
-        const buf = await invoke("viewer_frame", { last });
-        if (buf && buf.byteLength > 8) {
-          const dv = new DataView(buf); last = Number(dv.getBigUint64(0));
-          img = await createImageBitmap(new Blob([buf.slice(8)], { type: "image/jpeg" }));
+        const r = await invoke("viewer_frame", { last });
+        if (typeof r === "string" && r.length > 10) {
+          const i = r.indexOf(":");
+          last = Number(r.slice(0, i));
+          const bin = atob(r.slice(i + 1));
+          const u8 = new Uint8Array(bin.length);
+          for (let k = 0; k < bin.length; k++) u8[k] = bin.charCodeAt(k);
+          const blob = new Blob([u8], { type: "image/jpeg" });
+          try { img = await createImageBitmap(blob); }
+          catch (_) { // 대비: 그림 해독이 안 되면 img 요소로 한 번 더 시도
+            img = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error("JPEG 해독 실패")); im.src = URL.createObjectURL(blob); });
+          }
           msg.hidden = true; decodeErr = ""; draw(); continue;
         }
       } catch (e) { decodeErr = String((e && e.message) || e).slice(0, 60); }

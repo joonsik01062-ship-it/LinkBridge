@@ -162,18 +162,18 @@ pub async fn viewer_state(app: tauri::State<'_, PairApp>) -> Result<ViewerState,
 
 /// 번호(`last`)보다 새 영상이 있으면 앞 8바이트 번호(BE) + JPEG, 없으면 빈 응답.
 #[tauri::command]
-pub async fn viewer_frame(
-    app: tauri::State<'_, PairApp>,
-    last: u64,
-) -> Result<tauri::ipc::Response, String> {
+pub async fn viewer_frame(app: tauri::State<'_, PairApp>, last: u64) -> Result<String, String> {
+    use base64::Engine;
     let f = lock(&app.viewer.shared.frame);
     if f.0 <= last || f.1.is_empty() {
-        return Ok(tauri::ipc::Response::new(Vec::<u8>::new()));
+        return Ok(String::new());
     }
-    let mut out = Vec::with_capacity(8 + f.1.len());
-    out.extend_from_slice(&f.0.to_be_bytes());
-    out.extend_from_slice(&f.1);
-    Ok(tauri::ipc::Response::new(out))
+    // 이진 응답 대신 글자(base64)로 넘긴다: 어떤 환경에서도 같은 모양으로 오고 화면 쪽에서 바로 풀 수 있다.
+    Ok(format!(
+        "{}:{}",
+        f.0,
+        base64::engine::general_purpose::STANDARD.encode(&f.1)
+    ))
 }
 
 #[tauri::command]

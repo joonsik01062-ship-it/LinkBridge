@@ -3139,6 +3139,11 @@ impl LinkEngine {
         })
     }
 
+    /// 아직 소켓으로 못 나간 영상 장 수.
+    pub fn data_backlog(&self) -> usize {
+        self.sh.data_pending.load(Ordering::SeqCst)
+    }
+
     /// 화면 공유 중에 켠다(연결 스레드가 소켓을 4ms 조각으로 읽어 영상 지연을 줄인다).
     pub fn set_fast_poll(&self, on: bool) {
         self.sh.data_pending.store(0, Ordering::SeqCst); // 세션이 시작·끝날 때 밀린 장 수를 비운다

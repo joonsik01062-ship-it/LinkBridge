@@ -57,6 +57,12 @@ impl Sink for EngineSink {
             e.set_fast_poll(on);
         }
     }
+    fn backlog(&self) -> usize {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .map_or(0, |e| e.data_backlog())
+    }
 }
 
 /// 캡처하는 모니터(가상 데스크톱 좌표: 왼쪽·위·너비·높이).
