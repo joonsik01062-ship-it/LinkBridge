@@ -466,3 +466,92 @@ pub fn type_text(text: &str) -> bool {
     }
     send(&v)
 }
+
+// ───────── 클립보드(글자만) ─────────
+#[link(name = "user32")]
+extern "system" {
+    fn OpenClipboard(h: Hwnd) -> i32;
+    fn CloseClipboard() -> i32;
+    fn EmptyClipboard() -> i32;
+    fn GetClipboardData(fmt: u32) -> Handle;
+    fn SetClipboardData(fmt: u32, h: Handle) -> Handle;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
+    fn GlobalLock(h: Handle) -> *mut c_void;
+    fn GlobalUnlock(h: Handle) -> i32;
+}
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
+
+fn open_clipboard() -> bool {
+    for _ in 0..10 {
+        // SAFETY: 인자 없는 창 핸들(null)로 현재 작업에 연결한다.
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// 클립보드의 글자(없으면 None).
+pub fn clipboard_text() -> Option<String> {
+    if !open_clipboard() {
+        return None;
+    }
+    // SAFETY: 클립보드를 연 동안만 핸들을 쓰고, 잠근 메모리는 NUL로 끝나는 UTF-16이다.
+    let out = unsafe {
+        let h = GetClipboardData(CF_UNICODETEXT);
+        if h.is_null() {
+            None
+        } else {
+            let p = GlobalLock(h) as *const u16;
+            if p.is_null() {
+                None
+            } else {
+                let mut n = 0usize;
+                while *p.add(n) != 0 && n < 1 << 20 {
+                    n += 1;
+                }
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                GlobalUnlock(h);
+                Some(s)
+            }
+        }
+    };
+    // SAFETY: 위에서 연 클립보드를 닫는다.
+    unsafe { CloseClipboard() };
+    out
+}
+
+/// 클립보드에 글자를 넣는다(None이면 비운다).
+pub fn set_clipboard_text(text: Option<&str>) -> bool {
+    if !open_clipboard() {
+        return false;
+    }
+    let mut ok = true;
+    // SAFETY: 클립보드를 연 동안, 직접 만든 이동식 메모리를 넘기면 소유권이 시스템으로 간다.
+    unsafe {
+        EmptyClipboard();
+        if let Some(t) = text {
+            let w: Vec<u16> = t.encode_utf16().chain(std::iter::once(0)).collect();
+            let h = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2);
+            if h.is_null() {
+                ok = false;
+            } else {
+                let p = GlobalLock(h) as *mut u16;
+                if p.is_null() {
+                    ok = false;
+                } else {
+                    std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                    GlobalUnlock(h);
+                    ok = !SetClipboardData(CF_UNICODETEXT, h).is_null();
+                }
+            }
+        }
+        CloseClipboard();
+    }
+    ok
+}

@@ -140,8 +140,13 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
 
 /// 확장이 알려 준 앞 탭을 폰으로 보내고 결과 문장을 돌려준다.
 fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
-    let Some(tab) = st.bridge.as_ref().and_then(|b| b.current()) else {
-        return "탭 주소를 못 읽었어요. Chrome·Edge에 LinkBridge 탭 알리미 확장을 설치했는지 확인하세요.".into();
+    // 확장이 알려 준 탭이 있으면 그것을, 없으면 주소창을 직접 복사해서 읽는다(확장 없이도 동작).
+    let (tab_url, tab_title) = match st.bridge.as_ref().and_then(|b| b.current()) {
+        Some(t) => (t.url.clone(), t.title.clone()),
+        None => match read_url_by_keys() {
+            Some(u) => (u, None),
+            None => return "탭 주소를 못 읽었어요. 브라우저 창을 앞에 두고 다시 시도하거나 탭 알리미 확장을 설치하세요.".into(),
+        },
     };
     let Some(app) = handle.try_state::<PairApp>() else {
         return "앱이 아직 준비되지 않았어요.".into();
@@ -163,8 +168,8 @@ fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
     let Ok(id) = random_uuid() else {
         return "보내지 못했어요.".into();
     };
-    let mut body = json!({"handoff_id": id, "url": tab.url, "source": "auto_browser_read", "app": "LinkBridge 노트북"});
-    if let Some(t) = &tab.title {
+    let mut body = json!({"handoff_id": id, "url": tab_url, "source": "auto_browser_read", "app": "LinkBridge 노트북"});
+    if let Some(t) = &tab_title {
         body["title"] = json!(t);
     }
     let msg = Message::Other(MsgType::PageHandoff, body);
@@ -183,6 +188,36 @@ fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
         },
         None => format!("{name}에게 보내지 못했어요. 연결되어 있지 않아요."),
     }
+}
+
+/// 앞 브라우저의 주소창을 Ctrl+L → Ctrl+C로 복사해 읽고, 클립보드는 원래대로 돌려 놓는다. 주소(http/https)가 아니면 None.
+#[cfg(windows)]
+fn read_url_by_keys() -> Option<String> {
+    let prev = lb_os::clipboard_text();
+    lb_os::set_clipboard_text(None);
+    let chord = |vk: u16| {
+        lb_os::key_vk(0x11, true);
+        lb_os::key_vk(vk, true);
+        lb_os::key_vk(vk, false);
+        lb_os::key_vk(0x11, false);
+    };
+    chord(0x4C); // Ctrl+L: 주소창 선택
+    std::thread::sleep(Duration::from_millis(150));
+    chord(0x43); // Ctrl+C
+    std::thread::sleep(Duration::from_millis(150));
+    let got = lb_os::clipboard_text();
+    for _ in 0..2 {
+        lb_os::key_vk(0x1B, true); // Esc: 주소창에서 나가기
+        lb_os::key_vk(0x1B, false);
+    }
+    lb_os::set_clipboard_text(prev.as_deref());
+    let t = got?.trim().to_string();
+    lb_net::page_handoff::validate_url(&t).ok().map(|_| t)
+}
+
+#[cfg(not(windows))]
+fn read_url_by_keys() -> Option<String> {
+    None
 }
 
 /// 화면 오른쪽 끝의 파란 띠를 보이거나(`Some(화면)`) 숨긴다. 클릭은 통과시킨다.

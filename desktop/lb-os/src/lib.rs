@@ -28,7 +28,8 @@ pub mod keys;
 mod win;
 #[cfg(windows)]
 pub use win::{
-    key_vk, mouse_button, mouse_move_abs, mouse_wheel, probe, type_text, virtual_desktop, Capturer,
+    clipboard_text, key_vk, mouse_button, mouse_move_abs, mouse_wheel, probe, set_clipboard_text,
+    type_text, virtual_desktop, Capturer,
 };
 
 #[cfg(not(windows))]
