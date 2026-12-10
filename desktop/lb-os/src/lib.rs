@@ -44,11 +44,17 @@ pub mod stub {}
 /// 이 OS에서 [`probe`]가 구현돼 있는가.
 pub const SUPPORTED: bool = cfg!(windows);
 
-/// 브라우저 실행 파일 이름인가(Chrome·Edge; 소문자 비교).
+/// 브라우저 실행 파일 이름인가(Chrome·Edge·Whale·Brave·Firefox·Opera·Vivaldi; 소문자 비교).
 pub fn is_browser_exe(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "chrome.exe" | "msedge.exe"
+        "chrome.exe"
+            | "msedge.exe"
+            | "whale.exe"
+            | "brave.exe"
+            | "firefox.exe"
+            | "opera.exe"
+            | "vivaldi.exe"
     )
 }
 
@@ -58,6 +64,6 @@ mod tests {
     #[test]
     fn browser_names() {
         assert!(is_browser_exe("Chrome.exe") && is_browser_exe("msedge.exe"));
-        assert!(!is_browser_exe("notepad.exe") && !is_browser_exe("firefox.exe"));
+        assert!(!is_browser_exe("notepad.exe") && is_browser_exe("Whale.exe"));
     }
 }
