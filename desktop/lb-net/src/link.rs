@@ -2126,6 +2126,8 @@ fn session_main(
                     if let Err(e) = r {
                         return e;
                     }
+                    // 영상 한 장을 보낸 뒤에는 바로 받는 쪽(폰이 보낸 조작·핑)을 먼저 살핀다. 영상이 연달아 밀려도 조작이 굶지 않게.
+                    break;
                 }
                 Cmd::Unpair(p) => {
                     let m = Message::Unpair(Unpair {
