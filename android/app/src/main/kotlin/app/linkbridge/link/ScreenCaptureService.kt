@@ -121,7 +121,7 @@ class ScreenCaptureService : Service() {
             }
             b.copyPixelsFromBuffer(buf)
             val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
-            var q = 75
+            var q = 85
             var jpeg: ByteArray
             while (true) {
                 out.reset(); src.compress(Bitmap.CompressFormat.JPEG, q, out)

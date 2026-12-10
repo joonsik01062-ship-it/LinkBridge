@@ -101,7 +101,7 @@ impl ScreenViewerService {
             MsgType::ScreenStartRequest,
             Message::Other(
                 MsgType::ScreenStartRequest,
-                json!({"session_id": sid, "max_width": 1920, "max_height": 1080, "max_fps": 20,
+                json!({"session_id": sid, "max_width": 1920, "max_height": 1080, "max_fps": 30,
                        "codecs": ["mjpeg"], "control": want_control, "orientation": "auto"}),
             ),
         );

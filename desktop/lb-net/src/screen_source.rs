@@ -15,10 +15,10 @@ use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
 pub const MAX_EVENTS_PER_SEC: usize = 120;
-pub const START_W: u32 = 1600;
-pub const START_H: u32 = 900;
-pub const START_FPS: u32 = 20;
-const QUALITY: u8 = 68;
+pub const START_W: u32 = 1920;
+pub const START_H: u32 = 1080;
+pub const START_FPS: u32 = 30;
+const QUALITY: u8 = 80;
 const BODY_LIMIT: usize = codec::MAX_BODY - 4096;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(a["accept"], true);
         assert_eq!(
             (a["width"].as_u64(), a["height"].as_u64(), a["fps"].as_u64()),
-            (Some(1280), Some(720), Some(20))
+            (Some(1280), Some(720), Some(30))
         );
         assert_eq!(a["codec"], "mjpeg");
         assert_eq!(a["control_granted"], true);

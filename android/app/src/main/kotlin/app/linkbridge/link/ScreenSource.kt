@@ -115,7 +115,7 @@ object ScreenSource {
         cancelNotification()
         val (rw, rh) = realSize(c)
         val (w, h) = ScreenMessages.fitSize(rw, rh, p.req.maxW, p.req.maxH)
-        val fps = p.req.maxFps.coerceAtMost(20)
+        val fps = p.req.maxFps.coerceAtMost(30)
         val i = Intent(c, ScreenCaptureService::class.java)
             .putExtra("sid", sid).putExtra("code", resultCode).putExtra("data", data).putExtra("w", w).putExtra("h", h).putExtra("fps", fps)
         runCatching { androidx.core.content.ContextCompat.startForegroundService(c, i) }.onFailure { onCaptureFailed(sid) }
@@ -129,7 +129,7 @@ object ScreenSource {
         val ctx = app ?: return null
         val (w, h) = ScreenMessages.fitSize(realSize(ctx).first, realSize(ctx).second, p.req.maxW, p.req.maxH)
         val control = p.req.control && UrlReaderService.canControl()
-        val s = Session(sid, p.peer, control, w, h, p.req.maxFps.coerceAtMost(20), if (control) RemoteInput { realSize(ctx) } else null)
+        val s = Session(sid, p.peer, control, w, h, p.req.maxFps.coerceAtMost(30), if (control) RemoteInput { realSize(ctx) } else null)
         sentFrames = 0; lastError = null
         session = s
         send(p.peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.accept(sid, w, h, s.fps, control))
