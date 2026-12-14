@@ -82,6 +82,12 @@ pub enum MsgType {
     WebTabs = 0x0702,
     WebCmd = 0x0703,
     WebResult = 0x0704,
+    /// 소리 넘겨받기(0x0C01~0x0C05, 직접 연결 전용, features `audio_cast`).
+    AudioStartRequest = 0x0C01,
+    AudioStartAccept = 0x0C02,
+    AudioStop = 0x0C03,
+    AudioData = 0x0C04,
+    AudioState = 0x0C05,
     ExtMessage = 0x0F01,
 }
 
@@ -143,6 +149,11 @@ impl MsgType {
             0x0702 => WebTabs,
             0x0703 => WebCmd,
             0x0704 => WebResult,
+            0x0C01 => AudioStartRequest,
+            0x0C02 => AudioStartAccept,
+            0x0C03 => AudioStop,
+            0x0C04 => AudioData,
+            0x0C05 => AudioState,
             0x0F01 => ExtMessage,
             _ => return None,
         })
@@ -155,7 +166,7 @@ impl MsgType {
     /// 2.1 표의 채널 열.
     pub fn channel(self) -> Channel {
         match self {
-            MsgType::FileData | MsgType::ScreenData => Channel::Data,
+            MsgType::FileData | MsgType::ScreenData | MsgType::AudioData => Channel::Data,
             _ => Channel::Control,
         }
     }

@@ -466,6 +466,7 @@ object LinkRuntime {
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
                     t in LinkFrames.LAYOUT -> LayoutClient.onFrame(id, t, b)
                     t in LinkFrames.WEB_IN -> { WebControlClient.onFrame(id, t, b); true }
+                    t in LinkFrames.AUDIO_IN -> { AudioCastPlayer.onFrame(id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }

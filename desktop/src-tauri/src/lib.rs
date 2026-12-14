@@ -17,6 +17,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
+mod audio;
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
@@ -45,6 +46,8 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 노트북 소리를 폰으로 보내기(기본 꺼짐, Windows만).
+    audio: Arc<lb_net::audio_cast::AudioCastService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -263,6 +266,8 @@ struct Settings {
     web_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
+    /// 노트북 소리를 폰으로 보내도록 허용. 기본 꺼짐.
+    audio_enabled: bool,
 }
 
 impl Default for Settings {
@@ -276,6 +281,7 @@ impl Default for Settings {
             notify_enabled: true,
             web_enabled: false,
             web_token: String::new(),
+            audio_enabled: false,
         }
     }
 }
@@ -955,6 +961,7 @@ fn shutdown_all(handle: &AppHandle) {
         p.link.quitting.store(true, Ordering::SeqCst);
         // 화면 공유 중이었다면 먼저 끝낸다(폰에 종료를 알리고 캡처 스레드를 멈춘다).
         p.screen.stop_current("user");
+        p.audio.stop_current("user", true);
         p.viewer.svc.stop("user");
         p.cancel();
         if let Some(r) = p.relay() {
@@ -1042,7 +1049,9 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
+            let audio = audio::new_service(app.handle().clone(), link.settings().audio_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                audio::handler(&audio),
                 web::handler(&web),
                 viewer.svc.clone(),
                 handoff.clone(),
@@ -1062,6 +1071,7 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                audio,
                 toasts,
                 direct_handler,
             });
@@ -1164,6 +1174,9 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        audio::audio_state,
+        audio::audio_set_enabled,
+        audio::audio_stop,
         app_os,
         dev_tools_enabled
     ]);
@@ -1211,6 +1224,9 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        audio::audio_state,
+        audio::audio_set_enabled,
+        audio::audio_stop,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

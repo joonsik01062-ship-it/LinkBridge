@@ -38,6 +38,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
+    // 소리 넘겨받기(노트북 소리 -> 폰, 직접 연결만, features `audio_cast`). AUDIO_DATA는 데이터 채널 프레임이다.
+    AUDIO_START_REQUEST(0x0C01), AUDIO_START_ACCEPT(0x0C02), AUDIO_STOP(0x0C03), AUDIO_DATA(0x0C04, true), AUDIO_STATE(0x0C05),
     EXT_MESSAGE(0x0F01);
 
     companion object {

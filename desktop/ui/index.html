@@ -206,6 +206,18 @@
           <p class="note" id="web-token-msg" role="status"></p>
         </details>
       </div>
+      <div class="card" id="audio-card">
+        <h3>폰으로 소리 보내기</h3>
+        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 <b>[도구] → 소리 넘겨받기</b>에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
+        <p class="note">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요. 지연 시간은 실기기에서 확인이 필요해요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="audio-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰으로 소리 보내기 허용</b> <span id="audio-state" class="note"></span></span>
+        </label>
+        <p class="note" id="audio-active" role="status" hidden></p>
+        <p class="note" id="audio-last" role="status"></p>
+        <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
+      </div>
       <div class="card" id="notify-card">
         <h3>폰 알림 받기</h3>
         <p class="note">폰에 뜬 알림이 이 노트북 화면 오른쪽 아래에 잠깐 떠요(7초). 어떤 앱을 보낼지는 <b>폰 앱 설정 → 폰 알림을 노트북에 보여 주기</b>에서 정해요. 인증번호·금융 앱 알림은 폰이 보내지 않고, 카톡 같은 메신저는 기본으로 앱 이름만 와요.</p>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 소리 넘겨받기(도구 탭 구역 D). 다른 기능 묶음과 병합 충돌이 나지 않게 별도 파일로 둔다. -->
+<resources>
+    <string name="audio_title">소리 넘겨받기</string>
+    <string name="audio_desc">노트북에서 나는 소리를 폰의 이어폰·스피커로 들어요. 같은 Wi-Fi로 직접 연결된 노트북에서만 돼요. 먼저 노트북 앱의 [폰으로 소리 보내기 허용]을 켜 주세요. 노트북 스피커 소리는 그대로 나요(노트북을 음소거하지 않아요).</string>
+    <string name="audio_warn_protected">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요.</string>
+    <string name="audio_warn_latency">지연 시간은 아직 실제 기기에서 재 보지 못했어요(목표는 0.15초 이내, 확인 필요). 영상과 같이 볼 때 소리가 어긋나면 아래 지연 한도를 줄여 보세요.</string>
+    <string name="audio_no_link">같은 Wi-Fi로 직접 연결된 노트북이 있을 때만 쓸 수 있어요.</string>
+    <string name="audio_unsupported">이 노트북 앱은 소리 보내기를 지원하지 않아요(Windows 앱의 최신 버전이 필요해요).</string>
+    <string name="audio_on">소리 켜기</string>
+    <string name="audio_off">소리 끄기</string>
+    <string name="audio_resume">다시 재생</string>
+    <string name="audio_starting">노트북에 연결하는 중…</string>
+    <string name="audio_playing">노트북 소리를 듣는 중이에요.</string>
+    <string name="audio_stats">대기 %1$d ms · 버린 조각 %2$d개 · 빠진 조각 %3$d개</string>
+    <string name="audio_volume">폰 음량 %1$d / %2$d</string>
+    <string name="audio_volume_note">폰의 미디어 음량이에요(다른 음악과 같이 바뀌어요).</string>
+    <string name="audio_out_phone">이어폰이 연결돼 있지 않아요. 소리가 폰 스피커로 나와요.</string>
+    <string name="audio_out_headset">이어폰(또는 블루투스)이 연결돼 있어요.</string>
+    <string name="audio_latency_label">지연 한도 %1$d ms</string>
+    <string name="audio_latency_note">재생을 기다리는 소리가 이 한도를 넘으면 오래된 소리부터 버려서 지연이 쌓이지 않게 해요. 작을수록 빠르지만 Wi-Fi가 흔들리면 끊길 수 있어요. 전체 지연은 네트워크와 기기에 따라 이보다 커요.</string>
+    <string name="audio_night_label">밤 음량 제한</string>
+    <string name="audio_night_percent">상한: 최대 음량의 %1$d%%</string>
+    <string name="audio_night_note">켜 두면 폰 음량이 상한을 넘지 않게 눌러 줘요(음량 버튼으로 올려도 곧 내려와요). 시각에 따라 저절로 켜지지는 않아요.</string>
+    <string name="audio_notif_channel">소리 넘겨받기</string>
+    <string name="audio_notif_title">노트북 소리를 듣는 중</string>
+    <string name="audio_notif_text">LinkBridge가 노트북 소리를 재생하고 있어요.</string>
+    <string name="audio_notif_stop">끝내기</string>
+</resources>

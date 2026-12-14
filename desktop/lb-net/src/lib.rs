@@ -3,6 +3,7 @@
 //! 로그·반환값에 개인키를 절대 넣지 않는다.
 
 pub mod appstore;
+pub mod audio_cast;
 pub mod cert;
 pub mod edge_drag;
 pub mod layout;

@@ -1027,6 +1027,10 @@ struct Shared {
     fast_poll: AtomicBool,
     /// 보내려고 줄 선 영상 프레임 수. 너무 쌓이면(느린 상대·Wi-Fi) 새 프레임을 버려 지연이 커지지 않게 한다.
     data_pending: AtomicUsize,
+    /// 소리(`AUDIO_DATA`) 조각 전용 줄. 화면 영상과 따로 세어, 영상이 밀려도 소리가 덩달아 버려지지 않게 한다.
+    audio_pending: AtomicUsize,
+    /// 소리 보내기 중이면 true(영상과 같이 연결 스레드가 짧게 읽는다).
+    audio_fast: AtomicBool,
     store: Arc<AppStore>,
     id: Arc<Identity>,
     my_id: [u8; 16],
@@ -2120,9 +2124,14 @@ fn session_main(
                 Cmd::SendData(mt, body) => {
                     let r = io.send_raw(sh, mt, Flags::data(), &body);
                     // 0 아래로 내려가 거대한 값이 되지 않게 비교 교체로 줄인다.
-                    let mut cur = sh.data_pending.load(Ordering::SeqCst);
+                    let counter = if mt == MsgType::AudioData {
+                        &sh.audio_pending
+                    } else {
+                        &sh.data_pending
+                    };
+                    let mut cur = counter.load(Ordering::SeqCst);
                     while cur > 0 {
-                        match sh.data_pending.compare_exchange(
+                        match counter.compare_exchange(
                             cur,
                             cur - 1,
                             Ordering::SeqCst,
@@ -2178,7 +2187,8 @@ fn session_main(
                 Err(e) => return e,
             }
         }
-        io.slice = if sh.fast_poll.load(Ordering::Relaxed) {
+        io.slice = if sh.fast_poll.load(Ordering::Relaxed) || sh.audio_fast.load(Ordering::Relaxed)
+        {
             FAST_SLICE
         } else {
             SLICE
@@ -3001,6 +3011,8 @@ impl LinkEngine {
         let sh = Arc::new(Shared {
             fast_poll: AtomicBool::new(false),
             data_pending: AtomicUsize::new(0),
+            audio_pending: AtomicUsize::new(0),
+            audio_fast: AtomicBool::new(false),
             store,
             id,
             my_id,
@@ -3153,12 +3165,18 @@ impl LinkEngine {
             .find(|c| c.device_id == id)
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
         // 앞 장이 아직 안 나갔으면 이 장은 버린다(영상은 최신 장이 중요하고, 한 장이라도 쌓아 두면 그만큼 화면이 늦다).
-        if self.sh.data_pending.load(Ordering::SeqCst) >= 1 {
+        // 소리 조각도 같은 원리로 한 조각 이상 쌓지 않는다(소리는 영상과 따로 센다).
+        let counter = if t == MsgType::AudioData {
+            &self.sh.audio_pending
+        } else {
+            &self.sh.data_pending
+        };
+        if counter.load(Ordering::SeqCst) >= 1 {
             return Ok(());
         }
-        self.sh.data_pending.fetch_add(1, Ordering::SeqCst);
+        counter.fetch_add(1, Ordering::SeqCst);
         c.tx.send(Cmd::SendData(t, body)).map_err(|_| {
-            self.sh.data_pending.fetch_sub(1, Ordering::SeqCst);
+            counter.fetch_sub(1, Ordering::SeqCst);
             "연결이 방금 끊겼어요.".to_string()
         })
     }
@@ -3166,6 +3184,17 @@ impl LinkEngine {
     /// 아직 소켓으로 못 나간 영상 장 수.
     pub fn data_backlog(&self) -> usize {
         self.sh.data_pending.load(Ordering::SeqCst)
+    }
+
+    /// 아직 소켓으로 못 나간 소리 조각 수.
+    pub fn audio_backlog(&self) -> usize {
+        self.sh.audio_pending.load(Ordering::SeqCst)
+    }
+
+    /// 소리 보내는 중에 켠다(영상과 같이 연결 스레드가 소켓을 짧게 읽는다). 끌 때 밀린 조각 수도 비운다.
+    pub fn set_audio_fast(&self, on: bool) {
+        self.sh.audio_pending.store(0, Ordering::SeqCst);
+        self.sh.audio_fast.store(on, Ordering::Relaxed);
     }
 
     /// 화면 공유 중에 켠다(연결 스레드가 소켓을 4ms 조각으로 읽어 영상 지연을 줄인다).
