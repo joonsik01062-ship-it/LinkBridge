@@ -188,6 +188,8 @@
 | 0x0702 | WEB_TABS | 제어 | 노트북 -> 폰 | 탭 목록과 연결 상태(2.10) |
 | 0x0703 | WEB_CMD | 제어 | 폰 -> 노트북 | 브라우저 조작 명령: 클릭·글자 입력·스크롤·이동 등(2.10) |
 | 0x0704 | WEB_RESULT | 제어 | 노트북 -> 폰 | 명령 결과(상태·요소 목록 등, 2.9) |
+| 0x0901 | QUICK_SEND | 제어 | 폰 -> 노트북 | 글·서명 그림 보내기: 클립보드·커서 입력·파일 저장(2.11) |
+| 0x0902 | QUICK_RESULT | 제어 | 노트북 -> 폰 | 보낸 결과(2.11) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -223,7 +225,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -419,6 +421,20 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 `status`: `ok` · `disabled`(노트북 앱의 허용 스위치가 꺼짐, 기본값) · `no_extension`(확장이 최근 35초 안에 연결하지 않음) · `timeout`(10초 안에 결과 없음) · `rate_limited`(분당 120개 초과) · `busy`(처리 중 요청이 너무 많음) · `invalid`(값 오류) · `too_large` · 확장이 정하는 값: `tab_not_found` · `stale`(snapshot 뒤 페이지가 바뀜: 다시 snapshot) · `loading`(로딩 중, 5초 기다린 뒤에도) · `blocked`(chrome://·확장·웹 스토어 등 보호 페이지) · `no_extension_permission` · `unsupported`(예: 최소화된 창은 사진을 못 찍음) · `error`(`message`에 짧은 이유). 모르는 `status`는 실패로 취급한다. **모든 요청은 결과 메시지 하나를 받는다**(시간 초과 포함). 확장이 돌려준 값은 노트북 앱이 모양·길이를 다시 검사해서 보낸다.
 
 보안: 허용 스위치는 **기본 꺼짐**이고 사용자가 노트북 앱에서 켠다. 등록된 기기의 요청만 처리한다. 노트북 앱과 확장은 `127.0.0.1`에서만 통신하고, 설치 토큰(앱이 만든 임의 문자열을 확장 옵션에 붙여 넣음)이 맞아야 한다. 입력한 글자·페이지 내용은 로그에 남기지 않는다. 한계: 사이트가 프로그램이 만든 이벤트를 무시하면 `ok`여도 동작하지 않을 수 있다(판정 불가).
+
+### 2.11 빠른 전달: 폰이 노트북으로 글·서명 그림을 보냄 (직접 연결만; 번호 0x0901~0x0902)
+
+도구 탭의 받아쓰기·작업 주머니·손 서명 배달이 쓴다. 노트북 앱이 받을 수 있으면 `features`에 **`quick_file`**(그림 파일 저장; 모든 OS)을, 클립보드·커서 입력까지 되면(Windows 노트북) **`quick_clip`**도 넣는다. 사용자 스위치("폰이 보낸 글·그림 받기", **기본 꺼짐**)가 꺼져 있어도 기능 이름은 넣고, 꺼져 있으면 모든 요청에 `disabled`로 답한다. 제어 채널, 인증된 `lb/1` 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 응답 비트는 쓰지 않고 `req`로 짝을 짓는다.
+
+| 메시지 | 방향 | 본문 |
+|---|---|---|
+| QUICK_SEND (0x0901) | 폰 -> 노트북 | `req`(영문·숫자·`-`·`_`, 64자 이하), `kind`, 그리고 `text`(글 종류) 또는 `png`(그림 종류, Base64) |
+| QUICK_RESULT (0x0902) | 노트북 -> 폰 | `req`, `status`, `message`(쉬운 말) |
+
+- `kind`: `clip_text`(노트북 클립보드에 글 넣기), `type_text`(지금 커서가 있는 곳에 입력; 줄바꿈은 Enter 키), `image_clip`(PNG를 클립보드의 "PNG" 형식으로), `image_file`(PNG를 노트북 "다운로드/LinkBridge" 폴더에 새 파일로 저장; 파일 이름은 노트북이 정한다).
+- 한도: 글 1~4000자(줄바꿈 외 제어문자·방향 제어 문자 거절), PNG 원본 48,000바이트 이하·PNG 머리말과 IHDR 검사·가로세로 1~4000픽셀. 분당 60개(넘으면 `rate`). 같은 `req`가 다시 오면 다시 하지 않고 이전 결과를 돌려준다.
+- `status`: `ok`, `disabled`, `rate`, `unsupported`(이 OS가 못 함), `invalid`, `failed`. 알 수 없는 `kind`는 `invalid`. `req`가 없거나 올바르지 않으면 답하지 않는다.
+- 글·그림 내용은 로그에 남기지 않는다.
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
@@ -1654,6 +1670,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
+| 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)

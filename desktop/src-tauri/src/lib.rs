@@ -22,6 +22,7 @@ mod devtools;
 mod edge;
 mod layout;
 mod notify;
+mod quick;
 mod screen;
 mod viewer;
 mod web;
@@ -45,6 +46,8 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 폰이 보낸 글·서명 그림 받기(기본 꺼짐).
+    quick: Arc<lb_net::quick::QuickService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -263,6 +266,8 @@ struct Settings {
     web_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
+    /// 폰이 보낸 글·서명 그림을 받기(클립보드·커서 입력·파일 저장). 기본 꺼짐.
+    quick_enabled: bool,
 }
 
 impl Default for Settings {
@@ -276,6 +281,7 @@ impl Default for Settings {
             notify_enabled: true,
             web_enabled: false,
             web_token: String::new(),
+            quick_enabled: false,
         }
     }
 }
@@ -1042,8 +1048,10 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
+            let quick = quick::new_service(app.handle().clone(), link.settings().quick_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 web::handler(&web),
+                quick::handler(&quick),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1062,6 +1070,7 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                quick,
                 toasts,
                 direct_handler,
             });
@@ -1164,6 +1173,8 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        quick::quick_state,
+        quick::quick_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1211,6 +1222,8 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        quick::quick_state,
+        quick::quick_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

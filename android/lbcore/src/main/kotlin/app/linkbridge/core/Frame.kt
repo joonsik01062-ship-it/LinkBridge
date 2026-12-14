@@ -38,6 +38,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
+    // 규격 2.11: 빠른 전달(글·서명 그림을 노트북으로). 직접 연결에서만, `features`에 `quick_file`·`quick_clip`.
+    QUICK_SEND(0x0901), QUICK_RESULT(0x0902),
     EXT_MESSAGE(0x0F01);
 
     companion object {

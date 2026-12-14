@@ -486,6 +486,7 @@ extern "system" {
     fn EmptyClipboard() -> i32;
     fn GetClipboardData(fmt: u32) -> Handle;
     fn SetClipboardData(fmt: u32, h: Handle) -> Handle;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -560,6 +561,36 @@ pub fn set_clipboard_text(text: Option<&str>) -> bool {
                     GlobalUnlock(h);
                     ok = !SetClipboardData(CF_UNICODETEXT, h).is_null();
                 }
+            }
+        }
+        CloseClipboard();
+    }
+    ok
+}
+
+/// 클립보드에 PNG 그림을 넣는다("PNG" 등록 형식: 워드·크롬·카카오톡·그림판 3D 등은 받지만, 아주 오래된 프로그램은 못 받을 수 있다).
+/// 이전 내용은 비워진다. 호출하는 쪽이 PNG 모양·크기를 이미 검사했어야 한다.
+pub fn set_clipboard_png(png: &[u8]) -> bool {
+    if png.is_empty() {
+        return false;
+    }
+    let name: Vec<u16> = "PNG".encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: NUL로 끝나는 UTF-16 이름을 넘긴다.
+    let fmt = unsafe { RegisterClipboardFormatW(name.as_ptr()) };
+    if fmt == 0 || !open_clipboard() {
+        return false;
+    }
+    let mut ok = false;
+    // SAFETY: 클립보드를 연 동안, 직접 만든 이동식 메모리를 넘기면 소유권이 시스템으로 간다.
+    unsafe {
+        EmptyClipboard();
+        let h = GlobalAlloc(GMEM_MOVEABLE, png.len());
+        if !h.is_null() {
+            let p = GlobalLock(h) as *mut u8;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(png.as_ptr(), p, png.len());
+                GlobalUnlock(h);
+                ok = !SetClipboardData(fmt, h).is_null();
             }
         }
         CloseClipboard();

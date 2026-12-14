@@ -15,6 +15,7 @@ import app.linkbridge.link.HandoffMessages
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.PageHandoffPrefs
+import app.linkbridge.ui.tools.QuickOpenStore
 
 /**
  * 공유 메뉴([공유] -> LinkBridge)로 받은 글에서 웹 주소를 뽑아 노트북으로 보낸다. 투명하고 곧 끝나는 창이다.
@@ -68,7 +69,10 @@ class ShareReceiverActivity : Activity() {
     private fun send(deviceId: String, url: String, title: String?) {
         val app = applicationContext
         toast(app, app.getString(R.string.share_sending), Toast.LENGTH_SHORT)
-        LinkRuntime.sendPageHandoffAsync(deviceId, url, title) { r -> toast(app, resultText(app, r)) }
+        LinkRuntime.sendPageHandoffAsync(deviceId, url, title) { r ->
+            runCatching { QuickOpenStore.recordIfSent(app, url, r.outcome, false) }
+            toast(app, resultText(app, r))
+        }
         finish()
     }
 

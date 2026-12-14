@@ -25,7 +25,11 @@ fun ToolsScreen() {
         Text("도구", style = MaterialTheme.typography.headlineMedium)
         Text("노트북을 조종하지 않는 연동 기능이에요. 노트북과 연결된 상태에서 써요.", style = MaterialTheme.typography.bodyMedium)
 
-        // ── 구역 A: 빠른 전달 (열기·검색, 던지기, 작업 주머니, 색 뽑기, 서명, 받아쓰기)
+        // ── 구역 A: 빠른 전달 (열기·검색, 작업 주머니, 서명, 받아쓰기)
+        app.linkbridge.ui.tools.OpenSearchCard()
+        app.linkbridge.ui.tools.PocketCard()
+        app.linkbridge.ui.tools.SignatureCard()
+        app.linkbridge.ui.tools.DictationCard()
         // ── /구역 A
 
         // ── 구역 B: 노트북 지킴이·상태 (지킴이, 끝나면 알림, 느린 노트북, 배터리 구조대, 조건 예약, 집중 모드, 지문 열쇠)
