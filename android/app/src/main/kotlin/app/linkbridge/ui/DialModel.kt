@@ -40,6 +40,12 @@ object DialModel {
     const val SPAN_DEG = 150f
     const val MAX_VISIBLE = 6
 
+    /** 링 위 각도(가운데 0°)를 화면 각도로. 기능 버튼이 오른쪽이면 좌우를 거울로 뒤집는다(0° → 180°, 위·아래는 그대로). */
+    fun screenAngle(ringAngle: Float, rightSide: Boolean): Float = if (rightSide) norm180(180f - ringAngle) else ringAngle
+
+    /** 기능 버튼의 가운데 x 좌표: 왼쪽이면 [edgePx] 안쪽, 오른쪽이면 오른쪽 끝에서 [edgePx] 안쪽. */
+    fun fabCenterX(viewW: Int, rightSide: Boolean, edgePx: Float): Float = if (rightSide) viewW - edgePx else edgePx
+
     /** 각도를 (-180, 180] 로. */
     fun norm180(a: Float): Float {
         var r = a % 360f

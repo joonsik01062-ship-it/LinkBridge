@@ -75,6 +75,8 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
     private lateinit var countText: TextView
     private lateinit var statusText: TextView
     private lateinit var hintText: TextView
+    private lateinit var stepText: TextView
+    private lateinit var swapHint: TextView
     private lateinit var boardPage: FrameLayout
     private lateinit var pickPage: LinearLayout
     private lateinit var previewPage: LinearLayout
@@ -131,8 +133,38 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
     // ───────────────────────── 화면 만들기 ─────────────────────────
 
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; minimumHeight = dpi(44f); minimumWidth = dpi(44f)
+        text = label; isAllCaps = false; minimumHeight = dpi(48f); minimumWidth = dpi(48f)
         setOnClickListener { onClick() }
+    }
+
+    /** 줄 안에서 칸을 나눠 쓰는 작은 버튼(글자가 길면 두 줄). */
+    private fun cell(label: String, onClick: () -> Unit) = btn(label, onClick).apply {
+        textSize = 13f; maxLines = 2; minWidth = 0; minimumWidth = 0; setPadding(dpi(4f), 0, dpi(4f), 0)
+    }
+
+    /** 눈에 띄는 주 버튼(다음·미리보기·적용). */
+    private fun primary(b: Button): Button = b.apply {
+        setTextColor(Color.WHITE); setTypeface(typeface, android.graphics.Typeface.BOLD); textSize = 16f
+        backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF1565C0.toInt())
+        minimumHeight = dpi(52f)
+    }
+
+    private fun row(vararg items: Pair<View, Float>) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        for ((v, w) in items) addView(v, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w).apply { setMargins(dpi(2f), 0, dpi(2f), 0) })
+    }
+
+    /** 나가기: 그린 칸이 있거나 되돌리지 않은 배치가 있으면 한 번 물어본다. */
+    private fun tryExit() {
+        val msg = when {
+            page == Page.RESULT && lastUndoId != null -> R.string.layout_exit_result
+            page == Page.BOARD && board.size > 0 -> R.string.layout_exit_board
+            else -> null
+        }
+        if (msg == null) { finish(); return }
+        AlertDialog.Builder(this).setMessage(msg)
+            .setPositiveButton(R.string.layout_exit_yes) { _, _ -> finish() }
+            .setNegativeButton(R.string.layout_exit_no, null).show()
     }
 
     private fun label(text: String, sp: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply {
@@ -149,39 +181,46 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
         // 1) 그리기 화면
         boardView = BoardView(this).apply {
             board = this@LayoutActivity.board
-            topReserve = dp(64f); bottomReserve = dp(64f)
+            topReserve = dp(64f); bottomReserve = dp(116f)
             onAdded = { r -> onDrawn(r) }
             onLongCell = { i -> onLongCell(i) }
         }
         countText = label("", 20f, bold = true).apply { gravity = Gravity.CENTER; text = getString(R.string.layout_loading) }
         statusText = label("", 13f, 0xFFFFB74D.toInt()).apply { gravity = Gravity.CENTER; visibility = View.GONE }
-        val head = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; addView(countText); addView(statusText) }
+        stepText = label(getString(R.string.layout_step_draw), 14f, 0xFF64B5F6.toInt(), bold = true).apply { gravity = Gravity.CENTER }
+        swapHint = label(getString(R.string.layout_hint_swap), 12f, 0xCCFFFFFF.toInt()).apply { gravity = Gravity.CENTER; visibility = View.GONE }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            addView(stepText); addView(countText); addView(statusText); addView(swapHint)
+        }
         hintText = label(getString(R.string.layout_hint_draw), 15f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER; setPadding(dpi(40f), 0, dpi(40f), 0) }
-        val close = btn(getString(R.string.layout_btn_close)) { finish() }.apply { alpha = 0.7f }
-        btnUndoCell = btn(getString(R.string.layout_btn_undo_cell)) {
+        val close = btn(getString(R.string.layout_btn_close)) { tryExit() }.apply { alpha = 0.7f }
+        btnUndoCell = cell(getString(R.string.layout_btn_undo_cell)) {
             if (board.removeLast()) boardChanged()
         }
-        btnClear = btn(getString(R.string.layout_btn_clear)) { board.clear(); boardChanged() }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(btnUndoCell); bar.addView(btnClear)
+        btnClear = cell(getString(R.string.layout_btn_clear)) { board.clear(); boardChanged() }
         for (n in 2..4) {
-            val b = btn(getString(R.string.layout_btn_split, n)) { if (board.preset(n)) boardChanged() }
-            splitButtons[n] = b; bar.addView(b)
+            splitButtons[n] = cell(getString(R.string.layout_btn_split, n)) { if (board.preset(n)) boardChanged() }
         }
-        btnMonitor = btn("") {
+        btnMonitor = cell("") {
             if (monitors.size >= 2) { monitor = (monitor + 1) % monitors.size; applyMonitor(); updateButtons() }
         }
-        bar.addView(btnMonitor)
-        btnSave = btn(getString(R.string.layout_btn_save)) { askSave() }
-        btnLoad = btn(getString(R.string.layout_btn_load)) { askLoad() }
-        btnNext = btn(getString(R.string.layout_btn_next)) { goPick() }
-        bar.addView(btnSave); bar.addView(btnLoad); bar.addView(btnNext)
-        val scroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; setBackgroundColor(0xCC000000.toInt()); addView(bar) }
+        btnSave = cell(getString(R.string.layout_btn_save)) { askSave() }
+        btnLoad = cell(getString(R.string.layout_btn_load)) { askLoad() }
+        btnNext = primary(btn(getString(R.string.layout_btn_next)) { goPick() })
+        // 아래 두 줄: 윗줄은 칸 만들기·지우기, 아랫줄은 저장·불러오기와 가장 넓은 [다음].
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(0xCC000000.toInt()); setPadding(dpi(6f), dpi(4f), dpi(6f), dpi(4f))
+            addView(row(btnUndoCell to 1f, btnClear to 1f, splitButtons.getValue(2) to 1f, splitButtons.getValue(3) to 1f, splitButtons.getValue(4) to 1f))
+            addView(row(btnSave to 1f, btnLoad to 1f, btnNext to 2f))
+        }
+        val scroller = bar
         boardPage = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(boardView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(hintText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
             addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dpi(96f), dpi(10f), dpi(96f), 0) })
+            addView(btnMonitor, FrameLayout.LayoutParams(dpi(88f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dpi(6f), dpi(6f), 0, 0) })
             addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(6f), dpi(6f), 0) })
             addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         }
@@ -196,32 +235,26 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
             adapter = pickAdapter; divider = null; setBackgroundColor(Color.BLACK)
             setOnItemClickListener { _, _, pos, _ -> onPick(windows[pos]) }
         }
-        btnPreview = btn(getString(R.string.layout_btn_preview)) { goPreview() }
-        val pickBtns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(btn(getString(R.string.layout_btn_back_draw)) { show(Page.BOARD) })
-            addView(btn(getString(R.string.layout_btn_auto)) { picker.autoFill(windows.map { it.id }); pickChanged() })
-            addView(btn(getString(R.string.layout_btn_refresh)) { requestList(force = true) })
-            addView(btnPreview)
-        }
-        val pickScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(pickBtns) }
+        btnPreview = primary(btn(getString(R.string.layout_btn_preview)) { goPreview() })
+        val pickBtns = row(
+            cell(getString(R.string.layout_btn_back_draw)) { show(Page.BOARD) } to 1f,
+            cell(getString(R.string.layout_btn_auto)) { picker.autoFill(windows.map { it.id }); pickChanged() } to 1f,
+            cell(getString(R.string.layout_btn_refresh)) { requestList(force = true) } to 1f,
+        )
         pickPage = page().apply {
             addView(label(getString(R.string.layout_pick_title), 20f, bold = true))
             addView(pickDesc)
             addView(pickList, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-            addView(pickScroll)
+            addView(pickBtns)
+            addView(btnPreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dpi(6f) })
         }
 
         // 3) 미리보기 화면
         previewView = BoardView(this).apply { interactive = false; board = this@LayoutActivity.board }
         previewDesc = label(getString(R.string.layout_preview_desc), 14f, 0xCCFFFFFF.toInt())
         previewWarn = label("", 14f, 0xFFFFB74D.toInt())
-        btnApply = btn(getString(R.string.layout_btn_apply)) { askApply() }
-        val prevBtns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(btn(getString(R.string.layout_btn_back_pick)) { show(Page.PICK) })
-            addView(btnApply)
-        }
+        btnApply = primary(btn(getString(R.string.layout_btn_apply)) { askApply() })
+        val prevBtns = row(cell(getString(R.string.layout_btn_back_pick)) { show(Page.PICK) } to 1f, btnApply to 2f)
         previewPage = page().apply {
             addView(label(getString(R.string.layout_preview_title), 20f, bold = true))
             addView(previewDesc)
@@ -232,13 +265,12 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
 
         // 4) 결과 화면
         resultText = label("", 16f)
-        btnResultUndo = btn(getString(R.string.layout_btn_undo)) { doUndo() }
-        val resBtns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(btnResultUndo)
-            addView(btn(getString(R.string.layout_btn_again)) { picker = WindowPicker(max(1, board.size)); show(Page.BOARD); requestList(force = true) })
-            addView(btn(getString(R.string.layout_btn_close_plain)) { finish() })
-        }
+        btnResultUndo = cell(getString(R.string.layout_btn_undo)) { doUndo() }
+        val resBtns = row(
+            btnResultUndo to 1f,
+            cell(getString(R.string.layout_btn_again)) { picker = WindowPicker(max(1, board.size)); show(Page.BOARD); requestList(force = true) } to 1f,
+            cell(getString(R.string.layout_btn_close_plain)) { tryExit() } to 1f,
+        )
         resultPage = page().apply {
             addView(ScrollView(this@LayoutActivity).apply { addView(resultText) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
             addView(resBtns)
@@ -290,6 +322,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
         when (page) {
             Page.PICK -> show(Page.BOARD)
             Page.PREVIEW -> show(Page.PICK)
+            Page.BOARD, Page.RESULT -> tryExit()
             else -> finish()
         }
     }
@@ -357,6 +390,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
         val mon = monitors.getOrNull(monitor)
         btnMonitor.text = getString(R.string.layout_btn_monitor, monitor + 1, max(1, monitors.size), if (mon?.primary == true) getString(R.string.layout_monitor_main) else "")
         hintText.visibility = if (has) View.GONE else View.VISIBLE
+        swapHint.visibility = if (has) View.VISIBLE else View.GONE
     }
 
     // ───────────────────────── 저장·불러오기 ─────────────────────────
@@ -441,7 +475,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
             val badge = TextView(this@LayoutActivity).apply {
                 text = n?.toString() ?: ""; textSize = 22f; gravity = Gravity.CENTER; setTextColor(Color.BLACK)
                 setBackgroundColor(if (n != null) 0xFF64B5F6.toInt() else 0xFF2A2A2A.toInt())
-                minWidth = dpi(44f); minHeight = dpi(44f)
+                minWidth = dpi(48f); minHeight = dpi(48f)
             }
             val t = TextView(this@LayoutActivity).apply {
                 text = w.title; textSize = 16f; setTextColor(Color.WHITE); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
@@ -455,7 +489,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dpi(6f), 0, dpi(6f)); minimumHeight = dpi(56f)
                 setBackgroundColor(if (n != null) 0xFF1A2733.toInt() else Color.BLACK)
-                addView(badge, LinearLayout.LayoutParams(dpi(44f), dpi(44f)))
+                addView(badge, LinearLayout.LayoutParams(dpi(48f), dpi(48f)))
                 addView(col, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             }
         }

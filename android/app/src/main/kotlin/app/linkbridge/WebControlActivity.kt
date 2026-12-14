@@ -226,7 +226,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
             onDismissRequest = { shot = null },
             title = { Text(stringResource(R.string.web_shot_title)) },
             text = { if (bmp != null) Image(bmp.asImageBitmap(), contentDescription = null, modifier = Modifier.fillMaxWidth()) else Text(stringResource(R.string.web_shot_failed)) },
-            confirmButton = { TextButton(onClick = { shot = null }) { Text(stringResource(R.string.web_close)) } },
+            confirmButton = { TextButton(onClick = { shot = null }) { Text(stringResource(R.string.web_shot_close)) } },
         )
     }
 }
@@ -321,7 +321,7 @@ private fun TabsPane(
 private fun BtnRow(vararg items: Pair<String, () -> Unit>, enabled: Boolean) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((label, click) in items) {
-            Button(onClick = click, enabled = enabled, modifier = Modifier.weight(1f).height(56.dp)) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            Button(onClick = click, enabled = enabled, modifier = Modifier.weight(1f).height(56.dp)) { Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
         }
     }
 }

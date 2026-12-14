@@ -708,6 +708,7 @@
     } catch (_) { $("web-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("web-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
     try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (_) {}
     refreshWeb();
   });
@@ -715,7 +716,13 @@
   $("web-token-copy").addEventListener("click", async () => {
     const m = $("web-token-msg");
     try { await navigator.clipboard.writeText($("web-token").value); m.textContent = "복사했어요."; }
-    catch (_) { $("web-token").select(); m.textContent = "자동 복사가 안 돼요. 선택된 글자를 직접 복사(Ctrl+C)해 주세요."; }
+    catch (_) { $("web-token").type = "text"; $("web-token-show").textContent = "숨기기"; $("web-token").select(); m.textContent = "자동 복사가 안 돼요. 선택된 글자를 직접 복사(Ctrl+C)해 주세요."; }
+  });
+  $("web-token-show").addEventListener("click", () => {
+    const t = $("web-token"), show = t.type === "password";
+    t.type = show ? "text" : "password";
+    $("web-token-show").textContent = show ? "숨기기" : "보기";
+    $("web-token-show").setAttribute("aria-pressed", String(show));
   });
   $("web-token-new").addEventListener("click", async () => {
     const m = $("web-token-msg");

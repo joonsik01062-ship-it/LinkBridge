@@ -42,6 +42,10 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     }
 
     var host: Host? = null
+
+    /** true 면 기능 버튼을 오른쪽 가운데에 두고 링을 왼쪽으로 펼친다(왼손용). 기본은 왼쪽. */
+    var rightSide: Boolean = false
+        set(v) { if (field != v) { field = v; edgeInset = 0f; relayoutGeometry(); requestApplyInsets() } }
     val isOpen: Boolean get() = open
 
     private var items: List<DialAction> = emptyList()
@@ -54,7 +58,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
     private val fab = TextView(ctx).apply {
-        text = "기능"; setTextColor(Color.WHITE); textSize = 13f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+        text = LABEL_CLOSED; setTextColor(Color.WHITE); textSize = 13f; typeface = android.graphics.Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER; alpha = 0.78f; isClickable = true; isFocusable = true
         contentDescription = "기능 메뉴 열기"
         background = circle(0xE61565C0.toInt(), 0x66FFFFFF)
@@ -62,10 +66,13 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         setOnClickListener { toggle() }
     }
     private val hintView = TextView(ctx).apply {
-        text = "돌려서\n더 보기"; setTextColor(0xCCFFFFFF.toInt()); textSize = 11f; gravity = Gravity.CENTER; visibility = View.GONE
+        text = "손가락으로 링을\n돌려 보세요"; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; visibility = View.GONE
+        setPadding(dp(10f).toInt(), dp(6f).toInt(), dp(10f).toInt(), dp(6f).toInt())
+        background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(0xE6102030.toInt()); setStroke(dp(1f).toInt(), 0x66FFFFFF) }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0x99101820.toInt() }
+    private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0xB3101820.toInt() }
+    private val ringEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0x66FFFFFF }
     private val arc = RectF()
 
     private var open = false
@@ -85,12 +92,23 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private var lastTheta = 0f
     private var lastMoveAt = 0L
     private var lastTickItem = 0
+    private var edgeInset = 0f // 화면 가장자리의 제스처·노치 영역(px)
 
     init {
         setWillNotDraw(false)
         clipChildren = false
         addView(fab, LayoutParams(fabPx, fabPx))
-        addView(hintView, LayoutParams(dp(64f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(hintView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    }
+
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
+        // 뒤로 가기 제스처나 노치와 겹치지 않게 기능 버튼을 그만큼 안쪽으로 둔다(너무 크면 32dp 까지만).
+        val g = insets.systemGestureInsets
+        val cut = insets.displayCutout
+        val side = if (rightSide) maxOf(g.right, cut?.safeInsetRight ?: 0) else maxOf(g.left, cut?.safeInsetLeft ?: 0)
+        val e = min(side.toFloat(), dp(32f))
+        if (e != edgeInset) { edgeInset = e; relayoutGeometry() }
+        return super.onApplyWindowInsets(insets)
     }
 
     private fun circle(fill: Int, stroke: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(1.5f).toInt(), stroke) }
@@ -104,6 +122,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             val tv = TextView(context).apply {
                 setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 2
+                // 글자가 길면 칸에 맞게 줄여 잘리지 않게 한다.
+                setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP)
                 isClickable = true; isFocusable = true; contentDescription = a.desc; visibility = View.GONE
                 elevation = dp(3f)
                 setOnClickListener { click(a) }
@@ -135,7 +155,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun openMenu() {
         if (items.isEmpty()) return
         open = true
-        fab.contentDescription = "기능 메뉴 닫기"; fab.text = "닫기"; fab.alpha = 1f
+        fab.contentDescription = "기능 메뉴 접기"; fab.text = LABEL_OPEN; fab.alpha = 1f
         hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         animateProgress(1f)
@@ -145,7 +165,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         if (!open) return
         open = false; dragging = false
         spin?.cancel()
-        fab.contentDescription = "기능 메뉴 열기"; fab.text = "기능"; fab.alpha = 0.78f
+        fab.contentDescription = "기능 메뉴 열기"; fab.text = LABEL_CLOSED; fab.alpha = 0.78f
         hintView.visibility = View.GONE
         animateProgress(0f)
     }
@@ -165,7 +185,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun click(a: DialAction) {
         if (!open) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (!a.keepOpen) { open = false; dragging = false; spin?.cancel(); fab.text = "기능"; fab.alpha = 0.78f; fab.contentDescription = "기능 메뉴 열기"; hintView.visibility = View.GONE; animateProgress(0f) }
+        if (!a.keepOpen) { open = false; dragging = false; spin?.cancel(); fab.text = LABEL_CLOSED; fab.alpha = 0.78f; fab.contentDescription = "기능 메뉴 열기"; hintView.visibility = View.GONE; animateProgress(0f) }
         when (a) {
             is DialAction.Keys -> host?.onKeys(a.keys)
             is DialAction.Toggle -> a.onToggle()
@@ -181,13 +201,17 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun relayoutGeometry() {
         val w = width; val h = height
         if (w <= 0 || h <= 0) return
-        cx = margin + fabPx / 2f; cy = h / 2f
-        fab.translationX = margin; fab.translationY = cy - fabPx / 2f
+        val edge = margin + edgeInset
+        cx = DialModel.fabCenterX(w, rightSide, edge + fabPx / 2f); cy = h / 2f
+        fab.translationX = cx - fabPx / 2f; fab.translationY = cy - fabPx / 2f
         val minR = fabPx / 2f + itemPx / 2f + dp(12f)
-        radius = DialModel.ringRadius(w, h, cx, itemPx.toFloat(), margin, dp(150f), minR) ?: minR
+        // 오른쪽 배치는 거울이므로 반대편 끝까지의 거리를 같은 식으로 계산한다.
+        radius = DialModel.ringRadius(w, h, if (rightSide) w - cx else cx, itemPx.toFloat(), margin, dp(150f), minR) ?: minR
         step = DialModel.stepDeg(radius, itemPx.toFloat(), dp(6f))
         visible = DialModel.visibleCount(items.size, step)
-        hintView.translationX = cx - dp(32f); hintView.translationY = cy + fabPx / 2f + dp(6f)
+        hintView.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val hw = hintView.measuredWidth.toFloat()
+        hintView.translationX = (cx - hw / 2f).coerceIn(margin, (w - hw - margin).coerceAtLeast(margin)); hintView.translationY = cy + fabPx / 2f + dp(8f)
         if (open) hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
         updatePositions()
         invalidate()
@@ -200,7 +224,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             if (progress <= 0f) { v.visibility = View.GONE; continue }
             val ang = DialModel.itemAngle(i, offset, n, step, visible)
             if (!DialModel.isVisible(ang, step)) { v.visibility = View.GONE; continue }
-            val rad = Math.toRadians(ang.toDouble())
+            val rad = Math.toRadians(DialModel.screenAngle(ang, rightSide).toDouble())
             val r = radius * progress
             v.translationX = (cx + r * cos(rad)).toFloat() - itemPx / 2f
             v.translationY = (cy + r * sin(rad)).toFloat() - itemPx / 2f
@@ -213,11 +237,16 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         super.onDraw(c)
         if (progress <= 0f || items.isEmpty()) return
         ringPaint.strokeWidth = itemPx + dp(14f)
-        ringPaint.alpha = (0x99 * progress).toInt()
+        ringPaint.alpha = (0xB3 * progress).toInt()
         val r = radius * progress
         arc.set(cx - r, cy - r, cx + r, cy + r)
         val half = DialModel.SPAN_DEG / 2f + step / 2f
-        c.drawArc(arc, -half, half * 2, false, ringPaint)
+        val start = if (rightSide) 180f - half else -half
+        // 어두운 배경에서도 링이 보이게 밝은 테두리를 먼저 깔고 그 위에 링을 그린다.
+        ringEdgePaint.strokeWidth = ringPaint.strokeWidth + dp(3f)
+        ringEdgePaint.alpha = (0x66 * progress).toInt()
+        c.drawArc(arc, start, half * 2, false, ringEdgePaint)
+        c.drawArc(arc, start, half * 2, false, ringPaint)
     }
 
     // ───────── 터치: 링 위에서 원호로 끌면 돌린다 ─────────
@@ -266,7 +295,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun rotateTo(e: MotionEvent) {
         if (hypot(e.x - cx, e.y - cy) < fabPx * 0.5f) return // 가운데 가까이는 각도가 불안정해 무시
         val th = theta(e.x, e.y)
-        val dDeg = DialModel.deltaDeg(lastTheta, th)
+        // 오른쪽 배치는 항목이 거울 각도에 있어 손가락이 도는 방향과 링이 도는 방향이 반대다.
+        val dDeg = DialModel.deltaDeg(lastTheta, th) * (if (rightSide) -1f else 1f)
         lastTheta = th
         val before = offset
         offset = DialModel.wrapOffset(DialModel.offsetAfterDrag(offset, dDeg, step), items.size)
@@ -303,6 +333,9 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     }
 
     companion object {
+        private const val LABEL_CLOSED = "기능"
+        private const val LABEL_OPEN = "접기"
+
         /** [className] 화면의 `companion` 에 `intent(Context, String)` 이 있고 매니페스트에 등록돼 있는지(없으면 항목을 숨긴다). */
         fun canOpen(ctx: Context, className: String): Boolean = runCatching { build(ctx, className, "x") != null }.getOrDefault(false)
 

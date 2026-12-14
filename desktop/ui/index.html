@@ -144,12 +144,6 @@
     <section id="transfers" class="view" hidden>
       <h2>전송·조작</h2>
       <p class="page-sub">폰과 주고받는 기능이 여기 모여 있어요.</p>
-      <div class="card" id="viewer-card">
-        <h3>폰 화면 보기·조작</h3>
-        <p class="note">같은 Wi-Fi로 연결된 내 폰의 화면을 이 노트북에서 보면서 마우스로 터치하듯 조작해요. 폰에서 한 번 허용(화면 공유 확인 창)을 눌러야 시작돼요. 폰 앱의 접근성 권한이 있어야 조작이 돼요. 창의 오른쪽 위 <b>✕ 종료</b>로 끝내요.</p>
-        <div id="viewer-peers" class="note">연결된 폰이 없어요.</div>
-        <p class="note" id="viewer-msg" role="status"></p>
-      </div>
       <div class="card" id="edge-card">
         <h3>웹 페이지를 폰으로 보내기</h3>
         <p class="note">Chrome·Edge 창을 마우스로 끌어 <b>화면 오른쪽 끝</b>에 닿게 하고(창이 20% 이상 나가게) 놓으면, 보던 탭의 주소를 폰으로 보내요. 끝에 닿으면 오른쪽에 파란 띠가 보여요. 주소만 보내고 본문·쿠키는 보내지 않아요.</p>
@@ -157,7 +151,7 @@
           <input type="checkbox" id="edge-switch" role="switch" disabled>
           <span class="switch-label"><b>밀어서 폰으로 넘기기</b> <span id="edge-state" class="note"></span></span>
         </label>
-        <details><summary>확장 설치(선택: 없어도 단축키와 끌기는 돼요)</summary><p class="note">탭 주소는 <b>LinkBridge 탭 알리미</b> 확장(Chrome·Edge)이 알려줘요. 설치(한 번): 주소창에 chrome://extensions(Edge는 edge://extensions) → 개발자 모드 켜기 → "압축해제된 확장 프로그램을 로드합니다" → 프로젝트의 extension/chromium 폴더 선택.</p></details>
+        <details><summary>확장(웹 조작·탭 알리미) 설치 (웹 조작을 쓰려면 필수 · 끌어서 보내기만 쓰면 선택)</summary><p class="note">탭 주소는 <b>확장(웹 조작·탭 알리미)</b>(Chrome·Edge)이 알려줘요. 확장 없이도 단축키와 끌기는 돼요. 설치(한 번): 아래 [폰이 브라우저 페이지를 조작하게 허용] 카드의 <b>확장 설치하는 방법</b>을 따라 하세요(설치한 LinkBridge 폴더 안 extension/chromium 폴더).</p></details>
         <p class="note"><b>단축키 Ctrl+Alt+P</b>: 브라우저를 앞에 두고 누르면 지금 보는 탭을 바로 폰으로 보내요(끌기가 안 될 때도 돼요).</p>
         <p class="note" id="edge-tab">확장 상태: 확인 중</p>
         <p class="note" id="edge-last" role="status"></p>
@@ -180,13 +174,37 @@
       </div>
       <div class="card" id="screen-card">
         <h3>폰이 이 노트북을 보고 조작하게 허용</h3>
-        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요.</p>
+        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요. 폰의 <b>[노트북 화면 보기]</b>, <b>[핸드폰 마우스]</b>, <b>[화면 나누기]</b>가 모두 이 스위치를 써요.</p>
         <label class="switch-row">
           <input type="checkbox" id="screen-switch" role="switch" disabled>
           <span class="switch-label"><b>폰이 화면 보기·조작 허용</b> <span id="screen-state" class="note"></span></span>
         </label>
         <p class="note" id="screen-active" role="status" hidden></p>
         <button id="screen-stop" class="secondary" hidden>지금 종료</button>
+      </div>
+      <div class="card" id="web-card">
+        <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
+        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 <b>확장(웹 조작·탭 알리미)</b>을 한 번 설치해야 해요.</p>
+        <p class="note warn"><b>주의:</b> 켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="web-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
+        </label>
+        <p class="note" id="web-ext" role="status"></p>
+        <p class="note" id="web-last" role="status"></p>
+        <details class="more" open><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
+          <ol class="help-list">
+            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
+            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
+            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 설치한 LinkBridge 폴더 안 <b>extension/chromium</b> 폴더를 골라요.</li>
+            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
+            <li>위의 <b>[폰이 웹 페이지 조작 허용]</b> 스위치를 켜요.</li>
+          </ol>
+          <p class="note">크롬이 "개발자 모드 확장 프로그램 사용 중지"를 물으면 <b>[취소]</b>를 눌러요.</p>
+          <p class="note">연결 암호: <input type="password" id="web-token" readonly size="34" aria-label="연결 암호" autocomplete="off"> <button id="web-token-show" class="secondary" aria-pressed="false">보기</button> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
+          <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
+          <p class="note" id="web-token-msg" role="status"></p>
+        </details>
       </div>
       <div class="card" id="notify-card">
         <h3>폰 알림 받기</h3>
@@ -196,26 +214,11 @@
           <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
         </label>
       </div>
-      <div class="card" id="web-card">
-        <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
-        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 LinkBridge 확장을 한 번 설치해야 해요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="web-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
-        </label>
-        <p class="note" id="web-ext" role="status"></p>
-        <p class="note" id="web-last" role="status"></p>
-        <details class="more"><summary>확장 설치하는 방법</summary>
-          <ol class="help-list">
-            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
-            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
-            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고 LinkBridge 폴더의 <b>extension/chromium</b> 폴더를 골라요.</li>
-            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
-          </ol>
-          <p class="note">연결 암호: <input type="text" id="web-token" readonly size="34" aria-label="연결 암호"> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
-          <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
-          <p class="note" id="web-token-msg" role="status"></p>
-        </details>
+      <div class="card" id="viewer-card">
+        <h3>폰 화면 보기·조작</h3>
+        <p class="note">같은 Wi-Fi로 연결된 내 폰의 화면을 이 노트북에서 보면서 마우스로 터치하듯 조작해요. 폰에서 한 번 허용(화면 공유 확인 창)을 눌러야 시작돼요. 폰 앱의 접근성 권한이 있어야 조작이 돼요. 창의 오른쪽 위 <b>✕ 종료</b>로 끝내요.</p>
+        <div id="viewer-peers" class="note">연결된 폰이 없어요.</div>
+        <p class="note" id="viewer-msg" role="status"></p>
       </div>
       <p class="note">파일·클립보드 보내기는 곧 지원돼요.</p>
     </section>

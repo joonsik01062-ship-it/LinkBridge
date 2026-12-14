@@ -62,6 +62,16 @@ class DialModelTest {
     }
 
     @Test
+    fun `오른쪽 배치는 링 각도를 좌우 거울로 뒤집고 위아래는 그대로 둔다`() {
+        near(DialModel.screenAngle(30f, false), 30f)
+        near(DialModel.screenAngle(0f, true), 180f)
+        near(DialModel.screenAngle(-75f, true), -105f) // 위쪽(−)은 위쪽에 남는다
+        near(DialModel.screenAngle(75f, true), 105f)
+        near(DialModel.fabCenterX(1000, true, 44f), 956f)
+        near(DialModel.fabCenterX(1000, false, 44f), 44f)
+    }
+
+    @Test
     fun `돌린 방향으로 항목이 따라오고 offset 은 항목 수 안으로 감긴다`() {
         near(DialModel.offsetAfterDrag(0f, 30f, 30f), -1f) // 손가락이 아래로 30° 돌면 항목이 한 칸 아래로(offset 감소)
         near(DialModel.wrapOffset(-1f, 12), 11f)

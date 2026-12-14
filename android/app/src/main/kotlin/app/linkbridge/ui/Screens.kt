@@ -30,10 +30,12 @@ fun TransferScreen() {
         PageSendCard()
         Text(stringResource(R.string.transfer_sec_view), style = MaterialTheme.typography.titleMedium)
         ScreenViewCard()
+        PhoneMouseCard()
+        LayoutCard()
         WebControlCard()
         Text(stringResource(R.string.transfer_sec_allow), style = MaterialTheme.typography.titleMedium)
         ScreenShareCard()
         Spacer(Modifier.height(4.dp))
-        Text("파일·클립보드 보내기는 곧 지원돼요.", style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.transfer_coming), style = MaterialTheme.typography.bodySmall)
     }
 }
