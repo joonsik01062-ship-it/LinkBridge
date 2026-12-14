@@ -13,6 +13,7 @@ pub mod notify_mirror;
 pub mod page_handoff;
 pub mod pair;
 pub mod peer;
+pub mod quick;
 pub mod relay;
 pub mod screen_codec;
 pub mod screen_source;

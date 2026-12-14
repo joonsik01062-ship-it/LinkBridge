@@ -17,6 +17,11 @@
       실기기 미검증: ACCESS_WIFI_STATE가 NSD/MulticastLock에 추가로 필요한지는 실기기에서 확인(OPEN_QUESTIONS).
     -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 속삭임 받아쓰기(도구 탭): 사용자가 [말하기]를 누를 때만 요청한다. 인식은 폰의 음성 인식 서비스가 하고 앱은 인식된 글만 노트북에 보낸다. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <!-- 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 소켓을 와이파이 네트워크에 묶고, 와이파이 변화를 지켜보기 위해(상시 연결 서비스·실험 화면) -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />

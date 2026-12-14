@@ -732,6 +732,24 @@
   loadWebToken();
   refreshWeb();
   setInterval(refreshWeb, 2000);
+  // ── 폰이 보낸 글·서명 그림 받기(빠른 전달) ──
+  async function refreshQuick() {
+    try {
+      const st = await invoke("quick_state");
+      const sw = $("quick-switch");
+      sw.disabled = false; sw.checked = st.enabled;
+      $("quick-state").textContent = st.enabled ? "켜짐" : "꺼짐";
+      $("quick-os").textContent = st.clip_supported ? "" : "이 컴퓨터에서는 그림 파일 저장만 돼요(클립보드·커서 입력은 Windows 노트북만).";
+      $("quick-last").textContent = st.last || "";
+    } catch (_) { $("quick-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("quick-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜 두는 동안 내 폰은 노트북에서 지금 선택된 창에 글자를 입력할 수 있고, 클립보드를 바꿀 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
+    try { await invoke("quick_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshQuick();
+  });
+  refreshQuick();
+  setInterval(refreshQuick, 2000);
   // ── 폰 알림 받기 ──
   async function refreshNotify() {
     try {

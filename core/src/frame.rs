@@ -82,6 +82,8 @@ pub enum MsgType {
     WebTabs = 0x0702,
     WebCmd = 0x0703,
     WebResult = 0x0704,
+    QuickSend = 0x0901,
+    QuickResult = 0x0902,
     ExtMessage = 0x0F01,
 }
 
@@ -143,6 +145,8 @@ impl MsgType {
             0x0702 => WebTabs,
             0x0703 => WebCmd,
             0x0704 => WebResult,
+            0x0901 => QuickSend,
+            0x0902 => QuickResult,
             0x0F01 => ExtMessage,
             _ => return None,
         })

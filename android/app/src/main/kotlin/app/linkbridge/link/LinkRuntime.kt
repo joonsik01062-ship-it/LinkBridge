@@ -307,6 +307,12 @@ object LinkRuntime {
     fun webSupported(deviceId: String): Boolean =
         engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features?.contains(app.linkbridge.core.WebMessages.FEATURE) == true
 
+    /** 직접 연결된 노트북이 빠른 전달(규격 2.11)을 받는가. (파일 저장만 되는가, 클립보드·커서 입력도 되는가) */
+    fun quickSupport(deviceId: String): Pair<Boolean, Boolean> {
+        val f = peerFeatures(deviceId) ?: return Pair(false, false)
+        return Pair(app.linkbridge.core.QuickMessages.FEATURE_FILE in f, app.linkbridge.core.QuickMessages.FEATURE_CLIP in f)
+    }
+
     /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
     fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
 
@@ -466,6 +472,7 @@ object LinkRuntime {
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
                     t in LinkFrames.LAYOUT -> LayoutClient.onFrame(id, t, b)
                     t in LinkFrames.WEB_IN -> { WebControlClient.onFrame(id, t, b); true }
+                    t in LinkFrames.QUICK_IN -> { QuickClient.onFrame(id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }
