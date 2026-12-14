@@ -34,6 +34,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     SCREEN_STATUS(0x0504), SCREEN_DATA(0x0505, true), INPUT_EVENT(0x0506),
     // 규격 2.1(초안 4): 설정 동기화·기기 상태. 인증 전에는 어느 상태에서도 허용하지 않는다(ConnState.allows).
     SETTINGS_SYNC(0x0601), SETTINGS_SYNC_RESULT(0x0602), DEVICE_STATUS(0x0610),
+    // 규격 2.9: 화면 나누기(창 배치). 0x0601·0x0602는 설정 동기화가 쓰므로 0x0603부터.
+    LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     EXT_MESSAGE(0x0F01);
 
     companion object {

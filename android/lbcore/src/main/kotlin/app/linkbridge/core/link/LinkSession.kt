@@ -52,11 +52,16 @@ object LinkFrames {
         MsgType.SCREEN_DATA, MsgType.INPUT_EVENT,
     )
 
+    /** 화면 나누기(창 배치, 규격 2.9): 직접 연결에서만. */
+    val LAYOUT: Set<MsgType> = setOf(
+        MsgType.LAYOUT_LIST_REQUEST, MsgType.LAYOUT_LIST, MsgType.LAYOUT_APPLY, MsgType.LAYOUT_RESULT, MsgType.LAYOUT_UNDO,
+    )
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT
 
 }
 

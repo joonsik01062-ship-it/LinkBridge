@@ -110,6 +110,15 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge.Share" />
 
+        <!-- 화면 나누기: 폰 화면에 칸을 그려 노트북 창을 배치한다. 세로·가로 모두, 화면 공유 세션은 필요 없다. -->
+        <activity
+            android:name=".LayoutActivity"
+            android:exported="false"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge.Share" />
+
         <!-- 노트북이 폰 화면을 볼 때: 안드로이드 화면 공유 허용 창(투명)과 캡처 서비스(mediaProjection). -->
         <activity
             android:name=".ScreenConsentActivity"

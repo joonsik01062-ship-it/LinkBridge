@@ -290,6 +290,10 @@ object LinkRuntime {
     /** 직접 연결된 기기에 화면 관련 프레임을 보낸다(블로킹일 수 있다: 메인 스레드에서 부르지 않는다). 직접 연결이 없으면 false. */
     fun sendScreenFrame(deviceId: String, type: MsgType, body: ByteArray): Boolean = engine?.manager?.sendFrame(deviceId, type, body) == true
 
+    /** 직접 연결된 노트북이 알린 기능 이름들(직접 연결이 없으면 null). 화면 나누기(`layout`)가 되는지 볼 때 쓴다. */
+    fun peerFeatures(deviceId: String): List<String>? =
+        engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features
+
     /** 연결된 모든 노트북에 작은 메시지(알림 등)를 보낸다: 직접 연결이 있으면 그쪽으로, 없으면 인터넷 중계로. 보낸 노트북 수를 돌려준다. */
     fun sendSmallToAll(type: MsgType, body: ByteArray): Int = engine?.sendSmallToAll(type, body) ?: 0
 
@@ -456,6 +460,7 @@ object LinkRuntime {
                     t == MsgType.SCREEN_START_REQUEST || t == MsgType.INPUT_EVENT -> ScreenSource.onFrame(app, id, t, b)
                     t == MsgType.SCREEN_STOP -> { ScreenViewer.onFrame(id, t, b); ScreenSource.onFrame(app, id, t, b) }
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
+                    t in LinkFrames.LAYOUT -> LayoutClient.onFrame(id, t, b)
                     else -> sender.onFrame(id, t, h, b)
                 }
             }
