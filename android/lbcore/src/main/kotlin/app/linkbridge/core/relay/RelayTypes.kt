@@ -137,6 +137,10 @@ object RelayRoutes {
         MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS, MsgType.SCREEN_DATA, MsgType.INPUT_EVENT,
         MsgType.LAYOUT_LIST_REQUEST, MsgType.LAYOUT_LIST, MsgType.LAYOUT_APPLY, MsgType.LAYOUT_RESULT, MsgType.LAYOUT_UNDO, // 화면 나누기: 직접 연결만
         MsgType.WEB_TABS_REQUEST, MsgType.WEB_TABS, MsgType.WEB_CMD, MsgType.WEB_RESULT, // 웹 조작(규격 2.9): 직접 연결만
+        // 제작팀 B(규격 2.20): 지킴이·상태·지문 열쇠. 클립보드·주소·프로세스 이름이 오가므로 같은 Wi-Fi 직접 연결만.
+        MsgType.GUARD_CMD, MsgType.GUARD_STATE, MsgType.WATCH_CMD, MsgType.WATCH_STATE, MsgType.PERF_CMD, MsgType.PERF_STATE,
+        MsgType.POWER_CMD, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_STATE, MsgType.FOCUS_CTL,
+        MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_DECISION, MsgType.APPROVAL_CANCEL,
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

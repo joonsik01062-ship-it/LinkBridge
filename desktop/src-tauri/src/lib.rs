@@ -23,6 +23,7 @@ mod edge;
 mod layout;
 mod notify;
 mod screen;
+mod tools_b;
 mod viewer;
 mod web;
 
@@ -45,6 +46,8 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 노트북 지킴이·상태 기능(제작팀 B). 허용 스위치는 모두 기본 꺼짐.
+    tools_b: Arc<lb_net::tools_b::ToolsService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -263,6 +266,8 @@ struct Settings {
     web_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
+    /// 제작팀 B 도구 허용 스위치(지킴이·끝나면 알림·진단·배터리·집중·지문 열쇠). 기본 모두 꺼짐.
+    tools_b: lb_net::tools_b::Allow,
 }
 
 impl Default for Settings {
@@ -276,6 +281,7 @@ impl Default for Settings {
             notify_enabled: true,
             web_enabled: false,
             web_token: String::new(),
+            tools_b: lb_net::tools_b::Allow::default(),
         }
     }
 }
@@ -1042,7 +1048,13 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
+            let tools_b = tools_b::start(
+                app.handle().clone(),
+                link.settings().tools_b,
+                edge.bridge.clone(),
+            );
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                tools_b::handler(&tools_b),
                 web::handler(&web),
                 viewer.svc.clone(),
                 handoff.clone(),
@@ -1062,6 +1074,7 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                tools_b,
                 toasts,
                 direct_handler,
             });
@@ -1164,6 +1177,11 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        tools_b::tools_b_state,
+        tools_b::tools_b_set,
+        tools_b::tools_b_focus_end,
+        tools_b::tools_b_approval_test,
+        tools_b::tools_b_approval_cancel,
         app_os,
         dev_tools_enabled
     ]);
@@ -1211,6 +1229,11 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        tools_b::tools_b_state,
+        tools_b::tools_b_set,
+        tools_b::tools_b_focus_end,
+        tools_b::tools_b_approval_test,
+        tools_b::tools_b_approval_cancel,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

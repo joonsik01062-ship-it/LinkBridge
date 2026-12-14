@@ -26,6 +26,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 지문 열쇠(제작팀 B): 노트북 승인 요청을 지문으로 확인한다. 지문 정보는 폰 밖으로 나가지 않는다. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- 옆 손잡이(다른 앱 위에 얇은 막대)를 띄우기 위해. 설정에서 손잡이를 켤 때 사용자가 직접 허용한다. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -110,6 +112,18 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.LinkBridge" />
+
+        <!-- 지문 열쇠: 노트북 앱의 승인 요청을 보여 주고 지문(BiometricPrompt)으로 승인한다. 잠금 화면 위에도 뜬다. -->
+        <activity
+            android:name=".ToolsApprovalActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge" />
+        <!-- 지킴이 알림의 [잠금 취소] 버튼. -->
+        <receiver
+            android:name=".link.ToolsBActionReceiver"
+            android:exported="false" />
 
         <!-- 핸드폰 마우스: 화면을 검게 하고 폰을 터치패드로 쓴다. 세로·가로 전환 가능, 화면을 떠나면 세션을 끝낸다. -->
         <activity

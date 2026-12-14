@@ -61,11 +61,20 @@ object LinkFrames {
     val WEB_OUT: Set<MsgType> = setOf(MsgType.WEB_TABS_REQUEST, MsgType.WEB_CMD)
     val WEB_IN: Set<MsgType> = setOf(MsgType.WEB_TABS, MsgType.WEB_RESULT)
 
+    /** 노트북 지킴이·상태(제작팀 B, 규격 2.20): 폰이 보내는 요청·결정과 노트북이 보내는 상태·경보. 직접 연결에서만. */
+    val TOOLS_B_OUT: Set<MsgType> = setOf(
+        MsgType.GUARD_CMD, MsgType.WATCH_CMD, MsgType.PERF_CMD, MsgType.POWER_CMD, MsgType.FOCUS_STATE, MsgType.APPROVAL_DECISION,
+    )
+    val TOOLS_B_IN: Set<MsgType> = setOf(
+        MsgType.GUARD_STATE, MsgType.WATCH_STATE, MsgType.PERF_STATE, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_CTL,
+        MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_CANCEL,
+    )
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + TOOLS_B_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + TOOLS_B_IN
 
 }
 
