@@ -30,6 +30,13 @@ pub use audio::{
     start_loopback, to_f32, LoopFormat, Loopback, OnEnd, OnSamples, SampleKind, AUDIO_SUPPORTED,
 };
 
+/// 지킴이·상태 기능용 전원·잠금·프로세스(Windows만 동작).
+mod sys;
+pub use sys::{
+    close_process_windows, list_processes, lock_workstation, power_status, terminate_process,
+    PowerStatus, ProcInfo,
+};
+
 /// 창 나누기용 창·모니터 조회와 배치(Windows만 동작).
 mod wins;
 pub use wins::{

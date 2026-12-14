@@ -140,6 +140,10 @@ object RelayRoutes {
         MsgType.QUICK_SEND, MsgType.QUICK_RESULT, // 빠른 전달(규격 2.11): 직접 연결만
         MsgType.AUDIO_START_REQUEST, MsgType.AUDIO_START_ACCEPT, MsgType.AUDIO_STOP, MsgType.AUDIO_DATA, MsgType.AUDIO_STATE, // 소리 넘겨받기: 직접 연결만(중계 금지)
         MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_WANT, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE, MsgType.VAULT_RESTORE_RESULT, // 안전 금고(규격 2.11): 직접 연결만
+        // 제작팀 B(규격 2.20): 지킴이·상태·지문 열쇠. 클립보드·주소·프로세스 이름이 오가므로 같은 Wi-Fi 직접 연결만.
+        MsgType.GUARD_CMD, MsgType.GUARD_STATE, MsgType.WATCH_CMD, MsgType.WATCH_STATE, MsgType.PERF_CMD, MsgType.PERF_STATE,
+        MsgType.POWER_CMD, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_STATE, MsgType.FOCUS_CTL,
+        MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_DECISION, MsgType.APPROVAL_CANCEL,
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

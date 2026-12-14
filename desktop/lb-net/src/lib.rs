@@ -22,6 +22,7 @@ pub mod screen_viewer;
 pub mod store;
 pub mod tab_bridge;
 pub mod tls;
+pub mod tools_b;
 pub mod vault;
 pub mod web_control;
 

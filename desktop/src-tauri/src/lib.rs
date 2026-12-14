@@ -25,6 +25,7 @@ mod layout;
 mod notify;
 mod quick;
 mod screen;
+mod tools_b;
 mod vault;
 mod viewer;
 mod web;
@@ -54,6 +55,8 @@ struct PairApp {
     audio: Arc<lb_net::audio_cast::AudioCastService>,
     /// 과제 안전 금고(기본 꺼짐).
     vault: Arc<lb_net::vault::VaultService>,
+    /// 노트북 지킴이·상태 기능(제작팀 B). 허용 스위치는 모두 기본 꺼짐.
+    tools_b: Arc<lb_net::tools_b::ToolsService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -279,6 +282,8 @@ struct Settings {
     /// 안전 금고: 켜짐 여부(기본 꺼짐)와 지킬 폴더(사용자가 입력해 검사를 통과한 경로).
     vault_enabled: bool,
     vault_root: String,
+    /// 제작팀 B 도구 허용 스위치(지킴이·끝나면 알림·진단·배터리·집중·지문 열쇠). 기본 모두 꺼짐.
+    tools_b: lb_net::tools_b::Allow,
 }
 
 impl Default for Settings {
@@ -296,6 +301,7 @@ impl Default for Settings {
             audio_enabled: false,
             vault_enabled: false,
             vault_root: String::new(),
+            tools_b: lb_net::tools_b::Allow::default(),
         }
     }
 }
@@ -1070,11 +1076,17 @@ pub fn run() {
                 link.settings().vault_enabled,
                 &link.settings().vault_root,
             );
+            let tools_b = tools_b::start(
+                app.handle().clone(),
+                link.settings().tools_b,
+                edge.bridge.clone(),
+            );
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
-                audio::handler(&audio),
+                tools_b::handler(&tools_b),
                 web::handler(&web),
                 quick::handler(&quick),
                 vault::handler(&vault),
+                audio::handler(&audio),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1096,6 +1108,7 @@ pub fn run() {
                 quick,
                 audio,
                 vault,
+                tools_b,
                 toasts,
                 direct_handler,
             });
@@ -1207,6 +1220,11 @@ pub fn run() {
         vault::vault_set_enabled,
         vault::vault_set_root,
         vault::vault_clear_root,
+        tools_b::tools_b_state,
+        tools_b::tools_b_set,
+        tools_b::tools_b_focus_end,
+        tools_b::tools_b_approval_test,
+        tools_b::tools_b_approval_cancel,
         app_os,
         dev_tools_enabled
     ]);
@@ -1263,6 +1281,11 @@ pub fn run() {
         vault::vault_set_enabled,
         vault::vault_set_root,
         vault::vault_clear_root,
+        tools_b::tools_b_state,
+        tools_b::tools_b_set,
+        tools_b::tools_b_focus_end,
+        tools_b::tools_b_approval_test,
+        tools_b::tools_b_approval_cancel,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

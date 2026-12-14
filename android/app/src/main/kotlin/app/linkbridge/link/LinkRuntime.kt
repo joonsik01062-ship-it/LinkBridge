@@ -465,8 +465,10 @@ object LinkRuntime {
                 }
             }
             VaultClient.ensureTicker(app)
+            ToolsBHub.start(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
+                    t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
                     t == MsgType.SCREEN_START_REQUEST || t == MsgType.INPUT_EVENT -> ScreenSource.onFrame(app, id, t, b)
                     t == MsgType.SCREEN_STOP -> { ScreenViewer.onFrame(id, t, b); ScreenSource.onFrame(app, id, t, b) }

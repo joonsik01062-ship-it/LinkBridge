@@ -197,6 +197,20 @@
 | 0x0B05 | VAULT_DATA | 제어 | 노트북 -> 폰 | 버전 내용(base64, 40 KiB 이하, 2.12) |
 | 0x0B06 | VAULT_RESTORE | 제어 | 폰 -> 노트북 | 복원 요청: 이름과 내용을 보내 '복원본' 폴더에 새 파일로(2.12) |
 | 0x0B07 | VAULT_RESTORE_RESULT | 제어 | 노트북 -> 폰 | 복원 결과(2.12) |
+| 0x0A01 | GUARD_CMD | 제어 | 폰 -> 노트북 | 지킴이 켜기·끄기·잠금 취소·상태(2.20) |
+| 0x0A02 | GUARD_STATE | 제어 | 노트북 -> 폰 | 지킴이 상태·경보(2.20) |
+| 0x0A11 | WATCH_CMD | 제어 | 폰 -> 노트북 | 끝나면 알림 지정·해제·프로그램 목록(2.20) |
+| 0x0A12 | WATCH_STATE | 제어 | 노트북 -> 폰 | 감시 목록 또는 끝남 알림(2.20) |
+| 0x0A21 | PERF_CMD | 제어 | 폰 -> 노트북 | 느린 노트북 진단·프로그램 닫기/종료(2.20) |
+| 0x0A22 | PERF_STATE | 제어 | 노트북 -> 폰 | 진단 목록·종료 결과(2.20) |
+| 0x0A31 | POWER_CMD | 제어 | 폰 -> 노트북 | 배터리 상태 요청·구독·구조대 신청(2.20) |
+| 0x0A32 | POWER_STATE | 제어 | 노트북 -> 폰 | 배터리 상태(2.20) |
+| 0x0A33 | RESCUE_DATA | 제어 | 노트북 -> 폰 | 배터리 구조대 내용(클립보드·주소, 2.20) |
+| 0x0A41 | FOCUS_STATE | 제어 | 폰 -> 노트북 | 집중 모드 켜짐·꺼짐 신호(2.20) |
+| 0x0A42 | FOCUS_CTL | 제어 | 노트북 -> 폰 | 집중 모드 확인·노트북에서 끝내기(2.20) |
+| 0x0A51 | APPROVAL_REQUEST | 제어 | 노트북 -> 폰 | 지문 승인 요청(2.20) |
+| 0x0A52 | APPROVAL_DECISION | 제어 | 폰 -> 노트북 | 승인·거절(2.20) |
+| 0x0A53 | APPROVAL_CANCEL | 제어 | 노트북 -> 폰 | 승인 요청 취소·만료(2.20) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -234,6 +248,7 @@
 
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `guard`·`watch`·`perf`·`power`·`focus`·`approve`(2.20)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -491,6 +506,37 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - 폰 화면 보기·마우스 세션과 **독립**이다(화면 세션이 필요 없고 서로 막지 않는다).
 - 요청 속도: LIST·APPLY·UNDO를 합쳐 분당 30회.
 - 메시지 번호: 0x0601·0x0602는 설정 동기화가 이미 쓰므로 이 기능은 0x0603~0x0607을 쓴다(0x0608~0x060F 예약, 화면 나누기 상태 알림용).
+
+### 2.20 노트북 지킴이·상태 (제작팀 B; 번호 0x0A01~0x0A53, 같은 Wi-Fi 직접 연결만)
+지킴이, 끝나면 알림, 느린 노트북 진단, 배터리 구조대·조건 예약, 뒤집기 집중 모드, 지문 열쇠. 번호 대역 **0x0A00~0x0AFF**(제작팀 B). 모든 메시지는 제어 채널, 인증된 `lb/1` 연결에서만이며 **중계로 보내지 않는다**(클립보드·주소·프로그램 이름이 오가므로. `ERR_ROUTE_NOT_ALLOWED`). 응답 비트·`in_reply_to`는 쓰지 않고 `req` 문자열(64자까지)로 짝을 맞춘다(노트북이 먼저 보내는 알림은 `req`가 `null`). 본문은 JSON 객체, 모르는 필드는 무시(1.6). **기능마다 노트북 앱의 허용 스위치(기본 꺼짐)가 있고, 꺼져 있으면 `{"req":…, "ok":false, "error":"disabled"}`로 답한다.** 스위치가 꺼져 있어도 `features`에는 넣는다(폰이 이유를 알려 줄 수 있게). 공통 오류 `error`: `disabled`·`unsupported`(이 OS 미지원)·`rate_limited`(분당 120개)·`invalid`.
+
+`features`: `guard`·`perf`·`power`(Windows 노트북만), `watch`(다운로드 감시는 어느 OS나, 프로그램 감시는 Windows만)·`focus`·`approve`(어느 OS나).
+
+| 유형 | 방향 | 본문 |
+|---|---|---|
+| GUARD_CMD (0x0A01) | 폰 -> 노트북 | `req`, `cmd`(`arm`·`disarm`·`cancel`·`status`). `arm`이면 `mouse`·`power`·`lock`(불리언, 기본 참; 마우스·전원 중 하나는 참), `sens`(1 둔함~3 예민, 기본 2) |
+| GUARD_STATE (0x0A02) | 노트북 -> 폰 | `req`(알림이면 `null`), `ok`, 실패면 `error`. 성공이면 `armed`, `mouse`, `power`, `lock`, `sens`, `power_watch`(충전선 감지가 실제로 동작하는가: 켤 때 충전 중이었을 때만), `alarms`(켠 뒤 경보 수), `alarm`(`null` 또는 `{kind: "mouse"\|"power", locked, lock_in_ms}`) |
+| WATCH_CMD (0x0A11) | 폰 -> 노트북 | `req`, `cmd`: `list`(실행 중 프로그램 목록)·`add_proc`(`name`)·`add_downloads`·`remove`(`id`)·`status` |
+| WATCH_STATE (0x0A12) | 노트북 -> 폰 | `req`, `ok`, `watches`(`[{id, kind: "proc"\|"downloads", name?, secs}]`), `list`이면 `procs`(`[{name, count, mem_mb}]` 최대 40개, 메모리 큰 순, 시스템 프로그램 제외). 알림: `req`=`null`, `event`(`{id, kind, name, secs}` 프로그램 끝남 / `{id, kind:"downloads", name, size}` 새 파일 완성) |
+| PERF_CMD (0x0A21) | 폰 -> 노트북 | `req`, `cmd`: `list` 또는 `kill`(`name`, `force`: 거짓=창에 닫기 요청, 참=강제 종료) |
+| PERF_STATE (0x0A22) | 노트북 -> 폰 | `list`: `ok`, `load`(전체 CPU %), `mem_total_mb`, `can_kill`, `procs`(`[{name, count, cpu, mem_mb, protected}]` 최대 16개, CPU 큰 순). `kill`: `ok`, `cmd:"kill"`, `name`, `mode`(`close`·`force`), `requested`, `no_window`(닫을 창이 없던 수), `failed`. 실패 `error`: `kill_disabled`·`protected`·`list_first`·`not_running`·`rate_limited` |
+| POWER_CMD (0x0A31) | 폰 -> 노트북 | `req`, `cmd`: `get`·`sub`(`push`: 변화 알림 받기, `rescue`: 구조대 신청)·`unsub`. `sub`는 150초 동안 유효하므로 폰이 60초마다 다시 보낸다 |
+| POWER_STATE (0x0A32) | 노트북 -> 폰 | `req`, `ok`, `percent`(0~100 또는 `null`), `ac`(전원선 연결 또는 `null`), `charging`, `battery`(배터리가 있는가), `rescue_allowed`, `rescue`(이 기기의 구조대 신청이 받아들여졌는가). 구독 중이면 바뀔 때와 60초마다 `req=null`로 보낸다 |
+| RESCUE_DATA (0x0A33) | 노트북 -> 폰 | `id`(영문·숫자·`-_`, 40자까지), `at_ms`, `percent`, `clipboard`(20,000자까지 또는 `null`), `tabs`(`[{title, url}]` 30개까지; `url`은 도메인+경로로 `?` 뒤는 없다), `windows`(열린 브라우저 창 제목 20개까지) |
+| FOCUS_STATE (0x0A41) | 폰 -> 노트북 | `active`(불리언), `elapsed_s`. 켜져 있는 동안 10초마다 다시 보낸다(하트비트) |
+| FOCUS_CTL (0x0A42) | 노트북 -> 폰 | `cmd:"ack"`(`ok`, 실패면 `error`) 또는 `cmd:"end"`(노트북 사용자가 끝냄) |
+| APPROVAL_REQUEST (0x0A51) | 노트북 -> 폰 | `id`, `kind`(`linkbridge`), `title`(60자), `detail`(200자), `expires_s`(30) |
+| APPROVAL_DECISION (0x0A52) | 폰 -> 노트북 | `id`, `decision`(`approve`·`deny`). 승인은 폰이 지문 확인에 성공한 뒤에만 보낸다 |
+| APPROVAL_CANCEL (0x0A53) | 노트북 -> 폰 | `id`, `reason`(`cancelled`·`expired`) |
+
+**규칙**
+- 보안: 등록 기기만, 허용 스위치(기본 꺼짐), 연결 안 된 폰에는 아무것도 보내지 않는다. 내용(클립보드·파일 이름·창 제목)은 노트북 로그·화면 기록에 남기지 않는다.
+- 지킴이: 켠 뒤 2초는 기준 위치를 잡는 시간(감지 안 함). 마우스는 기준에서 한계(둔함 80·보통 30·예민 10 픽셀)보다 멀어지면, 전원은 켤 때 `ac=true`였다가 `false`가 되면 경보 한 번(경보 뒤 10초는 다시 울리지 않음). `lock`이 참이면 경보 3초 뒤 노트북을 잠그고, 폰이 그 안에 `cancel`을 보내면 잠그지 않는다. **경보를 폰에 보내지 못하면(연결 끊김) 바로 잠근다.** 끄기는 폰(`disarm`)이며 노트북 허용 스위치를 끄면 지킴이도 꺼진다.
+- 끝나면 알림: 프로그램은 이름(대소문자 무시)이 같은 프로세스가 모두 사라지면 한 번 알리고 목록에서 지운다(최대 5개). 목록에 없는 이름·시스템 핵심 프로그램은 거절. 다운로드 폴더(사용자 폴더의 `Downloads`)는 지정할 때 있던 파일을 알리지 않고, 임시 확장자(`.crdownload`·`.part`·`.tmp`·`.download` 등)와 점으로 시작하는 파일을 무시하며, 크기·수정 시각이 2초 간격으로 두 번 같아야 "완성"으로 한 번만 알린다. 종료 코드(오류로 끝났는지)는 알 수 없다.
+- 진단·종료: CPU%는 1초 간격 두 표본의 CPU 시간 차이를 논리 코어 수로 나눈 값이다. `kill`은 **직전 `list`(10분 안)에 있던 이름만** 받고, 시스템 핵심 목록(`lsass.exe`·`csrss.exe`·`svchost.exe`·`explorer.exe` 등)과 LinkBridge 자신은 거절(`protected`). 허용 스위치는 진단(`perf`)과 종료(`kill`)가 따로이고 종료는 분당 10회까지. 노트북 화면에 "폰에서 'X' 종료를 요청했어요"가 남고 창이 앞으로 나온다.
+- 배터리: `percent < 5`이고 전원선이 없고 충전 중이 아닐 때 구조대를 신청한 기기에 `RESCUE_DATA`를 **한 번** 보낸다. 폰에 닿지 않으면 10초마다 최대 10분 다시 시도한다(노트북 디스크에는 저장하지 않는다). 10% 이상이 되거나 충전하면 다시 무장한다. 조건 예약은 폰이 `POWER_STATE`로 평가한다(노트북에는 조건이 없다).
+- 집중 모드: 노트북은 `FOCUS_STATE.active`를 받으면 노트북 앱 안의 폰 알림 보여 주기를 멈추고, `false`거나 **30초 동안 신호가 없으면** 되살린다(연결 끊김 포함). 운영체제 알림은 건드리지 않는다.
+- 지문 열쇠: 요청은 30초 뒤 만료되고(노트북이 `APPROVAL_CANCEL(expired)`), 요청을 받은 기기의 답만 한 번 받는다. 승인된 경우에만 노트북이 등록해 둔 동작을 실행한다(거절·만료·취소면 버린다). 동시 대기 3개까지.
 
 
 ---
@@ -1702,6 +1748,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
+| 2026-12-14 | 노트북 지킴이·상태 추가(제작팀 B): 2.20, 0x0A01~0x0A53(직접 연결만), `features`에 `guard`·`watch`·`perf`·`power`·`focus`·`approve` |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)

@@ -33,6 +33,8 @@ const MAX_PER_MIN: usize = 30;
 
 pub struct NotifyService {
     enabled: AtomicBool,
+    /// 집중 모드(제작팀 B) 동안 잠시 멈춤. 켜짐·꺼짐 설정과 별개라 끝나면 원래대로 돌아온다.
+    paused: AtomicBool,
     events: Arc<dyn NotifyEvents>,
     recent: Mutex<VecDeque<Instant>>,
     seen: Mutex<VecDeque<String>>,
@@ -57,6 +59,7 @@ impl NotifyService {
     pub fn new(enabled: bool, events: Arc<dyn NotifyEvents>) -> Arc<Self> {
         Arc::new(NotifyService {
             enabled: AtomicBool::new(enabled),
+            paused: AtomicBool::new(false),
             events,
             recent: Mutex::new(VecDeque::new()),
             seen: Mutex::new(VecDeque::new()),
@@ -72,12 +75,21 @@ impl NotifyService {
         self.enabled.load(Ordering::Relaxed)
     }
 
+    /// 집중 모드가 노트북 앱 안의 알림 보여 주기를 멈추게/되살리게 한다(받은 알림은 버린다).
+    pub fn set_paused(&self, on: bool) {
+        self.paused.store(on, Ordering::Relaxed);
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
     pub fn shown(&self) -> u64 {
         *lock(&self.shown)
     }
 
     fn handle(&self, device_id: &str, v: &Value, now: i64) {
-        if !self.enabled() {
+        if !self.enabled() || self.paused() {
             return;
         }
         let s = |k: &str| v.get(k).and_then(Value::as_str);
@@ -208,5 +220,16 @@ mod tests {
             s.handle("d", &body(&format!("n{i}"), i), i);
         }
         assert_eq!(lock(&r.0).len(), MAX_PER_MIN);
+    }
+
+    #[test]
+    fn paused_drops_then_resumes() {
+        let (s, r) = svc(true);
+        s.set_paused(true);
+        s.handle("d", &body("p1", 7), 7);
+        assert!(lock(&r.0).is_empty());
+        s.set_paused(false);
+        s.handle("d", &body("p2", 8), 8);
+        assert_eq!(lock(&r.0).len(), 1);
     }
 }
