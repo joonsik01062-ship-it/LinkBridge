@@ -45,6 +45,7 @@ fun ScreenViewCard() {
                 enabled = direct != null,
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(R.string.touchpad_start)) }
+            Text(stringResource(R.string.dial_hint_line), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

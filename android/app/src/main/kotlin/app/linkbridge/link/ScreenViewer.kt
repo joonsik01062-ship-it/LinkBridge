@@ -44,6 +44,9 @@ object ScreenViewer {
 
     fun attach(l: Listener?) { listener = l }
 
+    /** [l] 이 지금 듣는 쪽일 때만 떼어 낸다(화면 이동 때 새 화면이 이미 붙어 있으면 건드리지 않는다). */
+    fun detach(l: Listener) { if (listener === l) listener = null }
+
     /** 시작 요청을 보낸다. 이미 세션이 있으면 false. 8초 안에 수락이 없으면 `timeout`으로 끝낸다. */
     fun start(device: String, control: Boolean, l: Listener, video: Boolean = true): Boolean {
         if (sessionId != null) return false

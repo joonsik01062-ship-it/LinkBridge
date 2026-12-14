@@ -1,0 +1,172 @@
+package app.linkbridge.ui
+
+import app.linkbridge.core.Json
+import app.linkbridge.core.ScreenMessages
+import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** 키 한 번(이름 + 수정 키). 이름·수정 키는 규격 2.7 의 것(`Escape`, `c`, `ctrl` …). */
+data class KeySpec(val key: String, val mods: List<String> = emptyList()) {
+    fun event(): Json.Obj = ScreenMessages.key(key, mods)
+}
+
+/**
+ * 다이얼 항목. 화면 밖 일(전송)은 [DialMenuView.Host] 가 처리하고, 이 클래스는 "무엇을 할지"만 가진다.
+ * [keepOpen] 이 true 이면 누른 뒤에도 링이 닫히지 않는다(옵션 토글).
+ */
+sealed class DialAction(val id: String, val label: () -> String, val desc: String, val keepOpen: Boolean = false) {
+    /** 키 입력 묶음을 노트북에 보낸다. */
+    class Keys(id: String, label: String, desc: String, val keys: List<KeySpec>) : DialAction(id, { label }, desc)
+
+    /** 화면 안 기능을 켜고 끈다(또는 돌려 바꾼다). [checked] 가 true 면 켜진 모양으로 그린다. */
+    class Toggle(id: String, label: () -> String, desc: String, val checked: () -> Boolean, val onToggle: () -> Unit, keepOpen: Boolean = true) :
+        DialAction(id, label, desc, keepOpen)
+
+    /** 한 번 실행하는 화면 안 기능(종료 등). */
+    class Run(id: String, label: String, desc: String, val run: () -> Unit) : DialAction(id, { label }, desc)
+
+    /** 다른 기능 화면으로 이동. [className] 은 전체 이름. 클래스가 없으면 목록에서 빠진다. */
+    class Open(id: String, label: String, desc: String, val className: String) : DialAction(id, { label }, desc)
+}
+
+/** 다이얼 계산(그림·터치와 분리한 순수 계산이라 JVM 에서 시험한다). 각도는 도(°), 화면 좌표 기준(오른쪽 0°, 아래쪽 +90°). */
+object DialModel {
+    /** 링에 보이는 호의 펼침(°): 가운데를 0°로 위아래 반쪽씩. */
+    const val SPAN_DEG = 150f
+    const val MAX_VISIBLE = 6
+
+    /** 각도를 (-180, 180] 로. */
+    fun norm180(a: Float): Float {
+        var r = a % 360f
+        if (r > 180f) r -= 360f
+        if (r <= -180f) r += 360f
+        return r
+    }
+
+    /** 손가락이 중심 주위를 돈 각도 변화(°). 경계(±180°)를 넘어도 짧은 쪽으로. */
+    fun deltaDeg(prev: Float, cur: Float): Float = norm180(cur - prev)
+
+    /** 점 (x, y) 의 중심 (cx, cy) 기준 각도(°). */
+    fun angleDeg(x: Float, y: Float, cx: Float, cy: Float): Float = (Math.toDegrees(kotlin.math.atan2((y - cy).toDouble(), (x - cx).toDouble()))).toFloat()
+
+    /**
+     * 항목 사이 각도(°). 지름 [itemPx] + 틈 [gapPx] 만큼 겹치지 않으려면 필요한 각도와 `SPAN/(MAX-1)` 중 큰 쪽.
+     * 반지름이 너무 작아 어떤 각도로도 안 겹칠 수 없으면 90°.
+     */
+    fun stepDeg(radiusPx: Float, itemPx: Float, gapPx: Float): Float {
+        val half = (itemPx + gapPx) / (2f * radiusPx)
+        val need = if (half >= 1f) 90f else (2.0 * asin(half.toDouble()) * 180.0 / PI).toFloat()
+        return max(need, SPAN_DEG / (MAX_VISIBLE - 1))
+    }
+
+    /** 한 번에 보이는 개수(최대 [MAX_VISIBLE]). */
+    fun visibleCount(total: Int, stepDeg: Float): Int = min(total, min(MAX_VISIBLE, floor(SPAN_DEG / stepDeg).toInt() + 1)).coerceAtLeast(0)
+
+    /**
+     * 항목 [index] 의 링 위 각도(°, 가운데 0°). [offset] 은 "맨 위(−) 쪽에 오는 항목 번호"(소수 가능).
+     * 항목이 [total] 개로 돌아 이어지므로 결과는 `[-total*step/2, total*step/2)` 로 접어 넣는다.
+     * [offset] 이 정수 k 이면 항목 k 는 첫 슬롯(−SPAN/2)에 놓인다.
+     */
+    fun itemAngle(index: Int, offset: Float, total: Int, stepDeg: Float, visible: Int): Float {
+        // 전부 한 번에 보이면 돌지 않고 가운데에 모아 둔다.
+        if (total <= visible) return (index - (total - 1) / 2f) * stepDeg
+        val first = -(visible - 1) * stepDeg / 2f
+        val ring = total * stepDeg
+        var a = first + (index - offset) * stepDeg
+        // 가운데 0° 를 기준으로 [-ring/2, ring/2) 로 접는다.
+        a %= ring
+        if (a >= ring / 2f) a -= ring
+        if (a < -ring / 2f) a += ring
+        return a
+    }
+
+    /** 이 각도의 항목이 보이는가(호 안). 가장자리 반 칸은 흐리게 보이므로 반 칸 여유를 둔다. */
+    fun isVisible(angle: Float, stepDeg: Float): Boolean = kotlin.math.abs(angle) <= SPAN_DEG / 2f + stepDeg / 2f
+
+    /** 가장자리로 갈수록 흐려지는 투명도(0..1). */
+    fun alphaFor(angle: Float, stepDeg: Float): Float {
+        val edge = SPAN_DEG / 2f
+        val a = kotlin.math.abs(angle)
+        if (a <= edge) return 1f
+        return (1f - (a - edge) / (stepDeg / 2f)).coerceIn(0f, 1f)
+    }
+
+    /** 손가락 각도 변화 [deltaDeg] 만큼 링을 돌렸을 때의 새 offset(손가락 방향으로 항목이 따라온다). */
+    fun offsetAfterDrag(offset: Float, deltaDeg: Float, stepDeg: Float): Float = offset - deltaDeg / stepDeg
+
+    /** offset 을 [0, total) 로. */
+    fun wrapOffset(offset: Float, total: Int): Float {
+        if (total <= 0) return 0f
+        var o = offset % total
+        if (o < 0) o += total
+        return o
+    }
+
+    /** 손을 뗄 때 멈출 곳: 속도(항목/초)를 조금 반영해 가장 가까운 정수 칸. */
+    fun snapTarget(offset: Float, velocityItemsPerSec: Float): Int = (offset + (velocityItemsPerSec * 0.25f).coerceIn(-4f, 4f)).roundToInt()
+
+    /** 보이게 할 반지름(px): 위·아래·오른쪽이 화면 밖으로 안 잘리게 맞춘 값, 너무 작으면 null(링을 못 그림). */
+    fun ringRadius(viewW: Int, viewH: Int, centerX: Float, itemPx: Float, marginPx: Float, maxPx: Float, minPx: Float): Float? {
+        val vertical = viewH / 2f - itemPx / 2f - marginPx
+        val horizontal = viewW - centerX - itemPx / 2f - marginPx
+        // 호는 위·아래로 SPAN/2 까지만 퍼지므로 세로 제약은 sin 만큼 느슨하지만, 가장자리 항목 크기까지 고려해 보수적으로 둔다.
+        val half = Math.toRadians((SPAN_DEG / 2f).toDouble())
+        val r = min(maxPx, min(horizontal, (vertical / kotlin.math.sin(half)).toFloat()))
+        return if (r < minPx) null else r
+    }
+
+    /**
+     * 노트북이 받지 않는 키 조합(desktop/src-tauri/src/screen.rs `key_blocked` 와 같은 규칙): Win/Meta, Ctrl+Alt, Ctrl+Esc, Alt+F4, Alt+Tab.
+     * 이런 항목을 눌러도 아무 일이 없으므로 다이얼에 넣지 않는다.
+     */
+    fun keyBlocked(spec: KeySpec): Boolean {
+        val m = spec.mods
+        if ("meta" in m || spec.key == "Meta") return true
+        val ctrl = "ctrl" in m; val alt = "alt" in m
+        if (ctrl && alt) return true
+        if (ctrl && spec.key == "Escape") return true
+        return alt && (spec.key == "F4" || spec.key == "Tab")
+    }
+
+    /**
+     * 보여 줄 항목만 거른다: 막힌 키 조합은 뺀다. 다른 화면으로 가는 항목은 [openAvailable] 이 true 일 때만, 센서가 필요한 항목은 [id] 가 [needsGyro] 이고 [hasGyro] 가 false 면 뺀다.
+     */
+    fun filter(all: List<DialAction>, openAvailable: (String) -> Boolean, hasGyro: Boolean, needsGyro: Set<String> = setOf(ID_AIR)): List<DialAction> = all.filter { a ->
+        when (a) {
+            is DialAction.Keys -> a.keys.none { keyBlocked(it) }
+            is DialAction.Open -> openAvailable(a.className)
+            else -> a.id !in needsGyro || hasGyro
+        }
+    }
+
+    const val ID_AIR = "air"
+
+    /** 올림 나눗셈(링 총 각도 계산 등에 쓴다). */
+    fun ceilDiv(a: Int, b: Int): Int = ceil(a.toFloat() / b).toInt()
+}
+
+/** 공중 마우스: 각속도(rad/s) → 화면 픽셀 이동. 폰을 화면이 위로 가게 들고 리모컨처럼 노트북을 가리킨다고 본다. */
+object AirMouseMath {
+    const val DEAD_ZONE = 0.04f // rad/s 보다 작은 회전은 손 떨림으로 보고 0
+    const val PX_PER_RAD = 650f
+
+    fun dead(v: Float): Float = if (kotlin.math.abs(v) < DEAD_ZONE) 0f else v - Math.copySign(DEAD_ZONE, v)
+
+    /**
+     * 자이로 값(gx, gy, gz: 장치 축 기준 rad/s)과 화면 회전(0,1,2,3 = ROTATION_0/90/180/270), 시간(초), 속도 배율 → (dx, dy) 픽셀(소수).
+     * 가로 움직임 = 화면 수직축(z) 회전: 오른쪽으로 돌리면 z 는 음수이므로 부호를 뒤집는다.
+     * 세로 움직임 = 화면 오른쪽 축 회전: 위로 들면 양수이므로 뒤집는다. 가로 모드에서는 화면 오른쪽 축이 장치 y(90°)·−y(270°)·−x(180°) 이다.
+     */
+    fun delta(gx: Float, gy: Float, gz: Float, rotation: Int, dtSec: Float, gain: Float): Pair<Float, Float> {
+        if (dtSec <= 0f || dtSec > 0.5f) return 0f to 0f
+        val pitch = when (rotation) { 1 -> gy; 2 -> -gx; 3 -> -gy; else -> gx }
+        val dx = -dead(gz) * dtSec * PX_PER_RAD * gain
+        val dy = -dead(pitch) * dtSec * PX_PER_RAD * gain
+        return dx to dy
+    }
+}

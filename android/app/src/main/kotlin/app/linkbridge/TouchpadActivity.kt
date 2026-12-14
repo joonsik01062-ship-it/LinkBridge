@@ -25,6 +25,12 @@ import android.widget.TextView
 import android.widget.Toast
 import app.linkbridge.core.ScreenMessages
 import app.linkbridge.link.ScreenViewer
+import app.linkbridge.ui.AirMouse
+import app.linkbridge.ui.DialAction
+import app.linkbridge.ui.DialMenuView
+import app.linkbridge.ui.DialModel
+import app.linkbridge.ui.KeyboardPanel
+import app.linkbridge.ui.KeySpec
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -42,6 +48,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var status: TextView
     private lateinit var hint: TextView
     private lateinit var speedBtn: Button
+    private lateinit var dial: DialMenuView
+    private lateinit var kbPanel: LinearLayout
+    private lateinit var airArea: TextView
+    private lateinit var bar: LinearLayout
+    private lateinit var air: AirMouse
+    private var airOn = false
+    private var device: String? = null
     private var ended = false
     private var duplicate = false
     private val speeds = floatArrayOf(0.7f, 1.0f, 1.5f, 2.2f, 3.2f)
@@ -53,8 +66,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val device = intent.getStringExtra(EXTRA_DEVICE)
+        this.device = device
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-        pad = PadView(this).apply { gain = speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)] }
+        pad = PadView(this).apply { gain = speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]; hapticOn = prefs.getBoolean("haptic", true) }
+        air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
+        air.gain = pad.gain
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
         hint = TextView(this).apply {
             setTextColor(0x88FFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_hint); visibility = View.GONE
@@ -65,23 +81,51 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setOnClickListener { click() }
         }
         val close = small(getString(R.string.screen_close)) { ScreenViewer.stop() }
-        val rotate = small(getString(R.string.touchpad_rotate)) {
-            val toLandscape = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
-            prefs.edit().putBoolean("landscape", toLandscape).apply()
-            requestedOrientation = if (toLandscape) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-        }
+        val rotate = small(getString(R.string.touchpad_rotate)) { rotateScreen() }
         speedBtn = small("") {
             val i = (prefs.getInt("speed", 2) + 1) % speeds.size
-            prefs.edit().putInt("speed", i).apply(); pad.gain = speeds[i]; showSpeed()
+            prefs.edit().putInt("speed", i).apply(); pad.gain = speeds[i]; air.gain = speeds[i]; showSpeed(); dial.refresh()
         }
         showSpeed()
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(speedBtn); addView(rotate); addView(close) }
+        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(speedBtn); addView(rotate); addView(close) }
+        kbPanel = KeyboardPanel.build(this)
+        airArea = TextView(this).apply {
+            text = getString(R.string.touchpad_air_area); setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; visibility = View.GONE
+            setBackgroundColor(0x553949AB); contentDescription = "공중 마우스: 누르고 있는 동안 폰을 기울이면 커서가 움직여요"
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { if (pad.ready) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { air.stop(); v.setBackgroundColor(0x553949AB) }
+                }
+                true
+            }
+        }
+        dial = DialMenuView(this).apply {
+            host = object : DialMenuView.Host {
+                override fun onKeys(keys: List<KeySpec>) { if (pad.ready) ScreenViewer.sendInput(keys.map { it.event() }) }
+                override fun onOpen(className: String) {
+                    setAir(false)
+                    app.linkbridge.ui.DialNav.go(this@TouchpadActivity, main, className, this@TouchpadActivity.device)
+                }
+            }
+            setItems(buildDialItems())
+        }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8f).toInt(), dp(8f).toInt(), 0) })
+            addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
+            addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        applyBarSide()
+        // 공중 마우스 영역은 화면 높이의 약 40%(가로에서는 더 낮게 보이도록 비율로 맞춘다).
+        root.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob ->
+            val h = ((b - t) * 0.4f).toInt()
+            val lp = airArea.layoutParams
+            if (lp.height != h && (b - t) != (ob - ot)) { lp.height = h; airArea.layoutParams = lp }
         }
         setContentView(root)
         hideBars()
@@ -94,6 +138,54 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         ScreenViewer.start(device, true, this, video = false)
     }
 
+    private fun currentRotation(): Int = if (android.os.Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0)
+        else @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation
+
+    /** 왼손 모드면 위쪽 작은 버튼 줄을 왼쪽 위로, 아니면 오른쪽 위로. */
+    private fun applyBarSide() {
+        val left = prefs.getBoolean("lefty", false)
+        // 왼쪽 가운데의 [기능] 버튼과 겹치지 않게 위쪽에만 둔다.
+        bar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or (if (left) Gravity.START else Gravity.END))
+            .apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0) }
+    }
+
+    /** 공중 마우스를 켜고 끈다. 끄면 센서도 반드시 푼다. */
+    private fun setAir(on: Boolean) {
+        airOn = on && air.available
+        airArea.visibility = if (airOn) View.VISIBLE else View.GONE
+        if (!airOn) air.stop()
+        if (::dial.isInitialized) dial.refresh()
+    }
+
+    private fun buildDialItems(): List<DialAction> {
+        fun keys(id: String, label: String, desc: String, vararg k: KeySpec) = DialAction.Keys(id, label, desc, k.toList())
+        val all = listOf(
+            DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", { kbPanel.visibility == View.VISIBLE }, { KeyboardPanel.toggle(kbPanel) }, keepOpen = false),
+            keys("copy", "복사", "복사 (Ctrl+C)", KeySpec("c", listOf("ctrl"))),
+            keys("paste", "붙여\n넣기", "붙여넣기 (Ctrl+V)", KeySpec("v", listOf("ctrl"))),
+            keys("cut", "잘라\n내기", "잘라내기 (Ctrl+X)", KeySpec("x", listOf("ctrl"))),
+            keys("undo", "실행\n취소", "실행 취소 (Ctrl+Z)", KeySpec("z", listOf("ctrl"))),
+            keys("all", "전체\n선택", "전체 선택 (Ctrl+A)", KeySpec("a", listOf("ctrl"))),
+            keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
+            DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 밀면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
+            DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { speedBtn.performClick() }),
+            DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", { airOn }, { setAir(!airOn) }),
+            DialAction.Toggle("rotate", { "가로\n세로" }, "화면 가로·세로 바꾸기", { false }, { rotateScreen() }, keepOpen = false),
+            DialAction.Toggle("lefty", { "왼손\n모드" }, "왼손 모드: 위쪽 버튼 줄을 왼쪽으로", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }),
+            DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", { pad.hapticOn }, { pad.hapticOn = !pad.hapticOn; prefs.edit().putBoolean("haptic", pad.hapticOn).apply() }),
+            DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
+            DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
+            DialAction.Run("quit", "종료", "연결 끝내기") { ScreenViewer.stop() },
+        )
+        return DialModel.filter(all, { DialMenuView.canOpen(this, it) }, hasGyro = air.available)
+    }
+
+    private fun rotateScreen() {
+        val toLandscape = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        prefs.edit().putBoolean("landscape", toLandscape).apply()
+        requestedOrientation = if (toLandscape) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+    }
+
     private fun showSpeed() { speedBtn.text = getString(R.string.touchpad_speed, "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)])) }
 
     private fun hideBars() {
@@ -101,7 +193,16 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         else @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY }
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideBars()
+        else { pad.cancelDrag(); air.stop() } // 전화·알림창이 위에 뜨면 눌린 버튼을 놓고 센서를 푼다.
+    }
+
+    override fun onPause() {
+        pad.cancelDrag(); air.stop()
+        super.onPause()
+    }
 
     override fun onAccepted(width: Int, height: Int, controlGranted: Boolean) {
         if (!controlGranted) {
@@ -119,6 +220,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         if (ended) return
         ended = true
         pad.ready = false
+        air.stop()
         val msg = when (reason) {
             "user" -> null
             "busy" -> R.string.screen_end_busy
@@ -135,24 +237,31 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onStop() {
         super.onStop()
         // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
+        air.stop()
         if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
     }
 
     override fun onDestroy() {
         if (!duplicate) {
-            ScreenViewer.attach(null)
-            app.linkbridge.link.HandleOverlay.sync(this)
+            air.stop()
+            ScreenViewer.detach(this)
+            // 다른 기능 화면으로 이동 중이면(새 세션이 이미 시작됐으면) 손잡이를 다시 띄우지 않는다.
+            if (!ScreenViewer.active) app.linkbridge.link.HandleOverlay.sync(this)
         }
         super.onDestroy()
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() { ScreenViewer.stop() }
+    override fun onBackPressed() { if (!dial.handleBack()) ScreenViewer.stop() }
 
     /** 터치패드. 손가락 움직임을 상대 이동으로 바꿔 8ms 간격으로 묶어 보낸다. */
     private class PadView(ctx: Context) : View(ctx) {
         var gain = 1.0f
         var ready = false
+        /** 켜면 한 손가락 밀기가 커서 이동 대신 스크롤이 된다(길게 눌러 끌기는 꺼진다). */
+        var scrollMode = false
+        var hapticOn = true
+        private var oneAcc = 0f
         var onFirstTouch: (() -> Unit)? = null
         private val main = Handler(Looper.getMainLooper())
         private val slop = max(10f, android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat())
@@ -170,8 +279,18 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             if (mode == M.ONE) {
                 mode = M.DRAG; dragging = true
                 send(ScreenMessages.btn('l', "down"))
-                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                tap(HapticFeedbackConstants.LONG_PRESS)
             }
+        }
+
+        private fun tap(kind: Int) { if (hapticOn) performHapticFeedback(kind) }
+
+        /** 스크롤 모드면 위아래 움직임을 휠로, 아니면 커서 이동. */
+        private fun moveOrScroll(x: Float, y: Float) {
+            if (!scrollMode) { move(x, y); return }
+            oneAcc += y - lastY; lastX = x; lastY = y
+            val n = (oneAcc / scrollStep).toInt()
+            if (n != 0) { oneAcc -= n * scrollStep; send(ScreenMessages.wheel(n)) }
         }
 
         private fun send(e: app.linkbridge.core.Json.Obj) { if (ready) ScreenViewer.sendInput(listOf(e)) }
@@ -204,7 +323,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                     if (e.getTouchMajor(0) > palm) { mode = M.IGNORE; return true }
                     mode = M.ONE; downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; downAt = e.eventTime
                     pendX = 0f; pendY = 0f; remX = 0f; remY = 0f
-                    main.postDelayed(longPress, 380)
+                    oneAcc = 0f
+                    if (!scrollMode) main.postDelayed(longPress, 380)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     if (mode == M.IGNORE) return true
@@ -221,9 +341,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                             // 아직 탭 후보: 일정 거리 이상 움직이면 이동으로 바꾼다(그때부터 클릭이 아니다).
                             if (hypot(e.x - downX, e.y - downY) > slop) {
                                 main.removeCallbacks(longPress); downAt = 0L
-                                lastX = downX; lastY = downY; move(e.x, e.y)
+                                lastX = downX; lastY = downY; moveOrScroll(e.x, e.y)
                             }
-                        } else move(e.x, e.y)
+                        } else moveOrScroll(e.x, e.y)
                     }
                     M.DRAG -> move(e.x, e.y)
                     M.TWO -> if (e.pointerCount >= 2) {
@@ -236,7 +356,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                     else -> {}
                 }
                 MotionEvent.ACTION_POINTER_UP -> if (mode == M.TWO) {
-                    if (!twoMoved && e.eventTime - twoAt < 300) { send(ScreenMessages.btn('r', "click")); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+                    if (!twoMoved && e.eventTime - twoAt < 300) { send(ScreenMessages.btn('r', "click")); tap(HapticFeedbackConstants.KEYBOARD_TAP) }
                     mode = M.IGNORE
                 }
                 MotionEvent.ACTION_UP -> {
@@ -246,7 +366,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                             flushMove(true)
                             // 거의 안 움직이고 짧게 눌렀다 뗐으면 클릭.
                             if (downAt != 0L && e.eventTime - downAt < 300 && hypot(e.x - downX, e.y - downY) <= slop) {
-                                send(ScreenMessages.btn('l', "click")); performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                send(ScreenMessages.btn('l', "click")); tap(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
                         }
                         M.DRAG -> { flushMove(true); send(ScreenMessages.btn('l', "up")); dragging = false }

@@ -20,15 +20,17 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import app.linkbridge.core.Json
 import app.linkbridge.core.ScreenMessages
 import app.linkbridge.link.ScreenViewer
+import app.linkbridge.ui.DialAction
+import app.linkbridge.ui.DialMenuView
+import app.linkbridge.ui.DialModel
+import app.linkbridge.ui.KeyboardPanel
+import app.linkbridge.ui.KeySpec
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -43,6 +45,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private lateinit var view: FrameView
     private lateinit var status: TextView
     private lateinit var kbPanel: LinearLayout
+    private lateinit var dial: DialMenuView
+    private var device: String? = null
     private var lastFrameAt = 0L
     private var ended = false
     private val watchdog = object : Runnable {
@@ -62,6 +66,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         // 보안: 노트북 화면이 스크린샷·화면 녹화·최근 앱 미리보기에 남지 않게 한다.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
         val device = intent.getStringExtra(EXTRA_DEVICE)
+        this.device = device
         val control = intent.getBooleanExtra(EXTRA_CONTROL, true)
         view = FrameView(this)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.screen_connecting) }
@@ -69,15 +74,23 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             text = getString(R.string.screen_close); setOnClickListener { ScreenViewer.stop() }
             minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt(); alpha = 0.85f
         }
-        val kb = Button(this).apply { text = "⌨"; alpha = 0.85f; minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt(); setOnClickListener { kbPanel.visibility = if (kbPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE } }
-        kbPanel = buildKeyboardPanel().apply { visibility = View.GONE }
+        kbPanel = KeyboardPanel.build(this)
+        dial = DialMenuView(this).apply {
+            host = object : DialMenuView.Host {
+                override fun onKeys(keys: List<KeySpec>) { ScreenViewer.sendInput(keys.map { it.event() }) }
+                override fun onOpen(className: String) {
+                    app.linkbridge.ui.DialNav.go(this@ScreenViewerActivity, main, className, this@ScreenViewerActivity.device) { runCatching { stopLockTask() } }
+                }
+            }
+            setItems(buildDialItems())
+        }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8f).toInt(), dp(8f).toInt(), 0) })
-            addView(kb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8f).toInt(), dp(8f).toInt()) })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         setContentView(root)
         hideBars()
@@ -151,46 +164,36 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         main.removeCallbacks(watchdog)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
         if (!duplicate) {
-            ScreenViewer.attach(null)
+            ScreenViewer.detach(this)
             runCatching { stopLockTask() }
-            app.linkbridge.link.HandleOverlay.sync(this)
+            // 다른 화면으로 이동 중이면(새 세션이 이미 시작됐으면) 손잡이를 다시 띄우지 않는다.
+            if (!ScreenViewer.active) app.linkbridge.link.HandleOverlay.sync(this)
         }
         super.onDestroy()
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() { ScreenViewer.stop() }
+    override fun onBackPressed() { if (!dial.handleBack()) ScreenViewer.stop() }
 
-    // ───────── 키보드·단축키 패널 ─────────
-    private fun buildKeyboardPanel(): LinearLayout {
-        fun b(label: String, ev: () -> Json.Obj) = Button(this).apply {
-            text = label; isAllCaps = false; minimumWidth = 0; minWidth = 0
-            setOnClickListener { ScreenViewer.sendInput(listOf(ev())) }
-        }
-        val keys = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(b("Esc") { ScreenMessages.key("Escape") }); addView(b("Tab") { ScreenMessages.key("Tab") })
-            addView(b("Enter") { ScreenMessages.key("Enter") }); addView(b("⌫") { ScreenMessages.key("Backspace") })
-            addView(b("Del") { ScreenMessages.key("Delete") })
-            addView(b("←") { ScreenMessages.key("ArrowLeft") }); addView(b("↑") { ScreenMessages.key("ArrowUp") })
-            addView(b("↓") { ScreenMessages.key("ArrowDown") }); addView(b("→") { ScreenMessages.key("ArrowRight") })
-            addView(b("Alt+Tab") { ScreenMessages.key("Tab", listOf("alt")) })
-            addView(b("Ctrl+C") { ScreenMessages.key("c", listOf("ctrl")) }); addView(b("Ctrl+V") { ScreenMessages.key("v", listOf("ctrl")) })
-            addView(b("Ctrl+A") { ScreenMessages.key("a", listOf("ctrl")) }); addView(b("Ctrl+Z") { ScreenMessages.key("z", listOf("ctrl")) })
-        }
-        val input = EditText(this).apply { hint = getString(R.string.screen_type_hint); setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); maxLines = 1; isSingleLine = true }
-        val send = Button(this).apply {
-            text = getString(R.string.screen_type_send)
-            setOnClickListener { val t = input.text.toString(); if (t.isNotEmpty()) { ScreenViewer.sendInput(listOf(ScreenMessages.text(t))); input.setText("") } }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)); addView(send)
-        }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setBackgroundColor(0xDD202020.toInt())
-            addView(HorizontalScrollView(this@ScreenViewerActivity).apply { addView(keys) }); addView(row)
-        }
+    // ───────── 도넛 다이얼 ─────────
+    private fun buildDialItems(): List<DialAction> {
+        fun keys(id: String, label: String, desc: String, vararg k: KeySpec) = DialAction.Keys(id, label, desc, k.toList())
+        val all = listOf(
+            DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", { kbPanel.visibility == View.VISIBLE }, { KeyboardPanel.toggle(kbPanel) }, keepOpen = false),
+            keys("copy", "복사", "복사 (Ctrl+C)", KeySpec("c", listOf("ctrl"))),
+            keys("paste", "붙여\n넣기", "붙여넣기 (Ctrl+V)", KeySpec("v", listOf("ctrl"))),
+            keys("cut", "잘라\n내기", "잘라내기 (Ctrl+X)", KeySpec("x", listOf("ctrl"))),
+            keys("undo", "실행\n취소", "실행 취소 (Ctrl+Z)", KeySpec("z", listOf("ctrl"))),
+            keys("all", "전체\n선택", "전체 선택 (Ctrl+A)", KeySpec("a", listOf("ctrl"))),
+            keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
+            DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", { view.scrollMode }, { view.scrollMode = !view.scrollMode }),
+            DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스로 이동", "app.linkbridge.TouchpadActivity"),
+            DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
+            DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
+            DialAction.Run("quit", "종료", "연결 끝내기") { ScreenViewer.stop() },
+        )
+        // 노트북이 받지 않는 키 조합과, 아직 없는 화면으로 가는 항목은 뺀다(눌러도 아무 일 없는 항목 금지).
+        return DialModel.filter(all, { DialMenuView.canOpen(this, it) }, hasGyro = false)
     }
 
     // ───────── 화면과 터치 ─────────
@@ -205,6 +208,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         private var lastMoveSent = 0L
         private var lastTapAt = 0L; private var lastTapX = 0f; private var lastTapY = 0f
         private var scrollAcc = 0f; private var lastAvgY = 0f
+        /** 켜면 한 손가락 끌기가 드래그 대신 스크롤이 된다(다이얼 [스크롤 모드]). */
+        var scrollMode = false
         private val longPress = Runnable {
             if (mode == 0) {
                 mode = 2
@@ -249,9 +254,21 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                             scrollAcc -= n * step
                             norm(e.getX(0), e.getY(0))?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.scroll(x, y, n))) }
                         }
+                    } else if (mode == 4) {
+                        scrollAcc += e.y - lastAvgY; lastAvgY = e.y
+                        val step = 40f * resources.displayMetrics.density
+                        val n = (scrollAcc / step).toInt()
+                        if (n != 0) {
+                            scrollAcc -= n * step
+                            norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.scroll(x, y, n))) }
+                        }
                     } else if (mode == 0 && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) {
-                        main.removeCallbacks(longPress); mode = 1
-                        norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", x, y))) }
+                        main.removeCallbacks(longPress)
+                        if (scrollMode) { mode = 4; scrollAcc = 0f; lastAvgY = downY }
+                        else {
+                            mode = 1
+                            norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", x, y))) }
+                        }
                     } else if (mode == 1) {
                         val now = SystemClock.uptimeMillis()
                         if (now - lastMoveSent >= 16) {

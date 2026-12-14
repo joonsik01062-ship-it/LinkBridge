@@ -24,3 +24,11 @@
 -dontwarn javax.naming.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# 도넛 다이얼: 다른 기능 화면(화면 나누기·웹 조작)을 이름으로 찾아 intent()를 부른다.
+-keep class app.linkbridge.LayoutActivity { *; }
+-keep class app.linkbridge.LayoutActivity$Companion { *; }
+-keep class app.linkbridge.WebControlActivity { *; }
+-keep class app.linkbridge.WebControlActivity$Companion { *; }
+-keep class app.linkbridge.TouchpadActivity { *; }
+-keep class app.linkbridge.TouchpadActivity$Companion { *; }
