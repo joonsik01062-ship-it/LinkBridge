@@ -43,6 +43,8 @@ pub trait Backend: Send + Sync {
     fn inject(&self, ev: &Value);
     /// 조작을 넣을 수 있는가.
     fn can_inject(&self) -> bool;
+    /// 세션이 끝날 때 눌려 있던 마우스 버튼을 놓는다(끌기 도중 연결이 끊겨도 버튼이 눌린 채 남지 않게).
+    fn release_all(&self) {}
 }
 
 /// 폰으로 메시지·영상을 보내는 길(연결 엔진).
@@ -116,6 +118,7 @@ impl ScreenSourceService {
         let taken = lock(&self.cur).take();
         if let Some(s) = taken {
             s.stop.store(true, Ordering::Relaxed);
+            self.backend.release_all();
             self.sink.set_fast(false);
             self.sink.send_ctl(
                 &s.device_id,
@@ -137,6 +140,7 @@ impl ScreenSourceService {
             if let Some(s) = g.take() {
                 s.stop.store(true, Ordering::Relaxed);
             }
+            self.backend.release_all();
             self.sink.set_fast(false);
         }
     }
@@ -192,16 +196,28 @@ impl ScreenSourceService {
             drop(g);
             return self.reject(device, &sid_s, "busy");
         }
-        let (grabber, monitor) = match self.backend.open() {
-            Ok(x) => x,
-            Err(_) => {
-                drop(g);
-                return self.reject(device, &sid_s, "unsupported");
+        // 영상 없이 조작만 받는 세션(핸드폰 마우스): 화면을 캡처하지 않는다.
+        let video = v.get("video").and_then(Value::as_bool).unwrap_or(true);
+        let opened = if video {
+            match self.backend.open() {
+                Ok(x) => Some(x),
+                Err(_) => {
+                    drop(g);
+                    return self.reject(device, &sid_s, "unsupported");
+                }
             }
+        } else {
+            None
         };
-        let (sw, sh) = grabber.size();
+        let (sw, sh) = opened.as_ref().map_or((0, 0), |(gr, _)| gr.size());
+        let monitor = opened.as_ref().map_or(0, |(_, m)| *m);
+        let grabber = opened.map(|(gr, _)| gr);
         // 시작은 1080p·20fps(글자가 읽히게): 요청 한도와 시작값 중 작은 쪽.
-        let (w, h) = codec::fit(sw, sh, max_w.min(START_W), max_h.min(START_H));
+        let (w, h) = if grabber.is_some() {
+            codec::fit(sw, sh, max_w.min(START_W), max_h.min(START_H))
+        } else {
+            (0, 0)
+        };
         let fps = max_fps.min(START_FPS);
         let control = want_control && self.backend.can_inject();
         let stop = Arc::new(AtomicBool::new(false));
@@ -224,6 +240,9 @@ impl ScreenSourceService {
                        "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor}),
             ),
         );
+        let Some(grabber) = grabber else {
+            return; // 영상 없는 세션: 캡처 스레드를 만들지 않는다.
+        };
         self.sink.set_fast(true);
         let me = self.clone();
         let dev = device.to_string();
@@ -390,6 +409,7 @@ impl FrameHandler for ScreenSourceService {
                             s.stop.store(true, Ordering::Relaxed);
                         }
                         drop(g);
+                        self.backend.release_all();
                         self.sink.set_fast(false);
                     }
                 }
@@ -562,6 +582,31 @@ mod tests {
             lock(&s.data).len() <= n + 1,
             "멈춘 뒤에는 영상이 더 오지 않는다"
         );
+    }
+
+    #[test]
+    fn video_less_session_accepts_input_without_capturing() {
+        // 핸드폰 마우스: 영상 없이 조작만 받는다(캡처 스레드·빠른 읽기 없음, 영상 장도 없음).
+        let (h, b, s) = rig(true, true);
+        let mut req = start_req(true);
+        req["video"] = json!(false);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        let (t, a) = lock(&s.ctl)[0].clone();
+        assert_eq!(t, MsgType::ScreenStartAccept);
+        assert_eq!(a["accept"], true);
+        assert_eq!(a["control_granted"], true);
+        assert!(lock(&s.fast).is_empty());
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(lock(&s.data).is_empty());
+        let ev = json!({"k": "rel", "dx": 5, "dy": -3});
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 1);
+        h.0.stop_current("user");
+        assert!(!h.0.view().active);
     }
 
     #[test]

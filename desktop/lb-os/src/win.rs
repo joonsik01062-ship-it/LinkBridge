@@ -439,6 +439,11 @@ pub fn mouse_move_abs(ax: i32, ay: i32) -> bool {
     )])
 }
 
+/// 지금 커서에서 (dx, dy)픽셀만큼 상대 이동(윈도우 포인터 속도 설정이 적용된다).
+pub fn mouse_move_rel(dx: i32, dy: i32) -> bool {
+    send(&[mouse(MOUSEEVENTF_MOVE, dx, dy, 0)])
+}
+
 /// 버튼 누름/뗌. `button`: 'l'·'r'·'m'.
 pub fn mouse_button(button: char, down: bool) -> bool {
     let f = match (button, down) {

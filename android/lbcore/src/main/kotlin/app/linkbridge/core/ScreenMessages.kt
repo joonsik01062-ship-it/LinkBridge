@@ -17,9 +17,10 @@ object ScreenMessages {
     fun newSessionId(): String = UUID.randomUUID().toString()
 
     /** 시작 요청: 가로 모드 폰이 노트북 화면을 본다(`control`이면 조작도 한다). 코덱은 mjpeg만(첫 버전). */
-    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean): ByteArray = obj(
+    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean, video: Boolean = true): ByteArray = obj(
         "session_id" to Json.Str(sessionId), "max_width" to n(maxW), "max_height" to n(maxH), "max_fps" to n(maxFps),
         "codecs" to Json.Arr(listOf(Json.Str("mjpeg"))), "control" to Json.Bool(control), "orientation" to Json.Str("landscape"),
+        "video" to Json.Bool(video),
     ).toBytes()
 
     fun stop(sessionId: String, reason: String): ByteArray = obj("session_id" to Json.Str(sessionId), "reason" to Json.Str(reason)).toBytes()
@@ -46,6 +47,12 @@ object ScreenMessages {
     fun click(x: Int, y: Int, button: Char = 'l') = obj("k" to Json.Str("click"), "x" to n(x), "y" to n(y), "b" to Json.Str(button.toString()))
     fun pointer(action: String, x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str(action), "x" to n(x), "y" to n(y))
     fun scroll(x: Int, y: Int, dy: Int) = obj("k" to Json.Str("scroll"), "x" to n(x), "y" to n(y), "dx" to n(0), "dy" to n(dy))
+    /** 핸드폰 마우스: 지금 커서에서 (dx, dy) 픽셀만큼 상대 이동. */
+    fun rel(dx: Int, dy: Int) = obj("k" to Json.Str("rel"), "dx" to n(dx.coerceIn(-1000, 1000)), "dy" to n(dy.coerceIn(-1000, 1000)))
+    /** 위치 없는 버튼: [action]은 down·up·click. */
+    fun btn(button: Char, action: String) = obj("k" to Json.Str("btn"), "b" to Json.Str(button.toString()), "a" to Json.Str(action))
+    /** 위치 없는 휠(위로 = 양수). */
+    fun wheel(dy: Int) = obj("k" to Json.Str("scroll"), "dx" to n(0), "dy" to n(dy))
     fun key(name: String, mods: List<String> = emptyList()) = obj(
         "k" to Json.Str("key"), "key" to Json.Str(name), "mods" to Json.Arr(mods.map { Json.Str(it) }), "a" to Json.Str("press"),
     )

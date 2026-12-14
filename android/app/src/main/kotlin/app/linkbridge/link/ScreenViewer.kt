@@ -45,13 +45,13 @@ object ScreenViewer {
     fun attach(l: Listener?) { listener = l }
 
     /** 시작 요청을 보낸다. 이미 세션이 있으면 false. 8초 안에 수락이 없으면 `timeout`으로 끝낸다. */
-    fun start(device: String, control: Boolean, l: Listener): Boolean {
+    fun start(device: String, control: Boolean, l: Listener, video: Boolean = true): Boolean {
         if (sessionId != null) return false
         val sid = ScreenMessages.newSessionId()
         sessionId = sid; deviceId = device; listener = l; accepted = false; controlGranted = false; seq = 0
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
-            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 30, control))
+            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 30, control, video))
             if (!ok && sessionId == sid) end("send_failed", notifyPeer = false)
         }
         return true

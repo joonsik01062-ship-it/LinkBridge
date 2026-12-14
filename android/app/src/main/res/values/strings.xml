@@ -459,4 +459,13 @@
     <string name="nm_messenger">메신저 알림은 내용도 보내기</string>
     <string name="nm_apps">앱별로 끄기(알림이 한 번이라도 온 앱이 나와요)</string>
     <string name="nm_stats">보낸 알림 %1$d건 · 막은 알림 %2$d건(인증번호·금융 앱)</string>
+    <string name="touchpad_title">핸드폰 마우스</string>
+    <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
+    <string name="touchpad_start">핸드폰 마우스 켜기</string>
+    <string name="touchpad_connecting">노트북에 연결하는 중…</string>
+    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)</string>
+    <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [전송·조작]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
+    <string name="touchpad_rotate">↻ 가로·세로</string>
+    <string name="touchpad_speed">속도 ×%1$s</string>
+    <string name="touchpad_end_other">핸드폰 마우스가 끝났어요.</string>
 </resources>

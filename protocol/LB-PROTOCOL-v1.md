@@ -364,7 +364,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 | 메시지 | 방향 | 본문 |
 |---|---|---|
-| SCREEN_START_REQUEST (0x0501) | controller -> source | `session_id`(UUID), `max_width`(기본 1280), `max_height`(기본 720), `max_fps`(기본 30), `codecs`(선호 순서 배열, `h264`·`mjpeg`), `control`(불리언: 조작도 하려는가), `orientation`(`landscape`/`portrait`: controller 화면 방향 힌트) |
+| SCREEN_START_REQUEST (0x0501) | controller -> source | `session_id`(UUID), `max_width`(기본 1280), `max_height`(기본 720), `max_fps`(기본 30), `codecs`(선호 순서 배열, `h264`·`mjpeg`), `control`(불리언: 조작도 하려는가), `orientation`(`landscape`/`portrait`: controller 화면 방향 힌트), `video`(불리언, 기본 `true`: `false`이면 영상 없이 조작만 받는 세션 — 핸드폰 마우스. source는 캡처하지 않고 수락 응답의 `width`·`height`는 0) |
 | SCREEN_START_ACCEPT (0x0502) | source -> controller (응답) | `session_id`, `accept`, `reason`(거절 사유: `busy`·`denied`·`unsupported`·`disabled`·`no_permission`), 수락 시 `codec`, `width`, `height`, `fps`, `control_granted`(불리언), `source_os`(`windows`·`mac`·`android`), `monitor`(노트북: 캡처하는 모니터 번호) |
 | SCREEN_STOP (0x0503) | 양방향 | `session_id`, `reason`: `user`(우측 상단 종료 버튼)·`peer_gone`·`permission_lost`(예: 안드로이드 화면 공유 권한 회수)·`error`·`busy` |
 | SCREEN_STATUS (0x0504) | 양방향 | source가 보내면 `width`,`height`,`fps`,`bitrate`(화면 방향 전환·해상도 조절 알림); controller가 보내면 `recv_fps`,`queue_ms`,`dropped`(source가 해상도·fps를 조절하는 근거) |
@@ -375,6 +375,8 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - `{"k":"ptr","a":"move|down|up","x":..,"y":..,"b":"l|r|m"}`: 포인터 이동·누름·뗌(드래그 = down -> move... -> up). `b` 생략 시 `l`.
 - `{"k":"click","x":..,"y":..,"b":"l|r"}`: 짧은 터치 = 좌클릭, 길게 누름 = 우클릭(controller가 변환해서 보낸다).
 - `{"k":"scroll","x":..,"y":..,"dx":..,"dy":..}`: 스크롤(노치 단위 정수, 위로 = 양수 `dy`).
+- `{"k":"rel","dx":..,"dy":..}`: 커서를 지금 위치에서 픽셀만큼 상대 이동(핸드폰 마우스. 한 번에 ±1000으로 제한).
+- `{"k":"btn","b":"l|r|m","a":"down|up|click"}`: 위치 없는 버튼. source는 세션이 끝날 때 눌린 왼쪽 버튼을 놓는다. `scroll`은 `x`·`y`를 생략할 수 있다(현재 커서에서).
 - `{"k":"key","key":"Enter","mods":["ctrl","alt","shift","meta"],"a":"press"}`: 이름 있는 키(`Enter`·`Escape`·`Tab`·`Backspace`·`Delete`·`ArrowUp/Down/Left/Right`·`Home`·`End`·`PageUp`·`PageDown`·`F1`~`F12`·글자 `a`~`z`·숫자). `a`는 `press`(누르고 뗌, 기본)·`down`·`up`.
 - `{"k":"text","text":"안녕"}`: 폰 키보드로 입력한 글자(최대 256자). source가 글자 그대로 넣는다(유니코드 입력).
 - source는 `control_granted=false`이면 INPUT_EVENT를 **전부 무시**한다(오류도 보내지 않는다). 처리율 상한 초당 120 이벤트(넘으면 버린다). 모르는 `k`·필드는 무시. 좌표가 범위 밖이면 버린다.

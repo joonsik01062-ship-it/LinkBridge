@@ -35,6 +35,16 @@ fun ScreenViewCard() {
                 enabled = direct != null,
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(if (direct != null) R.string.screenview_start else R.string.screenview_none)) }
+            Text(stringResource(R.string.touchpad_desc), style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.OutlinedButton(
+                onClick = {
+                    if (app.linkbridge.link.ScreenSource.active || app.linkbridge.link.ScreenViewer.active) {
+                        android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
+                    } else direct?.let { ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, it.deviceId)) }
+                },
+                enabled = direct != null,
+                modifier = Modifier.minTouch(),
+            ) { Text(stringResource(R.string.touchpad_start)) }
         }
     }
 }

@@ -17,6 +17,18 @@ class ScreenMessagesTest {
         assertEquals(Json.Str("landscape"), o["orientation"])
     }
 
+    @Test fun `핸드폰 마우스 이벤트 모양`() {
+        val v = Json.parseObject(ScreenMessages.startRequest(sid, 1, 1, 30, true, video = false))
+        assertEquals(Json.Bool(false), v["video"])
+        assertEquals(Json.Bool(true), Json.parseObject(ScreenMessages.startRequest(sid, 1920, 1080, 30, true))["video"])
+        val r = ScreenMessages.rel(5000, -5000)
+        assertEquals(Json.Num("1000"), r["dx"]); assertEquals(Json.Num("-1000"), r["dy"]) // 한 번에 ±1000픽셀까지
+        val b = ScreenMessages.btn('l', "down")
+        assertEquals(Json.Str("btn"), b["k"]); assertEquals(Json.Str("l"), b["b"]); assertEquals(Json.Str("down"), b["a"])
+        assertEquals(Json.Num("3"), ScreenMessages.wheel(3)["dy"])
+        assertNull(ScreenMessages.wheel(3)["x"])
+    }
+
     @Test fun `수락과 거절 읽기`() {
         val ok = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true,"codec":"mjpeg","width":1280,"height":720,"fps":30,"control_granted":true,"x":1}""".toByteArray())!!
         assertTrue(ok.accept && ok.controlGranted); assertEquals(1280, ok.width); assertEquals("mjpeg", ok.codec)

@@ -111,6 +111,15 @@ impl Backend for OsBackend {
         true
     }
 
+    fn release_all(&self) {
+        if let Ok(mut h) = self.held_left.lock() {
+            if *h {
+                lb_os::mouse_button('l', false);
+                *h = false;
+            }
+        }
+    }
+
     fn inject(&self, ev: &Value) {
         use lb_os::keys::{abs_from_norm, vk_for, vk_for_mod};
         let mon = self.mon.lock().map(|m| *m).unwrap_or((0, 0, 0, 0));
@@ -148,6 +157,53 @@ impl Backend for OsBackend {
                                 *h = false;
                             }
                         }
+                    }
+                    _ => {}
+                }
+            }
+            // 핸드폰 마우스: 상대 이동(픽셀)과 위치 없는 버튼.
+            Some("rel") => {
+                let d = |k: &str| {
+                    ev.get(k)
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                        .clamp(-1000, 1000) as i32
+                };
+                let (dx, dy) = (d("dx"), d("dy"));
+                if dx != 0 || dy != 0 {
+                    lb_os::mouse_move_rel(dx, dy);
+                }
+            }
+            Some("btn") => {
+                let b = btn(ev);
+                match ev.get("a").and_then(Value::as_str) {
+                    Some("down") => {
+                        lb_os::mouse_button(b, true);
+                        if b == 'l' {
+                            if let Ok(mut h) = self.held_left.lock() {
+                                *h = true;
+                            }
+                        }
+                    }
+                    Some("up") => {
+                        lb_os::mouse_button(b, false);
+                        if b == 'l' {
+                            if let Ok(mut h) = self.held_left.lock() {
+                                *h = false;
+                            }
+                        }
+                    }
+                    Some("click") => {
+                        if b == 'l' {
+                            if let Ok(mut h) = self.held_left.lock() {
+                                if *h {
+                                    lb_os::mouse_button('l', false);
+                                    *h = false;
+                                }
+                            }
+                        }
+                        lb_os::mouse_button(b, true);
+                        lb_os::mouse_button(b, false);
                     }
                     _ => {}
                 }

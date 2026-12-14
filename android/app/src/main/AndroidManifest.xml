@@ -101,6 +101,15 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge.Share" />
 
+        <!-- 핸드폰 마우스: 화면을 검게 하고 폰을 터치패드로 쓴다. 세로·가로 전환 가능, 화면을 떠나면 세션을 끝낸다. -->
+        <activity
+            android:name=".TouchpadActivity"
+            android:exported="false"
+            android:screenOrientation="userPortrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge.Share" />
+
         <!-- 노트북이 폰 화면을 볼 때: 안드로이드 화면 공유 허용 창(투명)과 캡처 서비스(mediaProjection). -->
         <activity
             android:name=".ScreenConsentActivity"
