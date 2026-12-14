@@ -248,8 +248,8 @@ impl ScreenSourceService {
         let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
         let t0 = Instant::now();
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
-        // 사이 통로는 한 칸뿐이라 밀리면 오래된 장은 버리고 최신 것만 쓴다(지연이 쌓이지 않음).
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+        // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(0);
         std::thread::scope(|sc| {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
             sc.spawn(move || {
@@ -311,7 +311,7 @@ impl ScreenSourceService {
                 if next + interval < now {
                     next = now + interval;
                 }
-                if self.sink.backlog() >= 2 {
+                if self.sink.backlog() >= 1 {
                     continue;
                 }
                 let Some(bgra) = grabber.grab() else {

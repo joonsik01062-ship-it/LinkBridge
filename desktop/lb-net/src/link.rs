@@ -3152,8 +3152,8 @@ impl LinkEngine {
             .values()
             .find(|c| c.device_id == id)
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
-        // 두 장 넘게 밀려 있으면 이 장은 버린다(영상은 최신 장이 중요하고, 쌓아 두면 화면이 점점 늦어진다).
-        if self.sh.data_pending.load(Ordering::SeqCst) >= 2 {
+        // 앞 장이 아직 안 나갔으면 이 장은 버린다(영상은 최신 장이 중요하고, 한 장이라도 쌓아 두면 그만큼 화면이 늦다).
+        if self.sh.data_pending.load(Ordering::SeqCst) >= 1 {
             return Ok(());
         }
         self.sh.data_pending.fetch_add(1, Ordering::SeqCst);
