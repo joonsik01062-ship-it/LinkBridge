@@ -90,6 +90,13 @@ pub enum MsgType {
     AudioStop = 0x0C03,
     AudioData = 0x0C04,
     AudioState = 0x0C05,
+    VaultStatusRequest = 0x0B01,
+    VaultStatus = 0x0B02,
+    VaultOffer = 0x0B03,
+    VaultWant = 0x0B04,
+    VaultData = 0x0B05,
+    VaultRestore = 0x0B06,
+    VaultRestoreResult = 0x0B07,
     ExtMessage = 0x0F01,
 }
 
@@ -158,6 +165,13 @@ impl MsgType {
             0x0C03 => AudioStop,
             0x0C04 => AudioData,
             0x0C05 => AudioState,
+            0x0B01 => VaultStatusRequest,
+            0x0B02 => VaultStatus,
+            0x0B03 => VaultOffer,
+            0x0B04 => VaultWant,
+            0x0B05 => VaultData,
+            0x0B06 => VaultRestore,
+            0x0B07 => VaultRestoreResult,
             0x0F01 => ExtMessage,
             _ => return None,
         })

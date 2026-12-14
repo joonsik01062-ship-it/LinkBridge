@@ -67,12 +67,15 @@ object LinkFrames {
     /** 소리 넘겨받기: 폰이 보내는 요청·상태와 노트북이 보내는 응답·소리 조각. 직접 연결에서만. */
     val AUDIO_OUT: Set<MsgType> = setOf(MsgType.AUDIO_START_REQUEST, MsgType.AUDIO_STOP, MsgType.AUDIO_STATE)
     val AUDIO_IN: Set<MsgType> = setOf(MsgType.AUDIO_START_ACCEPT, MsgType.AUDIO_STOP, MsgType.AUDIO_DATA)
+    /** 안전 금고(규격 2.11): 폰이 보내는 요청과 노트북이 보내는 알림·자료. 직접 연결에서만. */
+    val VAULT_OUT: Set<MsgType> = setOf(MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_WANT, MsgType.VAULT_RESTORE)
+    val VAULT_IN: Set<MsgType> = setOf(MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE_RESULT)
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN
 
 }
 

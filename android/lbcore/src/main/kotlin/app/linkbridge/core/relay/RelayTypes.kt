@@ -139,6 +139,7 @@ object RelayRoutes {
         MsgType.WEB_TABS_REQUEST, MsgType.WEB_TABS, MsgType.WEB_CMD, MsgType.WEB_RESULT, // 웹 조작(규격 2.9): 직접 연결만
         MsgType.QUICK_SEND, MsgType.QUICK_RESULT, // 빠른 전달(규격 2.11): 직접 연결만
         MsgType.AUDIO_START_REQUEST, MsgType.AUDIO_START_ACCEPT, MsgType.AUDIO_STOP, MsgType.AUDIO_DATA, MsgType.AUDIO_STATE, // 소리 넘겨받기: 직접 연결만(중계 금지)
+        MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_WANT, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE, MsgType.VAULT_RESTORE_RESULT, // 안전 금고(규격 2.11): 직접 연결만
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

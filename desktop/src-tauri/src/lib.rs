@@ -25,6 +25,7 @@ mod layout;
 mod notify;
 mod quick;
 mod screen;
+mod vault;
 mod viewer;
 mod web;
 
@@ -51,6 +52,8 @@ struct PairApp {
     quick: Arc<lb_net::quick::QuickService>,
     /// 노트북 소리를 폰으로 보내기(기본 꺼짐, Windows만).
     audio: Arc<lb_net::audio_cast::AudioCastService>,
+    /// 과제 안전 금고(기본 꺼짐).
+    vault: Arc<lb_net::vault::VaultService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -273,6 +276,9 @@ struct Settings {
     quick_enabled: bool,
     /// 노트북 소리를 폰으로 보내도록 허용. 기본 꺼짐.
     audio_enabled: bool,
+    /// 안전 금고: 켜짐 여부(기본 꺼짐)와 지킬 폴더(사용자가 입력해 검사를 통과한 경로).
+    vault_enabled: bool,
+    vault_root: String,
 }
 
 impl Default for Settings {
@@ -288,6 +294,8 @@ impl Default for Settings {
             web_token: String::new(),
             quick_enabled: false,
             audio_enabled: false,
+            vault_enabled: false,
+            vault_root: String::new(),
         }
     }
 }
@@ -1057,10 +1065,16 @@ pub fn run() {
             );
             let quick = quick::new_service(app.handle().clone(), link.settings().quick_enabled);
             let audio = audio::new_service(app.handle().clone(), link.settings().audio_enabled);
+            let vault = vault::new_service(
+                app.handle().clone(),
+                link.settings().vault_enabled,
+                &link.settings().vault_root,
+            );
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 audio::handler(&audio),
                 web::handler(&web),
                 quick::handler(&quick),
+                vault::handler(&vault),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1081,6 +1095,7 @@ pub fn run() {
                 web,
                 quick,
                 audio,
+                vault,
                 toasts,
                 direct_handler,
             });
@@ -1188,6 +1203,10 @@ pub fn run() {
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,
+        vault::vault_state,
+        vault::vault_set_enabled,
+        vault::vault_set_root,
+        vault::vault_clear_root,
         app_os,
         dev_tools_enabled
     ]);
@@ -1240,6 +1259,10 @@ pub fn run() {
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,
+        vault::vault_state,
+        vault::vault_set_enabled,
+        vault::vault_set_root,
+        vault::vault_clear_root,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

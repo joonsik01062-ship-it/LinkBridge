@@ -227,6 +227,17 @@
         <p class="note" id="audio-active" role="status" hidden></p>
         <p class="note" id="audio-last" role="status"></p>
         <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
+      <div class="card" id="vault-card">
+        <h3>과제 안전 금고 (폰에 이전 버전 보관)</h3>
+        <p class="note">내가 고른 <b>폴더 하나</b>의 작은 파일(<b>40 KiB 이하</b>, 글·코드·메모 같은 것)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>폰 앱 안에</b> 보관해요(노트북에는 쌓지 않아요). 폰의 [도구] 탭에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
+        <p class="note warn"><b>알아 둘 것:</b> 큰 파일(워드·한글·PPT 대부분)은 보관되지 않아요. 노트북이 꺼져 있거나 폰이 연결되지 않은 동안 바뀐 중간 버전은 보관되지 않아요(연결된 뒤에는 그 시점 파일 한 개만 보관돼요). 바로 가기(링크) 폴더·파일은 따라가지 않아요.</p>
+        <p class="note">지킬 폴더 전체 경로: <input type="text" id="vault-path" size="40" placeholder="예: C:\과제  또는  /Users/나/과제" aria-label="지킬 폴더 경로" autocomplete="off"> <button id="vault-set" class="secondary">이 폴더로 정하기</button> <button id="vault-clear" class="secondary">폴더 지우기</button></p>
+        <label class="switch-row">
+          <input type="checkbox" id="vault-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 이 폴더의 버전을 보관·복원하도록 허용</b> <span id="vault-state" class="note"></span></span>
+        </label>
+        <p class="note" id="vault-info" role="status"></p>
+        <p class="note" id="vault-msg" role="status"></p>
       </div>
       <div class="card" id="notify-card">
         <h3>폰 알림 받기</h3>
