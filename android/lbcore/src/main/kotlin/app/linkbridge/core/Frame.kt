@@ -34,6 +34,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     SCREEN_STATUS(0x0504), SCREEN_DATA(0x0505, true), INPUT_EVENT(0x0506),
     // 규격 2.1(초안 4): 설정 동기화·기기 상태. 인증 전에는 어느 상태에서도 허용하지 않는다(ConnState.allows).
     SETTINGS_SYNC(0x0601), SETTINGS_SYNC_RESULT(0x0602), DEVICE_STATUS(0x0610),
+    // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
+    WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
     EXT_MESSAGE(0x0F01);
 
     companion object {

@@ -19,6 +19,7 @@ pub mod screen_viewer;
 pub mod store;
 pub mod tab_bridge;
 pub mod tls;
+pub mod web_control;
 
 pub const ALPN_LB: &[u8] = b"lb/1";
 pub const ALPN_PAIR: &[u8] = b"lb-pair/1";

@@ -694,6 +694,37 @@
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);
+  // ── 폰이 브라우저 페이지 조작(웹 조작) ──
+  async function refreshWeb() {
+    try {
+      const st = await invoke("web_state");
+      const sw = $("web-switch");
+      sw.disabled = !st.bridge_ok; sw.checked = st.enabled;
+      $("web-state").textContent = !st.bridge_ok ? "이 컴퓨터에서는 쓸 수 없어요" : st.enabled ? "켜짐" : "꺼짐";
+      const ext = !st.bridge_ok ? "브라우저 확장과 이야기할 통로를 열지 못했어요(다른 프로그램이 쓰는 중이거나 지원하지 않는 컴퓨터예요)." : st.extension_connected ? "✅ 브라우저 확장이 연결돼 있어요." : "⚪ 브라우저 확장이 연결돼 있지 않아요. 브라우저를 켜고 확장을 설치·암호 입력했는지 확인해 주세요.";
+      $("web-ext").textContent = ext;
+      $("web-last").textContent = st.last || "";
+      $("web-line").textContent = !st.bridge_ok ? "" : st.extension_connected ? (st.enabled ? "웹 조작 확장: 연결됨 (폰 조작 허용 켜짐)" : "웹 조작 확장: 연결됨 (폰 조작 허용은 꺼져 있어요)") : "웹 조작 확장: 연결 안 됨";
+    } catch (_) { $("web-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("web-switch").addEventListener("change", async (e) => {
+    try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshWeb();
+  });
+  async function loadWebToken() { try { $("web-token").value = await invoke("web_token"); } catch (_) {} }
+  $("web-token-copy").addEventListener("click", async () => {
+    const m = $("web-token-msg");
+    try { await navigator.clipboard.writeText($("web-token").value); m.textContent = "복사했어요."; }
+    catch (_) { $("web-token").select(); m.textContent = "자동 복사가 안 돼요. 선택된 글자를 직접 복사(Ctrl+C)해 주세요."; }
+  });
+  $("web-token-new").addEventListener("click", async () => {
+    const m = $("web-token-msg");
+    try { $("web-token").value = await invoke("web_new_token"); m.textContent = "새 암호를 만들었어요. 확장 옵션에 다시 붙여 넣어 주세요."; }
+    catch (e) { m.textContent = String(e); }
+  });
+  loadWebToken();
+  refreshWeb();
+  setInterval(refreshWeb, 2000);
   // ── 폰 알림 받기 ──
   async function refreshNotify() {
     try {

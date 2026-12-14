@@ -1,9 +1,12 @@
 {
   "manifest_version": 3,
-  "name": "LinkBridge 탭 알리미",
-  "version": "0.1.0",
-  "description": "지금 보는 탭의 주소를 내 PC의 LinkBridge 앱에게만(127.0.0.1) 알려 줍니다. 방문 기록은 모으지 않습니다.",
-  "permissions": ["tabs", "alarms"],
-  "host_permissions": ["http://127.0.0.1/*"],
-  "background": { "service_worker": "background.js" }
+  "name": "LinkBridge 웹 조작·탭 알리미",
+  "version": "0.2.0",
+  "description": "지금 보는 탭의 주소를 내 PC의 LinkBridge 앱에게만(127.0.0.1) 알리고, 켜 두면 폰에서 보낸 명령(클릭·글자 입력·스크롤 등)을 페이지 안쪽에서 실행합니다. 방문 기록은 모으지 않습니다.",
+  "minimum_chrome_version": "116",
+  "permissions": ["tabs", "alarms", "scripting", "storage"],
+  "host_permissions": ["http://127.0.0.1/*", "<all_urls>"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_title": "LinkBridge", "default_popup": "popup.html" },
+  "options_ui": { "page": "options.html", "open_in_tab": true }
 }

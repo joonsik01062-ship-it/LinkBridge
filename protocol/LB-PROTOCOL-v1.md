@@ -179,6 +179,10 @@
 | 0x0601 | SETTINGS_SYNC | 제어 | 양방향 | 기기 간 설정 동기화: 요약·변경분·값 요청(13.3) |
 | 0x0602 | SETTINGS_SYNC_RESULT | 제어 | 받은 쪽 -> 보낸 쪽 | 설정 반영·확인 대기·거절 결과(13.3) |
 | 0x0610 | DEVICE_STATUS | 제어 | 양방향 | 배터리·네트워크 등 바뀌는 기기 상태(14.2) |
+| 0x0701 | WEB_TABS_REQUEST | 제어 | 폰 -> 노트북 | 브라우저 탭 목록 요청(2.9) |
+| 0x0702 | WEB_TABS | 제어 | 노트북 -> 폰 | 탭 목록과 연결 상태(2.9) |
+| 0x0703 | WEB_CMD | 제어 | 폰 -> 노트북 | 브라우저 조작 명령: 클릭·글자 입력·스크롤·이동 등(2.9) |
+| 0x0704 | WEB_RESULT | 제어 | 노트북 -> 폰 | 명령 결과(상태·요소 목록 등, 2.9) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -214,7 +218,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`web`(2.9)**, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -391,6 +395,25 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - **경로**: 직접 연결(같은 Wi-Fi/핫스팟)만. 중계에서는 모든 SCREEN_*·INPUT_EVENT를 `ERR_ROUTE_NOT_ALLOWED`로 거절한다. 협상: DEVICE_INFO `features`에 source가 될 수 있으면 `screen_view`(화면 보내기), 입력을 받을 수 있으면 `remote_control`을 넣는다.
 - **로그**: 입력 내용(`text`·키)과 영상 바이트·화면 내용은 로그·진단에 남기지 않는다(10.2).
 - **[검증 필요]**: 노트북 화면 디코딩(폰이 보내 노트북이 보는 방향)은 WebView의 WebCodecs 지원이 맥·Windows에서 불확실하다. 불확실하면 MJPEG로 대체한다. 노트북 H.264 하드웨어 인코딩(Media Foundation)과 실제 지연 목표(X8)는 실기기에서 측정한다.
+
+### 2.9 웹 조작: 폰이 노트북 브라우저의 페이지 안쪽을 조작 (직접 연결만; 번호 0x0701~0x0704)
+
+노트북에 설치한 브라우저 확장(Chrome·Edge)이 페이지의 요소를 직접 찾아 누르고, 글자를 넣고, 스크롤한다. **화면 좌표를 쓰지 않으므로** 브라우저 창이 최소화돼 있어도 동작한다. 노트북 앱이 이 기능을 받을 수 있으면 `features`에 **`web`**을 넣는다(스위치가 꺼져 있어도 넣는다: 꺼져 있으면 모든 요청에 `disabled`로 답해 폰이 이유를 알려 줄 수 있게). 모든 메시지는 제어 채널, 인증된 `lb/1` 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 응답 비트·`in_reply_to`는 쓰지 않고 `req`로 짝을 짓는다(2.1.1).
+
+| 메시지 | 방향 | 필드 |
+|---|---|---|
+| WEB_TABS_REQUEST (0x0701) | 폰 -> 노트북 | `req`(문자열 1~64자, 영문·숫자·`-_:.`) |
+| WEB_TABS (0x0702) | 노트북 -> 폰 | `req`, `status`, `message`(선택), `enabled`(허용 스위치), `extension`(확장 연결됨), `tabs`(최대 50개: `id`, `window_id`, `title`≤120자, `host`≤100자, `path`≤60자(`?`·`#` 뒤는 보내지 않음), `active`(그 창에서 앞 탭), `minimized`(창이 최소화됨)) |
+| WEB_CMD (0x0703) | 폰 -> 노트북 | `req`, `cmd`, `tab_id`(정수; `new_tab`만 없음), `args`(객체) |
+| WEB_RESULT (0x0704) | 노트북 -> 폰 | `req`, `cmd`, `status`, `message`(선택, 100자 이하), `enabled`, `extension`, `data`(선택) |
+
+`cmd`와 `args`: `snapshot`(없음) · `click`(`snap`, `el` 1~80) · `type`(`snap`, `el`, `text` ≤500자, `enter` 불리언, `append` 불리언) · `scroll`(`dir`: `up`·`down`·`top`·`bottom`, `px` 1~10000 선택) · `navigate`(`url`: http·https만, ≤2000자) · `reload` · `back` · `forward` · `activate_tab`(`restore` 불리언, 기본 거짓 = 최소화된 창을 복원하지 않음) · `new_tab`(`url` 선택, `window_id` 선택) · `close_tab` · `screenshot`. 모르는 `cmd`·검사에 실패한 값은 `invalid`.
+
+`data`: `snapshot` -> `snap`(이 목록의 번호; `click`·`type`에 그대로 돌려준다), `title`, `host`, `truncated`, `elements`(최대 80개: `n`(1부터), `role`(`button`·`link`·`input`·`textarea`·`select`·`checkbox`·`radio`·`tab`·`other`), `label`≤60자, `kind`(입력칸 종류)). **입력칸에 적힌 값은 어떤 경우에도 보내지 않는다**(비밀번호 포함). `new_tab` -> `tab_id`. `screenshot` -> `mime`(`image/jpeg`), `b64`(≤52000자: 제어 프레임 64 KiB 한도 때문에 작은 사진만), `w`, `h`.
+
+`status`: `ok` · `disabled`(노트북 앱의 허용 스위치가 꺼짐, 기본값) · `no_extension`(확장이 최근 35초 안에 연결하지 않음) · `timeout`(10초 안에 결과 없음) · `rate_limited`(분당 120개 초과) · `busy`(처리 중 요청이 너무 많음) · `invalid`(값 오류) · `too_large` · 확장이 정하는 값: `tab_not_found` · `stale`(snapshot 뒤 페이지가 바뀜: 다시 snapshot) · `loading`(로딩 중, 5초 기다린 뒤에도) · `blocked`(chrome://·확장·웹 스토어 등 보호 페이지) · `no_extension_permission` · `unsupported`(예: 최소화된 창은 사진을 못 찍음) · `error`(`message`에 짧은 이유). 모르는 `status`는 실패로 취급한다. **모든 요청은 결과 메시지 하나를 받는다**(시간 초과 포함). 확장이 돌려준 값은 노트북 앱이 모양·길이를 다시 검사해서 보낸다.
+
+보안: 허용 스위치는 **기본 꺼짐**이고 사용자가 노트북 앱에서 켠다. 등록된 기기의 요청만 처리한다. 노트북 앱과 확장은 `127.0.0.1`에서만 통신하고, 설치 토큰(앱이 만든 임의 문자열을 확장 옵션에 붙여 넣음)이 맞아야 한다. 입력한 글자·페이지 내용은 로그에 남기지 않는다. 한계: 사이트가 프로그램이 만든 이벤트를 무시하면 `ok`여도 동작하지 않을 수 있다(판정 불가).
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
@@ -1601,6 +1624,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12 | 6.9 수정 4차(수정 부서, 교차 결정): 요청 번호 카운터 소실 시 `max(저장값+1, 시각 ms)`로 시작(6.9.7), 중계에서 PING/PONG 송수신 폐지·응답 비트 소형 프레임 허용(6.9.9, 6.9.7-6), DEVICE_INFO 세션 넘는 기억(5분)·재전송 30초/60초/2분/5분·`info_rx_at` 보존(6.9.9), API 키 `^AIza[0-9A-Za-z_-]{35}$`·비밀번호 글자 수 128(6.9.2), 로그인 고착 방지·백오프 공통(6.9.2·6.9.4), 월 키 확정 규칙(6.9.8), SSE 백오프 유지·cancel 횟수·줄 읽기·첫 스냅샷이 클 때 `shallow=true` 절차(6.9.5), 공통 문구(6.9.15) |
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
+| 2026-12-14 | 웹 조작 추가(제작 부서): 2.9, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)
