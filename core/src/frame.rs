@@ -112,6 +112,14 @@ pub enum MsgType {
     ApprovalRequest = 0x0A51,
     ApprovalDecision = 0x0A52,
     ApprovalCancel = 0x0A53,
+    /// 통합 입력(노트북 키보드·마우스로 폰 조종, 규격 2.11): 직접 연결만.
+    UniStart = 0x0801,
+    UniAccept = 0x0802,
+    UniFocus = 0x0803,
+    UniState = 0x0804,
+    UniBeat = 0x0805,
+    UniStop = 0x0806,
+    UniClip = 0x0807,
     ExtMessage = 0x0F01,
 }
 
@@ -201,6 +209,13 @@ impl MsgType {
             0x0A51 => ApprovalRequest,
             0x0A52 => ApprovalDecision,
             0x0A53 => ApprovalCancel,
+            0x0801 => UniStart,
+            0x0802 => UniAccept,
+            0x0803 => UniFocus,
+            0x0804 => UniState,
+            0x0805 => UniBeat,
+            0x0806 => UniStop,
+            0x0807 => UniClip,
             0x0F01 => ExtMessage,
             _ => return None,
         })

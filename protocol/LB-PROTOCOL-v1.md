@@ -211,6 +211,13 @@
 | 0x0A51 | APPROVAL_REQUEST | 제어 | 노트북 -> 폰 | 지문 승인 요청(2.20) |
 | 0x0A52 | APPROVAL_DECISION | 제어 | 폰 -> 노트북 | 승인·거절(2.20) |
 | 0x0A53 | APPROVAL_CANCEL | 제어 | 노트북 -> 폰 | 승인 요청 취소·만료(2.20) |
+| 0x0801 | UNI_START | 제어 | 노트북 -> 폰 | 통합 입력 시작 요청(2.13) |
+| 0x0802 | UNI_ACCEPT | 제어 | 폰 -> 노트북 | 시작 수락·거절(2.13) |
+| 0x0803 | UNI_FOCUS | 제어 | 양방향 | 입력 주인 넘기기(2.13) |
+| 0x0804 | UNI_STATE | 제어 | 폰 -> 노트북 | 폰 상태: 언어·비밀번호 칸·화면(2.13) |
+| 0x0805 | UNI_BEAT | 제어 | 양방향 | 2초 임대 갱신 심장박동(2.13) |
+| 0x0806 | UNI_STOP | 제어 | 양방향 | 종료(2.13) |
+| 0x0807 | UNI_CLIP | 제어 | 노트북 -> 폰 | 공유 클립보드 글자(2.13) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -249,6 +256,7 @@
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `guard`·`watch`·`perf`·`power`·`focus`·`approve`(2.20)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.13)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -458,6 +466,23 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - 한도: 글 1~4000자(줄바꿈 외 제어문자·방향 제어 문자 거절), PNG 원본 48,000바이트 이하·PNG 머리말과 IHDR 검사·가로세로 1~4000픽셀. 분당 60개(넘으면 `rate`). 같은 `req`가 다시 오면 다시 하지 않고 이전 결과를 돌려준다.
 - `status`: `ok`, `disabled`, `rate`, `unsupported`(이 OS가 못 함), `invalid`, `failed`. 알 수 없는 `kind`는 `invalid`. `req`가 없거나 올바르지 않으면 답하지 않는다.
 - 글·그림 내용은 로그에 남기지 않는다.
+### 2.13 통합 입력: 노트북 키보드·마우스로 폰 조작 (직접 연결만; 번호 0x0801~0x0807)
+
+노트북 마우스가 화면 가장자리를 넘으면 폰에 가상 커서가 나타나고, 클릭·끌기·스크롤·키 입력이 폰으로 간다. 폰이 이 기능을 받을 수 있으면(접근성 서비스 사용 가능) `features`에 **`unified_input`**을 넣고, 노트북은 Windows일 때만 넣는다. 양쪽에 모두 있어야 시작할 수 있다. 모든 메시지는 제어 채널, 인증된 `lb/1` 직접 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 입력 이벤트는 기존 `INPUT_EVENT`(0x0506)를 `session_id = uni_id`로 재사용한다.
+
+| 메시지 | 방향 | 필드 |
+|---|---|---|
+| UNI_START (0x0801) | 노트북 -> 폰 | `uni_id`(1~64자), `layout`(`peer_side`: `left`·`right`·`top`·`bottom` = 폰이 놓인 쪽), `caps`(`clip`, `ime`), `emergency`(비상 해제 키 이름) |
+| UNI_ACCEPT (0x0802) | 폰 -> 노트북 | `uni_id`, `accept`; 거절이면 `reason`(`denied`·`timeout`·`disabled`·`busy`·`no_accessibility` 등). 수락이면 `width`·`height`·`density`·`rotation`·`overlay_ok`·`caps`·`lang` |
+| UNI_FOCUS (0x0803) | 양방향 | `uni_id`, `seq`, `to`(`peer` = 폰으로 넘김 / `local` = 노트북으로 돌려줌), `edge`, `pos`(0~10000, 가장자리 위치 비율), `reason` |
+| UNI_STATE (0x0804) | 폰 -> 노트북 | `uni_id`, `lang`(`ko`·`en`), `sensitive`(비밀번호 칸에 초점), `rotation`, `screen`(`on`·`off`·`locked`) |
+| UNI_BEAT (0x0805) | 양방향 | `uni_id`, `t`, `ack` |
+| UNI_STOP (0x0806) | 양방향 | `uni_id`, `reason`(`user`·`emergency`·`lease`·`error`) |
+| UNI_CLIP (0x0807) | 노트북 -> 폰 | `uni_id`, `kind`(`text`만), `text`(UTF-8 32 KiB 이하) |
+
+`INPUT_EVENT` 확장: 기존 `rel`·`btn`·`scroll`에 더해 `{"k":"key","code":"KeyG","a":"down|up","repeat":false}`(`code`는 위치 기반 키 이름). 한 프레임에 이벤트 32개까지.
+
+임대(lease) 규칙: 노트북은 입력을 가로채는 동안 2초짜리 임대를 250 ms마다 갱신하고, 폰이 1.5초 넘게 `UNI_BEAT`·입력 응답이 없으면 스스로 가로채기를 푼다. 노트북 훅은 임대가 끝나면 입력을 그대로 통과시킨다. 총 30분·5분 무입력 한도. 비상 해제 `Ctrl+Alt+Shift+F12`는 노트북 안에서 처리하며 네트워크와 무관하다. 폰은 비밀번호 칸·잠금 화면에서는 키 입력을 받지 않고(`sensitive`·`screen`) 보호 화면(FLAG_SECURE)은 우회하지 않는다. 시작할 때마다 폰 사용자의 허용이 필요하다(기본 꺼짐). 입력 내용은 로그·저장에 남기지 않는다. 폰이 이 기능을 모르면 15초 뒤 노트북은 "폰이 응답하지 않았어요"로 끝낸다.
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
@@ -1749,6 +1774,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
 | 2026-12-14 | 노트북 지킴이·상태 추가(제작팀 B): 2.20, 0x0A01~0x0A53(직접 연결만), `features`에 `guard`·`watch`·`perf`·`power`·`focus`·`approve` |
+| 2026-12-14 | 통합 입력 추가(제작 부서): 2.11, 0x0801~0x0807(직접 연결만), `features`에 `unified_input`, `INPUT_EVENT`에 `key` 종류 |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)

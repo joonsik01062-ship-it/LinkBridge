@@ -1,0 +1,166 @@
+//! 통합 입력(노트북 키보드·마우스로 폰 조작): 로직은 `lb-net::uni`, 여기는 운영체제 연결·설정 저장·화면 명령.
+//! 스위치는 기본 꺼짐. 가로채기는 `lb-os::grab`(임대·긴급 단축키 Ctrl+Alt+Shift+F12)로만 한다.
+use lb_net::link::LinkState;
+use lb_net::uni::layout::{Bounds, Side};
+use lb_net::uni::{GrabCtl, UniOs, UniService, UniView};
+use lb_os::grab::{grab_start, Chord, GrabConfig, GrabEvent};
+use serde::Serialize;
+use std::sync::mpsc::SyncSender;
+use std::sync::Arc;
+
+use crate::PairApp;
+
+struct RealCtl(lb_os::grab::GrabHandle);
+
+impl GrabCtl for RealCtl {
+    fn renew(&self) -> bool {
+        self.0.renew_lease()
+    }
+    fn release(&self) {
+        self.0.release();
+    }
+}
+
+/// 실제 운영체제(Windows만 동작, 그 밖에는 `supported()`가 거짓).
+pub struct RealOs;
+
+impl UniOs for RealOs {
+    fn supported(&self) -> bool {
+        cfg!(windows)
+    }
+    fn cursor_pos(&self) -> Option<(i32, i32)> {
+        lb_os::grab::cursor_pos()
+    }
+    fn bounds(&self) -> Bounds {
+        lb_os::desktop_bounds().map_or(
+            Bounds {
+                left: 0,
+                top: 0,
+                right: 1,
+                bottom: 1,
+            },
+            |r| Bounds {
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+            },
+        )
+    }
+    fn blocked_reason(&self) -> Option<String> {
+        if lb_os::grab::foreground_is_elevated() {
+            return Some("앞 창이 관리자 권한이라 키보드·마우스를 넘길 수 없어요.".into());
+        }
+        if lb_os::grab::game_or_presentation_mode() {
+            return Some("전체화면 게임·발표 중이거나 화면이 잠겨 있어 넘기지 않아요.".into());
+        }
+        None
+    }
+    fn grab(
+        &self,
+        anchor: (i32, i32),
+        chord: Chord,
+        tx: SyncSender<GrabEvent>,
+    ) -> Result<Box<dyn GrabCtl>, String> {
+        let cfg = GrabConfig {
+            emergency: chord,
+            ..GrabConfig::default()
+        };
+        grab_start(cfg, anchor, tx)
+            .map(|h| Box::new(RealCtl(h)) as Box<dyn GrabCtl>)
+            .map_err(|e| e.message().to_string())
+    }
+    fn warp(&self, x: i32, y: i32) {
+        lb_os::grab::warp_cursor(x, y);
+    }
+    fn clipboard_text(&self) -> Option<String> {
+        if lb_os::clipboard_is_protected() {
+            return None; // 비밀번호 관리자 등이 보호 표시를 한 복사본은 보내지 않는다
+        }
+        lb_os::clipboard_text()
+    }
+}
+
+pub fn new_service(handle: tauri::AppHandle, enabled: bool) -> Arc<UniService> {
+    Arc::new(UniService::new(
+        Arc::new(crate::screen::EngineSink(handle)),
+        Arc::new(RealOs),
+        enabled,
+    ))
+}
+
+#[derive(Serialize)]
+pub struct PeerOpt {
+    device_id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct UniState {
+    #[serde(flatten)]
+    view: UniView,
+    /// 지금 같은 Wi-Fi로 직접 연결된 폰.
+    peers: Vec<PeerOpt>,
+    /// 저장된 폰 위치(`left`·`right`·`top`·`bottom`).
+    side: String,
+}
+
+#[tauri::command]
+pub fn uni_state(app: tauri::State<PairApp>) -> UniState {
+    let view = app.uni.view();
+    let peers = app
+        .link
+        .engine()
+        .map(|e| {
+            e.status()
+                .peers
+                .into_iter()
+                .filter(|p| p.state == LinkState::Connected)
+                .map(|p| PeerOpt {
+                    device_id: p.device_id,
+                    name: p.name,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let side = if view.side.is_empty() {
+        let s = app.link.settings().uni_side;
+        if Side::parse(&s).is_some() {
+            s
+        } else {
+            "right".to_string()
+        }
+    } else {
+        view.side.clone()
+    };
+    UniState { view, peers, side }
+}
+
+#[tauri::command]
+pub fn uni_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.uni.set_enabled(enabled);
+    app.link.update_settings(|s| s.uni_enabled = enabled);
+}
+
+#[tauri::command]
+pub fn uni_start(
+    app: tauri::State<PairApp>,
+    device_id: String,
+    side: String,
+) -> Result<(), String> {
+    let side_v = Side::parse(&side).ok_or("폰 위치가 올바르지 않아요.")?;
+    if !app
+        .link
+        .engine()
+        .is_some_and(|e| e.is_connected(&device_id))
+    {
+        return Err("폰이 같은 Wi-Fi로 연결돼 있지 않아요.".into());
+    }
+    app.link.update_settings(|s| s.uni_side = side.clone());
+    app.uni.start(&device_id, side_v)
+}
+
+#[tauri::command]
+pub fn uni_stop(app: tauri::State<PairApp>) {
+    app.uni.stop("user");
+}

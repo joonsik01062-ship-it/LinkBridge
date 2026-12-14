@@ -26,6 +26,7 @@ mod notify;
 mod quick;
 mod screen;
 mod tools_b;
+mod uni;
 mod vault;
 mod viewer;
 mod web;
@@ -57,6 +58,8 @@ struct PairApp {
     vault: Arc<lb_net::vault::VaultService>,
     /// 노트북 지킴이·상태 기능(제작팀 B). 허용 스위치는 모두 기본 꺼짐.
     tools_b: Arc<lb_net::tools_b::ToolsService>,
+    /// 노트북 키보드·마우스로 폰 조작(통합 입력, 기본 꺼짐).
+    uni: Arc<lb_net::uni::UniService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -284,6 +287,10 @@ struct Settings {
     vault_root: String,
     /// 제작팀 B 도구 허용 스위치(지킴이·끝나면 알림·진단·배터리·집중·지문 열쇠). 기본 모두 꺼짐.
     tools_b: lb_net::tools_b::Allow,
+    /// 노트북 키보드·마우스로 폰을 조작하도록 허용(통합 입력). 기본 꺼짐.
+    uni_enabled: bool,
+    /// 폰이 노트북의 어느 쪽에 놓여 있는지(`left`·`right`·`top`·`bottom`).
+    uni_side: String,
 }
 
 impl Default for Settings {
@@ -302,6 +309,8 @@ impl Default for Settings {
             vault_enabled: false,
             vault_root: String::new(),
             tools_b: lb_net::tools_b::Allow::default(),
+            uni_enabled: false,
+            uni_side: "right".to_string(),
         }
     }
 }
@@ -1081,12 +1090,14 @@ pub fn run() {
                 link.settings().tools_b,
                 edge.bridge.clone(),
             );
+            let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 tools_b::handler(&tools_b),
                 web::handler(&web),
                 quick::handler(&quick),
                 vault::handler(&vault),
                 audio::handler(&audio),
+                uni.clone(),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1109,6 +1120,7 @@ pub fn run() {
                 audio,
                 vault,
                 tools_b,
+                uni,
                 toasts,
                 direct_handler,
             });
@@ -1225,6 +1237,10 @@ pub fn run() {
         tools_b::tools_b_focus_end,
         tools_b::tools_b_approval_test,
         tools_b::tools_b_approval_cancel,
+        uni::uni_state,
+        uni::uni_set_enabled,
+        uni::uni_start,
+        uni::uni_stop,
         app_os,
         dev_tools_enabled
     ]);
@@ -1286,6 +1302,10 @@ pub fn run() {
         tools_b::tools_b_focus_end,
         tools_b::tools_b_approval_test,
         tools_b::tools_b_approval_cancel,
+        uni::uni_state,
+        uni::uni_set_enabled,
+        uni::uni_start,
+        uni::uni_stop,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

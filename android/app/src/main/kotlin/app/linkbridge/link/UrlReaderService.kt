@@ -18,8 +18,12 @@ class UrlReaderService : AccessibilityService() {
     override fun onServiceConnected() { instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
-    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; return super.onUnbind(intent) }
-    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; overlay?.destroy(); overlay = null; return super.onUnbind(intent) }
+    override fun onDestroy() { if (instance === this) instance = null; overlay?.destroy(); overlay = null; super.onDestroy() }
+
+    /** 통합 입력: 가상 커서·테두리 오버레이(주 스레드에서만 만지고 지운다). */
+    private var overlay: CursorOverlay? = null
+    private fun ov(): CursorOverlay = overlay ?: CursorOverlay(this).also { overlay = it }
 
     private fun readUrl(): String? {
         val root = rootInActiveWindow ?: run { lastPackage = "(창 없음)"; return null }
@@ -153,6 +157,53 @@ class UrlReaderService : AccessibilityService() {
         } finally { n.recycleCompat() }
     }
 
+    // ── 통합 입력: 입력칸 편집(비밀번호 칸은 건드리지 않는다) ──
+    /** 포커스된 입력칸이 비밀번호 칸인가. */
+    private fun focusedIsPassword(): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try { return n.isPassword } finally { n.recycleCompat() }
+    }
+
+    /** 입력칸 끝에서 [replace]를 지우고 [insert]를 붙인다([backspace]면 마지막 글자 하나 삭제). 비밀번호 칸이면 아무것도 안 한다. */
+    private fun editReplace(replace: String, insert: String, backspace: Boolean): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            if (n.isPassword) return false
+            val shown = if (android.os.Build.VERSION.SDK_INT >= 26 && n.isShowingHintText) "" else n.text?.toString().orEmpty()
+            var next = shown
+            if (backspace) next = next.dropLast(1)
+            else {
+                if (replace.isNotEmpty() && next.endsWith(replace)) next = next.dropLast(replace.length)
+                next += insert
+            }
+            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next) }
+            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally { n.recycleCompat() }
+    }
+
+    /** 포커스된 입력칸에 복사·잘라내기·붙여넣기·전체 선택(앱이 지원하는 경우만 동작). 비밀번호 칸은 제외. */
+    private fun editAction(kind: String): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            if (n.isPassword) return false
+            return when (kind) {
+                "copy" -> n.performAction(AccessibilityNodeInfo.ACTION_COPY)
+                "cut" -> n.performAction(AccessibilityNodeInfo.ACTION_CUT)
+                "paste" -> n.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                "all" -> {
+                    val len = n.text?.length ?: 0
+                    val a = Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, len)
+                    }
+                    n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, a)
+                }
+                "enter" -> if (android.os.Build.VERSION.SDK_INT >= 30) n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) else editFocused("\n", false)
+                else -> false
+            }
+        } finally { n.recycleCompat() }
+    }
+
     @Suppress("DEPRECATION")
     private fun AccessibilityNodeInfo.recycleCompat() { if (android.os.Build.VERSION.SDK_INT < 33) recycle() }
 
@@ -198,5 +249,15 @@ class UrlReaderService : AccessibilityService() {
             } catch (e: Exception) { 0 }
         }
         fun editText(text: String?, backspace: Boolean): Boolean = instance?.editFocused(text, backspace) == true
+
+        // ── 통합 입력(UniInput)이 쓰는 입구. 모두 주 스레드에서 부른다. ──
+        fun cursorShow(x: Float, y: Float) { instance?.ov()?.showCursor(x, y) }
+        fun cursorMove(x: Float, y: Float) { instance?.ov()?.moveCursor(x, y) }
+        fun cursorHide() { instance?.overlay?.hideCursor() }
+        fun borderShow() { instance?.ov()?.showBorder() }
+        fun borderHide() { instance?.overlay?.hideBorder() }
+        fun focusedIsPassword(): Boolean = instance?.focusedIsPassword() == true
+        fun editReplace(replace: String, insert: String, backspace: Boolean): Boolean = instance?.editReplace(replace, insert, backspace) == true
+        fun editAction(kind: String): Boolean = instance?.editAction(kind) == true
     }
 }

@@ -191,6 +191,10 @@
             android:stopWithTask="false" />
 
         <receiver
+            android:name=".link.UniActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".link.BootReceiver"
             android:exported="false">
             <intent-filter>

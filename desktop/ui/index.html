@@ -238,6 +238,30 @@
         </label>
         <p class="note" id="vault-info" role="status"></p>
         <p class="note" id="vault-msg" role="status"></p>
+      <div class="card" id="uni-card">
+        <h3>노트북 키보드·마우스로 폰 조작 (통합 입력)</h3>
+        <p class="note">노트북 마우스를 화면 가장자리 밖으로 밀면 폰 화면에 가상 커서가 나타나고, 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. 같은 Wi-Fi로 연결된 등록한 폰만 되고, <b>폰에서 허용해야</b> 시작돼요. Windows 노트북만 지원해요.</p>
+        <p class="note warn"><b>긴급 복귀: <span id="uni-chord">Ctrl+Alt+Shift+F12</span></b> — 넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 이 키를 누르면 바로 돌아와요. 폰 연결이 끊겨도 2초 안에 자동으로 돌아와요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="uni-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰을 키보드·마우스로 조작 허용</b> <span id="uni-state" class="note"></span></span>
+        </label>
+        <p class="note">폰 선택: <select id="uni-peer" aria-label="조작할 폰" disabled></select>
+          폰이 노트북의 <select id="uni-side" aria-label="폰 위치" disabled>
+            <option value="right">오른쪽</option><option value="left">왼쪽</option><option value="top">위쪽</option><option value="bottom">아래쪽</option>
+          </select>에 있어요.</p>
+        <button id="uni-start" class="secondary" disabled>시작</button>
+        <button id="uni-stop" class="secondary" hidden>중단하고 노트북으로 돌아오기</button>
+        <p class="note" id="uni-phase" role="status" aria-live="polite"></p>
+        <p class="note" id="uni-msg" role="status"></p>
+        <details class="more"><summary>되는 것과 안 되는 것</summary>
+          <ul class="help-list">
+            <li>되는 것: 커서 이동, 클릭(왼쪽 = 탭), 끌기(손가락 끌기 = 스크롤·스와이프), 휠 스크롤, 영문·숫자·기호 입력, 한글(폰이 두벌식으로 조합), 노트북에 복사해 둔 글자를 폰으로 한 번 전달.</li>
+            <li>한/영 전환은 노트북의 <b>한/영 키</b>로 해요(폰 쪽에서 조합해요).</li>
+            <li>안 되는 것: 파일 끌어다 놓기, 폰에서 노트북으로 복사 전달, 오른쪽 버튼은 폰의 '뒤로'로만 동작, 마우스를 올려 놓는 효과(호버), 비밀번호 칸·잠금 화면(폰이 막아요).</li>
+            <li>관리자 권한 창, 전체화면 게임·발표 중에는 시작하지 않아요.</li>
+          </ul>
+        </details>
       </div>
       <div class="card" id="notify-card">
         <h3>폰 알림 받기</h3>
