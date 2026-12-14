@@ -1,0 +1,40 @@
+package app.linkbridge.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+/**
+ * "도구" 탭: 노트북 조종이 아닌 연동 기능들(규격 밖 아이디어 목록 4~43번). 조종 기능은 [TransferScreen]에 둔다.
+ * 각 기능 묶음은 자기 구역에만 카드를 추가한다(병합 충돌을 줄이기 위해 구역을 나눴다). 카드는 별도 파일의 `@Composable` 한 개.
+ */
+@Composable
+fun ToolsScreen() {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("도구", style = MaterialTheme.typography.headlineMedium)
+        Text("노트북을 조종하지 않는 연동 기능이에요. 노트북과 연결된 상태에서 써요.", style = MaterialTheme.typography.bodyMedium)
+
+        // ── 구역 A: 빠른 전달 (열기·검색, 던지기, 작업 주머니, 색 뽑기, 서명, 받아쓰기)
+        // ── /구역 A
+
+        // ── 구역 B: 노트북 지킴이·상태 (지킴이, 끝나면 알림, 느린 노트북, 배터리 구조대, 조건 예약, 집중 모드, 지문 열쇠)
+        // ── /구역 B
+
+        // ── 구역 C: 보호·정리 (안전 금고, 타임라인, 보내기 전 검사, 작업 바통, 공지 일정, NFC, 두드리기)
+        // ── /구역 C
+
+        // ── 구역 D: 소리 넘겨받기
+        // ── /구역 D
+    }
+}

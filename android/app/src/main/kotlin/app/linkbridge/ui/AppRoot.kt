@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import app.linkbridge.R
 private enum class Tab(val label: Int, val icon: ImageVector) {
     DEVICES(R.string.tab_devices, Icons.Filled.Phone),
     TRANSFER(R.string.tab_transfer, Icons.AutoMirrored.Filled.Send),
+    TOOLS(R.string.tab_tools, Icons.Filled.Build),
     SETTINGS(R.string.tab_settings, Icons.Filled.Settings),
 }
 
@@ -62,6 +64,7 @@ fun AppRoot() {
             when (tab) {
                 Tab.DEVICES -> DevicesScreen(onOpenBattery = { inBattery = true })
                 Tab.TRANSFER -> TransferScreen()
+                Tab.TOOLS -> ToolsScreen()
                 Tab.SETTINGS ->
                     if (inExperiment) ExperimentScreen(state = exp, onBack = { inExperiment = false })
                     else SettingsScreen(onOpenExperiment = { inExperiment = true }, onOpenBattery = { inBattery = true })

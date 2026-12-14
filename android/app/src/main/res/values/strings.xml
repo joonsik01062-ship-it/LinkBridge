@@ -5,6 +5,7 @@
     <!-- 하단 탭 -->
     <string name="tab_devices">기기</string>
     <string name="tab_transfer">전송·조작</string>
+    <string name="tab_tools">도구</string>
     <string name="tab_settings">설정</string>
 
     <!-- 기기 탭 -->
