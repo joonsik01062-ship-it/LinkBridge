@@ -5,6 +5,7 @@
 pub mod appstore;
 pub mod cert;
 pub mod edge_drag;
+pub mod layout;
 pub mod link;
 pub mod mdns;
 pub mod netsel;

@@ -178,6 +178,11 @@
 | 0x0506 | INPUT_EVENT | 제어 | controller -> source | 원격 조작 입력(포인터·키·글자, 2.7) |
 | 0x0601 | SETTINGS_SYNC | 제어 | 양방향 | 기기 간 설정 동기화: 요약·변경분·값 요청(13.3) |
 | 0x0602 | SETTINGS_SYNC_RESULT | 제어 | 받은 쪽 -> 보낸 쪽 | 설정 반영·확인 대기·거절 결과(13.3) |
+| 0x0603 | LAYOUT_LIST_REQUEST | 제어 | 폰 -> 노트북 | 열린 창·모니터 목록 요청(2.9) |
+| 0x0604 | LAYOUT_LIST | 제어 | 노트북 -> 폰 | 모니터·창 목록 또는 오류(2.9) |
+| 0x0605 | LAYOUT_APPLY | 제어 | 폰 -> 노트북 | 그린 칸대로 창 배치(2.9) |
+| 0x0606 | LAYOUT_RESULT | 제어 | 노트북 -> 폰 | 배치·되돌리기 결과(2.9) |
+| 0x0607 | LAYOUT_UNDO | 제어 | 폰 -> 노트북 | 마지막 배치 되돌리기(2.9) |
 | 0x0610 | DEVICE_STATUS | 제어 | 양방향 | 배터리·네트워크 등 바뀌는 기기 상태(14.2) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
@@ -214,7 +219,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -394,6 +399,30 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
+
+### 2.9 화면 나누기 (폰 -> 노트북, 같은 Wi-Fi만; 창 배치)
+
+폰에서 사각형 여러 개를 그리면 노트북에 열린 **창**을 그 칸에 맞춰 옮긴다. 칸 번호는 그린 순서(0부터 `slot`). **Windows 노트북만** 지원하며, 지원하면 DEVICE_INFO `features`에 `layout`을 넣는다(맥·그 외 OS는 넣지 않고 모든 요청에 `unsupported`). 브라우저 **탭**을 따로 빼 창으로 나누는 일은 이 버전에 없다(창만 나눈다). 모두 제어 채널·직접 연결(`lb/1`)만이며 중계에서는 처리하지 않는다. 본문은 JSON 객체, 응답 비트·`in_reply_to`는 쓰지 않고 폰이 정한 `request_id`(문자열, 64자까지)로 짝을 맞춘다. 모르는 필드는 무시(1.6).
+
+| 메시지 | 본문 |
+|---|---|
+| LAYOUT_LIST_REQUEST (0x0603) | `request_id` |
+| LAYOUT_LIST (0x0604) | `request_id`, `ok`. 성공이면 `monitors`(`[{index, primary, w, h}]`: 작업 영역 크기 픽셀, 주 모니터가 0번), `windows`(`[{id, title, exe, minimized}]`: `id`는 **10진수 문자열**, `title` 120자까지, `exe` 소문자 파일 이름, 위에 있는 창부터, 최대 60개), `truncated`(60개를 넘어 잘렸는가). 실패면 `error` |
+| LAYOUT_APPLY (0x0605) | `request_id`, `monitor`(모니터 `index`), `slots`(1~12개, `[{x, y, w, h, window_id}]`: `x,y,w,h`는 작업 영역 기준 **0~10000 정규화**, `window_id`는 목록의 `id` 또는 `null` = 칸 비움), `minimize_rest`(불리언: 칸에 넣지 않은 나머지 창을 최소화) |
+| LAYOUT_RESULT (0x0606) | `request_id`, `ok`. `kind`=`apply`면 `placed`(옮긴 창 수), `items`(`[{slot, window_id, status, reason, adjusted}]`: `status` = `ok`·`failed`·`empty`; `reason`은 `unknown_window`(직전 목록에 없던 번호)·`closed`(그사이 닫힘)·`denied`(관리자 권한 창·응답 없는 창 등 OS가 거절)), `adjusted`(최소 크기로 키운 칸 번호들), `minimized`(최소화한 창 id들), `minimize_failed`, `undo_id`(되돌릴 것이 없으면 `null`). `kind`=`undo`면 `restored`, `failed`. 실패면 `error` |
+| LAYOUT_UNDO (0x0607) | `request_id`, `undo_id` |
+
+**오류 코드(`error`)**: `unsupported`(이 OS 미지원), `disabled`(노트북의 "폰이 화면 보기·조작 허용" 스위치가 꺼짐), `rate_limited`(분당 30회 초과), `invalid`(형식 오류), `too_many_slots`(12개 초과), `out_of_range`(좌표가 0~10000 밖·크기 0), `duplicate_window`(같은 창을 두 칸에), `overlap`(칸이 서로 겹침: 0.3% 오차까지 허용), `bad_monitor`, `list_first`(10분 안에 받은 목록이 없음), `busy`(앞선 배치가 진행 중), `no_undo`(되돌릴 정보가 없거나 이미 씀).
+
+**규칙**
+- 보안: 내 등록 기기에서만 처리하고, 허용 스위치가 꺼져 있으면 거절한다. `window_id`는 **그 기기에 마지막으로 보낸 목록(10분 안)에 있던 창**만 움직인다(임의 창 번호 조작 방지). 적용 직전에 창이 아직 있는지 다시 확인한다. 창 제목·내용은 로그에 남기지 않는다.
+- 칸 -> 픽셀: 모니터 작업 영역(작업 표시줄 제외)에 정규화 좌표를 곱해 반올림한다. 이웃 칸의 경계는 같은 픽셀이라 빈틈이 없다. Windows 10·11의 보이지 않는 그림자 테두리는 보정해 눈에 보이는 면이 칸에 맞는다. **최소 크기 240x160 픽셀**보다 작은 칸은 작업 영역 안에서 키우고 `adjusted`로 알린다.
+- 최소화·최대화된 창은 먼저 복원한 뒤 옮긴다. `minimize_rest`는 **직전 목록에 있던 창만** 최소화한다(그 뒤에 새로 열린 창은 건드리지 않는다).
+- 되돌리기: 적용 전 창 상태(위치·최소화·최대화)를 **최근 5번 분량만 메모리에** 보관한다(앱을 끄면 사라짐). 창 앞뒤 순서는 되돌리지 않는다. 배치는 별도 스레드에서 하며 동시에 하나만 한다.
+- 폰 화면 보기·마우스 세션과 **독립**이다(화면 세션이 필요 없고 서로 막지 않는다).
+- 요청 속도: LIST·APPLY·UNDO를 합쳐 분당 30회.
+- 메시지 번호: 0x0601·0x0602는 설정 동기화가 이미 쓰므로 이 기능은 0x0603~0x0607을 쓴다(0x0608~0x060F 예약, 화면 나누기 상태 알림용).
+
 
 ---
 

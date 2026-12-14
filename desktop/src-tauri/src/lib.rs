@@ -20,6 +20,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
+mod layout;
 mod notify;
 mod screen;
 mod viewer;
@@ -1030,6 +1031,7 @@ pub fn run() {
                 handoff.clone(),
                 notify.clone(),
                 screen::handler(&screen),
+                layout::handler(app.handle().clone(), &screen),
             ]));
             app.manage(PairApp {
                 store,

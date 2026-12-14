@@ -46,6 +46,16 @@ fun ScreenViewCard() {
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(R.string.touchpad_start)) }
             Text(stringResource(R.string.dial_hint_line), style = MaterialTheme.typography.bodySmall)
+            // 화면 나누기: 직접 연결된 노트북이 `layout` 기능을 알릴 때만 시작할 수 있다(Windows 노트북).
+            val layoutDev = LinkRuntime.reachable().firstOrNull {
+                !it.viaRelay && LinkRuntime.peerFeatures(it.deviceId)?.contains(app.linkbridge.core.LayoutMessages.FEATURE) == true
+            }
+            Text(stringResource(R.string.layout_card_desc), style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.material3.OutlinedButton(
+                onClick = { layoutDev?.let { ctx.startActivity(app.linkbridge.LayoutActivity.intent(ctx, it.deviceId)) } },
+                enabled = layoutDev != null,
+                modifier = Modifier.minTouch(),
+            ) { Text(stringResource(if (layoutDev != null) R.string.layout_card_start else if (direct != null) R.string.layout_card_unsupported else R.string.layout_card_none)) }
         }
     }
 }
