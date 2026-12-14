@@ -188,6 +188,13 @@
 | 0x0702 | WEB_TABS | 제어 | 노트북 -> 폰 | 탭 목록과 연결 상태(2.10) |
 | 0x0703 | WEB_CMD | 제어 | 폰 -> 노트북 | 브라우저 조작 명령: 클릭·글자 입력·스크롤·이동 등(2.10) |
 | 0x0704 | WEB_RESULT | 제어 | 노트북 -> 폰 | 명령 결과(상태·요소 목록 등, 2.9) |
+| 0x0801 | UNI_START | 제어 | 노트북 -> 폰 | 통합 입력 시작 요청(2.11) |
+| 0x0802 | UNI_ACCEPT | 제어 | 폰 -> 노트북 | 시작 수락·거절(2.11) |
+| 0x0803 | UNI_FOCUS | 제어 | 양방향 | 입력 주인 넘기기(2.11) |
+| 0x0804 | UNI_STATE | 제어 | 폰 -> 노트북 | 폰 상태: 언어·비밀번호 칸·화면(2.11) |
+| 0x0805 | UNI_BEAT | 제어 | 양방향 | 2초 임대 갱신 심장박동(2.11) |
+| 0x0806 | UNI_STOP | 제어 | 양방향 | 종료(2.11) |
+| 0x0807 | UNI_CLIP | 제어 | 노트북 -> 폰 | 공유 클립보드 글자(2.11) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -223,7 +230,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -419,6 +426,24 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 `status`: `ok` · `disabled`(노트북 앱의 허용 스위치가 꺼짐, 기본값) · `no_extension`(확장이 최근 35초 안에 연결하지 않음) · `timeout`(10초 안에 결과 없음) · `rate_limited`(분당 120개 초과) · `busy`(처리 중 요청이 너무 많음) · `invalid`(값 오류) · `too_large` · 확장이 정하는 값: `tab_not_found` · `stale`(snapshot 뒤 페이지가 바뀜: 다시 snapshot) · `loading`(로딩 중, 5초 기다린 뒤에도) · `blocked`(chrome://·확장·웹 스토어 등 보호 페이지) · `no_extension_permission` · `unsupported`(예: 최소화된 창은 사진을 못 찍음) · `error`(`message`에 짧은 이유). 모르는 `status`는 실패로 취급한다. **모든 요청은 결과 메시지 하나를 받는다**(시간 초과 포함). 확장이 돌려준 값은 노트북 앱이 모양·길이를 다시 검사해서 보낸다.
 
 보안: 허용 스위치는 **기본 꺼짐**이고 사용자가 노트북 앱에서 켠다. 등록된 기기의 요청만 처리한다. 노트북 앱과 확장은 `127.0.0.1`에서만 통신하고, 설치 토큰(앱이 만든 임의 문자열을 확장 옵션에 붙여 넣음)이 맞아야 한다. 입력한 글자·페이지 내용은 로그에 남기지 않는다. 한계: 사이트가 프로그램이 만든 이벤트를 무시하면 `ok`여도 동작하지 않을 수 있다(판정 불가).
+
+### 2.11 통합 입력: 노트북 키보드·마우스로 폰 조작 (직접 연결만; 번호 0x0801~0x0807)
+
+노트북 마우스가 화면 가장자리를 넘으면 폰에 가상 커서가 나타나고, 클릭·끌기·스크롤·키 입력이 폰으로 간다. 폰이 이 기능을 받을 수 있으면(접근성 서비스 사용 가능) `features`에 **`unified_input`**을 넣고, 노트북은 Windows일 때만 넣는다. 양쪽에 모두 있어야 시작할 수 있다. 모든 메시지는 제어 채널, 인증된 `lb/1` 직접 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 입력 이벤트는 기존 `INPUT_EVENT`(0x0506)를 `session_id = uni_id`로 재사용한다.
+
+| 메시지 | 방향 | 필드 |
+|---|---|---|
+| UNI_START (0x0801) | 노트북 -> 폰 | `uni_id`(1~64자), `layout`(`peer_side`: `left`·`right`·`top`·`bottom` = 폰이 놓인 쪽), `caps`(`clip`, `ime`), `emergency`(비상 해제 키 이름) |
+| UNI_ACCEPT (0x0802) | 폰 -> 노트북 | `uni_id`, `accept`; 거절이면 `reason`(`denied`·`timeout`·`disabled`·`busy`·`no_accessibility` 등). 수락이면 `width`·`height`·`density`·`rotation`·`overlay_ok`·`caps`·`lang` |
+| UNI_FOCUS (0x0803) | 양방향 | `uni_id`, `seq`, `to`(`peer` = 폰으로 넘김 / `local` = 노트북으로 돌려줌), `edge`, `pos`(0~10000, 가장자리 위치 비율), `reason` |
+| UNI_STATE (0x0804) | 폰 -> 노트북 | `uni_id`, `lang`(`ko`·`en`), `sensitive`(비밀번호 칸에 초점), `rotation`, `screen`(`on`·`off`·`locked`) |
+| UNI_BEAT (0x0805) | 양방향 | `uni_id`, `t`, `ack` |
+| UNI_STOP (0x0806) | 양방향 | `uni_id`, `reason`(`user`·`emergency`·`lease`·`error`) |
+| UNI_CLIP (0x0807) | 노트북 -> 폰 | `uni_id`, `kind`(`text`만), `text`(UTF-8 32 KiB 이하) |
+
+`INPUT_EVENT` 확장: 기존 `rel`·`btn`·`scroll`에 더해 `{"k":"key","code":"KeyG","a":"down|up","repeat":false}`(`code`는 위치 기반 키 이름). 한 프레임에 이벤트 32개까지.
+
+임대(lease) 규칙: 노트북은 입력을 가로채는 동안 2초짜리 임대를 250 ms마다 갱신하고, 폰이 1.5초 넘게 `UNI_BEAT`·입력 응답이 없으면 스스로 가로채기를 푼다. 노트북 훅은 임대가 끝나면 입력을 그대로 통과시킨다. 총 30분·5분 무입력 한도. 비상 해제 `Ctrl+Alt+Shift+F12`는 노트북 안에서 처리하며 네트워크와 무관하다. 폰은 비밀번호 칸·잠금 화면에서는 키 입력을 받지 않고(`sensitive`·`screen`) 보호 화면(FLAG_SECURE)은 우회하지 않는다. 시작할 때마다 폰 사용자의 허용이 필요하다(기본 꺼짐). 입력 내용은 로그·저장에 남기지 않는다. 폰이 이 기능을 모르면 15초 뒤 노트북은 "폰이 응답하지 않았어요"로 끝낸다.
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
@@ -1654,6 +1679,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
+| 2026-12-14 | 통합 입력 추가(제작 부서): 2.11, 0x0801~0x0807(직접 연결만), `features`에 `unified_input`, `INPUT_EVENT`에 `key` 종류 |
 
 ## 부록 B. 이 문서의 미확정 사항 요약
 (상세는 `docs/기획서-v1.1.md` 맨 아래 '미확정 항목'과 '1단계 전/중 실험' 표)

@@ -24,6 +24,29 @@ pub struct Probe {
 
 pub mod keys;
 
+/// 통합 입력 U1: 가로채기 안전 껍데기(임대·긴급 단축키·눌린 키 정리). 순수 로직은 어디서나 시험된다.
+pub mod grab_core;
+#[cfg(not(windows))]
+mod grab_stub;
+pub mod grab_types;
+#[cfg(windows)]
+mod grab_win;
+/// 가로채기 공개 인터페이스(Windows 만 실제 동작; 그 밖에는 `grab_start` 가 `Unsupported`).
+pub mod grab {
+    pub use crate::grab_core::{
+        Chord, EndReason, GrabConfig, GrabEvent, DEFAULT_IDLE_MS, DEFAULT_LEASE_MS,
+        DEFAULT_MAX_TOTAL_MS, RENEW_EVERY_MS,
+    };
+    #[cfg(not(windows))]
+    pub use crate::grab_stub::*;
+    pub use crate::grab_types::GrabError;
+    #[cfg(windows)]
+    pub use crate::grab_win::{
+        cursor_pos, foreground_is_elevated, game_or_presentation_mode, grab_start, now_ms,
+        warp_cursor, GrabHandle, Renewer,
+    };
+}
+
 /// 창 나누기용 창·모니터 조회와 배치(Windows만 동작).
 mod wins;
 pub use wins::{
@@ -35,13 +58,41 @@ pub use wins::{
 mod win;
 #[cfg(windows)]
 pub use win::{
-    clipboard_text, key_down, key_vk, mouse_button, mouse_move_abs, mouse_move_rel, mouse_wheel,
-    probe, set_clipboard_text, type_text, virtual_desktop, Capturer,
+    clipboard_is_protected, clipboard_text, key_down, key_vk, mouse_button, mouse_move_abs,
+    mouse_move_rel, mouse_wheel, probe, set_clipboard_text, type_text, virtual_desktop, Capturer,
 };
 
 #[cfg(not(windows))]
 pub fn probe() -> Option<Probe> {
     None
+}
+
+/// 클립보드가 "기록·동기화 금지" 표시(비밀번호 관리자 등)를 가졌는가(Windows만; 그 밖에는 읽을 수 없으므로 항상 보호된 것으로 본다).
+#[cfg(not(windows))]
+pub fn clipboard_is_protected() -> bool {
+    true
+}
+#[cfg(not(windows))]
+pub fn clipboard_text() -> Option<String> {
+    None
+}
+
+/// 가상 데스크톱(모든 모니터를 합친 영역). Windows가 아니면 `None`.
+pub fn desktop_bounds() -> Option<Rect> {
+    #[cfg(windows)]
+    {
+        let (l, t, w, h) = virtual_desktop();
+        (w > 0 && h > 0).then_some(Rect {
+            left: l,
+            top: t,
+            right: l + w,
+            bottom: t + h,
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 #[cfg(not(windows))]

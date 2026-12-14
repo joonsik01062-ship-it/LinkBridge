@@ -537,6 +537,33 @@ pub fn clipboard_text() -> Option<String> {
     out
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
+    fn IsClipboardFormatAvailable(fmt: u32) -> i32;
+}
+
+/// 비밀번호 관리자 등이 "복사한 내용을 감시·기록·동기화하지 마세요"라고 표시한 클립보드인가.
+/// 표시 형식이 하나라도 있으면 보호된 것으로 본다(값은 읽지 않는다 = 안전한 쪽).
+pub fn clipboard_is_protected() -> bool {
+    for name in [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory",
+        "CanUploadToCloudClipboard",
+    ] {
+        let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: NUL 로 끝나는 UTF-16 문자열을 넘기고, 형식 번호만 조회한다.
+        let present = unsafe {
+            let f = RegisterClipboardFormatW(w.as_ptr());
+            f != 0 && IsClipboardFormatAvailable(f) != 0
+        };
+        if present {
+            return true;
+        }
+    }
+    false
+}
+
 /// 클립보드에 글자를 넣는다(None이면 비운다).
 pub fn set_clipboard_text(text: Option<&str>) -> bool {
     if !open_clipboard() {

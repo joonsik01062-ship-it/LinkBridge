@@ -36,5 +36,9 @@ fun ToolsScreen() {
 
         // ── 구역 D: 소리 넘겨받기
         // ── /구역 D
+
+        // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
+        app.linkbridge.ui.tools.UniInputCard()
+        // ── /구역 E
     }
 }

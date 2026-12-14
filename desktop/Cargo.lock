@@ -2223,6 +2223,7 @@ dependencies = [
  "jpeg-encoder",
  "keyring",
  "lb-core",
+ "lb-os",
  "mdns-sd",
  "qrcode",
  "rcgen",

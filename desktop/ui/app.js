@@ -732,6 +732,48 @@
   loadWebToken();
   refreshWeb();
   setInterval(refreshWeb, 2000);
+  // ── 노트북 키보드·마우스로 폰 조작(통합 입력) ──
+  const UNI_PHASE = { idle: "", starting: "폰의 허용을 기다리는 중이에요…", armed: "● 준비됨 — 마우스를 화면 가장자리로 밀면 폰으로 넘어가요.", grabbing: "● 지금 폰을 조작 중이에요 — 키보드·마우스가 폰으로 가요." };
+  async function refreshUni() {
+    try {
+      const st = await invoke("uni_state");
+      const sw = $("uni-switch");
+      const busy = st.phase !== "idle";
+      sw.disabled = !st.supported; sw.checked = st.enabled;
+      $("uni-state").textContent = !st.supported ? "이 컴퓨터에서는 쓸 수 없어요(Windows만)" : st.enabled ? "켜짐" : "꺼짐";
+      $("uni-chord").textContent = st.emergency;
+      const sel = $("uni-peer");
+      const cur = sel.value;
+      if (!busy) {
+        sel.innerHTML = "";
+        for (const p of st.peers) { const o = document.createElement("option"); o.value = p.device_id; o.textContent = p.name; sel.appendChild(o); }
+        if (cur && st.peers.some((p) => p.device_id === cur)) sel.value = cur;
+        if (document.activeElement !== $("uni-side")) $("uni-side").value = st.side;
+      }
+      sel.disabled = busy || st.peers.length === 0 || !st.supported;
+      $("uni-side").disabled = busy || !st.supported;
+      $("uni-start").disabled = busy || !st.enabled || st.peers.length === 0 || !st.supported;
+      $("uni-start").title = !st.enabled ? "먼저 위 스위치를 켜 주세요" : st.peers.length === 0 ? "같은 Wi-Fi로 연결된 폰이 없어요" : "";
+      $("uni-stop").hidden = !busy;
+      $("uni-phase").textContent = UNI_PHASE[st.phase] || "";
+      let m = st.message || "";
+      if (st.phone_sensitive) m = (m ? m + " " : "") + "폰의 비밀번호 칸이에요. 키 입력은 폰으로 보내지 않아요(폰에서 직접 입력해 주세요).";
+      $("uni-msg").textContent = m;
+    } catch (_) { $("uni-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("uni-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜면, 폰에서 허용한 뒤 노트북 키보드·마우스로 폰을 조작할 수 있어요.\n넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 긴급 복귀: Ctrl+Alt+Shift+F12.\n\n켤까요?")) { e.target.checked = false; return; }
+    try { await invoke("uni_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshUni();
+  });
+  $("uni-start").addEventListener("click", async () => {
+    try { await invoke("uni_start", { deviceId: $("uni-peer").value, side: $("uni-side").value }); $("uni-msg").textContent = ""; }
+    catch (err) { $("uni-msg").textContent = String(err); }
+    refreshUni();
+  });
+  $("uni-stop").addEventListener("click", async () => { try { await invoke("uni_stop"); } catch (_) {} refreshUni(); });
+  refreshUni();
+  setInterval(refreshUni, 1000);
   // ── 폰 알림 받기 ──
   async function refreshNotify() {
     try {

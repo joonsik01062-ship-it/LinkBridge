@@ -23,6 +23,7 @@ mod edge;
 mod layout;
 mod notify;
 mod screen;
+mod uni;
 mod viewer;
 mod web;
 
@@ -45,6 +46,8 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 노트북 키보드·마우스로 폰 조작(통합 입력, 기본 꺼짐).
+    uni: Arc<lb_net::uni::UniService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -263,6 +266,10 @@ struct Settings {
     web_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
+    /// 노트북 키보드·마우스로 폰을 조작하도록 허용(통합 입력). 기본 꺼짐.
+    uni_enabled: bool,
+    /// 폰이 노트북의 어느 쪽에 놓여 있는지(`left`·`right`·`top`·`bottom`).
+    uni_side: String,
 }
 
 impl Default for Settings {
@@ -276,6 +283,8 @@ impl Default for Settings {
             notify_enabled: true,
             web_enabled: false,
             web_token: String::new(),
+            uni_enabled: false,
+            uni_side: "right".to_string(),
         }
     }
 }
@@ -1042,8 +1051,10 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
+            let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 web::handler(&web),
+                uni.clone(),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1062,6 +1073,7 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                uni,
                 toasts,
                 direct_handler,
             });
@@ -1164,6 +1176,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        uni::uni_state,
+        uni::uni_set_enabled,
+        uni::uni_start,
+        uni::uni_stop,
         app_os,
         dev_tools_enabled
     ]);
@@ -1211,6 +1227,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        uni::uni_state,
+        uni::uni_set_enabled,
+        uni::uni_start,
+        uni::uni_stop,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

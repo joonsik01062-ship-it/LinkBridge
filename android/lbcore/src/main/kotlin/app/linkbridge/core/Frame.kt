@@ -38,6 +38,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
+    // 규격 2.11: 통합 입력(노트북 키보드·마우스로 폰 조종). 직접 연결에서만, `features`에 `unified_input`.
+    UNI_START(0x0801), UNI_ACCEPT(0x0802), UNI_FOCUS(0x0803), UNI_STATE(0x0804), UNI_BEAT(0x0805), UNI_STOP(0x0806), UNI_CLIP(0x0807),
     EXT_MESSAGE(0x0F01);
 
     companion object {
