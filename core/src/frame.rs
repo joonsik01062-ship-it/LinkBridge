@@ -78,6 +78,10 @@ pub enum MsgType {
     LayoutResult = 0x0606,
     LayoutUndo = 0x0607,
     DeviceStatus = 0x0610,
+    WebTabsRequest = 0x0701,
+    WebTabs = 0x0702,
+    WebCmd = 0x0703,
+    WebResult = 0x0704,
     ExtMessage = 0x0F01,
 }
 
@@ -135,6 +139,10 @@ impl MsgType {
             0x0606 => LayoutResult,
             0x0607 => LayoutUndo,
             0x0610 => DeviceStatus,
+            0x0701 => WebTabsRequest,
+            0x0702 => WebTabs,
+            0x0703 => WebCmd,
+            0x0704 => WebResult,
             0x0F01 => ExtMessage,
             _ => return None,
         })

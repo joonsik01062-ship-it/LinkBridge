@@ -57,11 +57,15 @@ object LinkFrames {
         MsgType.LAYOUT_LIST_REQUEST, MsgType.LAYOUT_LIST, MsgType.LAYOUT_APPLY, MsgType.LAYOUT_RESULT, MsgType.LAYOUT_UNDO,
     )
 
+    /** 웹 조작(규격 2.10): 폰이 보내는 요청과 노트북이 돌려주는 결과. 직접 연결에서만. */
+    val WEB_OUT: Set<MsgType> = setOf(MsgType.WEB_TABS_REQUEST, MsgType.WEB_CMD)
+    val WEB_IN: Set<MsgType> = setOf(MsgType.WEB_TABS, MsgType.WEB_RESULT)
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN
 
 }
 

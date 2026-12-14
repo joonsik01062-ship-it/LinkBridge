@@ -103,6 +103,14 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge.Share" />
 
+        <!-- 웹 조작: 노트북 브라우저의 탭·요소를 확장으로 직접 조작(화면 좌표 없음). 세션·검은 화면 없음. -->
+        <activity
+            android:name=".WebControlActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.LinkBridge" />
+
         <!-- 핸드폰 마우스: 화면을 검게 하고 폰을 터치패드로 쓴다. 세로·가로 전환 가능, 화면을 떠나면 세션을 끝낸다. -->
         <activity
             android:name=".TouchpadActivity"

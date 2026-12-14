@@ -24,6 +24,7 @@ mod layout;
 mod notify;
 mod screen;
 mod viewer;
+mod web;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
 struct PairApp {
@@ -42,6 +43,8 @@ struct PairApp {
     screen: Arc<lb_net::screen_source::ScreenSourceService>,
     viewer: viewer::Viewer,
     notify: Arc<lb_net::notify_mirror::NotifyService>,
+    /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
+    web: Arc<lb_net::web_control::WebControlService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -256,6 +259,10 @@ struct Settings {
     screen_enabled: bool,
     /// 폰 알림을 노트북에 띄우기. 기본 켜짐.
     notify_enabled: bool,
+    /// 폰이 브라우저 확장을 통해 웹 페이지를 조작하도록 허용. 기본 꺼짐.
+    web_enabled: bool,
+    /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
+    web_token: String,
 }
 
 impl Default for Settings {
@@ -267,6 +274,8 @@ impl Default for Settings {
             edge_enabled: true,
             screen_enabled: false,
             notify_enabled: true,
+            web_enabled: false,
+            web_token: String::new(),
         }
     }
 }
@@ -1026,7 +1035,15 @@ pub fn run() {
             let viewer = viewer::new(app.handle().clone());
             let (notify, toasts) =
                 notify::new(app.handle().clone(), link.settings().notify_enabled);
+            let web = web::new_service(
+                app.handle().clone(),
+                link.settings().web_enabled,
+                edge.bridge.clone(),
+                &link.settings().web_token,
+                |t| link.update_settings(|s| s.web_token = t.to_string()),
+            );
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                web::handler(&web),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1044,6 +1061,7 @@ pub fn run() {
                 screen,
                 viewer,
                 notify,
+                web,
                 toasts,
                 direct_handler,
             });
@@ -1142,6 +1160,10 @@ pub fn run() {
         viewer::viewer_stop,
         notify::notify_state,
         notify::notify_set_enabled,
+        web::web_state,
+        web::web_set_enabled,
+        web::web_token,
+        web::web_new_token,
         app_os,
         dev_tools_enabled
     ]);
@@ -1185,6 +1207,10 @@ pub fn run() {
         viewer::viewer_stop,
         notify::notify_state,
         notify::notify_set_enabled,
+        web::web_state,
+        web::web_set_enabled,
+        web::web_token,
+        web::web_new_token,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

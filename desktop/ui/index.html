@@ -19,6 +19,7 @@
     <section id="devices" class="view">
       <h2>기기</h2>
       <p id="summary" class="summary" role="status" aria-live="polite">상태를 확인하는 중…</p>
+      <p id="web-line" class="note" role="status"></p>
       <div class="card" id="link-card">
         <label class="switch-row">
           <input type="checkbox" id="link-switch" role="switch" disabled>
@@ -194,6 +195,27 @@
           <input type="checkbox" id="notify-switch" role="switch" disabled>
           <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
         </label>
+      </div>
+      <div class="card" id="web-card">
+        <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
+        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 LinkBridge 확장을 한 번 설치해야 해요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="web-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
+        </label>
+        <p class="note" id="web-ext" role="status"></p>
+        <p class="note" id="web-last" role="status"></p>
+        <details class="more"><summary>확장 설치하는 방법</summary>
+          <ol class="help-list">
+            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
+            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
+            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고 LinkBridge 폴더의 <b>extension/chromium</b> 폴더를 골라요.</li>
+            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
+          </ol>
+          <p class="note">연결 암호: <input type="text" id="web-token" readonly size="34" aria-label="연결 암호"> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
+          <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
+          <p class="note" id="web-token-msg" role="status"></p>
+        </details>
       </div>
       <p class="note">파일·클립보드 보내기는 곧 지원돼요.</p>
     </section>

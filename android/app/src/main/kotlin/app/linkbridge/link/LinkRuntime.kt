@@ -303,6 +303,10 @@ object LinkRuntime {
         return Pair("screen_view" in f, "remote_control" in f)
     }
 
+    /** 직접 연결된 노트북이 웹 조작(`web`)을 지원하는가(규격 2.9). */
+    fun webSupported(deviceId: String): Boolean =
+        engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features?.contains(app.linkbridge.core.WebMessages.FEATURE) == true
+
     /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
     fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
 
@@ -461,6 +465,7 @@ object LinkRuntime {
                     t == MsgType.SCREEN_STOP -> { ScreenViewer.onFrame(id, t, b); ScreenSource.onFrame(app, id, t, b) }
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
                     t in LinkFrames.LAYOUT -> LayoutClient.onFrame(id, t, b)
+                    t in LinkFrames.WEB_IN -> { WebControlClient.onFrame(id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }

@@ -30,6 +30,7 @@ fun TransferScreen() {
         PageSendCard()
         Text(stringResource(R.string.transfer_sec_view), style = MaterialTheme.typography.titleMedium)
         ScreenViewCard()
+        WebControlCard()
         Text(stringResource(R.string.transfer_sec_allow), style = MaterialTheme.typography.titleMedium)
         ScreenShareCard()
         Spacer(Modifier.height(4.dp))
