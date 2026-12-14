@@ -571,4 +571,5 @@
     <string name="layout_disconnected">노트북과 연결이 끊겼어요. 같은 Wi-Fi인지 확인해 주세요. 연결되면 이어서 쓸 수 있어요.</string>
     <string name="layout_blocked_none">노트북과 직접 연결돼 있지 않아요. 같은 Wi-Fi로 연결한 뒤 다시 열어 주세요.</string>
     <string name="layout_btn_recheck">다시 확인</string>
+    <string name="touchpad_unsupported">이 노트북은 조작을 못 받아요</string>
 </resources>

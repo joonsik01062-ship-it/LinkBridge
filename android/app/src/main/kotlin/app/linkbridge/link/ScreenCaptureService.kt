@@ -51,7 +51,14 @@ class ScreenCaptureService : Service() {
     private val out = ByteArrayOutputStream(256 * 1024)
     @Volatile private var closed = false
 
-    private val retry = Runnable { if (!closed) reader?.let { rd -> onImage(rd) } }
+    // 너무 일찍 온 장은 비트맵에 복사만 해 두고 간격이 지난 뒤 보낸다(버리면 마지막 변화가 안 가서 화면이 멈춘 듯 보인다).
+    private var pendingCopy = false
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
+    private val retry = Runnable {
+        if (closed) return@Runnable
+        if (pendingCopy) runCatching { encodeAndSend() }.onFailure { ScreenSource.lastError = (it.javaClass.simpleName + ": " + (it.message ?: "")).take(80) }
+        else reader?.let { rd -> onImage(rd) }
+    }
 
     private val keepAlive = object : Runnable {
         override fun run() {
@@ -101,6 +108,12 @@ class ScreenCaptureService : Service() {
         val s = ScreenSource.onCaptureReady(sid!!)
         if (s == null) { stopSelf(); return }
         peer = s.peer
+        // 화면을 보내는 동안만 와이파이 절전을 막는다(절전 때문에 한동안 늦다가 몰려 오는 것 방지).
+        wifiLock = runCatching {
+            val wm = applicationContext.getSystemService(android.content.Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            val mode = if (android.os.Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wm.createWifiLock(mode, "linkbridge:screen").apply { setReferenceCounted(false); acquire() }
+        }.getOrNull()
         hd.postDelayed(keepAlive, 300)
     }
 
@@ -117,10 +130,7 @@ class ScreenCaptureService : Service() {
         run {
             val now = SystemClock.elapsedRealtime()
             if (closed) return
-            if (now - lastSentAt < minGapMs) { // 너무 빨리 왔다: 버리지 말고 간격이 지난 뒤 최신 장을 다시 가져온다
-                handler?.removeCallbacks(retry); handler?.postDelayed(retry, minGapMs - (now - lastSentAt) + 2)
-                return
-            }
+            val early = now - lastSentAt < minGapMs
             val plane = img.planes[0]
             val bw = plane.rowStride / plane.pixelStride
             var b = bmp
@@ -133,6 +143,22 @@ class ScreenCaptureService : Service() {
                 full.put(buf); full.rewind(); buf = full
             }
             b.copyPixelsFromBuffer(buf)
+            if (early) { // 복사해 두고 간격이 지난 뒤 보낸다
+                pendingCopy = true
+                handler?.removeCallbacks(retry); handler?.postDelayed(retry, minGapMs - (now - lastSentAt) + 2)
+                return
+            }
+            pendingCopy = false
+            handler?.removeCallbacks(retry)
+            encodeAndSend()
+        }
+    }
+
+    private fun encodeAndSend() {
+        run {
+            pendingCopy = false
+            val b = bmp ?: return
+            val bw = b.width
             val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
             var q = quality
             var jpeg: ByteArray
@@ -178,6 +204,7 @@ class ScreenCaptureService : Service() {
 
     override fun onDestroy() {
         closed = true
+        runCatching { wifiLock?.takeIf { it.isHeld }?.release() }; wifiLock = null
         handler?.removeCallbacksAndMessages(null)
         runCatching { display?.release() }
         runCatching { reader?.close() }

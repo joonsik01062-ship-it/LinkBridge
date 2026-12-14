@@ -22,6 +22,8 @@ import app.linkbridge.link.LinkRuntime
 fun ScreenViewCard() {
     val ctx = LocalContext.current
     val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
+    // 노트북이 조작을 못 받는 기기(맥 등)면 핸드폰 마우스는 쓸 수 없다.
+    val canControl = direct?.let { LinkRuntime.screenSupport(it.deviceId).second } == true
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.screenview_title), style = MaterialTheme.typography.titleMedium)
@@ -42,9 +44,9 @@ fun ScreenViewCard() {
                         android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
                     } else direct?.let { ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, it.deviceId)) }
                 },
-                enabled = direct != null,
+                enabled = direct != null && canControl,
                 modifier = Modifier.minTouch(),
-            ) { Text(stringResource(R.string.touchpad_start)) }
+            ) { Text(stringResource(if (direct != null && !canControl) R.string.touchpad_unsupported else R.string.touchpad_start)) }
             Text(stringResource(R.string.dial_hint_line), style = MaterialTheme.typography.bodySmall)
             // 화면 나누기: 직접 연결된 노트북이 `layout` 기능을 알릴 때만 시작할 수 있다(Windows 노트북).
             val layoutDev = LinkRuntime.reachable().firstOrNull {

@@ -368,13 +368,22 @@ impl ScreenSourceService {
         let now = Instant::now();
         s.recent
             .retain(|t| now.duration_since(*t) < Duration::from_secs(1));
-        let room = MAX_EVENTS_PER_SEC.saturating_sub(s.recent.len());
-        let take = events.len().min(MAX_EVENTS).min(room);
-        for _ in 0..take {
-            s.recent.push(now);
+        let mut room = MAX_EVENTS_PER_SEC.saturating_sub(s.recent.len());
+        // 버튼·키를 놓는 이벤트와 버튼 이벤트는 속도 제한에 걸려도 버리지 않는다(눌린 채 남는 것 방지).
+        let mut pass: Vec<&Value> = Vec::new();
+        for ev in events.iter().take(MAX_EVENTS) {
+            let critical = ev.get("k").and_then(Value::as_str) == Some("btn")
+                || ev.get("a").and_then(Value::as_str) == Some("up");
+            if critical {
+                pass.push(ev);
+            } else if room > 0 {
+                room -= 1;
+                s.recent.push(now);
+                pass.push(ev);
+            }
         }
         drop(g);
-        for ev in events.iter().take(take) {
+        for ev in pass {
             self.backend.inject(ev);
         }
     }
