@@ -39,6 +39,7 @@ fun ToolsScreen() {
         // ── /구역 C
 
         // ── 구역 D: 소리 넘겨받기
+        app.linkbridge.ui.tools.AudioCastCard()
         // ── /구역 D
     }
 }

@@ -750,6 +750,27 @@
   });
   refreshQuick();
   setInterval(refreshQuick, 2000);
+  // ── 폰으로 소리 보내기(소리 넘겨받기) ──
+  async function refreshAudio() {
+    try {
+      const st = await invoke("audio_state");
+      const sw = $("audio-switch");
+      sw.disabled = !st.supported; sw.checked = st.enabled;
+      $("audio-state").textContent = !st.supported ? "이 컴퓨터에서는 쓸 수 없어요(Windows만 돼요)" : st.enabled ? "켜짐" : "꺼짐";
+      const a = $("audio-active");
+      a.hidden = !st.active;
+      a.textContent = st.active ? (st.playing ? "폰으로 소리를 보내는 중이에요." : "폰에서 잠시 멈춰 있어요(전화·이어폰 빠짐 등).") + ` (보낸 조각 ${st.sent}개, 건너뛴 조각 ${st.dropped}개)` : "";
+      $("audio-stop").hidden = !st.active;
+      $("audio-last").textContent = st.last || "";
+    } catch (_) { $("audio-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("audio-switch").addEventListener("change", async (e) => {
+    try { await invoke("audio_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshAudio();
+  });
+  $("audio-stop").addEventListener("click", async () => { try { await invoke("audio_stop"); } catch (_) {} refreshAudio(); });
+  refreshAudio();
+  setInterval(() => { if (!document.hidden) refreshAudio(); }, 1500);
   // ── 폰 알림 받기 ──
   async function refreshNotify() {
     try {

@@ -30,6 +30,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- 소리 넘겨받기: 노트북 소리를 듣는 동안만 도는 서비스(유형 mediaPlayback, 알림에 [끝내기]) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- 옆 손잡이(다른 앱 위에 얇은 막대)를 띄우기 위해. 설정에서 손잡이를 켤 때 사용자가 직접 허용한다. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -158,6 +160,13 @@
             android:name=".link.ScreenCaptureService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection"
+            android:stopWithTask="true" />
+
+        <!-- 소리 넘겨받기: 듣는 동안만 도는 포그라운드 서비스(mediaPlayback). 앱 안에서만 켠다. -->
+        <service
+            android:name=".link.AudioCastService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback"
             android:stopWithTask="true" />
 
         <!-- 상시 연결 서비스: 알림 1개를 띄우는 포그라운드 서비스(connectedDevice). 시스템이 켜는 일은 없고 앱·부팅 수신기만 켠다. -->

@@ -24,6 +24,12 @@ pub struct Probe {
 
 pub mod keys;
 
+/// 노트북 소리 가로채기(WASAPI loopback, Windows만).
+mod audio;
+pub use audio::{
+    start_loopback, to_f32, LoopFormat, Loopback, OnEnd, OnSamples, SampleKind, AUDIO_SUPPORTED,
+};
+
 /// 창 나누기용 창·모니터 조회와 배치(Windows만 동작).
 mod wins;
 pub use wins::{

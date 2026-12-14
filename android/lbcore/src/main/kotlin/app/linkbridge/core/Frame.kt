@@ -40,6 +40,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
     // 규격 2.11: 빠른 전달(글·서명 그림을 노트북으로). 직접 연결에서만, `features`에 `quick_file`·`quick_clip`.
     QUICK_SEND(0x0901), QUICK_RESULT(0x0902),
+    // 소리 넘겨받기(노트북 소리 -> 폰, 직접 연결만, features `audio_cast`). AUDIO_DATA는 데이터 채널 프레임이다.
+    AUDIO_START_REQUEST(0x0C01), AUDIO_START_ACCEPT(0x0C02), AUDIO_STOP(0x0C03), AUDIO_DATA(0x0C04, true), AUDIO_STATE(0x0C05),
     EXT_MESSAGE(0x0F01);
 
     companion object {

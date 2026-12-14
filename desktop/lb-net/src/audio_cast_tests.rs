@@ -1,0 +1,540 @@
+use super::*;
+
+fn pcm_i16(bytes: &[u8]) -> Vec<i16> {
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        v.push(i16::from_le_bytes([bytes[i], bytes[i + 1]]));
+        i += 2;
+    }
+    v
+}
+
+#[test]
+fn converter_passes_48k_stereo_exactly() {
+    let mut c = Converter::new(48_000, 2).unwrap();
+    let mut out = Vec::new();
+    c.push(&[0.0, 1.0, -1.0, 0.5], &mut out);
+    assert_eq!(pcm_i16(&out), vec![0, 32767, -32767, 16384]);
+}
+
+#[test]
+fn converter_clamps_and_handles_nan() {
+    let mut c = Converter::new(48_000, 2).unwrap();
+    let mut out = Vec::new();
+    c.push(&[3.0, -3.0, f32::NAN, 0.0], &mut out);
+    assert_eq!(pcm_i16(&out), vec![32767, -32767, 0, 0]);
+}
+
+#[test]
+fn converter_mono_is_duplicated_and_odd_tail_dropped() {
+    let mut c = Converter::new(48_000, 1).unwrap();
+    let mut out = Vec::new();
+    c.push(&[0.5, -0.5], &mut out);
+    assert_eq!(pcm_i16(&out), vec![16384, 16384, -16384, -16384]);
+    let mut c = Converter::new(48_000, 2).unwrap();
+    out.clear();
+    c.push(&[0.5, 0.5, 0.25], &mut out); // 한 프레임 반: 한 프레임만
+    assert_eq!(out.len(), 4);
+}
+
+#[test]
+fn converter_downmix_51_never_clips() {
+    let mut c = Converter::new(48_000, 6).unwrap();
+    let mut out = Vec::new();
+    c.push(&[1.0; 6], &mut out);
+    let v = pcm_i16(&out);
+    assert_eq!(v.len(), 2);
+    assert!(v[0] > 30000);
+}
+
+#[test]
+fn converter_rejects_bad_formats() {
+    assert!(Converter::new(48_000, 0).is_none());
+    assert!(Converter::new(48_000, 9).is_none());
+    assert!(Converter::new(100, 2).is_none());
+}
+
+#[test]
+fn converter_resamples_44k1_to_48k_length_and_level() {
+    let mut c = Converter::new(44_100, 2).unwrap();
+    let input = vec![0.5f32; 44_100 * 2];
+    let mut out = Vec::new();
+    c.push(&input, &mut out);
+    let frames = out.len() / FRAME_BYTES;
+    assert!((47_998..=48_001).contains(&frames), "frames={frames}");
+    assert!(pcm_i16(&out).iter().all(|s| *s == 16384));
+}
+
+#[test]
+fn converter_split_input_gives_same_length_as_whole() {
+    let input: Vec<f32> = (0..44_100 * 2)
+        .map(|i| ((i / 2) as f32 * 0.01).sin())
+        .collect();
+    let mut whole = Converter::new(44_100, 2).unwrap();
+    let mut a = Vec::new();
+    whole.push(&input, &mut a);
+    let mut parts = Converter::new(44_100, 2).unwrap();
+    let mut b = Vec::new();
+    // 441프레임(10ms)씩 나눠 넣는다(장치 조각처럼).
+    let mut i = 0;
+    while i < input.len() {
+        let end = (i + 441 * 2).min(input.len());
+        parts.push(&input[i..end], &mut b);
+        i = end;
+    }
+    assert_eq!(a.len(), b.len());
+    // 이어 붙인 값이 이음매에서 튀지 않는다(부드러운 사인 파형: 이웃 표본 차이가 작다).
+    let v = pcm_i16(&b);
+    let mut k = 2;
+    while k < v.len() {
+        assert!((i32::from(v[k]) - i32::from(v[k - 2])).abs() < 1500);
+        k += 1;
+    }
+}
+
+#[test]
+fn chunker_cuts_exact_chunks_and_keeps_remainder() {
+    let mut c = Chunker::new(3840);
+    assert!(c.push(&vec![1u8; 3000]).is_empty());
+    assert_eq!(c.pending(), 3000);
+    let out = c.push(&vec![2u8; 5000]);
+    assert_eq!(out.len(), 2);
+    assert!(out.iter().all(|x| x.len() == 3840));
+    assert_eq!(c.pending(), 8000 - 7680);
+    assert_eq!(out[0][0], 1);
+    assert_eq!(out[0][3839], 2);
+    c.clear();
+    assert_eq!(c.pending(), 0);
+}
+
+#[test]
+fn chunk_sizes() {
+    assert_eq!(chunk_frames(20), 960);
+    assert_eq!(chunk_frames(10), 480);
+    assert!(chunk_ms_ok(10) && chunk_ms_ok(20) && !chunk_ms_ok(15) && !chunk_ms_ok(0));
+}
+
+#[test]
+fn data_pack_roundtrip_and_rejects() {
+    let pcm = vec![7u8; 3840];
+    let b = pack_data(0xAABBCCDD, 5, &pcm);
+    assert_eq!(b.len(), 3848);
+    let (s, q, p) = unpack_data(&b).unwrap();
+    assert_eq!((s, q, p.len()), (0xAABBCCDD, 5, 3840));
+    assert!(unpack_data(&b[..8]).is_none());
+    assert!(unpack_data(&b[..3847]).is_none());
+    assert!(unpack_data(&[]).is_none());
+}
+
+#[test]
+fn start_parsing() {
+    assert_eq!(
+        parse_start(&json!({"req": "a1"})).unwrap(),
+        ("a1".into(), 20)
+    );
+    assert_eq!(
+        parse_start(&json!({"req": "a1", "chunk_ms": 10}))
+            .unwrap()
+            .1,
+        10
+    );
+    assert!(parse_start(&json!({"req": "a1", "chunk_ms": 15})).is_err());
+    assert!(parse_start(&json!({"req": "a1", "chunk_ms": "x"})).is_err());
+    assert!(parse_start(&json!({})).is_err());
+    assert!(parse_start(&json!({"req": "a b"})).is_err());
+}
+
+// ───────────── 서비스 ─────────────
+
+struct FakeCap(Arc<AtomicBool>);
+impl Capture for FakeCap {}
+impl Drop for FakeCap {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+struct FakeBackend {
+    supported: bool,
+    fail: Option<String>,
+    on: Mutex<Option<OnSamples>>,
+    end: Mutex<Option<OnEnd>>,
+    dropped: Arc<AtomicBool>,
+    starts: AtomicU32,
+}
+impl FakeBackend {
+    fn new(supported: bool) -> Arc<Self> {
+        Arc::new(FakeBackend {
+            supported,
+            fail: None,
+            on: Mutex::new(None),
+            end: Mutex::new(None),
+            dropped: Arc::new(AtomicBool::new(false)),
+            starts: AtomicU32::new(0),
+        })
+    }
+    fn feed(&self, rate: u32, ch: u16, samples: &[f32]) {
+        let mut g = lock(&self.on);
+        (g.as_mut().unwrap())(LoopFormat { rate, channels: ch }, samples);
+    }
+}
+impl AudioBackend for FakeBackend {
+    fn supported(&self) -> bool {
+        self.supported
+    }
+    fn start(&self, on: OnSamples, end: OnEnd) -> Result<Box<dyn Capture>, String> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        if let Some(e) = &self.fail {
+            return Err(e.clone());
+        }
+        self.dropped.store(false, Ordering::SeqCst);
+        *lock(&self.on) = Some(on);
+        *lock(&self.end) = Some(end);
+        Ok(Box::new(FakeCap(self.dropped.clone())))
+    }
+}
+
+struct FakeSink {
+    ctl: Mutex<Vec<(MsgType, Value)>>,
+    audio: Mutex<Vec<Vec<u8>>>,
+    result: Mutex<SendResult>,
+    connected: AtomicBool,
+    fast: AtomicBool,
+}
+impl FakeSink {
+    fn new() -> Arc<Self> {
+        Arc::new(FakeSink {
+            ctl: Mutex::new(Vec::new()),
+            audio: Mutex::new(Vec::new()),
+            result: Mutex::new(SendResult::Sent),
+            connected: AtomicBool::new(true),
+            fast: AtomicBool::new(false),
+        })
+    }
+    fn ctl_of(&self, t: MsgType) -> Vec<Value> {
+        lock(&self.ctl)
+            .iter()
+            .filter(|(x, _)| *x == t)
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+}
+impl AudioSink for FakeSink {
+    fn send_ctl(&self, _d: &str, t: MsgType, m: Message) -> bool {
+        if let Message::Other(_, v) = m {
+            lock(&self.ctl).push((t, v));
+        }
+        true
+    }
+    fn send_audio(&self, _d: &str, body: Vec<u8>) -> SendResult {
+        let r = *lock(&self.result);
+        if r == SendResult::Sent {
+            lock(&self.audio).push(body);
+        }
+        r
+    }
+    fn set_fast(&self, on: bool) {
+        self.fast.store(on, Ordering::SeqCst);
+    }
+    fn connected(&self, _d: &str) -> bool {
+        self.connected.load(Ordering::SeqCst)
+    }
+}
+
+fn setup(
+    enabled: bool,
+    supported: bool,
+) -> (Arc<AudioCastService>, Arc<FakeBackend>, Arc<FakeSink>) {
+    let b = FakeBackend::new(supported);
+    let s = FakeSink::new();
+    let svc = AudioCastService::new(b.clone(), s.clone(), enabled);
+    (svc, b, s)
+}
+
+fn send(svc: &Arc<AudioCastService>, dev: &str, t: MsgType, v: Value) -> bool {
+    AudioCastHandler(svc.clone()).on_frame(dev, t, Flags::control(), 1, &Message::Other(t, v))
+}
+
+fn start(svc: &Arc<AudioCastService>, dev: &str, req: &str) {
+    send(svc, dev, MsgType::AudioStartRequest, json!({"req": req}));
+}
+
+fn last_accept(s: &FakeSink) -> Value {
+    s.ctl_of(MsgType::AudioStartAccept).pop().unwrap()
+}
+
+#[test]
+fn default_off_refuses_and_never_opens_the_device() {
+    let (svc, b, s) = setup(false, true);
+    start(&svc, "d1", "r1");
+    let a = last_accept(&s);
+    assert_eq!(a["ok"], false);
+    assert_eq!(a["status"], "disabled");
+    assert_eq!(a["req"], "r1");
+    assert_eq!(b.starts.load(Ordering::SeqCst), 0);
+    assert!(!svc.view().active);
+}
+
+#[test]
+fn unsupported_os_refuses_and_advertises_nothing() {
+    let (svc, b, s) = setup(true, false);
+    start(&svc, "d1", "r1");
+    assert_eq!(last_accept(&s)["status"], "unsupported");
+    assert_eq!(b.starts.load(Ordering::SeqCst), 0);
+    assert!(svc.features().is_empty());
+    let (svc2, _, _) = setup(true, true);
+    assert_eq!(svc2.features(), vec!["audio_cast".to_string()]);
+}
+
+#[test]
+fn start_ok_then_sends_exact_chunks() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    let a = last_accept(&s);
+    assert_eq!(a["ok"], true);
+    assert_eq!(a["rate"], 48_000);
+    assert_eq!(a["channels"], 2);
+    assert_eq!(a["bits"], 16);
+    assert_eq!(a["chunk_ms"], 20);
+    let session = a["session"].as_u64().unwrap() as u32;
+    assert!(s.fast.load(Ordering::SeqCst));
+    assert!(svc.view().active);
+    // 10ms 조각 두 번 = 20ms 한 조각
+    b.feed(48_000, 2, &vec![0.25f32; 480 * 2]);
+    assert!(lock(&s.audio).is_empty());
+    b.feed(48_000, 2, &vec![0.25f32; 480 * 2]);
+    b.feed(48_000, 2, &vec![0.25f32; 960 * 2]);
+    let au = lock(&s.audio).clone();
+    assert_eq!(au.len(), 2);
+    let (ss, q, p) = unpack_data(&au[0]).unwrap();
+    assert_eq!((ss, q, p.len()), (session, 1, 3840));
+    assert_eq!(unpack_data(&au[1]).unwrap().1, 2);
+    assert_eq!(svc.view().sent, 2);
+}
+
+#[test]
+fn chunk_ms_10_is_honoured() {
+    let (svc, b, s) = setup(true, true);
+    send(
+        &svc,
+        "d1",
+        MsgType::AudioStartRequest,
+        json!({"req": "r", "chunk_ms": 10}),
+    );
+    assert_eq!(last_accept(&s)["chunk_ms"], 10);
+    b.feed(48_000, 2, &vec![0.1f32; 480 * 2]);
+    assert_eq!(lock(&s.audio).len(), 1);
+    assert_eq!(lock(&s.audio)[0].len(), 8 + 1920);
+}
+
+#[test]
+fn bad_chunk_ms_is_rejected_without_starting() {
+    let (svc, b, s) = setup(true, true);
+    send(
+        &svc,
+        "d1",
+        MsgType::AudioStartRequest,
+        json!({"req": "r", "chunk_ms": 33}),
+    );
+    assert_eq!(last_accept(&s)["status"], "invalid");
+    assert_eq!(b.starts.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn resamples_44k1_device_to_48k_chunks() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    b.feed(44_100, 2, &vec![0.5f32; 44_100 * 2]);
+    let n = lock(&s.audio).len();
+    // 약 1초 = 50조각(20ms). 경계 오차 1조각 허용.
+    assert!((49..=50).contains(&n), "n={n}");
+}
+
+#[test]
+fn paused_phone_gets_nothing_and_resumes_with_fresh_audio() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    let session = last_accept(&s)["session"].clone();
+    b.feed(48_000, 2, &vec![0.1f32; 500 * 2]); // 일부만 쌓임
+    send(
+        &svc,
+        "d1",
+        MsgType::AudioState,
+        json!({"session": session, "playing": false, "reason": "call"}),
+    );
+    assert!(!svc.view().playing);
+    b.feed(48_000, 2, &vec![0.1f32; 4800 * 2]);
+    assert!(lock(&s.audio).is_empty());
+    send(
+        &svc,
+        "d1",
+        MsgType::AudioState,
+        json!({"session": session, "playing": true}),
+    );
+    assert!(svc.view().playing);
+    // 멈추기 전에 쌓인 반 조각은 버려졌으므로 960프레임이 다 차야 한 조각이 나온다.
+    b.feed(48_000, 2, &vec![0.1f32; 500 * 2]);
+    assert!(lock(&s.audio).is_empty());
+    b.feed(48_000, 2, &vec![0.1f32; 460 * 2]);
+    assert_eq!(lock(&s.audio).len(), 1);
+}
+
+#[test]
+fn state_for_wrong_session_or_device_is_ignored() {
+    let (svc, _b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    let session = last_accept(&s)["session"].as_u64().unwrap();
+    send(
+        &svc,
+        "d1",
+        MsgType::AudioState,
+        json!({"session": session + 1, "playing": false}),
+    );
+    send(
+        &svc,
+        "d2",
+        MsgType::AudioState,
+        json!({"session": session, "playing": false}),
+    );
+    assert!(svc.view().playing);
+}
+
+#[test]
+fn dropped_chunks_are_counted_not_queued() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    *lock(&s.result) = SendResult::Dropped;
+    b.feed(48_000, 2, &vec![0.1f32; 960 * 3 * 2]);
+    assert!(lock(&s.audio).is_empty());
+    assert_eq!(svc.view().dropped, 3);
+    *lock(&s.result) = SendResult::Sent;
+    b.feed(48_000, 2, &vec![0.1f32; 960 * 2]);
+    assert_eq!(lock(&s.audio).len(), 1);
+    // 번호는 버린 조각 몫까지 올라가 폰이 빈틈을 알 수 있다.
+    assert_eq!(unpack_data(&lock(&s.audio)[0]).unwrap().1, 4);
+}
+
+#[test]
+fn phone_stop_ends_capture_without_echo() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    let session = last_accept(&s)["session"].clone();
+    send(&svc, "d1", MsgType::AudioStop, json!({"session": session}));
+    assert!(!svc.view().active);
+    assert!(b.dropped.load(Ordering::SeqCst));
+    assert!(s.ctl_of(MsgType::AudioStop).is_empty());
+    assert!(!s.fast.load(Ordering::SeqCst));
+}
+
+#[test]
+fn switch_off_stops_and_tells_phone() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    svc.set_enabled(false);
+    assert!(!svc.view().active);
+    assert!(b.dropped.load(Ordering::SeqCst));
+    let st = s.ctl_of(MsgType::AudioStop);
+    assert_eq!(st.len(), 1);
+    assert_eq!(st[0]["reason"], "disabled");
+    start(&svc, "d1", "r2");
+    assert_eq!(last_accept(&s)["status"], "disabled");
+}
+
+#[test]
+fn second_device_is_busy_same_device_restarts() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    start(&svc, "d2", "r2");
+    assert_eq!(last_accept(&s)["status"], "busy");
+    assert_eq!(svc.view().device_id.as_deref(), Some("d1"));
+    start(&svc, "d1", "r3");
+    assert_eq!(last_accept(&s)["ok"], true);
+    assert_eq!(b.starts.load(Ordering::SeqCst), 2);
+    assert!(svc.view().active);
+}
+
+#[test]
+fn device_open_failure_is_reported() {
+    let b = Arc::new(FakeBackend {
+        fail: Some("장치 없음".into()),
+        ..match Arc::try_unwrap(FakeBackend::new(true)) {
+            Ok(x) => x,
+            Err(_) => unreachable!(),
+        }
+    });
+    let s = FakeSink::new();
+    let svc = AudioCastService::new(b, s.clone(), true);
+    start(&svc, "d1", "r1");
+    let a = last_accept(&s);
+    assert_eq!(a["status"], "no_device");
+    assert!(!svc.view().active);
+    assert!(!s.fast.load(Ordering::SeqCst));
+}
+
+#[test]
+fn start_requests_are_rate_limited() {
+    let (svc, _b, s) = setup(true, true);
+    for i in 0..MAX_STARTS_PER_MIN {
+        start(&svc, "d1", &format!("r{i}"));
+        assert_eq!(last_accept(&s)["ok"], true);
+    }
+    start(&svc, "d1", "rx");
+    assert_eq!(last_accept(&s)["status"], "busy");
+}
+
+#[test]
+fn capture_error_stops_and_notifies() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    let end = lock(&b.end).take().unwrap();
+    end("장치가 사라졌어요".into());
+    for _ in 0..100 {
+        if !svc.view().active {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!svc.view().active);
+    assert_eq!(s.ctl_of(MsgType::AudioStop)[0]["reason"], "capture_error");
+}
+
+#[test]
+fn lost_connection_stops_the_session() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    s.connected.store(false, Ordering::SeqCst);
+    for _ in 0..100 {
+        if !svc.view().active {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!svc.view().active);
+    assert!(b.dropped.load(Ordering::SeqCst));
+    assert!(svc.view().last.contains("연결이 끊겨"));
+}
+
+#[test]
+fn handler_ignores_other_types_and_responses() {
+    let (svc, _b, s) = setup(true, true);
+    let h = AudioCastHandler(svc.clone());
+    assert!(!h.on_frame(
+        "d1",
+        MsgType::WebCmd,
+        Flags::control(),
+        1,
+        &Message::Other(MsgType::WebCmd, json!({}))
+    ));
+    assert!(h.on_frame(
+        "d1",
+        MsgType::AudioStartRequest,
+        Flags::control().with_response(),
+        1,
+        &Message::Other(MsgType::AudioStartRequest, json!({"req": "r"}))
+    ));
+    assert!(s.ctl_of(MsgType::AudioStartAccept).is_empty());
+    // 요청 번호가 이상하면 답 없이 무시
+    start(&svc, "d1", "bad req!");
+    assert!(s.ctl_of(MsgType::AudioStartAccept).is_empty());
+}

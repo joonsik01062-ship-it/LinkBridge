@@ -768,7 +768,7 @@ impl Message {
             T::DeviceStatus => {
                 Message::DeviceStatus(DeviceStatus::from_value(&json::parse_object(payload)?)?)
             }
-            T::FileData | T::ScreenData => return Err(ErrorCode::Malformed),
+            T::FileData | T::ScreenData | T::AudioData => return Err(ErrorCode::Malformed),
             other => Message::Other(other, json::parse_object(payload)?),
         })
     }
