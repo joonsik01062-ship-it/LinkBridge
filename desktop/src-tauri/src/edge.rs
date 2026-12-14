@@ -93,6 +93,8 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
     let mut det = Detector::new(Config::default());
     let mut strip_shown = false;
     let mut hot_was = false;
+    let mut mons: Vec<lb_os::MonitorArea> = Vec::new();
+    let mut mons_at = std::time::Instant::now() - Duration::from_secs(10);
     loop {
         std::thread::sleep(Duration::from_millis(25));
         // 단축키 Ctrl+Alt+P: 끌기가 안 먹는 환경에서도 지금 보는 브라우저 탭을 폰으로 보낸다.
@@ -133,12 +135,24 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
             .as_ref()
             .filter(|(_, exe)| lb_os::is_browser_exe(exe))
             .map(|(r, _)| conv(*r));
+        // 모니터가 여럿이면 다른 모니터와 맞닿은 쪽은 '화면 끝'이 아니다(모니터 사이로 창을 옮기다 폰으로 가는 것 방지).
+        if mons_at.elapsed() > Duration::from_secs(2) {
+            mons = lb_os::monitors();
+            mons_at = std::time::Instant::now();
+        }
+        let mut scr = conv(pr.screen);
+        if mons.iter().any(|m| m.work.left >= pr.screen.right - 2) {
+            scr.right = i32::MAX / 2;
+        }
+        if mons.iter().any(|m| m.work.right <= pr.screen.left + 2) {
+            scr.left = i32::MIN / 2;
+        }
         let ev = det.feed(Sample {
             button_down: pr.button_down,
             cursor_x: pr.cursor_x,
             cursor_y: pr.cursor_y,
             browser_window: browser,
-            screen: conv(pr.screen),
+            screen: scr,
         });
         match ev {
             Event::Armed(_) => {

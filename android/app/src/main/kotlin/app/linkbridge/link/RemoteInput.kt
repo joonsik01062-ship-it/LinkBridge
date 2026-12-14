@@ -23,8 +23,10 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
                 "ptr" -> pointer(e)
                 "click" -> {
                     // 왼쪽 클릭 = 탭, 오른쪽 클릭 = 뒤로 가기
+                    val c = px(e.num("x"), e.num("y"))
                     if (e.str("b") == "r") UrlReaderService.global(AccessibilityService.GLOBAL_ACTION_BACK)
-                    else UrlReaderService.performStroke(listOf(px(e.num("x"), e.num("y"))), 40)
+                    else if (inNavZone(c.second)) navAction(c.first)
+                    else UrlReaderService.performStroke(listOf(c), 40)
                 }
                 "scroll" -> scroll(e)
                 "key" -> key(e)
@@ -35,6 +37,20 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
 
     /** 폰의 내비게이션 줄(최근·홈·뒤로)을 눌렀는지 — 노트북 화면에 비친 폰 버튼을 그대로 누를 수 있게 한다. */
     private var navDownX = -1f
+
+    private fun inNavZone(y: Float): Boolean {
+        val z = UrlReaderService.navZonePx(screenH)
+        return z > 0 && y >= screenH - z
+    }
+
+    /** 세션이 끝나거나 끊길 때: 끌던 중이면 손가락을 뗀다(터치가 굳는 것 방지). */
+    fun release() {
+        if (dragging) { dragging = false; UrlReaderService.dragTo(lastPoint, true) }
+        navDownX = -1f
+    }
+
+    private var dragging = false
+    private var lastPoint = 0f to 0f
 
     private fun navAction(x: Float) {
         val a = when {
@@ -50,10 +66,10 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
         when (e.str("a")) {
             "down" -> {
                 if (p.second >= screenH - UrlReaderService.navZonePx(screenH).coerceAtLeast(0) && UrlReaderService.navZonePx(screenH) > 0) navDownX = p.first
-                else { navDownX = -1f; UrlReaderService.dragBegin(p) }
+                else { navDownX = -1f; dragging = true; lastPoint = p; UrlReaderService.dragBegin(p) }
             }
-            "move" -> if (navDownX < 0f) UrlReaderService.dragTo(p, false)
-            "up" -> if (navDownX >= 0f) { navAction(navDownX); navDownX = -1f } else UrlReaderService.dragTo(p, true)
+            "move" -> if (navDownX < 0f) { lastPoint = p; UrlReaderService.dragTo(p, false) }
+            "up" -> if (navDownX >= 0f) { navAction(navDownX); navDownX = -1f } else { dragging = false; UrlReaderService.dragTo(p, true) }
         }
     }
 
@@ -61,7 +77,8 @@ class RemoteInput(private val size: () -> Pair<Int, Int>) {
     private fun scroll(e: Json.Obj) {
         val dy = e.num("dy").coerceIn(-5.0, 5.0)
         if (dy == 0.0) return
-        val (x, y) = px(e.num("x"), e.num("y"))
+        // 위치를 안 보내면(규격 허용) 화면 가운데에서 민다.
+        val (x, y) = if (e["x"] == null || e["y"] == null) (screenW / 2f to screenH / 2f) else px(e.num("x"), e.num("y"))
         val d = (screenH * 0.2f * dy).toFloat()
         val y2 = (y + d).coerceIn(2f, screenH - 2f)
         UrlReaderService.performStroke(listOf(x to y, x to y2), 140)

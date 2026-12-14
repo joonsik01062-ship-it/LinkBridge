@@ -52,11 +52,13 @@ object ScreenSource {
                 else if (pending?.req?.sessionId == st.sessionId) { clearPending(); cancelNotification() }
             }
             MsgType.INPUT_EVENT -> {
-                if (!allowInput()) return // 입력이 너무 빠르게 몰리면 버린다(접근성 서비스 보호)
                 val s = session ?: return
                 if (!s.peer.equals(peer, true)) return
                 val inp = ScreenMessages.parseInput(body) ?: return
                 if (inp.sessionId != s.sid || !s.control) return
+                // 입력이 너무 빠르게 몰리면 버린다(접근성 서비스 보호). 손가락을 떼는 묶음은 버리지 않는다.
+                val releases = inp.events.any { (it["a"] as? app.linkbridge.core.Json.Str)?.v == "up" }
+                if (!allowInput() && !releases) return
                 s.input?.handle(inp.events)
             }
             else -> {}
@@ -66,12 +68,12 @@ object ScreenSource {
     private var inputWindowStart = 0L
     private var inputCount = 0
 
-    /** 1초에 입력 묶음 60개까지만 받는다(정상 조작은 16ms마다 한 묶음). */
+    /** 1초에 입력 묶음 120개까지만 받는다(정상 조작은 16ms마다 한 묶음). */
     private fun allowInput(): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(this) {
             if (now - inputWindowStart >= 1_000) { inputWindowStart = now; inputCount = 0 }
-            return ++inputCount <= 60
+            return ++inputCount <= 120
         }
     }
 
@@ -167,6 +169,7 @@ object ScreenSource {
         val s = session
         clearPending(); cancelNotification()
         session = null
+        runCatching { s?.input?.release() }
         app?.let { runCatching { it.stopService(Intent(it, ScreenCaptureService::class.java)) } }
         if (s != null && notify) send(s.peer, MsgType.SCREEN_STOP, ScreenMessages.stop(s.sid, reason))
     }
