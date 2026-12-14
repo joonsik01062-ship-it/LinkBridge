@@ -198,7 +198,6 @@ mod imp {
     const DWMWA_CLOAKED: u32 = 14;
     const SW_MINIMIZE: i32 = 6;
     const SW_RESTORE: i32 = 9;
-    const SWP_NOZORDER: u32 = 0x0004;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     const MONITORINFOF_PRIMARY: u32 = 1;
@@ -503,15 +502,7 @@ mod imp {
             if w <= 0 || hh <= 0 {
                 return false;
             }
-            SetWindowPos(
-                h,
-                std::ptr::null_mut(),
-                x,
-                y,
-                w,
-                hh,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            ) != 0
+            SetWindowPos(h, std::ptr::null_mut(), x, y, w, hh, SWP_NOACTIVATE) != 0
         }
     }
 

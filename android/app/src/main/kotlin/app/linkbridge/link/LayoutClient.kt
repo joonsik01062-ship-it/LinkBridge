@@ -21,6 +21,8 @@ object LayoutClient {
     }
 
     const val TIMEOUT_MS = 8_000L
+    /** 창 배치는 응답 없는 창 때문에 오래 걸릴 수 있어 늦게 온 결과(되돌리기 번호)를 놓치지 않게 넉넉히 기다린다. */
+    const val APPLY_TIMEOUT_MS = 30_000L
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-layout-io").apply { isDaemon = true } }
@@ -41,7 +43,7 @@ object LayoutClient {
         val bytes = body(rid)
         val t = Runnable { if (pending.remove(rid) != null) listener?.onFailed(what, "timeout") }
         pending[rid] = Pending(what, device, t)
-        main.postDelayed(t, TIMEOUT_MS)
+        main.postDelayed(t, if (what == "apply") APPLY_TIMEOUT_MS else TIMEOUT_MS)
         io.execute {
             if (!LinkRuntime.sendScreenFrame(device, type, bytes) && pending.remove(rid) != null) {
                 main.post { main.removeCallbacks(t); listener?.onFailed(what, "send_failed") }

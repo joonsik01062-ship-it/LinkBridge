@@ -3,7 +3,7 @@ package app.linkbridge.core
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 웹 조작 메시지(규격 2.9, 0x0701~0x0704)의 만들기·읽기와 쉬운 말 변환. 화면·네트워크 없이 시험한다.
+ * 웹 조작 메시지(규격 2.10, 0x0701~0x0704)의 만들기·읽기와 쉬운 말 변환. 화면·네트워크 없이 시험한다.
  * 폰이 요청(WEB_TABS_REQUEST·WEB_CMD)을 보내고, 노트북이 결과(WEB_TABS·WEB_RESULT)를 돌려준다. 요청과 결과는 `req` 문자열로 짝을 짓는다.
  * 노트북 앱이 한 번 더 검사하지만, 폰도 보내기 전에 같은 한도(글자 500자·주소 2000자)로 막는다.
  */
@@ -183,6 +183,9 @@ object WebMessages {
 
     /** 다시 해 보면 될 만한 실패인가(재시도 버튼을 보인다). */
     fun retryable(status: String): Boolean = status in setOf("timeout", "busy", "loading", "rate_limited", "no_answer", "send_failed", "stale", "no_extension", "tab_not_found")
+
+    /** 명령이 이미 실행됐을 수 있는 실패(응답이 없었음). 누르기·글자 입력·탭 열기/닫기·이동은 자동 재시도하면 두 번 실행될 수 있다. */
+    fun maybeExecuted(status: String): Boolean = status == "timeout" || status == "no_answer"
 
     /** 노트북 상태 한 줄(탭 목록 응답으로 판단). */
     fun connectionText(r: TabsReply?): String = when {

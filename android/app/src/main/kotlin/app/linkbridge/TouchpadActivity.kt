@@ -55,6 +55,17 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var air: AirMouse
     private var airOn = false
     private var device: String? = null
+
+    /** 노트북이 그 기능을 알릴 때만 다이얼에 보인다(지원 안 하는 노트북에서 세션만 끊기는 것 방지). */
+    private fun peerSupports(className: String): Boolean {
+        val need = when {
+            className.endsWith("LayoutActivity") -> "layout"
+            className.endsWith("WebControlActivity") -> "web"
+            else -> return true
+        }
+        val d = device ?: return false
+        return app.linkbridge.link.LinkRuntime.peerFeatures(d)?.contains(need) == true
+    }
     private var ended = false
     private var duplicate = false
     private val speeds = floatArrayOf(0.7f, 1.0f, 1.5f, 2.2f, 3.2f)
@@ -188,7 +199,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             DialAction.Run("help", "도움말", "사용법 안내 다시 보기") { showHint(6000) },
             DialAction.Run("quit", "연결\n끊기", "노트북과 연결 끊기") { ScreenViewer.stop() },
         )
-        return DialModel.filter(all, { DialMenuView.canOpen(this, it) }, hasGyro = air.available)
+        return DialModel.filter(all, { DialMenuView.canOpen(this, it) && peerSupports(it) }, hasGyro = air.available)
     }
 
     private fun rotateScreen() {

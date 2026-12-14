@@ -140,7 +140,7 @@ pub fn parse_slots(v: &Value) -> Result<Vec<Slot>, &'static str> {
         let (Some(x), Some(y), Some(w), Some(h)) = (n("x"), n("y"), n("w"), n("h")) else {
             return Err("invalid");
         };
-        if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > 10_000 || y + h > 10_000 {
+        if x < 0 || y < 0 || w <= 0 || h <= 0 || x > 10_000 - w || y > 10_000 - h {
             return Err("out_of_range");
         }
         let window_id = match s.get("window_id") {

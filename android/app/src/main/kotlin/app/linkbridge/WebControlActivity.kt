@@ -124,14 +124,15 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
     fun run(label: String, body: (String) -> ByteArray?, cmd: String, after: (WebMessages.Result) -> Unit = {}) {
         if (busy) return
         busy = true
+        val changing = setOf("click", "type", "new_tab", "close_tab", "navigate")
         outcome = Outcome("$label: ${ctx.getString(R.string.web_status_working)}", true, null)
         val req = WebMessages.newReq()
         WebControlClient.command(device, req, cmd, body(req)) { r ->
             busy = false
             val txt = WebMessages.statusText(r.status, r.message)
             val extra = if (r.ok && r.message != null && cmd == "scroll") " ${r.message}" else ""
-            val shown = "$label: $txt$extra"
-            outcome = Outcome(shown, r.ok, if (!r.ok && WebMessages.retryable(r.status)) ({ run(label, body, cmd, after) }) else null)
+            val shown = "$label: $txt$extra" + if (!r.ok && WebMessages.maybeExecuted(r.status) && cmd in changing) " 이미 실행됐을 수 있어요. 목록을 새로 불러와 확인해 주세요." else ""
+            outcome = Outcome(shown, r.ok, if (!r.ok && WebMessages.retryable(r.status) && !(WebMessages.maybeExecuted(r.status) && cmd in changing)) ({ run(label, body, cmd, after) }) else null)
             toast(shown)
             if (r.ok) after(r)
             if (r.status == "tab_not_found") { busy = false; refreshTabs(quiet = true) }

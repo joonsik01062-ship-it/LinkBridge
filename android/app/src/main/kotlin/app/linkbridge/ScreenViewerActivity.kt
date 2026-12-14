@@ -47,6 +47,17 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private lateinit var kbPanel: LinearLayout
     private lateinit var dial: DialMenuView
     private var device: String? = null
+
+    /** 노트북이 그 기능을 알릴 때만 다이얼에 보인다(지원 안 하는 노트북에서 세션만 끊기는 것 방지). */
+    private fun peerSupports(className: String): Boolean {
+        val need = when {
+            className.endsWith("LayoutActivity") -> "layout"
+            className.endsWith("WebControlActivity") -> "web"
+            else -> return true
+        }
+        val d = device ?: return false
+        return app.linkbridge.link.LinkRuntime.peerFeatures(d)?.contains(need) == true
+    }
     private var lastFrameAt = 0L
     private var ended = false
     private val watchdog = object : Runnable {
@@ -190,10 +201,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스로 이동", "app.linkbridge.TouchpadActivity"),
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
-            DialAction.Run("quit", "종료", "연결 끝내기") { ScreenViewer.stop() },
+            DialAction.Run("quit", "연결\n끊기", "노트북과 연결 끊기") { ScreenViewer.stop() },
         )
         // 노트북이 받지 않는 키 조합과, 아직 없는 화면으로 가는 항목은 뺀다(눌러도 아무 일 없는 항목 금지).
-        return DialModel.filter(all, { DialMenuView.canOpen(this, it) }, hasGyro = false)
+        return DialModel.filter(all, { DialMenuView.canOpen(this, it) && peerSupports(it) }, hasGyro = false)
     }
 
     // ───────── 화면과 터치 ─────────
