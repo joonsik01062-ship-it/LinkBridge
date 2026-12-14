@@ -31,7 +31,10 @@ fun ToolsScreen() {
         // ── 구역 B: 노트북 지킴이·상태 (지킴이, 끝나면 알림, 느린 노트북, 배터리 구조대, 조건 예약, 집중 모드, 지문 열쇠)
         // ── /구역 B
 
-        // ── 구역 C: 보호·정리 (안전 금고, 타임라인, 보내기 전 검사, 작업 바통, 공지 일정, NFC, 두드리기)
+        // ── 구역 C: 보호·정리 (안전 금고, 타임라인, 보내기 전 검사, 공지 일정). 작업 바통·NFC·두드리기는 제외(사용자 판단).
+        app.linkbridge.ui.tools.VaultCard()
+        app.linkbridge.ui.tools.PreflightCard()
+        app.linkbridge.ui.tools.NoticeCard()
         // ── /구역 C
 
         // ── 구역 D: 소리 넘겨받기

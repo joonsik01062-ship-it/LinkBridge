@@ -38,6 +38,9 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
+    // 규격 2.11: 과제 안전 금고·실수 되돌리기(폴더 변경 보관). 직접 연결에서만, `features`에 `vault`.
+    VAULT_STATUS_REQUEST(0x0B01), VAULT_STATUS(0x0B02), VAULT_OFFER(0x0B03), VAULT_WANT(0x0B04), VAULT_DATA(0x0B05),
+    VAULT_RESTORE(0x0B06), VAULT_RESTORE_RESULT(0x0B07),
     EXT_MESSAGE(0x0F01);
 
     companion object {

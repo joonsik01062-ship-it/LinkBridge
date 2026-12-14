@@ -82,6 +82,13 @@ pub enum MsgType {
     WebTabs = 0x0702,
     WebCmd = 0x0703,
     WebResult = 0x0704,
+    VaultStatusRequest = 0x0B01,
+    VaultStatus = 0x0B02,
+    VaultOffer = 0x0B03,
+    VaultWant = 0x0B04,
+    VaultData = 0x0B05,
+    VaultRestore = 0x0B06,
+    VaultRestoreResult = 0x0B07,
     ExtMessage = 0x0F01,
 }
 
@@ -143,6 +150,13 @@ impl MsgType {
             0x0702 => WebTabs,
             0x0703 => WebCmd,
             0x0704 => WebResult,
+            0x0B01 => VaultStatusRequest,
+            0x0B02 => VaultStatus,
+            0x0B03 => VaultOffer,
+            0x0B04 => VaultWant,
+            0x0B05 => VaultData,
+            0x0B06 => VaultRestore,
+            0x0B07 => VaultRestoreResult,
             0x0F01 => ExtMessage,
             _ => return None,
         })

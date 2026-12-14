@@ -188,6 +188,13 @@
 | 0x0702 | WEB_TABS | 제어 | 노트북 -> 폰 | 탭 목록과 연결 상태(2.10) |
 | 0x0703 | WEB_CMD | 제어 | 폰 -> 노트북 | 브라우저 조작 명령: 클릭·글자 입력·스크롤·이동 등(2.10) |
 | 0x0704 | WEB_RESULT | 제어 | 노트북 -> 폰 | 명령 결과(상태·요소 목록 등, 2.9) |
+| 0x0B01 | VAULT_STATUS_REQUEST | 제어 | 폰 -> 노트북 | 안전 금고 상태 요청(이 폰을 받는 쪽으로 기억시킴, 2.11) |
+| 0x0B02 | VAULT_STATUS | 제어 | 노트북 -> 폰 | 금고 상태(켜짐·폴더 이름·추적 파일 수, 2.11) |
+| 0x0B03 | VAULT_OFFER | 제어 | 노트북 -> 폰 | 새 버전 알림(상대 경로·해시·크기, 내용 없음, 2.11) |
+| 0x0B04 | VAULT_WANT | 제어 | 폰 -> 노트북 | 알린 버전의 내용 요청(2.11) |
+| 0x0B05 | VAULT_DATA | 제어 | 노트북 -> 폰 | 버전 내용(base64, 40 KiB 이하, 2.11) |
+| 0x0B06 | VAULT_RESTORE | 제어 | 폰 -> 노트북 | 복원 요청: 이름과 내용을 보내 '복원본' 폴더에 새 파일로(2.11) |
+| 0x0B07 | VAULT_RESTORE_RESULT | 제어 | 노트북 -> 폰 | 복원 결과(2.11) |
 | 0x0F01 | EXT_MESSAGE | 제어 | 양방향 | 확장(플러그인) 메시지(9장) |
 
 ### 2.1.1 응답 프레임과 `in_reply_to`
@@ -223,7 +230,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -422,6 +429,28 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
+
+### 2.11 과제 안전 금고·실수 되돌리기 (폰 <-> 노트북, 직접 연결만; 번호 0x0B01~0x0B07)
+
+사용자가 **노트북 앱에서 직접 입력한 폴더 하나**의 작은 파일이 저장되어 내용이 바뀔 때마다 그 버전을 폰이 보관한다. 노트북 앱이 받을 수 있으면 `features`에 **`vault`**를 넣는다(스위치가 꺼져 있어도 넣는다: 꺼져 있으면 상태 응답의 `enabled`가 false). 모든 메시지는 제어 채널, 인증된 `lb/1` 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 응답 비트·`in_reply_to`는 쓰지 않는다. 노트북 허용 스위치 기본 꺼짐.
+
+| 메시지 | 방향 | 필드 |
+|---|---|---|
+| VAULT_STATUS_REQUEST | 폰 -> 노트북 | `req`, `resync`(선택, true면 모든 파일을 다시 알림) |
+| VAULT_STATUS | 노트북 -> 폰 | `req`, `enabled`, `ready`(폴더 선택됨), `folder`(폴더 **이름만**), `tracked`, `max_file`(40960), `restore_dir`(`복원본`) |
+| VAULT_OFFER | 노트북 -> 폰 | `rel`(폴더 안 상대 경로, `/` 구분, 200자 이하), `sha`(SHA-256 소문자 hex), `size`, `mtime_ms` |
+| VAULT_WANT | 폰 -> 노트북 | `rel`, `sha` |
+| VAULT_DATA | 노트북 -> 폰 | `rel`, `sha`(실제로 읽은 내용의 해시), `size`, `mtime_ms`, `data`(base64) |
+| VAULT_RESTORE | 폰 -> 노트북 | `req`, `name`(파일 이름), `sha`, `data`(base64) |
+| VAULT_RESTORE_RESULT | 노트북 -> 폰 | `req`, `status`, `saved_as`(성공 시, 파일 이름만), `folder`, `message` |
+
+동작과 규칙:
+- 노트북은 3초마다 폴더를 훑어(깊이 4, 훑는 항목 3000개, 추적 파일 300개) **40 KiB(40960바이트) 이하의 비어 있지 않은 파일**만 해시로 비교하고, 바뀌면 `VAULT_OFFER`를 **마지막으로 상태를 물은 폰 한 대**에게 보낸다. 같은 내용은 다시 알리지 않는다. 폰이 연결돼 있지 않으면 알림은 쌓이고(파일 하나당 최신 것 하나) 연결되면 이어서 보낸다. 방금 수정(1.2초 이내)된 파일은 다음 훑기로 미룬다. 숨김(`.` 시작)·`~$`·`.tmp` 등 임시 파일, `복원본`·`node_modules` 폴더는 건너뛴다.
+- 폰은 이미 가장 최근 버전으로 가진 해시면 `VAULT_WANT`를 보내지 않는다. **`VAULT_WANT`의 `rel`은 노트북이 직접 훑어 둔 목록의 열쇠로만 쓴다**: 목록에 없으면 응답 없이 버리고, 있으면 폴더 밖으로 못 나가는지(링크·`..`·절대 경로 거절, 실제 경로가 폴더 안인지) 다시 확인해 읽는다.
+- **심볼릭 링크(바로 가기)는 따라가지 않는다**(훑을 때 건너뛰고, 읽기 직전에 다시 확인). 폴더 지정 자체도 링크·드라이브 루트·집 폴더·운영체제 폴더는 거절한다.
+- 복원: 노트북은 `name`에서 **파일 이름 부분만** 남기고(폴더 구분자·금지 글자·윈도 예약 이름 처리) 폴더 안 `복원본` 폴더(없으면 만든다, 링크면 거절)에 `이름 (복원).확장자`, 있으면 `(복원 2)`… 로 **`create_new`로만** 쓴다. 기존 파일을 **덮어쓰지 않는다**. `sha`가 없거나 내용과 다르면 거절한다. 분당 20번, `복원본`에 200개까지.
+- `status`: `ok`, `disabled`, `no_folder`, `invalid`, `too_large`, `bad_hash`, `rate`, `busy`, `io`(폰이 만드는 `no_link`·`no_answer`·`send_failed`는 로컬 상태).
+- 노트북은 버전을 쌓지 않는다(버전 보관은 폰 앱의 몫). 파일 내용·이름은 로그에 남기지 않는다.
 
 ### 2.9 화면 나누기 (폰 -> 노트북, 같은 Wi-Fi만; 창 배치)
 
@@ -1653,6 +1682,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12 | 6.9 수정 4차(수정 부서, 교차 결정): 요청 번호 카운터 소실 시 `max(저장값+1, 시각 ms)`로 시작(6.9.7), 중계에서 PING/PONG 송수신 폐지·응답 비트 소형 프레임 허용(6.9.9, 6.9.7-6), DEVICE_INFO 세션 넘는 기억(5분)·재전송 30초/60초/2분/5분·`info_rx_at` 보존(6.9.9), API 키 `^AIza[0-9A-Za-z_-]{35}$`·비밀번호 글자 수 128(6.9.2), 로그인 고착 방지·백오프 공통(6.9.2·6.9.4), 월 키 확정 규칙(6.9.8), SSE 백오프 유지·cancel 횟수·줄 읽기·첫 스냅샷이 클 때 `shallow=true` 절차(6.9.5), 공통 문구(6.9.15) |
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
+| 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 
 ## 부록 B. 이 문서의 미확정 사항 요약

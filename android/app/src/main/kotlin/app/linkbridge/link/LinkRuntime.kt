@@ -458,6 +458,7 @@ object LinkRuntime {
                     else manager.sendFrame(id, MsgType.PAGE_HANDOFF_ACK, bytes)
                 }
             }
+            VaultClient.ensureTicker(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
@@ -466,6 +467,7 @@ object LinkRuntime {
                     t in LinkFrames.SCREEN -> ScreenViewer.onFrame(id, t, b)
                     t in LinkFrames.LAYOUT -> LayoutClient.onFrame(id, t, b)
                     t in LinkFrames.WEB_IN -> { WebControlClient.onFrame(id, t, b); true }
+                    t in LinkFrames.VAULT_IN -> { VaultClient.onFrame(app, id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }

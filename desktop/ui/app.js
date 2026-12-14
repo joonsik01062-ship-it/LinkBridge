@@ -732,6 +732,37 @@
   loadWebToken();
   refreshWeb();
   setInterval(refreshWeb, 2000);
+  // ── 과제 안전 금고 ──
+  async function refreshVault() {
+    try {
+      const st = await invoke("vault_state");
+      const sw = $("vault-switch");
+      sw.disabled = !st.folder; sw.checked = st.enabled && !!st.folder;
+      $("vault-state").textContent = st.enabled && st.folder ? "켜짐" : "꺼짐";
+      const p = $("vault-path");
+      if (document.activeElement !== p && p.value !== st.folder && st.folder) p.value = st.folder;
+      $("vault-info").textContent = !st.folder ? "지킬 폴더를 아직 고르지 않았어요."
+        : !st.enabled ? "폴더: " + st.folder + " (꺼져 있어요)"
+        : "폴더: " + st.folder + " · 지켜보는 파일 " + st.tracked + "개 · " + (st.phone_connected ? "폰과 연결됨" : "폰 연결 기다리는 중") + " · 폰에 알린 버전 " + st.offered + "개 · 복원 " + st.restored + "번" + (st.last ? " · " + st.last : "");
+    } catch (_) { $("vault-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("vault-set").addEventListener("click", async () => {
+    const m = $("vault-msg");
+    try { await invoke("vault_set_root", { path: $("vault-path").value }); m.textContent = "폴더를 정했어요. 아래 스위치를 켜면 시작해요."; }
+    catch (e) { m.textContent = String(e); }
+    refreshVault();
+  });
+  $("vault-clear").addEventListener("click", async () => {
+    try { await invoke("vault_clear_root"); $("vault-path").value = ""; $("vault-msg").textContent = "폴더를 지우고 금고를 껐어요(폰에 쌓인 버전은 그대로예요)."; } catch (_) {}
+    refreshVault();
+  });
+  $("vault-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜 두는 동안 내 폰 앱이 이 폴더의 작은 파일 내용을 받아 보관하고, 폰에서 요청하면 이 폴더의 '복원본'에 새 파일을 만들 수 있어요.\n\n켤까요?")) { e.target.checked = false; return; }
+    try { await invoke("vault_set_enabled", { enabled: e.target.checked }); $("vault-msg").textContent = ""; } catch (err) { $("vault-msg").textContent = String(err); e.target.checked = false; }
+    refreshVault();
+  });
+  refreshVault();
+  setInterval(refreshVault, 2000);
   // ── 폰 알림 받기 ──
   async function refreshNotify() {
     try {

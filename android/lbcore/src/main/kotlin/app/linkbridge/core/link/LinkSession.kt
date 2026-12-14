@@ -61,11 +61,15 @@ object LinkFrames {
     val WEB_OUT: Set<MsgType> = setOf(MsgType.WEB_TABS_REQUEST, MsgType.WEB_CMD)
     val WEB_IN: Set<MsgType> = setOf(MsgType.WEB_TABS, MsgType.WEB_RESULT)
 
+    /** 안전 금고(규격 2.11): 폰이 보내는 요청과 노트북이 보내는 알림·자료. 직접 연결에서만. */
+    val VAULT_OUT: Set<MsgType> = setOf(MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_WANT, MsgType.VAULT_RESTORE)
+    val VAULT_IN: Set<MsgType> = setOf(MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE_RESULT)
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + VAULT_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + VAULT_IN
 
 }
 

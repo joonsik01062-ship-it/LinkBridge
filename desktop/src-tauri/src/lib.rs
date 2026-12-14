@@ -23,6 +23,7 @@ mod edge;
 mod layout;
 mod notify;
 mod screen;
+mod vault;
 mod viewer;
 mod web;
 
@@ -45,6 +46,8 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 과제 안전 금고(기본 꺼짐).
+    vault: Arc<lb_net::vault::VaultService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -263,6 +266,9 @@ struct Settings {
     web_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
+    /// 안전 금고: 켜짐 여부(기본 꺼짐)와 지킬 폴더(사용자가 입력해 검사를 통과한 경로).
+    vault_enabled: bool,
+    vault_root: String,
 }
 
 impl Default for Settings {
@@ -276,6 +282,8 @@ impl Default for Settings {
             notify_enabled: true,
             web_enabled: false,
             web_token: String::new(),
+            vault_enabled: false,
+            vault_root: String::new(),
         }
     }
 }
@@ -1042,8 +1050,14 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
+            let vault = vault::new_service(
+                app.handle().clone(),
+                link.settings().vault_enabled,
+                &link.settings().vault_root,
+            );
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 web::handler(&web),
+                vault::handler(&vault),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1062,6 +1076,7 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                vault,
                 toasts,
                 direct_handler,
             });
@@ -1164,6 +1179,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        vault::vault_state,
+        vault::vault_set_enabled,
+        vault::vault_set_root,
+        vault::vault_clear_root,
         app_os,
         dev_tools_enabled
     ]);
@@ -1211,6 +1230,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        vault::vault_state,
+        vault::vault_set_enabled,
+        vault::vault_set_root,
+        vault::vault_clear_root,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,
