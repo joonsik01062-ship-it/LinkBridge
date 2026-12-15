@@ -34,7 +34,7 @@ import app.linkbridge.ui.hasPermissions
 import app.linkbridge.ui.minTouch
 import app.linkbridge.ui.rememberPermissionRequester
 
-private fun speechError(code: Int): String = when (code) {
+internal fun speechError(code: Int): String = when (code) {
     SpeechRecognizer.ERROR_NO_MATCH -> "알아듣지 못했어요. 다시 말해 주세요."
     SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "말소리가 들리지 않았어요. 다시 눌러 말해 주세요."
     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "음성 인식 서비스가 인터넷을 필요로 하는데 연결이 안 돼요."

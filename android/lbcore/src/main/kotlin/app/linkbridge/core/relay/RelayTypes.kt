@@ -145,6 +145,7 @@ object RelayRoutes {
         MsgType.POWER_CMD, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_STATE, MsgType.FOCUS_CTL,
         MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_DECISION, MsgType.APPROVAL_CANCEL,
         MsgType.SCHED_CMD, MsgType.SCHED_STATE, // 조건 예약(제작팀 Z): 직접 연결만
+        MsgType.CAPSULE_CMD, MsgType.CAPSULE_STATE, // 작업 바통·타임캡슐·동작 녹화(제작팀 D, 0x1101~0x11FF): 직접 연결만
         MsgType.UNI_START, MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP, // 통합 입력(규격 2.11): 직접 연결만
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지

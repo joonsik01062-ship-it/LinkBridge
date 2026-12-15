@@ -214,6 +214,8 @@
 | 0x0A53 | APPROVAL_CANCEL | 제어 | 노트북 -> 폰 | 승인 요청 취소·만료(2.20) |
 | 0x0A61 | SCHED_CMD | 제어 | 폰 -> 노트북 | 조건 예약 추가·목록·삭제(2.20) |
 | 0x0A62 | SCHED_STATE | 제어 | 노트북 -> 폰 | 조건 예약 목록·발동 알림(2.20) |
+| 0x1101 | CAPSULE_CMD | 제어 | 폰 -> 노트북 | 작업 바통·타임캡슐·동작 녹화 명령(2.21) |
+| 0x1102 | CAPSULE_STATE | 제어 | 노트북 -> 폰 | 위 응답과 복원 진행 알림(2.21) |
 | 0x0801 | UNI_START | 제어 | 노트북 -> 폰 | 통합 입력 시작 요청(2.13) |
 | 0x0802 | UNI_ACCEPT | 제어 | 폰 -> 노트북 | 시작 수락·거절(2.13) |
 | 0x0803 | UNI_FOCUS | 제어 | 양방향 | 입력 주인 넘기기(2.13) |
@@ -588,6 +590,18 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 
 ---
+
+### 2.21 작업 바통·타임캡슐·동작 녹화 (제작팀 D; 번호 대역 0x1101~0x11FF, 같은 Wi-Fi 직접 연결만)
+`features`: **`capsule`**(Windows 노트북만; 창 목록·창 위치 맞추기가 Windows 전용이라 다른 OS는 광고하지 않고 요청에는 `unsupported`). 두 메시지 모두 제어 채널, 인증된 `lb/1`에서만이며 **중계 금지**(창 제목·사이트 주소가 오가므로; 폰 `RelayRoutes.LAN_ONLY`·`LinkFrames` OUT/IN에 등록, 노트북 중계 허용 목록에는 넣지 않음). 응답 비트는 쓰지 않고 `req`(64자까지)로 짝을 맞춘다. 본문은 JSON 객체, 모르는 필드는 무시. **노트북 앱 허용 스위치 `capsule.enabled`는 기본 꺼짐**(켤 때 설명 확인창)이고 꺼져 있으면 `{"req","ok":false,"error":"disabled"}`. 제외 앱 목록(실행 파일 이름)에 있는 앱의 창은 읽은 결과에서 뺀다(브라우저를 제외하면 그 주소들도 뺌). 분당 60개 초과는 `rate`.
+
+저장 구조(타임캡슐과 동작 녹화가 공유; 노트북 앱 데이터 `capsules.json`): `{id, name, kind: capsule|macro, created_ms, mons:[{l,t,r,b}], steps:[단계…]}`. 단계: `{t:"url", url}`(http/https, `?`·`#` 뒤는 저장 안 함) · `{t:"place", exe, title, rect}`(이미 열려 있는 창의 위치만 맞춤; 프로그램을 새로 실행하는 단계는 없다) · `{t:"confirm", text}`(복원 중 폰에 묻는다). 최대 20개·묶음당 40단계.
+
+| 유형 | 방향 | 본문 |
+|---|---|---|
+| CAPSULE_CMD (0x1101) | 폰 -> 노트북 | `req`, `cmd`: `list` · `baton`(지금 창·사이트 목록만, 저장 안 함) · `snapshot`(저장할 초안 찍기) · `save`(`draft`, `name`, `kind`, `drop`:[뺄 단계 번호]) · `edit`(`id`, 선택 `name`·`remove`:[번호]·`add_url`·`add_confirm`) · `delete`(`id`) · `restore`(`id`) · `answer`(`go`:bool, 노트북이 물었을 때) · `stop` |
+| CAPSULE_STATE (0x1102) | 노트북 -> 폰 | 응답: `req`, `cmd`, `ok`, 실패면 `error`(`disabled`·`unsupported`·`rate`·`invalid`·`not_found`·`draft_gone`·`too_many`·`empty`·`bad_url`·`busy`·`store_failed`·`nothing_to_answer`). 성공 필드: `capsules`(`[{id,name,kind,created_ms,steps:[한 줄 설명]}]`), `baton`/`snapshot`은 `draft`·`items`(`[{kind: site|window, text, exe, restore}]`)·`coverage`(앱별 복원 범위 문구). 복원 진행 알림(`req` 없음): `ev:"run"`, `state`(`running`·`asking`·`done`·`stopped`), `name`, `msg`, `idx`, `total` |
+
+복원 규칙: 사이트는 기본 브라우저 새 탭으로 열고(이미 열린 같은 주소는 건너뜀), 창은 실행 파일 이름(+제목)으로 찾아 위치만 맞춘다. 모니터 구성이 저장 때와 다르거나, 창을 찾지 못하거나(약 3초 재시도 후), 저장된 위치가 화면 밖이거나, 확인받기 단계를 만나면 **멈추고 `asking`을 보낸다**; `answer`가 120초 안에 없으면 멈춘다. 복원은 한 번에 하나(`busy`), `stop`·스위치 끄기·앱 종료로 즉시 멈춘다. 새 번호는 0x1101~0x11FF 안에서만 쓴다.
 
 ## 3. 기기 검색 (같은 Wi-Fi)
 

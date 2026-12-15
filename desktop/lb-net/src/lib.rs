@@ -4,6 +4,7 @@
 
 pub mod appstore;
 pub mod audio_cast;
+pub mod capsule;
 pub mod cert;
 pub mod edge_drag;
 pub mod layout;
