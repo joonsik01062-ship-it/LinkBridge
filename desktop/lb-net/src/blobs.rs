@@ -29,25 +29,49 @@ pub fn sha_hex(data: &[u8]) -> String {
 
 /// 폰으로 보내거나 노트북에서 열면 위험한 실행 파일·스크립트·바로 가기 확장자인가(이름의 마지막 확장자 기준, 대소문자 무시).
 pub fn blocked_ext(name: &str) -> bool {
-    const BAD: [&str; 40] = [
+    const BAD: [&str; 66] = [
         "exe", "dll", "bat", "cmd", "com", "msi", "scr", "ps1", "psm1", "vbs", "vbe", "js", "jse",
         "wsf", "wsh", "hta", "lnk", "reg", "jar", "sh", "app", "apk", "dmg", "pkg", "cpl", "msc",
         "pif", "appx", "msix", "gadget", "inf", "sys", "drv", "ocx", "url", "scf", "py", "pyw",
-        "command", "run",
+        "command", "run", "docm", "xlsm", "pptm", "chm", "iso", "vhd", "vhdx", "ws", "wsc", "jnlp",
+        "xll", "iqy", "slk", "settingcontent-ms", "library-ms", "application", "diagcab", "msp",
+        "mst", "bash", "pl", "rb", "php", "dotm", "xlam", "ppam",
     ];
     let l = name.to_lowercase();
     // 점으로 이어진 모든 조각을 본다("보고서.pdf.exe", "a.exe.txt"도 걸러낸다: 중간 확장자가 실행 형식이면 거절).
     l.split('.').skip(1).any(|p| BAD.contains(&p.trim()))
 }
 
-/// 파일 앞부분이 실행 파일(Windows PE `MZ`, ELF, Mach-O, 스크립트 `#!`)이면 true.
+/// 노트북에서 **대신 열면 안 되는** 형식(스크립트·외부 요청을 담을 수 있는 웹 문서·그림). 폰으로 보내거나 저장하는 것은 허용한다.
+pub fn open_blocked_ext(name: &str) -> bool {
+    const ACTIVE: [&str; 8] = ["html", "htm", "xhtml", "shtml", "mht", "mhtml", "svg", "svgz"];
+    let l = name.to_lowercase();
+    l.split('.').skip(1).any(|p| ACTIVE.contains(&p.trim()))
+}
+
+/// 파일 앞부분이 실행 파일(Windows PE `MZ`, ELF, Mach-O, 스크립트 `#!`)이면 true. 앞 몇 바이트만이 아니라 건네받은 머리 전체를 본다.
 pub fn looks_executable(head: &[u8]) -> bool {
-    head.starts_with(b"MZ")
-        || head.starts_with(b"\x7fELF")
-        || head.starts_with(b"#!")
-        || head.starts_with(&[0xCF, 0xFA, 0xED, 0xFE])
-        || head.starts_with(&[0xCE, 0xFA, 0xED, 0xFE])
-        || head.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
+    const NEEDLE: &[u8] = b"This program cannot be run";
+    let h = &head[..head.len().min(1024)];
+    // 글자 앞의 BOM·공백을 건너뛰고도 `#!`면 스크립트
+    let trimmed = {
+        let t = h.strip_prefix(&[0xEF, 0xBB, 0xBF][..]).unwrap_or(h);
+        let i = t
+            .iter()
+            .position(|b| !b.is_ascii_whitespace())
+            .unwrap_or(t.len());
+        &t[i..]
+    };
+    h.starts_with(b"MZ")
+        || h.starts_with(b"ZM")
+        || h.starts_with(b"\x7fELF")
+        || trimmed.starts_with(b"#!")
+        || h.starts_with(&[0xCF, 0xFA, 0xED, 0xFE])
+        || h.starts_with(&[0xCE, 0xFA, 0xED, 0xFE])
+        || h.starts_with(&[0xFE, 0xED, 0xFA, 0xCE])
+        || h.starts_with(&[0xFE, 0xED, 0xFA, 0xCF])
+        || h.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE])
+        || h.windows(NEEDLE.len()).any(|w| w == NEEDLE)
 }
 
 /// 파일 이름을 안전하게: 폴더 구분·제어 문자·Windows 금지 글자 제거, 앞 점·공백 제거, 80자 제한, 예약 이름 피함.
@@ -71,8 +95,11 @@ pub fn safe_name(raw: &str, fallback: &str) -> String {
         s = format!("{}{}", stem.chars().take(keep).collect::<String>(), ext);
     }
     let stem = s.split('.').next().unwrap_or("").to_lowercase();
-    const RESERVED: [&str; 8] = ["con", "prn", "aux", "nul", "com1", "com2", "lpt1", "lpt2"];
-    if s.is_empty() || RESERVED.contains(&stem.as_str()) {
+    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || ((stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.len() == 4
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    if s.is_empty() || device {
         return fallback.to_string();
     }
     s
@@ -293,10 +320,32 @@ mod tests {
                 && looks_executable(b"\x7fELF")
         );
         assert!(!looks_executable(b"%PDF-1.4"));
+        // 8바이트 뒤에 실행 표식이 있거나, 앞에 BOM·공백이 붙은 스크립트
+        let mut dos = vec![b'x'; 100];
+        dos.extend_from_slice(b"This program cannot be run in DOS mode");
+        assert!(looks_executable(&dos));
+        assert!(looks_executable(b"\xEF\xBB\xBF  \n#!/usr/bin/env python"));
+        assert!(!looks_executable(b"hello # not a shebang"));
+        // 새로 막는 형식
+        for n in [
+            "a.docm", "a.xlsm", "a.pptm", "a.chm", "a.iso", "a.vhd", "a.vhdx", "a.ws", "a.wsc",
+            "a.jnlp", "a.xll", "a.iqy", "a.slk", "a.settingcontent-ms", "a.library-ms",
+            "a.application", "a.diagcab", "a.msp", "a.mst", "a.bash", "a.pl", "a.rb", "a.php",
+        ] {
+            assert!(blocked_ext(n), "{n}");
+        }
+        assert!(!blocked_ext("a.docx") && !blocked_ext("a.html"));
+        // html·svg는 보내고 저장은 되지만 노트북에서 대신 열지 않는다
+        assert!(open_blocked_ext("p.HTML") && open_blocked_ext("a.svg") && open_blocked_ext("b.htm"));
+        assert!(!open_blocked_ext("a.pdf"));
     }
 
     #[test]
     fn safe_name_flattens() {
+        for n in ["com3.txt", "COM9", "lpt3.log", "lpt9", "nul.txt", "CONOUT$"] {
+            assert_eq!(safe_name(n, "f"), "f", "{n}");
+        }
+        assert_eq!(safe_name("com10.txt", "f"), "com10.txt");
         assert_eq!(safe_name("../../etc/passwd", "f"), "passwd");
         assert_eq!(safe_name("C:\\x\\보고서?.docx", "f"), "보고서.docx");
         assert_eq!(safe_name("...", "f"), "f");

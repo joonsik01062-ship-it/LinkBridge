@@ -71,9 +71,9 @@ pub fn kind_of(ext: &str) -> Kind {
         "py" | "js" | "ts" | "java" | "kt" | "c" | "h" | "cpp" | "hpp" | "cs" | "rs" | "go"
         | "rb" | "php" | "swift" | "html" | "htm" | "css" | "sql" | "sh" | "bat" | "ps1" | "r"
         | "m" | "ipynb" => Kind::Code,
-        "doc" | "docx" | "hwp" | "hwpx" | "pdf" | "rtf" | "odt" => Kind::Doc,
-        "xls" | "xlsx" | "ods" => Kind::Sheet,
-        "ppt" | "pptx" | "odp" | "key" => Kind::Slide,
+        "doc" | "docx" | "docm" | "hwp" | "hwpx" | "pdf" | "rtf" | "odt" => Kind::Doc,
+        "xls" | "xlsx" | "xlsm" | "ods" => Kind::Sheet,
+        "ppt" | "pptx" | "pptm" | "odp" | "key" => Kind::Slide,
         "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "heic" | "svg" => Kind::Image,
         _ => Kind::Other,
     }

@@ -74,11 +74,27 @@ fn res(req: &Value, status: &str, msg: &str) -> Value {
 /// 보낼 때 막을 이름: 실행 형식. 코드 파일(py·js·sh)은 폰으로 읽어 가는 건 허용한다(열기는 따로 막는다).
 pub fn stage_blocked(name: &str) -> bool {
     let l = name.to_lowercase();
-    let stripped = ["py", "pyw", "js", "sh"]
+    let stripped = ["py", "pyw", "js", "sh", "bash", "pl", "rb", "php"]
         .iter()
         .find_map(|e| l.strip_suffix(&format!(".{e}")))
         .unwrap_or(&l);
     blobs::blocked_ext(stripped)
+}
+
+/// 일반 파일만, 상한 안에서 읽는다. 비었거나 상한을 넘으면 `Ok(None)`.
+fn read_bounded(p: &std::path::Path, max: usize) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let f = std::fs::File::open(p)?;
+    let md = f.metadata()?;
+    if !md.is_file() || md.len() == 0 || md.len() > max as u64 {
+        return Ok(None);
+    }
+    let mut data = Vec::with_capacity(md.len() as usize);
+    f.take(max as u64 + 1).read_to_end(&mut data)?;
+    if data.is_empty() || data.len() > max {
+        return Ok(None);
+    }
+    Ok(Some(data))
 }
 
 impl FindService {
@@ -403,8 +419,11 @@ impl FindService {
             Err(e) => return e,
         };
         let f = ix.file(id).expect("checked");
-        if blobs::blocked_ext(&f.name) || matches!(f.kind, Kind::Code | Kind::Other) {
-            return res(rq, "blocked", "코드·실행 형식 파일은 노트북에서 대신 열지 않아요. 폰으로 받아 보거나 직접 열어 주세요.");
+        if blobs::blocked_ext(&f.name)
+            || blobs::open_blocked_ext(&f.name)
+            || matches!(f.kind, Kind::Code | Kind::Other)
+        {
+            return res(rq, "blocked", "코드·실행 형식·웹 문서(html·svg) 파일은 노트북에서 대신 열지 않아요. 폰으로 받아 보거나 직접 열어 주세요.");
         }
         if self.backend.open_path(&p) {
             res(rq, "ok", "노트북에서 열었어요.")
@@ -429,10 +448,19 @@ impl FindService {
                 "파일이 비었거나 16MB를 넘어서 보낼 수 없어요.",
             );
         }
-        let Ok(data) = std::fs::read(&p) else {
-            return res(rq, "gone", "파일을 읽지 못했어요.");
+        // 색인 뒤에 커졌을 수 있으니 메타데이터로 다시 보고, 읽기도 상한까지만 한다.
+        let data = match read_bounded(&p, blobs::MAX_BLOB) {
+            Ok(Some(d)) => d,
+            Ok(None) => {
+                return res(
+                    rq,
+                    "too_large",
+                    "파일이 비었거나 16MB를 넘어서 보낼 수 없어요.",
+                )
+            }
+            Err(_) => return res(rq, "gone", "파일을 읽지 못했어요."),
         };
-        if blobs::looks_executable(&data[..data.len().min(8)]) {
+        if blobs::looks_executable(&data[..data.len().min(1024)]) {
             return res(rq, "blocked", "실행 파일처럼 보여 보내지 않아요.");
         }
         let name = blobs::safe_name(&f.name, "file");
@@ -533,6 +561,9 @@ mod tests {
         fs::write(sub.join("가짜.txt"), b"MZ\x90\0\x03\0\0\0").unwrap();
         fs::write(sub.join("악성.exe"), b"MZ\x90\0").unwrap();
         fs::write(sub.join("보고서.docx"), b"PK\x03\x04docx").unwrap();
+        fs::write(sub.join("소개페이지.html"), "<html>광합성</html>").unwrap();
+        fs::write(sub.join("그림도형.svg"), "<svg onload=x></svg>").unwrap();
+        fs::write(sub.join("매크로문서.docm"), b"PK\x03\x04docm").unwrap();
         let root = fs::canonicalize(&d).unwrap();
         let be = Arc::new(FakeBackend(Mutex::new(vec![])));
         let svc = FindService::new(
@@ -637,6 +668,28 @@ mod tests {
         );
         assert_eq!(
             call(&svc, json!({"req":"s","op":"stage","id":exe}))["status"],
+            "blocked"
+        );
+        // html·svg는 노트북에서 열지 않고(폰으로 받기만), 매크로 문서는 열기·보내기 모두 막는다
+        let html = id_of("소개페이지");
+        let svg = id_of("그림도형");
+        for id in [html, svg] {
+            assert_eq!(
+                call(&svc, json!({"req":"o","op":"open","id":id}))["status"],
+                "blocked"
+            );
+        }
+        assert_eq!(
+            call(&svc, json!({"req":"s","op":"stage","id":html}))["status"],
+            "ok"
+        );
+        let docm = id_of("매크로문서");
+        assert_eq!(
+            call(&svc, json!({"req":"o","op":"open","id":docm}))["status"],
+            "blocked"
+        );
+        assert_eq!(
+            call(&svc, json!({"req":"s","op":"stage","id":docm}))["status"],
             "blocked"
         );
         // 이름은 txt지만 내용이 실행 파일

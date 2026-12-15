@@ -392,7 +392,7 @@ impl Shared {
         if name.is_empty() {
             return fail(400, "파일 이름이 올바르지 않아요.");
         }
-        if blocked_ext(&name) || looks_executable(&body[..body.len().min(8)]) {
+        if blocked_ext(&name) || looks_executable(&body[..body.len().min(1024)]) {
             return fail(403, "실행 파일은 올릴 수 없어요.");
         }
         if body.is_empty() {
