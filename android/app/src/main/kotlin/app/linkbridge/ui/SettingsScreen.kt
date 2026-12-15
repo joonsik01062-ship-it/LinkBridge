@@ -41,6 +41,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
     ) {
         item { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
         item { SectionTitle("연결") }
+        item { PermissionChecklistEntryCard() }
         item { AlwaysOnCard(onOpenBattery) }
         item { RelayCard() }
         item { SectionTitle("기능") }

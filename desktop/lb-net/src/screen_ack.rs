@@ -1,0 +1,248 @@
+//! 화면 영상 수신확인(ack)과 정지 화면 생략의 순수 로직(제작팀 N, features `screen_ack`, 메시지 SCREEN_ACK 0x0E11).
+//!
+//! - [`FlowLimiter`]: 보내는 쪽이 "받는 쪽이 아직 확인하지 않은 영상 장 수"를 최대 2장(느려지면 1장)으로 묶는다.
+//!   받는 쪽은 장을 해독해 그린 뒤 `{session_id, seq}`를 돌려 보낸다(누적 확인: 그 번호 이하는 모두 받은 것으로 친다).
+//!   확인 왕복이 느리면(>250ms) 1장으로 줄이고, 빨라지면(<120ms) 2장으로 되돌린다. 확인이 2초 넘게 없으면 보낸 장을 잃은 것으로 보고 풀어 영원히 멈추지 않게 한다.
+//! - [`StaticFilter`]: 줄인 화면 한 장의 해시가 직전에 보낸 것과 같으면 보내지 않는다. 다만 1초마다 한 장은 보낸다(살아 있다는 표시·새로 붙은 화면용).
+//! 옛 상대(이 기능을 모름)와는 시작 협상에서 `screen_ack`를 서로 말했을 때만 켠다: 아니면 지금까지의 동작 그대로다.
+use std::collections::VecDeque;
+
+pub const FEATURE: &str = "screen_ack";
+pub const MAX_IN_FLIGHT: usize = 2;
+/// 확인이 이 시간(ms) 넘게 없으면 잃은 것으로 본다.
+pub const LOSS_TIMEOUT_MS: u64 = 2_000;
+pub const SLOW_RTT_MS: u64 = 250;
+pub const FAST_RTT_MS: u64 = 120;
+/// 정지 화면이어도 이 간격(ms)마다 한 장은 보낸다.
+pub const KEEPALIVE_MS: u64 = 1_000;
+
+/// 같은 장을 두 번 세지 않도록 u32 순번의 앞뒤 비교(되감김 허용).
+fn seq_le(a: u32, b: u32) -> bool {
+    b.wrapping_sub(a) < 0x8000_0000
+}
+
+#[derive(Debug)]
+pub struct FlowLimiter {
+    in_flight: VecDeque<(u32, u64)>,
+    cur_max: usize,
+    /// 확인을 한 번이라도 받았는가(모르는 상대가 확인을 안 보내면 `timeouts`로만 풀린다).
+    pub acked: u64,
+    pub lost: u64,
+}
+
+impl Default for FlowLimiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FlowLimiter {
+    pub fn new() -> Self {
+        FlowLimiter {
+            in_flight: VecDeque::new(),
+            cur_max: MAX_IN_FLIGHT,
+            acked: 0,
+            lost: 0,
+        }
+    }
+
+    pub fn window(&self) -> usize {
+        self.cur_max
+    }
+
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.len()
+    }
+
+    fn expire(&mut self, now_ms: u64) {
+        while let Some((_, t)) = self.in_flight.front() {
+            if now_ms.saturating_sub(*t) >= LOSS_TIMEOUT_MS {
+                self.in_flight.pop_front();
+                self.lost += 1;
+                self.cur_max = 1; // 잃었으면 조심해서 한 장씩
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// 지금 새 장을 보내도 되는가.
+    pub fn can_send(&mut self, now_ms: u64) -> bool {
+        self.expire(now_ms);
+        self.in_flight.len() < self.cur_max
+    }
+
+    pub fn on_sent(&mut self, seq: u32, now_ms: u64) {
+        self.in_flight.push_back((seq, now_ms));
+    }
+
+    /// 받는 쪽의 확인(누적). 모르는 번호(이미 풀린 것)는 무시한다.
+    pub fn on_ack(&mut self, seq: u32, now_ms: u64) {
+        let Some(pos) = self.in_flight.iter().position(|(s, _)| *s == seq) else {
+            // 정확히 같은 번호는 없지만 그보다 뒤 번호 이전 것들이 있으면 같이 푼다(받는 쪽이 중간 장을 버린 경우).
+            let before = self.in_flight.len();
+            self.in_flight.retain(|(s, _)| !seq_le(*s, seq));
+            if self.in_flight.len() != before {
+                self.acked += 1;
+            }
+            return;
+        };
+        let rtt = now_ms.saturating_sub(self.in_flight[pos].1);
+        self.in_flight.drain(..=pos);
+        self.in_flight.retain(|(s, _)| !seq_le(*s, seq));
+        self.acked += 1;
+        if rtt > SLOW_RTT_MS {
+            self.cur_max = 1;
+        } else if rtt < FAST_RTT_MS {
+            self.cur_max = MAX_IN_FLIGHT;
+        }
+    }
+}
+
+/// 한 장(줄인 RGB 또는 BGRA 바이트)의 64비트 해시. 8바이트씩 섞는 빠른 해시라 1080p 한 장에 수 ms다. 암호용이 아니다.
+pub fn hash_frame(bytes: &[u8]) -> u64 {
+    const K: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ bytes.len() as u64;
+    let mut it = bytes.chunks(8);
+    for c in &mut it {
+        let mut w = [0u8; 8];
+        w[..c.len()].copy_from_slice(c);
+        h = (h ^ u64::from_le_bytes(w)).wrapping_mul(K);
+        h ^= h >> 29;
+    }
+    h
+}
+
+#[derive(Debug, Default)]
+pub struct StaticFilter {
+    last: Option<(u64, u64)>, // (해시, 마지막으로 보낸 시각 ms)
+    pub skipped: u64,
+}
+
+impl StaticFilter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 이 장을 보내야 하는가. 보내기로 하면 기록한다. 해시가 같고 마지막 전송이 [`KEEPALIVE_MS`] 안이면 건너뛴다.
+    pub fn should_send(&mut self, hash: u64, now_ms: u64) -> bool {
+        if let Some((h, t)) = self.last {
+            if h == hash && now_ms.saturating_sub(t) < KEEPALIVE_MS {
+                self.skipped += 1;
+                return false;
+            }
+        }
+        self.last = Some((hash, now_ms));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn at_most_two_in_flight() {
+        let mut f = FlowLimiter::new();
+        assert!(f.can_send(0));
+        f.on_sent(0, 0);
+        assert!(f.can_send(1));
+        f.on_sent(1, 1);
+        assert!(!f.can_send(2));
+        f.on_ack(0, 50);
+        assert!(f.can_send(51));
+        assert_eq!(f.in_flight(), 1);
+    }
+
+    #[test]
+    fn slow_rtt_shrinks_to_one_and_fast_restores() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(0, 0);
+        f.on_ack(0, 300);
+        assert_eq!(f.window(), 1);
+        f.on_sent(1, 400);
+        assert!(!f.can_send(401));
+        f.on_ack(1, 500); // 100ms
+        assert_eq!(f.window(), 2);
+        f.on_sent(2, 600);
+        f.on_ack(2, 700); // 100ms: 그대로
+        assert_eq!(f.window(), 2);
+        f.on_sent(3, 800);
+        f.on_ack(3, 1000); // 200ms: 중간 구간은 유지
+        assert_eq!(f.window(), 2);
+    }
+
+    #[test]
+    fn cumulative_ack_releases_older_frames() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(5, 0);
+        f.on_sent(6, 10);
+        f.on_ack(6, 40);
+        assert_eq!(f.in_flight(), 0);
+        f.on_sent(7, 50);
+        f.on_ack(6, 60); // 옛 확인: 새 장은 풀지 않는다
+        assert_eq!(f.in_flight(), 1);
+    }
+
+    #[test]
+    fn ack_for_skipped_middle_frame_still_releases() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(1, 0);
+        f.on_sent(2, 1);
+        f.on_ack(3, 20); // 받는 쪽이 3번까지 봤다고 함(번호가 목록에 없음)
+        assert_eq!(f.in_flight(), 0);
+    }
+
+    #[test]
+    fn timeout_releases_and_goes_cautious() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(0, 0);
+        f.on_sent(1, 0);
+        assert!(!f.can_send(1_999));
+        assert!(f.can_send(2_000));
+        assert_eq!(f.lost, 2);
+        assert_eq!(f.window(), 1);
+    }
+
+    #[test]
+    fn seq_wraparound() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(u32::MAX, 0);
+        f.on_sent(0, 1);
+        f.on_ack(0, 30);
+        assert_eq!(f.in_flight(), 0);
+    }
+
+    #[test]
+    fn static_frames_skipped_with_keepalive() {
+        let mut s = StaticFilter::new();
+        let a = hash_frame(&[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        assert!(s.should_send(a, 0));
+        assert!(!s.should_send(a, 100));
+        assert!(!s.should_send(a, 999));
+        assert!(s.should_send(a, 1_000)); // 유지 신호
+        assert!(!s.should_send(a, 1_500));
+        assert_eq!(s.skipped, 3);
+    }
+
+    #[test]
+    fn changed_frame_sent_immediately() {
+        let mut s = StaticFilter::new();
+        assert!(s.should_send(hash_frame(&[0; 100]), 0));
+        let mut b = [0u8; 100];
+        b[99] = 1; // 마지막 바이트 하나만 달라도(8의 배수가 아닌 꼬리) 다른 장이다
+        assert!(s.should_send(hash_frame(&b), 10));
+    }
+
+    #[test]
+    fn hash_differs_on_any_byte_and_length() {
+        let base = vec![7u8; 1000];
+        let h = hash_frame(&base);
+        for i in [0usize, 7, 8, 500, 999] {
+            let mut b = base.clone();
+            b[i] ^= 1;
+            assert_ne!(h, hash_frame(&b), "byte {i}");
+        }
+        assert_ne!(hash_frame(&[0; 8]), hash_frame(&[0; 9]));
+    }
+}

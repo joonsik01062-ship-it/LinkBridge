@@ -74,7 +74,8 @@ object NotificationMirror {
         m["title"] = Json.Str(if (appOnly) "" else clean(r.title, MAX_TITLE))
         m["text"] = Json.Str(if (appOnly) "" else clean(r.text, MAX_TEXT))
         m["redacted"] = Json.Str(if (appOnly) "app_only" else "none")
-        m["can_reply"] = Json.Bool(false) // 답장은 다음 조각(규격 [검증 필요])
+        // 답장: 글자 답장 동작(RemoteInput)이 있고 사용자가 허용했고 내용을 숨기지 않을 때만(규격 2.6 [검증 필요: 앱마다 다름]).
+        m["can_reply"] = Json.Bool(r.canReply && !appOnly)
         m["ts_posted"] = Json.Num(r.postedAt.toString())
         return Json.Obj(m).toBytes()
     }

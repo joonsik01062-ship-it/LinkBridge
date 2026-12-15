@@ -1148,6 +1148,10 @@ pub fn run() {
                 toasts,
                 direct_handler,
             });
+            if let Some(p) = app.try_state::<PairApp>() {
+                p.notify
+                    .set_sink(Some(Arc::new(notify::NotifySinkImpl(app.handle().clone()))));
+            }
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
             spawn_engine_start(app.handle());
@@ -1243,6 +1247,9 @@ pub fn run() {
         viewer::viewer_stop,
         notify::notify_state,
         notify::notify_set_enabled,
+        notify::notify_items,
+        notify::notify_dismiss,
+        notify::notify_reply,
         web::web_state,
         web::web_set_enabled,
         web::web_token,
@@ -1312,6 +1319,9 @@ pub fn run() {
         viewer::viewer_stop,
         notify::notify_state,
         notify::notify_set_enabled,
+        notify::notify_items,
+        notify::notify_dismiss,
+        notify::notify_reply,
         web::web_state,
         web::web_set_enabled,
         web::web_token,

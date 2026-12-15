@@ -289,6 +289,9 @@
           <input type="checkbox" id="notify-switch" role="switch" disabled>
           <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
         </label>
+        <p class="note">받은 알림(최근 20개): <b>[닫기]</b>를 누르면 폰에서도 닫혀요(폰 앱에서 '노트북에서 닫기 동기화'를 켠 경우). 폰에서 닫은 알림은 여기서도 사라져요. 카톡 같은 알림에 <b>답장 칸</b>이 보이면, 폰에서 '노트북에서 답장 허용'을 켜 둔 경우에만 보낸 글이 폰에서 전송돼요(앱마다 안 될 수 있어요).</p>
+        <div id="notify-items"></div>
+        <p class="note" id="notify-reply-msg" role="status"></p>
       </div>
       <div class="card" id="viewer-card">
         <h3>폰 화면 보기·조작</h3>

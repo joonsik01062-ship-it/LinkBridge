@@ -149,3 +149,73 @@ pub async fn notify_set_enabled(
     app.link.update_settings(|s| s.notify_enabled = enabled);
     Ok(())
 }
+
+/// 폰으로 닫기·답장을 보내는 길: 직접 연결이 있으면 직접, 아니면 인터넷 중계.
+pub struct NotifySinkImpl(pub AppHandle);
+
+impl lb_net::notify_mirror::NotifySink for NotifySinkImpl {
+    fn send(&self, device_id: &str, t: lb_core::frame::MsgType, body: serde_json::Value) -> bool {
+        let Some(p) = self.0.try_state::<PairApp>() else {
+            return false;
+        };
+        let msg = lb_core::message::Message::Other(t, body);
+        if let Some(e) = p.link.engine().filter(|e| e.is_connected(device_id)) {
+            if e.send(device_id, t, msg.clone()).is_ok() {
+                return true;
+            }
+        }
+        p.relay()
+            .is_some_and(|r| r.send_frame(device_id, t, &msg).is_ok())
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct ItemView {
+    device_id: String,
+    notif_id: String,
+    app_name: String,
+    title: String,
+    text: String,
+    can_reply: bool,
+}
+
+#[derive(serde::Serialize)]
+pub struct ItemsView {
+    items: Vec<ItemView>,
+    last_reply: Option<String>,
+}
+
+#[tauri::command]
+pub fn notify_items(app: tauri::State<PairApp>) -> ItemsView {
+    ItemsView {
+        items: app
+            .notify
+            .items()
+            .into_iter()
+            .map(|i| ItemView {
+                device_id: i.device_id,
+                notif_id: i.notif_id,
+                app_name: i.app_name,
+                title: i.title,
+                text: i.text,
+                can_reply: i.can_reply,
+            })
+            .collect(),
+        last_reply: app.notify.last_reply(),
+    }
+}
+
+#[tauri::command]
+pub fn notify_dismiss(app: tauri::State<PairApp>, device_id: String, notif_id: String) {
+    app.notify.dismiss(&device_id, &notif_id);
+}
+
+#[tauri::command]
+pub fn notify_reply(
+    app: tauri::State<PairApp>,
+    device_id: String,
+    notif_id: String,
+    text: String,
+) -> Result<(), String> {
+    app.notify.reply(&device_id, &notif_id, &text)
+}

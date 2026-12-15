@@ -484,6 +484,7 @@ object LinkRuntime {
             ToolsBHub.start(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
+                    t in LinkFrames.NOTIF_SYNC_IN -> { if (!h.isResponse) NotificationMirrorService.onPeerFrame(app, t, b) { r -> manager.sendFrame(id, MsgType.NOTIFICATION_REPLY, r, response = true) }; true }
                     t == MsgType.STANDBY_STATE -> { WakeRuntime.onState(app, id, b); true }
                     t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
@@ -501,7 +502,11 @@ object LinkRuntime {
                 }
             }
             rl.frameHandler = RelayFrameHandler { id, t, h, b ->
-                if (t == MsgType.PAGE_HANDOFF) PageHandoffReceiver.onFrame(app, b, ackBack(id, true)) else sender.onFrame(id, t, h, b)
+                when {
+                    t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, true))
+                    t in LinkFrames.NOTIF_SYNC_IN -> { NotificationMirrorService.onPeerFrame(app, t, b) { r -> rl.sendFeatureFrame(id, MsgType.NOTIFICATION_REPLY, r) }; true }
+                    else -> sender.onFrame(id, t, h, b)
+                }
             }
         }
 

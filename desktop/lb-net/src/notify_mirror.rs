@@ -28,6 +28,26 @@ pub trait NotifyEvents: Send + Sync {
     fn show(&self, n: Incoming);
 }
 
+/// 폰으로 닫기·답장을 보내는 길(직접 연결이면 직접, 아니면 인터넷 중계; 두 경로 모두 종단 간 암호화).
+pub trait NotifySink: Send + Sync {
+    fn send(&self, device_id: &str, t: MsgType, body: Value) -> bool;
+}
+
+/// 알림 목록의 한 줄(닫기·답장용). 폰이 내용을 숨긴(app_only) 알림도 닫기는 된다.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub device_id: String,
+    pub notif_id: String,
+    pub app_name: String,
+    pub title: String,
+    pub text: String,
+    pub can_reply: bool,
+}
+
+const MAX_ITEMS: usize = 20;
+/// 답장 글자 수 상한(UTF-8 4 KiB, 규격 2.6).
+pub const MAX_REPLY_BYTES: usize = 4096;
+
 const TTL_MS: i64 = 5 * 60_000 + 60_000;
 const MAX_PER_MIN: usize = 30;
 
@@ -39,6 +59,10 @@ pub struct NotifyService {
     recent: Mutex<VecDeque<Instant>>,
     seen: Mutex<VecDeque<String>>,
     shown: Mutex<u64>,
+    items: Mutex<VecDeque<Item>>,
+    sink: Mutex<Option<Arc<dyn NotifySink>>>,
+    /// 마지막 답장 결과(화면에 한 줄로 보인다).
+    last_reply: Mutex<Option<String>>,
 }
 
 fn now_ms() -> i64 {
@@ -64,7 +88,82 @@ impl NotifyService {
             recent: Mutex::new(VecDeque::new()),
             seen: Mutex::new(VecDeque::new()),
             shown: Mutex::new(0),
+            items: Mutex::new(VecDeque::new()),
+            sink: Mutex::new(None),
+            last_reply: Mutex::new(None),
         })
+    }
+
+    pub fn set_sink(&self, s: Option<Arc<dyn NotifySink>>) {
+        *lock(&self.sink) = s;
+    }
+
+    pub fn items(&self) -> Vec<Item> {
+        lock(&self.items).iter().rev().cloned().collect()
+    }
+
+    pub fn last_reply(&self) -> Option<String> {
+        lock(&self.last_reply).clone()
+    }
+
+    /// 노트북에서 닫는다: 목록에서 지우고 폰에 닫으라고 알린다(폰 설정이 꺼져 있으면 폰은 무시한다). 목록에 없으면 false.
+    pub fn dismiss(&self, device_id: &str, notif_id: &str) -> bool {
+        let removed = {
+            let mut it = lock(&self.items);
+            let n = it.len();
+            it.retain(|i| !(i.device_id == device_id && i.notif_id == notif_id));
+            it.len() != n
+        };
+        if removed {
+            if let Some(s) = lock(&self.sink).clone() {
+                s.send(
+                    device_id,
+                    MsgType::NotificationDismiss,
+                    serde_json::json!({ "notif_id": notif_id }),
+                );
+            }
+        }
+        removed
+    }
+
+    /// 빠른 답장. 폰이 `can_reply`로 알린 알림에만, 글이 비어 있지 않고 4 KiB 이하일 때만 보낸다. 오류는 쉬운 말.
+    pub fn reply(&self, device_id: &str, notif_id: &str, text: &str) -> Result<(), String> {
+        let t = text.trim();
+        if t.is_empty() {
+            return Err("보낼 글을 입력해 주세요.".into());
+        }
+        if t.len() > MAX_REPLY_BYTES {
+            return Err("글이 너무 길어요(4 KiB 이하).".into());
+        }
+        let ok = lock(&self.items)
+            .iter()
+            .any(|i| i.device_id == device_id && i.notif_id == notif_id && i.can_reply);
+        if !ok {
+            return Err("이 알림은 답장할 수 없어요.".into());
+        }
+        let sink = lock(&self.sink)
+            .clone()
+            .ok_or("폰으로 보낼 길이 아직 준비되지 않았어요.")?;
+        if sink.send(
+            device_id,
+            MsgType::NotificationReply,
+            serde_json::json!({ "notif_id": notif_id, "reply_text": t }),
+        ) {
+            *lock(&self.last_reply) = Some("답장을 폰에 보냈어요(폰의 결과를 기다리는 중).".into());
+            Ok(())
+        } else {
+            Err("폰에 보내지 못했어요. 연결을 확인해 주세요.".into())
+        }
+    }
+
+    fn on_reply_result(&self, v: &Value) {
+        let ok = v.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let why = clip(v.get("reason").and_then(Value::as_str).unwrap_or(""), 120);
+        *lock(&self.last_reply) = Some(if ok {
+            "답장이 폰에서 전송됐어요.".to_string()
+        } else {
+            format!("답장하지 못했어요: {why}")
+        });
     }
 
     pub fn set_enabled(&self, on: bool) {
@@ -126,6 +225,29 @@ impl NotifyService {
             r.push_back(t);
         }
         let app_only = s("redacted") == Some("app_only");
+        {
+            let mut it = lock(&self.items);
+            it.retain(|i| !(i.device_id == device_id && i.notif_id == id));
+            it.push_back(Item {
+                device_id: device_id.to_string(),
+                notif_id: id.to_string(),
+                app_name: clip(app, 100),
+                title: if app_only {
+                    String::new()
+                } else {
+                    clip(s("title").unwrap_or(""), 200)
+                },
+                text: if app_only {
+                    String::new()
+                } else {
+                    clip(s("text").unwrap_or(""), 600)
+                },
+                can_reply: !app_only && v.get("can_reply").and_then(Value::as_bool) == Some(true),
+            });
+            while it.len() > MAX_ITEMS {
+                it.pop_front();
+            }
+        }
         let n = Incoming {
             device_id: device_id.to_string(),
             app_name: clip(app, 100),
@@ -155,7 +277,22 @@ impl FrameHandler for NotifyService {
                 }
                 true
             }
-            MsgType::NotificationDismiss => true,
+            MsgType::NotificationDismiss => {
+                // 폰에서 닫았다: 목록에서 지운다(되돌려 보내지 않는다).
+                if let (false, Message::Other(_, v)) = (f.is_response(), m) {
+                    if let Some(id) = v.get("notif_id").and_then(Value::as_str) {
+                        lock(&self.items)
+                            .retain(|i| !(i.device_id == device_id && i.notif_id == id));
+                    }
+                }
+                true
+            }
+            MsgType::NotificationReply => {
+                if let (true, Message::Other(_, v)) = (f.is_response(), m) {
+                    self.on_reply_result(v);
+                }
+                true
+            }
             _ => false,
         }
     }
@@ -211,6 +348,77 @@ mod tests {
         let (off, r2) = svc(false);
         off.handle("d", &body("x", 5), 5);
         assert!(lock(&r2.0).is_empty());
+    }
+
+    #[derive(Default)]
+    struct Snd(Mutex<Vec<(MsgType, Value)>>);
+    impl NotifySink for Snd {
+        fn send(&self, _d: &str, t: MsgType, b: Value) -> bool {
+            lock(&self.0).push((t, b));
+            true
+        }
+    }
+
+    #[test]
+    fn dismiss_both_ways() {
+        let (s, _r) = svc(true);
+        let snd = Arc::new(Snd::default());
+        s.set_sink(Some(snd.clone()));
+        s.handle("d", &body("a", 1_000), 1_000);
+        s.handle("d", &body("b", 1_000), 1_000);
+        assert_eq!(s.items().len(), 2);
+        // 폰이 닫음 -> 목록에서만 지움, 폰으로 되돌려 보내지 않음
+        let m = Message::Other(MsgType::NotificationDismiss, json!({"notif_id": "a"}));
+        assert!(s.on_frame("d", MsgType::NotificationDismiss, Flags::default(), 1, &m));
+        assert_eq!(s.items().len(), 1);
+        assert!(lock(&snd.0).is_empty());
+        // 노트북이 닫음 -> 폰에 알림, 모르는 알림은 보내지 않음
+        assert!(s.dismiss("d", "b"));
+        assert!(!s.dismiss("d", "b"));
+        assert_eq!(lock(&snd.0).len(), 1);
+        assert_eq!(lock(&snd.0)[0].0, MsgType::NotificationDismiss);
+    }
+
+    #[test]
+    fn reply_rules() {
+        let (s, _r) = svc(true);
+        let snd = Arc::new(Snd::default());
+        s.set_sink(Some(snd.clone()));
+        let mut b = body("r", 1_000);
+        b["can_reply"] = json!(true);
+        s.handle("d", &b, 1_000);
+        s.handle("d", &body("n", 1_000), 1_000);
+        assert!(s.reply("d", "n", "hi").is_err()); // 답장 불가 알림
+        assert!(s.reply("d", "zz", "hi").is_err());
+        assert!(s.reply("d", "r", "   ").is_err());
+        assert!(s.reply("d", "r", &"가".repeat(1400)).is_err());
+        assert!(s.reply("d", "r", " 안녕 ").is_ok());
+        let sent = lock(&snd.0);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["reply_text"], "안녕");
+        drop(sent);
+        let res = Message::Other(
+            MsgType::NotificationReply,
+            json!({"notif_id": "r", "ok": false, "reason": "앱이 답장을 받지 않아요"}),
+        );
+        s.on_frame(
+            "d",
+            MsgType::NotificationReply,
+            Flags::control().with_response(),
+            2,
+            &res,
+        );
+        assert!(s.last_reply().unwrap().contains("앱이 답장을 받지 않아요"));
+    }
+
+    #[test]
+    fn app_only_never_replyable() {
+        let (s, _r) = svc(true);
+        let mut b = body("m", 5);
+        b["redacted"] = json!("app_only");
+        b["can_reply"] = json!(true);
+        s.handle("d", &b, 5);
+        assert!(!s.items()[0].can_reply);
     }
 
     #[test]

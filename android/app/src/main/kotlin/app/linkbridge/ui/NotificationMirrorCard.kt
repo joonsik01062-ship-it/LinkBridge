@@ -34,6 +34,8 @@ fun NotificationMirrorCard() {
     val granted = run { tick; NotificationMirrorService.accessGranted(ctx) }
     var on by remember { mutableStateOf(NotificationMirrorPrefs.enabled(ctx)) }
     var msgBody by remember { mutableStateOf(NotificationMirrorPrefs.messengerBody(ctx)) }
+    var syncDismiss by remember { mutableStateOf(NotificationMirrorPrefs.syncDismissFromLaptop(ctx)) }
+    var replyOn by remember { mutableStateOf(NotificationMirrorPrefs.replyFromLaptop(ctx)) }
     var version by remember { mutableStateOf(0) }
     val apps = run { version; tick; NotificationMirrorPrefs.seenApps(ctx).toList().sortedBy { it.second } }
     val disabled = run { version; NotificationMirrorPrefs.disabledApps(ctx) }
@@ -57,6 +59,14 @@ fun NotificationMirrorCard() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.nm_messenger), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(checked = msgBody, onCheckedChange = { msgBody = it; NotificationMirrorPrefs.setMessengerBody(ctx, it) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("노트북에서 알림을 닫으면 폰에서도 닫기 (폰에서 닫은 것은 항상 노트북에도 반영돼요)", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = syncDismiss, onCheckedChange = { syncDismiss = it; NotificationMirrorPrefs.setSyncDismissFromLaptop(ctx, it) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("노트북에서 알림에 빠른 답장 허용 (답장 칸이 있는 알림만, 메신저는 내용 보내기를 켠 경우만)", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Switch(checked = replyOn, onCheckedChange = { replyOn = it; NotificationMirrorPrefs.setReplyFromLaptop(ctx, it) })
             }
             Text(stringResource(R.string.nm_stats, NotificationMirrorPrefs.sent(ctx), NotificationMirrorPrefs.blocked(ctx)), style = MaterialTheme.typography.bodySmall)
             if (apps.isNotEmpty()) {

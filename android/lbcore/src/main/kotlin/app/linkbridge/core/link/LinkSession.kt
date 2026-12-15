@@ -90,7 +90,7 @@ object LinkFrames {
     val NOTIF_SYNC_IN: Set<MsgType> = setOf(MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY)
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
     val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + UNI_IN
