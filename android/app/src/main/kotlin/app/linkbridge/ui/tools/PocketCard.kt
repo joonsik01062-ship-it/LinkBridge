@@ -2,6 +2,9 @@
 
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -190,8 +193,8 @@ fun PocketCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("작업 주머니", style = MaterialTheme.typography.titleMedium)
-            Text("글·링크·그림을 담아 두었다가 원하는 곳에 꺼내요. 폰 안에만 저장돼요. 그림은 줄여서 담아요(한 장 4MB·주머니당 10장·전체 40MB까지). 비밀번호·인증번호는 담지 마세요(비슷해 보이면 막지만 완전하지 않아요).", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("작업 주머니", style = MaterialTheme.typography.titleMedium)
+            HubDesc("글·링크·그림을 담아 두었다가 원하는 곳에 꺼내요. 폰 안에만 저장돼요. 그림은 줄여서 담아요(한 장 4MB·주머니당 10장·전체 40MB까지). 비밀번호·인증번호는 담지 마세요(비슷해 보이면 막지만 완전하지 않아요).", style = MaterialTheme.typography.bodyMedium)
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (b in state.bags) FilterChip(selected = b.name == bag.name, onClick = { current = b.name; msg = null }, label = { Text("${b.name} ${b.items.size}") })

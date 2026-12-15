@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -105,8 +108,8 @@ fun DictationCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("속삭임 받아쓰기", style = MaterialTheme.typography.titleMedium)
-            Text("폰에 말하면 글로 바꿔요. 확인하고 고친 뒤 [노트북에 입력]을 누르면 노트북의 커서 위치에 입력돼요. 말로 \"줄 바꿔\", \"지워\"(방금 말한 것), \"다 지워\"도 돼요.", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("속삭임 받아쓰기", style = MaterialTheme.typography.titleMedium)
+            HubDesc("폰에 말하면 글로 바꿔요. 확인하고 고친 뒤 [노트북에 입력]을 누르면 노트북의 커서 위치에 입력돼요. 말로 \"줄 바꿔\", \"지워\"(방금 말한 것), \"다 지워\"도 돼요.", style = MaterialTheme.typography.bodyMedium)
             if (!available) {
                 Text("이 폰에는 음성 인식 서비스가 없어서 쓸 수 없어요. (구글 앱 등 음성 인식 서비스를 설치·켜 주세요.)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             } else {

@@ -21,6 +21,18 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,7 +65,9 @@ class HubEntry(
     val keywords: String = "",
     val need: Need? = null,
     val content: @Composable () -> Unit,
-)
+) {
+    fun withContent(c: @Composable () -> Unit) = HubEntry(id, title, purpose, keywords, need, c)
+}
 
 /** 도구 탭의 묶음 한 개. */
 class HubCategory(val id: String, val title: String, val desc: String, val entries: List<HubEntry>)
@@ -78,8 +92,72 @@ fun rememberAvailability(need: Need?): FeatureAvailability.Result {
 object HubPrefs {
     private fun p(c: Context) = c.applicationContext.getSharedPreferences("hub_use", Context.MODE_PRIVATE)
     fun bump(c: Context, id: String) = p(c).edit().putInt(id, p(c).getInt(id, 0) + 1).apply()
-    fun top(c: Context, n: Int): List<String> =
-        p(c).all.mapNotNull { (k, v) -> (v as? Int)?.takeIf { it > 0 }?.let { k to it } }.sortedByDescending { it.second }.take(n).map { it.first }
+    private fun pins(c: Context) = c.applicationContext.getSharedPreferences("hub_pins", Context.MODE_PRIVATE)
+    fun pinned(c: Context): List<String> = pins(c).getString("ids", "")!!.split(',').filter { it.isNotEmpty() }
+    fun togglePin(c: Context, id: String) {
+        val l = pinned(c).toMutableList()
+        if (!l.remove(id)) l += id
+        pins(c).edit().putString("ids", l.joinToString(",")).apply()
+    }
+    fun counts(c: Context): Map<String, Int> = p(c).all.mapNotNull { (k, v) -> (v as? Int)?.takeIf { it > 0 }?.let { k to it } }.toMap()
+    /** 고정한 것 먼저, 그다음 많이 편 순서. */
+    fun top(c: Context, n: Int): List<String> = app.linkbridge.core.FrequentRank.pick(pinned(c), counts(c), n)
+}
+
+/** 카드가 도구·조종 틀 안에서 펼쳐져 있는가(그러면 카드 안 제목은 숨기고 긴 설명은 [자세히]로 접는다). */
+val LocalHubEmbedded = compositionLocalOf { false }
+
+/** 지금 어느 기능 안인지(실행 중 표시가 어느 기능의 것인지 알리는 데 쓴다). */
+val LocalEntryId = compositionLocalOf<String?> { null }
+
+/** 카드 안의 제목: 틀 안에서는 머리줄에 이미 있으므로 그리지 않는다. */
+@Composable
+fun HubTitle(text: String, style: TextStyle = MaterialTheme.typography.titleMedium, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    if (!LocalHubEmbedded.current) Text(text, style = style, color = color, modifier = modifier)
+}
+
+/** 카드 안의 긴 설명: 틀 안에서는 [자세히] 아래에 접어 둔다. */
+@Composable
+fun HubDesc(text: String, style: TextStyle = MaterialTheme.typography.bodyMedium, color: Color = Color.Unspecified, modifier: Modifier = Modifier) {
+    if (!LocalHubEmbedded.current) { Text(text, style = style, color = color, modifier = modifier); return }
+    var open by rememberSaveable(text) { mutableStateOf(false) }
+    Column {
+        TextButton(onClick = { open = !open }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (open) "자세히 ▲" else "자세히 ▼") }
+        if (open) Text(text, style = style, color = color, modifier = modifier)
+    }
+}
+
+/** 지금 센서·마이크 등을 쓰고 있는 기능의 표시(카드를 접어도 위쪽 띠에 남는다). */
+object LiveMarks {
+    val active = mutableStateMapOf<Any, Pair<String, String?>>()
+}
+
+@Composable
+fun LiveMark(text: String) {
+    val id = LocalEntryId.current
+    val key = remember { Any() }
+    DisposableEffect(text, id) {
+        LiveMarks.active[key] = text to id
+        onDispose { LiveMarks.active.remove(key) }
+    }
+}
+
+/** 도구 맨 위 띠: 접혀 있어도 돌고 있는 센서·마이크 기능을 보여 주고, 눌러서 그 기능을 펼쳐 끌 수 있게 한다. */
+@Composable
+fun LiveStrip(onOpen: (String) -> Unit) {
+    val items = LiveMarks.active.values.toList()
+    if (items.isEmpty()) return
+    Card(Modifier.fillMaxWidth(), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("지금 동작 중", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            for ((text, id) in items) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("● $text", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                    if (id != null) TextButton(onClick = { onOpen(id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("열어서 끄기") }
+                }
+            }
+        }
+    }
 }
 
 /** 탭 한 장의 바탕: 제목, 한 줄 안내, 스크롤되는 본문. */
@@ -122,7 +200,7 @@ private fun StatusChip(a: FeatureAvailability.Result) {
 
 /** 기능 한 줄. 접힌 상태: 이름 + 한 줄 설명 + 상태. 펼친 상태: 접기 줄 + 기존 카드. */
 @Composable
-fun HubEntryCard(e: HubEntry, expanded: Boolean, onToggle: () -> Unit, categoryLabel: String? = null) {
+fun HubEntryCard(e: HubEntry, expanded: Boolean, onToggle: () -> Unit, categoryLabel: String? = null, pinned: Boolean = false, onPin: (() -> Unit)? = null) {
     val a = rememberAvailability(e.need)
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column {
@@ -137,7 +215,8 @@ fun HubEntryCard(e: HubEntry, expanded: Boolean, onToggle: () -> Unit, categoryL
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (expanded) {
-                        Text("접기", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Text(e.title, style = MaterialTheme.typography.titleMedium)
+                        Text("눌러서 접기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     } else {
                         Text(e.title, style = MaterialTheme.typography.titleMedium)
                         Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -156,7 +235,10 @@ fun HubEntryCard(e: HubEntry, expanded: Boolean, onToggle: () -> Unit, categoryL
                 )
             }
             if (expanded) {
-                Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { e.content() }
+                Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onPin != null) TextButton(onClick = onPin, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (pinned) "★ 자주 쓰는 기능에서 빼기" else "☆ 자주 쓰는 기능에 고정") }
+                    CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides e.id) { e.content() }
+                }
             }
         }
     }

@@ -24,8 +24,8 @@ fun WebControlCard() {
     val direct = LinkRuntime.directPeer("web")
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.web_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.web_card_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.web_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.web_card_desc), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.web_card_warn), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             Button(
                 onClick = { direct?.let { ctx.startActivity(WebControlActivity.intent(ctx, it.deviceId)) } },

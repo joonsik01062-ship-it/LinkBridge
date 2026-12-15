@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -46,8 +49,8 @@ fun UniInputCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("노트북 키보드·마우스로 이 폰 조작", style = MaterialTheme.typography.titleMedium)
-            Text(
+            HubTitle("노트북 키보드·마우스로 이 폰 조작", style = MaterialTheme.typography.titleMedium)
+            HubDesc(
                 "노트북에서 마우스를 화면 가장자리 밖으로 밀면 이 폰 화면에 커서가 나타나요. 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. " +
                     "같은 Wi-Fi로 연결된 내 노트북(Windows)만 되고, 시작할 때마다 여기서 허용해야 해요. 노트북 앱의 [통합 입력]에서 시작해요.",
                 style = MaterialTheme.typography.bodyMedium,

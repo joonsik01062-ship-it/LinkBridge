@@ -38,8 +38,8 @@ internal fun ToolsBCard(
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(desc, style = MaterialTheme.typography.bodyMedium)
+            app.linkbridge.ui.HubTitle(title, style = MaterialTheme.typography.titleMedium)
+            app.linkbridge.ui.HubDesc(desc, style = MaterialTheme.typography.bodyMedium)
             when {
                 feature == null -> content(target)
                 target == null -> Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요. 연결한 뒤에 쓸 수 있어요(인터넷 중계로는 안 돼요).", style = MaterialTheme.typography.bodySmall)

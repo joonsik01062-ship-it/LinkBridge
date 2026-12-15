@@ -136,6 +136,7 @@ internal class PhoneTimer {
 
 @Composable
 private fun Indicator(text: String) {
+    app.linkbridge.ui.LiveMark(text)
     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.small) {
         Text("● $text", modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onErrorContainer)
     }
@@ -145,8 +146,8 @@ private fun Indicator(text: String) {
 private fun Section(title: String, desc: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(desc, style = MaterialTheme.typography.bodyMedium)
+            app.linkbridge.ui.HubTitle(title, style = MaterialTheme.typography.titleMedium)
+            app.linkbridge.ui.HubDesc(desc, style = MaterialTheme.typography.bodyMedium)
             content()
         }
     }

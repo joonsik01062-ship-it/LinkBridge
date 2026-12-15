@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -118,8 +121,8 @@ fun OpenSearchCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("노트북에서 열기·검색", style = MaterialTheme.typography.titleMedium)
-            Text("주소나 검색어를 쓰면 노트북 브라우저에 새 탭으로 열려요. 다른 앱에서는 [공유 → LinkBridge]로도 보낼 수 있어요.", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("노트북에서 열기·검색", style = MaterialTheme.typography.titleMedium)
+            HubDesc("주소나 검색어를 쓰면 노트북 브라우저에 새 탭으로 열려요. 다른 앱에서는 [공유 → LinkBridge]로도 보낼 수 있어요.", style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 value = input, onValueChange = { input = it; error = null; result = null },
                 label = { Text("주소 또는 검색어") }, singleLine = true,

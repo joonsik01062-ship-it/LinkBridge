@@ -57,8 +57,8 @@ fun PageSendCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.pagesend_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.pagesend_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.pagesend_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.pagesend_desc), style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it; result = null },

@@ -47,8 +47,8 @@ fun ScreenShareCard() {
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.screenshare_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.screenshare_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.screenshare_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.screenshare_desc), style = MaterialTheme.typography.bodyMedium)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Switch(checked = enabled, onCheckedChange = { enabled = it; ScreenSourcePrefs.setEnabled(ctx, it); if (!it) ScreenSource.userStop() })
                 Text(stringResource(R.string.screenshare_switch), style = MaterialTheme.typography.bodyLarge)

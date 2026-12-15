@@ -2,6 +2,9 @@
 
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -67,8 +70,8 @@ fun AudioCastCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.audio_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.audio_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.audio_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.audio_desc), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.audio_warn_protected), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.audio_warn_latency), style = MaterialTheme.typography.bodySmall)
             when {

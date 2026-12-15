@@ -2,6 +2,9 @@
 
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -113,8 +116,8 @@ fun PreflightCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("보내기 전 검사", style = MaterialTheme.typography.titleMedium)
-            Text(
+            HubTitle("보내기 전 검사", style = MaterialTheme.typography.titleMedium)
+            HubDesc(
                 "과제를 보내기 전에, 내가 정한 규칙으로 파일 이름·크기·안 채운 곳(____, TODO 등)·학번을 점검해요. 폰 안에서만 처리하고 어디로도 보내지 않아요. 글 파일(txt·md·코드), docx, hwpx는 내용까지 보고, pdf·hwp·pptx 같은 형식은 이름·크기만 보고 '직접 확인' 목록으로 알려 줘요. 고치는 건 직접 하세요.",
                 style = MaterialTheme.typography.bodyMedium,
             )

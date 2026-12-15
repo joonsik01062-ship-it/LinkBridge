@@ -2,6 +2,9 @@
 
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -64,8 +67,8 @@ fun VaultCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("과제 안전 금고 · 실수 되돌리기", style = MaterialTheme.typography.titleMedium)
-            Text(
+            HubTitle("과제 안전 금고 · 실수 되돌리기", style = MaterialTheme.typography.titleMedium)
+            HubDesc(
                 "노트북에서 내가 고른 폴더의 파일(20MB 이하: 글·코드·워드·한글 등)이 저장될 때마다 그 버전을 이 폰 안에 보관해요. 노트북 앱도 자기 앱 데이터 폴더에 버전을 따로 쌓아 두어서, 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 모두 받아 와요. 아래 시간순 기록에서 골라 노트북의 '복원본' 폴더에 새 파일로 되살릴 수 있고, 원래 파일은 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요.",
                 style = MaterialTheme.typography.bodyMedium,
             )

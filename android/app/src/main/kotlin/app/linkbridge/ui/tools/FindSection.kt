@@ -2,6 +2,9 @@
 
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -169,8 +172,8 @@ fun FindCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("내 자료 찾기·질문", style = MaterialTheme.typography.titleMedium)
-            Text("노트북에서 고른 폴더만 찾아요. 먼저 노트북 앱의 [내 자료 찾기·질문] 스위치를 켜 주세요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요. AI가 아니라 글자가 같은 것을 찾는 방식이라, 뜻이 같아도 다른 낱말이면 못 찾아요.", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("내 자료 찾기·질문", style = MaterialTheme.typography.titleMedium)
+            HubDesc("노트북에서 고른 폴더만 찾아요. 먼저 노트북 앱의 [내 자료 찾기·질문] 스위치를 켜 주세요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요. AI가 아니라 글자가 같은 것을 찾는 방식이라, 뜻이 같아도 다른 낱말이면 못 찾아요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             else if (!supported) Text("이 노트북 앱은 이 기능을 아직 지원하지 않아요. 노트북 앱을 최신으로 바꿔 주세요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,8 +292,8 @@ fun SnapCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("화면 조준해서 가져오기", style = MaterialTheme.typography.titleMedium)
-            Text("노트북의 창 하나(또는 전체 화면)와 그 안의 영역을 골라 원본 사진(PNG)으로 가져와요. 창을 고르면 그 창만 담겨요. 전체 화면·영역은 보이는 그대로라 겹친 다른 창도 같이 찍혀요. Windows 노트북만 되고, 노트북 앱의 [화면 가져가기 허용]을 켜야 해요.", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("화면 조준해서 가져오기", style = MaterialTheme.typography.titleMedium)
+            HubDesc("노트북의 창 하나(또는 전체 화면)와 그 안의 영역을 골라 원본 사진(PNG)으로 가져와요. 창을 고르면 그 창만 담겨요. 전체 화면·영역은 보이는 그대로라 겹친 다른 창도 같이 찍혀요. Windows 노트북만 되고, 노트북 앱의 [화면 가져가기 허용]을 켜야 해요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             else if (!supported) Text("이 노트북은 화면 가져오기를 지원하지 않아요(Windows 노트북 앱에서만 돼요).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = { list() }, enabled = supported && !busy, modifier = Modifier.minTouch()) { Text("창 목록 받기") }

@@ -66,12 +66,48 @@ object FeatureAvailability {
     }
 }
 
-/** 도구·조종 찾기 상자: 공백으로 나눈 낱말이 제목·설명·덧붙인 낱말 어디에든 모두 들어 있으면 보인다(대소문자 무시). 빈 입력은 모두 보인다. */
+/**
+ * 도구·조종 찾기 상자: 공백으로 나눈 낱말이 제목·설명·덧붙인 낱말 어디에든 모두 들어 있으면 보인다(대소문자 무시). 빈 입력은 모두 보인다.
+ * 한글 초성(예: "ㅈㅋㅇ"=지킴이)과 자주 쓰는 비슷한 말([ALIASES])로도 찾는다.
+ */
 object ToolFilter {
+    private const val CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+
+    /** 한글 글자를 초성으로 바꾼 글(다른 글자는 그대로). */
+    fun initials(s: String): String = buildString {
+        for (c in s) {
+            if (c in '\uAC00'..'\uD7A3') append(CHO[(c.code - 0xAC00) / 588]) else append(c)
+        }
+    }
+
+    private fun isJamoWord(w: String) = w.isNotEmpty() && w.all { it in CHO }
+
+    /** 사람들이 다르게 부르는 말 -> 기능 이름에 있는 말. */
+    val ALIASES: Map<String, String> = mapOf(
+        "사진" to "카메라 그림 이미지", "스크린샷" to "화면 조준 캡처", "도난" to "지킴이 경보", "배터리" to "전원 충전",
+        "느림" to "진단 성능", "백업" to "금고 복원", "음성" to "받아쓰기 마이크 소리", "타이머" to "시간 알림",
+        "마우스" to "터치패드 커서", "키보드" to "통합 입력 타자", "보안" to "지문 승인 열쇠", "공유" to "우편함 모둠판",
+    )
+
     fun matches(query: String, vararg texts: String): Boolean {
         val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (words.isEmpty()) return true
-        val hay = texts.joinToString(" ").lowercase()
-        return words.all { it in hay }
+        val raw = texts.joinToString(" ").lowercase()
+        val ini = initials(raw)
+        return words.all { w ->
+            w in raw || (isJamoWord(w) && w in ini) || (ALIASES[w]?.split(' ')?.any { it in raw } == true)
+        }
+    }
+}
+
+/** 자주 쓰는 기능 고르기: 고정한 것 먼저(고정 순서대로), 그다음 많이 연 순서(같으면 이름 순). 모르는 항목은 [known]이 있으면 걸러낸다. */
+object FrequentRank {
+    fun pick(pinned: List<String>, counts: Map<String, Int>, n: Int, known: Set<String>? = null): List<String> {
+        val out = LinkedHashSet<String>()
+        for (p in pinned) if (known == null || p in known) out += p
+        for ((k, _) in counts.entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })) {
+            if (known == null || k in known) out += k
+        }
+        return out.take(n)
     }
 }

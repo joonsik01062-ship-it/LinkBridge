@@ -57,4 +57,22 @@ class FeatureAvailabilityTest {
         assertFalse(ToolFilter.matches("지킴이 사진", "노트북 지킴이", "경보"))
         assertTrue(ToolFilter.matches("QR", "큐알 스티커 qr"))
     }
+
+    @Test fun filterMatchesKoreanInitials() {
+        assertEquals("ㅈㅋㅇ", ToolFilter.initials("지킴이"))
+        assertTrue(ToolFilter.matches("ㅈㅋㅇ", "노트북 지킴이"))
+        assertFalse(ToolFilter.matches("ㅂㅂㅂ", "노트북 지킴이"))
+        assertTrue(ToolFilter.matches("ㄴㅌㅂ ㅈㅋㅇ", "노트북 지킴이"))
+    }
+
+    @Test fun filterUsesAliases() {
+        assertTrue(ToolFilter.matches("사진", "현실 오려 붙이기", "카메라"))
+        assertFalse(ToolFilter.matches("사진", "노트북 지킴이"))
+    }
+
+    @Test fun frequentRankPinnedFirstThenCounts() {
+        val r = FrequentRank.pick(listOf("b"), mapOf("a" to 5, "b" to 9, "c" to 5, "d" to 1), 3)
+        assertEquals(listOf("b", "a", "c"), r)
+        assertEquals(listOf("a"), FrequentRank.pick(listOf("zz"), mapOf("a" to 1), 5, known = setOf("a")))
+    }
 }

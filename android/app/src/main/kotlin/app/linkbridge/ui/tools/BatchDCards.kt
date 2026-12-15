@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -64,7 +67,7 @@ private fun sp(c: Context, n: String) = c.applicationContext.getSharedPreference
 private fun Box2(title: String, content: @Composable () -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            HubTitle(title, style = MaterialTheme.typography.titleMedium)
             content()
         }
     }
@@ -82,7 +85,7 @@ fun ErrorHelperCard() {
     var notWorked by remember { mutableStateOf(false) }
     var stats by remember { mutableStateOf(ErrorHelper.Stats.decode(sp(ctx, "error_helper").getString("stats", null))) }
     Box2("오류 해결사") {
-        Text("파이썬 실행 창의 오류 글을 붙여 넣으면 힌트 -> 설명 -> 정답 순서로 알려 줘요. 폰 안의 규칙 사전으로만 풀고 인터넷·AI로 보내지 않아요. 사전에 없는 오류는 거짓으로 풀지 않고 '해결 안 됨'이라고 말해요.", style = MaterialTheme.typography.bodyMedium)
+        HubDesc("파이썬 실행 창의 오류 글을 붙여 넣으면 힌트 -> 설명 -> 정답 순서로 알려 줘요. 폰 안의 규칙 사전으로만 풀고 인터넷·AI로 보내지 않아요. 사전에 없는 오류는 거짓으로 풀지 않고 '해결 안 됨'이라고 말해요.", style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(text, { text = it.take(ErrorHelper.MAX_INPUT) }, label = { Text("오류 글(마지막 줄이 가장 중요해요)") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
         Button(onClick = {
             shownMasked = ErrorHelper.mask(text); result = ErrorHelper.solve(text); stage = ErrorHelper.next(null); notWorked = false
@@ -164,7 +167,7 @@ fun VoiceRuleCard() {
         runCatching { r.startListening(i) }.onFailure { listening = false; msg = "음성 인식을 시작하지 못했어요." }
     }
     Box2("말로 규칙 만들기") {
-        Text("정해진 문형으로 말하거나 쓰면 조건 예약(알림)을 만들어요. 알림만 만들 수 있고, 삭제·전송·종료 같은 동작은 말로 만들지 않아요. 만들기 전에 해석 결과를 먼저 보여 줘요.", style = MaterialTheme.typography.bodyMedium)
+        HubDesc("정해진 문형으로 말하거나 쓰면 조건 예약(알림)을 만들어요. 알림만 만들 수 있고, 삭제·전송·종료 같은 동작은 말로 만들지 않아요. 만들기 전에 해석 결과를 먼저 보여 줘요.", style = MaterialTheme.typography.bodyMedium)
         Text("예시: " + VoiceRule.EXAMPLES.joinToString(" / "), style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(text, { text = it.take(120); parsed = null }, label = { Text("말한 내용(고쳐도 돼요)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +213,7 @@ fun QuizCard() {
     var feedback by remember { mutableStateOf<String?>(null) }
     var reported by remember { mutableStateOf(false) }
     Box2("복습 퀴즈") {
-        Text("정리한 글을 붙여 넣으면 핵심어 빈칸·OX 문제를 규칙으로 만들어요(AI 아님). 틀린 문제는 다시 내고, 저장하면 1일·3일·7일 뒤에 복습 알림이 가요. 문제마다 글 속 근거 문장을 보여 줘요.", style = MaterialTheme.typography.bodyMedium)
+        HubDesc("정리한 글을 붙여 넣으면 핵심어 빈칸·OX 문제를 규칙으로 만들어요(AI 아님). 틀린 문제는 다시 내고, 저장하면 1일·3일·7일 뒤에 복습 알림이 가요. 문제마다 글 속 근거 문장을 보여 줘요.", style = MaterialTheme.typography.bodyMedium)
         val s = session
         if (s == null) {
             OutlinedTextField(notes, { notes = it.take(ReviewQuiz.MAX_NOTES) }, label = { Text("정리한 글") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
@@ -310,8 +313,9 @@ fun SituationCard() {
             delay(5_000)
         }
     }
+    if (set.enabled) app.linkbridge.ui.LiveMark("상황 알아채기 켜짐 (폰을 엎었는지 가속도 센서로 살펴요)")
     Box2("상황 알아채기") {
-        Text("시계·노트북 연결·폰을 엎어 둔 것을 보고 '집중 모드를 켤까요?'라고 물어봐요. 묻기만 하고, [켜기]를 눌러야 켜져요. 하루 3번까지, 거절하면 쉬어요. 도구 탭을 보고 있는 동안만 살펴보고(백그라운드에서 센서를 읽지 않아요) 아무 데로도 보내지 않아요.", style = MaterialTheme.typography.bodyMedium)
+        HubDesc("시계·노트북 연결·폰을 엎어 둔 것을 보고 '집중 모드를 켤까요?'라고 물어봐요. 묻기만 하고, [켜기]를 눌러야 켜져요. 하루 3번까지, 거절하면 쉬어요. 도구 탭을 보고 있는 동안만 살펴보고(백그라운드에서 센서를 읽지 않아요) 아무 데로도 보내지 않아요.", style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = set.enabled, onCheckedChange = { if (it) confirmOn = true else setS(set.copy(enabled = false)) })
             Text(if (set.enabled) "켜짐" else "꺼짐(기본)", style = MaterialTheme.typography.bodyMedium)

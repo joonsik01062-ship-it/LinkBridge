@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import app.linkbridge.ui.HubDesc
+import app.linkbridge.ui.HubTitle
+
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
@@ -86,8 +89,8 @@ fun SignatureCard() {
     val target = rememberQuickTarget()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("손 서명 배달", style = MaterialTheme.typography.titleMedium)
-            Text("폰 화면에 서명을 쓰면 배경이 투명한 그림으로 만들어 노트북 클립보드에 넣거나 파일로 저장하고, 노트북이 허용하면 붙여넣기까지 해 줘요. 서명은 폰에 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
+            HubTitle("손 서명 배달", style = MaterialTheme.typography.titleMedium)
+            HubDesc("폰 화면에 서명을 쓰면 배경이 투명한 그림으로 만들어 노트북 클립보드에 넣거나 파일로 저장하고, 노트북이 허용하면 붙여넣기까지 해 줘요. 서명은 폰에 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { open = true }, enabled = target != null && (target.file || target.clip), modifier = Modifier.minTouch()) { Text("서명 쓰기") }
             if (target == null) Text("같은 Wi-Fi로 연결된 노트북이 있어야 해요.", style = MaterialTheme.typography.bodySmall)
             else if (!target.file && !target.clip) Text("연결된 노트북 앱이 아직 이 기능을 지원하지 않아요(새 버전으로 바꿔 주세요).", style = MaterialTheme.typography.bodySmall)

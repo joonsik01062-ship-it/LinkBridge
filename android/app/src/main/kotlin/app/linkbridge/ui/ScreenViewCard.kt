@@ -32,8 +32,8 @@ fun ScreenViewCard() {
     val direct = directLaptop()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.screenview_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.screenview_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.screenview_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.screenview_desc), style = MaterialTheme.typography.bodyMedium)
             Button(
                 onClick = {
                     if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
@@ -56,8 +56,8 @@ fun PhoneMouseCard() {
     val canControl = direct?.let { LinkRuntime.screenSupport(it.deviceId).second } == true
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.touchpad_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.touchpad_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.touchpad_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.touchpad_desc), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.dial_hint_line), style = MaterialTheme.typography.bodySmall)
             Button(
                 onClick = {
@@ -82,8 +82,8 @@ fun LayoutCard() {
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.layout_title), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.layout_card_desc), style = MaterialTheme.typography.bodyMedium)
+            HubTitle(stringResource(R.string.layout_title), style = MaterialTheme.typography.titleMedium)
+            HubDesc(stringResource(R.string.layout_card_desc), style = MaterialTheme.typography.bodyMedium)
             Button(
                 onClick = { layoutDev?.let { ctx.startActivity(app.linkbridge.LayoutActivity.intent(ctx, it.deviceId)) } },
                 enabled = layoutDev != null,
