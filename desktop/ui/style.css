@@ -4,7 +4,7 @@
   :root[data-theme="auto"] { --bg:#111418; --bg2:#1a1e24; --sh:none; --fg:#e6e8eb; --mut:#b8c0cc; --acc:#6b9bff; --bd:#343a42; --ok:#3ccf82; --warn:#f0a35c; }
 }
 * { box-sizing: border-box; }
-body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system,BlinkMacSystemFont,system-ui,"Apple SD Gothic Neo","AppleGothic","Malgun Gothic","Noto Sans KR","Segoe UI",Roboto,sans-serif; }
 .app { display:grid; grid-template-columns:minmax(120px,200px) minmax(0,1fr); height:100vh; min-width:0; }
 @media (max-width:560px) { .app { grid-template-columns:96px minmax(0,1fr); min-width:0; } .list h1 { font-size:14px; } .detail { padding:14px 12px; } }
 .list { background:var(--bg2); border-right:1px solid var(--bd); padding:16px 10px; display:flex; flex-direction:column; gap:4px; }
@@ -130,3 +130,17 @@ button, .nav { min-height:40px; }
 
 .view > h3.grp-t, .grp-t { margin-top:6px; }
 .view > h3.grp-t { margin-top:22px; }
+
+/* ── 좁은 창: 메뉴를 위쪽 가로 줄로, 본문은 한 칸 ── */
+@media (max-width:760px) {
+  .app { grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .list { flex-direction:row; align-items:center; gap:4px; overflow-x:auto; border-right:0; border-bottom:1px solid var(--bd); padding:8px; white-space:nowrap; }
+  .list h1 { display:none; }
+  .nav { flex:none; padding:8px 12px; }
+  .detail { padding:14px 14px; }
+  .topbar { gap:6px; }
+  .pair-wait, .dev-list li { flex-direction:column; align-items:stretch; }
+  .row { align-items:stretch; }
+  input[type=text], input[type=email], input[type=password] { width:100%; }
+}
+@media (max-width:420px) { .chip { font-size:13px; padding:3px 9px; } h2 { font-size:21px; } .card { padding:14px; } }

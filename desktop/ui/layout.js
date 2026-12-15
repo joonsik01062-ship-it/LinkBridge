@@ -41,21 +41,16 @@
     "toolsb-status-card": { lead: "지킴이 경보·감시·승인 기록을 보여 줘요." },
   };
 
-  // 위험(빨강)·개인정보(노랑)·전체 허용 스위치. 켜진 개수를 위쪽 상태 줄과 요약 카드에 보여 준다.
-  const DANGER = ["screen-switch", "web-switch", "cmd-switch", "quick-switch", "quick-paste-switch", "share-switch", "toolsb-kill"];
-  const CAUTION = ["vault-switch", "capsule-enable", "find-switch", "snap-switch", "toolsb-rescue"];
-  const GROUPS = {
-    control: ["screen-switch", "web-switch", "cmd-switch", "uni-switch", "audio-switch"],
-    tools: ["edge-switch", "handoff-switch", "quick-switch", "quick-paste-switch", "notify-switch", "vault-switch", "find-switch", "snap-switch", "share-switch", "capsule-enable",
-      "toolsb-guard", "toolsb-watch", "toolsb-perf", "toolsb-kill", "toolsb-power", "toolsb-rescue", "toolsb-sched", "toolsb-focus", "toolsb-focus_os", "toolsb-approve"],
+  // 허용 스위치 목록은 따로 적어 두지 않고 화면(DOM)에서 뽑는다: [조종 허용]·[도구 허용] 탭 안의 스위치 중 "지문 승인 필요"(toolsb-need_*)가 아닌 것.
+  // 위험(빨강)·개인정보(노랑) 표시는 카드 META(danger/caution)나 스위치의 data-risk(tools_b.js)에서 온다. 새 기능은 스위치만 만들면 요약에 자동으로 들어온다.
+  const switches = (sectionId) => Array.from(document.querySelectorAll("#" + sectionId + " .switch-row input[type=checkbox]")).filter((i) => i.id.indexOf("toolsb-need_") !== 0);
+  const labelOf = (input) => {
+    const row = input.closest("label.switch-row");
+    const b = row && row.querySelector(".switch-label b");
+    return b ? b.textContent.trim() : input.id;
   };
-  const LABEL = {
-    "screen-switch": "화면 보기·조작", "web-switch": "웹 페이지 조작", "cmd-switch": "글과 명령 실행", "uni-switch": "통합 입력", "audio-switch": "소리 넘겨받기",
-    "edge-switch": "밀어서 폰으로 넘기기", "handoff-switch": "폰에서 온 페이지 받기", "quick-switch": "폰이 보낸 글·그림 받기", "quick-paste-switch": "붙여넣기까지 허용",
-    "notify-switch": "폰 알림 보여 주기", "vault-switch": "안전 금고", "find-switch": "자료 찾기·질문", "snap-switch": "화면 조준", "share-switch": "임시 웹 공유",
-    "capsule-enable": "창·사이트 읽기", "toolsb-guard": "지킴이", "toolsb-watch": "끝나면 알림", "toolsb-perf": "느린 노트북 진단", "toolsb-kill": "프로그램 종료 허용",
-    "toolsb-power": "배터리 상태", "toolsb-rescue": "배터리 구조대", "toolsb-sched": "조건 예약", "toolsb-focus": "집중 모드", "toolsb-focus_os": "집중 중 알림 끄기", "toolsb-approve": "지문 열쇠",
-  };
+  const isRisk = (input, kind) => input.dataset.risk === kind;
+  const allSwitches = () => switches("control").concat(switches("tools"));
 
   const TAG = { danger: "주의", caution: "개인정보" };
   function tag(kind) {
@@ -91,29 +86,34 @@
     if (h && (m.danger || m.caution)) h.appendChild(document.createTextNode(" ")), h.appendChild(tag(m.danger ? "danger" : "caution"));
     if (m.danger) card.classList.add("danger-card"); else if (m.caution) card.classList.add("caution-card");
   }
-  for (const id of Object.keys(META)) tidy($(id), META[id]);
+  for (const id of Object.keys(META)) {
+    tidy($(id), META[id]);
+    const risk = META[id].danger ? "danger" : META[id].caution ? "caution" : "";
+    if (risk && $(id)) $(id).querySelectorAll(".switch-row input[type=checkbox]").forEach((i) => { i.dataset.risk = risk; });
+  }
 
   // 스위치 줄에도 표시(카드 안에 위험·개인정보 스위치가 섞여 있는 toolsb 카드용).
-  for (const id of DANGER) { const el = $(id), row = el && el.closest("label.switch-row"); if (row) row.classList.add("danger-row"); }
-  for (const id of CAUTION) { const el = $(id), row = el && el.closest("label.switch-row"); if (row) row.classList.add("caution-row"); }
+  document.querySelectorAll("input[data-risk]").forEach((i) => {
+    const row = i.closest("label.switch-row");
+    if (row) row.classList.add(i.dataset.risk === "danger" ? "danger-row" : "caution-row");
+  });
 
-  const on = (id) => { const el = $(id); return !!(el && el.checked && !el.disabled); };
+  const isOn = (el) => !!(el && el.checked && !el.disabled);
   const chip = (text, cls) => { const s = document.createElement("span"); s.className = "chip " + (cls || ""); s.textContent = text; return s; };
+  function chipFor(el) {
+    const k = isOn(el);
+    return chip((k ? "● " : "○ ") + labelOf(el), k ? (isRisk(el, "danger") ? "danger" : "ok") : "");
+  }
 
-  function summaryInto(box, ids, title) {
+  function summaryInto(box, inputs, title) {
     if (!box) return;
-    const n = ids.filter(on).length;
     box.textContent = "";
     const h = document.createElement("h3");
-    h.textContent = title + " " + n + "개 켜짐";
+    h.textContent = title + " " + inputs.filter(isOn).length + "개 켜짐";
     box.appendChild(h);
     const row = document.createElement("div");
     row.className = "chips";
-    for (const id of ids) {
-      if (!$(id)) continue;
-      const k = on(id);
-      row.appendChild(chip((k ? "● " : "○ ") + (LABEL[id] || id), k ? (DANGER.includes(id) ? "danger" : "ok") : ""));
-    }
+    inputs.forEach((el) => row.appendChild(chipFor(el)));
     box.appendChild(row);
     const p = document.createElement("p");
     p.className = "note";
@@ -121,8 +121,7 @@
     box.appendChild(p);
   }
 
-  // [도구 허용] 맨 위 카드: 폰 도구 허용 10개를 한눈에 보는 칩 줄(스위치 자체는 바로 아래에 그대로 있다).
-  const TB = GROUPS.tools.filter((i) => i.indexOf("toolsb-") === 0 && i !== "toolsb-approve").concat(["toolsb-approve"]);
+  // [도구 허용] 맨 위 카드: 폰 도구 허용 스위치를 한눈에 보는 칩 줄(스위치 자체는 바로 아래에 그대로 있다).
   const tbSum = $("toolsb-summary");
   let tbChips = null;
   if (tbSum) { tbChips = document.createElement("div"); tbChips.className = "chips"; tbChips.id = "toolsb-chips"; tbSum.after(tbChips); }
@@ -130,35 +129,28 @@
   function update() {
     if (tbChips) {
       tbChips.textContent = "";
-      for (const id of TB) {
-        if (!$(id)) continue;
-        const k = on(id);
-        tbChips.appendChild(chip((k ? "● " : "○ ") + (LABEL[id] || id), k ? (DANGER.includes(id) ? "danger" : "ok") : ""));
-      }
+      document.querySelectorAll("#toolsb-card .switch-row input[type=checkbox]").forEach((el) => tbChips.appendChild(chipFor(el)));
     }
-    // 위쪽 상태 줄
     const sm = $("summary");
     const conn = $("tb-conn");
     if (conn && sm) {
       conn.textContent = sm.textContent || "연결 상태 확인 중…";
       conn.className = "chip" + (sm.classList.contains("ok") ? " ok" : sm.classList.contains("warn") ? " warn" : "");
     }
-    const all = Array.from(new Set([].concat(GROUPS.control, GROUPS.tools)));
-    const nAllow = all.filter(on).length;
-    const nDanger = DANGER.filter(on).length;
-    const a = $("tb-allow"); if (a) a.textContent = "허용 " + nAllow + "개 켜짐";
-    const d = $("tb-danger"); if (d) { d.textContent = "주의 항목 " + nDanger + "개 켜짐"; d.className = "chip" + (nDanger ? " danger" : " ok"); }
-    const off = $("tb-alloff"); if (off) off.hidden = nDanger === 0;
-    summaryInto($("control-summary"), GROUPS.control, "조종 허용");
-    // 보안 탭: 지금 켜진 주의·개인정보 항목만
+    const all = allSwitches();
+    const danger = all.filter((i) => isRisk(i, "danger") && isOn(i));
+    const a = $("tb-allow"); if (a) a.textContent = "허용 " + all.filter(isOn).length + "개 켜짐";
+    const d = $("tb-danger"); if (d) { d.textContent = "주의 항목 " + danger.length + "개 켜짐"; d.className = "chip" + (danger.length ? " danger" : " ok"); }
+    const off = $("tb-alloff"); if (off) off.hidden = danger.length === 0;
+    summaryInto($("control-summary"), switches("control"), "조종 허용");
     const ds = $("danger-summary");
     if (ds) {
       ds.textContent = "";
       const h = document.createElement("h3");
-      h.textContent = nDanger ? "주의 항목 " + nDanger + "개가 켜져 있어요" : "켜져 있는 주의 항목이 없어요";
+      h.textContent = danger.length ? "주의 항목 " + danger.length + "개가 켜져 있어요" : "켜져 있는 주의 항목이 없어요";
       ds.appendChild(h);
       const row = document.createElement("div"); row.className = "chips";
-      for (const id of DANGER.concat(CAUTION)) if (on(id)) row.appendChild(chip("● " + (LABEL[id] || id), DANGER.includes(id) ? "danger" : "warn"));
+      all.filter((i) => i.dataset.risk && isOn(i)).forEach((i) => row.appendChild(chip("● " + labelOf(i), isRisk(i, "danger") ? "danger" : "warn")));
       if (row.children.length) ds.appendChild(row);
       const p = document.createElement("p"); p.className = "note";
       p.textContent = "주의(빨강)는 폰이 이 노트북을 움직이거나 프로그램을 실행·입력할 수 있는 허용이고, 개인정보(노랑)는 파일·창·화면을 읽는 허용이에요. 모두 직접 켠 것만 켜져 있어요.";
@@ -169,10 +161,10 @@
   // 주의 항목 모두 끄기: 각 스위치를 사람이 끈 것과 똑같이 누른다(기존 처리 그대로 실행). 켤 때만 묻는 확인창은 끌 때는 뜨지 않는다.
   const alloff = $("tb-alloff");
   if (alloff) alloff.addEventListener("click", () => {
-    const targets = DANGER.filter(on);
+    const targets = allSwitches().filter((i) => isRisk(i, "danger") && isOn(i));
     if (!targets.length) return;
-    if (!confirm("주의 항목 " + targets.length + "개를 모두 끌까요?\n\n" + targets.map((i) => "- " + (LABEL[i] || i)).join("\n"))) return;
-    targets.forEach((i) => $(i).click());
+    if (!confirm("주의 항목 " + targets.length + "개를 모두 끌까요?\n\n" + targets.map((i) => "- " + labelOf(i)).join("\n"))) return;
+    targets.forEach((i) => i.click());
     setTimeout(update, 300);
   });
 
