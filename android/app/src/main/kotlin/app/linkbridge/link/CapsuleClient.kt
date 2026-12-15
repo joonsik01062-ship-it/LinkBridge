@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * 작업 바통·타임캡슐·동작 녹화(규격 2.21)의 폰 쪽 창구. 같은 Wi-Fi 직접 연결 노트북에만 보내고, 화면이 읽는 상태를 들고 있다.
+ * 작업 바통·타임캡슐·동작 녹화(규격 2.24)의 폰 쪽 창구. 같은 Wi-Fi 직접 연결 노트북에만 보내고, 화면이 읽는 상태를 들고 있다.
  * 노트북이 먼저 보내는 복원 진행 알림(`ev: run`)도 여기서 받는다.
  */
 object CapsuleClient {
