@@ -124,6 +124,13 @@ pub enum MsgType {
     UniBeat = 0x0805,
     UniStop = 0x0806,
     UniClip = 0x0807,
+    /// 내 자료 찾기·질문(0x1301~0x1306, 직접 연결 전용, features `find`·`ask_docs`·`snap`).
+    FindReq = 0x1301,
+    FindRes = 0x1302,
+    SnapReq = 0x1303,
+    SnapRes = 0x1304,
+    BlobReq = 0x1305,
+    BlobRes = 0x1306,
     ExtMessage = 0x0F01,
 }
 
@@ -223,6 +230,12 @@ impl MsgType {
             0x0805 => UniBeat,
             0x0806 => UniStop,
             0x0807 => UniClip,
+            0x1301 => FindReq,
+            0x1302 => FindRes,
+            0x1303 => SnapReq,
+            0x1304 => SnapRes,
+            0x1305 => BlobReq,
+            0x1306 => BlobRes,
             0x0F01 => ExtMessage,
             _ => return None,
         })

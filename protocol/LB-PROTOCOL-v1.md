@@ -198,6 +198,12 @@
 | 0x0B06 | VAULT_RESTORE | 제어 | 폰 -> 노트북 | 복원 요청: 이름과 내용을 보내 '복원본' 폴더에 새 파일로(2.12) |
 | 0x0B07 | VAULT_RESTORE_RESULT | 제어 | 노트북 -> 폰 | 복원 결과(2.12) |
 | 0x0B08 | VAULT_PIN | 제어 | 폰 -> 노트북 | 버전 고정·해제를 노트북 보관소에도 알림(2.12) |
+| 0x1301 | FIND_REQ | 제어 | 폰 -> 노트북 | 내 자료 찾기·질문·열기·폰으로 받기 요청(2.21) |
+| 0x1302 | FIND_RES | 제어 | 노트북 -> 폰 | 위 요청의 결과(2.21) |
+| 0x1303 | SNAP_REQ | 제어 | 폰 -> 노트북 | 화면 조준: 창 목록·창/영역 사진 요청(2.21) |
+| 0x1304 | SNAP_RES | 제어 | 노트북 -> 폰 | 위 요청의 결과(2.21) |
+| 0x1305 | BLOB_REQ | 제어 | 폰 -> 노트북 | 노트북이 올려 둔 덩어리(파일·사진)를 한 조각씩 요청·삭제(2.21) |
+| 0x1306 | BLOB_RES | 제어 | 노트북 -> 폰 | 덩어리 한 조각(base64, 32 KiB 이하)(2.21) |
 | 0x0A01 | GUARD_CMD | 제어 | 폰 -> 노트북 | 지킴이 켜기·끄기·잠금 취소·상태(2.20) |
 | 0x0A02 | GUARD_STATE | 제어 | 노트북 -> 폰 | 지킴이 상태·경보(2.20) |
 | 0x0A11 | WATCH_CMD | 제어 | 폰 -> 노트북 | 끝나면 알림 지정·해제·프로그램 목록(2.20) |
@@ -256,7 +262,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`·`quick_image`·`quick_paste`(2.11), `vault`·`vault_big`(2.12)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`·`quick_image`·`quick_paste`(2.11), `vault`·`vault_big`(2.12), `find`·`ask_docs`·`snap`(2.21)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `guard`·`watch`·`perf`·`power`·`focus`·`approve`(2.20)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.13)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
@@ -588,6 +594,27 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 
 ---
+
+### 2.21 내 자료 찾기·질문·화면 조준 (배치 C; 번호 0x1301~0x1306, 같은 Wi-Fi 직접 연결만)
+아이디어 10(그거 어디 갔지)·30(내 자료에게 질문)·25(화면 조준해서 가져오기). 번호 대역 **0x1300~0x13FF**(배치 C). 제어 채널, 인증된 `lb/1` 연결에서만이며 **중계로 보내지 않는다**(파일 이름·글 조각·화면 사진이 오가므로. `ERR_ROUTE_NOT_ALLOWED`; 폰 `RelayRoutes.LAN_ONLY`에 6개 모두 포함). 요청마다 `req`(영문·숫자·`-`·`_` 64자까지)로 짝을 맞추고 응답 비트·`in_reply_to`는 쓰지 않는다. 모르는 필드는 무시(1.6).
+**노트북 앱의 허용 스위치는 모두 기본 꺼짐**(내 자료 찾기·질문 / 화면 가져가기)이고 꺼져 있으면 `status:"disabled"`로 답한다(스위치가 꺼져 있어도 `features`에는 넣어 폰이 이유를 알려 줄 수 있게 한다; `snap`은 Windows 노트북만 광고). 공통 `status`: `ok`·`disabled`·`no_index`·`rate_limited`(분당 FIND 90·SNAP 12)·`invalid`·`gone`·`blocked`·`too_large`·`failed`·`busy`·`unsupported`.
+
+`features`: **`find`**(파일 찾기·열기·폰으로 받기)·**`ask_docs`**(자료에게 질문)·**`snap`**(Windows 노트북만).
+
+| 유형 | 방향 | 본문 |
+|---|---|---|
+| FIND_REQ (0x1301) | 폰 -> 노트북 | `req`, `op`: `status`(색인 상태) · `search`(`q` 200자까지, `kind`(`text`·`code`·`doc`·`sheet`·`slide`·`image`·`other`, 선택), `days`(0~3650), `tz`(폰의 UTC 차이 분)) · `ask`(`q`, `limit`) · `open`(`id`: 노트북에서 열기) · `stage`(`id`: 폰으로 받으려고 덩어리 창고에 올리기). **폰은 경로를 보내지 않고 결과 번호 `id`만 보낸다**(노트북이 자기 색인에서만 찾고 실제 파일·폴더 안인지 다시 확인한다) |
+| FIND_RES (0x1302) | 노트북 -> 폰 | `req`, `status`, `message`(쉬운 말). `search`: `items`[`id`·`name`·`rel`·`kind`·`size`·`mtime_ms`·`reason`(찾은 이유)·`line`], `when`(알아들은 날짜 말), `note`(수정한 날짜 기준 안내). `ask`: `answer`(`passages`·`unknown`), `passages`[`id`·`name`·`rel`·`line`·`text`(원문 발췌 320자까지)·`score`]. `stage`: 덩어리 설명 `blob`·`name`·`size`·`sha256`·`mime`·`chunk` |
+| SNAP_REQ (0x1303) | 폰 -> 노트북 | `req`, `op`: `list`(창 목록) · `shot`(`target`: `screen`·`window`, `window`이면 `id`(목록에 있는 창 번호만), `region`: `x`·`y`·`w`·`h` 1000분율(선택, 전체가 기본, 한 변 10 미만·범위 밖은 `invalid`)) |
+| SNAP_RES (0x1304) | 노트북 -> 폰 | `req`, `status`, `message`. `list`: `windows`[`id`·`title`·`exe`·`w`·`h`](최소화·관리자 권한 창 제외, 60개까지). `shot`: 덩어리 설명(PNG, `w`·`h`) |
+| BLOB_REQ (0x1305) | 폰 -> 노트북 | `req`, `blob`, `off`(32768의 배수, 순서대로) 또는 `drop:true`(창고에서 지우기). 덩어리는 만든 요청의 기기만 가져가고 10분 뒤·4개·48 MiB 넘으면 오래된 것부터 사라진다 |
+| BLOB_RES (0x1306) | 노트북 -> 폰 | `req`, `status`(`ok`·`gone`), `blob`, `off`, `data`(base64), `done`, `size`. 폰은 조각 순서·크기를 확인하고 끝에서 전체 크기·SHA-256을 확인해 어긋나면 버린다(노트북은 같은 조각을 다시 보내 줄 수 있다) |
+
+- **검색 규칙(AI 아님)**: 색인은 노트북 메모리에만 두고 스위치를 끄면 지운다. 파일 이름·날짜·종류는 모든 파일, **내용은 글 파일(txt·md·csv·json·코드 등, 1 MiB 이하 UTF-8)만**. 워드·한글·PDF·그림은 이름·날짜만. 날짜는 **마지막 수정일** 기준. `ask`는 BM25 키워드 점수로 문단을 고르되, 질문 낱말(뜻 없는 말 제외)의 중요도 60% 이상이 한 문단에 있고 낱말이 둘 이상이면 서로 다른 둘 이상이 맞아야 근거로 친다. 근거가 없으면 `answer:"unknown"`(모른다). 답을 풀어 쓰지 않고 **원문 그대로**와 출처만 준다.
+- **열기·받기 안전**: 열기는 문서·표·발표·그림·글만(코드·실행 형식·기타는 `blocked`), 폰으로 받기는 16 MiB 이하·실행 파일 확장자(이중 확장자 포함)와 실행 파일 머리말(`MZ`·ELF·Mach-O·`#!`)이 아닐 때만. 링크·폴더 밖·사라진 파일은 `gone`.
+- **화면 조준**: 창을 고르면 그 창만 그려 담고(Windows `PrintWindow`), 전체 화면·영역은 화면에 보이는 그대로(겹친 창 포함). 원본 픽셀을 PNG(무손실)로 보내며 16 MiB 넘으면 `failed`(영역을 줄이라고 안내). macOS·Linux 노트북은 `snap`을 광고하지 않고 요청에는 `unsupported`.
+- **임시 웹 서버(우편함·모둠판)는 이 규격의 메시지를 쓰지 않는다.** 노트북 앱 화면에서만 열고 관리하며 친구 브라우저는 HTTP로 접속한다(암호화 없음, 같은 Wi-Fi, 8글자 방 코드, 10분 만료, 방장 승인 후 저장). 자세한 한계는 `docs/제작-배치C.md`.
+- **18(잊은 파일 소환)은 규격에 넣지 않았다**(보안상 미구현, `docs/제작-배치C.md`). 0x1311~0x13FF는 예약.
 
 ## 3. 기기 검색 (같은 Wi-Fi)
 
@@ -1793,6 +1820,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12 | 6.9 수정 4차(수정 부서, 교차 결정): 요청 번호 카운터 소실 시 `max(저장값+1, 시각 ms)`로 시작(6.9.7), 중계에서 PING/PONG 송수신 폐지·응답 비트 소형 프레임 허용(6.9.9, 6.9.7-6), DEVICE_INFO 세션 넘는 기억(5분)·재전송 30초/60초/2분/5분·`info_rx_at` 보존(6.9.9), API 키 `^AIza[0-9A-Za-z_-]{35}$`·비밀번호 글자 수 128(6.9.2), 로그인 고착 방지·백오프 공통(6.9.2·6.9.4), 월 키 확정 규칙(6.9.8), SSE 백오프 유지·cancel 횟수·줄 읽기·첫 스냅샷이 클 때 `shallow=true` 절차(6.9.5), 공통 문구(6.9.15) |
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
+| 2026-12-15 | 배치 C 추가: 2.21, 0x1301~0x1306(직접 연결만), `features`에 `find`·`ask_docs`·`snap`. 우편함·모둠판은 폰 연결 메시지 없이 노트북 임시 웹 서버(HTTP)로 동작 |
 | 2026-12-15 | 완성 Y: 빠른 전달에 청크 전송(`image_*`/`file_*`, `quick_image`)·붙여넣기(`image_paste`, `quick_paste`) 추가, 안전 금고에 노트북 로컬 보관소·큰 파일 청크·`VAULT_PIN`(0x0B08, `vault_big`) 추가 |
 | 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |

@@ -49,5 +49,9 @@ fun ToolsScreen() {
         // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
         app.linkbridge.ui.tools.UniInputCard()
         // ── /구역 E
+
+        // ── 구역 F(배치 C): 내 자료 찾기·질문, 화면 조준해서 가져오기
+        app.linkbridge.ui.tools.FindSection()
+        // ── /구역 F
     }
 }

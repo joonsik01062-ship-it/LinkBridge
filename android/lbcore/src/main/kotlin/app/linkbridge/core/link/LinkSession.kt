@@ -78,16 +78,19 @@ object LinkFrames {
         MsgType.GUARD_STATE, MsgType.WATCH_STATE, MsgType.PERF_STATE, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_CTL,
         MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_CANCEL, MsgType.SCHED_STATE,
     )
+    /** 내 자료 찾기·질문·화면 조준(규격 2.21): 폰이 보내는 요청과 노트북이 돌려주는 결과·덩어리. 직접 연결에서만. */
+    val FIND_OUT: Set<MsgType> = setOf(MsgType.FIND_REQ, MsgType.SNAP_REQ, MsgType.BLOB_REQ)
+    val FIND_IN: Set<MsgType> = setOf(MsgType.FIND_RES, MsgType.SNAP_RES, MsgType.BLOB_RES)
     /** 통합 입력(규격 2.11): 폰이 보내는 것과 받는 것. 직접 연결에서만. 입력 자체는 INPUT_EVENT(SCREEN)로 온다. */
     val UNI_OUT: Set<MsgType> = setOf(MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI_IN: Set<MsgType> = setOf(MsgType.UNI_START, MsgType.UNI_FOCUS, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI: Set<MsgType> = UNI_IN + UNI_OUT
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT + FIND_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + UNI_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + UNI_IN + FIND_IN
 
 }
 

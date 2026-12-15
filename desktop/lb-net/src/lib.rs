@@ -4,8 +4,11 @@
 
 pub mod appstore;
 pub mod audio_cast;
+pub mod blobs;
 pub mod cert;
+pub mod docsearch;
 pub mod edge_drag;
+pub mod find;
 pub mod layout;
 pub mod link;
 pub mod mdns;
@@ -20,6 +23,7 @@ pub mod schedule;
 pub mod screen_codec;
 pub mod screen_source;
 pub mod screen_viewer;
+pub mod snap;
 pub mod store;
 pub mod tab_bridge;
 pub mod tls;
@@ -28,6 +32,9 @@ pub mod uni;
 pub mod vault;
 pub mod vault_store;
 pub mod web_control;
+pub mod webshare;
+pub mod webshare_pages;
+pub mod websrv;
 
 pub const ALPN_LB: &[u8] = b"lb/1";
 pub const ALPN_PAIR: &[u8] = b"lb-pair/1";

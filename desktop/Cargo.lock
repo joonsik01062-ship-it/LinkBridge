@@ -2225,6 +2225,7 @@ dependencies = [
  "lb-core",
  "lb-os",
  "mdns-sd",
+ "png",
  "qrcode",
  "rcgen",
  "ring",
