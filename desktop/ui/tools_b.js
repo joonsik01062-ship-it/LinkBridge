@@ -22,6 +22,20 @@
     { k: "approve", t: "지문 열쇠", d: "이 앱이 폰에 승인 요청을 보내면 폰에서 지문으로 승인하거나 거절해요. 30초가 지나면 만료되고, 거절·취소하면 아무 일도 일어나지 않아요. 아래 '이 동작은 폰 지문 승인이 필요해요'를 쓰려면 이것도 켜야 해요." },
   ];
 
+  // 한 줄 설명(스위치 바로 아래). 긴 설명은 각 항목의 [자세히]에 접어 둔다.
+  const SHORT = {
+    guard: "마우스가 움직이거나 충전선이 빠지면 폰에 경보를 보내요.",
+    watch: "프로그램이 끝나거나 다운로드가 완성되면 폰에 알려요.",
+    perf: "무엇이 노트북을 느리게 하는지 폰에 보여 줘요.",
+    kill: "진단 목록에서 폰이 프로그램을 닫게 허용해요(위험).",
+    power: "배터리 %와 충전 여부를 폰에 알려 줘요.",
+    rescue: "배터리 5% 미만이면 복사한 글·주소를 폰에 지켜 둬요.",
+    sched: "폰이 정한 조건이 맞으면 폰에 알려요.",
+    focus: "폰을 엎으면 이 앱의 폰 알림 표시를 멈춰요.",
+    focus_os: "집중 중에는 Windows 알림 설정도 잠시 꺼요.",
+    approve: "위험한 동작을 폰 지문으로 승인받아요.",
+  };
+
   // 폰 지문 승인을 걸 수 있는 위험한 동작(각각 기본 꺼짐). 지문 열쇠가 꺼져 있으면 고른 동작은 실행되지 않는다(안전한 쪽).
   const NEEDS = [
     { k: "need_kill", t: "폰의 프로그램 종료 요청 실행 전", win: true },
@@ -36,12 +50,20 @@
   card.className = "card";
   card.id = "toolsb-card";
   const h = document.createElement("h3");
-  h.textContent = "폰의 도구 허용 (지킴이·상태)";
+  h.textContent = "폰 도구 허용 한눈에 보기";
   card.appendChild(h);
+  const summaryLine = document.createElement("p");
+  summaryLine.className = "note"; summaryLine.id = "toolsb-summary"; summaryLine.setAttribute("role", "status");
+  summaryLine.textContent = "상태를 확인하는 중…";
+  card.appendChild(summaryLine);
+  const introBox = document.createElement("details");
+  introBox.className = "more";
+  const introSum = document.createElement("summary"); introSum.textContent = "이 카드 설명";
   const intro = document.createElement("p");
   intro.className = "note";
-  intro.textContent = "폰 앱의 [도구] 탭이 이 노트북에 시키는 일을 항목마다 허용해요. 모두 처음에는 꺼져 있고, 같은 Wi-Fi로 직접 연결된 내 폰만 쓸 수 있어요(인터넷 중계로는 안 돼요). 쓰지 않을 때는 꺼 두세요.";
-  card.appendChild(intro);
+  intro.textContent = "폰 앱의 [도구] 탭이 이 노트북에 시키는 일을 항목마다 허용해요. 모두 처음에는 꺼져 있고, 같은 Wi-Fi로 직접 연결된 내 폰만 쓸 수 있어요(인터넷 중계로는 안 돼요). 쓰지 않는 항목은 꺼 두세요.";
+  introBox.append(introSum, intro);
+  card.appendChild(introBox);
   const osNote = document.createElement("p");
   osNote.className = "note warn";
   osNote.hidden = true;
@@ -61,9 +83,15 @@
     const st = document.createElement("span"); st.className = "note"; st.id = "toolsb-st-" + r.k;
     span.append(b, " ", st);
     label.append(input, span);
+    const sd = document.createElement("p");
+    sd.className = "note row-desc"; sd.textContent = SHORT[r.k] || "";
+    const more = document.createElement("details");
+    more.className = "more row-more";
+    const msum = document.createElement("summary"); msum.textContent = "자세히";
     const d = document.createElement("p");
-    d.className = "note"; d.textContent = r.d; d.style.margin = "0 0 8px 56px";
-    card.append(label, d);
+    d.className = "note"; d.textContent = r.d;
+    more.append(msum, d);
+    card.append(label, sd, more);
     sw[r.k] = { input, st, r };
     input.addEventListener("change", async () => {
       if (input.checked && r.confirm && !confirm(r.confirm)) { input.checked = false; return; }
@@ -72,15 +100,19 @@
     });
   }
 
+  const needsCard = document.createElement("div");
+  needsCard.className = "card"; needsCard.id = "toolsb-needs-card";
+  const needsH = document.createElement("h3"); needsH.textContent = "폰 지문 승인이 필요한 동작";
+  needsCard.appendChild(needsH);
   const needHead = document.createElement("p");
   needHead.className = "note"; needHead.style.marginBottom = "2px";
   const needHeadB = document.createElement("b"); needHeadB.textContent = "이 동작은 폰 지문 승인이 필요해요";
   needHead.appendChild(needHeadB);
-  card.appendChild(needHead);
+  needsCard.appendChild(needHead);
   const needWarn = document.createElement("p");
   needWarn.className = "note warn"; needWarn.hidden = true;
   needWarn.textContent = "'지문 열쇠'가 꺼져 있어서, 아래에서 고른 동작은 지금 실행되지 않아요.";
-  card.appendChild(needWarn);
+  needsCard.appendChild(needWarn);
   const nsw = {};
   for (const r of NEEDS) {
     const label = document.createElement("label");
@@ -91,7 +123,7 @@
     span.className = "switch-label";
     span.textContent = r.t;
     label.append(input, span);
-    card.appendChild(label);
+    needsCard.appendChild(label);
     nsw[r.k] = { input, r };
     input.addEventListener("change", async () => {
       if (input.checked && !confirm(NEED_CONFIRM)) { input.checked = false; return; }
@@ -102,7 +134,7 @@
   const needNote = document.createElement("p");
   needNote.className = "note";
   needNote.textContent = "노트북 로그인(운영체제 잠금 해제)은 지문으로 풀지 않아요. 로그인 화면은 운영체제가 지키는 영역이라 만들지 않았어요.";
-  card.appendChild(needNote);
+  needsCard.appendChild(needNote);
 
   const status = document.createElement("div");
   status.id = "toolsb-status";
@@ -126,9 +158,12 @@
   logHead.style.marginBottom = "2px";
   const logList = mk("ul", "dev-list", "toolsb-log");
   status.append(guardLine, watchLine, schedLine, osLine, focusRow, apprRow, apprList, apprLogHead, apprLog, logHead, logList);
-  card.appendChild(status);
-  const tail = host.querySelector(":scope > p.note:last-child");
-  if (tail) host.insertBefore(card, tail); else host.appendChild(card);
+  const statusCard = document.createElement("div");
+  statusCard.className = "card"; statusCard.id = "toolsb-status-card";
+  const statusH = document.createElement("h3"); statusH.textContent = "지킴이·승인·최근 동작";
+  statusCard.append(statusH, status);
+  // 이 파일은 카드를 임시 구역(#transfers)에 만들고, layout.js가 [도구 허용]·[보안·기록] 탭으로 옮긴다.
+  for (const c of [card, needsCard, statusCard]) host.appendChild(c);
 
   focusBtn.addEventListener("click", async () => { try { await invoke("tools_b_focus_end"); } catch (_) {} refresh(); });
   apprBtn.addEventListener("click", async () => {
@@ -158,6 +193,12 @@
       const off = (r.win && !s.supported) || (r.toast && !s.os_notify_supported);
       input.disabled = off; input.checked = !!s.allow[k] && !off;
       st.textContent = off ? "이 컴퓨터에서는 쓸 수 없어요" : s.allow[k] ? "켜짐" : "꺼짐";
+    }
+    {
+      const usable = Object.values(sw).filter(({ r }) => !((r.win && !s.supported) || (r.toast && !s.os_notify_supported)));
+      const on = usable.filter(({ r }) => s.allow[r.k]).length;
+      summaryLine.textContent = "켜짐 " + on + "개 / 쓸 수 있는 " + usable.length + "개" + (s.allow.kill ? " · 주의: 프로그램 종료 허용이 켜져 있어요" : "");
+      summaryLine.className = "note" + (s.allow.kill ? " warn" : "");
     }
     let anyNeed = false;
     for (const k in nsw) {

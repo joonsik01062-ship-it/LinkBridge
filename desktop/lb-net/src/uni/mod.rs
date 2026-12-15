@@ -691,7 +691,7 @@ fn reject_words(reason: &str) -> &'static str {
     match reason {
         "busy" => "폰이 이미 다른 일을 하고 있어요.",
         "denied" => "폰에서 허용하지 않았어요.",
-        "disabled" => "폰에서 이 기능이 꺼져 있어요(폰 앱 도구 탭에서 켜야 해요).",
+        "disabled" => "폰에서 이 기능이 꺼져 있어요(폰 앱 조종 탭에서 켜야 해요).",
         "no_accessibility" => "폰의 접근성 서비스가 꺼져 있어요.",
         "screen_off" => "폰 화면이 꺼져 있어요.",
         "locked" => "폰이 잠겨 있어요.",

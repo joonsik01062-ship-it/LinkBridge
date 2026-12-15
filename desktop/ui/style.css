@@ -103,3 +103,30 @@ button:focus-visible, .nav:focus-visible, summary:focus-visible { outline:2px so
 details.more { margin:6px 0; } details.more > summary { font-weight:500; color:var(--acc); margin:6px 0; font-size:14px; }
 details.adv { margin:14px 0; } details.adv > summary { font-size:15px; }
 .note { font-size:14px; }
+
+/* ── UI 개편: 탭 묶음·위쪽 상태 줄·위험 표시 ── */
+.topbar { position:sticky; top:0; z-index:4; display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:var(--bg); padding:0 0 10px; margin:0 0 4px; }
+.chip { display:inline-block; padding:4px 12px; border-radius:999px; background:var(--bg2); border:1px solid var(--bd); font-size:14px; color:var(--fg); }
+.chip.ok { border-color:var(--ok); color:var(--ok); }
+.chip.warn { border-color:var(--warn); color:var(--warn); }
+.chip.danger { border-color:#c0392b; color:#c0392b; font-weight:600; }
+:root[data-theme="dark"] .chip.danger { color:#ff8a7a; border-color:#ff8a7a; }
+.chips { display:flex; flex-wrap:wrap; gap:6px 8px; margin:8px 0; }
+.grp { margin:22px 0 8px; }
+.grp-t { margin:0 0 2px; font-size:18px; color:var(--acc); }
+.grp-d { margin:0 0 8px; color:var(--mut); font-size:14px; }
+.lead { margin:0 0 6px; font-size:15px; }
+.tag { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:6px; vertical-align:middle; margin-left:4px; }
+.tag.danger { background:#c0392b; color:#fff; }
+.tag.caution { background:var(--warn); color:#fff; }
+.card.danger-card { border-left:5px solid #c0392b; }
+.card.caution-card { border-left:5px solid var(--warn); }
+.switch-row.danger-row .switch-label b::before { content:"⚠ "; color:#c0392b; }
+.switch-row.caution-row .switch-label b::before { content:"● "; color:var(--warn); }
+.row-desc { margin:0 0 2px 56px; }
+details.row-more { margin:0 0 10px 56px; }
+.card.sum h3 { margin-bottom:4px; }
+button, .nav { min-height:40px; }
+
+.view > h3.grp-t, .grp-t { margin-top:6px; }
+.view > h3.grp-t { margin-top:22px; }

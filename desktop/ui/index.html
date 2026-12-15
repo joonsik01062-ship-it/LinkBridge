@@ -10,14 +10,22 @@
 <div class="app">
   <nav class="list" aria-label="메뉴">
     <h1>LinkBridge</h1>
-    <button class="nav active" data-view="devices">📱 기기</button>
-    <button class="nav" data-view="transfers">🔁 전송·조작</button>
-    <button class="nav" data-view="settings">⚙️ 설정</button>
+    <button class="nav active" data-view="devices">📱 연결·기기</button>
+    <button class="nav" data-view="control">🎮 조종 허용</button>
+    <button class="nav" data-view="tools">🧰 도구 허용</button>
+    <button class="nav" data-view="security">🔒 보안·기록</button>
+    <button class="nav" data-view="settings">⚙️ 설정·고급</button>
   </nav>
   <main class="detail">
+    <div id="topbar" class="topbar" role="status" aria-live="polite">
+      <span class="chip" id="tb-conn">연결 상태 확인 중…</span>
+      <span class="chip" id="tb-allow">허용 0개 켜짐</span>
+      <span class="chip" id="tb-danger">주의 항목 0개 켜짐</span>
+      <button id="tb-alloff" class="secondary" hidden>주의 항목 모두 끄기</button>
+    </div>
     <div id="handoff-pending" class="handoff-pending" role="alert" hidden></div>
     <section id="devices" class="view">
-      <h2>기기</h2>
+      <h2>연결·기기</h2>
       <p id="summary" class="summary" role="status" aria-live="polite">상태를 확인하는 중…</p>
       <p id="web-line" class="note" role="status"></p>
       <div class="card" id="link-card">
@@ -139,11 +147,127 @@
           <ul id="pending-list" class="dev-list"></ul>
         </div>
       </div>
+      <h3 class="grp-t">연결 옵션</h3>
+      <div class="card" id="standby-card">
+        <h3>대기 모드 (배터리 아끼기)</h3>
+        <p class="note">켜 두면 이 노트북이 <b>먼저 폰을 계속 찾거나 연결을 다시 시도하지 않아요</b>(주변 검색·재시도 반복을 멈춰 배터리와 네트워크 사용을 줄여요). 폰 앱에서 <b>[연결]</b>을 누르면 폰이 노트북을 불러 연결해요. 기본은 꺼짐이에요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="standby-switch" role="switch">
+          <span class="switch-label"><b>대기 모드 사용</b> <span id="standby-state" class="note"></span></span>
+        </label>
+        <p class="note" id="standby-wol" role="status"></p>
+        <p class="note">노트북이 <b>완전히 잠들었을 때</b>는 폰이 Wake-on-LAN(깨우기 신호)을 시도해요. 이건 <b>노트북 하드웨어·BIOS 설정·Windows 설정(네트워크 어댑터의 "매직 패킷으로 깨우기")·유선/무선 여부</b>에 따라 안 될 수 있고 <b>보장되지 않아요</b>(특히 무선 Wi-Fi는 대부분 안 돼요). 깨우지 못하면 폰에 이유가 보여요. 깨우기용 MAC 주소는 같은 Wi-Fi로 연결된 내 폰에게만 알려요.</p>
+      </div>
     </section>
 
-    <section id="transfers" class="view" hidden>
-      <h2>전송·조작</h2>
-      <p class="page-sub">폰과 주고받는 기능이 여기 모여 있어요.</p>
+    <!-- 임시 보관 구역: tools_b.js·capsule.js·batchc.js가 카드를 여기에 만들고, layout.js가 알맞은 탭으로 옮긴다(항상 숨김). -->
+    <section id="transfers" class="view" hidden aria-hidden="true">
+    </section>
+    <section id="control" class="view" hidden>
+      <h2>조종 허용</h2>
+      <p class="page-sub">폰이 이 노트북을 움직이게 허락하거나, 이 노트북으로 폰을 움직이는 기능이에요. <b>처음에는 모두 꺼져 있어요.</b> 쓰지 않을 때는 꺼 두세요.</p>
+      <div class="card sum" id="control-summary" role="status" aria-live="polite"></div>
+      <div class="grp" id="grp-ctl-phone">
+        <h3 class="grp-t">폰이 노트북을 조종</h3>
+        <p class="grp-d">폰 화면을 보고 마우스·키보드로 움직이거나, 브라우저·명령을 대신 시켜요.</p>
+      <div class="card" id="screen-card">
+        <h3>폰이 이 노트북을 보고 조작하게 허용</h3>
+        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요. 폰의 <b>[노트북 화면 보기]</b>, <b>[핸드폰 마우스]</b>, <b>[화면 나누기]</b>가 모두 이 스위치를 써요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="screen-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 화면 보기·조작 허용</b> <span id="screen-state" class="note"></span></span>
+        </label>
+        <p class="note" id="screen-active" role="status" hidden></p>
+        <button id="screen-stop" class="secondary" hidden>지금 종료</button>
+      </div>
+      <div class="card" id="web-card">
+        <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
+        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 <b>확장(웹 조작·탭 알리미)</b>을 한 번 설치해야 해요.</p>
+        <p class="note warn"><b>주의:</b> 켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="web-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
+        </label>
+        <p class="note" id="web-ext" role="status"></p>
+        <p class="note" id="web-last" role="status"></p>
+        <details class="more"><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
+          <ol class="help-list">
+            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
+            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
+            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 설치한 LinkBridge 폴더 안 <b>extension/chromium</b> 폴더를 골라요.</li>
+            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
+            <li>위의 <b>[폰이 웹 페이지 조작 허용]</b> 스위치를 켜요.</li>
+          </ol>
+          <p class="note">크롬이 "개발자 모드 확장 프로그램 사용 중지"를 물으면 <b>[취소]</b>를 눌러요.</p>
+          <p class="note">연결 암호: <input type="password" id="web-token" readonly size="34" aria-label="연결 암호" autocomplete="off"> <button id="web-token-show" class="secondary" aria-pressed="false">보기</button> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
+          <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
+          <p class="note" id="web-token-msg" role="status"></p>
+        </details>
+      </div>
+      <div class="card" id="cmd-card"></div>
+      </div>
+      <div class="grp" id="grp-ctl-laptop">
+        <h3 class="grp-t">노트북이 폰을 조종</h3>
+        <p class="grp-d">이 노트북의 키보드·마우스로 폰을 움직이거나, 폰 화면을 이 창에서 봐요.</p>
+      <div class="card" id="uni-card">
+        <h3>노트북 키보드·마우스로 폰 조작 (통합 입력)</h3>
+        <p class="note">노트북 마우스를 화면 가장자리 밖으로 밀면 폰 화면에 가상 커서가 나타나고, 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. 같은 Wi-Fi로 연결된 등록한 폰만 되고, <b>폰에서 허용해야</b> 시작돼요. Windows 노트북만 지원해요.</p>
+        <p class="note warn"><b>긴급 복귀: <span id="uni-chord">Ctrl+Alt+Shift+F12</span></b> — 넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 이 키를 누르면 바로 돌아와요. 폰 연결이 끊겨도 2초 안에 자동으로 돌아와요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="uni-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰을 키보드·마우스로 조작 허용</b> <span id="uni-state" class="note"></span></span>
+        </label>
+        <p class="note">폰 선택: <select id="uni-peer" aria-label="조작할 폰" disabled></select>
+          폰이 노트북의 <select id="uni-side" aria-label="폰 위치" disabled>
+            <option value="right">오른쪽</option><option value="left">왼쪽</option><option value="top">위쪽</option><option value="bottom">아래쪽</option>
+          </select>에 있어요.</p>
+        <button id="uni-start" class="secondary" disabled>시작</button>
+        <button id="uni-stop" class="secondary" hidden>중단하고 노트북으로 돌아오기</button>
+        <p class="note" id="uni-phase" role="status" aria-live="polite"></p>
+        <p class="note" id="uni-msg" role="status"></p>
+        <details class="more"><summary>되는 것과 안 되는 것</summary>
+          <ul class="help-list">
+            <li>되는 것: 커서 이동, 클릭(왼쪽 = 탭), 끌기(손가락 끌기 = 스크롤·스와이프), 휠·가로 스크롤, 클릭한 채 잠깐 기다렸다 끌기(글자 선택), 방향키·Home·End·Delete·Tab, 영문·숫자·기호 입력, 한글(폰이 두벌식으로 조합), 노트북에 복사해 둔 글자를 폰으로 한 번 전달.</li>
+            <li>한/영 전환은 노트북의 <b>한/영 키</b>로 해요(폰 쪽에서 조합해요).</li>
+            <li>안 되는 것: F1~F12 같은 키, 파일 끌어다 놓기, 오른쪽 버튼은 폰의 '뒤로'로만 동작, 마우스를 올려 놓는 효과(호버), 비밀번호 칸·잠금 화면(폰이 막아요).</li>
+            <li>관리자 권한 창, 전체화면 게임·발표 중에는 시작하지 않아요.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="card" id="viewer-card">
+        <h3>폰 화면 보기·조작</h3>
+        <p class="note">같은 Wi-Fi로 연결된 내 폰의 화면을 이 노트북에서 보면서 마우스로 터치하듯 조작해요. 폰에서 한 번 허용(화면 공유 확인 창)을 눌러야 시작돼요. 폰 앱의 접근성 권한이 있어야 조작이 돼요. 창의 오른쪽 위 <b>✕ 종료</b>로 끝내요.</p>
+        <div id="viewer-peers" class="note">연결된 폰이 없어요.</div>
+        <p class="note" id="viewer-msg" role="status"></p>
+      </div>
+      </div>
+      <div class="grp" id="grp-ctl-sound">
+        <h3 class="grp-t">소리</h3>
+        <p class="grp-d">노트북에서 나는 소리를 폰으로 보내요.</p>
+      <div class="card" id="audio-card">
+        <h3>소리 넘겨받기 (노트북 소리를 폰으로)</h3>
+        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 <b>[조종] → 소리 넘겨받기</b>에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
+        <p class="note">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요. 지연 시간은 실기기에서 확인이 필요해요.</p>
+        <label class="switch-row">
+          <input type="checkbox" id="audio-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰의 소리 넘겨받기 허용</b> <span id="audio-state" class="note"></span></span>
+        </label>
+        <p class="note" id="audio-active" role="status" hidden></p>
+        <p class="note" id="audio-last" role="status"></p>
+        <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
+      </div>
+      </div>
+    </section>
+    <section id="tools" class="view" hidden>
+      <h2>도구 허용</h2>
+      <p class="page-sub">폰 앱의 [도구] 탭이 이 노트북에 시키는 일을 허락해요. <b>처음에는 모두 꺼져 있고</b>, 같은 Wi-Fi로 직접 연결된 내 폰만 쓸 수 있어요.</p>
+      <div class="grp" id="grp-tool-state">
+        <h3 class="grp-t">노트북 지키기·상태</h3>
+        <p class="grp-d">지킴이·알림·진단·배터리·집중 모드·지문 열쇠 허용을 한눈에 보고 켜고 꺼요.</p>
+      </div>
+      <div class="grp" id="grp-tool-send">
+        <h3 class="grp-t">폰과 주고받기</h3>
+        <p class="grp-d">웹 페이지·글·그림·알림을 폰과 주고받아요.</p>
       <div class="card" id="edge-card">
         <h3>웹 페이지를 폰으로 보내기</h3>
         <p class="note">Chrome·Edge 창을 마우스로 끌어 <b>화면 오른쪽 끝</b>에 닿게 하고(창이 20% 이상 나가게) 놓으면, 보던 탭의 주소를 폰으로 보내요. 끝에 닿으면 오른쪽에 파란 띠가 보여요. 주소만 보내고 본문·쿠키는 보내지 않아요.</p>
@@ -172,40 +296,6 @@
         <ul id="handoff-recent" class="dev-list"></ul>
         <p id="handoff-recent-empty" class="note">아직 받은 주소가 없어요.</p>
       </div>
-      <div class="card" id="screen-card">
-        <h3>폰이 이 노트북을 보고 조작하게 허용</h3>
-        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요. 폰의 <b>[노트북 화면 보기]</b>, <b>[핸드폰 마우스]</b>, <b>[화면 나누기]</b>가 모두 이 스위치를 써요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="screen-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰이 화면 보기·조작 허용</b> <span id="screen-state" class="note"></span></span>
-        </label>
-        <p class="note" id="screen-active" role="status" hidden></p>
-        <button id="screen-stop" class="secondary" hidden>지금 종료</button>
-      </div>
-      <div class="card" id="web-card">
-        <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
-        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 <b>확장(웹 조작·탭 알리미)</b>을 한 번 설치해야 해요.</p>
-        <p class="note warn"><b>주의:</b> 켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="web-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
-        </label>
-        <p class="note" id="web-ext" role="status"></p>
-        <p class="note" id="web-last" role="status"></p>
-        <details class="more" open><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
-          <ol class="help-list">
-            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
-            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
-            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 설치한 LinkBridge 폴더 안 <b>extension/chromium</b> 폴더를 골라요.</li>
-            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
-            <li>위의 <b>[폰이 웹 페이지 조작 허용]</b> 스위치를 켜요.</li>
-          </ol>
-          <p class="note">크롬이 "개발자 모드 확장 프로그램 사용 중지"를 물으면 <b>[취소]</b>를 눌러요.</p>
-          <p class="note">연결 암호: <input type="password" id="web-token" readonly size="34" aria-label="연결 암호" autocomplete="off"> <button id="web-token-show" class="secondary" aria-pressed="false">보기</button> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
-          <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
-          <p class="note" id="web-token-msg" role="status"></p>
-        </details>
-      </div>
       <div class="card" id="quick-card">
         <h3>폰이 보낸 글·서명 그림 받기</h3>
         <p class="note">폰의 [도구] 탭에서 보낸 글을 <b>클립보드에 넣거나 지금 커서가 있는 곳에 입력</b>하고(받아쓰기·작업 주머니), 폰에 쓴 서명 그림을 <b>클립보드에 넣거나 다운로드\LinkBridge 폴더에 저장</b>해요. 같은 Wi-Fi로 직접 연결된 내 폰만 보낼 수 있어요.</p>
@@ -223,29 +313,21 @@
         <p class="note" id="quick-os" role="status"></p>
         <p class="note" id="quick-last" role="status"></p>
       </div>
-      <div class="card" id="standby-card">
-        <h3>대기 모드 (배터리 아끼기)</h3>
-        <p class="note">켜 두면 이 노트북이 <b>먼저 폰을 계속 찾거나 연결을 다시 시도하지 않아요</b>(주변 검색·재시도 반복을 멈춰 배터리와 네트워크 사용을 줄여요). 폰 앱에서 <b>[연결]</b>을 누르면 폰이 노트북을 불러 연결해요. 기본은 꺼짐이에요.</p>
+      <div class="card" id="notify-card">
+        <h3>폰 알림 받기</h3>
+        <p class="note">폰에 뜬 알림이 이 노트북 화면 오른쪽 아래에 잠깐 떠요(7초). 어떤 앱을 보낼지는 <b>폰 앱 설정 → 폰 알림을 노트북에 보여 주기</b>에서 정해요. 인증번호·금융 앱 알림은 폰이 보내지 않고, 카톡 같은 메신저는 기본으로 앱 이름만 와요.</p>
         <label class="switch-row">
-          <input type="checkbox" id="standby-switch" role="switch">
-          <span class="switch-label"><b>대기 모드 사용</b> <span id="standby-state" class="note"></span></span>
+          <input type="checkbox" id="notify-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
         </label>
-        <p class="note" id="standby-wol" role="status"></p>
-        <p class="note">노트북이 <b>완전히 잠들었을 때</b>는 폰이 Wake-on-LAN(깨우기 신호)을 시도해요. 이건 <b>노트북 하드웨어·BIOS 설정·Windows 설정(네트워크 어댑터의 "매직 패킷으로 깨우기")·유선/무선 여부</b>에 따라 안 될 수 있고 <b>보장되지 않아요</b>(특히 무선 Wi-Fi는 대부분 안 돼요). 깨우지 못하면 폰에 이유가 보여요. 깨우기용 MAC 주소는 같은 Wi-Fi로 연결된 내 폰에게만 알려요.</p>
+        <p class="note">받은 알림(최근 20개): <b>[닫기]</b>를 누르면 폰에서도 닫혀요(폰 앱에서 '노트북에서 닫기 동기화'를 켠 경우). 폰에서 닫은 알림은 여기서도 사라져요. 카톡 같은 알림에 <b>답장 칸</b>이 보이면, 폰에서 '노트북에서 답장 허용'을 켜 둔 경우에만 보낸 글이 폰에서 전송돼요(앱마다 안 될 수 있어요).</p>
+        <div id="notify-items"></div>
+        <p class="note" id="notify-reply-msg" role="status"></p>
       </div>
-      <div class="card" id="cmd-card"></div>
-      <div class="card" id="audio-card">
-        <h3>소리 넘겨받기 (노트북 소리를 폰으로)</h3>
-        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 <b>[도구] → 소리 넘겨받기</b>에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
-        <p class="note">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요. 지연 시간은 실기기에서 확인이 필요해요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="audio-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰의 소리 넘겨받기 허용</b> <span id="audio-state" class="note"></span></span>
-        </label>
-        <p class="note" id="audio-active" role="status" hidden></p>
-        <p class="note" id="audio-last" role="status"></p>
-        <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
       </div>
+      <div class="grp" id="grp-tool-files">
+        <h3 class="grp-t">파일·찾기·보호</h3>
+        <p class="grp-d">내 폴더를 찾고, 과제 버전을 지키고, 임시로 파일을 받아요.</p>
       <div class="card" id="vault-card">
         <h3>과제 안전 금고 (폰에 이전 버전 보관)</h3>
         <p class="note">내가 고른 <b>폴더 하나</b>의 파일(<b>20 MiB 이하</b>)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>이 노트북의 앱 데이터 폴더(고른 폴더 밖)</b>와 <b>폰 앱 안</b>에 보관해요(파일마다 최대 30개, 오래된 것부터 지우고 폰에서 [고정]한 버전은 남겨요). 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 폰이 모두 받아 가요. 폰의 [도구] 탭에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
@@ -258,52 +340,29 @@
         <p class="note" id="vault-info" role="status"></p>
         <p class="note" id="vault-msg" role="status"></p>
       </div>
-      <div class="card" id="uni-card">
-        <h3>노트북 키보드·마우스로 폰 조작 (통합 입력)</h3>
-        <p class="note">노트북 마우스를 화면 가장자리 밖으로 밀면 폰 화면에 가상 커서가 나타나고, 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. 같은 Wi-Fi로 연결된 등록한 폰만 되고, <b>폰에서 허용해야</b> 시작돼요. Windows 노트북만 지원해요.</p>
-        <p class="note warn"><b>긴급 복귀: <span id="uni-chord">Ctrl+Alt+Shift+F12</span></b> — 넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 이 키를 누르면 바로 돌아와요. 폰 연결이 끊겨도 2초 안에 자동으로 돌아와요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="uni-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰을 키보드·마우스로 조작 허용</b> <span id="uni-state" class="note"></span></span>
-        </label>
-        <p class="note">폰 선택: <select id="uni-peer" aria-label="조작할 폰" disabled></select>
-          폰이 노트북의 <select id="uni-side" aria-label="폰 위치" disabled>
-            <option value="right">오른쪽</option><option value="left">왼쪽</option><option value="top">위쪽</option><option value="bottom">아래쪽</option>
-          </select>에 있어요.</p>
-        <button id="uni-start" class="secondary" disabled>시작</button>
-        <button id="uni-stop" class="secondary" hidden>중단하고 노트북으로 돌아오기</button>
-        <p class="note" id="uni-phase" role="status" aria-live="polite"></p>
-        <p class="note" id="uni-msg" role="status"></p>
-        <details class="more"><summary>되는 것과 안 되는 것</summary>
-          <ul class="help-list">
-            <li>되는 것: 커서 이동, 클릭(왼쪽 = 탭), 끌기(손가락 끌기 = 스크롤·스와이프), 휠·가로 스크롤, 클릭한 채 잠깐 기다렸다 끌기(글자 선택), 방향키·Home·End·Delete·Tab, 영문·숫자·기호 입력, 한글(폰이 두벌식으로 조합), 노트북에 복사해 둔 글자를 폰으로 한 번 전달.</li>
-            <li>한/영 전환은 노트북의 <b>한/영 키</b>로 해요(폰 쪽에서 조합해요).</li>
-            <li>안 되는 것: F1~F12 같은 키, 파일 끌어다 놓기, 오른쪽 버튼은 폰의 '뒤로'로만 동작, 마우스를 올려 놓는 효과(호버), 비밀번호 칸·잠금 화면(폰이 막아요).</li>
-            <li>관리자 권한 창, 전체화면 게임·발표 중에는 시작하지 않아요.</li>
-          </ul>
-        </details>
       </div>
-      <div class="card" id="notify-card">
-        <h3>폰 알림 받기</h3>
-        <p class="note">폰에 뜬 알림이 이 노트북 화면 오른쪽 아래에 잠깐 떠요(7초). 어떤 앱을 보낼지는 <b>폰 앱 설정 → 폰 알림을 노트북에 보여 주기</b>에서 정해요. 인증번호·금융 앱 알림은 폰이 보내지 않고, 카톡 같은 메신저는 기본으로 앱 이름만 와요.</p>
-        <label class="switch-row">
-          <input type="checkbox" id="notify-switch" role="switch" disabled>
-          <span class="switch-label"><b>폰 알림 보여 주기</b> <span id="notify-state" class="note"></span></span>
-        </label>
-        <p class="note">받은 알림(최근 20개): <b>[닫기]</b>를 누르면 폰에서도 닫혀요(폰 앱에서 '노트북에서 닫기 동기화'를 켠 경우). 폰에서 닫은 알림은 여기서도 사라져요. 카톡 같은 알림에 <b>답장 칸</b>이 보이면, 폰에서 '노트북에서 답장 허용'을 켜 둔 경우에만 보낸 글이 폰에서 전송돼요(앱마다 안 될 수 있어요).</p>
-        <div id="notify-items"></div>
-        <p class="note" id="notify-reply-msg" role="status"></p>
+      <div class="grp" id="grp-tool-work">
+        <h3 class="grp-t">작업 정리</h3>
+        <p class="grp-d">열어 둔 창·사이트를 저장하고 복원해요.</p>
       </div>
-      <div class="card" id="viewer-card">
-        <h3>폰 화면 보기·조작</h3>
-        <p class="note">같은 Wi-Fi로 연결된 내 폰의 화면을 이 노트북에서 보면서 마우스로 터치하듯 조작해요. 폰에서 한 번 허용(화면 공유 확인 창)을 눌러야 시작돼요. 폰 앱의 접근성 권한이 있어야 조작이 돼요. 창의 오른쪽 위 <b>✕ 종료</b>로 끝내요.</p>
-        <div id="viewer-peers" class="note">연결된 폰이 없어요.</div>
-        <p class="note" id="viewer-msg" role="status"></p>
+    </section>
+    <section id="security" class="view" hidden>
+      <h2>보안·기록</h2>
+      <p class="page-sub">지금 켜진 위험한 허용을 확인하고, 폰 지문 승인과 최근 기록을 봐요.</p>
+      <div class="card sum" id="danger-summary" role="status" aria-live="polite"></div>
+      <div class="grp" id="grp-sec-approve">
+        <h3 class="grp-t">폰 지문 승인</h3>
+        <p class="grp-d">위험한 동작을 실행하기 전에 폰 지문 승인을 거치게 해요.</p>
+      </div>
+      <div class="grp" id="grp-sec-log">
+        <h3 class="grp-t">최근 동작·승인 기록</h3>
+        <p class="grp-d">지킴이 경보, 감시, 승인 요청과 결과예요. 내용은 남기지 않아요. 글과 명령 실행 기록은 [조종 허용]의 글과 명령 카드에 있어요.</p>
       </div>
     </section>
 
     <section id="settings" class="view" hidden>
-      <h2>설정</h2>
+      <h2>설정·고급</h2>
+      <p class="page-sub">테마·자동 시작·인터넷 연결 같은 기본 설정과, 개발용 시험 도구예요.</p>
       <label class="row"><span>테마</span>
         <select id="theme">
           <option value="auto">시스템 설정 따름</option>
@@ -433,5 +492,6 @@
 <script src="cmd.js"></script>
 <script src="capsule.js"></script>
 <script src="batchc.js"></script>
+<script src="layout.js"></script>
 </body>
 </html>
