@@ -56,5 +56,8 @@ fun ToolsScreen() {
         // ── 구역 BB: 배치 B (연결 주치의, 발표 코치, 휙 던지기, 책상 스티커, 책상 두드리기, 소음 감지) — 한 블록
         app.linkbridge.ui.tools.BatchBSection()
         // ── /구역 BB
+        // ── 구역 F: 글과 명령 (폰이 친 명령을 노트북이 실행, 규격 2.21)
+        app.linkbridge.ui.tools.CmdCard()
+        // ── /구역 F
     }
 }

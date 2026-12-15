@@ -128,6 +128,14 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.LinkBridge" />
 
+        <!-- 글과 명령: 폰에서 친 명령을 노트북이 실행(노트북이 `cmd`를 알릴 때만 다이얼에 나타남) -->
+        <activity
+            android:name=".CmdActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.LinkBridge" />
+
         <!-- 지문 열쇠: 노트북 앱의 승인 요청을 보여 주고 지문(BiometricPrompt)으로 승인한다. 잠금 화면 위에도 뜬다. -->
         <activity
             android:name=".ToolsApprovalActivity"

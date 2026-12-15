@@ -102,6 +102,8 @@ impl Allow {
             ApprovalAction::UniStart => self.need_uni,
             ApprovalAction::QuickReceive => self.need_quick,
             ApprovalAction::GuardOff => self.need_guard_off,
+            // 글과 명령 실행은 자기 승인 절차(`cmd.rs`)가 `request_phone`으로 직접 요청한다(이 스위치와 무관).
+            ApprovalAction::Cmd => false,
         }
     }
 }
@@ -116,6 +118,8 @@ pub enum ApprovalAction {
     UniStart,
     QuickReceive,
     GuardOff,
+    /// 폰이 보낸 명령 실행(글과 명령 실행, 규격 2.21).
+    Cmd,
 }
 
 impl ApprovalAction {
@@ -128,6 +132,7 @@ impl ApprovalAction {
             ApprovalAction::UniStart => "uni_start",
             ApprovalAction::QuickReceive => "quick_receive",
             ApprovalAction::GuardOff => "guard_off",
+            ApprovalAction::Cmd => "cmd",
         }
     }
 
@@ -140,6 +145,7 @@ impl ApprovalAction {
             ApprovalAction::UniStart => "통합 입력 시작",
             ApprovalAction::QuickReceive => "폰이 보낸 글·서명 받기",
             ApprovalAction::GuardOff => "노트북 지킴이 해제",
+            ApprovalAction::Cmd => "폰이 보낸 명령 실행",
         }
     }
 }
@@ -207,13 +213,14 @@ impl ToolsStore for NullStore {
     }
 }
 
-const ACTIONS: [ApprovalAction; 6] = [
+const ACTIONS: [ApprovalAction; 7] = [
     ApprovalAction::Test,
     ApprovalAction::Kill,
     ApprovalAction::VaultRestore,
     ApprovalAction::UniStart,
     ApprovalAction::QuickReceive,
     ApprovalAction::GuardOff,
+    ApprovalAction::Cmd,
 ];
 
 struct End {
@@ -2033,6 +2040,27 @@ impl ToolsService {
                 match d {
                     Some(d) => Err((o, d)),
                     // 요청이 만들어진 뒤 보내기에 실패해 이미 `done`을 꺼낸 경우는 없다(여기서는 항상 Some).
+                    None => Err((o, Box::new(|_| {}))),
+                }
+            }
+        }
+    }
+
+    /// 폰 지문 승인을 **"승인 필요" 스위치와 상관없이** 직접 요청한다(글과 명령 실행처럼 자기 승인 절차를 가진 기능용).
+    /// 지문 열쇠 허용이 꺼져 있거나 다른 승인을 기다리는 중이면 `Err((이유, done))`. 성공하면 `Ok(요청 번호)`이고 `done`은 정확히 한 번 불린다.
+    pub fn request_phone(
+        &self,
+        device: &str,
+        action: ApprovalAction,
+        detail: &str,
+        done: Done,
+    ) -> Result<String, (Outcome, Done)> {
+        match self.create_approval(device, action, action.title(), detail, None, Some(done)) {
+            Ok(id) => Ok(id),
+            Err((o, d)) => {
+                self.log_approval(action.key(), o);
+                match d {
+                    Some(d) => Err((o, d)),
                     None => Err((o, Box::new(|_| {}))),
                 }
             }

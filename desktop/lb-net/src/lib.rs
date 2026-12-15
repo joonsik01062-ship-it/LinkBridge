@@ -5,6 +5,7 @@
 pub mod appstore;
 pub mod audio_cast;
 pub mod cert;
+pub mod cmd;
 pub mod edge_drag;
 pub mod layout;
 pub mod link;

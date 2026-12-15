@@ -116,6 +116,9 @@ pub enum MsgType {
     /// 조건 예약(제작팀 Z): 폰 -> 노트북 추가·목록·삭제, 노트북 -> 폰 목록·발동 알림.
     SchedCmd = 0x0A61,
     SchedState = 0x0A62,
+    /// 글과 명령 실행(규격 2.21, 직접 연결만, features `cmd`): 폰 -> 노트북 요청, 노트북 -> 폰 상태·결과.
+    CmdReq = 0x0D01,
+    CmdState = 0x0D02,
     /// 통합 입력(노트북 키보드·마우스로 폰 조종, 규격 2.11): 직접 연결만.
     UniStart = 0x0801,
     UniAccept = 0x0802,
@@ -221,6 +224,8 @@ impl MsgType {
             0x0A53 => ApprovalCancel,
             0x0A61 => SchedCmd,
             0x0A62 => SchedState,
+            0x0D01 => CmdReq,
+            0x0D02 => CmdState,
             0x0801 => UniStart,
             0x0802 => UniAccept,
             0x0803 => UniFocus,

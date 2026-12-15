@@ -37,6 +37,8 @@ mod toast;
 pub use toast::{toast_read, toast_write, TOAST_SUPPORTED};
 /// 조건 예약용 지역 시각·전체 CPU 시간.
 mod clock;
+/// 글과 명령 실행(규격 2.21)용 프로세스 실행기: 시간 제한·출력 상한·취소·관리자 거절.
+pub mod cmdrun;
 pub use clock::{cpu_times, local_time, CpuTimes, LocalTime};
 pub use sys::{
     close_process_windows, list_processes, lock_workstation, power_status, terminate_process,

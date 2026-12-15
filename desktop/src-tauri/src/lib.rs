@@ -18,6 +18,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 mod audio;
+mod cmd;
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
@@ -59,6 +60,7 @@ struct PairApp {
     vault: Arc<lb_net::vault::VaultService>,
     /// 노트북 지킴이·상태 기능(제작팀 B). 허용 스위치는 모두 기본 꺼짐.
     tools_b: Arc<lb_net::tools_b::ToolsService>,
+    cmd: Arc<lb_net::cmd::CmdService>,
     /// 노트북 키보드·마우스로 폰 조작(통합 입력, 기본 꺼짐).
     uni: Arc<lb_net::uni::UniService>,
     /// 필요할 때만 켜기: 대기 모드(기본 꺼짐).
@@ -291,6 +293,8 @@ struct Settings {
     vault_root: String,
     /// 제작팀 B 도구 허용 스위치(지킴이·끝나면 알림·진단·배터리·집중·지문 열쇠). 기본 모두 꺼짐.
     tools_b: lb_net::tools_b::Allow,
+    /// 글과 명령 실행(규격 2.21): 켜짐(기본 꺼짐)·방식·승인 방법·등록 명령.
+    cmd: lb_net::cmd::CmdConfig,
     /// 노트북 키보드·마우스로 폰을 조작하도록 허용(통합 입력). 기본 꺼짐.
     uni_enabled: bool,
     /// 폰이 노트북의 어느 쪽에 놓여 있는지(`left`·`right`·`top`·`bottom`).
@@ -316,6 +320,7 @@ impl Default for Settings {
             vault_enabled: false,
             vault_root: String::new(),
             tools_b: lb_net::tools_b::Allow::default(),
+            cmd: lb_net::cmd::CmdConfig::default(),
             uni_enabled: false,
             uni_side: "right".to_string(),
             standby_enabled: false,
@@ -1003,6 +1008,7 @@ fn shutdown_all(handle: &AppHandle) {
         p.viewer.svc.stop("user");
         // 집중 중이면 풀고, 운영체제 알림 설정을 원래대로 되돌린다.
         p.tools_b.shutdown();
+        p.cmd.stop_all();
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
@@ -1109,11 +1115,20 @@ pub fn run() {
                     .as_ref()
                     .and_then(|p| p.parent().map(|d| d.to_path_buf())),
             );
+            let cmd = cmd::start(
+                app.handle().clone(),
+                link.settings().cmd,
+                tools_b.clone(),
+                link.settings_path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf())),
+            );
             let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let standby =
                 standby::new_service(app.handle().clone(), link.settings().standby_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 tools_b::handler(&tools_b),
+                cmd::handler(&cmd),
                 web::handler(&web),
                 // 지문 승인 문(허용 스위치 "폰 지문 승인 필요"를 고른 동작만 폰 승인을 기다린다).
                 tools_b::gate_quick(&tools_b, quick::handler(&quick), &quick),
@@ -1143,6 +1158,7 @@ pub fn run() {
                 audio,
                 vault,
                 tools_b,
+                cmd,
                 uni,
                 standby,
                 toasts,
@@ -1270,6 +1286,16 @@ pub fn run() {
         tools_b::tools_b_focus_end,
         tools_b::tools_b_approval_test,
         tools_b::tools_b_approval_cancel,
+        cmd::cmd_state,
+        cmd::cmd_set_enabled,
+        cmd::cmd_set_mode,
+        cmd::cmd_set_via,
+        cmd::cmd_set_shell,
+        cmd::cmd_set_timeout,
+        cmd::cmd_set_registered,
+        cmd::cmd_decide,
+        cmd::cmd_stop,
+        cmd::cmd_clear_audit,
         uni::uni_state,
         uni::uni_set_enabled,
         uni::uni_start,
@@ -1342,6 +1368,16 @@ pub fn run() {
         tools_b::tools_b_focus_end,
         tools_b::tools_b_approval_test,
         tools_b::tools_b_approval_cancel,
+        cmd::cmd_state,
+        cmd::cmd_set_enabled,
+        cmd::cmd_set_mode,
+        cmd::cmd_set_via,
+        cmd::cmd_set_shell,
+        cmd::cmd_set_timeout,
+        cmd::cmd_set_registered,
+        cmd::cmd_decide,
+        cmd::cmd_stop,
+        cmd::cmd_clear_audit,
         uni::uni_state,
         uni::uni_set_enabled,
         uni::uni_start,

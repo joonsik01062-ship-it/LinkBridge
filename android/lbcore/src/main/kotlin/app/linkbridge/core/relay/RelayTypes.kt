@@ -145,6 +145,7 @@ object RelayRoutes {
         MsgType.POWER_CMD, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_STATE, MsgType.FOCUS_CTL,
         MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_DECISION, MsgType.APPROVAL_CANCEL,
         MsgType.SCHED_CMD, MsgType.SCHED_STATE, // 조건 예약(제작팀 Z): 직접 연결만
+        MsgType.CMD_REQ, MsgType.CMD_STATE, // 글과 명령 실행(규격 2.21): 직접 연결만, 절대 중계 금지
         MsgType.UNI_START, MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP, // 통합 입력(규격 2.11): 직접 연결만
         MsgType.STANDBY_STATE, MsgType.STANDBY_CMD, MsgType.SCREEN_ACK, // 대기 모드(MAC 주소 포함)·화면 수신확인: 직접 연결만
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,

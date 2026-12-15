@@ -64,6 +64,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         val need = when {
             className.endsWith("LayoutActivity") -> "layout"
             className.endsWith("WebControlActivity") -> "web"
+            className.endsWith("CmdActivity") -> "cmd"
             else -> return true
         }
         val d = device ?: return false
@@ -203,6 +204,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             *futureItems(),
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
+            DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", "app.linkbridge.CmdActivity"),
             DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { cycleSpeed() }),
             DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, { rotateScreen() }, keepOpen = false),
             DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }, keepOpen = false),

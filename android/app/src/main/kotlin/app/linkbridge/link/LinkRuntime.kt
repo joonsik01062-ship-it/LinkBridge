@@ -482,6 +482,7 @@ object LinkRuntime {
             }
             VaultClient.ensureTicker(app)
             ToolsBHub.start(app)
+            CmdClient.start(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
                     t in LinkFrames.NOTIF_SYNC_IN -> { if (!h.isResponse) NotificationMirrorService.onPeerFrame(app, t, b) { r -> manager.sendFrame(id, MsgType.NOTIFICATION_REPLY, r, response = true) }; true }
@@ -489,6 +490,7 @@ object LinkRuntime {
                     t == MsgType.STANDBY_STATE -> { WakeRuntime.onState(app, id, b); true }
                     t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
+                    t in LinkFrames.CMD_IN -> { CmdClient.onFrame(id, t, b); true }
                     t in LinkFrames.UNI -> UniInput.onFrame(app, id, t, b)
                     t == MsgType.INPUT_EVENT && UniInput.onInputFrame(app, id, b) -> true // 통합 입력 세션의 입력은 여기서 가져간다
                     t == MsgType.SCREEN_START_REQUEST || t == MsgType.INPUT_EVENT -> ScreenSource.onFrame(app, id, t, b)
