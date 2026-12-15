@@ -23,6 +23,10 @@
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
     <!-- 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 소켓을 와이파이 네트워크에 묶고, 와이파이 변화를 지켜보기 위해(상시 연결 서비스·실험 화면) -->
+    <!-- 배치 B: 책상 마법 스티커(NFC 읽기, 하드웨어 없는 폰도 설치 가능), 발표 코치·타이머 진동 -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />

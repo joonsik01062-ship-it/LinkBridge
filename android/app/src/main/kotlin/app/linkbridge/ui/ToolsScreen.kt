@@ -49,5 +49,9 @@ fun ToolsScreen() {
         // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
         app.linkbridge.ui.tools.UniInputCard()
         // ── /구역 E
+
+        // ── 구역 BB: 배치 B (연결 주치의, 발표 코치, 휙 던지기, 책상 스티커, 책상 두드리기, 소음 감지) — 한 블록
+        app.linkbridge.ui.tools.BatchBSection()
+        // ── /구역 BB
     }
 }
