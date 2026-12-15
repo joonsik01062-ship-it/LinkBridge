@@ -62,6 +62,8 @@ object WakeRuntime {
         }
     }
 
+    private val looping: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     /** [연결] 버튼. 이미 진행 중이면 무시한다. */
     fun wake(c: Context, deviceId: String) {
         val app = c.applicationContext
@@ -72,8 +74,9 @@ object WakeRuntime {
         val first = synchronized(m) { m.start(now, wifiAvailable(app), mac != null) }
         setText(id, m.text())
         if (!m.active) return
+        if (!looping.add(id)) return // 이미 이 기기의 연결 루프가 돌고 있다: 스레드를 또 만들지 않는다
         LinkRuntime.ensureStarted(app) // 서비스가 꺼져 있으면 켠다
-        val t = Thread({ loop(app, id, m, first) }, "lb-wake")
+        val t = Thread({ try { loop(app, id, m, first) } finally { looping.remove(id) } }, "lb-wake")
         t.isDaemon = true; t.start()
     }
 

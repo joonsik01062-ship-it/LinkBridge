@@ -489,14 +489,12 @@ private fun StickerCard(timer: PhoneTimer) {
 
     fun save(l: List<Stickers.Sticker>) { list = l; prefs(ctx).edit().putString("stickers", Stickers.encode(l)).apply() }
 
+    // 스티커는 남이 붙여 둔 것을 대는 일이 있어, 주소를 열기 전에 항상 한 번 확인한다.
+    var confirmOpen by remember { mutableStateOf<Stickers.Sticker?>(null) }
+
     fun run(s: Stickers.Sticker, starting: Boolean) {
         when (s.kind) {
-            Stickers.Kind.OPEN_URL -> {
-                val r = LinkRuntime.reachable().firstOrNull()
-                if (r == null) { msg = "「${s.label}」: 연결된 노트북이 없어요."; return }
-                msg = "「${s.label}」: 노트북에 열기를 요청했어요…"
-                LinkRuntime.sendPageHandoffAsync(r.deviceId, s.arg) { res -> mainHandler.post { msg = "「${s.label}」: " + HandoffMessages.text(ctx, res) } }
-            }
+            Stickers.Kind.OPEN_URL -> confirmOpen = s
             Stickers.Kind.TIMER -> {
                 if (starting) { timer.start(s.arg.toIntOrNull() ?: 25, s.label); msg = "「${s.label}」 타이머를 시작했어요. 같은 스티커를 다시 대면 끝나요." }
                 else { timer.stop(); msg = "「${s.label}」 타이머를 끝냈어요." }
@@ -517,6 +515,26 @@ private fun StickerCard(timer: PhoneTimer) {
         }
     }
 
+    confirmOpen?.let { st ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmOpen = null },
+            title = { Text("「${st.label}」 주소를 열까요?") },
+            text = { Text("노트북에서 이 주소를 열어요.\n${st.arg}") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmOpen = null
+                    val r = LinkRuntime.reachable().firstOrNull()
+                    if (r == null) { msg = "「${st.label}」: 연결된 노트북이 없어요." }
+                    else {
+                        msg = "「${st.label}」: 노트북에 열기를 요청했어요…"
+                        LinkRuntime.sendPageHandoffAsync(r.deviceId, st.arg) { res -> mainHandler.post { msg = "「${st.label}」: " + HandoffMessages.text(ctx, res) } }
+                    }
+                }, modifier = Modifier.minTouch()) { Text("열기") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmOpen = null }, modifier = Modifier.minTouch()) { Text("취소") } },
+        )
+    }
+
     fun onKey(key: String?) {
         if (key == null) { msg = "읽을 수 없는 스티커예요(이 NFC는 읽을 때마다 번호가 바뀌는 종류일 수 있어요)."; return }
         val reg = registering
@@ -535,7 +553,7 @@ private fun StickerCard(timer: PhoneTimer) {
         }
     }
 
-    // NFC 읽기: 켜 둔 동안, 이 화면이 보일 때만
+    // NFC 읽기: 켜 둔 동안, 도구 탭에 있을 때(카드를 접어도 계속)
     DisposableEffect(reading, nfc != null && nfc.isEnabled) {
         if (reading && activity != null && nfc != null && nfc.isEnabled) {
             nfc.enableReaderMode(activity, { tag -> val k = Stickers.keyForNfc(tag.id); mainHandler.post { onKey(k) } },
@@ -562,7 +580,7 @@ private fun StickerCard(timer: PhoneTimer) {
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Switch(checked = reading, onCheckedChange = { reading = it })
-                    Text("NFC 읽기 켜기(이 화면이 보일 때만)", style = MaterialTheme.typography.bodyMedium)
+                    Text("NFC 읽기 켜기(도구 탭에 있는 동안 동작해요. 카드를 접어도 계속 읽고, 다른 탭으로 가면 멈춰요. 위 띠에서 끌 수 있어요)", style = MaterialTheme.typography.bodyMedium)
                 }
                 if (reading) Indicator("NFC 읽는 중")
             }
@@ -658,7 +676,7 @@ private fun KnockCard(timer: PhoneTimer) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = on, onCheckedChange = { on = it; if (it) { last = null; msg = null } })
-            Text("두드림 감지 켜기(이 화면이 보일 때만)", style = MaterialTheme.typography.bodyMedium)
+            Text("두드림 감지 켜기(도구 탭에 있는 동안 동작해요. 카드를 접어도 계속 감지하고, 다른 탭으로 가면 멈춰요. 위 띠에서 끌 수 있어요)", style = MaterialTheme.typography.bodyMedium)
         }
         if (on) Indicator("가속도 센서 켜짐 (값은 저장하지 않아요)")
         last?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary) }
@@ -720,7 +738,7 @@ private fun NoiseCard() {
                 if (!want) { on = false; suggest = false }
                 else requestPerm(listOf(Manifest.permission.RECORD_AUDIO)) { ok -> if (ok) { on = true; err = null; note = null; suggest = false } else err = "마이크 권한이 없어서 쓸 수 없어요. 앱 설정에서 허용해 주세요." }
             })
-            Text("소음 감지 켜기(이 화면이 보일 때만)", style = MaterialTheme.typography.bodyMedium)
+            Text("소음 감지 켜기(도구 탭에 있는 동안 동작해요. 카드를 접어도 계속 재고, 다른 탭으로 가면 멈춰요. 위 띠에서 끌 수 있어요)", style = MaterialTheme.typography.bodyMedium)
         }
         Text("시끄럽다고 볼 기준 ${thr.toInt()}", style = MaterialTheme.typography.bodyMedium)
         Slider(value = thr, onValueChange = { thr = it.toInt().toFloat(); prefs(ctx).edit().putInt("noise_thr", thr.toInt()).apply() }, valueRange = 30f..75f, enabled = !on)

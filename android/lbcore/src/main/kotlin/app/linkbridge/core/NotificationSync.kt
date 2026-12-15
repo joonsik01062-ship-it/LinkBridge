@@ -50,10 +50,19 @@ object NotificationSync {
         private val sent = object : LinkedHashMap<String, Entry>(64, 0.75f, false) {
             override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Entry>?) = size > REGISTRY_CAP
         }
-        private val peerDismissed = HashSet<String>()
+        /** 상대가 시켜서 닫는 중인 키. 닫힘 신호가 끝내 안 와도 쌓이지 않게 장부와 같은 상한을 둔다. */
+        private val peerDismissed = object : LinkedHashSet<String>() {
+            override fun add(element: String): Boolean {
+                val r = super.add(element)
+                while (size > REGISTRY_CAP) remove(first())
+                return r
+            }
+        }
         private val times = ArrayDeque<Long>()
 
-        @Synchronized fun recordSent(key: String, canReply: Boolean) { sent[key] = Entry(canReply) }
+        /** 다시 올라온 알림은 새 알림이다: 이전 "상대가 닫는 중" 표시가 남아 있으면 지운다. */
+        @Synchronized fun recordSent(key: String, canReply: Boolean) { sent[key] = Entry(canReply); peerDismissed.remove(key) }
+        @Synchronized fun peerDismissPending(): Int = peerDismissed.size
         @Synchronized fun known(key: String) = key in sent
         @Synchronized fun canReply(key: String) = sent[key]?.canReply == true
 

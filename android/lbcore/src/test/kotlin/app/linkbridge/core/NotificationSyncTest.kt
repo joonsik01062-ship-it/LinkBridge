@@ -52,6 +52,15 @@ class NotificationSyncTest {
         assertFalse(g.markPeerDismiss("unknown"))
     }
 
+    @Test fun peerDismissMarksAreBoundedAndClearedOnRepost() {
+        val g = NotificationSync.Registry()
+        for (i in 0 until 400) { g.recordSent("k$i", false); g.markPeerDismiss("k$i") }
+        assertTrue(g.peerDismissPending() <= NotificationSync.REGISTRY_CAP)
+        g.recordSent("again", false); g.markPeerDismiss("again")
+        g.recordSent("again", false) // 다시 올라온 알림
+        assertTrue(g.onRemoved("again")) // 새 알림이라 닫힘을 노트북에 알린다
+    }
+
     @Test fun replyVerdicts() {
         val g = NotificationSync.Registry()
         g.recordSent("r", true); g.recordSent("n", false)
