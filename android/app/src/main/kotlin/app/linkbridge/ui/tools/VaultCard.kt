@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -163,7 +166,7 @@ private fun VersionRow(
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onPreview, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(if (showPreview) "접기" else "미리보기") }
             TextButton(onClick = onRestore, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("복원") }
             TextButton(onClick = onPin, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(if (v.pinned) "고정 해제" else "고정") }

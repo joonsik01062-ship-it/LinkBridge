@@ -1,67 +1,211 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import app.linkbridge.core.FindMessages
+import app.linkbridge.core.CapsuleMessages
+import app.linkbridge.core.PageHandoff
+import app.linkbridge.core.QuickMessages
+import app.linkbridge.core.ToolFilter
+import app.linkbridge.core.ToolsBMessages
+import app.linkbridge.core.VaultMessages
+import app.linkbridge.link.LinkRuntime
+import app.linkbridge.ui.tools.*
+
+private const val TOOL_WHERE = "도구 허용"
+private val QUICK = Need(listOf(QuickMessages.FEATURE_FILE, QuickMessages.FEATURE_CLIP), "폰이 보낸 글·그림 받기", TOOL_WHERE)
+private val HANDOFF = Need(listOf(PageHandoff.FEATURE), "폰에서 넘긴 페이지 받기", TOOL_WHERE, needsDirect = false)
+private val CAPSULE = Need(listOf(CapsuleMessages.FEATURE), "폰이 창 제목·사이트 주소를 읽고 저장하도록 허용", TOOL_WHERE)
+private fun toolB(feature: String, name: String) = Need(listOf(feature), name, TOOL_WHERE)
+
+/** 노트북이 폰에 허용했는지 한눈에 보는 목록(이름, 노트북이 알리는 기능 이름). */
+private val ALLOW_CHIPS = listOf(
+    "지킴이" to ToolsBMessages.F_GUARD,
+    "끝나면 알림" to ToolsBMessages.F_WATCH,
+    "진단" to ToolsBMessages.F_PERF,
+    "배터리" to ToolsBMessages.F_POWER,
+    "조건 예약" to ToolsBMessages.F_SCHED,
+    "집중 모드" to ToolsBMessages.F_FOCUS,
+    "지문 열쇠" to ToolsBMessages.F_APPROVE,
+    "글·그림 받기" to QuickMessages.FEATURE_CLIP,
+    "안전 금고" to VaultMessages.FEATURE,
+    "자료 찾기" to FindMessages.FEATURE_FIND,
+    "화면 조준" to FindMessages.FEATURE_SNAP,
+    "창 읽기" to CapsuleMessages.FEATURE,
+)
 
 /**
- * "도구" 탭: 노트북 조종이 아닌 연동 기능들(규격 밖 아이디어 목록 4~43번). 조종 기능은 [TransferScreen]에 둔다.
- * 각 기능 묶음은 자기 구역에만 카드를 추가한다(병합 충돌을 줄이기 위해 구역을 나눴다). 카드는 별도 파일의 `@Composable` 한 개.
+ * "도구" 탭. 조종이 아닌 연동 기능을 6개 묶음으로 나눠 접어 두고, 한 번에 한 묶음·한 기능만 펼친다.
+ * 맨 위: 폰 타이머(돌 때만), 노트북 허용 현황, 찾기 상자, 자주 쓰는 기능. 기능 카드 자체는 기존 것을 그대로 쓴다.
  */
 @Composable
 fun ToolsScreen() {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text("도구", style = MaterialTheme.typography.headlineMedium)
-        Text("노트북을 조종하지 않는 연동 기능이에요. 노트북과 연결된 상태에서 써요.", style = MaterialTheme.typography.bodyMedium)
+    val ctx = LocalContext.current
+    var openCat by rememberSaveable { mutableStateOf<String?>(null) }
+    var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
 
-        // ── 구역 A: 빠른 전달 (열기·검색, 작업 주머니, 서명, 받아쓰기)
-        app.linkbridge.ui.tools.OpenSearchCard()
-        app.linkbridge.ui.tools.PocketCard()
-        app.linkbridge.ui.tools.SignatureCard()
-        app.linkbridge.ui.tools.DictationCard()
-        // ── /구역 A
+    val cats = listOf(
+        HubCategory(
+            "send", "노트북에 보내기", "글·주소·그림·파일을 노트북으로 보내요.",
+            listOf(
+                HubEntry("pagesend", "웹 페이지 주소 보내기", "보던 페이지 주소를 노트북 브라우저로 넘겨요.", "링크 url 이어보기 핸드오프", HANDOFF) { PageSendCard() },
+                HubEntry("opensearch", "노트북에서 열기·검색", "주소나 검색어를 노트북 새 탭으로 열어요.", "검색 브라우저 열기", HANDOFF) { OpenSearchCard() },
+                HubEntry("pocket", "작업 주머니", "글·링크·그림을 담아 두고 노트북으로 보내요.", "클립보드 복사 붙여넣기 메모", QUICK) { PocketCard() },
+                HubEntry("dictation", "속삭임 받아쓰기", "말한 내용을 노트북 커서 자리에 글로 넣어요.", "음성 받아쓰기 입력 마이크", QUICK) { DictationCard() },
+                HubEntry("signature", "손 서명 배달", "손으로 쓴 서명을 노트북 문서에 붙여넣어요.", "사인 도장 그림", QUICK) { SignatureCard() },
+                HubEntry("throw", "휙 던지기", "폰을 던지듯 흔들어 주머니 항목을 보내요.", "흔들기 센서 전송", QUICK) { ThrowTool() },
+                HubEntry("preflight", "보내기 전 검사", "파일을 보내기 전에 빠뜨린 것·위험한 것을 검사해요.", "제출 체크 용량 개인정보", QUICK) { PreflightCard() },
+            ),
+        ),
+        HubCategory(
+            "guard", "노트북 지키기·상태", "노트북을 지키고, 상태를 폰에서 확인해요.",
+            listOf(
+                HubEntry("guard", "노트북 지킴이", "노트북이 건드려지면 폰으로 경보를 보내요.", "도난 경보 잠금 마우스 충전선", toolB(ToolsBMessages.F_GUARD, "노트북 지킴이")) { GuardCard() },
+                HubEntry("watch", "끝나면 알림", "프로그램이나 다운로드가 끝나면 폰이 알려 줘요.", "완료 다운로드 감시", toolB(ToolsBMessages.F_WATCH, "끝나면 알림")) { WatchCard() },
+                HubEntry("perf", "느린 노트북 진단", "무엇이 노트북을 느리게 하는지 찾아요.", "cpu 메모리 느림 종료 프로그램", toolB(ToolsBMessages.F_PERF, "느린 노트북 진단")) { PerfCard() },
+                HubEntry("rescue", "배터리 구조대", "배터리가 바닥나기 전에 복사한 글·주소를 폰에 지켜 둬요.", "배터리 백업", Need(emptyList(), "배터리 구조대", TOOL_WHERE)) { RescueCard() },
+                HubEntry("focus", "뒤집기 집중 모드", "폰을 엎어 두면 알림을 줄이고 집중해요.", "집중 방해금지 엎기", toolB(ToolsBMessages.F_FOCUS, "집중 모드")) { FocusCard() },
+                HubEntry("approve", "지문 열쇠", "위험한 동작을 폰 지문으로 승인해요.", "지문 승인 보안 잠금", toolB(ToolsBMessages.F_APPROVE, "지문 열쇠")) { ApprovalCard() },
+                HubEntry("doctor", "연결 주치의", "연결이 안 될 때 원인을 찾아 알려 줘요.", "진단 와이파이 권한 배터리 절약") { DoctorTool() },
+            ),
+        ),
+        HubCategory(
+            "files", "내 파일·검색·보호", "노트북 파일을 찾고, 과제를 안전하게 지켜요.",
+            listOf(
+                HubEntry("find", "내 자료 찾기·질문", "내가 고른 폴더에서 파일을 찾고 내용을 물어봐요.", "검색 문서 질문 파일 찾기", Need(listOf(FindMessages.FEATURE_FIND), "폰이 이 폴더들을 검색·질문하도록 허용", TOOL_WHERE)) { FindCard() },
+                HubEntry("snap", "화면 조준해서 가져오기", "노트북 창·화면 영역을 원본 사진으로 가져와요.", "스크린샷 캡처 사진", Need(listOf(FindMessages.FEATURE_SNAP), "폰이 창·화면 사진을 가져가도록 허용", TOOL_WHERE)) { SnapCard() },
+                HubEntry("vault", "과제 안전 금고", "과제 파일의 이전 버전을 폰에 보관하고 되돌려요.", "백업 복원 버전 실수", Need(listOf(VaultMessages.FEATURE), "폰이 이 폴더의 버전을 보관·복원하도록 허용", TOOL_WHERE)) { VaultCard() },
+            ),
+        ),
+        HubCategory(
+            "study", "공부·발표·정리", "공부하고 발표하고 작업을 정리해요.",
+            listOf(
+                HubEntry("speech", "발표 코치", "발표 시간을 재고 목표 시간에 진동으로 알려 줘요.", "발표 연습 타이머 말속도") { SpeechCoachTool() },
+                HubEntry("quiz", "복습 퀴즈", "내 글로 퀴즈를 만들어 정해진 때 복습해요.", "공부 문제 알림") { QuizCard() },
+                HubEntry("notice", "공지 자동 일정", "공지 글을 붙여 넣으면 일정 후보로 정리해요.", "공지 일정 캘린더 날짜") { NoticeCard() },
+                HubEntry("baton", "작업 바통", "자리를 뜨기 전 열려 있던 창·사이트를 목록으로 남겨요.", "인수인계 메모 창 사이트", CAPSULE) { BatonCard() },
+                HubEntry("capsule", "작업 타임캡슐·동작 녹화", "열어 둔 사이트와 창 배치를 저장했다 한 번에 복원해요.", "복원 창 배치 매크로 녹화", CAPSULE) { CapsuleCard() },
+                HubEntry("errorhelper", "오류 해결사", "오류 메시지를 쉬운 말로 풀어 해결 방법을 알려 줘요.", "에러 문제 해결") { ErrorHelperCard() },
+            ),
+        ),
+        HubCategory(
+            "camera", "카메라·센서", "카메라·마이크·움직임 센서로 현실과 노트북을 이어요.",
+            listOf(
+                HubEntry("cutout", "현실 오려 붙이기", "사진 속 물건을 오려 노트북 문서에 붙여요.", "사진 오리기 스티커 누끼", QUICK) { CutoutCard() },
+                HubEntry("color", "현실 색 뽑기", "카메라로 본 색을 뽑아 노트북으로 보내요.", "색상 스포이트 컬러 코드", QUICK) { ColorPickCard() },
+                HubEntry("object", "실물 바로가기", "물건을 비추면 정해 둔 동작을 실행해요.", "사물 단축 인식", QUICK) { ObjectShortcutCard() },
+                HubEntry("sticker", "책상 마법 스티커", "NFC·QR 스티커에 폰을 대면 정해 둔 동작을 해요.", "nfc qr 타이머 스티커") { StickerTool() },
+                HubEntry("knock", "책상 두드리기", "책상을 두세 번 두드려 동작을 실행해요.", "노크 두드림 센서") { KnockTool() },
+                HubEntry("noise", "소음 감지 안내", "주변 소리 크기만 재서 시끄러우면 알려 줘요.", "소리 크기 마이크 데시벨") { NoiseTool() },
+                HubEntry("unavail", "아직 못 쓰는 기능 3가지", "글자 인식·자세 지킴이·손짓 리모컨은 아직 안 만들었어요.", "현실 복붙 자세 손짓 준비 중") { BatchAUnavailable() },
+            ),
+        ),
+        HubCategory(
+            "auto", "자동화·예약", "조건이나 말로 정해 두면 알아서 해 줘요.",
+            listOf(
+                HubEntry("sched", "조건 예약", "배터리·CPU·시각 조건이 맞으면 폰이 알려 줘요.", "배터리 상태 예약 조건 알림", toolB(ToolsBMessages.F_SCHED, "조건 예약")) { PowerCard() },
+                HubEntry("voicerule", "말로 규칙 만들기", "말로 '이럴 땐 알려 줘'라고 규칙을 만들어요.", "음성 규칙 자동화", toolB(ToolsBMessages.F_SCHED, "조건 예약")) { VoiceRuleCard() },
+                HubEntry("situation", "상황 알아채기", "시간·연결·폰 엎음을 보고 집중 모드를 켤지 물어봐요.", "자동 추천 집중 공부 시간") { SituationCard() },
+            ),
+        ),
+    )
+    val all = cats.flatMap { c -> c.entries.map { it to c } }
 
-        // ── 구역 B: 노트북 지킴이·상태 (지킴이, 끝나면 알림, 느린 노트북, 배터리 구조대, 조건 예약, 집중 모드, 지문 열쇠)
-        app.linkbridge.ui.tools.ToolsBSection()
-        // ── /구역 B
+    fun focusOn(id: String) {
+        val hit = all.firstOrNull { it.first.id == id } ?: return
+        query = ""; openCat = hit.second.id; openEntry = id
+        HubPrefs.bump(ctx, id)
+    }
+    fun toggleEntry(id: String) {
+        val next = toggled(openEntry, id)
+        openEntry = next
+        if (next != null) HubPrefs.bump(ctx, id)
+    }
 
-        // ── 구역 C: 보호·정리 (안전 금고, 타임라인, 보내기 전 검사, 공지 일정). 작업 바통·NFC·두드리기는 제외(사용자 판단).
-        app.linkbridge.ui.tools.VaultCard()
-        app.linkbridge.ui.tools.PreflightCard()
-        app.linkbridge.ui.tools.NoticeCard()
-        // ── /구역 C
+    HubPage("도구", "노트북과 연동해 쓰는 기능이에요. 묶음을 눌러 열고, 기능을 눌러 펼치세요.") {
+        PhoneTimerBar()
+        AllowSummaryCard()
+        OutlinedTextField(
+            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("기능 찾기 (예: 지킴이, 사진, 서명)") },
+            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }, modifier = Modifier.minTouch()) { Text("지우기") } },
+        )
+        val q = query.trim()
+        if (q.isEmpty()) {
+            val freq = HubPrefs.top(ctx, 4).mapNotNull { id -> all.firstOrNull { it.first.id == id }?.first }
+            if (freq.isNotEmpty()) {
+                Text("자주 쓰는 기능", style = MaterialTheme.typography.titleMedium)
+                HubChipRow(freq.map { e -> e.title to { focusOn(e.id) } })
+            }
+            for (c in cats) {
+                HubCategoryCard(c, open = openCat == c.id, onToggle = { openCat = toggled(openCat, c.id); openEntry = null }) {
+                    if (c.id == "guard") ToolsBNotifyNotice()
+                    for (e in c.entries) HubEntryCard(e, expanded = openEntry == e.id, onToggle = { toggleEntry(e.id) })
+                    if (c.id == "guard") ToolsBRecentCard()
+                }
+            }
+        } else {
+            val hits = all.filter { (e, c) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
+            if (hits.isEmpty()) {
+                Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("${hits.size}개 찾았어요", style = MaterialTheme.typography.titleMedium)
+                for ((e, c) in hits) HubEntryCard(e, expanded = openEntry == e.id, onToggle = { toggleEntry(e.id) }, categoryLabel = c.title)
+            }
+        }
+    }
+}
 
-        // ── 구역 D: 소리 넘겨받기
-        app.linkbridge.ui.tools.AudioCastCard()
-        // ── /구역 D
-
-        // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
-        app.linkbridge.ui.tools.UniInputCard()
-        // ── /구역 E
-
-        // ── 구역 F(배치 A): 카메라·사진으로 현실과 잇기 (오려 붙이기, 색 뽑기, 실물 바로가기; 글자 인식·자세·손짓은 설명 카드)
-        app.linkbridge.ui.tools.BatchASection()
-        // ── /구역 F
-        // ── 구역 BB: 배치 B (연결 주치의, 발표 코치, 휙 던지기, 책상 스티커, 책상 두드리기, 소음 감지) — 한 블록
-        app.linkbridge.ui.tools.BatchBSection()
-        // ── /구역 BB
-        // ── 구역 F: 글과 명령 (폰이 친 명령을 노트북이 실행, 규격 2.21)
-        app.linkbridge.ui.tools.CmdCard()
-        // ── 구역 F: 규칙·자동화·도우미 (오류 해결사, 말로 규칙 만들기, 복습 퀴즈, 작업 바통, 타임캡슐·동작 녹화, 상황 알아채기)
-        app.linkbridge.ui.tools.BatchDSection()
-        // ── 구역 F(배치 C): 내 자료 찾기·질문, 화면 조준해서 가져오기
-        app.linkbridge.ui.tools.FindSection()
-        // ── /구역 F
+/** 노트북이 폰에 허용해 둔 도구를 한눈에(노트북이 알리는 기능 목록 기준). 같은 Wi-Fi로 직접 연결돼 있을 때만 알 수 있다. */
+@Composable
+private fun AllowSummaryCard() {
+    val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay }
+    val feats = direct?.let { LinkRuntime.peerFeatures(it.deviceId) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (feats == null) {
+                Text("노트북 허용 현황", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "같은 Wi-Fi로 노트북이 직접 연결돼야 어떤 도구가 허용돼 있는지 알 수 있어요. 처음에는 노트북에서 모두 꺼져 있어요.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val on = ALLOW_CHIPS.count { it.second in feats }
+                Text("노트북이 허용한 도구 $on/${ALLOW_CHIPS.size}", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for ((label, f) in ALLOW_CHIPS) {
+                        val ok = f in feats
+                        Text(
+                            (if (ok) "● " else "○ ") + label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Text(
+                    "○는 꺼져 있거나 지원하지 않는 것이에요. 노트북 앱 [도구 허용]에서 켜면 연결을 다시 맺을 때 반영돼요.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import android.content.Context
@@ -7,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -122,7 +125,7 @@ fun PreflightCard() {
                     else OutlinedButton(onClick = { cur = i; result = null }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(x.name) }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { editing = !editing }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text(if (editing) "규칙 접기" else "규칙 고치기") }
                 OutlinedButton(onClick = { if (rules.size < 20) { rules = rules + Preflight.Rules(name = "규칙 ${rules.size + 1}"); cur = rules.size - 1; saveRules(ctx, rules); editing = true } }, enabled = rules.size < 20, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("규칙 추가") }
                 OutlinedButton(onClick = { if (rules.size > 1) { rules = rules.toMutableList().also { it.removeAt(cur) }; cur = 0; saveRules(ctx, rules); result = null } }, enabled = rules.size > 1, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("이 규칙 지우기") }
@@ -169,7 +172,7 @@ fun PreflightCard() {
                     Text("검사에 걸려서 보내기를 막았어요:", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
                     for (r in gate.reasons) Text("· $r", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = ::doSend, enabled = !gate.blocked && problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("노트북으로 보내기") }
                     if (gate.blocked) OutlinedButton(onClick = { forceAsk = true }, enabled = problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("그래도 보내기") }
                     if (sending && xfer != null) TextButton(modifier = Modifier.minTouch(), onClick = { xfer?.cancel() }) { Text("보내기 취소") }

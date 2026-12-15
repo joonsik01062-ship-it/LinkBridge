@@ -32,7 +32,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private const val NEED = "노트북 앱 [전송·조작] 화면의 '작업 바통·타임캡슐·동작 녹화' 스위치를 켜야 해요(처음에는 꺼져 있어요). 창 제목·사이트 주소를 읽는 기능이라 제외할 앱도 거기서 정해요."
+private const val NEED = "노트북 앱 [도구 허용] 화면의 '작업 바통·타임캡슐·동작 녹화' 스위치를 켜야 해요(처음에는 꺼져 있어요). 창 제목·사이트 주소를 읽는 기능이라 제외할 앱도 거기서 정해요."
 
 private fun batonPrefs(c: Context) = c.applicationContext.getSharedPreferences("baton", Context.MODE_PRIVATE)
 

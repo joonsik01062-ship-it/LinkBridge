@@ -3,13 +3,13 @@
     <string name="app_name">LinkBridge</string>
 
     <!-- 하단 탭 -->
-    <string name="tab_devices">기기</string>
-    <string name="tab_transfer">전송·조작</string>
+    <string name="tab_devices">연결</string>
+    <string name="tab_transfer">조종</string>
     <string name="tab_tools">도구</string>
     <string name="tab_settings">설정</string>
 
     <!-- 기기 탭 -->
-    <string name="devices_title">기기</string>
+    <string name="devices_title">연결</string>
     <string name="devices_connect_phone">QR 스캔하기</string>
     <string name="devices_connect_hint">노트북 앱의 [기기] 탭에서 [폰 등록 시작]을 누르면 QR이 나와요. 폰에서 그 QR을 스캔해 등록해요.</string>
 
@@ -87,8 +87,8 @@
     <string name="devices_empty">연결된 기기가 없어요.</string>
 
     <!-- 전송 탭 -->
-    <string name="transfer_title">전송·조작</string>
-    <string name="transfer_empty">노트북으로 보내고, 노트북을 보며 조작하는 기능이 여기 있어요.</string>
+    <string name="transfer_title">조종</string>
+    <string name="transfer_empty">폰으로 노트북을 움직이거나, 노트북으로 폰을 움직이는 기능이에요. 기능을 눌러 펼쳐 쓰세요.</string>
     <string name="transfer_send_file">파일 보내기</string>
 
     <!-- 설정 탭 -->
@@ -96,7 +96,7 @@
     <string name="settings_features">기능</string>
     <string name="settings_dev">개발용</string>
     <string name="settings_experiment">실험 화면</string>
-    <string name="settings_experiment_desc">키·인증서·기기 검색·TLS를 실기기에서 시험해요. 실기기 미검증. 일반 등록은 [기기] 탭에서 해요.</string>
+    <string name="settings_experiment_desc">키·인증서·기기 검색·TLS를 실기기에서 시험해요. 실기기 미검증. 일반 등록은 [연결] 탭에서 해요.</string>
     <string name="perm_status_label">권한: %1$s</string>
     <string name="perm_granted">허용됨</string>
     <string name="perm_needed">필요함</string>
@@ -466,7 +466,7 @@
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
     <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n[기능] 버튼: 키보드·복사·붙여넣기 등</string>
-    <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [전송·조작]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
+    <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
     <string name="dial_hint_line">[기능] 버튼: 키보드·복사·붙여넣기·다른 기능 이동 (왼손이면 기능 → [버튼 위치])</string>
     <string name="touchpad_air_area">누른 채 기울이기\n(손을 떼면 멈춰요)</string>
@@ -561,7 +561,7 @@
     <string name="layout_undo_partial">%1$d개는 되돌리지 못했어요(닫혔거나 응답이 없어요).</string>
     <string name="layout_timeout_apply">노트북이 8초 안에 답하지 않았어요. 이미 적용됐을 수도 있으니 노트북 화면을 확인해 주세요(이 경우 되돌리기를 쓸 수 없어요).</string>
     <string name="layout_err_unsupported">이 노트북은 화면 나누기를 지원하지 않아요. Windows 노트북만 돼요.</string>
-    <string name="layout_err_disabled">노트북 앱의 [전송·조작]에서 \"폰이 화면 보기·조작 허용\"을 켠 뒤 [다시 확인]을 눌러 주세요.</string>
+    <string name="layout_err_disabled">노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켠 뒤 [다시 확인]을 눌러 주세요.</string>
     <string name="layout_err_rate_limited">너무 자주 눌렀어요. 잠시 뒤에 다시 해 주세요.</string>
     <string name="layout_err_too_many_slots">칸은 12개까지예요.</string>
     <string name="layout_err_out_of_range">칸 위치가 올바르지 않아요. 칸을 다시 그려 주세요.</string>
@@ -580,7 +580,7 @@
     <string name="touchpad_unsupported">이 노트북은 조작을 못 받아요</string>
     <!-- 웹 조작(브라우저 안쪽 조작, 규격 2.9) -->
     <string name="web_title">웹 페이지 조작</string>
-    <string name="web_card_desc">노트북 브라우저(크롬·엣지)의 페이지를 폰에서 직접 조작해요(스크롤·탭 고르기·버튼 누르기·글자 입력). 먼저 노트북 앱 [전송·조작] → 웹 조작 카드에서 확장(웹 조작·탭 알리미)을 설치하고 스위치를 켜 주세요.</string>
+    <string name="web_card_desc">노트북 브라우저(크롬·엣지)의 페이지를 폰에서 직접 조작해요(스크롤·탭 고르기·버튼 누르기·글자 입력). 먼저 노트북 앱 [조종 허용] → 웹 조작 카드에서 확장(웹 조작·탭 알리미)을 설치하고 스위치를 켜 주세요.</string>
     <string name="web_card_start">웹 페이지 조작 열기</string>
     <string name="web_card_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="web_not_supported">연결된 노트북 앱이 웹 조작을 지원하지 않아요. 노트북 앱을 최신 버전으로 바꿔 주세요.</string>

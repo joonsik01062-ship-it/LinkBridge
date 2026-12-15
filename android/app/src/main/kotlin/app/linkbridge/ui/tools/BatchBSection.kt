@@ -127,7 +127,7 @@ private fun vibrate(ctx: Context, ms: Long = 300) {
 }
 
 /** 폰 안 타이머(스티커·두드리기가 같이 쓴다). 끝나면 진동. */
-private class PhoneTimer {
+internal class PhoneTimer {
     var endAt by mutableLongStateOf(0L)
     var label by mutableStateOf("")
     fun start(minutes: Int, label: String) { endAt = SystemClock.elapsedRealtime() + minutes * 60_000L; this.label = label }
@@ -152,9 +152,13 @@ private fun Section(title: String, desc: String, content: @Composable () -> Unit
     }
 }
 
+/** 폰 안 타이머는 앱 전체에서 하나(스티커·두드리기가 같이 쓴다). 카드를 접어도 끝날 때 진동하도록 도구 화면 맨 위([PhoneTimerBar])가 지킨다. */
+internal val phoneTimer = PhoneTimer()
+
+/** 돌고 있는 폰 타이머 표시줄(없으면 아무것도 안 그린다)과 끝났을 때 진동. 도구 화면 맨 위에 둔다. */
 @Composable
-fun BatchBSection() {
-    val timer = remember { PhoneTimer() }
+fun PhoneTimerBar() {
+    val timer = phoneTimer
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(timer.endAt) {
         while (timer.endAt > 0) {
@@ -175,13 +179,15 @@ fun BatchBSection() {
             }
         }
     }
-    DoctorCard()
-    SpeechCoachCard()
-    ThrowCard()
-    StickerCard(timer)
-    KnockCard(timer)
-    NoiseCard()
 }
+
+// 도구 화면([app.linkbridge.ui.ToolsScreen])이 카드를 하나씩 따로 불러 쓴다.
+@Composable fun DoctorTool() = DoctorCard()
+@Composable fun SpeechCoachTool() = SpeechCoachCard()
+@Composable fun ThrowTool() = ThrowCard()
+@Composable fun StickerTool() = StickerCard(phoneTimer)
+@Composable fun KnockTool() = KnockCard(phoneTimer)
+@Composable fun NoiseTool() = NoiseCard()
 
 // ───────────────────────── 연결 주치의 ─────────────────────────
 

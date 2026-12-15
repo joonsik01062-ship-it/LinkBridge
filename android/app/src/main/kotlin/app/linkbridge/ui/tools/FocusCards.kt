@@ -84,7 +84,7 @@ fun ApprovalCard() {
             Text("승인을 기다리는 요청: ${p.req.title}", style = MaterialTheme.typography.titleSmall)
             Button(onClick = { ctx.startActivity(Intent(ctx, ToolsApprovalActivity::class.java)) }, modifier = Modifier.fillMaxWidth().minTouch()) { Text("승인 창 열기") }
         } else {
-            Text("지금 대기 중인 요청이 없어요. 노트북 앱 [전송·조작] 화면에서 '이 동작은 폰 지문 승인이 필요해요'를 고르면, 그 동작을 할 때 여기로 승인 요청이 와요.", style = MaterialTheme.typography.bodySmall)
+            Text("지금 대기 중인 요청이 없어요. 노트북 앱 [보안·기록] 화면에서 '이 동작은 폰 지문 승인이 필요해요'를 고르면, 그 동작을 할 때 여기로 승인 요청이 와요.", style = MaterialTheme.typography.bodySmall)
         }
         if (ToolsBHub.approvalHistory.isNotEmpty()) {
             var all by remember { mutableStateOf(false) }

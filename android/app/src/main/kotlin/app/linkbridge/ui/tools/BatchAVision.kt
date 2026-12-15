@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import android.content.Context
@@ -190,7 +192,7 @@ private fun CutoutDialog(target: QuickTarget?, onClose: () -> Unit) {
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = { makeCut() }, enabled = !busy && outline.size >= Cutout.MIN_POINTS, modifier = Modifier.minTouch()) { Text("오리기") }
                         OutlinedButton(onClick = { outline.clear() }, enabled = !busy && outline.isNotEmpty(), modifier = Modifier.minTouch()) { Text("지우고 다시") }
                         OutlinedButton(onClick = { src = null; outline.clear() }, enabled = !busy, modifier = Modifier.minTouch()) { Text("다른 사진") }

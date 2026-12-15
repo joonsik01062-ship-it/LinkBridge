@@ -11,15 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-/** 도구 탭 구역 F(배치 A): 카메라·사진으로 현실과 잇기. 5·35·36은 필요한 라이브러리·모델이 앱에 없어 설명 카드만 둔다(버튼 없음). */
+/** 아직 만들지 못한 카메라 기능 3가지의 설명. 버튼은 없고, 왜 못 쓰는지와 추가해야 할 것만 알려 준다. */
 @Composable
-fun BatchASection() {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("카메라·사진으로 현실과 잇기", style = MaterialTheme.typography.titleLarge)
-        Text("사진은 폰 안에서만 처리하고 저장하지 않아요. 노트북으로 보내려면 노트북 앱에서 '폰이 보낸 글·그림 받기'를 켜 두세요.", style = MaterialTheme.typography.bodyMedium)
-        CutoutCard()
-        ColorPickCard()
-        ObjectShortcutCard()
+fun BatchAUnavailable() {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         UnavailableCard(
             "현실 복붙(글자 인식)",
             "카메라로 비춘 글자를 읽어 노트북에 입력하는 기능이에요. 한국어 글자 인식 모델(ML Kit text-recognition-korean)이 이 앱에 들어 있지 않아 만들지 않았어요.",

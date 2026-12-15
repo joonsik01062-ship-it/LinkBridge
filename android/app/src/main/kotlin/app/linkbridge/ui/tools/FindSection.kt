@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import android.content.ContentValues
@@ -10,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -303,7 +306,7 @@ fun SnapCard() {
                 drawRect(Color.Gray, size = size, style = Stroke(2f))
                 drawRect(primary.copy(alpha = 0.25f), topLeft = Offset(size.width * xr.start / 100f, size.height * yr.start / 100f), size = Size(size.width * (xr.endInclusive - xr.start) / 100f, size.height * (yr.endInclusive - yr.start) / 100f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { shoot() }, enabled = supported && !busy && region != null, modifier = Modifier.minTouch()) { Text("가져오기") }
                 OutlinedButton(onClick = { xr = 0f..100f; yr = 0f..100f }, modifier = Modifier.minTouch()) { Text("영역 전체로") }
                 if (busy && progress != null) OutlinedButton(onClick = { cancel = true }, modifier = Modifier.minTouch()) { Text("취소") }

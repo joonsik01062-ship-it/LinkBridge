@@ -52,7 +52,13 @@ fun PerfCard() {
                 style = MaterialTheme.typography.titleSmall,
             )
             Text(ProcExplain.advice(p.load, p.procs.firstOrNull { !it.protected }), style = MaterialTheme.typography.bodyMedium)
-            if (!p.canKill) Text("노트북에서 '프로그램 닫기·종료 허용'이 꺼져 있어 목록만 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+            // 종료 허용(킬 스위치) 상태는 켜져 있든 꺼져 있든 항상 보여 준다.
+            Text(
+                if (p.canKill) "프로그램 닫기·종료: 허용됨 (노트북 앱 [도구 허용]에서 언제든 끌 수 있어요)"
+                else "프로그램 닫기·종료: 꺼짐 — 목록만 볼 수 있어요. 닫으려면 노트북 앱 [도구 허용]의 '진단 목록에서 폰이 프로그램 닫기·종료 허용'을 켜세요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (p.canKill) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             p.procs.forEach { pr ->
                 HorizontalDivider()
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import android.content.Context
@@ -211,7 +213,7 @@ fun PocketCard() {
             }
 
             OutlinedTextField(value = input, onValueChange = { input = it; msg = null }, label = { Text("담을 글이나 링크") }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     when (val r = Pocket.add(state, bag.name, input, System.currentTimeMillis())) {
                         is Pocket.Added.Ok -> { update(r.state); input = ""; msg = "담았어요." }

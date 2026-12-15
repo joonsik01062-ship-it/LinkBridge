@@ -1,7 +1,10 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -103,7 +106,7 @@ fun CmdCard() {
 
         // 안전한 동작(두 방식 모두)
         Text("빠른 동작", style = MaterialTheme.typography.titleSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { CmdClient.safeAction(t.id, "lock", "", "노트북 잠그기") }, enabled = !busy, modifier = Modifier.minTouch()) { Text("잠금") }
             OutlinedButton(onClick = { CmdClient.safeAction(t.id, "volume_down", "", "소리 줄이기") }, enabled = !busy, modifier = Modifier.minTouch()) { Text("소리 -") }
             OutlinedButton(onClick = { CmdClient.safeAction(t.id, "volume_up", "", "소리 키우기") }, enabled = !busy, modifier = Modifier.minTouch()) { Text("소리 +") }

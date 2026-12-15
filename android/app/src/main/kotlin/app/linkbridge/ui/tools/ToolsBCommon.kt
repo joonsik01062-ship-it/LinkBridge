@@ -63,4 +63,4 @@ internal fun StatusLine(what: String) {
 }
 
 internal const val PERMISSION_HINT =
-    "노트북 앱 [전송·조작] 화면의 '폰의 도구 허용'에서 이 항목을 켜야 노트북이 반응해요(처음에는 모두 꺼져 있어요)."
+    "노트북 앱 [도구 허용] 화면의 '폰 도구 허용'에서 이 항목을 켜야 노트북이 반응해요(처음에는 모두 꺼져 있어요)."

@@ -17,7 +17,7 @@ import app.linkbridge.R
 import app.linkbridge.WebControlActivity
 import app.linkbridge.link.LinkRuntime
 
-/** 전송·조작 탭의 "웹 페이지 조작" 카드. 같은 Wi-Fi로 직접 연결된 노트북이 있을 때만 연다(규격 2.9, 인터넷 중계로는 안 된다). */
+/** 조종 탭의 "웹 페이지 조작" 카드. 같은 Wi-Fi로 직접 연결된 노트북이 있을 때만 연다(규격 2.9, 인터넷 중계로는 안 된다). */
 @Composable
 fun WebControlCard() {
     val ctx = LocalContext.current

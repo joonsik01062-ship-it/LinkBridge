@@ -4,7 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -25,12 +25,12 @@ import app.linkbridge.R
 
 private enum class Tab(val label: Int, val icon: ImageVector) {
     DEVICES(R.string.tab_devices, Icons.Filled.Phone),
-    TRANSFER(R.string.tab_transfer, Icons.AutoMirrored.Filled.Send),
+    CONTROL(R.string.tab_transfer, Icons.Filled.PlayArrow),
     TOOLS(R.string.tab_tools, Icons.Filled.Build),
     SETTINGS(R.string.tab_settings, Icons.Filled.Settings),
 }
 
-/** 하단 탭 3개(기기 / 전송 / 설정). 실험 화면은 설정 탭 안에서 연다. */
+/** 하단 탭 4개(연결 / 조종 / 도구 / 설정). 실험 화면은 설정 탭 안에서 연다. */
 @Composable
 fun AppRoot() {
     var tab by rememberSaveable { mutableStateOf(Tab.DEVICES) }
@@ -63,7 +63,7 @@ fun AppRoot() {
         Box(Modifier.padding(padding)) {
             when (tab) {
                 Tab.DEVICES -> DevicesScreen(onOpenBattery = { inBattery = true })
-                Tab.TRANSFER -> TransferScreen()
+                Tab.CONTROL -> ControlScreen()
                 Tab.TOOLS -> ToolsScreen()
                 Tab.SETTINGS ->
                     if (inExperiment) ExperimentScreen(state = exp, onBack = { inExperiment = false })

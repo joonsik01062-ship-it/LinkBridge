@@ -17,7 +17,7 @@ import app.linkbridge.R
 import app.linkbridge.ScreenViewerActivity
 import app.linkbridge.link.LinkRuntime
 
-private fun busyNow() = app.linkbridge.link.ScreenSource.active || app.linkbridge.link.ScreenViewer.active
+internal fun busyNow() = app.linkbridge.link.ScreenSource.active || app.linkbridge.link.ScreenViewer.active
 
 /** 같은 Wi-Fi로 직접 연결돼 화면 보기를 지원하는 노트북(없으면 null). */
 private fun directLaptop() = LinkRuntime.reachable().firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
