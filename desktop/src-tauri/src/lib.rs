@@ -280,6 +280,7 @@ struct Settings {
     web_token: String,
     /// 폰이 보낸 글·서명 그림을 받기(클립보드·커서 입력·파일 저장). 기본 꺼짐.
     quick_enabled: bool,
+    quick_paste_enabled: bool,
     /// 노트북 소리를 폰으로 보내도록 허용. 기본 꺼짐.
     audio_enabled: bool,
     /// 안전 금고: 켜짐 여부(기본 꺼짐)와 지킬 폴더(사용자가 입력해 검사를 통과한 경로).
@@ -305,6 +306,7 @@ impl Default for Settings {
             web_enabled: false,
             web_token: String::new(),
             quick_enabled: false,
+            quick_paste_enabled: false,
             audio_enabled: false,
             vault_enabled: false,
             vault_root: String::new(),
@@ -1078,12 +1080,17 @@ pub fn run() {
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
             );
-            let quick = quick::new_service(app.handle().clone(), link.settings().quick_enabled);
+            let quick = quick::new_service(
+                app.handle().clone(),
+                link.settings().quick_enabled,
+                link.settings().quick_paste_enabled,
+            );
             let audio = audio::new_service(app.handle().clone(), link.settings().audio_enabled);
             let vault = vault::new_service(
                 app.handle().clone(),
                 link.settings().vault_enabled,
                 &link.settings().vault_root,
+                app.path().app_data_dir().ok().map(|d| d.join("vault")),
             );
             let tools_b = tools_b::start(
                 app.handle().clone(),
@@ -1225,6 +1232,8 @@ pub fn run() {
         web::web_new_token,
         quick::quick_state,
         quick::quick_set_enabled,
+        quick::quick_set_paste_enabled,
+        quick::quick_paste_cancel,
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,
@@ -1290,6 +1299,8 @@ pub fn run() {
         web::web_new_token,
         quick::quick_state,
         quick::quick_set_enabled,
+        quick::quick_set_paste_enabled,
+        quick::quick_paste_cancel,
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,

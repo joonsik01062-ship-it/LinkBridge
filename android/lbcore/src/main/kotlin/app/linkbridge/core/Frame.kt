@@ -46,7 +46,7 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     AUDIO_START_REQUEST(0x0C01), AUDIO_START_ACCEPT(0x0C02), AUDIO_STOP(0x0C03), AUDIO_DATA(0x0C04, true), AUDIO_STATE(0x0C05),
     // 규격 2.11: 과제 안전 금고·실수 되돌리기(폴더 변경 보관). 직접 연결에서만, `features`에 `vault`.
     VAULT_STATUS_REQUEST(0x0B01), VAULT_STATUS(0x0B02), VAULT_OFFER(0x0B03), VAULT_WANT(0x0B04), VAULT_DATA(0x0B05),
-    VAULT_RESTORE(0x0B06), VAULT_RESTORE_RESULT(0x0B07),
+    VAULT_RESTORE(0x0B06), VAULT_RESTORE_RESULT(0x0B07), VAULT_PIN(0x0B08),
     // 규격 2.11: 통합 입력(노트북 키보드·마우스로 폰 조종). 직접 연결에서만, `features`에 `unified_input`.
     UNI_START(0x0801), UNI_ACCEPT(0x0802), UNI_FOCUS(0x0803), UNI_STATE(0x0804), UNI_BEAT(0x0805), UNI_STOP(0x0806), UNI_CLIP(0x0807),
     EXT_MESSAGE(0x0F01);

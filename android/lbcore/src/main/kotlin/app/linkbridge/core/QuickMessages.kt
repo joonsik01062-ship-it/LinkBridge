@@ -13,6 +13,12 @@ object QuickMessages {
 
     /** 클립보드·커서 입력(Windows 노트북). */
     const val FEATURE_CLIP = "quick_clip"
+
+    /** 큰 그림·문서 파일 청크 전송([QuickTransfer]). */
+    const val FEATURE_IMAGE = "quick_image"
+
+    /** 붙여넣기(Ctrl+V)까지 하기(Windows 노트북, 노트북에서 별도 스위치를 켜야 한다). */
+    const val FEATURE_PASTE = "quick_paste"
     const val MAX_TEXT = 4000
     const val MAX_PNG_BYTES = 48_000
 
@@ -37,6 +43,15 @@ object QuickMessages {
         return obj("req" to Json.Str(req), "kind" to Json.Str(kind.wire), "png" to Json.Str(Base64.getEncoder().encodeToString(png))).toBytes()
     }
 
+    /** 서명 PNG를 클립보드에 넣고 노트북에서 3초 카운트다운(취소 가능) 뒤 Ctrl+V. [pos]번째/전체 [of]번. 그림이 한도를 넘으면 null. */
+    fun imagePaste(req: String, png: ByteArray, pos: Int, of: Int): ByteArray? {
+        if (!validPng(png) || pos !in 1..20 || of !in pos..20) return null
+        return obj(
+            "req" to Json.Str(req), "kind" to Json.Str("image_paste"), "png" to Json.Str(Base64.getEncoder().encodeToString(png)),
+            "pos" to Json.num(pos.toLong()), "of" to Json.num(of.toLong()),
+        ).toBytes()
+    }
+
     fun validText(t: String): Boolean {
         val n = t.codePointCount(0, t.length)
         if (n == 0 || n > MAX_TEXT) return false
@@ -54,13 +69,13 @@ object QuickMessages {
     }
 
     /** [status]가 `ok`면 성공. 그 밖: disabled·rate·unsupported·invalid·failed(그리고 폰이 만드는 no_link·no_answer·send_failed). */
-    class Result(val req: String, val status: String, val message: String?) {
+    class Result(val req: String, val status: String, val message: String?, val next: Int? = null) {
         val ok get() = status == "ok"
     }
 
     fun parseResult(body: ByteArray): Result? = runCatching {
         val o = Json.parseObject(body)
-        Result((o["req"] as? Json.Str)?.v ?: return null, (o["status"] as? Json.Str)?.v ?: return null, (o["message"] as? Json.Str)?.v)
+        Result((o["req"] as? Json.Str)?.v ?: return null, (o["status"] as? Json.Str)?.v ?: return null, (o["message"] as? Json.Str)?.v, (o["next"] as? Json.Num)?.asU64()?.toLong()?.takeIf { it in 0..1_000_000 }?.toInt())
     }.getOrNull()
 
     /** 결과를 쉬운 말로. 노트북이 준 글은 길이만 제한해 그대로 쓰지 않고 상태 코드로 정한다. */
@@ -71,6 +86,9 @@ object QuickMessages {
         "unsupported" -> "이 노트북은 이 기능을 지원하지 않아요."
         "invalid" -> "보낼 수 없는 내용이에요."
         "failed" -> "노트북이 받지 못했어요."
+        "busy" -> "노트북이 지금 다른 일을 하는 중이에요. 잠시 뒤에 다시 해 주세요."
+        "cancelled" -> "노트북에서 취소했어요."
+        "missing", "unknown", "bad_hash" -> "전송이 중간에 어긋났어요. 다시 보내 주세요."
         "no_link" -> "같은 Wi-Fi로 직접 연결된 노트북이 없어요."
         "send_failed" -> "보내지 못했어요. 연결을 확인해 주세요."
         "no_answer" -> "노트북이 답하지 않아요. 보냈는지 확실하지 않으니 노트북을 확인해 주세요."

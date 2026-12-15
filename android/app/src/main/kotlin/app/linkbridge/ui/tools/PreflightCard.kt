@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.linkbridge.core.Preflight
 import app.linkbridge.core.Preflight.Severity
+import app.linkbridge.core.QuickMessages
+import app.linkbridge.core.QuickTransfer
+import androidx.compose.material3.AlertDialog
 
 private const val PREFS = "preflight"
 private fun loadRules(ctx: Context): List<Preflight.Rules> =
@@ -66,6 +69,24 @@ fun PreflightCard() {
     var pasted by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<List<Preflight.Finding>?>(null) }
     var checkedWhat by remember { mutableStateOf("") }
+    var sendMsg by remember { mutableStateOf<String?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<String?>(null) }
+    var xfer by remember { mutableStateOf<XferHandle?>(null) }
+    var forceAsk by remember { mutableStateOf(false) }
+    val target = rememberQuickTarget()
+
+    fun doSend() {
+        val t = target ?: return
+        val p = picked
+        sending = true; sendMsg = null
+        if (p != null) {
+            val bytes = p.bytes ?: run { sending = false; sendMsg = "파일을 읽지 못했어요."; return }
+            xfer = sendQuickBytes(t, bytes, null, p.name, { d, n -> progress = "$d/$n 조각 보냄" }) { _, m -> sending = false; progress = null; xfer = null; sendMsg = m }
+        } else {
+            sendQuickText(t, QuickMessages.Kind.CLIP_TEXT, pasted) { _, m -> sending = false; sendMsg = m }
+        }
+    }
 
     fun update(n: Preflight.Rules) { rules = rules.toMutableList().also { it[cur] = n }; saveRules(ctx, rules); result = null }
 
@@ -74,6 +95,7 @@ fun PreflightCard() {
     }
 
     fun run() {
+        sendMsg = null
         val p = picked
         if (p != null) {
             val rd = if (p.bytes != null) Preflight.readText(p.name, p.bytes) else Preflight.Readable.Unreadable("파일이 너무 크거나 읽지 못했어요.")
@@ -126,6 +148,43 @@ fun PreflightCard() {
                 for (f in fs) {
                     val tag = when (f.severity) { Severity.FAIL -> "[고쳐야 해요]"; Severity.WARN -> "[알림]"; Severity.MANUAL -> "[직접 확인]" }
                     Text("$tag ${f.line?.let { "${it}번째 줄: " } ?: ""}${f.message}", style = MaterialTheme.typography.bodyMedium)
+                }
+
+                // 검사를 마친 것을 노트북으로 보낸다. 글은 노트북 클립보드, 파일은 노트북 다운로드\LinkBridge 폴더에 새 파일로 저장된다.
+                val gate = Preflight.sendGate(fs)
+                val p = picked
+                val problem: String? = when {
+                    target == null -> "같은 Wi-Fi로 직접 연결된 노트북이 없어서 보낼 수 없어요."
+                    p != null -> when {
+                        !target.image || !target.file -> "연결된 노트북 앱이 파일 받기를 지원하지 않아요(새 버전이 필요해요)."
+                        p.bytes == null -> "파일을 읽지 못했어요(20MB 넘음 등)."
+                        else -> QuickTransfer.fileProblem(p.name, p.bytes.size.toLong())
+                    }
+                    !target.clip -> "연결된 노트북은 글을 클립보드로 받지 못해요(Windows 노트북 앱이 필요해요)."
+                    !QuickMessages.validText(pasted) -> "이 글은 보낼 수 없어요(4000자 이하, 특수 제어문자 없음)."
+                    else -> null
+                }
+                if (gate.blocked) {
+                    Text("검사에 걸려서 보내기를 막았어요:", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.error)
+                    for (r in gate.reasons) Text("· $r", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = ::doSend, enabled = !gate.blocked && problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("노트북으로 보내기") }
+                    if (gate.blocked) OutlinedButton(onClick = { forceAsk = true }, enabled = problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("그래도 보내기") }
+                    if (sending && xfer != null) TextButton(onClick = { xfer?.cancel() }) { Text("보내기 취소") }
+                }
+                if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
+                else Text("노트북 앱에서 '폰이 보낸 글·그림 받기'를 켜 두세요(기본은 꺼짐). 글은 노트북 클립보드에 들어가고, 파일은 노트북 다운로드\\LinkBridge 폴더에 새 파일로 저장돼요.", style = MaterialTheme.typography.bodySmall)
+                if (sending) Text(progress ?: "보내는 중…", style = MaterialTheme.typography.bodyMedium)
+                sendMsg?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary) }
+                if (forceAsk) {
+                    AlertDialog(
+                        onDismissRequest = { forceAsk = false },
+                        title = { Text("검사에 걸린 채로 보낼까요?") },
+                        text = { Text("고쳐야 할 곳이 ${fails}개 있어요. 그래도 '$checkedWhat'을(를) 노트북으로 보냅니다. 제출 전에 꼭 다시 확인하세요.") },
+                        confirmButton = { TextButton(onClick = { forceAsk = false; doSend() }) { Text("그래도 보내기") } },
+                        dismissButton = { TextButton(onClick = { forceAsk = false }) { Text("취소") } },
+                    )
                 }
             }
         }

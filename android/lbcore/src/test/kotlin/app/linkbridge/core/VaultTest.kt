@@ -31,7 +31,7 @@ class VaultTest {
     @Test fun rejectsBadHashAndTooBig() {
         val s = VaultStore(tmp())
         assertFalse(s.add("x", sha("a".toByteArray()), 0, "b".toByteArray(), 1))
-        val big = ByteArray(VaultMessages.MAX_FILE + 1) { 1 }
+        val big = ByteArray(VaultMessages.MAX_BIG + 1) { 1 }
         assertFalse(s.add("x", sha(big), 0, big, 1))
         assertFalse(s.add("x", "../../etc/passwd", 0, "b".toByteArray(), 1))
         assertTrue(s.all().isEmpty())

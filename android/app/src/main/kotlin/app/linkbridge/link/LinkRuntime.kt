@@ -313,6 +313,12 @@ object LinkRuntime {
         return Pair(app.linkbridge.core.QuickMessages.FEATURE_FILE in f, app.linkbridge.core.QuickMessages.FEATURE_CLIP in f)
     }
 
+    /** 직접 연결된 노트북이 큰 그림·문서 파일 청크 전송(`quick_image`), 붙여넣기까지 하기(`quick_paste`)를 지원하는가. */
+    fun quickSupportExt(deviceId: String): Pair<Boolean, Boolean> {
+        val f = peerFeatures(deviceId) ?: return Pair(false, false)
+        return Pair(app.linkbridge.core.QuickMessages.FEATURE_IMAGE in f, app.linkbridge.core.QuickMessages.FEATURE_PASTE in f)
+    }
+
     /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
     fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
 

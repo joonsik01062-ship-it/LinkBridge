@@ -741,11 +741,19 @@
       $("quick-state").textContent = st.enabled ? "켜짐" : "꺼짐";
       $("quick-os").textContent = st.clip_supported ? "" : "이 컴퓨터에서는 그림 파일 저장만 돼요(클립보드·커서 입력은 Windows 노트북만).";
       $("quick-last").textContent = st.last || "";
+      const ps = $("quick-paste-switch");
+      ps.disabled = !st.paste_supported; ps.checked = st.paste_enabled;
+      $("quick-paste-state").textContent = !st.paste_supported ? "이 컴퓨터는 지원하지 않아요" : (st.paste_enabled ? "켜짐" : "꺼짐");
     } catch (_) { $("quick-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("quick-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 노트북에서 지금 선택된 창에 글자를 입력할 수 있고, 클립보드를 바꿀 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
     try { await invoke("quick_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshQuick();
+  });
+  $("quick-paste-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜 두는 동안 내 폰은 3초 카운트다운(취소 가능) 뒤에 노트북에서 선택된 창에 붙여넣기(Ctrl+V)를 누를 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
+    try { await invoke("quick_set_paste_enabled", { enabled: e.target.checked }); } catch (_) {}
     refreshQuick();
   });
   refreshQuick();

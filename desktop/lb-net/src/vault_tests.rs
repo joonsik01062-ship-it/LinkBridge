@@ -98,7 +98,7 @@ fn scan_limits_and_skips() {
     put(&r, "x.tmp", b"x");
     put(&r, "복원본/old.txt", b"x");
     put(&r, "empty.txt", b"");
-    put(&r, "big.bin", &vec![1u8; MAX_FILE + 1]);
+    put(&r, "big.bin", &vec![1u8; MAX_BIG + 1]);
     put(&r, "d1/d2/d3/d4/d5/deep.txt", b"x");
     put(&r, "d1/d2/d3/d4/ok.txt", b"x");
     let names: Vec<String> = scan(&r).into_iter().map(|f| f.rel).collect();
@@ -355,5 +355,159 @@ fn handler_ignores_other_types_and_advertises_feature() {
     let h = VaultHandler(s);
     let m = Message::Other(MsgType::WebCmd, json!({}));
     assert!(!h.on_frame("d", MsgType::WebCmd, Flags::control(), 1, &m));
-    assert_eq!(h.features(), vec!["vault".to_string()]);
+    assert_eq!(
+        h.features(),
+        vec!["vault".to_string(), "vault_big".to_string()]
+    );
+}
+
+fn store_svc(root: &Path) -> (Arc<VaultService>, Arc<FakeSink>, PathBuf) {
+    let (s, sink) = svc(root);
+    let base = tmp();
+    s.set_store_base(&base);
+    (s, sink, base)
+}
+
+fn want(s: &VaultService, rel: &str, content: &[u8]) {
+    s.on_want("dev1", &json!({"rel":rel,"sha":sha_hex(content)}));
+}
+
+#[test]
+fn versions_made_while_phone_is_away_are_caught_up_later() {
+    let r = tmp();
+    let (s, sink, base) = store_svc(&r);
+    sink.online.store(false, Ordering::SeqCst);
+    // 폰이 한 번 상태를 물어 받는 쪽이 된 뒤 끊겼다고 본다.
+    lock(&s.st).subscriber = Some("dev1".into());
+    for body in ["one", "two two", "three three three"] {
+        put(&r, "essay.txt", body.as_bytes());
+        s.tick();
+    }
+    assert!(sent(&sink, MsgType::VaultOffer).is_empty());
+    assert_eq!(s.view().stored_versions, 3);
+    // 연결되면 중간 버전까지 오래된 순으로 전부 알린다.
+    sink.online.store(true, Ordering::SeqCst);
+    s.on_status_request("dev1", &json!({"req":"q","resync":true}));
+    let offers = sent(&sink, MsgType::VaultOffer);
+    let shas: Vec<&str> = offers.iter().map(|o| o["sha"].as_str().unwrap()).collect();
+    assert_eq!(
+        shas,
+        vec![
+            sha_hex(b"one"),
+            sha_hex(b"two two"),
+            sha_hex(b"three three three")
+        ]
+    );
+    // 중간 버전도 내려받을 수 있다.
+    want(&s, "essay.txt", b"two two");
+    let d = sent(&sink, MsgType::VaultData);
+    assert_eq!(d.len(), 1);
+    assert_eq!(d[0]["sha"], sha_hex(b"two two"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn store_lives_outside_watched_folder_and_inside_is_refused() {
+    let r = tmp();
+    let (s, _sink) = svc(&r);
+    s.set_store_base(&r.join("inside"));
+    assert!(
+        !s.view().store_on,
+        "store inside the watched folder is not used"
+    );
+    let base = tmp();
+    s.set_store_base(&base);
+    assert!(s.view().store_on);
+    put(&r, "a.txt", b"x1");
+    s.tick();
+    assert_eq!(
+        fs::read_dir(&r).unwrap().count(),
+        1,
+        "nothing written in the folder"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn big_file_is_sent_in_verified_chunks() {
+    let r = tmp();
+    let (s, sink, base) = store_svc(&r);
+    s.on_status_request("dev1", &json!({"req":"q"}));
+    let big: Vec<u8> = (0..(CHUNK_BYTES * 3 + 123))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    put(&r, "big.bin", &big);
+    s.tick();
+    let o = sent(&sink, MsgType::VaultOffer);
+    assert_eq!(o.len(), 1);
+    assert_eq!(o[0]["size"], big.len());
+    want(&s, "big.bin", &big);
+    let mut parts = Vec::new();
+    for _ in 0..200 {
+        parts = sent(&sink, MsgType::VaultData);
+        if parts.len() == 4 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(parts.len(), 4);
+    let mut all = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        assert_eq!(p["idx"], i);
+        assert_eq!(p["count"], 4);
+        let b = base64::engine::general_purpose::STANDARD
+            .decode(p["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(p["csha"], sha_hex(&b));
+        all.extend(b);
+    }
+    assert_eq!(all, big);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn restore_from_local_store_and_gone_and_pin() {
+    let r = tmp();
+    let (s, sink, base) = store_svc(&r);
+    let big = vec![9u8; MAX_FILE + 500];
+    put(&r, "doc.bin", &big);
+    s.tick();
+    let sha = sha_hex(&big);
+    // 데이터 없이 (rel, sha)만으로 복원
+    s.on_restore(
+        "d",
+        &json!({"req":"r1","name":"doc.bin","rel":"doc.bin","sha":sha}),
+    );
+    // 없는 버전
+    s.on_restore(
+        "d",
+        &json!({"req":"r2","name":"doc.bin","rel":"doc.bin","sha":sha_hex(b"zz")}),
+    );
+    let res = sent(&sink, MsgType::VaultRestoreResult);
+    assert_eq!(res[0]["status"], "ok");
+    assert_eq!(res[1]["status"], "gone");
+    let saved = r
+        .join(RESTORE_DIR)
+        .join(res[0]["saved_as"].as_str().unwrap());
+    assert_eq!(fs::read(saved).unwrap(), big);
+    assert_eq!(
+        fs::read(r.join("doc.bin")).unwrap(),
+        big,
+        "original untouched"
+    );
+    // 고정
+    s.on_pin(&json!({"rel":"doc.bin","sha":sha,"pinned":true}));
+    assert!(lock(&s.st).store.as_ref().unwrap().versions()[0].pinned);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn files_over_big_limit_are_ignored() {
+    let r = tmp();
+    let (s, _sink, base) = store_svc(&r);
+    put(&r, "huge.bin", &vec![1u8; MAX_BIG + 1]);
+    s.tick();
+    assert_eq!(s.view().tracked, 0);
+    assert_eq!(s.view().stored_versions, 0);
+    let _ = fs::remove_dir_all(&base);
 }

@@ -197,6 +197,7 @@
 | 0x0B05 | VAULT_DATA | 제어 | 노트북 -> 폰 | 버전 내용(base64, 40 KiB 이하, 2.12) |
 | 0x0B06 | VAULT_RESTORE | 제어 | 폰 -> 노트북 | 복원 요청: 이름과 내용을 보내 '복원본' 폴더에 새 파일로(2.12) |
 | 0x0B07 | VAULT_RESTORE_RESULT | 제어 | 노트북 -> 폰 | 복원 결과(2.12) |
+| 0x0B08 | VAULT_PIN | 제어 | 폰 -> 노트북 | 버전 고정·해제를 노트북 보관소에도 알림(2.12) |
 | 0x0A01 | GUARD_CMD | 제어 | 폰 -> 노트북 | 지킴이 켜기·끄기·잠금 취소·상태(2.20) |
 | 0x0A02 | GUARD_STATE | 제어 | 노트북 -> 폰 | 지킴이 상태·경보(2.20) |
 | 0x0A11 | WATCH_CMD | 제어 | 폰 -> 노트북 | 끝나면 알림 지정·해제·프로그램 목록(2.20) |
@@ -253,7 +254,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`·`quick_image`·`quick_paste`(2.11), `vault`·`vault_big`(2.12)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `guard`·`watch`·`perf`·`power`·`focus`·`approve`(2.20)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
 `features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.13)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
@@ -463,6 +464,13 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 | QUICK_RESULT (0x0902) | 노트북 -> 폰 | `req`, `status`, `message`(쉬운 말) |
 
 - `kind`: `clip_text`(노트북 클립보드에 글 넣기), `type_text`(지금 커서가 있는 곳에 입력; 줄바꿈은 Enter 키), `image_clip`(PNG를 클립보드의 "PNG" 형식으로), `image_file`(PNG를 노트북 "다운로드/LinkBridge" 폴더에 새 파일로 저장; 파일 이름은 노트북이 정한다).
+- **큰 그림·문서 파일 청크 전송**(`features`에 **`quick_image`**, 모든 OS): `kind`가 `image_begin`/`file_begin` → `image_chunk` 반복 → `image_end`/`file_end`. 새 메시지 번호 없이 QUICK_SEND·QUICK_RESULT를 그대로 쓴다.
+  - `image_begin`(그림) 필드: `xfer`(전송 ID, 영숫자·`-`·`_` 64자 이하), `size`(1~8 MiB), `chunk`(8 KiB~**40 KiB**; 제어 프레임 64 KiB 안에 base64로 들어가야 해서 48 KiB가 아니라 40 KiB가 상한, 기본 32 KiB), `count`(=`ceil(size/chunk)`), `sha`(전체 SHA-256 소문자 hex), `dest`(`clip`: PNG만, 노트북 클립보드 / `file`: PNG·JPEG, 다운로드\LinkBridge에 새 파일). `file_begin`(문서 파일): 같은 필드에 `dest` 대신 `name`, `size` 상한 20 MiB. **이름은 노트북이 평탄화**(폴더 구분·금지 글자·예약 이름 처리)하고 **확장자 허용 목록**(txt md csv rtf doc docx hwp hwpx pdf ppt pptx xls xlsx odt png jpg jpeg)만 받는다. 저장은 `create_new`만(같은 이름이 있으면 `이름 (2)`처럼 번호, 덮어쓰기 없음).
+  - `image_chunk`: `xfer`, `idx`(0부터), `data`(base64), `csha`(그 청크의 SHA-256). 하나 보내고 `QUICK_RESULT`를 받은 뒤 다음 것을 보낸다. 노트북은 **순서(idx=next만 받음)·중복(이미 받은 idx는 다시 쓰지 않고 `ok`)·누락(`missing`+`next`)·청크 해시(`bad_hash`)·청크 크기**를 검사한다. 결과 본문에 `next`(다음에 받을 idx)가 들어간다.
+  - `image_end`/`file_end`: 청크가 다 왔고 전체 크기·SHA-256이 맞으면(`bad_hash`면 전체 폐기) 헤더 검사(PNG: 가로세로 8000 이하, JPEG 머리말) 후 처리한다. 같은 `req`의 `end`가 다시 오면 다시 저장하지 않고 이전 결과를 돌려준다. 이어받기는 없고, 전체 해시가 틀리면 보내는 쪽이 처음부터 한 번 더 한다.
+  - 한 번에 한 기기·한 전송만(다른 기기가 진행 중이면 `busy`), 전송 시작 분당 10번, **청크 사이 30초·전체 5분이 넘으면 노트북이 버린다**(`unknown`).
+  - 추가 `status`: `busy`, `missing`, `bad_hash`, `unknown`(전송이 없거나 시간 초과), `cancelled`.
+- **붙여넣기까지 하기**(`features`에 **`quick_paste`**, Windows 노트북만): `kind`=`image_paste`, `png`(서명 PNG 48,000바이트 이하, `image_clip`과 같은 검사), `pos`·`of`(몇 번째/전체, 1~20). 노트북이 PNG를 클립보드에 넣고 **3초 카운트다운을 화면(항상 위 작은 창)에 보여 준 뒤 Ctrl+V를 누른다**. 카운트다운 중 노트북 화면의 [취소]로 멈출 수 있다(`cancelled`, 그림은 클립보드에 남는다). **별도 허용 스위치**("폰이 붙여넣기 키를 누르도록 허용", 기본 꺼짐)가 꺼져 있으면 `disabled`. 한 번에 하나(`busy`). 여러 위치는 폰이 위치마다 요청을 새로 보낸다(클립보드를 매번 다시 채운다). 문서 프로그램을 조작하지 않는다: 위치는 사용자가 먼저 클릭해 둔다.
 - 한도: 글 1~4000자(줄바꿈 외 제어문자·방향 제어 문자 거절), PNG 원본 48,000바이트 이하·PNG 머리말과 IHDR 검사·가로세로 1~4000픽셀. 분당 60개(넘으면 `rate`). 같은 `req`가 다시 오면 다시 하지 않고 이전 결과를 돌려준다.
 - `status`: `ok`, `disabled`, `rate`, `unsupported`(이 OS가 못 함), `invalid`, `failed`. 알 수 없는 `kind`는 `invalid`. `req`가 없거나 올바르지 않으면 답하지 않는다.
 - 글·그림 내용은 로그에 남기지 않는다.
@@ -487,7 +495,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 ### 2.8 확장 메시지
 **EXT_MESSAGE**: 9장.
 
-### 2.12 과제 안전 금고·실수 되돌리기 (폰 <-> 노트북, 직접 연결만; 번호 0x0B01~0x0B07)
+### 2.12 과제 안전 금고·실수 되돌리기 (폰 <-> 노트북, 직접 연결만; 번호 0x0B01~0x0B08)
 
 사용자가 **노트북 앱에서 직접 입력한 폴더 하나**의 작은 파일이 저장되어 내용이 바뀔 때마다 그 버전을 폰이 보관한다. 노트북 앱이 받을 수 있으면 `features`에 **`vault`**를 넣는다(스위치가 꺼져 있어도 넣는다: 꺼져 있으면 상태 응답의 `enabled`가 false). 모든 메시지는 제어 채널, 인증된 `lb/1` 연결에서만. **중계로는 보내지 않는다**(`ERR_ROUTE_NOT_ALLOWED`). 응답 비트·`in_reply_to`는 쓰지 않는다. 노트북 허용 스위치 기본 꺼짐.
 
@@ -500,6 +508,13 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 | VAULT_DATA | 노트북 -> 폰 | `rel`, `sha`(실제로 읽은 내용의 해시), `size`, `mtime_ms`, `data`(base64) |
 | VAULT_RESTORE | 폰 -> 노트북 | `req`, `name`(파일 이름), `sha`, `data`(base64) |
 | VAULT_RESTORE_RESULT | 노트북 -> 폰 | `req`, `status`, `saved_as`(성공 시, 파일 이름만), `folder`, `message` |
+| VAULT_PIN (0x0B08) | 폰 -> 노트북 | `rel`, `sha`, `mtime_ms`(선택), `pinned`(불리언): 노트북 보관소에서 이 버전을 한도로 지우지 않도록 고정·해제(응답 없음) |
+
+**확장(`features`에 `vault_big`)**:
+- **노트북 로컬 버전 보관소**: 노트북은 지킬 폴더 **밖**의 앱 데이터 폴더 `vault/<폴더 경로 해시>`(안에 있으면 쓰지 않는다)에 내용이 바뀐 모든 버전을 보관한다(`index.json` + `blobs/<sha256>`, 같은 내용은 한 번만, 파일 이름은 검증된 해시뿐이라 경로로 쓰이지 않는다). 한도: 파일당 30개, 전체 1500개·512 MiB, 오래된 것부터 삭제, 고정 버전(50개까지)은 삭제하지 않는다. 폰이 끊겨 있던 동안 생긴 **중간 버전도 남고**, 폰이 `VAULT_STATUS_REQUEST`(`resync:true`는 연결이 새로 보일 때 폰이 보낸다)를 보내면 노트북이 보관소의 **모든 버전을 오래된 것부터** `VAULT_OFFER`(`pinned` 포함)로 알려 폰이 놓친 것을 따라잡는다. 폰은 이미 가진 버전(같은 `rel`·`sha`·`mtime_ms`)은 `VAULT_WANT`하지 않는다. `VAULT_WANT`는 `mtime_ms`(선택)를 더해 같은 내용의 여러 버전 중 하나를 고른다. 보관소를 못 여는 경우는 예전처럼 최신 한 개만 알린다(상태 `store:false`).
+- **큰 파일**: 한 파일 상한 **20 MiB**(`VAULT_STATUS.max_big`; 훑기·보관·읽기 모두). `VAULT_DATA`가 40 KiB(`max_file`)를 넘으면 노트북이 **32 KiB 청크**로 나눠 순서대로 보낸다: 추가 필드 `idx`, `count`, `csha`(청크 SHA-256). `rel`·`sha`·`size`·`mtime_ms`는 모든 청크에 들어 있다. 폰은 청크 해시를 확인하고 전부 모이면 전체 해시·크기를 확인한다. **순서가 어긋나거나 해시가 틀리거나 20초 넘게 멈추면 버리고 처음부터 다시 `VAULT_WANT`**(같은 버전 최대 3번, 이어받기 없음). 노트북은 큰 파일을 한 번에 하나씩 보낸다.
+- **큰 파일 복원**: `VAULT_RESTORE`에 `data`가 없고 `rel`·`sha`(·`mtime_ms`)가 있으면 노트북이 **자기 보관소의 그 버전**으로 `복원본`에 새 파일을 쓴다(없으면 `gone`). 40 KiB 이하는 예전처럼 폰이 `data`를 실어 보낸다(그 경로는 40 KiB 초과를 `too_large`로 거절).
+- `VAULT_STATUS`에 `max_big`, `chunk`, `store` 추가. `status`에 `gone` 추가. 경로 탈출·링크 불추종·덮어쓰기 금지·복원본 새 파일 규칙은 그대로다.
 
 동작과 규칙:
 - 노트북은 3초마다 폴더를 훑어(깊이 4, 훑는 항목 3000개, 추적 파일 300개) **40 KiB(40960바이트) 이하의 비어 있지 않은 파일**만 해시로 비교하고, 바뀌면 `VAULT_OFFER`를 **마지막으로 상태를 물은 폰 한 대**에게 보낸다. 같은 내용은 다시 알리지 않는다. 폰이 연결돼 있지 않으면 알림은 쌓이고(파일 하나당 최신 것 하나) 연결되면 이어서 보낸다. 방금 수정(1.2초 이내)된 파일은 다음 훑기로 미룬다. 숨김(`.` 시작)·`~$`·`.tmp` 등 임시 파일, `복원본`·`node_modules` 폴더는 건너뛴다.
@@ -507,7 +522,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - **심볼릭 링크(바로 가기)는 따라가지 않는다**(훑을 때 건너뛰고, 읽기 직전에 다시 확인). 폴더 지정 자체도 링크·드라이브 루트·집 폴더·운영체제 폴더는 거절한다.
 - 복원: 노트북은 `name`에서 **파일 이름 부분만** 남기고(폴더 구분자·금지 글자·윈도 예약 이름 처리) 폴더 안 `복원본` 폴더(없으면 만든다, 링크면 거절)에 `이름 (복원).확장자`, 있으면 `(복원 2)`… 로 **`create_new`로만** 쓴다. 기존 파일을 **덮어쓰지 않는다**. `sha`가 없거나 내용과 다르면 거절한다. 분당 20번, `복원본`에 200개까지.
 - `status`: `ok`, `disabled`, `no_folder`, `invalid`, `too_large`, `bad_hash`, `rate`, `busy`, `io`(폰이 만드는 `no_link`·`no_answer`·`send_failed`는 로컬 상태).
-- 노트북은 버전을 쌓지 않는다(버전 보관은 폰 앱의 몫). 파일 내용·이름은 로그에 남기지 않는다.
+- `vault_big`을 광고하지 않는 구버전 노트북은 버전을 쌓지 않는다(폰 앱이 보관). `vault_big` 노트북은 아래 확장대로 로컬 보관소를 둔다. 파일 내용·이름은 로그에 남기지 않는다. 위의 40 KiB 한도는 `vault_big`이 없을 때의 값이다.
 
 ### 2.9 화면 나누기 (폰 -> 노트북, 같은 Wi-Fi만; 창 배치)
 
@@ -1770,6 +1785,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12 | 6.9 수정 4차(수정 부서, 교차 결정): 요청 번호 카운터 소실 시 `max(저장값+1, 시각 ms)`로 시작(6.9.7), 중계에서 PING/PONG 송수신 폐지·응답 비트 소형 프레임 허용(6.9.9, 6.9.7-6), DEVICE_INFO 세션 넘는 기억(5분)·재전송 30초/60초/2분/5분·`info_rx_at` 보존(6.9.9), API 키 `^AIza[0-9A-Za-z_-]{35}$`·비밀번호 글자 수 128(6.9.2), 로그인 고착 방지·백오프 공통(6.9.2·6.9.4), 월 키 확정 규칙(6.9.8), SSE 백오프 유지·cancel 횟수·줄 읽기·첫 스냅샷이 클 때 `shallow=true` 절차(6.9.5), 공통 문구(6.9.15) |
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
+| 2026-12-15 | 완성 Y: 빠른 전달에 청크 전송(`image_*`/`file_*`, `quick_image`)·붙여넣기(`image_paste`, `quick_paste`) 추가, 안전 금고에 노트북 로컬 보관소·큰 파일 청크·`VAULT_PIN`(0x0B08, `vault_big`) 추가 |
 | 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |

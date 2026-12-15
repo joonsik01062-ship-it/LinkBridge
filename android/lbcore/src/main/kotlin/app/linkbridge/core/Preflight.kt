@@ -100,6 +100,14 @@ object Preflight {
      * 검사 실행. [text]가 null이면 내용은 못 읽은 것이다([unreadableReason]에 이유). 위치는 글 줄 번호(1부터).
      * 일부러 만든 누락(이름 규칙 위반·학번 없음·표시 글자·빈 파일)은 모두 찾아야 한다는 것이 완성 기준이다.
      */
+    /** 보내기 전 판정: 고쳐야 하는 문제([Severity.FAIL])가 하나라도 있으면 보내기를 막고 이유 목록을 준다(직접 확인·알림은 막지 않는다). */
+    class SendGate(val blocked: Boolean, val reasons: List<String>)
+
+    fun sendGate(findings: List<Finding>): SendGate {
+        val fails = findings.filter { it.severity == Severity.FAIL }
+        return SendGate(fails.isNotEmpty(), fails.take(5).map { f -> (f.line?.let { "${it}번째 줄: " } ?: "") + f.message })
+    }
+
     fun check(rules: Rules, fileName: String?, sizeBytes: Long?, text: String?, unreadableReason: String? = null): List<Finding> {
         val out = mutableListOf<Finding>()
         val id = rules.studentId.trim()
