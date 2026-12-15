@@ -1,8 +1,7 @@
 package app.linkbridge.link
 
 import android.content.Context
-import app.linkbridge.core.Json
-import app.linkbridge.core.PowerRules
+import app.linkbridge.core.ApprovalHistory
 import app.linkbridge.core.ToolsBMessages
 import java.io.File
 import java.time.LocalDate
@@ -23,26 +22,9 @@ object ToolsBPrefs {
     fun guardOpts(c: Context): GuardOpts = sp(c).let { GuardOpts(it.getBoolean("g_mouse", true), it.getBoolean("g_power", true), it.getBoolean("g_lock", true), it.getInt("g_sens", 2).coerceIn(1, 3)) }
     fun setGuardOpts(c: Context, o: GuardOpts) = sp(c).edit().putBoolean("g_mouse", o.mouse).putBoolean("g_power", o.power).putBoolean("g_lock", o.lock).putInt("g_sens", o.sens.coerceIn(1, 3)).apply()
 
-    // ── 조건 예약 ──
-    fun rules(c: Context): List<PowerRules.Rule> = runCatching {
-        val a = Json.parse((sp(c).getString("rules", "[]") ?: "[]").toByteArray()) as Json.Arr
-        a.items.mapNotNull { x ->
-            val o = x as? Json.Obj ?: return@mapNotNull null
-            val kind = (o["kind"] as? Json.Str)?.v?.let { k -> PowerRules.Kind.entries.firstOrNull { it.name == k } } ?: return@mapNotNull null
-            val r = PowerRules.Rule(
-                (o["id"] as? Json.Str)?.v ?: return@mapNotNull null, kind,
-                (o["value"] as? Json.Num)?.text?.toIntOrNull() ?: 0, (o["enabled"] as? Json.Bool)?.v ?: true,
-            )
-            r.takeIf { PowerRules.valid(it) }
-        }.take(PowerRules.MAX_RULES)
-    }.getOrDefault(emptyList())
-
-    fun setRules(c: Context, rules: List<PowerRules.Rule>) {
-        val arr = Json.Arr(rules.take(PowerRules.MAX_RULES).map {
-            Json.Obj(linkedMapOf("id" to Json.Str(it.id), "kind" to Json.Str(it.kind.name), "value" to Json.Num(it.value.toString()), "enabled" to Json.Bool(it.enabled)))
-        })
-        sp(c).edit().putString("rules", arr.toString()).apply()
-    }
+    // ── 지문 승인 기록(시각·동작·결과만, 내용 제외; 최근 50개) ──
+    fun approvalHistory(c: Context): List<ApprovalHistory.Entry> = ApprovalHistory.decode(sp(c).getString("appr_hist", "[]") ?: "[]")
+    fun setApprovalHistory(c: Context, l: List<ApprovalHistory.Entry>) = sp(c).edit().putString("appr_hist", ApprovalHistory.encode(l)).apply()
 
     // ── 구조대·집중 ──
     fun rescueOn(c: Context) = sp(c).getBoolean("rescue_on", false)

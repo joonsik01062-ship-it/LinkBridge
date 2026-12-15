@@ -72,11 +72,11 @@ object LinkFrames {
     val VAULT_IN: Set<MsgType> = setOf(MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE_RESULT)
     /** 노트북 지킴이·상태(제작팀 B, 규격 2.20): 폰이 보내는 요청·결정과 노트북이 보내는 상태·경보. 직접 연결에서만. */
     val TOOLS_B_OUT: Set<MsgType> = setOf(
-        MsgType.GUARD_CMD, MsgType.WATCH_CMD, MsgType.PERF_CMD, MsgType.POWER_CMD, MsgType.FOCUS_STATE, MsgType.APPROVAL_DECISION,
+        MsgType.GUARD_CMD, MsgType.WATCH_CMD, MsgType.PERF_CMD, MsgType.POWER_CMD, MsgType.FOCUS_STATE, MsgType.APPROVAL_DECISION, MsgType.SCHED_CMD,
     )
     val TOOLS_B_IN: Set<MsgType> = setOf(
         MsgType.GUARD_STATE, MsgType.WATCH_STATE, MsgType.PERF_STATE, MsgType.POWER_STATE, MsgType.RESCUE_DATA, MsgType.FOCUS_CTL,
-        MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_CANCEL,
+        MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_CANCEL, MsgType.SCHED_STATE,
     )
     /** 통합 입력(규격 2.11): 폰이 보내는 것과 받는 것. 직접 연결에서만. 입력 자체는 INPUT_EVENT(SCREEN)로 온다. */
     val UNI_OUT: Set<MsgType> = setOf(MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP)

@@ -992,6 +992,8 @@ fn shutdown_all(handle: &AppHandle) {
         p.screen.stop_current("user");
         p.audio.stop_current("user", true);
         p.viewer.svc.stop("user");
+        // 집중 중이면 풀고, 운영체제 알림 설정을 원래대로 되돌린다.
+        p.tools_b.shutdown();
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
@@ -1089,13 +1091,17 @@ pub fn run() {
                 app.handle().clone(),
                 link.settings().tools_b,
                 edge.bridge.clone(),
+                link.settings_path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf())),
             );
             let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 tools_b::handler(&tools_b),
                 web::handler(&web),
-                quick::handler(&quick),
-                vault::handler(&vault),
+                // 지문 승인 문(허용 스위치 "폰 지문 승인 필요"를 고른 동작만 폰 승인을 기다린다).
+                tools_b::gate_quick(&tools_b, quick::handler(&quick), &quick),
+                tools_b::gate_vault(&tools_b, vault::handler(&vault), &vault),
                 audio::handler(&audio),
                 uni.clone(),
                 viewer.svc.clone(),

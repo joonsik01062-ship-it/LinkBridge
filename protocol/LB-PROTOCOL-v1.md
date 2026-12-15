@@ -211,6 +211,8 @@
 | 0x0A51 | APPROVAL_REQUEST | 제어 | 노트북 -> 폰 | 지문 승인 요청(2.20) |
 | 0x0A52 | APPROVAL_DECISION | 제어 | 폰 -> 노트북 | 승인·거절(2.20) |
 | 0x0A53 | APPROVAL_CANCEL | 제어 | 노트북 -> 폰 | 승인 요청 취소·만료(2.20) |
+| 0x0A61 | SCHED_CMD | 제어 | 폰 -> 노트북 | 조건 예약 추가·목록·삭제(2.20) |
+| 0x0A62 | SCHED_STATE | 제어 | 노트북 -> 폰 | 조건 예약 목록·발동 알림(2.20) |
 | 0x0801 | UNI_START | 제어 | 노트북 -> 폰 | 통합 입력 시작 요청(2.13) |
 | 0x0802 | UNI_ACCEPT | 제어 | 폰 -> 노트북 | 시작 수락·거절(2.13) |
 | 0x0803 | UNI_FOCUS | 제어 | 양방향 | 입력 주인 넘기기(2.13) |
@@ -535,7 +537,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 ### 2.20 노트북 지킴이·상태 (제작팀 B; 번호 0x0A01~0x0A53, 같은 Wi-Fi 직접 연결만)
 지킴이, 끝나면 알림, 느린 노트북 진단, 배터리 구조대·조건 예약, 뒤집기 집중 모드, 지문 열쇠. 번호 대역 **0x0A00~0x0AFF**(제작팀 B). 모든 메시지는 제어 채널, 인증된 `lb/1` 연결에서만이며 **중계로 보내지 않는다**(클립보드·주소·프로그램 이름이 오가므로. `ERR_ROUTE_NOT_ALLOWED`). 응답 비트·`in_reply_to`는 쓰지 않고 `req` 문자열(64자까지)로 짝을 맞춘다(노트북이 먼저 보내는 알림은 `req`가 `null`). 본문은 JSON 객체, 모르는 필드는 무시(1.6). **기능마다 노트북 앱의 허용 스위치(기본 꺼짐)가 있고, 꺼져 있으면 `{"req":…, "ok":false, "error":"disabled"}`로 답한다.** 스위치가 꺼져 있어도 `features`에는 넣는다(폰이 이유를 알려 줄 수 있게). 공통 오류 `error`: `disabled`·`unsupported`(이 OS 미지원)·`rate_limited`(분당 120개)·`invalid`.
 
-`features`: `guard`·`perf`·`power`(Windows 노트북만), `watch`(다운로드 감시는 어느 OS나, 프로그램 감시는 Windows만)·`focus`·`approve`(어느 OS나).
+`features`: `guard`·`perf`·`power`(Windows 노트북만), `watch`(다운로드 감시는 어느 OS나, 프로그램 감시는 Windows만)·`focus`·`approve`·`sched`(어느 OS나; 조건 중 배터리·CPU는 Windows만, 폰은 `caps`로 확인).
 
 | 유형 | 방향 | 본문 |
 |---|---|---|
@@ -550,18 +552,21 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 | RESCUE_DATA (0x0A33) | 노트북 -> 폰 | `id`(영문·숫자·`-_`, 40자까지), `at_ms`, `percent`, `clipboard`(20,000자까지 또는 `null`), `tabs`(`[{title, url}]` 30개까지; `url`은 도메인+경로로 `?` 뒤는 없다), `windows`(열린 브라우저 창 제목 20개까지) |
 | FOCUS_STATE (0x0A41) | 폰 -> 노트북 | `active`(불리언), `elapsed_s`. 켜져 있는 동안 10초마다 다시 보낸다(하트비트) |
 | FOCUS_CTL (0x0A42) | 노트북 -> 폰 | `cmd:"ack"`(`ok`, 실패면 `error`) 또는 `cmd:"end"`(노트북 사용자가 끝냄) |
-| APPROVAL_REQUEST (0x0A51) | 노트북 -> 폰 | `id`, `kind`(`linkbridge`), `title`(60자), `detail`(200자), `expires_s`(30) |
+| APPROVAL_REQUEST (0x0A51) | 노트북 -> 폰 | `id`(추측하기 어려운 번호, 40자까지), `kind`(`linkbridge`), `action`(선택: `test`·`kill`·`vault_restore`·`uni_start`·`quick_receive`·`guard_off`), `title`(60자, 동작 이름), `detail`(200자, 내용 제외), `at_ms`(선택: 요청 시각), `expires_s`(30) |
 | APPROVAL_DECISION (0x0A52) | 폰 -> 노트북 | `id`, `decision`(`approve`·`deny`). 승인은 폰이 지문 확인에 성공한 뒤에만 보낸다 |
 | APPROVAL_CANCEL (0x0A53) | 노트북 -> 폰 | `id`, `reason`(`cancelled`·`expired`) |
+| SCHED_CMD (0x0A61) | 폰 -> 노트북 | `req`, `cmd`: `list`·`remove`(`id`)·`add`(`conds`: 1~3개 `{k, ...}`, `join`: `and`(기본)·`or`, `repeat`: `once`(기본)·`every`). 조건 `k`: `pct_ge`·`pct_le`(`v` 1~100), `plugged`·`unplugged`, `cpu`(`v` 10~100 %, `mins` 1~30: 그 % 이상이 이어진 분), `time`(`h` 0~23, `m` 0~59: 오늘 그 시각 이후). 같은 조건 두 번·4개 이상은 `invalid` |
+| SCHED_STATE (0x0A62) | 노트북 -> 폰 | `req`(알림이면 `null`), `ok`, 실패면 `error`(`disabled`·`invalid`·`too_many`(8개)·`unsupported`·`time_passed`). 성공: `cmd`, `max`(8), `caps`(`{power, cpu, time}`: 이 노트북이 잴 수 있는 것), `rules`(`[{id, label, conds, join, repeat, fired}]`), `missed`(`[{label, at_ms}]` 최대 20: 폰이 끊겨 있는 동안 맞았던 것, `list`/`add`/`remove` 응답에 **한 번만** 실려 나가고 비워진다). 발동 알림: `req=null`, `cmd:"event"`, `event`(`{id, label, at_ms, removed}`) |
 
 **규칙**
 - 보안: 등록 기기만, 허용 스위치(기본 꺼짐), 연결 안 된 폰에는 아무것도 보내지 않는다. 내용(클립보드·파일 이름·창 제목)은 노트북 로그·화면 기록에 남기지 않는다.
 - 지킴이: 켠 뒤 2초는 기준 위치를 잡는 시간(감지 안 함). 마우스는 기준에서 한계(둔함 80·보통 30·예민 10 픽셀)보다 멀어지면, 전원은 켤 때 `ac=true`였다가 `false`가 되면 경보 한 번(경보 뒤 10초는 다시 울리지 않음). `lock`이 참이면 경보 3초 뒤 노트북을 잠그고, 폰이 그 안에 `cancel`을 보내면 잠그지 않는다. **경보를 폰에 보내지 못하면(연결 끊김) 바로 잠근다.** 끄기는 폰(`disarm`)이며 노트북 허용 스위치를 끄면 지킴이도 꺼진다.
 - 끝나면 알림: 프로그램은 이름(대소문자 무시)이 같은 프로세스가 모두 사라지면 한 번 알리고 목록에서 지운다(최대 5개). 목록에 없는 이름·시스템 핵심 프로그램은 거절. 다운로드 폴더(사용자 폴더의 `Downloads`)는 지정할 때 있던 파일을 알리지 않고, 임시 확장자(`.crdownload`·`.part`·`.tmp`·`.download` 등)와 점으로 시작하는 파일을 무시하며, 크기·수정 시각이 2초 간격으로 두 번 같아야 "완성"으로 한 번만 알린다. 종료 코드(오류로 끝났는지)는 알 수 없다.
 - 진단·종료: CPU%는 1초 간격 두 표본의 CPU 시간 차이를 논리 코어 수로 나눈 값이다. `kill`은 **직전 `list`(10분 안)에 있던 이름만** 받고, 시스템 핵심 목록(`lsass.exe`·`csrss.exe`·`svchost.exe`·`explorer.exe` 등)과 LinkBridge 자신은 거절(`protected`). 허용 스위치는 진단(`perf`)과 종료(`kill`)가 따로이고 종료는 분당 10회까지. 노트북 화면에 "폰에서 'X' 종료를 요청했어요"가 남고 창이 앞으로 나온다.
-- 배터리: `percent < 5`이고 전원선이 없고 충전 중이 아닐 때 구조대를 신청한 기기에 `RESCUE_DATA`를 **한 번** 보낸다. 폰에 닿지 않으면 10초마다 최대 10분 다시 시도한다(노트북 디스크에는 저장하지 않는다). 10% 이상이 되거나 충전하면 다시 무장한다. 조건 예약은 폰이 `POWER_STATE`로 평가한다(노트북에는 조건이 없다).
-- 집중 모드: 노트북은 `FOCUS_STATE.active`를 받으면 노트북 앱 안의 폰 알림 보여 주기를 멈추고, `false`거나 **30초 동안 신호가 없으면** 되살린다(연결 끊김 포함). 운영체제 알림은 건드리지 않는다.
-- 지문 열쇠: 요청은 30초 뒤 만료되고(노트북이 `APPROVAL_CANCEL(expired)`), 요청을 받은 기기의 답만 한 번 받는다. 승인된 경우에만 노트북이 등록해 둔 동작을 실행한다(거절·만료·취소면 버린다). 동시 대기 3개까지.
+- 배터리: `percent < 5`이고 전원선이 없고 충전 중이 아닐 때 구조대를 신청한 기기에 `RESCUE_DATA`를 **한 번** 보낸다. 폰에 닿지 않으면 10초마다 최대 10분 다시 시도한다(노트북 디스크에는 저장하지 않는다). 10% 이상이 되거나 충전하면 다시 무장한다.
+- 조건 예약(`sched` 허용 스위치, 기본 꺼짐): **노트북이** 2초마다 조건을 재고 판정한다(폰이 끊겨 있어도 맞은 것을 놓치지 않으려고). 예약은 최대 8개이고 만든 기기만 지울 수 있으며 노트북 앱 데이터에 저장된다(조건 값뿐, 비밀 없음). 발동은 **거짓에서 참으로 바뀌는 순간**뿐이다: 만들 때 이미 참이면 알리지 않고, 값을 모르면 이전 상태를 유지한다. `once`는 발동하면 삭제, `every`는 거짓이 된 뒤 다시 참일 때마다. 조건이 여러 개면 `and`는 모두 참일 때, `or`는 하나라도 참일 때. `cpu`는 시스템 전체 사용률이 `v` 이상인 상태가 `mins`분 끊김 없이 이어져야 참. `time`은 지역 시각이 그 시각 이후면 참(자정에 거짓으로 돌아가므로 `every`는 매일). 시각 하나뿐인 `once`가 이미 지났으면 `time_passed`. 폰에 알림을 보내지 못하면 최대 20개를 쌓아 두었다가 폰이 `list`로 다시 물을 때 `missed`로 한 번에 알린다(노트북을 끄면 사라진다). 스위치를 끄면 예약이 모두 지워진다.
+- 집중 모드: 노트북은 `FOCUS_STATE.active`를 받으면 노트북 앱 안의 폰 알림 보여 주기를 멈추고, `false`거나 **30초 동안 신호가 없으면** 되살린다(연결 끊김 포함). 노트북 앱의 별도 허용 스위치 `focus_os`(기본 꺼짐, Windows만)가 켜져 있으면 집중 동안 사용자(HKCU) 토스트 설정 `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications\\ToastEnabled`를 **원래 값을 앱 데이터에 먼저 기록한 뒤** 0으로 바꾸고, 집중이 끝나거나 30초 신호 끊김·허용 스위치 끄기·앱 종료 때 원래 값(없던 값은 삭제)으로 되돌린다. 비정상 종료로 기록이 남아 있으면 다음 시작 때 되돌린다. 값이 바로 반영되지 않을 수 있다.
+- 지문 열쇠: 요청은 30초 뒤 만료되고(노트북이 `APPROVAL_CANCEL(expired)`), 요청을 받은 기기의 답만 **한 번** 받는다(상태가 바뀐 번호의 답·옛 번호의 답은 무시). 승인된 경우에만 노트북이 등록해 둔 동작을 실행한다(거절·만료·취소·폰 연결 없음·지문 열쇠 허용 꺼짐이면 실행하지 않는다). 동시 대기는 1개(폰이 한 번에 하나만 보여 줌). 노트북 앱에서 **동작마다** 고르는 "폰 지문 승인 필요"(기본 꺼짐): 폰의 프로그램 종료 요청(`kill`)·안전 금고 복원(`vault_restore`)·통합 입력 시작(`uni_start`)·폰이 보낸 글/서명 받기(`quick_receive`, QUICK_SEND 전체)·지킴이 해제(`guard_off`, `disarm`). 승인 때문에 실행하지 못했으면 폰의 해당 요청(`PERF_STATE`·`GUARD_STATE`의 `error`, `QUICK_RESULT`·`VAULT_RESTORE_RESULT`의 `status`)에 `denied`·`approval_expired`·`approval_cancelled`·`approval_no_phone`·`approval_off`·`approval_busy`로 이유를 답한다. 승인을 기다리는 동안 노트북은 `QUICK_RESULT`/`VAULT_RESTORE_RESULT`에 `status:"approval_wait"`를 한 번 보내고, 폰은 대기 시간을 늘린다. 노트북은 승인 기록(시각·동작·결과, 내용 제외) 최근 50개를 화면에 보이고, 폰도 자기 기록 50개를 보인다.
 
 
 ---
@@ -1774,6 +1779,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
 | 2026-12-14 | 노트북 지킴이·상태 추가(제작팀 B): 2.20, 0x0A01~0x0A53(직접 연결만), `features`에 `guard`·`watch`·`perf`·`power`·`focus`·`approve` |
+| 2026-12-15 | 지킴이·상태 완성(제작팀 Z): 0x0A61~0x0A62(직접 연결만) 조건 예약, `features`에 `sched`, 지문 열쇠를 위험 동작에 연결(APPROVAL_REQUEST에 `action`·`at_ms`), 집중 중 운영체제 알림 끄기 |
 | 2026-12-14 | 통합 입력 추가(제작 부서): 2.11, 0x0801~0x0807(직접 연결만), `features`에 `unified_input`, `INPUT_EVENT`에 `key` 종류 |
 
 ## 부록 B. 이 문서의 미확정 사항 요약

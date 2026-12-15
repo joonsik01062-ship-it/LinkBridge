@@ -157,7 +157,10 @@ pub fn uni_start(
         return Err("폰이 같은 Wi-Fi로 연결돼 있지 않아요.".into());
     }
     app.link.update_settings(|s| s.uni_side = side.clone());
-    app.uni.start(&device_id, side_v)
+    let uni = app.uni.clone();
+    let dev = device_id.clone();
+    // 위험한 동작: "폰 지문 승인 필요"를 골라 두었으면 폰 승인이 와야만 시작한다.
+    crate::tools_b::gate_uni_start(&app.tools_b, &device_id, move || uni.start(&dev, side_v))
 }
 
 #[tauri::command]

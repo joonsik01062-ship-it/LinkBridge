@@ -89,6 +89,14 @@ object VaultClient {
             }
             MsgType.VAULT_RESTORE_RESULT -> VaultMessages.parseRestoreResult(body)?.let { r ->
                 val p = pending[r.req]?.takeIf { it.deviceId.equals(deviceId, ignoreCase = true) } ?: return
+                if (r.status == "approval_wait") {
+                    // 노트북이 폰의 지문 승인을 기다린다: 승인 30초 + 여유만큼 더 기다린다.
+                    p.timer?.let(main::removeCallbacks)
+                    val t = Runnable { pending.remove(r.req)?.let { it.done(VaultMessages.RestoreResult(r.req, "no_answer", null, null)) } }
+                    p.timer = t
+                    main.postDelayed(t, 36_000L)
+                    return
+                }
                 if (pending.remove(r.req, p)) { p.timer?.let(main::removeCallbacks); main.post { p.done(r) } }
             }
             else -> {}

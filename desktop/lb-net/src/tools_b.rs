@@ -5,12 +5,14 @@
 //! OS 호출은 [`ToolsOs`]로, 화면 표시는 [`ToolsUi`]로 분리해 시험한다(Windows 구현은 `src-tauri`가 `lb-os`로 만든다).
 //! 시간이 걸리는 일(진단 표본 1초, 구조대 모으기)은 별도 스레드에서 한다. 주기 일은 [`ToolsService::tick`]을 0.25초마다 부르면 된다.
 use crate::link::FrameHandler;
+use crate::schedule::{self, Cond, Engine, Fired, Sample, Spec};
 use crate::screen_source::Sink;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -26,11 +28,16 @@ const SUB_TTL: Duration = Duration::from_secs(150);
 const KNOWN_TTL: Duration = Duration::from_secs(600);
 const FOCUS_TTL: Duration = Duration::from_secs(30);
 const MAX_WATCHES: usize = 5;
-const MAX_PENDING_APPROVALS: usize = 3;
+/// 폰은 승인 창을 한 번에 하나만 보여 주므로 노트북도 동시에 하나만 기다린다.
+const MAX_PENDING_APPROVALS: usize = 1;
+/// 승인 기록(시각·동작·결과, 내용 제외)을 남기는 개수.
+pub const APPROVAL_LOG_MAX: usize = 50;
 const MAX_CMD_PER_MIN: usize = 120;
 const MAX_KILL_PER_MIN: usize = 10;
 const CLIP_MAX_CHARS: usize = 20_000;
 const LOG_KEEP: usize = 14;
+const TOAST_KEY: &str = "toast";
+const SCHED_KEY: &str = "sched";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -50,6 +57,16 @@ pub struct Allow {
     pub rescue: bool,
     pub focus: bool,
     pub approve: bool,
+    /// 조건 예약(폰이 정한 조건을 노트북이 재서 알림).
+    pub sched: bool,
+    /// 집중 중 노트북(운영체제) 알림 끄기. 별도 허용, 켜도 `focus`가 켜져 있어야 동작.
+    pub focus_os: bool,
+    /// "이 동작은 폰 지문 승인이 필요해요" 항목들(각각 기본 꺼짐). `approve`가 꺼져 있으면 그 동작은 실행되지 않는다(안전한 쪽).
+    pub need_kill: bool,
+    pub need_vault: bool,
+    pub need_uni: bool,
+    pub need_quick: bool,
+    pub need_guard_off: bool,
 }
 
 impl Allow {
@@ -64,10 +81,147 @@ impl Allow {
             "rescue" => self.rescue = on,
             "focus" => self.focus = on,
             "approve" => self.approve = on,
+            "sched" => self.sched = on,
+            "focus_os" => self.focus_os = on,
+            "need_kill" => self.need_kill = on,
+            "need_vault" => self.need_vault = on,
+            "need_uni" => self.need_uni = on,
+            "need_quick" => self.need_quick = on,
+            "need_guard_off" => self.need_guard_off = on,
             _ => return false,
         }
         true
     }
+
+    /// 이 동작은 폰 지문 승인이 필요하도록 골라 두었는가.
+    pub fn needs(&self, a: ApprovalAction) -> bool {
+        match a {
+            ApprovalAction::Test => true,
+            ApprovalAction::Kill => self.need_kill,
+            ApprovalAction::VaultRestore => self.need_vault,
+            ApprovalAction::UniStart => self.need_uni,
+            ApprovalAction::QuickReceive => self.need_quick,
+            ApprovalAction::GuardOff => self.need_guard_off,
+        }
+    }
+}
+
+/// 지문 승인을 걸 수 있는 위험한 동작.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalAction {
+    Test,
+    Kill,
+    VaultRestore,
+    UniStart,
+    QuickReceive,
+    GuardOff,
+}
+
+impl ApprovalAction {
+    /// 기록·메시지에 쓰는 이름(내용 없음).
+    pub fn key(self) -> &'static str {
+        match self {
+            ApprovalAction::Test => "test",
+            ApprovalAction::Kill => "kill",
+            ApprovalAction::VaultRestore => "vault_restore",
+            ApprovalAction::UniStart => "uni_start",
+            ApprovalAction::QuickReceive => "quick_receive",
+            ApprovalAction::GuardOff => "guard_off",
+        }
+    }
+
+    /// 폰·노트북 화면에 보이는 동작 이름.
+    pub fn title(self) -> &'static str {
+        match self {
+            ApprovalAction::Test => "승인 시험",
+            ApprovalAction::Kill => "폰의 프로그램 종료 요청",
+            ApprovalAction::VaultRestore => "안전 금고 복원",
+            ApprovalAction::UniStart => "통합 입력 시작",
+            ApprovalAction::QuickReceive => "폰이 보낸 글·서명 받기",
+            ApprovalAction::GuardOff => "노트북 지킴이 해제",
+        }
+    }
+}
+
+/// 승인 절차의 끝 결과. `Approved`가 아니면 동작은 **실행되지 않는다.**
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Approved,
+    Denied,
+    Expired,
+    Cancelled,
+    /// 승인 요청을 받을 폰이 연결돼 있지 않다.
+    NotConnected,
+    /// 지문 열쇠 허용이 꺼져 있다(안전한 쪽: 실행하지 않는다).
+    Disabled,
+    /// 이미 다른 승인을 기다리는 중이다.
+    Busy,
+}
+
+impl Outcome {
+    pub fn code(self) -> &'static str {
+        match self {
+            Outcome::Approved => "approved",
+            Outcome::Denied => "denied",
+            Outcome::Expired => "approval_expired",
+            Outcome::Cancelled => "approval_cancelled",
+            Outcome::NotConnected => "approval_no_phone",
+            Outcome::Disabled => "approval_off",
+            Outcome::Busy => "approval_busy",
+        }
+    }
+
+    /// 노트북 화면용 이유.
+    pub fn text(self) -> &'static str {
+        match self {
+            Outcome::Approved => "승인됐어요.",
+            Outcome::Denied => "폰에서 거절해서 실행하지 않았어요.",
+            Outcome::Expired => "30초 안에 승인이 오지 않아 실행하지 않았어요.",
+            Outcome::Cancelled => "승인 요청이 취소돼 실행하지 않았어요.",
+            Outcome::NotConnected => "승인을 받을 폰이 연결돼 있지 않아 실행하지 않았어요.",
+            Outcome::Disabled => "지문 열쇠 허용이 꺼져 있어 실행하지 않았어요. 켜거나 이 동작의 승인 필요 표시를 꺼 주세요.",
+            Outcome::Busy => "다른 승인을 기다리는 중이라 실행하지 않았어요. 잠시 뒤 다시 해 주세요.",
+        }
+    }
+}
+
+/// 승인이 끝났을 때 **정확히 한 번** 불리는 일. `Approved`일 때만 동작을 실행해야 한다.
+pub type Done = Box<dyn FnOnce(Outcome) + Send>;
+
+/// 노트북 앱 데이터 저장소(조건 예약·알림 복원 기록). 비밀은 넣지 않는다.
+pub trait ToolsStore: Send + Sync {
+    fn load(&self, key: &str) -> Option<String>;
+    /// `None`이면 지운다. 저장에 성공하면 `true`.
+    fn save(&self, key: &str, text: Option<&str>) -> bool;
+}
+
+struct NullStore;
+impl ToolsStore for NullStore {
+    fn load(&self, _key: &str) -> Option<String> {
+        None
+    }
+    fn save(&self, _key: &str, _text: Option<&str>) -> bool {
+        true
+    }
+}
+
+const ACTIONS: [ApprovalAction; 6] = [
+    ApprovalAction::Test,
+    ApprovalAction::Kill,
+    ApprovalAction::VaultRestore,
+    ApprovalAction::UniStart,
+    ApprovalAction::QuickReceive,
+    ApprovalAction::GuardOff,
+];
+
+struct End {
+    device: String,
+    id: String,
+    key: &'static str,
+    outcome: Outcome,
+    done: Option<Done>,
 }
 
 // ───────────────────────── OS·화면 분리 ─────────────────────────
@@ -115,6 +269,30 @@ pub trait ToolsOs: Send + Sync {
     fn self_pid(&self) -> u32;
     fn cpu_count(&self) -> u32 {
         1
+    }
+    /// 오늘 자정부터 지난 분(지역 시각). 모르면 `None`.
+    fn local_minute(&self) -> Option<u16> {
+        None
+    }
+    /// 전체 CPU 누적 시간 `(유휴, 전체)`(100나노초). 모르면 `None`.
+    fn cpu_times(&self) -> Option<(u64, u64)> {
+        None
+    }
+    /// 운영체제 알림(토스트) 설정을 바꿀 수 있는가(Windows만).
+    fn toast_supported(&self) -> bool {
+        false
+    }
+    /// 지금 값. `Some(None)`은 값이 없는 상태, `None`은 읽지 못함.
+    fn toast_read(&self) -> Option<Option<u32>> {
+        None
+    }
+    /// 값을 쓴다(`None`이면 값을 지워 원래 없던 상태로).
+    fn toast_write(&self, _v: Option<u32>) -> bool {
+        false
+    }
+    /// 지금 시각(밀리초, 에포크). 시험에서 바꾼다.
+    fn wall_ms(&self) -> u64 {
+        now_wall_ms()
     }
 }
 
@@ -361,10 +539,29 @@ struct Approval {
     id: String,
     device: String,
     title: String,
+    action_key: &'static str,
     created: Instant,
     state: ApprovalState,
     /// 승인됐을 때만 실행하는 일(거절·만료·취소면 버려진다).
     action: Option<Box<dyn FnOnce() + Send>>,
+    /// 어떤 결과로 끝나든 정확히 한 번 불린다(`Approved`일 때만 동작을 실행하는 쪽의 몫).
+    done: Option<Done>,
+}
+
+/// 승인 기록 한 줄(시각·동작·결과만, 내용 없음).
+#[derive(Clone, Debug, Serialize)]
+pub struct ApprovalLogEntry {
+    pub at_ms: u64,
+    pub action: &'static str,
+    pub title: &'static str,
+    pub result: Outcome,
+}
+
+/// 쌓아 둔(폰이 끊겨 못 알린) 예약 발동.
+struct Missed {
+    device: String,
+    label: String,
+    at_ms: u64,
 }
 
 struct Inner {
@@ -382,8 +579,16 @@ struct Inner {
     focus: Option<Focus>,
     approvals: Vec<Approval>,
     next_approval: u64,
+    approval_log: VecDeque<ApprovalLogEntry>,
     log: VecDeque<String>,
     last_slow: Option<Instant>,
+    sched: Engine,
+    missed: VecDeque<Missed>,
+    cpu_prev: Option<(u64, u64)>,
+    cpu_load: Option<u8>,
+    /// 집중 때문에 운영체제 알림을 껐고 아직 되돌리지 못했다(다시 시도 중).
+    toast_restore_due: Option<Instant>,
+    toast_changed: bool,
 }
 
 /// 화면에 보여 줄 요약.
@@ -399,7 +604,14 @@ pub struct ToolsView {
     pub focus_active: bool,
     pub focus_secs: u64,
     pub approvals: Vec<ApprovalView>,
+    pub approval_log: Vec<ApprovalLogEntry>,
     pub log: Vec<String>,
+    /// 조건 예약 개수(최대 8).
+    pub sched_rules: Vec<String>,
+    /// 집중 때문에 운영체제 알림이 꺼져 있는가(복원 전).
+    pub os_notify_off: bool,
+    /// 운영체제 알림 끄기를 지원하는 OS인가.
+    pub os_notify_supported: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -415,6 +627,7 @@ pub struct ToolsService {
     sink: Arc<dyn Sink>,
     ui: Arc<dyn ToolsUi>,
     allow: Mutex<Allow>,
+    store: Mutex<Arc<dyn ToolsStore>>,
     inner: Mutex<Inner>,
     /// 진단 표본 사이 대기(시험에서는 0).
     sample_wait: Duration,
@@ -459,6 +672,7 @@ impl ToolsService {
             sink,
             ui,
             allow: Mutex::new(allow),
+            store: Mutex::new(Arc::new(NullStore)),
             sample_wait,
             inline,
             inner: Mutex::new(Inner {
@@ -488,8 +702,15 @@ impl ToolsService {
                 focus: None,
                 approvals: Vec::new(),
                 next_approval: 1,
+                approval_log: VecDeque::new(),
                 log: VecDeque::new(),
                 last_slow: None,
+                sched: Engine::new(),
+                missed: VecDeque::new(),
+                cpu_prev: None,
+                cpu_load: None,
+                toast_restore_due: None,
+                toast_changed: false,
             }),
         })
     }
@@ -505,7 +726,8 @@ impl ToolsService {
             return known;
         }
         let mut resume = false;
-        let mut cancels: Vec<(String, String)> = Vec::new();
+        let mut ends: Vec<End> = Vec::new();
+        let mut sched_cleared = false;
         {
             let mut g = lock(&self.inner);
             match name {
@@ -525,15 +747,18 @@ impl ToolsService {
                     g.rescue = Rescue::default();
                 }
                 "focus" => resume = g.focus.take().is_some(),
+                "sched" => {
+                    sched_cleared = !g.sched.is_empty();
+                    g.sched.clear();
+                    g.missed.clear();
+                }
                 "approve" => {
                     for a in g
                         .approvals
                         .iter_mut()
                         .filter(|a| a.state == ApprovalState::Pending)
                     {
-                        a.state = ApprovalState::Cancelled;
-                        a.action = None;
-                        cancels.push((a.device.clone(), a.id.clone()));
+                        ends.push(Self::end_of(a, Outcome::Cancelled));
                     }
                 }
                 _ => {}
@@ -542,18 +767,77 @@ impl ToolsService {
         if resume {
             self.ui.mirror_paused(false);
         }
-        for (d, id) in cancels {
-            self.send(
-                &d,
-                MsgType::ApprovalCancel,
-                json!({"id": id, "reason": "cancelled"}),
-            );
+        // 집중이 풀렸거나 이 스위치가 꺼졌으면 운영체제 알림 설정을 원래대로 되돌린다.
+        if matches!(name, "focus" | "focus_os") {
+            self.os_notify_restore();
         }
+        if sched_cleared {
+            self.save_sched();
+            self.note("조건 예약 허용을 꺼서 예약을 모두 지웠어요.");
+        }
+        self.finish_ends(ends);
         true
+    }
+
+    fn end_of(a: &mut Approval, o: Outcome) -> End {
+        a.state = match o {
+            Outcome::Approved => ApprovalState::Approved,
+            Outcome::Denied => ApprovalState::Denied,
+            Outcome::Expired => ApprovalState::Expired,
+            _ => ApprovalState::Cancelled,
+        };
+        a.action = None;
+        End {
+            device: a.device.clone(),
+            id: a.id.clone(),
+            key: a.action_key,
+            outcome: o,
+            done: a.done.take(),
+        }
+    }
+
+    /// 끝난 승인들의 뒷일(폰에 취소·만료 알림, 기록, `done` 호출). 잠금을 쥔 채 부르지 않는다.
+    fn finish_ends(&self, ends: Vec<End>) {
+        for e in ends {
+            if matches!(e.outcome, Outcome::Expired | Outcome::Cancelled) {
+                self.send(
+                    &e.device,
+                    MsgType::ApprovalCancel,
+                    json!({"id": e.id, "reason": if e.outcome == Outcome::Expired {"expired"} else {"cancelled"}}),
+                );
+            }
+            self.log_approval(e.key, e.outcome);
+            if let Some(d) = e.done {
+                d(e.outcome);
+            }
+        }
+    }
+
+    fn log_approval(&self, key: &'static str, result: Outcome) {
+        let title = ACTIONS
+            .iter()
+            .find(|a| a.key() == key)
+            .map_or("승인", |a| a.title());
+        let at_ms = self.os.wall_ms();
+        let mut g = lock(&self.inner);
+        g.approval_log.push_back(ApprovalLogEntry {
+            at_ms,
+            action: key,
+            title,
+            result,
+        });
+        while g.approval_log.len() > APPROVAL_LOG_MAX {
+            g.approval_log.pop_front();
+        }
     }
 
     fn send(&self, device: &str, t: MsgType, body: Value) -> bool {
         self.sink.send_ctl(device, t, Message::Other(t, body))
+    }
+
+    /// 노트북 화면의 "최근 동작"에 한 줄 남긴다(비밀 내용은 넣지 않는다).
+    pub fn log_line(&self, text: &str) {
+        self.note(text);
     }
 
     fn note(&self, text: &str) {
@@ -614,13 +898,24 @@ impl ToolsService {
                "alarm": alarm})
     }
 
-    fn handle_guard(&self, device: &str, v: &Value) {
+    fn handle_guard(self: &Arc<Self>, device: &str, v: &Value) {
         let req = req_of(v);
         let allowed = self.allow().guard;
         if !self.gate(device, MsgType::GuardState, &req, allowed, true) {
             return;
         }
         let cmd = v.get("cmd").and_then(Value::as_str).unwrap_or("");
+        // 켜져 있는 지킴이를 폰이 끄는 일은 "폰 지문 승인 필요"로 골라 두었으면 승인이 와야만 한다.
+        if cmd == "disarm" && lock(&self.inner).guard.armed {
+            let (me, dev) = (self.clone(), device.to_string());
+            self.require_approval(
+                device,
+                ApprovalAction::GuardOff,
+                "",
+                Box::new(move |o| me.finish_disarm(&dev, req, o)),
+            );
+            return;
+        }
         let now = Instant::now();
         let pw = self.os.power();
         let cur = self.os.cursor();
@@ -681,6 +976,26 @@ impl ToolsService {
             "cancel" => self.note("지킴이 잠금을 폰에서 취소했어요."),
             _ => {}
         }
+        self.send(device, MsgType::GuardState, body);
+    }
+
+    /// 폰의 지킴이 해제 요청을 마무리한다. 승인(또는 승인 불필요)일 때만 끈다.
+    fn finish_disarm(&self, device: &str, req: Value, o: Outcome) {
+        if o != Outcome::Approved {
+            self.reply_err(device, MsgType::GuardState, req, o.code());
+            return;
+        }
+        if !self.allow().guard {
+            return self.reply_err(device, MsgType::GuardState, req, "disabled");
+        }
+        let body = {
+            let mut g = lock(&self.inner);
+            g.guard.armed = false;
+            g.guard.alarm = None;
+            let pw = g.guard.power && g.guard.base_ac == Some(true);
+            Self::guard_json(&g.guard, req, Instant::now(), pw)
+        };
+        self.note("지킴이를 껐어요(폰에서 끔).");
         self.send(device, MsgType::GuardState, body);
     }
 
@@ -1085,7 +1400,7 @@ impl ToolsService {
         }
     }
 
-    fn perf_kill(&self, device: &str, v: &Value, req: Value) {
+    fn perf_kill(self: &Arc<Self>, device: &str, v: &Value, req: Value) {
         let fail = |e: &str| {
             self.send(
                 device,
@@ -1129,6 +1444,47 @@ impl ToolsService {
                 return fail("list_first");
             }
             g.kill_limiter.push_back(now);
+        }
+        // 위험한 동작: "폰 지문 승인 필요"로 골라 두었으면 승인이 와야만 실행한다(아니면 곧바로 실행).
+        let detail = format!(
+            "'{}' {}",
+            clip(name, 40, false),
+            if force { "강제 종료" } else { "닫기" }
+        );
+        let (me, dev, nm) = (self.clone(), device.to_string(), name.to_string());
+        self.require_approval(
+            device,
+            ApprovalAction::Kill,
+            &detail,
+            Box::new(move |o| {
+                if o == Outcome::Approved {
+                    me.kill_exec(&dev, &nm, force, req);
+                } else {
+                    me.send(
+                        &dev,
+                        MsgType::PerfState,
+                        json!({"req": req, "ok": false, "cmd": "kill", "error": o.code()}),
+                    );
+                }
+            }),
+        );
+    }
+
+    /// 승인(또는 승인 불필요)된 뒤 실제로 프로그램을 닫거나 끈다. 허용·보호 목록은 다시 확인한다.
+    fn kill_exec(&self, device: &str, name: &str, force: bool, req: Value) {
+        let fail = |e: &str| {
+            self.send(
+                device,
+                MsgType::PerfState,
+                json!({"req": req, "ok": false, "cmd": "kill", "error": e}),
+            );
+        };
+        let lname = name.to_ascii_lowercase();
+        if !self.allow().kill {
+            return fail("kill_disabled");
+        }
+        if is_protected(&lname) {
+            return fail("protected");
         }
         let me = self.os.self_pid();
         let pids: Vec<u32> = self
@@ -1398,9 +1754,11 @@ impl ToolsService {
             self.ui.mirror_paused(true);
             self.note("폰이 집중 모드를 시작했어요. 폰 알림 미러링을 잠시 멈춰요.");
             self.send(device, MsgType::FocusCtl, json!({"cmd": "ack", "ok": true}));
+            self.os_notify_off();
         }
         if stop {
             self.ui.mirror_paused(false);
+            self.os_notify_restore();
             self.note("집중 모드가 끝났어요. 폰 알림 미러링을 다시 켰어요.");
         }
     }
@@ -1410,6 +1768,7 @@ impl ToolsService {
         let dev = lock(&self.inner).focus.take().map(|f| f.device);
         let Some(dev) = dev else { return false };
         self.ui.mirror_paused(false);
+        self.os_notify_restore();
         self.note("노트북에서 집중 모드를 끝냈어요.");
         self.send(&dev, MsgType::FocusCtl, json!({"cmd": "end"}));
         true
@@ -1430,22 +1789,127 @@ impl ToolsService {
         };
         if expired {
             self.ui.mirror_paused(false);
+            self.os_notify_restore();
             self.note("폰과 연락이 끊겨 집중 모드를 풀었어요.");
         }
+        // 되돌리기에 실패했으면 5초마다 다시 시도한다(집중 중이 아닐 때만).
+        let retry = {
+            let g = lock(&self.inner);
+            g.focus.is_none() && g.toast_restore_due.is_some_and(|t| t <= now)
+        };
+        if retry {
+            self.os_notify_restore();
+        }
+    }
+
+    // ───────────────────── 집중 중 운영체제 알림 끄기 ─────────────────────
+
+    /// 집중이 시작될 때(허용 스위치 둘 다 켜져 있고 Windows일 때만) 사용자(HKCU)의 토스트 알림 값을 읽어 **먼저 앱 데이터에 기록한 뒤** 0으로 바꾼다.
+    /// 값이 바로 반영되지 않을 수 있다. 되돌리기는 [`ToolsService::os_notify_restore`].
+    fn os_notify_off(&self) {
+        let a = self.allow();
+        if !(a.focus && a.focus_os) || !self.os.toast_supported() {
+            return;
+        }
+        let store = lock(&self.store).clone();
+        let mut created = false;
+        // 앞에서 되돌리지 못한 기록(비정상 종료 등)이 남아 있으면 그것이 진짜 원래 값이다(덮어쓰지 않는다).
+        if store.load(TOAST_KEY).is_none() {
+            let Some(cur) = self.os.toast_read() else {
+                self.note("운영체제 알림 설정을 읽지 못해 끄지 않았어요.");
+                return;
+            };
+            if !store.save(TOAST_KEY, Some(&json!({"orig": cur}).to_string())) {
+                self.note("원래 알림 설정을 기록하지 못해 운영체제 알림을 끄지 않았어요.");
+                return;
+            }
+            created = true;
+        }
+        if self.os.toast_write(Some(0)) {
+            lock(&self.inner).toast_changed = true;
+            self.note("집중 중이라 노트북(Windows) 알림을 껐어요. 바로 반영되지 않을 수 있어요. 집중이 끝나면 원래대로 돌려놔요.");
+        } else {
+            if created {
+                store.save(TOAST_KEY, None);
+            }
+            self.note("운영체제 알림을 끄지 못했어요(설정은 바뀌지 않았어요).");
+        }
+    }
+
+    /// 저장해 둔 원래 값으로 운영체제 알림 설정을 되돌린다. 기록이 없으면 아무것도 하지 않는다. 실패하면 기록을 남기고 다시 시도한다.
+    pub fn os_notify_restore(&self) {
+        let store = lock(&self.store).clone();
+        let Some(text) = store.load(TOAST_KEY) else {
+            let mut g = lock(&self.inner);
+            g.toast_changed = false;
+            g.toast_restore_due = None;
+            return;
+        };
+        // 기록을 못 읽으면 "켜짐(1)"으로 돌려놓는다(알림을 놓치는 쪽이 더 나쁘다).
+        let orig: Option<u32> = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| match v.get("orig") {
+                Some(Value::Null) | None => Some(None),
+                Some(x) => x.as_u64().and_then(|n| u32::try_from(n).ok()).map(Some),
+            })
+            .unwrap_or(Some(1));
+        if self.os.toast_write(orig) {
+            store.save(TOAST_KEY, None);
+            let mut g = lock(&self.inner);
+            g.toast_changed = false;
+            g.toast_restore_due = None;
+            drop(g);
+            self.note("운영체제 알림 설정을 원래대로 되돌렸어요.");
+        } else {
+            lock(&self.inner).toast_restore_due = Some(Instant::now() + Duration::from_secs(5));
+            self.note("운영체제 알림 설정을 되돌리지 못했어요. 5초마다 다시 시도해요.");
+        }
+    }
+
+    /// 앱을 끝내기 전에 부른다: 집중을 풀고 알림 설정을 되돌린다.
+    pub fn shutdown(&self) {
+        let had = lock(&self.inner).focus.take().is_some();
+        if had {
+            self.ui.mirror_paused(false);
+        }
+        self.os_notify_restore();
+    }
+
+    /// 앱 데이터 저장소를 붙인다: 조건 예약을 불러오고, 지난번에 되돌리지 못한 알림 설정이 있으면 지금 되돌린다.
+    pub fn attach_store(&self, store: Arc<dyn ToolsStore>) {
+        *lock(&self.store) = store.clone();
+        if self.allow().sched {
+            if let Some(t) = store.load(SCHED_KEY) {
+                lock(&self.inner).sched = Engine::from_json(&t);
+            }
+        } else if store.load(SCHED_KEY).is_some() {
+            store.save(SCHED_KEY, None);
+        }
+        self.os_notify_restore();
     }
 
     // ───────────────────── 지문 열쇠(⑦, 노트북 쪽) ─────────────────────
 
-    /// 폰에 승인 요청을 보낸다. 반환은 요청 번호. `action`은 **승인됐을 때만** 실행된다(거절·만료·취소면 버려진다).
-    pub fn request_approval(
+    /// 추측하기 어려운 요청 번호. 한 번 쓴 번호는 다시 쓰지 않는다(앱을 다시 켜도 겹치지 않게 시각·난수 섞음).
+    fn new_approval_id(&self, n: u64) -> String {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(n);
+        h.write_u64(self.os.wall_ms());
+        format!("a{n}-{:012x}", h.finish() & 0xffff_ffff_ffff)
+    }
+
+    /// 승인 요청 하나를 만들어 폰에 보낸다. 실패하면 이유와 (넘겨받은) `done`을 돌려준다.
+    fn create_approval(
         &self,
         device: &str,
+        action: ApprovalAction,
         title: &str,
         detail: &str,
-        action: Option<Box<dyn FnOnce() + Send>>,
-    ) -> Result<String, &'static str> {
+        act: Option<Box<dyn FnOnce() + Send>>,
+        done: Option<Done>,
+    ) -> Result<String, (Outcome, Option<Done>)> {
         if !self.allow().approve {
-            return Err("disabled");
+            return Err((Outcome::Disabled, done));
         }
         let now = Instant::now();
         let id = {
@@ -1456,19 +1920,22 @@ impl ToolsService {
                 .count()
                 >= MAX_PENDING_APPROVALS
             {
-                return Err("too_many");
+                return Err((Outcome::Busy, done));
             }
-            let id = format!("a{}", g.next_approval);
+            let n = g.next_approval;
             g.next_approval += 1;
+            let id = self.new_approval_id(n);
             g.approvals.push(Approval {
                 id: id.clone(),
                 device: device.to_string(),
                 title: clip(title, 60, false),
+                action_key: action.key(),
                 created: now,
                 state: ApprovalState::Pending,
-                action,
+                action: act,
+                done,
             });
-            // 오래된 기록은 5개만 남긴다.
+            // 오래된 기록은 5개만 남긴다(이 번호로 다시 오는 답은 무시된다).
             let pending = g
                 .approvals
                 .iter()
@@ -1490,22 +1957,79 @@ impl ToolsService {
         let sent = self.send(
             device,
             MsgType::ApprovalRequest,
-            json!({"id": id, "kind": "linkbridge", "title": clip(title, 60, false),
-                   "detail": clip(detail, 200, false), "expires_s": APPROVAL_SECS}),
+            json!({"id": id, "kind": "linkbridge", "action": action.key(),
+                   "title": clip(title, 60, false), "detail": clip(detail, 200, false),
+                   "at_ms": self.os.wall_ms(), "expires_s": APPROVAL_SECS}),
         );
         if !sent {
-            let mut g = lock(&self.inner);
-            if let Some(a) = g.approvals.iter_mut().find(|a| a.id == id) {
-                a.state = ApprovalState::Cancelled;
-                a.action = None;
-            }
-            return Err("not_connected");
+            let done = {
+                let mut g = lock(&self.inner);
+                g.approvals.iter_mut().find(|a| a.id == id).and_then(|a| {
+                    a.state = ApprovalState::Cancelled;
+                    a.action = None;
+                    a.done.take()
+                })
+            };
+            return Err((Outcome::NotConnected, done));
         }
         self.note(&format!(
             "폰에 승인 요청을 보냈어요: {}",
             clip(title, 40, false)
         ));
         Ok(id)
+    }
+
+    /// 폰에 승인 요청을 보낸다. 반환은 요청 번호. `action`은 **승인됐을 때만** 실행된다(거절·만료·취소면 버려진다).
+    pub fn request_approval(
+        &self,
+        device: &str,
+        title: &str,
+        detail: &str,
+        action: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<String, &'static str> {
+        self.create_approval(device, ApprovalAction::Test, title, detail, action, None)
+            .map_err(|(o, _)| {
+                self.log_approval("test", o);
+                match o {
+                    Outcome::Disabled => "disabled",
+                    Outcome::Busy => "too_many",
+                    _ => "not_connected",
+                }
+            })
+    }
+
+    /// 위험한 동작 앞에 두는 문. 이 동작이 "폰 지문 승인 필요"로 골라져 있지 않으면 `Err((Approved, done))`으로 곧바로 돌려줘
+    /// 호출한 쪽이 그대로 실행하게 한다. 필요하면 폰에 요청을 보내고 `Ok(요청 번호)`: 이때 `done`은 **정확히 한 번**, 승인·거절·만료·취소 때 불린다.
+    /// 요청을 보내지 못하면(지문 열쇠 꺼짐·다른 승인 대기 중·폰 연결 없음) `Err((이유, done))`이고 동작을 실행하면 안 된다.
+    pub fn try_require(
+        &self,
+        device: &str,
+        action: ApprovalAction,
+        detail: &str,
+        done: Done,
+    ) -> Result<String, (Outcome, Done)> {
+        if !self.allow().needs(action) {
+            return Err((Outcome::Approved, done));
+        }
+        match self.create_approval(device, action, action.title(), detail, None, Some(done)) {
+            Ok(id) => Ok(id),
+            Err((o, d)) => {
+                self.log_approval(action.key(), o);
+                self.note(&format!("{}: {}", action.title(), o.text()));
+                match d {
+                    Some(d) => Err((o, d)),
+                    // 요청이 만들어진 뒤 보내기에 실패해 이미 `done`을 꺼낸 경우는 없다(여기서는 항상 Some).
+                    None => Err((o, Box::new(|_| {}))),
+                }
+            }
+        }
+    }
+
+    /// [`ToolsService::try_require`]의 간단판: 어떤 경우든 `done`이 정확히 한 번 불린다(승인 불필요면 곧바로 `Approved`).
+    pub fn require_approval(&self, device: &str, action: ApprovalAction, detail: &str, done: Done) {
+        if let Err((o, d)) = self.try_require(device, action, detail, done) {
+            d(o);
+        }
     }
 
     pub fn approval_state(&self, id: &str) -> Option<ApprovalState> {
@@ -1518,7 +2042,7 @@ impl ToolsService {
 
     /// 노트북에서 요청을 거둔다. 폰의 승인 창도 닫힌다.
     pub fn cancel_approval(&self, id: &str) -> bool {
-        let dev = {
+        let end = {
             let mut g = lock(&self.inner);
             let Some(a) = g
                 .approvals
@@ -1527,16 +2051,9 @@ impl ToolsService {
             else {
                 return false;
             };
-            a.state = ApprovalState::Cancelled;
-            a.action = None;
-            a.device.clone()
+            Self::end_of(a, Outcome::Cancelled)
         };
-        self.send(
-            &dev,
-            MsgType::ApprovalCancel,
-            json!({"id": id, "reason": "cancelled"}),
-        );
-        self.note("승인 요청을 취소했어요.");
+        self.finish_ends(vec![end]);
         true
     }
 
@@ -1549,13 +2066,14 @@ impl ToolsService {
         }
         let now = Instant::now();
         let mut run: Option<Box<dyn FnOnce() + Send>> = None;
+        let end;
         let title;
         {
             let mut g = lock(&self.inner);
             let Some(a) = g.approvals.iter_mut().find(|a| a.id == id) else {
                 return;
             };
-            // 요청을 받은 그 기기의 답만, 30초 안에, 한 번만 받는다.
+            // 요청을 받은 그 기기의 답만, 30초 안에, 한 번만 받는다(상태가 바뀌면 같은 번호의 답은 다시 받지 않는다).
             if a.state != ApprovalState::Pending
                 || !a.device.eq_ignore_ascii_case(device)
                 || now.duration_since(a.created) > Duration::from_secs(APPROVAL_SECS)
@@ -1564,11 +2082,10 @@ impl ToolsService {
             }
             title = a.title.clone();
             if approve {
-                a.state = ApprovalState::Approved;
                 run = a.action.take();
+                end = Self::end_of(a, Outcome::Approved);
             } else {
-                a.state = ApprovalState::Denied;
-                a.action = None;
+                end = Self::end_of(a, Outcome::Denied);
             }
         }
         self.note(&format!(
@@ -1576,32 +2093,203 @@ impl ToolsService {
             if approve { "승인" } else { "거절" },
             title
         ));
+        self.finish_ends(vec![end]);
         if let Some(f) = run {
             f();
         }
     }
 
     fn tick_approvals(&self, now: Instant) {
-        let mut cancels: Vec<(String, String)> = Vec::new();
+        let mut ends: Vec<End> = Vec::new();
         {
             let mut g = lock(&self.inner);
             for a in g.approvals.iter_mut() {
                 if a.state == ApprovalState::Pending
                     && now.duration_since(a.created) > Duration::from_secs(APPROVAL_SECS)
                 {
-                    a.state = ApprovalState::Expired;
-                    a.action = None;
-                    cancels.push((a.device.clone(), a.id.clone()));
+                    ends.push(Self::end_of(a, Outcome::Expired));
                 }
             }
         }
-        for (d, id) in cancels {
-            self.send(
-                &d,
-                MsgType::ApprovalCancel,
-                json!({"id": id, "reason": "expired"}),
-            );
-            self.note("승인 요청이 30초가 지나 만료됐어요.");
+        self.finish_ends(ends);
+    }
+
+    // ───────────────────── 조건 예약(㊸) ─────────────────────
+
+    fn save_sched(&self) {
+        let store = lock(&self.store).clone();
+        let text = {
+            let g = lock(&self.inner);
+            (!g.sched.is_empty()).then(|| g.sched.to_json())
+        };
+        store.save(SCHED_KEY, text.as_deref());
+    }
+
+    fn sched_body(&self, device: &str, req: Value, cmd: &str) -> Value {
+        let (rules, missed): (Vec<Value>, Vec<Value>) = {
+            let mut g = lock(&self.inner);
+            let rules = g
+                .sched
+                .list(device)
+                .into_iter()
+                .map(|r| {
+                    let mut v = r.spec.to_json();
+                    v["id"] = json!(r.id);
+                    v["label"] = json!(clip(&r.label, 200, false));
+                    v["fired"] = json!(r.fired);
+                    v
+                })
+                .collect();
+            let mut keep = VecDeque::new();
+            let mut mine = Vec::new();
+            for m in std::mem::take(&mut g.missed) {
+                if m.device.eq_ignore_ascii_case(device) {
+                    mine.push(json!({"label": clip(&m.label, 200, false), "at_ms": m.at_ms}));
+                } else {
+                    keep.push_back(m);
+                }
+            }
+            g.missed = keep;
+            (rules, mine)
+        };
+        json!({"req": req, "ok": true, "cmd": cmd, "max": schedule::MAX_RULES,
+               "caps": {"power": self.os.supported(),
+                        "cpu": self.os.supported() && self.os.cpu_times().is_some(),
+                        "time": self.os.local_minute().is_some()},
+               "rules": rules, "missed": missed})
+    }
+
+    fn handle_sched(&self, device: &str, v: &Value) {
+        let req = req_of(v);
+        let allowed = self.allow().sched;
+        if !self.gate(device, MsgType::SchedState, &req, allowed, false) {
+            return;
+        }
+        match v.get("cmd").and_then(Value::as_str).unwrap_or("") {
+            "list" => {
+                let body = self.sched_body(device, req, "list");
+                self.send(device, MsgType::SchedState, body);
+            }
+            "add" => {
+                let Some(spec) = Spec::from_json(v) else {
+                    return self.reply_err(device, MsgType::SchedState, req, "invalid");
+                };
+                let measurable = (!spec.needs_power() || self.os.supported())
+                    && (!spec.needs_cpu()
+                        || (self.os.supported() && self.os.cpu_times().is_some()))
+                    && (!spec
+                        .conds
+                        .iter()
+                        .any(|c| matches!(c, Cond::TimeOfDay { .. }))
+                        || self.os.local_minute().is_some());
+                if !measurable {
+                    return self.reply_err(device, MsgType::SchedState, req, "unsupported");
+                }
+                let minute = self.os.local_minute();
+                let r = lock(&self.inner).sched.add(device, spec, minute);
+                match r {
+                    Err(e) => self.reply_err(device, MsgType::SchedState, req, e),
+                    Ok(id) => {
+                        self.save_sched();
+                        self.note("조건 예약을 하나 더했어요(폰에서 추가).");
+                        let mut body = self.sched_body(device, req, "add");
+                        body["added"] = json!(id);
+                        self.send(device, MsgType::SchedState, body);
+                    }
+                }
+            }
+            "remove" => {
+                let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+                let removed = lock(&self.inner).sched.remove(device, id);
+                if removed {
+                    self.save_sched();
+                    self.note("조건 예약을 지웠어요(폰에서 삭제).");
+                }
+                let mut body = self.sched_body(device, req, "remove");
+                body["removed"] = json!(removed);
+                self.send(device, MsgType::SchedState, body);
+            }
+            _ => self.reply_err(device, MsgType::SchedState, req, "invalid"),
+        }
+    }
+
+    /// 전체 CPU 사용률(%)을 직전 표본과의 차이로 구한다. 처음이거나 못 읽으면 직전 값(없으면 `None`).
+    fn measure_cpu(&self) -> Option<u8> {
+        let cur = self.os.cpu_times()?;
+        let mut g = lock(&self.inner);
+        if let Some((pi, pt)) = g.cpu_prev {
+            let (di, dt) = (cur.0.saturating_sub(pi), cur.1.saturating_sub(pt));
+            if let Some(idle_pct) = di.saturating_mul(100).checked_div(dt) {
+                g.cpu_load = Some(100u64.saturating_sub(idle_pct).min(100) as u8);
+                g.cpu_prev = Some(cur);
+            }
+        } else {
+            g.cpu_prev = Some(cur);
+        }
+        g.cpu_load
+    }
+
+    fn tick_sched(&self, now: Instant) {
+        if !self.allow().sched {
+            return;
+        }
+        let (np, nc) = {
+            let mut g = lock(&self.inner);
+            if g.sched.is_empty() {
+                g.cpu_prev = None;
+                g.cpu_load = None;
+                return;
+            }
+            (g.sched.needs_power(), g.sched.needs_cpu())
+        };
+        let pw = if np { self.os.power() } else { None };
+        let cpu = if nc {
+            self.measure_cpu()
+        } else {
+            let mut g = lock(&self.inner);
+            g.cpu_prev = None;
+            g.cpu_load = None;
+            None
+        };
+        let sample = Sample {
+            now,
+            minute: self.os.local_minute(),
+            percent: pw.and_then(|p| p.percent),
+            ac: pw.and_then(|p| p.ac),
+            cpu,
+        };
+        let fired = lock(&self.inner).sched.step(&sample);
+        if fired.is_empty() {
+            return;
+        }
+        if fired.iter().any(|f| f.removed) {
+            self.save_sched();
+        }
+        for f in fired {
+            self.deliver_fired(f);
+        }
+    }
+
+    /// 발동한 예약을 폰에 알린다. 보내지 못하면(폰이 끊겨 있음) 쌓아 두었다가 폰이 다시 연결돼 목록을 물을 때 한 번에 알린다(최대 20개).
+    fn deliver_fired(&self, f: Fired) {
+        let at_ms = self.os.wall_ms();
+        let body = json!({"req": Value::Null, "ok": true, "cmd": "event",
+                          "event": {"id": f.id, "label": clip(&f.label, 200, false),
+                                    "at_ms": at_ms, "removed": f.removed}});
+        self.note(&format!(
+            "조건 예약이 맞았어요: {}",
+            clip(&f.label, 80, false)
+        ));
+        if !self.send(&f.device, MsgType::SchedState, body) {
+            let mut g = lock(&self.inner);
+            g.missed.push_back(Missed {
+                device: f.device,
+                label: f.label,
+                at_ms,
+            });
+            while g.missed.len() > schedule::MISSED_MAX {
+                g.missed.pop_front();
+            }
         }
     }
 
@@ -1625,6 +2313,7 @@ impl ToolsService {
         if slow {
             self.tick_watch(now);
             self.tick_power(now);
+            self.tick_sched(now);
         }
     }
 
@@ -1671,7 +2360,11 @@ impl ToolsService {
                         .saturating_sub(now.duration_since(a.created).as_secs()),
                 })
                 .collect(),
+            approval_log: g.approval_log.iter().rev().cloned().collect(),
             log: g.log.iter().rev().cloned().collect(),
+            sched_rules: g.sched.views().into_iter().map(|r| r.label).collect(),
+            os_notify_off: g.toast_changed,
+            os_notify_supported: self.os.toast_supported(),
         }
     }
 }
@@ -1689,6 +2382,7 @@ impl FrameHandler for ToolsHandler {
                 | MsgType::PowerCmd
                 | MsgType::FocusState
                 | MsgType::ApprovalDecision
+                | MsgType::SchedCmd
         ) {
             return false;
         }
@@ -1704,6 +2398,7 @@ impl FrameHandler for ToolsHandler {
             MsgType::PerfCmd => self.0.handle_perf(device_id, v),
             MsgType::PowerCmd => self.0.handle_power(device_id, v),
             MsgType::FocusState => self.0.handle_focus(device_id, v),
+            MsgType::SchedCmd => self.0.handle_sched(device_id, v),
             _ => self.0.handle_decision(device_id, v),
         }
         true
@@ -1715,11 +2410,126 @@ impl FrameHandler for ToolsHandler {
             "watch".to_string(),
             "focus".to_string(),
             "approve".to_string(),
+            "sched".to_string(),
         ];
         if self.0.os.supported() {
             v.extend(["guard", "perf", "power"].map(String::from));
         }
         v
+    }
+}
+
+/// 다른 모듈의 직접 연결 처리기 앞에 끼우는 **지문 승인 문**. 그 모듈의 파일을 고치지 않고, 위험한 요청(안전 금고 복원·폰이 보낸 글/서명)이 오면
+/// 승인이 날 때까지 프레임을 붙잡아 두었다가 **승인됐을 때만** 원래 처리기에 넘긴다. 거절·만료·취소·폰 없음·승인 꺼짐이면 요청한 폰에 이유를 답하고 버린다.
+pub struct GatedHandler {
+    svc: Arc<ToolsService>,
+    inner: Arc<dyn FrameHandler>,
+    action: ApprovalAction,
+    types: &'static [MsgType],
+    /// 그 모듈이 켜져 있는가(꺼져 있으면 어차피 거절될 요청이라 승인을 묻지 않는다).
+    is_on: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl GatedHandler {
+    pub fn new(
+        svc: Arc<ToolsService>,
+        inner: Arc<dyn FrameHandler>,
+        action: ApprovalAction,
+        types: &'static [MsgType],
+        is_on: Box<dyn Fn() -> bool + Send + Sync>,
+    ) -> GatedHandler {
+        GatedHandler {
+            svc,
+            inner,
+            action,
+            types,
+            is_on,
+        }
+    }
+
+    fn detail(&self, v: &Value) -> String {
+        match (self.action, v.get("kind").and_then(Value::as_str)) {
+            (ApprovalAction::QuickReceive, Some("clip_text")) => "폰이 보낸 글을 클립보드에 넣기",
+            (ApprovalAction::QuickReceive, Some("type_text")) => "폰이 보낸 글을 커서 위치에 입력",
+            (ApprovalAction::QuickReceive, Some("image_clip")) => {
+                "폰이 보낸 그림(서명)을 클립보드에 넣기"
+            }
+            (ApprovalAction::QuickReceive, Some("image_file")) => {
+                "폰이 보낸 그림(서명)을 파일로 저장"
+            }
+            (ApprovalAction::VaultRestore, _) => {
+                "폰에 보관한 이전 버전을 복원본 폴더에 새 파일로 저장"
+            }
+            _ => "",
+        }
+        .to_string()
+    }
+}
+
+impl FrameHandler for GatedHandler {
+    fn on_frame(&self, d: &str, t: MsgType, f: Flags, rid: u64, m: &Message) -> bool {
+        let Message::Other(_, v) = m else {
+            return self.inner.on_frame(d, t, f, rid, m);
+        };
+        if !self.types.contains(&t)
+            || f.is_response()
+            || !self.svc.allow().needs(self.action)
+            || !(self.is_on)()
+        {
+            return self.inner.on_frame(d, t, f, rid, m);
+        }
+        let reply = match t {
+            MsgType::QuickSend => Some(MsgType::QuickResult),
+            MsgType::VaultRestore => Some(MsgType::VaultRestoreResult),
+            _ => None,
+        };
+        let req = req_of(v);
+        let (svc, inner, dev, msg) = (
+            self.svc.clone(),
+            self.inner.clone(),
+            d.to_string(),
+            Message::Other(t, v.clone()),
+        );
+        let (rq, rt) = (req.clone(), reply);
+        let started = self.svc.try_require(
+            d,
+            self.action,
+            &self.detail(v),
+            Box::new(move |o| {
+                if o == Outcome::Approved {
+                    inner.on_frame(&dev, t, f, rid, &msg);
+                } else if let Some(rt) = rt {
+                    svc.send(
+                        &dev,
+                        rt,
+                        json!({"req": rq, "status": o.code(), "message": o.text()}),
+                    );
+                }
+            }),
+        );
+        match started {
+            // 승인을 기다리는 중: 폰이 "답이 없다"고 포기하지 않게 알려 준다.
+            Ok(_) => {
+                if let Some(rt) = reply {
+                    self.svc.send(
+                        d,
+                        rt,
+                        json!({"req": req, "status": "approval_wait",
+                               "message": "노트북이 폰의 지문 승인을 기다려요."}),
+                    );
+                }
+            }
+            Err((o, done)) => done(o),
+        }
+        true
+    }
+
+    fn features(&self) -> Vec<String> {
+        self.inner.features()
+    }
+
+    fn on_data(&self, d: &str, t: MsgType, p: &[u8]) {
+        self.inner.on_data(d, t, p);
     }
 }
 

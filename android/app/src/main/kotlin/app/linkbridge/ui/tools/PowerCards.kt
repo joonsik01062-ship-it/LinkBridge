@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import app.linkbridge.core.PowerRules
+import app.linkbridge.core.SchedMessages
 import app.linkbridge.core.ToolsBMessages
 import app.linkbridge.link.ToolsBHub
 import app.linkbridge.link.ToolsBPrefs
@@ -44,65 +45,147 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** ㊸ 조건 예약: 노트북 배터리 %·충전선 연결 같은 측정 가능한 조건이 맞는 순간 폰에 알림(조건마다 한 번). */
+/** ㊸ 조건 예약: 조건(배터리 %·충전선·CPU 사용률·시각)을 1~3개 AND/OR로 묶어 최대 8개 예약. 노트북이 재서 맞으면 폰에 알림(한 번만/매번). */
 @Composable
 fun PowerCard() {
     val ctx = LocalContext.current
     ToolsBCard(
         "조건 예약",
-        "예: '노트북 배터리가 80% 이상이 되면 알려 줘'. 노트북과 연결돼 있는 동안 노트북이 배터리 상태를 폰에 알려 주고, 조건이 맞는 순간 폰에 알림이 떠요. 앱을 켜 두는 설정(상시 연결)이 필요해요.",
-        directTarget(), ToolsBMessages.F_POWER,
+        "예: '배터리가 20% 이하이고 충전선이 빠지면 알려 줘', 'CPU가 90% 이상으로 5분 이어지면 알려 줘', '오늘 18:30이 되면 알려 줘'. 조건은 노트북이 직접 재므로 폰 연결이 끊겨 있는 동안 맞은 것도 연결되면 한 번에 알려 줘요(최대 ${SchedMessages.MISSED_MAX}개).",
+        directTarget(), ToolsBMessages.F_SCHED,
     ) { t ->
         t ?: return@ToolsBCard
-        LaunchedEffect(t.id) { ToolsBHub.powerGet(t.id) }
-        val p = ToolsBHub.power
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                if (p == null) "노트북 배터리 상태를 아직 못 받았어요."
-                else (if (p.percent != null) "노트북 배터리 ${p.percent}%" else "배터리 없음") + " · " + (if (p.ac == true) "충전선 연결됨" else if (p.ac == false) "충전선 없음" else "전원 상태 모름"),
-                style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
-            )
-            OutlinedButton(onClick = { ToolsBHub.powerGet(t.id) }, modifier = Modifier.minTouch(), enabled = "power" !in ToolsBHub.busy) { Text("새로고침") }
+        LaunchedEffect(t.id) {
+            ToolsBHub.schedList(t.id)
+            if (ToolsBMessages.F_POWER in t.features) ToolsBHub.powerGet(t.id)
         }
-        StatusLine("power")
-        val rules = ToolsBHub.rules
-        if (rules.isEmpty()) Text("예약한 조건이 없어요. 아래에서 추가해 보세요.", style = MaterialTheme.typography.bodySmall)
+        val p = ToolsBHub.power
+        if (ToolsBMessages.F_POWER in t.features) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (p == null) "노트북 배터리 상태를 아직 못 받았어요."
+                    else (if (p.percent != null) "노트북 배터리 ${p.percent}%" else "배터리 없음") + " · " + (if (p.ac == true) "충전선 연결됨" else if (p.ac == false) "충전선 없음" else "전원 상태 모름"),
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = { ToolsBHub.powerGet(t.id); ToolsBHub.schedList(t.id) }, modifier = Modifier.minTouch(), enabled = "power" !in ToolsBHub.busy) { Text("새로고침") }
+            }
+            StatusLine("power")
+        }
+        val st = ToolsBHub.sched
+        StatusLine("sched")
+        val rules = st?.rules.orEmpty()
+        if (st == null) Text("예약 목록을 아직 못 받았어요. 노트북 앱의 '조건 예약' 허용이 켜져 있어야 해요.", style = MaterialTheme.typography.bodySmall)
+        else if (rules.isEmpty()) Text("예약한 조건이 없어요. 아래에서 만들어 보세요.", style = MaterialTheme.typography.bodySmall)
         rules.forEach { r ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(checked = r.enabled, onCheckedChange = { on -> ToolsBHub.saveRules(rules.map { if (it.id == r.id) it.copy(enabled = on) else it }) })
-                Text(r.label() + " 알림", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = { ToolsBHub.saveRules(rules.filterNot { it.id == r.id }) }, modifier = Modifier.minTouch()) { Text("삭제") }
+                Column(Modifier.weight(1f)) {
+                    Text(r.label, style = MaterialTheme.typography.bodyMedium)
+                    if (r.fired > 0) Text("지금까지 ${r.fired}번 알렸어요", style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { ToolsBHub.schedRemove(t.id, r.id) }, modifier = Modifier.minTouch(), enabled = "sched" !in ToolsBHub.busy) { Text("삭제") }
             }
         }
-        if (rules.size < PowerRules.MAX_RULES) {
-            var kind by remember { mutableStateOf(PowerRules.Kind.PERCENT_AT_LEAST) }
-            var value by remember { mutableStateOf(80f) }
-            HorizontalDivider()
-            Text("조건 추가", style = MaterialTheme.typography.titleSmall)
-            val labels = listOf(
-                PowerRules.Kind.PERCENT_AT_LEAST to "% 이상이 되면", PowerRules.Kind.PERCENT_AT_MOST to "% 이하가 되면",
-                PowerRules.Kind.PLUGGED to "충전선을 꽂으면", PowerRules.Kind.UNPLUGGED to "충전선이 빠지면",
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                labels.take(2).forEach { (k, l) -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) }) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                labels.drop(2).forEach { (k, l) -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(l) }) }
-            }
-            val pct = kind == PowerRules.Kind.PERCENT_AT_LEAST || kind == PowerRules.Kind.PERCENT_AT_MOST
-            if (pct) {
-                Text("배터리 ${value.toInt()}%", style = MaterialTheme.typography.bodyMedium)
-                Slider(value = value, onValueChange = { value = (it / 5).toInt() * 5f }, valueRange = 5f..100f, steps = 18)
-            }
-            val newRule = PowerRules.Rule("r" + System.currentTimeMillis(), kind, if (pct) value.toInt().coerceIn(5, 100) else 0)
-            Button(onClick = { ToolsBHub.saveRules(rules + newRule) }, modifier = Modifier.fillMaxWidth().minTouch()) { Text("이 조건으로 예약: " + newRule.label()) }
-        }
+        if (st != null && rules.size < st.max) SchedForm(t.id, st.caps)
+        else if (st != null) Text("예약이 ${st.max}개로 가득 찼어요. 하나를 지우면 새로 만들 수 있어요.", style = MaterialTheme.typography.bodySmall)
         var tested by remember { mutableStateOf<Boolean?>(null) }
         OutlinedButton(onClick = { tested = ToolsBHub.testNotification(ctx) }, modifier = Modifier.fillMaxWidth().minTouch()) { Text("시험 알림 보내 보기") }
         if (tested == false) Text("알림을 띄울 수 없어요. 폰 설정에서 LinkBridge 알림을 허용해 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        Text("조건이 이미 맞는 상태에서 예약하면 알리지 않고, 한 번 내려갔다가 다시 맞는 순간에 알려요. 노트북 연결이 끊겨 있으면 조건을 확인하지 못해요.", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "'한 번만'은 맞으면 알리고 예약이 지워져요. '매번'은 조건이 한 번 거짓이 됐다가 다시 맞을 때마다 알려요. 이미 맞는 상태에서 만들면 바로 알리지 않아요. 노트북 앱이 꺼져 있는 동안은 재지 못해요.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         Text(PERMISSION_HINT, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+private enum class CondKind(val label: String) {
+    AT_LEAST("배터리 % 이상"), AT_MOST("배터리 % 이하"), PLUGGED("충전선 꽂음"), UNPLUGGED("충전선 빠짐"), CPU("CPU 사용률"), TIME("오늘 시각"),
+}
+
+@Composable
+private fun SchedForm(device: String, caps: SchedMessages.Caps) {
+    val kinds = CondKind.entries.filter {
+        when (it) {
+            CondKind.CPU -> caps.cpu
+            CondKind.TIME -> caps.time
+            else -> caps.power
+        }
+    }
+    if (kinds.isEmpty()) {
+        Text("이 노트북에서는 잴 수 있는 조건이 없어요.", style = MaterialTheme.typography.bodySmall)
+        return
+    }
+    val draft = remember { mutableStateListOf<SchedMessages.Cond>() }
+    var kind by remember { mutableStateOf(kinds.first()) }
+    var pct by remember { mutableStateOf(80f) }
+    var cpuPct by remember { mutableStateOf(90f) }
+    var mins by remember { mutableStateOf(5) }
+    var hour by remember { mutableStateOf(18f) }
+    var minute by remember { mutableStateOf(0f) }
+    var join by remember { mutableStateOf(SchedMessages.Join.AND) }
+    var repeat by remember { mutableStateOf(SchedMessages.Repeat.ONCE) }
+    HorizontalDivider()
+    Text("예약 만들기 (조건 1~${SchedMessages.MAX_CONDS}개)", style = MaterialTheme.typography.titleSmall)
+    draft.forEachIndexed { i, c ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("${i + 1}. ${c.phrase()}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = { draft.remove(c) }, modifier = Modifier.minTouch()) { Text("빼기") }
+        }
+    }
+    if (draft.size < SchedMessages.MAX_CONDS) {
+        kinds.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { k -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(k.label) }) }
+            }
+        }
+        when (kind) {
+            CondKind.AT_LEAST, CondKind.AT_MOST -> {
+                Text("배터리 ${pct.toInt()}%", style = MaterialTheme.typography.bodyMedium)
+                Slider(value = pct, onValueChange = { pct = (it / 5).toInt() * 5f }, valueRange = 5f..100f, steps = 18)
+            }
+            CondKind.CPU -> {
+                Text("CPU ${cpuPct.toInt()}% 이상이 ${mins}분 이어지면", style = MaterialTheme.typography.bodyMedium)
+                Slider(value = cpuPct, onValueChange = { cpuPct = (it / 5).toInt() * 5f }, valueRange = 50f..100f, steps = 9)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 3, 5, 10, 30).forEach { m -> FilterChip(selected = mins == m, onClick = { mins = m }, label = { Text("${m}분") }) }
+                }
+            }
+            CondKind.TIME -> {
+                Text("오늘 %02d:%02d 이후".format(hour.toInt(), minute.toInt()), style = MaterialTheme.typography.bodyMedium)
+                Slider(value = hour, onValueChange = { hour = it.toInt().toFloat() }, valueRange = 0f..23f, steps = 22)
+                Slider(value = minute, onValueChange = { minute = (it / 5).toInt() * 5f }, valueRange = 0f..55f, steps = 10)
+            }
+            else -> {}
+        }
+        val next: SchedMessages.Cond = when (kind) {
+            CondKind.AT_LEAST -> SchedMessages.Cond.PercentAtLeast(pct.toInt())
+            CondKind.AT_MOST -> SchedMessages.Cond.PercentAtMost(pct.toInt())
+            CondKind.PLUGGED -> SchedMessages.Cond.Plugged
+            CondKind.UNPLUGGED -> SchedMessages.Cond.Unplugged
+            CondKind.CPU -> SchedMessages.Cond.Cpu(cpuPct.toInt(), mins)
+            CondKind.TIME -> SchedMessages.Cond.Time(hour.toInt(), minute.toInt())
+        }
+        OutlinedButton(
+            onClick = { draft.add(next) }, enabled = next !in draft && next.valid(), modifier = Modifier.fillMaxWidth().minTouch(),
+        ) { Text("조건 넣기: " + next.phrase()) }
+    }
+    if (draft.size >= 2) {
+        Text("조건을 어떻게 묶을까요?", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = join == SchedMessages.Join.AND, onClick = { join = SchedMessages.Join.AND }, label = { Text("모두 맞을 때(그리고)") })
+            FilterChip(selected = join == SchedMessages.Join.OR, onClick = { join = SchedMessages.Join.OR }, label = { Text("하나라도 맞을 때(또는)") })
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = repeat == SchedMessages.Repeat.ONCE, onClick = { repeat = SchedMessages.Repeat.ONCE }, label = { Text("한 번만") })
+        FilterChip(selected = repeat == SchedMessages.Repeat.EVERY, onClick = { repeat = SchedMessages.Repeat.EVERY }, label = { Text("매번") })
+    }
+    val d = SchedMessages.Draft(draft.toList(), join, repeat)
+    Button(
+        onClick = { ToolsBHub.schedAdd(device, d); draft.clear() },
+        enabled = draft.isNotEmpty() && d.valid() && "sched" !in ToolsBHub.busy,
+        modifier = Modifier.fillMaxWidth().minTouch(),
+    ) { Text(if (draft.isEmpty()) "조건을 먼저 넣어 주세요" else "예약하기: " + d.label()) }
 }
 
 private fun copyText(ctx: Context, text: String) {

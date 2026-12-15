@@ -16,9 +16,21 @@
     { k: "kill", win: true, t: "진단 목록에서 폰이 프로그램 닫기·종료 허용", d: "폰에서 확인한 뒤에만 실행돼요. 시스템 핵심 프로그램은 종료할 수 없어요. 저장하지 않은 작업이 사라질 수 있어요. 먼저 위의 진단도 켜야 해요.", confirm: "폰에서 내 노트북의 프로그램을 닫거나 강제로 끌 수 있게 돼요. 저장하지 않은 작업이 사라질 수 있어요.\n\n켤까요?" },
     { k: "power", win: true, t: "배터리 상태 알려 주기 (조건 예약)", d: "배터리 %와 충전 여부를 폰에 알려 줘요. 폰에서 '충전 80%면 알려 줘' 같은 조건을 정하면 폰이 알림을 띄워요." },
     { k: "rescue", win: true, t: "배터리 구조대", d: "배터리가 5% 아래로 떨어지면 복사해 둔 글(클립보드)과 열린 브라우저 주소를 폰으로 보내 폰에만 저장해요. 인터넷 중계로는 보내지 않아요.", confirm: "배터리가 5% 아래이고 충전선이 없으면, 지금 복사해 둔 글(복사한 비밀번호도 포함될 수 있어요)과 열린 브라우저 주소를 폰에 보내 저장해요. 폰이 연결돼 있어야 해요.\n\n켤까요?" },
-    { k: "focus", t: "집중 모드", d: "폰을 엎어 두면 집중 모드가 켜지고 이 앱 안의 '폰 알림 보여 주기'가 멈춰요. 연결이 끊기거나 아래 [집중 모드 끝내기]를 누르면 바로 풀려요. (운영체제 자체의 알림은 끄지 않아요.)" },
-    { k: "approve", t: "지문 열쇠", d: "이 앱이 폰에 승인 요청을 보내면 폰에서 지문으로 승인하거나 거절해요. 30초가 지나면 만료되고, 거절·취소하면 아무 일도 일어나지 않아요." },
+    { k: "sched", t: "조건 예약", d: "폰에서 정한 조건(배터리 %·충전선·CPU 사용률이 몇 분 이어짐·오늘 몇 시)이 맞으면 폰에 알려요. 노트북이 직접 재므로 폰 연결이 끊겨 있는 동안 맞은 것도 연결되면 한 번 알려요(최대 20개). 끄면 예약이 모두 지워져요." },
+    { k: "focus", t: "집중 모드", d: "폰을 엎어 두면 집중 모드가 켜지고 이 앱 안의 '폰 알림 보여 주기'가 멈춰요. 연결이 끊기거나 아래 [집중 모드 끝내기]를 누르면 바로 풀려요." },
+    { k: "focus_os", toast: true, t: "집중 중 노트북 알림 끄기", d: "집중 모드 동안 Windows의 알림(토스트) 설정을 끄고, 집중이 끝나거나 폰 신호가 30초 끊기거나 앱을 끄면 원래 값으로 되돌려요. 설정 앱의 알림 스위치와 같은 값(사용자 설정만)이라 바로 반영되지 않을 수 있어요. 위의 '집중 모드'도 켜져 있어야 해요. (맥은 지원하지 않아요.)", confirm: "집중 중에는 이 노트북(Windows)의 알림 설정을 끄고, 끝나면 원래대로 돌려놓아요.\n\n- 바로 반영되지 않을 수 있어요(Windows가 다시 읽을 때 적용돼요).\n- 앱이 갑자기 꺼져도 다음에 켤 때 원래대로 돌려놓아요.\n- 집중 중에 다른 알림(메신저·일정 등)도 모두 안 와요.\n\n켤까요?" },
+    { k: "approve", t: "지문 열쇠", d: "이 앱이 폰에 승인 요청을 보내면 폰에서 지문으로 승인하거나 거절해요. 30초가 지나면 만료되고, 거절·취소하면 아무 일도 일어나지 않아요. 아래 '이 동작은 폰 지문 승인이 필요해요'를 쓰려면 이것도 켜야 해요." },
   ];
+
+  // 폰 지문 승인을 걸 수 있는 위험한 동작(각각 기본 꺼짐). 지문 열쇠가 꺼져 있으면 고른 동작은 실행되지 않는다(안전한 쪽).
+  const NEEDS = [
+    { k: "need_kill", t: "폰의 프로그램 종료 요청 실행 전", win: true },
+    { k: "need_vault", t: "안전 금고 복원 실행 전" },
+    { k: "need_uni", t: "통합 입력 시작 전" },
+    { k: "need_quick", t: "폰이 보낸 서명·글 받기(붙여넣기 포함) 전" },
+    { k: "need_guard_off", t: "노트북 지킴이 해제 전", win: true },
+  ];
+  const NEED_CONFIRM = "이 동작은 실행하기 전에 폰에 승인 요청이 가고, 30초 안에 폰에서 지문으로 승인해야만 실행돼요.\n\n- 폰이 연결돼 있지 않거나, 거절하거나, 30초가 지나면 실행되지 않아요.\n- '지문 열쇠' 허용이 꺼져 있어도 실행되지 않아요.\n- 한 번에 하나씩만 승인할 수 있어요.\n\n켤까요?";
 
   const card = document.createElement("div");
   card.className = "card";
@@ -60,11 +72,45 @@
     });
   }
 
+  const needHead = document.createElement("p");
+  needHead.className = "note"; needHead.style.marginBottom = "2px";
+  const needHeadB = document.createElement("b"); needHeadB.textContent = "이 동작은 폰 지문 승인이 필요해요";
+  needHead.appendChild(needHeadB);
+  card.appendChild(needHead);
+  const needWarn = document.createElement("p");
+  needWarn.className = "note warn"; needWarn.hidden = true;
+  needWarn.textContent = "'지문 열쇠'가 꺼져 있어서, 아래에서 고른 동작은 지금 실행되지 않아요.";
+  card.appendChild(needWarn);
+  const nsw = {};
+  for (const r of NEEDS) {
+    const label = document.createElement("label");
+    label.className = "switch-row";
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.disabled = true; input.id = "toolsb-" + r.k;
+    const span = document.createElement("span");
+    span.className = "switch-label";
+    span.textContent = r.t;
+    label.append(input, span);
+    card.appendChild(label);
+    nsw[r.k] = { input, r };
+    input.addEventListener("change", async () => {
+      if (input.checked && !confirm(NEED_CONFIRM)) { input.checked = false; return; }
+      try { await invoke("tools_b_set", { name: r.k, on: input.checked }); } catch (_) {}
+      refresh();
+    });
+  }
+  const needNote = document.createElement("p");
+  needNote.className = "note";
+  needNote.textContent = "노트북 로그인(운영체제 잠금 해제)은 지문으로 풀지 않아요. 로그인 화면은 운영체제가 지키는 영역이라 만들지 않았어요.";
+  card.appendChild(needNote);
+
   const status = document.createElement("div");
   status.id = "toolsb-status";
   const mk = (tag, cls, id) => { const e = document.createElement(tag); if (cls) e.className = cls; if (id) e.id = id; return e; };
   const guardLine = mk("p", "note", "toolsb-guard"); guardLine.setAttribute("role", "status");
   const watchLine = mk("p", "note", "toolsb-watch");
+  const schedLine = mk("p", "note", "toolsb-sched");
+  const osLine = mk("p", "note", "toolsb-osnotify");
   const focusRow = mk("div", "row", "toolsb-focus"); focusRow.hidden = true;
   const focusText = mk("span", "note"); const focusBtn = mk("button", "secondary"); focusBtn.textContent = "집중 모드 끝내기";
   focusRow.append(focusText, focusBtn);
@@ -73,10 +119,13 @@
   const apprMsg = mk("span", "note", "toolsb-appr-msg"); apprMsg.setAttribute("role", "status");
   apprRow.append(apprBtn, apprMsg);
   const apprList = mk("ul", "dev-list", "toolsb-appr-list");
+  const apprLogHead = mk("p", "note"); apprLogHead.textContent = "승인 기록(최근 10개, 내용은 남기지 않아요)";
+  apprLogHead.style.marginBottom = "2px";
+  const apprLog = mk("ul", "dev-list", "toolsb-appr-log");
   const logHead = mk("p", "note"); logHead.textContent = "최근 동작";
   logHead.style.marginBottom = "2px";
   const logList = mk("ul", "dev-list", "toolsb-log");
-  status.append(guardLine, watchLine, focusRow, apprRow, apprList, logHead, logList);
+  status.append(guardLine, watchLine, schedLine, osLine, focusRow, apprRow, apprList, apprLogHead, apprLog, logHead, logList);
   card.appendChild(status);
   const tail = host.querySelector(":scope > p.note:last-child");
   if (tail) host.insertBefore(card, tail); else host.appendChild(card);
@@ -89,6 +138,7 @@
     refresh();
   });
 
+  const RESULT_TEXT = { approved: "승인", denied: "폰에서 거절", expired: "30초 만료", cancelled: "취소", not_connected: "폰 연결 없음", disabled: "지문 열쇠 꺼짐", busy: "다른 승인 대기 중" };
   const STATE_TEXT = { pending: "폰의 답을 기다리는 중", approved: "승인됐어요", denied: "거절됐어요", expired: "30초가 지나 만료됐어요", cancelled: "취소됐어요" };
 
   function fill(ul, items, render) {
@@ -105,10 +155,22 @@
     osNote.hidden = s.supported;
     for (const k in sw) {
       const { input, st, r } = sw[k];
-      const off = r.win && !s.supported;
+      const off = (r.win && !s.supported) || (r.toast && !s.os_notify_supported);
       input.disabled = off; input.checked = !!s.allow[k] && !off;
       st.textContent = off ? "이 컴퓨터에서는 쓸 수 없어요" : s.allow[k] ? "켜짐" : "꺼짐";
     }
+    let anyNeed = false;
+    for (const k in nsw) {
+      const { input, r } = nsw[k];
+      const off = r.win && !s.supported;
+      input.disabled = off || !s.allow.approve;
+      input.checked = !!s.allow[k] && !off;
+      anyNeed = anyNeed || (input.checked && !s.allow.approve);
+      input.title = off ? "이 컴퓨터에서는 쓸 수 없어요" : !s.allow.approve ? "지문 열쇠를 먼저 켜세요" : "";
+    }
+    needWarn.hidden = !anyNeed;
+    schedLine.textContent = s.allow.sched ? (s.sched_rules.length ? "조건 예약 " + s.sched_rules.length + "개: " + s.sched_rules.join(" / ") : "조건 예약이 없어요. 폰 [도구] 탭에서 추가해요.") : "";
+    osLine.textContent = s.os_notify_off ? "집중 중이라 Windows 알림 설정을 꺼 두었어요(집중이 끝나면 원래대로 돌아가요)." : "";
     guardLine.textContent = !s.allow.guard ? "" : s.guard_alarm ? "⚠ 지킴이 경보: " + s.guard_alarm + " (이번에 켠 뒤 " + s.guard_alarms + "번)" : s.guard_armed ? "🛡 지킴이가 켜져 있어요. 폰에서 해제해요." : "지킴이가 꺼져 있어요. 폰 [도구] 탭에서 켜요.";
     guardLine.className = "note" + (s.guard_alarm ? " warn" : "");
     watchLine.textContent = s.watches.length ? "감시 중: " + s.watches.join(", ") : "";
@@ -127,6 +189,11 @@
         b.addEventListener("click", async () => { try { await invoke("tools_b_approval_cancel", { id: a.id }); } catch (_) {} refresh(); });
         li.appendChild(b);
       }
+    });
+    fill(apprLog, s.approval_log.slice(0, 10), (li, e) => {
+      const d = document.createElement("div"); d.className = "dm";
+      d.textContent = new Date(e.at_ms).toLocaleTimeString("ko-KR") + " · " + e.title + " · " + (RESULT_TEXT[e.result] || e.result);
+      li.appendChild(d);
     });
     fill(logList, s.log.slice(0, 8), (li, t) => { const d = document.createElement("div"); d.className = "dm"; d.textContent = t; li.appendChild(d); });
   }

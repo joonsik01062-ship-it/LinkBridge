@@ -13,6 +13,7 @@ object ToolsBMessages {
     const val F_POWER = "power"
     const val F_FOCUS = "focus"
     const val F_APPROVE = "approve"
+    const val F_SCHED = "sched"
 
     private val counter = AtomicLong(System.currentTimeMillis() % 1_000_000)
     private fun n(v: Number) = Json.Num(v.toString())
@@ -165,14 +166,18 @@ object ToolsBMessages {
     }
 
     /** 노트북이 보낸 승인 요청. [expiresS]는 최대 30초로 줄여 받는다. */
-    data class ApprovalReq(val id: String, val kind: String, val title: String, val detail: String, val expiresS: Int)
+    data class ApprovalReq(
+        val id: String, val kind: String, val title: String, val detail: String, val expiresS: Int,
+        /** 어떤 위험 동작인지(`kill`·`vault_restore`·`uni_start`·`quick_receive`·`guard_off`·`test`; 모르면 빈 값). */
+        val action: String = "",
+    )
 
     fun parseApprovalRequest(body: ByteArray): ApprovalReq? {
         val o = parse(body) ?: return null
         val id = str(o, "id")?.takeIf { it.length in 1..40 } ?: return null
         val title = (str(o, "title") ?: return null).take(60)
         val exp = (int(o, "expires_s") ?: 30).coerceIn(1, APPROVAL_SECS)
-        return ApprovalReq(id, str(o, "kind") ?: "linkbridge", title, (str(o, "detail") ?: "").take(200), exp)
+        return ApprovalReq(id, str(o, "kind") ?: "linkbridge", title, (str(o, "detail") ?: "").take(200), exp, (str(o, "action") ?: "").take(30))
     }
 
     const val APPROVAL_SECS = 30
@@ -198,7 +203,18 @@ object ToolsBMessages {
         "no_folder" -> "노트북에서 다운로드 폴더를 찾지 못했어요."
         "list_first" -> "목록을 먼저 새로 불러와 주세요."
         "kill_disabled" -> "노트북에서 '프로그램 닫기·종료 허용'이 꺼져 있어요."
-        else -> "노트북이 요청을 처리하지 못했어요($code)."
+        else -> approvalText(code) ?: "노트북이 요청을 처리하지 못했어요($code)."
+    }
+
+    /** 지문 승인 때문에 실행되지 않은 이유(노트북이 돌려준 코드). 해당 코드가 아니면 null. */
+    fun approvalText(code: String?): String? = when (code) {
+        "denied" -> "폰에서 거절해서 실행하지 않았어요."
+        "approval_expired" -> "30초 안에 지문 승인이 오지 않아 실행하지 않았어요."
+        "approval_cancelled" -> "노트북에서 승인 요청을 취소해 실행하지 않았어요."
+        "approval_no_phone" -> "승인을 받을 폰이 연결돼 있지 않아 실행하지 않았어요."
+        "approval_off" -> "노트북의 '지문 열쇠' 허용이 꺼져 있어 실행하지 않았어요. 노트북 앱에서 켜 주세요."
+        "approval_busy" -> "다른 지문 승인을 기다리는 중이라 실행하지 않았어요. 잠시 뒤 다시 해 주세요."
+        else -> null
     }
 
     /** 지킴이 경보 종류의 쉬운 말. */
@@ -240,62 +256,6 @@ object ProcExplain {
         load >= 80 -> "컴퓨터가 많이 바빠요. 맨 위의 ${top.name}이(가) 가장 큰 원인일 수 있어요. 저장을 마친 뒤 닫아 보세요."
         top.memMb >= 2048 -> "${top.name}이(가) 메모리를 ${top.memMb / 1024}GB 넘게 쓰고 있어요."
         else -> "지금은 크게 느릴 이유가 보이지 않아요. 그래도 느리면 저장 공간이 부족하거나 오래 켜 둔 상태일 수 있어요. 재시작도 해 보세요."
-    }
-}
-
-/** 조건 예약(㊸): 측정할 수 있는 몇 가지 조건만. */
-object PowerRules {
-    enum class Kind { PERCENT_AT_LEAST, PERCENT_AT_MOST, PLUGGED, UNPLUGGED }
-
-    const val MAX_RULES = 5
-
-    data class Rule(val id: String, val kind: Kind, val value: Int, val enabled: Boolean = true) {
-        fun label(): String = when (kind) {
-            Kind.PERCENT_AT_LEAST -> "노트북 배터리가 ${value}% 이상이 되면"
-            Kind.PERCENT_AT_MOST -> "노트북 배터리가 ${value}% 이하가 되면"
-            Kind.PLUGGED -> "노트북에 충전선을 꽂으면"
-            Kind.UNPLUGGED -> "노트북 충전선이 빠지면"
-        }
-
-        fun message(p: ToolsBMessages.PowerState): String = when (kind) {
-            Kind.PERCENT_AT_LEAST -> "노트북 배터리가 ${p.percent ?: value}%예요."
-            Kind.PERCENT_AT_MOST -> "노트북 배터리가 ${p.percent ?: value}%로 낮아요. 충전해 주세요."
-            Kind.PLUGGED -> "노트북에 충전선이 연결됐어요."
-            Kind.UNPLUGGED -> "노트북 충전선이 빠졌어요."
-        }
-    }
-
-    /** 이 규칙이 지금 노트북 상태에서 참인가. 모르는 값(배터리 없음 등)이면 null. */
-    fun satisfied(r: Rule, p: ToolsBMessages.PowerState): Boolean? = when (r.kind) {
-        Kind.PERCENT_AT_LEAST -> p.percent?.let { it >= r.value }
-        Kind.PERCENT_AT_MOST -> p.percent?.let { it <= r.value }
-        Kind.PLUGGED -> p.ac
-        Kind.UNPLUGGED -> p.ac?.not()
-    }
-
-    fun valid(r: Rule): Boolean = r.id.isNotBlank() &&
-        (r.kind == Kind.PLUGGED || r.kind == Kind.UNPLUGGED || r.value in 1..100)
-
-    /**
-     * 규칙마다 "거짓에서 참으로 바뀌는 순간" 한 번만 알린다(조건 한 번에 한 번만 실행). 처음 관측할 때 이미 참이면 알리지 않고 기억만 한다.
-     * 값을 모르는 상태(null)는 이전 상태를 그대로 둔다.
-     */
-    class Engine {
-        private val last = HashMap<String, Boolean>()
-
-        fun step(rules: List<Rule>, p: ToolsBMessages.PowerState): List<Rule> {
-            val fired = ArrayList<Rule>()
-            val ids = rules.map { it.id }.toSet()
-            last.keys.retainAll(ids)
-            for (r in rules) {
-                if (!r.enabled) { last.remove(r.id); continue }
-                val now = satisfied(r, p) ?: continue
-                val before = last[r.id]
-                last[r.id] = now
-                if (before == false && now) fired.add(r)
-            }
-            return fired
-        }
     }
 }
 
