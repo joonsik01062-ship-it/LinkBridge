@@ -26,13 +26,17 @@ class VaultStore(private val dir: File) {
 
     @Synchronized fun hasSha(sha: String): Boolean = validSha(sha) && versions.any { it.sha == sha } && File(blobs, sha).isFile
 
+    /** 같은 파일·같은 내용·같은 수정 시각의 버전이 이미 있는가(노트북이 다시 알려 줘도 다시 받지 않으려는 용도). */
+    @Synchronized fun hasExact(rel: String, sha: String, mtimeMs: Long): Boolean =
+        mtimeMs > 0 && versions.any { it.rel == rel && it.sha == sha && it.mtimeMs == mtimeMs } && File(blobs, sha).isFile
+
     /** 같은 파일의 가장 최근 버전 해시(이미 같은 내용이면 새로 저장하지 않으려는 용도). */
     @Synchronized fun latestSha(rel: String): String? = versions.filter { it.rel == rel }.maxWithOrNull(ORDER)?.sha
 
     /** 새 버전을 저장한다. 해시가 맞지 않거나 너무 크면 false. 같은 파일의 직전 버전과 내용이 같으면 저장하지 않고 false(중복). */
     @Synchronized fun add(rel: String, sha: String, mtimeMs: Long, data: ByteArray, nowMs: Long): Boolean {
-        if (rel.isEmpty() || data.isEmpty() || data.size > VaultMessages.MAX_FILE || !validSha(sha) || sha256Hex(data) != sha) return false
-        if (latestSha(rel) == sha) return false
+        if (rel.isEmpty() || data.isEmpty() || data.size > VaultMessages.MAX_BIG || !validSha(sha) || sha256Hex(data) != sha) return false
+        if (latestSha(rel) == sha || hasExact(rel, sha, mtimeMs)) return false
         blobs.mkdirs()
         val f = File(blobs, sha)
         if (!f.isFile) {
@@ -129,7 +133,7 @@ class VaultStore(private val dir: File) {
         private val ORDER = compareBy<Version>({ it.receivedMs }, { it.id })
         const val MAX_PER_FILE = 30
         const val MAX_VERSIONS = 600
-        const val MAX_BYTES = 30L * 1024 * 1024
+        const val MAX_BYTES = 300L * 1024 * 1024
         const val MAX_PINNED = 50
         private val SHA = Regex("[0-9a-f]{64}")
         fun validSha(s: String) = SHA.matches(s)

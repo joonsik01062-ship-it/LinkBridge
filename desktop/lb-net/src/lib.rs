@@ -26,6 +26,7 @@ pub mod tls;
 pub mod tools_b;
 pub mod uni;
 pub mod vault;
+pub mod vault_store;
 pub mod web_control;
 
 pub const ALPN_LB: &[u8] = b"lb/1";

@@ -214,6 +214,12 @@
           <input type="checkbox" id="quick-switch" role="switch" disabled>
           <span class="switch-label"><b>폰이 보낸 글·그림 받기</b> <span id="quick-state" class="note"></span></span>
         </label>
+        <label class="switch-row">
+          <input type="checkbox" id="quick-paste-switch" role="switch" disabled>
+          <span class="switch-label"><b>폰이 붙여넣기(Ctrl+V)까지 누르도록 허용</b> <span id="quick-paste-state" class="note"></span></span>
+        </label>
+        <p class="note">서명 배달의 '붙여넣기까지 하기'용이에요(위 스위치와 별개, 기본 꺼짐). 폰에서 누르면 <b>3초 카운트다운이 화면에 보이고</b>, 그 안에 [취소]를 누르면 아무것도 안 눌러요. 끝나면 지금 선택된 창에 Ctrl+V가 눌려요. Windows 노트북만 돼요.</p>
+        <p class="note">폰이 보낸 <b>큰 그림(8 MB까지)·문서 파일(20 MB까지, 문서·그림 종류만)</b>은 다운로드\LinkBridge 폴더에 새 파일로 저장돼요(같은 이름이 있으면 번호를 붙이고 덮어쓰지 않아요).</p>
         <p class="note" id="quick-os" role="status"></p>
         <p class="note" id="quick-last" role="status"></p>
       <div class="card" id="audio-card">
@@ -229,8 +235,8 @@
         <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
       <div class="card" id="vault-card">
         <h3>과제 안전 금고 (폰에 이전 버전 보관)</h3>
-        <p class="note">내가 고른 <b>폴더 하나</b>의 작은 파일(<b>40 KiB 이하</b>, 글·코드·메모 같은 것)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>폰 앱 안에</b> 보관해요(노트북에는 쌓지 않아요). 폰의 [도구] 탭에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
-        <p class="note warn"><b>알아 둘 것:</b> 큰 파일(워드·한글·PPT 대부분)은 보관되지 않아요. 노트북이 꺼져 있거나 폰이 연결되지 않은 동안 바뀐 중간 버전은 보관되지 않아요(연결된 뒤에는 그 시점 파일 한 개만 보관돼요). 바로 가기(링크) 폴더·파일은 따라가지 않아요.</p>
+        <p class="note">내가 고른 <b>폴더 하나</b>의 파일(<b>20 MiB 이하</b>)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>이 노트북의 앱 데이터 폴더(고른 폴더 밖)</b>와 <b>폰 앱 안</b>에 보관해요(파일마다 최대 30개, 오래된 것부터 지우고 폰에서 [고정]한 버전은 남겨요). 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 폰이 모두 받아 가요. 폰의 [도구] 탭에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
+        <p class="note warn"><b>알아 둘 것:</b> 20 MiB를 넘는 파일은 보관하지 않아요. 큰 파일은 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 중간 버전은 보관되지 않아요. 바로 가기(링크) 폴더·파일은 따라가지 않아요. 보관본은 암호화하지 않아요.</p>
         <p class="note">지킬 폴더 전체 경로: <input type="text" id="vault-path" size="40" placeholder="예: C:\과제  또는  /Users/나/과제" aria-label="지킬 폴더 경로" autocomplete="off"> <button id="vault-set" class="secondary">이 폴더로 정하기</button> <button id="vault-clear" class="secondary">폴더 지우기</button></p>
         <label class="switch-row">
           <input type="checkbox" id="vault-switch" role="switch" disabled>

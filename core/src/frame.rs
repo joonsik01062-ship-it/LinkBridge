@@ -97,6 +97,7 @@ pub enum MsgType {
     VaultData = 0x0B05,
     VaultRestore = 0x0B06,
     VaultRestoreResult = 0x0B07,
+    VaultPin = 0x0B08,
     // 제작팀 B(규격 2.20): 노트북 지킴이·상태 기능. 번호 대역 0x0A00~0x0AFF, 모두 직접 연결만.
     GuardCmd = 0x0A01,
     GuardState = 0x0A02,
@@ -198,6 +199,7 @@ impl MsgType {
             0x0B05 => VaultData,
             0x0B06 => VaultRestore,
             0x0B07 => VaultRestoreResult,
+            0x0B08 => VaultPin,
             0x0A01 => GuardCmd,
             0x0A02 => GuardState,
             0x0A11 => WatchCmd,

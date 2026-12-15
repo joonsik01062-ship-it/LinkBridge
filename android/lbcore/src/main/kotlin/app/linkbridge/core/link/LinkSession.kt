@@ -68,7 +68,7 @@ object LinkFrames {
     val AUDIO_OUT: Set<MsgType> = setOf(MsgType.AUDIO_START_REQUEST, MsgType.AUDIO_STOP, MsgType.AUDIO_STATE)
     val AUDIO_IN: Set<MsgType> = setOf(MsgType.AUDIO_START_ACCEPT, MsgType.AUDIO_STOP, MsgType.AUDIO_DATA)
     /** 안전 금고(규격 2.11): 폰이 보내는 요청과 노트북이 보내는 알림·자료. 직접 연결에서만. */
-    val VAULT_OUT: Set<MsgType> = setOf(MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_WANT, MsgType.VAULT_RESTORE)
+    val VAULT_OUT: Set<MsgType> = setOf(MsgType.VAULT_STATUS_REQUEST, MsgType.VAULT_WANT, MsgType.VAULT_RESTORE, MsgType.VAULT_PIN)
     val VAULT_IN: Set<MsgType> = setOf(MsgType.VAULT_STATUS, MsgType.VAULT_OFFER, MsgType.VAULT_DATA, MsgType.VAULT_RESTORE_RESULT)
     /** 노트북 지킴이·상태(제작팀 B, 규격 2.20): 폰이 보내는 요청·결정과 노트북이 보내는 상태·경보. 직접 연결에서만. */
     val TOOLS_B_OUT: Set<MsgType> = setOf(

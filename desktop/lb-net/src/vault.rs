@@ -12,12 +12,13 @@
 //! - 파일 내용·이름은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
 use crate::screen_source::Sink;
+use crate::vault_store::VersionStore;
 use base64::Engine;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -26,7 +27,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 pub const FEATURE: &str = "vault";
-/// 한 파일의 크기 상한(바이트). 제어 프레임 64 KiB 안에 base64로 들어가야 한다.
+/// 큰 파일(청크 전송)·노트북 로컬 버전 보관소·고정을 지원한다는 기능 이름(`vault`와 함께 광고한다).
+pub const FEATURE_BIG: &str = "vault_big";
+/// 큰 파일 상한(바이트). 청크 단위 해시를 확인하고, 실패하면 처음부터 다시 보낸다(이어받기 없음).
+pub const MAX_BIG: usize = 20 * 1024 * 1024;
+/// 큰 파일 한 청크의 원본 크기(base64로 늘어나도 제어 프레임 64 KiB 안).
+pub const CHUNK_BYTES: usize = 32 * 1024;
+/// 한 프레임에 통째로 담는 작은 파일의 상한(바이트). 이보다 크면 청크로 나눠 보낸다(상한 [`MAX_BIG`]).
 pub const MAX_FILE: usize = 40 * 1024;
 pub const MAX_FILES: usize = 300;
 pub const MAX_VISIT: usize = 3000;
@@ -180,7 +187,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
             } else if ft.is_file() && !skip_file_name(&name) {
                 let Ok(md) = e.metadata() else { continue };
                 let len = md.len();
-                if len == 0 || len > MAX_FILE as u64 {
+                if len == 0 || len > MAX_BIG as u64 {
                     continue;
                 }
                 let Ok(mtime) = md.modified() else { continue };
@@ -194,7 +201,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
 }
 
 /// `root` 밑의 `rel` 파일을 안전하게 읽는다: `rel`의 각 부분은 평범한 이름이어야 하고, 링크가 아니어야 하며,
-/// 실제 경로가 `root` 안이어야 하고, 크기가 [`MAX_FILE`] 이하여야 한다. 읽은 내용을 돌려준다.
+/// 실제 경로가 `root` 안이어야 하고, 크기가 [`MAX_BIG`] 이하여야 한다. 읽은 내용을 돌려준다.
 pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
     let rp = Path::new(rel);
     if rel.is_empty()
@@ -205,7 +212,7 @@ pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
     }
     let p = root.join(rp);
     let md = fs::symlink_metadata(&p).ok()?;
-    if md.file_type().is_symlink() || !md.is_file() || md.len() > MAX_FILE as u64 {
+    if md.file_type().is_symlink() || !md.is_file() || md.len() > MAX_BIG as u64 {
         return None;
     }
     let canon = fs::canonicalize(&p).ok()?;
@@ -216,10 +223,10 @@ pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
     let mut buf = Vec::new();
     fs::File::open(&canon)
         .ok()?
-        .take(MAX_FILE as u64 + 1)
+        .take(MAX_BIG as u64 + 1)
         .read_to_end(&mut buf)
         .ok()?;
-    if buf.is_empty() || buf.len() > MAX_FILE {
+    if buf.is_empty() || buf.len() > MAX_BIG {
         return None;
     }
     Some((buf, mt))
@@ -293,6 +300,8 @@ pub enum RestoreError {
     Rate,
     Busy,
     Io,
+    /// 노트북 보관소에 그 버전이 없다(한도로 지워졌거나 보관소를 쓰지 않는다).
+    Gone,
 }
 
 impl RestoreError {
@@ -306,6 +315,7 @@ impl RestoreError {
             RestoreError::Rate => "rate",
             RestoreError::Busy => "busy",
             RestoreError::Io => "io",
+            RestoreError::Gone => "gone",
         }
     }
     fn message(&self) -> &'static str {
@@ -318,6 +328,9 @@ impl RestoreError {
             RestoreError::Rate => "잠시 후에 다시 시도해 주세요.",
             RestoreError::Busy => "복원본 폴더에 파일이 너무 많아요. 정리한 뒤 다시 시도해 주세요.",
             RestoreError::Io => "파일을 쓰지 못했어요(폴더 권한이나 이름을 확인해 주세요).",
+            RestoreError::Gone => {
+                "노트북에 그 버전이 남아 있지 않아요(오래되어 지워졌을 수 있어요)."
+            }
         }
     }
 }
@@ -328,7 +341,7 @@ pub fn write_restored(root: &Path, name: &str, data: &[u8]) -> Result<String, Re
     if data.is_empty() {
         return Err(RestoreError::Invalid);
     }
-    if data.len() > MAX_FILE {
+    if data.len() > MAX_BIG {
         return Err(RestoreError::TooLarge);
     }
     let dir = restore_dir(root).ok_or(RestoreError::Io)?;
@@ -379,6 +392,11 @@ struct State {
     offered: HashMap<String, String>,
     restores: VecDeque<Instant>,
     last: String,
+    /// 앱 데이터 폴더의 `vault`(버전 보관소 상위 폴더). 없으면 로컬 보관소 없이 예전처럼 최신 한 개만 알린다.
+    store_base: Option<PathBuf>,
+    store: Option<VersionStore>,
+    /// 폰에 알린 보관소 버전 (rel, sha, mtime_ms).
+    offered_v: HashSet<(String, String, u64)>,
 }
 
 /// 화면에 보여 줄 상태.
@@ -391,6 +409,10 @@ pub struct VaultView {
     pub offered: u64,
     pub restored: u64,
     pub last: String,
+    /// 노트북 로컬 보관소가 켜져 있는가, 보관 중인 버전 수·바이트.
+    pub store_on: bool,
+    pub stored_versions: usize,
+    pub stored_bytes: u64,
 }
 
 pub struct VaultService {
@@ -399,6 +421,13 @@ pub struct VaultService {
     st: Mutex<State>,
     offered_total: AtomicU64,
     restored_total: AtomicU64,
+    big_pending: Arc<std::sync::atomic::AtomicUsize>,
+    big_lock: Arc<Mutex<()>>,
+}
+
+/// 보관소 폴더 이름: 지키는 폴더의 실제 경로 해시(경로 문자는 쓰지 않는다).
+fn store_key(root: &Path) -> String {
+    sha_hex(root.to_string_lossy().as_bytes())[..16].to_string()
 }
 
 impl VaultService {
@@ -409,6 +438,8 @@ impl VaultService {
             st: Mutex::new(State::default()),
             offered_total: AtomicU64::new(0),
             restored_total: AtomicU64::new(0),
+            big_pending: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            big_lock: Arc::new(Mutex::new(())),
         });
         if let Some(r) = root.filter(|r| !r.is_empty()) {
             // 저장된 폴더가 사라졌거나 막힌 곳이면 조용히 비워 둔다(사용자가 다시 고른다).
@@ -425,6 +456,7 @@ impl VaultService {
         self.enabled.store(on, Ordering::SeqCst);
         let mut st = lock(&self.st);
         st.offered.clear();
+        st.offered_v.clear();
         if !on {
             st.known.clear();
         }
@@ -438,7 +470,34 @@ impl VaultService {
         st.root = Some(p);
         st.known.clear();
         st.offered.clear();
+        st.offered_v.clear();
+        Self::open_store(&mut st);
         Ok(s)
+    }
+
+    /// 로컬 버전 보관소의 상위 폴더(앱 데이터 폴더 안 `vault`)를 정한다. 지키는 폴더 안이면 거절한다.
+    pub fn set_store_base(&self, base: &Path) {
+        let mut st = lock(&self.st);
+        st.store_base = Some(base.to_path_buf());
+        Self::open_store(&mut st);
+    }
+
+    fn open_store(st: &mut State) {
+        st.store = None;
+        st.offered_v.clear();
+        let (Some(base), Some(root)) = (st.store_base.clone(), st.root.clone()) else {
+            return;
+        };
+        let dir = base.join(store_key(&root));
+        // 지키는 폴더 안에 보관소를 두면 스스로를 다시 감지하므로 쓰지 않는다.
+        let inside = base.starts_with(&root)
+            || fs::canonicalize(&base)
+                .or_else(|_| fs::create_dir_all(&base).and_then(|_| fs::canonicalize(&base)))
+                .map(|b| b.starts_with(&root))
+                .unwrap_or(true);
+        if !inside {
+            st.store = VersionStore::open(&dir);
+        }
     }
 
     pub fn clear_root(&self) {
@@ -446,6 +505,8 @@ impl VaultService {
         st.root = None;
         st.known.clear();
         st.offered.clear();
+        st.offered_v.clear();
+        st.store = None;
     }
 
     pub fn view(&self) -> VaultView {
@@ -462,6 +523,9 @@ impl VaultService {
             offered: self.offered_total.load(Ordering::SeqCst),
             restored: self.restored_total.load(Ordering::SeqCst),
             last: st.last.clone(),
+            store_on: st.store.is_some(),
+            stored_versions: st.store.as_ref().map(|s| s.versions().len()).unwrap_or(0),
+            stored_bytes: st.store.as_ref().map(|s| s.total_bytes()).unwrap_or(0),
         }
     }
 
@@ -497,12 +561,19 @@ impl VaultService {
                 continue;
             }
             if let Some((data, mt)) = read_checked(&root, &f.rel) {
+                let sha = sha_hex(&data);
+                // 내용이 바뀐 버전은 폰이 끊겨 있어도 노트북 로컬 보관소에 남긴다(연결되면 폰이 따라잡는다).
+                if old.get(&f.rel).map(|k| k.sha.as_str()) != Some(sha.as_str()) {
+                    if let Some(store) = lock(&self.st).store.as_mut() {
+                        store.add(&f.rel, &sha, mtime_ms(mt), &data);
+                    }
+                }
                 next.insert(
                     f.rel,
                     Known {
                         len: data.len() as u64,
                         mtime: mt,
-                        sha: sha_hex(&data),
+                        sha,
                     },
                 );
             }
@@ -520,6 +591,9 @@ impl VaultService {
     }
 
     fn push_offers(&self) {
+        if lock(&self.st).store.is_some() {
+            return self.push_store_offers();
+        }
         let (sub, todo) = {
             let st = lock(&self.st);
             let Some(sub) = st.subscriber.clone() else {
@@ -549,6 +623,38 @@ impl VaultService {
         }
     }
 
+    /// 보관소의 모든 버전(오래된 것부터) 중 폰에 아직 알리지 않은 것을 알린다. 폰이 이미 가진 것은 폰이 WANT하지 않는다.
+    fn push_store_offers(&self) {
+        let (sub, todo) = {
+            let st = lock(&self.st);
+            let (Some(sub), Some(store)) = (st.subscriber.clone(), st.store.as_ref()) else {
+                return;
+            };
+            let todo: Vec<_> = store
+                .versions()
+                .iter()
+                .filter(|v| {
+                    !st.offered_v
+                        .contains(&(v.rel.clone(), v.sha.clone(), v.mtime_ms))
+                })
+                .take(OFFERS_PER_TICK)
+                .cloned()
+                .collect();
+            (sub, todo)
+        };
+        for v in todo {
+            let body = json!({"rel": v.rel, "sha": v.sha, "size": v.size, "mtime_ms": v.mtime_ms, "pinned": v.pinned});
+            let t = MsgType::VaultOffer;
+            if self.sink.send_ctl(&sub, t, Message::Other(t, body)) {
+                lock(&self.st).offered_v.insert((v.rel, v.sha, v.mtime_ms));
+                self.offered_total.fetch_add(1, Ordering::SeqCst);
+            } else {
+                lock(&self.st).last = "폰이 연결되면 보관을 이어 가요.".into();
+                break;
+            }
+        }
+    }
+
     fn reply(&self, device: &str, t: MsgType, body: Value) {
         self.sink.send_ctl(device, t, Message::Other(t, body));
     }
@@ -557,19 +663,23 @@ impl VaultService {
         let req = req_of(v);
         let resync = v.get("resync").and_then(Value::as_bool).unwrap_or(false);
         let ready;
+        let store_on;
         let folder_name;
         let tracked;
         {
             let mut st = lock(&self.st);
             ready = st.root.is_some();
+            store_on = st.store.is_some();
             let en = self.enabled();
             if en && ready {
                 if st.subscriber.as_deref() != Some(device) {
                     st.subscriber = Some(device.to_string());
                     st.offered.clear();
+                    st.offered_v.clear();
                 }
                 if resync {
                     st.offered.clear();
+                    st.offered_v.clear();
                 }
             }
             folder_name = st
@@ -584,7 +694,8 @@ impl VaultService {
             device,
             MsgType::VaultStatus,
             json!({"req": req, "enabled": self.enabled(), "ready": ready, "folder": folder_name,
-                   "tracked": tracked, "max_file": MAX_FILE, "restore_dir": RESTORE_DIR}),
+                   "tracked": tracked, "max_file": MAX_FILE, "restore_dir": RESTORE_DIR,
+                   "max_big": MAX_BIG, "chunk": CHUNK_BYTES, "store": store_on}),
         );
         self.push_offers();
     }
@@ -596,8 +707,26 @@ impl VaultService {
         let Some(rel) = v.get("rel").and_then(Value::as_str) else {
             return;
         };
+        let want_sha = v.get("sha").and_then(Value::as_str).unwrap_or("");
+        let want_mt = v.get("mtime_ms").and_then(Value::as_u64);
+        // 1) 노트북 로컬 보관소의 버전(rel은 이름표로만 쓰고 내용은 해시로 찾는다).
+        let from_store = {
+            let st = lock(&self.st);
+            st.store.as_ref().and_then(|s| {
+                let ver = s.find(rel, want_sha, want_mt)?;
+                Some((ver.mtime_ms, ver.sha.clone(), s.read(&ver.sha)?))
+            })
+        };
+        if let Some((mt, sha, data)) = from_store {
+            self.send_data(device, rel, &sha, mt, data);
+            return;
+        }
+        // 2) 보관소가 없으면 지금 폴더의 현재 파일(내가 훑어 둔 목록에 있는 열쇠만).
         let (root, known) = {
             let st = lock(&self.st);
+            if st.store.is_some() {
+                return; // 보관소에 없는 버전은 줄 수 없다
+            }
             // 내가 훑어 둔 목록에 있는 열쇠만 받는다(폰이 임의 경로를 읽게 하지 않는다).
             let (Some(root), Some(k)) = (st.root.clone(), st.known.get(rel).cloned()) else {
                 return;
@@ -618,10 +747,64 @@ impl VaultService {
                 };
             }
         }
-        let body = json!({"rel": rel, "sha": sha, "size": data.len(), "mtime_ms": mtime_ms(mt),
-            "data": base64::engine::general_purpose::STANDARD.encode(&data)});
-        self.reply(device, MsgType::VaultData, body);
+        let mtm = mtime_ms(mt);
+        self.send_data(device, rel, &sha, mtm, data);
         lock(&self.st).offered.insert(rel.to_string(), sha);
+    }
+
+    /// 내용을 폰에 보낸다. [`MAX_FILE`] 이하면 한 프레임, 크면 [`CHUNK_BYTES`] 단위로 나눠(청크마다 해시) 보낸다.
+    fn send_data(&self, device: &str, rel: &str, sha: &str, mt: u64, data: Vec<u8>) {
+        let b64 = base64::engine::general_purpose::STANDARD;
+        if data.len() <= MAX_FILE {
+            let body = json!({"rel": rel, "sha": sha, "size": data.len(), "mtime_ms": mt, "data": b64.encode(&data)});
+            self.reply(device, MsgType::VaultData, body);
+            return;
+        }
+        if data.len() > MAX_BIG || self.big_pending.fetch_add(1, Ordering::SeqCst) >= 8 {
+            if data.len() <= MAX_BIG {
+                self.big_pending.fetch_sub(1, Ordering::SeqCst);
+            }
+            return;
+        }
+        let sink = self.sink.clone();
+        let lockp = self.big_lock.clone();
+        let (device, rel, sha) = (device.to_string(), rel.to_string(), sha.to_string());
+        let pending = self.big_pending.clone();
+        let _ = std::thread::Builder::new()
+            .name("lb-vault-big".into())
+            .spawn(move || {
+                {
+                    let _one = lock(&lockp); // 한 번에 하나만 보낸다(속도 제한)
+                    let count = data.len().div_ceil(CHUNK_BYTES);
+                    for (i, part) in data.chunks(CHUNK_BYTES).enumerate() {
+                        let body = json!({"rel": rel, "sha": sha, "size": data.len(), "mtime_ms": mt,
+                            "idx": i, "count": count, "csha": sha_hex(part), "data": b64.encode(part)});
+                        let t = MsgType::VaultData;
+                        if !sink.send_ctl(&device, t, Message::Other(t, body)) {
+                            break;
+                        }
+                    }
+                }
+                pending.fetch_sub(1, Ordering::SeqCst);
+            });
+    }
+
+    /// 폰이 버전을 고정하거나 풀면 노트북 보관소에도 같게 한다(고정한 버전은 한도로 지워지지 않는다).
+    fn on_pin(&self, v: &Value) {
+        if !self.enabled() {
+            return;
+        }
+        let (Some(rel), Some(sha), Some(on)) = (
+            v.get("rel").and_then(Value::as_str),
+            v.get("sha").and_then(Value::as_str),
+            v.get("pinned").and_then(Value::as_bool),
+        ) else {
+            return;
+        };
+        let mt = v.get("mtime_ms").and_then(Value::as_u64);
+        if let Some(store) = lock(&self.st).store.as_mut() {
+            store.set_pinned(rel, sha, mt, on);
+        }
     }
 
     fn on_restore(&self, device: &str, v: &Value) {
@@ -666,6 +849,24 @@ impl VaultService {
             .get("name")
             .and_then(Value::as_str)
             .ok_or(RestoreError::Invalid)?;
+        if v.get("data").is_none() {
+            // 내용 없이 (rel, sha)만 온 요청: 노트북 로컬 보관소의 버전으로 복원한다(큰 파일).
+            let rel = v
+                .get("rel")
+                .and_then(Value::as_str)
+                .ok_or(RestoreError::Invalid)?;
+            let sha = v
+                .get("sha")
+                .and_then(Value::as_str)
+                .ok_or(RestoreError::Invalid)?;
+            let mt = v.get("mtime_ms").and_then(Value::as_u64);
+            let data = lock(&self.st)
+                .store
+                .as_ref()
+                .and_then(|s| s.find(rel, sha, mt).and_then(|ver| s.read(&ver.sha)))
+                .ok_or(RestoreError::Gone)?;
+            return write_restored(&root, name, &data);
+        }
         let b64 = v
             .get("data")
             .and_then(Value::as_str)
@@ -676,6 +877,9 @@ impl VaultService {
         let data = base64::engine::general_purpose::STANDARD
             .decode(b64)
             .map_err(|_| RestoreError::Invalid)?;
+        if data.len() > MAX_FILE {
+            return Err(RestoreError::TooLarge); // 프레임에 담아 보낸 내용은 40 KiB까지(큰 파일은 노트북 보관소에서 복원)
+        }
         if let Some(sha) = v.get("sha").and_then(Value::as_str) {
             if !sha.eq_ignore_ascii_case(&sha_hex(&data)) {
                 return Err(RestoreError::BadHash);
@@ -706,7 +910,10 @@ impl FrameHandler for VaultHandler {
     fn on_frame(&self, device_id: &str, t: MsgType, f: Flags, _rid: u64, m: &Message) -> bool {
         if !matches!(
             t,
-            MsgType::VaultStatusRequest | MsgType::VaultWant | MsgType::VaultRestore
+            MsgType::VaultStatusRequest
+                | MsgType::VaultWant
+                | MsgType::VaultRestore
+                | MsgType::VaultPin
         ) {
             return false;
         }
@@ -719,13 +926,14 @@ impl FrameHandler for VaultHandler {
         match t {
             MsgType::VaultStatusRequest => self.0.on_status_request(device_id, v),
             MsgType::VaultWant => self.0.on_want(device_id, v),
+            MsgType::VaultPin => self.0.on_pin(v),
             _ => self.0.on_restore(device_id, v),
         }
         true
     }
 
     fn features(&self) -> Vec<String> {
-        vec![FEATURE.to_string()]
+        vec![FEATURE.to_string(), FEATURE_BIG.to_string()]
     }
 }
 

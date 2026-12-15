@@ -79,3 +79,57 @@ class PocketTest {
         assertEquals(Pocket.EMPTY, Pocket.decode(null))
     }
 }
+
+class PocketImageTest {
+    private fun base() = Pocket.EMPTY
+
+    @Test fun imageLimitsAndRoundtrip() {
+        var s = base()
+        val r = Pocket.addImage(s, "기본", 800, 600, 1000, 5)
+        s = (r as Pocket.Added.Ok).state
+        assertEquals(Pocket.Type.IMAGE, r.item.type)
+        assertEquals("img_1.png", Pocket.imageFileName(r.item.id))
+        val s2 = Pocket.decode(Pocket.encode(s))
+        assertEquals(1000L, s2.bags[0].items[0].size)
+        assertEquals(setOf(1L), Pocket.imageIds(s2))
+        assertTrue(Pocket.addImage(s, "기본", 1, 1, Pocket.MAX_IMAGE_BYTES + 1L, 5) is Pocket.Added.No)
+        assertTrue(Pocket.addImage(s, "없음", 1, 1, 10, 5) is Pocket.Added.No)
+        repeat(Pocket.MAX_IMAGES_PER_BAG - 1) { s = (Pocket.addImage(s, "기본", 1, 1, 10, 5) as Pocket.Added.Ok).state }
+        assertEquals(Pocket.Reject.TOO_MANY_IMAGES, (Pocket.addImage(s, "기본", 1, 1, 10, 5) as Pocket.Added.No).why)
+    }
+
+    @Test fun totalCapAcrossBagsAndExpireAndJoin() {
+        var s = Pocket.addBag(base(), "둘")!!
+        val big = Pocket.MAX_IMAGE_BYTES.toLong()
+        var n = 0
+        while (true) {
+            val bag = if (n % 2 == 0) "기본" else "둘"
+            val r = Pocket.addImage(s, bag, 10, 10, big, 5)
+            if (r is Pocket.Added.No) { assertEquals(Pocket.Reject.IMAGE_TOTAL_FULL, r.why); break }
+            s = (r as Pocket.Added.Ok).state; n++
+            assertTrue(n < 30)
+        }
+        assertEquals(10, n)
+        s = Pocket.setExpire(s, "기본", 1)
+        val e = Pocket.expire(s, 5 + 2 * 86_400_000L)
+        assertEquals(setOf<Long>(), Pocket.imageIds(e).intersect(s.bags[0].items.map { it.id }.toSet()))
+        val t = (Pocket.add(base(), "기본", "글 하나", 1) as Pocket.Added.Ok).state
+        val t2 = (Pocket.addImage(t, "기본", 3, 3, 10, 2) as Pocket.Added.Ok).state
+        assertEquals("글 하나", Pocket.joinAll(t2.bags[0]))
+    }
+
+    @Test fun badImageEntryInStorageIsDropped() {
+        val bad = """{"next":3,"bags":[{"n":"기본","x":0,"i":[{"id":1,"t":"그림 1×1","a":0,"k":"img","s":999999999},{"id":2,"t":"글","a":0}]}]}"""
+        val s = Pocket.decode(bad)
+        assertEquals(1, s.bags[0].items.size)
+        assertEquals(Pocket.Type.TEXT, s.bags[0].items[0].type)
+    }
+
+    @Test fun preflightGateBlocksOnFailOnly() {
+        val ok = Preflight.sendGate(listOf(Preflight.Finding(Preflight.Severity.MANUAL, "직접 확인")))
+        assertTrue(!ok.blocked)
+        val no = Preflight.sendGate(listOf(Preflight.Finding(Preflight.Severity.FAIL, "학번 없음", 3), Preflight.Finding(Preflight.Severity.WARN, "알림")))
+        assertTrue(no.blocked)
+        assertEquals(listOf("3번째 줄: 학번 없음"), no.reasons)
+    }
+}

@@ -27,7 +27,7 @@ object QuickClient {
     fun direct(deviceId: String): Boolean = LinkRuntime.reachable().any { it.deviceId.equals(deviceId, ignoreCase = true) && !it.viaRelay }
 
     /** [body]는 [QuickMessages]가 만든 본문(`req`가 [req]와 같아야 한다). null이면 `invalid`로 끝낸다. */
-    fun send(deviceId: String, req: String, body: ByteArray?, done: (QuickMessages.Result) -> Unit) {
+    fun send(deviceId: String, req: String, body: ByteArray?, timeoutMs: Long = TIMEOUT_MS, done: (QuickMessages.Result) -> Unit) {
         fun fail(status: String) = QuickMessages.Result(req, status, null)
         if (body == null) { main.post { done(fail("invalid")) }; return }
         if (!direct(deviceId)) { main.post { done(fail("no_link")) }; return }
@@ -35,11 +35,24 @@ object QuickClient {
         pending[req] = p
         val t = Runnable { pending.remove(req)?.let { it.done(fail("no_answer")) } }
         p.timer = t
-        main.postDelayed(t, TIMEOUT_MS)
+        main.postDelayed(t, timeoutMs)
         io.execute {
             val ok = runCatching { LinkRuntime.sendScreenFrame(deviceId, MsgType.QUICK_SEND, body) }.getOrDefault(false)
             if (!ok) main.post { pending.remove(req)?.let { q -> q.timer?.let(main::removeCallbacks); q.done(fail("send_failed")) } }
         }
+    }
+
+    /**
+     * 청크 전송용 블로킹 보내기(메인 스레드 금지). 노트북의 답을 돌려준다. 시간 초과·보내기 실패는 null(다시 시도해도 되는 경우),
+     * 연결이 없으면 `no_link` 결과.
+     */
+    fun sendBlocking(deviceId: String, req: String, body: ByteArray, timeoutMs: Long = TIMEOUT_MS): QuickMessages.Result? {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var out: QuickMessages.Result? = null
+        send(deviceId, req, body, timeoutMs) { r -> out = r; latch.countDown() }
+        latch.await(timeoutMs + 3_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        val r = out ?: return null
+        return if (r.status == "no_answer" || r.status == "send_failed") null else r
     }
 
     /** 노트북이 보낸 QUICK_RESULT(연결 스레드). 요청하지 않은 번호나 다른 기기의 응답은 버린다. */

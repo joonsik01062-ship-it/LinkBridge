@@ -76,7 +76,8 @@ internal fun renderSignaturePng(strokes: List<List<Signature.Pt>>, baseLine: Flo
 /**
  * 도구 탭 카드 "손 서명 배달": 폰 화면에 서명을 쓰고, 미리보기를 확인한 뒤 투명 PNG를 노트북 클립보드나 파일로 보낸다.
  * 서명은 폰에 저장하지 않는다(창을 닫으면 사라진다). 보내기 버튼을 누르기 전에는 노트북에 아무것도 가지 않는다.
- * 노트북 문서의 정해진 위치에 자동으로 끼워 넣지는 않는다: 클립보드로 받아 문서에서 직접 붙여 넣는다.
+ * 문서의 위치는 사용자가 노트북에서 먼저 클릭해 두고, [붙여넣기까지 하기]를 누르면 노트북이 3초 카운트다운(취소 가능) 뒤 Ctrl+V를 보낸다
+ * (노트북의 별도 허용 스위치 필요). 여러 곳은 [다음 위치 붙이기]를 매번 눌러 차례로 붙인다. 문서 프로그램을 직접 조작해 위치를 찾지는 않는다.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,7 +87,7 @@ fun SignatureCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("손 서명 배달", style = MaterialTheme.typography.titleMedium)
-            Text("폰 화면에 서명을 쓰면 배경이 투명한 그림으로 만들어 노트북 클립보드에 넣거나 파일로 저장해요. 서명은 폰에 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
+            Text("폰 화면에 서명을 쓰면 배경이 투명한 그림으로 만들어 노트북 클립보드에 넣거나 파일로 저장하고, 노트북이 허용하면 붙여넣기까지 해 줘요. 서명은 폰에 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { open = true }, enabled = target != null && (target.file || target.clip), modifier = Modifier.minTouch()) { Text("서명 쓰기") }
             if (target == null) Text("같은 Wi-Fi로 연결된 노트북이 있어야 해요.", style = MaterialTheme.typography.bodySmall)
             else if (!target.file && !target.clip) Text("연결된 노트북 앱이 아직 이 기능을 지원하지 않아요(새 버전으로 바꿔 주세요).", style = MaterialTheme.typography.bodySmall)
@@ -105,6 +106,8 @@ private fun SignatureDialog(target: QuickTarget, onClose: () -> Unit) {
     var msg by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf(false) }
+    var pasteTotal by remember { mutableStateOf(1) }
+    var pasteDone by remember { mutableStateOf(0) }
     val lineWidth = 7f
 
     Dialog(onDismissRequest = { if (!sending) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -164,6 +167,28 @@ private fun SignatureDialog(target: QuickTarget, onClose: () -> Unit) {
                         OutlinedButton(onClick = onClose, enabled = !sending, modifier = Modifier.minTouch()) { Text("닫기(버리기)") }
                     }
                     if (!target.clip) Text("이 노트북은 클립보드로 받지 못해요. 파일로 저장해 주세요.", style = MaterialTheme.typography.bodySmall)
+                    if (target.paste && target.clip) {
+                        // 붙여넣기까지 하기: 노트북 앱의 별도 스위치가 꺼져 있으면 눌렀을 때 안내가 나온다.
+                        Text("붙여넣기까지 하기", style = MaterialTheme.typography.titleSmall)
+                        Text("노트북에서 문서의 붙일 위치를 먼저 클릭해 두세요. 버튼을 누르면 노트북 화면에 3초 카운트다운(취소 가능)이 보인 뒤 붙여넣기(Ctrl+V)가 눌려요. 노트북 앱에서 '폰이 붙여넣기 키를 누르도록 허용'을 켜 두어야 해요(기본은 꺼짐).", style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("붙일 곳 ${pasteTotal}군데", style = MaterialTheme.typography.bodyMedium)
+                            OutlinedButton(onClick = { if (pasteTotal > 1) pasteTotal--; pasteDone = minOf(pasteDone, pasteTotal) }, enabled = pasteTotal > 1 && !sending && pasteDone == 0, modifier = Modifier.minTouch()) { Text("−") }
+                            OutlinedButton(onClick = { if (pasteTotal < 10) pasteTotal++ }, enabled = pasteTotal < 10 && !sending && pasteDone == 0, modifier = Modifier.minTouch()) { Text("+") }
+                        }
+                        val next = pasteDone + 1
+                        if (pasteDone < pasteTotal) {
+                            Button(onClick = {
+                                val png = r?.first ?: return@Button
+                                sending = true
+                                msg = "노트북 화면의 카운트다운을 확인하세요…"
+                                sendQuickPaste(target, png, next, pasteTotal) { ok, m -> sending = false; if (ok) pasteDone = next; msg = m + if (ok && next < pasteTotal) " 다음 위치를 클릭한 뒤 [다음 위치 붙이기]를 누르세요." else "" }
+                            }, enabled = !sending, modifier = Modifier.minTouch()) { Text(if (pasteDone == 0) "붙여넣기까지 하기 (1/$pasteTotal)" else "다음 위치 붙이기 ($next/$pasteTotal)") }
+                        } else {
+                            Text("${pasteTotal}군데 모두 붙였어요.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        if (pasteDone > 0) OutlinedButton(onClick = { pasteDone = 0 }, enabled = !sending, modifier = Modifier.minTouch()) { Text("처음부터 다시") }
+                    }
                 }
                 msg?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary) }
             }

@@ -6,12 +6,21 @@ use tauri::AppHandle;
 
 use crate::PairApp;
 
-pub fn new_service(handle: AppHandle, enabled: bool, root: &str) -> Arc<VaultService> {
+pub fn new_service(
+    handle: AppHandle,
+    enabled: bool,
+    root: &str,
+    store_base: Option<std::path::PathBuf>,
+) -> Arc<VaultService> {
     let svc = VaultService::new(
         Arc::new(crate::screen::EngineSink(handle)),
         enabled,
         Some(root),
     );
+    // 노트북 로컬 버전 보관소: 지킬 폴더가 아니라 앱 데이터 폴더 안 `vault`.
+    if let Some(b) = store_base {
+        svc.set_store_base(&b);
+    }
     let s2 = svc.clone();
     let _ = std::thread::Builder::new()
         .name("lb-vault".into())
