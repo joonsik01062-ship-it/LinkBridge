@@ -116,7 +116,12 @@ class UrlReaderService : AccessibilityService() {
     /** 서비스가 꺼지거나 끊길 때: 진행 중인 끌기를 버린다(손가락을 대고 있던 제스처는 시스템이 취소한다). */
     private fun dragAbort() {
         val last = dragLast
-        if (last != null && dragCur != null) { dragPending = last; dragEnd = true; dragHold = false; dragPump() }
+        if (last != null && dragCur != null) {
+            dragPending = last; dragEnd = true; dragHold = false
+            // 제스처가 진행 중이면 상태를 지우지 않는다: 끝났다는 콜백이 dragEnd를 보고 손가락을 마저 떼게 한다.
+            if (dragBusy) return
+            dragPump()
+        }
         dragCur = null; dragLast = null; dragPending = null; dragEnd = false; dragBusy = false; dragHold = false
     }
 
@@ -166,7 +171,7 @@ class UrlReaderService : AccessibilityService() {
                 dragBusy = false; dragLast = to
                 if (end) { dragLast = null; dragEnd = false } else dragPump()
             }
-            override fun onCancelled(g: GestureDescription?) { dragBusy = false; dragCur = null; if (end) { dragLast = null; dragEnd = false } else dragLast = to }
+            override fun onCancelled(g: GestureDescription?) { dragBusy = false; dragCur = null; if (end) { dragLast = null; dragEnd = false } else { dragLast = to; if (dragEnd) { dragLast = null; dragEnd = false } } }
         }
         if (!runCatching { dispatchGesture(GestureDescription.Builder().addStroke(sd).build(), done, null) }.getOrDefault(false)) {
             dragBusy = false; dragCur = null

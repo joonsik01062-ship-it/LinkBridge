@@ -53,6 +53,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         val need = when {
             className.endsWith("LayoutActivity") -> "layout"
             className.endsWith("WebControlActivity") -> "web"
+            className.endsWith("TouchpadActivity") -> "remote_control"
             else -> return true
         }
         val d = device ?: return false

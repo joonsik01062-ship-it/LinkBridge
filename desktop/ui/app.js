@@ -758,7 +758,7 @@
   });
   refreshQuick();
   setInterval(refreshQuick, 2000);
-  // ── 폰으로 소리 보내기(소리 넘겨받기) ──
+  // ── 소리 넘겨받기(노트북 소리를 폰으로) ──
   async function refreshAudio() {
     try {
       const st = await invoke("audio_state");
@@ -773,6 +773,7 @@
     } catch (_) { $("audio-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("audio-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("켜 두면, 폰에서 시작할 때 이 노트북에서 나는 소리(열려 있는 영상·음악·알림음)가 폰으로 전송돼요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
     try { await invoke("audio_set_enabled", { enabled: e.target.checked }); } catch (_) {}
     refreshAudio();
   });

@@ -52,7 +52,7 @@ fun PowerCard() {
     ToolsBCard(
         "조건 예약",
         "예: '배터리가 20% 이하이고 충전선이 빠지면 알려 줘', 'CPU가 90% 이상으로 5분 이어지면 알려 줘', '오늘 18:30이 되면 알려 줘'. 조건은 노트북이 직접 재므로 폰 연결이 끊겨 있는 동안 맞은 것도 연결되면 한 번에 알려 줘요(최대 ${SchedMessages.MISSED_MAX}개).",
-        directTarget(), ToolsBMessages.F_SCHED,
+        directTarget(ToolsBMessages.F_SCHED), ToolsBMessages.F_SCHED,
     ) { t ->
         t ?: return@ToolsBCard
         LaunchedEffect(t.id) {
@@ -260,8 +260,8 @@ fun RescueCard() {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { open = null }) { Text("닫기") } },
-                dismissButton = { TextButton(onClick = { ToolsBPrefs.deleteRescue(ctx, r.id); ToolsBHub.rescueChanged(); open = null }) { Text("지우기") } },
+                confirmButton = { TextButton(modifier = Modifier.minTouch(), onClick = { open = null }) { Text("닫기") } },
+                dismissButton = { TextButton(modifier = Modifier.minTouch(), onClick = { ToolsBPrefs.deleteRescue(ctx, r.id); ToolsBHub.rescueChanged(); open = null }) { Text("지우기") } },
             )
         }
     }

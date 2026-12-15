@@ -18,8 +18,9 @@ import app.linkbridge.link.ToolsBHub
 internal data class ToolsBTarget(val id: String, val name: String, val features: List<String>)
 
 @Composable
-internal fun directTarget(): ToolsBTarget? {
-    val r = LinkRuntime.reachable().firstOrNull { !it.viaRelay } ?: return null
+internal fun directTarget(feature: String? = null): ToolsBTarget? {
+    // 노트북이 여러 대면 그 기능을 알리는 직접 연결 노트북을 먼저 고른다.
+    val r = (if (feature == null) LinkRuntime.directPeer() else LinkRuntime.directPeer(feature)) ?: return null
     return ToolsBTarget(r.deviceId, r.name, LinkRuntime.peerFeatures(r.deviceId) ?: emptyList())
 }
 

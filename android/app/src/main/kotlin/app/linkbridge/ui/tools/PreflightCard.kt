@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import app.linkbridge.ui.minTouch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.linkbridge.core.Preflight
@@ -131,7 +132,7 @@ fun PreflightCard() {
             Text("검사할 것", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("파일 고르기") }
-                if (picked != null) TextButton(onClick = { picked = null; result = null }) { Text("선택 해제") }
+                if (picked != null) TextButton(modifier = Modifier.minTouch(), onClick = { picked = null; result = null }) { Text("선택 해제") }
             }
             picked?.let { Text("고른 파일: ${it.name} (${(it.size ?: 0) / 1024} KiB)", style = MaterialTheme.typography.bodyMedium) }
             if (picked == null) OutlinedTextField(value = pasted, onValueChange = { pasted = it.take(200_000); result = null }, label = { Text("또는 글을 붙여넣기") }, minLines = 3, modifier = Modifier.fillMaxWidth())
@@ -171,7 +172,7 @@ fun PreflightCard() {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(onClick = ::doSend, enabled = !gate.blocked && problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("노트북으로 보내기") }
                     if (gate.blocked) OutlinedButton(onClick = { forceAsk = true }, enabled = problem == null && !sending, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) { Text("그래도 보내기") }
-                    if (sending && xfer != null) TextButton(onClick = { xfer?.cancel() }) { Text("보내기 취소") }
+                    if (sending && xfer != null) TextButton(modifier = Modifier.minTouch(), onClick = { xfer?.cancel() }) { Text("보내기 취소") }
                 }
                 if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
                 else Text("노트북 앱에서 '폰이 보낸 글·그림 받기'를 켜 두세요(기본은 꺼짐). 글은 노트북 클립보드에 들어가고, 파일은 노트북 다운로드\\LinkBridge 폴더에 새 파일로 저장돼요.", style = MaterialTheme.typography.bodySmall)
@@ -182,8 +183,8 @@ fun PreflightCard() {
                         onDismissRequest = { forceAsk = false },
                         title = { Text("검사에 걸린 채로 보낼까요?") },
                         text = { Text("고쳐야 할 곳이 ${fails}개 있어요. 그래도 '$checkedWhat'을(를) 노트북으로 보냅니다. 제출 전에 꼭 다시 확인하세요.") },
-                        confirmButton = { TextButton(onClick = { forceAsk = false; doSend() }) { Text("그래도 보내기") } },
-                        dismissButton = { TextButton(onClick = { forceAsk = false }) { Text("취소") } },
+                        confirmButton = { TextButton(modifier = Modifier.minTouch(), onClick = { forceAsk = false; doSend() }) { Text("그래도 보내기") } },
+                        dismissButton = { TextButton(modifier = Modifier.minTouch(), onClick = { forceAsk = false }) { Text("취소") } },
                     )
                 }
             }

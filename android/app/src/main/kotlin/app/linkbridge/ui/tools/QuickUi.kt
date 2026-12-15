@@ -14,7 +14,7 @@ internal class QuickTarget(val deviceId: String, val name: String, val file: Boo
 
 @Composable
 internal fun rememberQuickTarget(): QuickTarget? {
-    val r = LinkRuntime.reachable().firstOrNull { !it.viaRelay } ?: return null // 화면 상태를 읽으므로 연결이 바뀌면 다시 그려진다
+    val r = LinkRuntime.directPeer(app.linkbridge.core.QuickMessages.FEATURE_FILE, app.linkbridge.core.QuickMessages.FEATURE_CLIP) ?: return null // 화면 상태를 읽으므로 연결이 바뀌면 다시 그려진다
     val (file, clip) = LinkRuntime.quickSupport(r.deviceId)
     val (image, paste) = LinkRuntime.quickSupportExt(r.deviceId)
     return QuickTarget(r.deviceId, r.name, file, clip, image, paste)

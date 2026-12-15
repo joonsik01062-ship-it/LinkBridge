@@ -42,7 +42,7 @@ import kotlinx.coroutines.delay
 fun AudioCastCard() {
     val ctx = LocalContext.current
     val ui = AudioCastPlayer.ui
-    val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay }
+    val direct = LinkRuntime.directPeer(app.linkbridge.core.AudioCastMessages.FEATURE)
     val supported = direct != null && AudioCastPlayer.supported(direct.deviceId)
     val idle = ui.phase == Phase.IDLE
 

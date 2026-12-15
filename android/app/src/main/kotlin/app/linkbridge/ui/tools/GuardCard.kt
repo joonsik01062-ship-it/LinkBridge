@@ -35,7 +35,7 @@ fun GuardCard() {
     ToolsBCard(
         "노트북 지킴이",
         "자리를 비울 때 켜 두세요. 노트북의 마우스가 움직이거나 충전선이 빠지면 폰에 경보가 오고, 3초 안에 [잠금 취소]를 누르지 않으면 노트북이 잠겨요. 도난 자체를 막지는 못해요.",
-        directTarget(), ToolsBMessages.F_GUARD,
+        directTarget(ToolsBMessages.F_GUARD), ToolsBMessages.F_GUARD,
     ) { t ->
         t ?: return@ToolsBCard
         var opts by remember { mutableStateOf(ToolsBPrefs.guardOpts(ctx)) }

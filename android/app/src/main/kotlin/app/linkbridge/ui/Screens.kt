@@ -35,7 +35,5 @@ fun TransferScreen() {
         WebControlCard()
         Text(stringResource(R.string.transfer_sec_allow), style = MaterialTheme.typography.titleMedium)
         ScreenShareCard()
-        Spacer(Modifier.height(4.dp))
-        Text(stringResource(R.string.transfer_coming), style = MaterialTheme.typography.bodySmall)
     }
 }

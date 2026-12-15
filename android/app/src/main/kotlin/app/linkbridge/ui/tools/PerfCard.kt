@@ -32,7 +32,7 @@ fun PerfCard() {
     ToolsBCard(
         "느린 노트북 진단",
         "노트북이 느릴 때 CPU·메모리를 많이 쓰는 프로그램을 찾아 보여 드려요(약 1초 걸려요). 닫기·종료는 폰에서 한 번 더 확인한 뒤에만 해요. 이 목록은 프로그램 이름과 사용량만 보내요.",
-        directTarget(), ToolsBMessages.F_PERF,
+        directTarget(ToolsBMessages.F_PERF), ToolsBMessages.F_PERF,
     ) { t ->
         t ?: return@ToolsBCard
         var ask by remember { mutableStateOf<Pair<ToolsBMessages.PerfProc, Boolean>?>(null) }
@@ -94,9 +94,9 @@ fun PerfCard() {
                     }
                 },
                 confirmButton = {
-                    TextButton(enabled = saved, onClick = { ask = null; ToolsBHub.perfKill(t.id, pr.name, force) }) { Text(if (force) "강제 종료" else "닫기 요청") }
+                    TextButton(modifier = Modifier.minTouch(), enabled = saved, onClick = { ask = null; ToolsBHub.perfKill(t.id, pr.name, force) }) { Text(if (force) "강제 종료" else "닫기 요청") }
                 },
-                dismissButton = { TextButton(onClick = { ask = null }) { Text("취소") } },
+                dismissButton = { TextButton(modifier = Modifier.minTouch(), onClick = { ask = null }) { Text("취소") } },
             )
         }
     }

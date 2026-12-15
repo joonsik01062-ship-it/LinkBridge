@@ -29,7 +29,7 @@
     <string name="pair_nearby_fail">주변 기기 찾기를 시작하지 못했어요. \'코드로 등록\'에서 직접 입력해 주세요.</string>
     <string name="pair_registered_title">등록된 기기</string>
     <string name="pair_registered_empty">아직 등록된 기기가 없어요.</string>
-    <string name="pair_registered_note">등록된 기기와는 같은 Wi-Fi에서 자동으로 연결돼요. 파일 보내기 같은 기능은 아직 없어요.</string>
+    <string name="pair_registered_note">등록된 기기와는 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭의 빠른 전달에서 할 수 있어요.</string>
     <string name="pair_registered_row">%1$s · 기기 확인 번호 %2$s · %3$s 등록</string>
     <string name="pair_delete">지우기</string>
     <string name="pair_delete_title">이 폰에서 지울까요?</string>
@@ -78,7 +78,7 @@
     <string name="pair_sas_waiting">노트북 화면에서도 [같아요]를 눌러 주세요. 둘 다 눌러야 등록이 끝나요. 누르는 순서는 상관없어요.</string>
 
     <string name="pair_ok_title">등록했어요</string>
-    <string name="pair_ok_msg">이 폰에 노트북 정보를 저장했어요. 같은 Wi-Fi에서 자동으로 연결돼요. 파일 보내기는 아직 만들지 않았어요.</string>
+    <string name="pair_ok_msg">이 폰에 노트북 정보를 저장했어요. 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭에서 할 수 있어요.</string>
     <string name="pair_ok_msg_noack">이 폰에는 저장했지만 마지막 응답을 보내기 전에 연결이 끊겼어요. 상대 기기에 등록돼 있는지 확인해 주세요.</string>
     <string name="pair_fail_title">등록하지 못했어요</string>
     <string name="pair_fail_hint">코드는 한 번만, 2분 동안만 쓸 수 있어요. 노트북 화면에 새 코드가 아직 나와 있는지 확인하고, 없으면 노트북 앱의 [기기] 탭에서 [다시 등록하기]를 눌러 새 코드로 시작해 주세요. 노트북에는 폰을 8대까지 등록할 수 있어요. 안 쓰는 폰은 노트북에서 삭제해 주세요.</string>
@@ -417,6 +417,7 @@
     <string name="screenview_title">노트북 화면 보기</string>
     <string name="screenview_desc">같은 Wi-Fi로 연결된 노트북의 화면을 폰을 가로로 돌려 보고, 터치로 마우스처럼 조작해요. 오른쪽 위 ✕로 끝내요.</string>
     <string name="screenview_start">노트북 화면 열기</string>
+    <string name="screenview_not_allowed">노트북은 연결돼 있어요. 노트북 앱에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요. 켠 뒤에도 안 되면 노트북·폰 앱을 다시 열어 연결을 새로 맺어 주세요.</string>
     <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
     <string name="screen_request_channel">화면 공유 요청</string>
@@ -448,7 +449,6 @@
     <string name="screen_type_send">보내기</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
     <string name="a11y_description">손잡이를 당긴 순간 브라우저 주소창의 주소 한 줄만 읽어 노트북으로 보냅니다. 화면 내용은 저장하거나 보내지 않습니다.</string>
-    <string name="transfer_coming">파일·클립보드 보내기는 곧 지원돼요.</string>
     <string name="transfer_sec_send">웹 페이지 보내기</string>
     <string name="transfer_sec_view">노트북 보기·조작</string>
     <string name="transfer_sec_allow">노트북이 내 폰 보기 허용</string>

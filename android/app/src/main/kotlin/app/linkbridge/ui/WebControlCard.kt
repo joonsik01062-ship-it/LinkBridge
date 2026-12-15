@@ -21,7 +21,7 @@ import app.linkbridge.link.LinkRuntime
 @Composable
 fun WebControlCard() {
     val ctx = LocalContext.current
-    val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay }
+    val direct = LinkRuntime.directPeer("web")
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.web_title), style = MaterialTheme.typography.titleMedium)

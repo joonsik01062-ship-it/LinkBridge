@@ -322,6 +322,13 @@ object LinkRuntime {
     /** 등록된 노트북(연결 여부와 무관). 서비스가 아직 안 떠서 목록이 비어 있을 수 있다(그때는 [LinkPrefs.hasPeers]로 따로 본다). */
     fun registered(): List<Reach> = snapshot.peers.map { Reach(it.deviceId, it.name, false) }
 
+    /** 같은 Wi-Fi로 직접 연결된 노트북 중 [features] 가운데 하나라도 알리는 것을 먼저 고르고, 없으면 아무 직접 연결 노트북. */
+    fun directPeer(vararg features: String): Reach? {
+        val direct = reachable().filter { !it.viaRelay }
+        if (features.isEmpty()) return direct.firstOrNull()
+        return direct.firstOrNull { r -> peerFeatures(r.deviceId)?.any { it in features } == true } ?: direct.firstOrNull()
+    }
+
     fun reachable(): List<Reach> {
         val relayPeers = RelayRuntime.status.peers
         return snapshot.peers.mapNotNull { p ->

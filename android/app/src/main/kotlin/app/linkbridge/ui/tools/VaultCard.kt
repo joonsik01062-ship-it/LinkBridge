@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import app.linkbridge.ui.minTouch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.linkbridge.core.Preflight
@@ -103,7 +104,7 @@ fun VaultCard() {
                         if (f == selected) Button(onClick = { selected = null; preview = null }, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) { Text("$f  ·  ${n}개 버전") }
                         else OutlinedButton(onClick = { selected = f; preview = null }, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) { Text("$f  ·  ${n}개 버전") }
                     }
-                    if (files.size > 8) TextButton(onClick = { showAll = !showAll }) { Text(if (showAll) "접기" else "파일 ${files.size}개 모두 보기") }
+                    if (files.size > 8) TextButton(modifier = Modifier.minTouch(), onClick = { showAll = !showAll }) { Text(if (showAll) "접기" else "파일 ${files.size}개 모두 보기") }
                 }
                 val sel = selected
                 val versions = if (sel != null) store.versionsOf(sel) else all.take(15)
@@ -134,14 +135,14 @@ fun VaultCard() {
             title = { Text("이 버전으로 복원할까요?") },
             text = { Text("'${v.rel.substringAfterLast('/')}'의 ${fmtTime(if (v.mtimeMs > 0) v.mtimeMs else v.receivedMs)} 버전을 노트북 지정 폴더 안 '복원본' 폴더에 새 파일로 저장해요. 지금 쓰는 파일은 바뀌지 않아요.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.minTouch(), onClick = {
                     confirmRestore = null
                     val dev = capable.firstOrNull()
                     if (dev == null) message = VaultMessages.restoreText(VaultMessages.RestoreResult("", "no_link", null, null))
                     else { message = "복원을 요청했어요…"; VaultClient.restore(ctx, dev.deviceId, v) { r -> message = VaultMessages.restoreText(r) } }
                 }) { Text("복원") }
             },
-            dismissButton = { TextButton(onClick = { confirmRestore = null }) { Text("취소") } },
+            dismissButton = { TextButton(modifier = Modifier.minTouch(), onClick = { confirmRestore = null }) { Text("취소") } },
         )
     }
     if (confirmClear) {
@@ -149,8 +150,8 @@ fun VaultCard() {
             onDismissRequest = { confirmClear = false },
             title = { Text("보관본을 모두 지울까요?") },
             text = { Text("이 폰에 보관한 모든 버전(고정한 것 포함)이 지워져요. 노트북의 파일은 그대로예요.") },
-            confirmButton = { TextButton(onClick = { store.clear(); selected = null; preview = null; confirmClear = false; tick++ }) { Text("모두 지우기") } },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("취소") } },
+            confirmButton = { TextButton(modifier = Modifier.minTouch(), onClick = { store.clear(); selected = null; preview = null; confirmClear = false; tick++ }) { Text("모두 지우기") } },
+            dismissButton = { TextButton(modifier = Modifier.minTouch(), onClick = { confirmClear = false }) { Text("취소") } },
         )
     }
 }

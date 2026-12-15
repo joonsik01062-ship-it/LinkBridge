@@ -22,6 +22,9 @@ private fun busyNow() = app.linkbridge.link.ScreenSource.active || app.linkbridg
 /** 같은 Wi-Fi로 직접 연결돼 화면 보기를 지원하는 노트북(없으면 null). */
 private fun directLaptop() = LinkRuntime.reachable().firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
 
+/** 직접 연결은 돼 있지만 노트북 쪽 '폰이 화면 보기·조작 허용'이 꺼져 있어 화면 보기를 못 쓰는 상태인가. */
+private fun connectedButNotAllowed() = LinkRuntime.directPeer() != null && directLaptop() == null
+
 /** 전송 탭의 "노트북 화면 보기" 카드. 같은 Wi-Fi로 직접 연결된 노트북이 있을 때만 시작할 수 있다. */
 @Composable
 fun ScreenViewCard() {
@@ -39,6 +42,7 @@ fun ScreenViewCard() {
                 enabled = direct != null,
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(if (direct != null) R.string.screenview_start else R.string.screenview_none)) }
+            if (direct == null && connectedButNotAllowed()) Text(stringResource(R.string.screenview_not_allowed), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -63,6 +67,7 @@ fun PhoneMouseCard() {
                 enabled = direct != null && canControl,
                 modifier = Modifier.minTouch(),
             ) { Text(stringResource(if (direct != null && !canControl) R.string.touchpad_unsupported else if (direct == null) R.string.screenview_none else R.string.touchpad_start)) }
+            if (direct == null && connectedButNotAllowed()) Text(stringResource(R.string.screenview_not_allowed), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
