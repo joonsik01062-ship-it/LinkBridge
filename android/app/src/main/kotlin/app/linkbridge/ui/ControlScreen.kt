@@ -88,6 +88,7 @@ fun ControlScreen() {
                 )
             }
         }
+        RunningBanner()
         val groups = listOf(
             Triple("폰으로 노트북 조종", "폰을 마우스·화면·명령 창구로 써요.", listOf(mouse, future, view, layout, web, cmd)),
             Triple("노트북으로 폰 조종", "노트북 키보드·마우스로 폰을 움직이게 허용해요.", listOf(uni, share)),
@@ -96,6 +97,30 @@ fun ControlScreen() {
         for ((title, desc, list) in groups) {
             HubSectionTitle(title, desc)
             for (e in list) HubEntryCard(e, expanded = open == e.id, onToggle = { open = toggled(open, e.id) })
+        }
+    }
+}
+
+/** 지금 돌고 있는 조종·소리 세션이 있으면 카드를 접어 두어도 보이는 안내와 끄는 버튼(보이지 않는 곳에서 계속 도는 일을 막는다). */
+@Composable
+private fun RunningBanner() {
+    val ctx = LocalContext.current
+    val uni = app.linkbridge.link.UniInput.ui
+    val audio = app.linkbridge.link.AudioCastPlayer.ui
+    val uniOn = uni.phase == app.linkbridge.link.UniInput.Phase.ACTIVE
+    val audioOn = audio.phase != app.linkbridge.link.AudioCastPlayer.Phase.IDLE
+    if (!uniOn && !audioOn) return
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("지금 동작 중", style = MaterialTheme.typography.titleMedium)
+            if (uniOn) {
+                Text("노트북 키보드·마우스가 이 폰을 조작하고 있어요.", style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.link.UniInput.userStop(ctx) }, modifier = Modifier.minTouch()) { Text("조작 중단") }
+            }
+            if (audioOn) {
+                Text("노트북 소리를 폰으로 받는 중이에요.", style = MaterialTheme.typography.bodyMedium)
+                androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.link.AudioCastPlayer.stop() }, modifier = Modifier.minTouch()) { Text("소리 끄기") }
+            }
         }
     }
 }
