@@ -42,8 +42,12 @@ pub struct Item {
     pub title: String,
     pub text: String,
     pub can_reply: bool,
+    /// 받은 시각(목록에 오래 남지 않게 TTL 계산용).
+    pub at: Instant,
 }
 
+/// 목록에 알림을 남겨 두는 최대 시간. 폰 알림에는 인증 코드·메시지가 있어 오래 쥐고 있지 않는다.
+pub const ITEM_TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_ITEMS: usize = 20;
 /// 답장 글자 수 상한(UTF-8 4 KiB, 규격 2.6).
 pub const MAX_REPLY_BYTES: usize = 4096;
@@ -99,7 +103,17 @@ impl NotifyService {
     }
 
     pub fn items(&self) -> Vec<Item> {
+        self.items_at(Instant::now())
+    }
+
+    pub fn items_at(&self, now: Instant) -> Vec<Item> {
+        self.purge_at(now);
         lock(&self.items).iter().rev().cloned().collect()
+    }
+
+    /// TTL이 지난 알림을 목록에서 뺀다.
+    pub fn purge_at(&self, now: Instant) {
+        lock(&self.items).retain(|i| now.saturating_duration_since(i.at) < ITEM_TTL);
     }
 
     pub fn last_reply(&self) -> Option<String> {
@@ -135,6 +149,7 @@ impl NotifyService {
         if t.len() > MAX_REPLY_BYTES {
             return Err("글이 너무 길어요(4 KiB 이하).".into());
         }
+        self.purge_at(Instant::now());
         let ok = lock(&self.items)
             .iter()
             .any(|i| i.device_id == device_id && i.notif_id == notif_id && i.can_reply);
@@ -168,6 +183,9 @@ impl NotifyService {
 
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Relaxed);
+        if !on {
+            lock(&self.items).clear();
+        }
     }
 
     pub fn enabled(&self) -> bool {
@@ -177,6 +195,9 @@ impl NotifyService {
     /// 집중 모드가 노트북 앱 안의 알림 보여 주기를 멈추게/되살리게 한다(받은 알림은 버린다).
     pub fn set_paused(&self, on: bool) {
         self.paused.store(on, Ordering::Relaxed);
+        if on {
+            lock(&self.items).clear();
+        }
     }
 
     pub fn paused(&self) -> bool {
@@ -243,6 +264,7 @@ impl NotifyService {
                     clip(s("text").unwrap_or(""), 600)
                 },
                 can_reply: !app_only && v.get("can_reply").and_then(Value::as_bool) == Some(true),
+                at: Instant::now(),
             });
             while it.len() > MAX_ITEMS {
                 it.pop_front();
@@ -324,6 +346,32 @@ mod tests {
     }
     fn body(id: &str, ts: i64) -> Value {
         json!({"notif_id": id, "app_name": "앱", "title": "제목", "text": "내용", "redacted": "none", "ts_posted": ts})
+    }
+
+    #[test]
+    fn items_are_cleared_on_off_or_pause_and_expire_after_ttl() {
+        let (s, _r) = svc(true);
+        let now = now_ms();
+        s.handle("d", &body("a", now), now);
+        assert_eq!(s.items().len(), 1);
+        s.set_paused(true);
+        assert!(s.items().is_empty(), "집중 모드 시작에 목록을 비운다");
+        s.set_paused(false);
+        s.handle("d", &body("b", now), now);
+        assert_eq!(s.items().len(), 1);
+        s.set_enabled(false);
+        assert!(s.items().is_empty(), "스위치를 끄면 목록을 비운다");
+        s.set_enabled(true);
+        s.handle("d", &body("c", now), now);
+        let t0 = Instant::now();
+        assert_eq!(s.items_at(t0 + ITEM_TTL - Duration::from_secs(5)).len(), 1);
+        assert!(s
+            .items_at(t0 + ITEM_TTL + Duration::from_secs(5))
+            .is_empty());
+        // 만료된 알림에는 답장할 수 없다
+        s.handle("d", &body("e", now), now);
+        s.purge_at(Instant::now() + ITEM_TTL + Duration::from_secs(1));
+        assert!(s.reply("d", "e", "hi").is_err());
     }
 
     #[test]
