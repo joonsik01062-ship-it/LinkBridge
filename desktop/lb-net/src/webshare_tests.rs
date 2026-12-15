@@ -501,3 +501,69 @@ fn live_server_serves_pages_and_hides_everything_else() {
     );
     s.close_all();
 }
+
+#[test]
+fn upload_capacity_is_reserved_before_the_body_is_read() {
+    let (s, _be) = svc();
+    let code = s.start_mailbox(&[]).unwrap().code;
+    let mk = |len: usize| {
+        head(&format!(
+            "POST /m/{code}/up HTTP/1.1\nContent-Length: {len}\nX-Name: a.txt\nX-Sender: a"
+        ))
+    };
+    let now = Instant::now();
+    // 25MB 4개 = 100MB 까지 예약되고, 다섯 번째는 몸을 읽기 전에 503
+    let big = MAX_PENDING_BYTES / 4;
+    let mut got = vec![];
+    for _ in 0..4 {
+        got.push(s.shared.reserve_at(&mk(big), now).unwrap());
+    }
+    let refused = s.shared.reserve_at(&mk(1000), now).unwrap_err();
+    assert_eq!(refused.status, 503);
+    // 하나가 끝나면(실패든 처리든) 자리가 돌아온다
+    s.shared.release_at(&mk(big), got.pop().unwrap());
+    let r = s.shared.reserve_at(&mk(1000), now).unwrap();
+    assert_eq!(r, 1000);
+    // 예약해 둔 요청 자신은 처리 단계에서 다시 거절되지 않는다
+    let (st, _) = up(&s, &code, "192.168.0.7", "k.txt", "민", &[b'a'; 1000]);
+    assert_eq!(st, 200);
+    // 개수 한도도 같은 방식
+    let (s2, _) = svc();
+    let code2 = s2.start_mailbox(&[]).unwrap().code;
+    let h2 = head(&format!(
+        "POST /m/{code2}/up HTTP/1.1\nContent-Length: 10\nX-Name: a.txt\nX-Sender: a"
+    ));
+    for _ in 0..MAX_PENDING_FILES {
+        assert_eq!(s2.shared.reserve_at(&h2, now).unwrap(), 10);
+    }
+    assert!(s2.shared.reserve_at(&h2, now).is_err());
+    // 업로드가 아닌 요청·없는 방은 예약하지 않는다
+    let g = head(&format!("GET /m/{code2}/ HTTP/1.1"));
+    assert_eq!(s2.shared.reserve_at(&g, now).unwrap(), 0);
+}
+
+#[test]
+fn board_group_cache_is_reused_until_cards_change() {
+    let (s, _) = svc();
+    let code = s.start_board(false, false).unwrap().code;
+    let (_, j) = join(&s, &code, "192.168.1.2");
+    let tok = j["token"].as_str().unwrap().to_string();
+    card(&s, &code, &tok, "192.168.1.2", "급식 메뉴가 다양했으면 좋겠어요");
+    {
+        let mut g = lock(&s.shared.rooms);
+        let b = g.board.as_mut().unwrap();
+        b.ensure_groups();
+        assert_eq!(b.gid_ver, b.cards_ver);
+        // 캐시를 일부러 비워 두면(집합이 그대로면) 다시 계산하지 않는다
+        b.gid.clear();
+        b.gid.insert(999, 7);
+        b.ensure_groups();
+        assert_eq!(b.gid.get(&999), Some(&7));
+        b.cards_ver += 1;
+        b.ensure_groups();
+        assert!(b.gid.get(&999).is_none() && b.gid.len() == b.cards.len());
+    }
+    let (st, v) = state(&s, &code, &tok, "192.168.1.2");
+    assert_eq!(st, 200);
+    assert_eq!(v["groups"].as_array().unwrap().len(), 1);
+}

@@ -21,6 +21,23 @@ pub const PER_IP_PER_MIN: usize = 120;
 pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// 한 접속이 요청 전체(머리+몸)를 끝내야 하는 시간.
 pub const REQ_DEADLINE: Duration = Duration::from_secs(20);
+/// 머리는 이 안에 다 와야 한다(몸과 별개로 짧게).
+pub const HEAD_DEADLINE: Duration = Duration::from_secs(10);
+/// 몸의 최소 속도(바이트/초). 이보다 느리게 보내면 시간 안에 못 끝내 끊긴다.
+pub const MIN_BODY_BPS: u64 = 64 * 1024;
+/// 거절 응답을 쓰는 데 허용하는 시간(받지 않는 상대에게 붙잡히지 않도록).
+pub const REFUSE_WRITE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// 몸 `len`바이트를 받는 데 주는 시간: 기본 20 s에 최소 속도로 계산한 시간을 더한다(큰 파일은 길게, 느림보는 끊김).
+pub fn body_deadline_for(len: usize) -> Duration {
+    REQ_DEADLINE + Duration::from_secs(len as u64 / MIN_BODY_BPS)
+}
+
+fn refuse(s: &mut TcpStream, status: u16, msg: &str) {
+    let _ = s.set_write_timeout(Some(REFUSE_WRITE_TIMEOUT));
+    let _ = s.write_all(&Response::text(status, msg).to_bytes());
+    let _ = s.flush();
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -220,10 +237,17 @@ pub fn parse_head(head: &[u8]) -> Result<Head, HttpErr> {
 }
 
 /// 스트림에서 머리 끝(`\r\n\r\n`)까지 읽는다. 돌려주는 것: (머리 바이트, 머리 뒤에 이미 읽힌 몸 바이트).
-pub fn read_head<R: Read>(r: &mut R) -> Result<(Vec<u8>, Vec<u8>), HttpErr> {
+/// `deadline`을 넘으면(한 바이트씩 천천히 보내는 slowloris) 읽기를 접는다.
+pub fn read_head<R: Read>(
+    r: &mut R,
+    deadline: Instant,
+) -> Result<(Vec<u8>, Vec<u8>), HttpErr> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
+        if Instant::now() > deadline {
+            return Err(HttpErr::Closed);
+        }
         if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let rest = buf[i + 4..].to_vec();
             buf.truncate(i);
@@ -269,6 +293,7 @@ pub fn read_body<R: Read>(
     Ok(body)
 }
 
+#[derive(Debug)]
 pub struct Response {
     pub status: u16,
     pub ctype: &'static str,
@@ -391,6 +416,12 @@ pub trait Router: Send + Sync + 'static {
     /// 이 요청의 몸 상한(바이트). 라우트를 모르면 0.
     fn body_cap(&self, head: &Head) -> usize;
     fn handle(&self, peer: IpAddr, head: &Head, body: Vec<u8>) -> Response;
+    /// 몸을 읽기 **전에** 용량을 예약한다(큐 한도 검사). 거절하면 그 응답을 그대로 보낸다. `Ok(n)`의 n은 `release`에 돌려준다.
+    fn reserve(&self, _head: &Head) -> Result<usize, Response> {
+        Ok(0)
+    }
+    /// `reserve`로 잡은 용량을 돌려놓는다(처리가 끝나거나 읽기에 실패했을 때).
+    fn release(&self, _head: &Head, _reserved: usize) {}
     /// 잘못된 방 코드 같은 실패를 셀지 판단하려고 응답을 본다(404면 실패로 센다).
     fn counts_as_fail(&self, resp: &Response) -> bool {
         resp.status == 404
@@ -418,40 +449,53 @@ fn serve_one(mut s: TcpStream, peer: IpAddr, router: &dyn Router, limiter: &Mute
     let _ = s.set_read_timeout(Some(IO_TIMEOUT));
     let _ = s.set_write_timeout(Some(IO_TIMEOUT));
     let _ = s.set_nodelay(true);
-    let deadline = Instant::now() + REQ_DEADLINE;
     if !lock(limiter).allow(peer, Instant::now()) {
-        let _ = s.write_all(
-            &Response::text(429, "요청이 너무 많아요. 잠시 뒤 다시 해 주세요.").to_bytes(),
-        );
+        refuse(&mut s, 429, "요청이 너무 많아요. 잠시 뒤 다시 해 주세요.");
         return;
     }
-    let (head_bytes, rest) = match read_head(&mut s) {
+    let (head_bytes, rest) = match read_head(&mut s, Instant::now() + HEAD_DEADLINE) {
         Ok(x) => x,
         Err(HttpErr::Closed) => return,
         Err(e) => {
-            let _ = s.write_all(&Response::text(e.status(), "잘못된 요청이에요.").to_bytes());
+            refuse(&mut s, e.status(), "잘못된 요청이에요.");
             return;
         }
     };
     let head = match parse_head(&head_bytes) {
         Ok(h) => h,
         Err(e) => {
-            let _ = s.write_all(&Response::text(e.status(), "잘못된 요청이에요.").to_bytes());
+            refuse(&mut s, e.status(), "잘못된 요청이에요.");
             return;
         }
     };
     let cap = router.body_cap(&head);
+    if head.content_length > cap {
+        refuse(&mut s, 413, "보낸 내용이 너무 크거나 잘못됐어요.");
+        return;
+    }
+    let reserved = match router.reserve(&head) {
+        Ok(n) => n,
+        Err(resp) => {
+            let _ = s.set_write_timeout(Some(REFUSE_WRITE_TIMEOUT));
+            let _ = s.write_all(&resp.to_bytes());
+            return;
+        }
+    };
+    let deadline = Instant::now() + body_deadline_for(head.content_length);
     let body = match read_body(&mut s, rest, head.content_length, cap, deadline) {
         Ok(b) => b,
-        Err(HttpErr::Closed) => return,
+        Err(HttpErr::Closed) => {
+            router.release(&head, reserved);
+            return;
+        }
         Err(e) => {
-            let _ = s.write_all(
-                &Response::text(e.status(), "보낸 내용이 너무 크거나 잘못됐어요.").to_bytes(),
-            );
+            router.release(&head, reserved);
+            refuse(&mut s, e.status(), "보낸 내용이 너무 크거나 잘못됐어요.");
             return;
         }
     };
     let resp = router.handle(peer, &head, body);
+    router.release(&head, reserved);
     if router.counts_as_fail(&resp) {
         lock(limiter).fail(peer, Instant::now());
     }
@@ -591,7 +635,7 @@ mod tests {
     #[test]
     fn head_and_body_reading_with_caps() {
         let data = b"POST /x HTTP/1.1\r\nContent-Length: 5\r\n\r\nabcde".to_vec();
-        let (h, rest) = read_head(&mut &data[..]).unwrap();
+        let (h, rest) = read_head(&mut &data[..], Instant::now() + Duration::from_secs(1)).unwrap();
         let head = parse_head(&h).unwrap();
         let b = read_body(
             &mut &b""[..],
@@ -640,11 +684,11 @@ mod tests {
         // 머리가 끝나지 않으면 거절
         let endless = vec![b'a'; MAX_HEAD * 2];
         assert_eq!(
-            read_head(&mut &endless[..]).unwrap_err(),
+            read_head(&mut &endless[..], Instant::now() + Duration::from_secs(1)).unwrap_err(),
             HttpErr::HeadTooLarge
         );
         assert_eq!(
-            read_head(&mut &b"GET / HTTP/1.1\r\n"[..]).unwrap_err(),
+            read_head(&mut &b"GET / HTTP/1.1\r\n"[..], Instant::now() + Duration::from_secs(1)).unwrap_err(),
             HttpErr::Closed
         );
     }
@@ -684,6 +728,37 @@ mod tests {
         for bad in ["8.8.8.8", "1.1.1.1", "2001:4860::1", "172.32.0.1"] {
             assert!(!peer_allowed(bad.parse().unwrap()), "{bad}");
         }
+    }
+
+    /// 한 번에 한 바이트씩, 사이마다 조금 쉬며 주는 읽기(slowloris 흉내).
+    struct Drip(Vec<u8>, usize);
+    impl Read for Drip {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(15));
+            if self.1 >= self.0.len() || out.is_empty() {
+                return Ok(0);
+            }
+            out[0] = self.0[self.1];
+            self.1 += 1;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn slow_head_hits_the_deadline_and_body_time_scales() {
+        let req = b"GET /x HTTP/1.1\r\nA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\r\n\r\n".to_vec();
+        let mut slow = Drip(req.clone(), 0);
+        let t0 = Instant::now();
+        let r = read_head(&mut slow, Instant::now() + Duration::from_millis(150));
+        assert_eq!(r.unwrap_err(), HttpErr::Closed);
+        assert!(t0.elapsed() < Duration::from_secs(2));
+        // 충분한 시간이 있으면 같은 요청도 읽힌다
+        let mut ok = Drip(req, 0);
+        assert!(read_head(&mut ok, Instant::now() + Duration::from_secs(5)).is_ok());
+        // 큰 몸일수록 시간이 늘지만 한도는 있다
+        assert_eq!(body_deadline_for(0), REQ_DEADLINE);
+        assert!(body_deadline_for(25 * 1024 * 1024) > Duration::from_secs(300));
+        assert!(body_deadline_for(25 * 1024 * 1024) < Duration::from_secs(600));
     }
 
     struct Echo;

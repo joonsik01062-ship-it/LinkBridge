@@ -132,6 +132,9 @@ struct Mailbox {
     per_ip: HashMap<IpAddr, u32>,
     next_id: u32,
     ended: bool,
+    /// 몸을 읽기 전에 잡아 둔 업로드 용량(파일 수, 바이트). 처리·실패 때 돌려놓는다.
+    reserved_files: usize,
+    reserved_bytes: usize,
 }
 
 struct Card {
@@ -158,6 +161,23 @@ struct Board {
     people: HashMap<String, Person>,
     per_ip: HashMap<IpAddr, u32>,
     next_id: u32,
+    /// 카드 집합이 바뀔 때마다 오르는 값, 그리고 묶음 계산을 마친 시점의 값.
+    cards_ver: u64,
+    gid_ver: u64,
+    /// 카드 id → 묶음 번호(카드 집합이 바뀔 때만 다시 계산: 전역 락 안에서 O(n²)를 피한다).
+    gid: HashMap<u32, usize>,
+}
+
+impl Board {
+    fn ensure_groups(&mut self) {
+        if self.gid_ver == self.cards_ver && !(self.gid.is_empty() && !self.cards.is_empty()) {
+            return;
+        }
+        let texts: Vec<String> = self.cards.iter().map(|c| c.text.clone()).collect();
+        let ids = group_ids(&texts);
+        self.gid = self.cards.iter().zip(ids).map(|(c, g)| (c.id, g)).collect();
+        self.gid_ver = self.cards_ver;
+    }
 }
 
 #[derive(Default)]
@@ -254,6 +274,58 @@ impl Shared {
         }
     }
 
+    /// 업로드 몸을 읽기 전에 큐 한도(개수·바이트)에 맞춰 용량을 예약한다. 업로드가 아니면 `Ok(0)`.
+    pub fn reserve_at(&self, head: &Head, now: Instant) -> Result<usize, Response> {
+        if head.method != "POST" {
+            return Ok(0);
+        }
+        let Some((code, 'm', rest)) = Self::code_of(head) else {
+            return Ok(0);
+        };
+        if rest.as_slice() != ["up"] {
+            return Ok(0);
+        }
+        let mut g = lock(&self.rooms);
+        let Some(m) = g
+            .mailbox
+            .as_mut()
+            .filter(|m| !m.ended && m.code == code && now < m.expires)
+        else {
+            return Ok(0);
+        };
+        let len = head.content_length;
+        let pend: usize = m.pending.iter().map(|u| u.data.len()).sum();
+        if len == 0 {
+            return Ok(0);
+        }
+        if m.pending.len() + m.reserved_files >= MAX_PENDING_FILES
+            || pend + m.reserved_bytes + len > MAX_PENDING_BYTES
+        {
+            return Err(Response::json(
+                503,
+                &json!({"ok": false, "message": "우편함이 가득 찼어요. 방장이 정리한 뒤 다시 올려 주세요."}),
+            ));
+        }
+        m.reserved_files += 1;
+        m.reserved_bytes += len;
+        Ok(len)
+    }
+
+    /// `reserve_at`이 잡은 용량을 돌려놓는다.
+    pub fn release_at(&self, head: &Head, reserved: usize) {
+        if reserved == 0 {
+            return;
+        }
+        let Some((code, _, _)) = Self::code_of(head) else {
+            return;
+        };
+        let mut g = lock(&self.rooms);
+        if let Some(m) = g.mailbox.as_mut().filter(|m| m.code == code) {
+            m.reserved_files = m.reserved_files.saturating_sub(1);
+            m.reserved_bytes = m.reserved_bytes.saturating_sub(reserved);
+        }
+    }
+
     pub fn handle_at(&self, peer: IpAddr, head: &Head, body: Vec<u8>, now: Instant) -> Response {
         let Some((code, k, rest)) = Self::code_of(head) else {
             return Response::not_found();
@@ -340,7 +412,10 @@ impl Shared {
             .map(|s| clean_label(&s, 20))
             .unwrap_or_default();
         let pend_bytes: usize = m.pending.iter().map(|u| u.data.len()).sum();
-        if m.pending.len() >= MAX_PENDING_FILES || pend_bytes + body.len() > MAX_PENDING_BYTES {
+        // 예약분에는 이 요청 자신이 들어 있다(예약 없이 불린 경우엔 자기 몫만 센다).
+        if m.pending.len() + m.reserved_files.max(1) > MAX_PENDING_FILES
+            || pend_bytes + m.reserved_bytes.max(body.len()) > MAX_PENDING_BYTES
+        {
             return fail(
                 503,
                 "우편함이 가득 찼어요. 방장이 정리한 뒤 다시 올려 주세요.",
@@ -393,10 +468,12 @@ impl Shared {
             .filter(|t| valid_token(t) && b.people.contains_key(*t))
     }
 
-    fn state(b: &Board, head: &Head, now: Instant) -> Response {
+    fn state(b: &mut Board, head: &Head, now: Instant) -> Response {
         let Some(tok) = Self::token(b, head) else {
             return Response::json(403, &json!({"message": "다시 참여해 주세요."}));
         };
+        b.ensure_groups();
+        let b = &*b;
         let me = &b.people[tok];
         let votes = vote_counts(b);
         let shown: Vec<&Card> = b
@@ -404,20 +481,19 @@ impl Shared {
             .iter()
             .filter(|c| c.approved || c.token == tok)
             .collect();
-        let texts: Vec<String> = shown.iter().map(|c| c.text.clone()).collect();
-        let gid = group_ids(&texts);
         let mut groups: Vec<(usize, Vec<Value>, u32)> = Vec::new();
         for (i, c) in shown.iter().enumerate() {
             let v = votes.get(&c.id).copied().unwrap_or(0);
             let item = json!({"id": c.id, "text": c.text, "votes": v, "pending": !c.approved,
                 "nick": if b.anonymous || c.nick.is_empty() { Value::Null } else { json!(c.nick) },
                 "mine_vote": me.vote == Some(c.id)});
-            match groups.iter_mut().find(|g| g.0 == gid[i]) {
+            let gi = b.gid.get(&c.id).copied().unwrap_or(i);
+            match groups.iter_mut().find(|g| g.0 == gi) {
                 Some(g) => {
                     g.1.push(item);
                     g.2 += v;
                 }
-                None => groups.push((gid[i], vec![item], v)),
+                None => groups.push((gi, vec![item], v)),
             }
         }
         groups.sort_by_key(|g| std::cmp::Reverse(g.2));
@@ -476,6 +552,7 @@ impl Shared {
         b.next_id += 1;
         let id = b.next_id;
         let approved = !b.moderate;
+        b.cards_ver += 1;
         b.cards.push(Card {
             id,
             text,
@@ -525,6 +602,12 @@ impl Router for WebRouter {
     }
     fn handle(&self, peer: IpAddr, head: &Head, body: Vec<u8>) -> Response {
         self.0.handle_at(peer, head, body, Instant::now())
+    }
+    fn reserve(&self, head: &Head) -> Result<usize, Response> {
+        self.0.reserve_at(head, Instant::now())
+    }
+    fn release(&self, head: &Head, reserved: usize) {
+        self.0.release_at(head, reserved)
     }
 }
 
@@ -700,6 +783,8 @@ impl ShareService {
             per_ip: HashMap::new(),
             next_id: 0,
             ended: false,
+            reserved_files: 0,
+            reserved_bytes: 0,
         });
         drop(g);
         Ok(self.info("mailbox", "m", &code, a))
@@ -726,6 +811,9 @@ impl ShareService {
             people: HashMap::new(),
             per_ip: HashMap::new(),
             next_id: 0,
+            cards_ver: 1,
+            gid_ver: 0,
+            gid: HashMap::new(),
         });
         drop(g);
         Ok(self.info("board", "b", &code, a))
@@ -800,6 +888,7 @@ impl ShareService {
         } else {
             let n = b.cards.len();
             b.cards.retain(|c| c.id != id);
+            b.cards_ver += 1;
             for p in b.people.values_mut() {
                 if p.vote == Some(id) {
                     p.vote = None;
@@ -883,7 +972,10 @@ impl ShareService {
     pub fn view(&self) -> ShareView {
         let now = Instant::now();
         let a = *lock(&self.addr);
-        let g = lock(&self.shared.rooms);
+        let mut g = lock(&self.shared.rooms);
+        if let Some(b) = g.board.as_mut() {
+            b.ensure_groups();
+        }
         let mk = |kind: &str, path: &str, code: &str| -> RoomInfo {
             match a {
                 Some(a) => self.info(kind, path, code, a),
@@ -929,8 +1021,6 @@ impl ShareService {
         });
         let board = g.board.as_ref().map(|b| {
             let votes = vote_counts(b);
-            let texts: Vec<String> = b.cards.iter().map(|c| c.text.clone()).collect();
-            let gid = group_ids(&texts);
             let mut groups: Vec<(usize, GroupView)> = Vec::new();
             for (i, c) in b.cards.iter().enumerate() {
                 let v = votes.get(&c.id).copied().unwrap_or(0);
@@ -945,13 +1035,14 @@ impl ShareService {
                         c.nick.clone()
                     },
                 };
-                match groups.iter_mut().find(|x| x.0 == gid[i]) {
+                let gi = b.gid.get(&c.id).copied().unwrap_or(i);
+                match groups.iter_mut().find(|x| x.0 == gi) {
                     Some(x) => {
                         x.1.votes += if c.approved { v } else { 0 };
                         x.1.cards.push(cv);
                     }
                     None => groups.push((
-                        gid[i],
+                        gi,
                         GroupView {
                             label: c.text.clone(),
                             votes: if c.approved { v } else { 0 },

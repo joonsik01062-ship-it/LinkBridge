@@ -1,5 +1,6 @@
 package app.linkbridge.ui.tools.cam
 
+import androidx.compose.runtime.getValue
 import android.Manifest
 import android.content.Context
 import android.graphics.Bitmap
@@ -94,34 +95,44 @@ fun CameraView(
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val pv = remember { PreviewView(ctx).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
-    DisposableEffect(owner, front, withCapture) {
+    val analyzeNow by androidx.compose.runtime.rememberUpdatedState(analyze)
+    val onBoundNow by androidx.compose.runtime.rememberUpdatedState(onBound)
+    val onErrorNow by androidx.compose.runtime.rememberUpdatedState(onError)
+    val hasAnalyze = analyze != null
+    DisposableEffect(owner, front, withCapture, hasAnalyze) {
         var provider: ProcessCameraProvider? = null
+        var disposed = false
+        var bound: Array<androidx.camera.core.UseCase> = emptyArray()
         val fut = ProcessCameraProvider.getInstance(ctx)
         val main = ContextCompat.getMainExecutor(ctx)
         fut.addListener({
+            if (disposed) return@addListener
             runCatching {
                 val p = fut.get(); provider = p
                 val sel = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-                if (!p.hasCamera(sel)) { onError(if (front) "앞 카메라를 찾지 못했어요" else "카메라를 찾지 못했어요"); return@addListener }
+                if (!p.hasCamera(sel)) { onErrorNow(if (front) "앞 카메라를 찾지 못했어요" else "카메라를 찾지 못했어요"); return@addListener }
                 val prev = Preview.Builder().build().also { it.surfaceProvider = pv.surfaceProvider }
                 val cases = ArrayList<androidx.camera.core.UseCase>().apply { add(prev) }
-                if (analyze != null) {
+                if (hasAnalyze) {
                     val an = ImageAnalysis.Builder()
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                         .build()
-                    an.setAnalyzer(camBg) { img -> try { analyze(img) } finally { img.close() } }
+                    an.setAnalyzer(camBg) { img -> try { if (!disposed) analyzeNow?.invoke(img) } finally { img.close() } }
                     cases += an
                 }
                 val cap = if (withCapture) ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build().also { cases += it } else null
-                p.unbindAll()
-                val cam = p.bindToLifecycle(owner, sel, *cases.toTypedArray())
-                onBound(CameraHandle(cam, cap))
-            }.onFailure { onError("카메라를 시작하지 못했어요(다른 앱이 쓰는 중일 수 있어요)") }
+                val arr = cases.toTypedArray()
+                val cam = p.bindToLifecycle(owner, sel, *arr)
+                bound = arr
+                if (disposed) { p.unbind(*arr); return@addListener }
+                onBoundNow(CameraHandle(cam, cap))
+            }.onFailure { if (!disposed) onErrorNow("카메라를 시작하지 못했어요(다른 앱이 쓰는 중일 수 있어요)") }
         }, main)
         onDispose {
-            runCatching { provider?.unbindAll() }
-            onBound(null)
+            disposed = true
+            runCatching { if (bound.isNotEmpty()) provider?.unbind(*bound) }
+            onBoundNow(null)
         }
     }
     AndroidView(factory = { (pv.parent as? android.view.ViewGroup)?.removeView(pv); pv }, modifier = modifier)
