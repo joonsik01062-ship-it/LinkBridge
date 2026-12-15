@@ -2,7 +2,8 @@ package app.linkbridge.core
 
 /**
  * 노트북에서 온 물리 키(`code`)를 폰에서 할 일로 바꾼다(순수). 영문(US 배열)과 한글(두벌식, 폰이 조합)을 다룬다.
- * 한/영은 노트북의 한/영 키(`HangulMode`)로 바꾼다. 방향키·Home·End·Delete·Tab 은 폰에 대응이 없어 무시한다(미지원).
+ * 한/영은 노트북의 한/영 키(`HangulMode`)로 바꾼다. 방향키·Home·End·Delete·Tab·PageUp/Down 은 접근성으로 할 수 있는 동작(커서·포커스 이동, 글자 지우기, 스크롤)으로 바꾼다.
+ * 폰에서 할 수 없는 키(F1~F12·Insert·PrintScreen 등)는 아무 일도 하지 않는다.
  * 입력 내용은 기록하지 않는다.
  */
 class UniKeyboard {
@@ -18,6 +19,12 @@ class UniKeyboard {
         object Paste : Action()
         object SelectAll : Action()
         data class Lang(val lang: String) : Action()
+        /** 방향키·Home·End·Tab·Shift+Tab: 입력칸이면 커서 이동(좌우·Home·End), 아니면 포커스 이동. 이름은 `ArrowLeft`·`Tab`·`BackTab` 등. */
+        data class Nav(val key: String) : Action()
+        /** 커서 뒤 글자(또는 선택 영역) 지우기. */
+        object Delete : Action()
+        /** PageUp(`down=false`)·PageDown: 화면을 한 쪽 넘긴다. */
+        data class Page(val down: Boolean) : Action()
     }
 
     var lang: String = "en"
@@ -30,6 +37,9 @@ class UniKeyboard {
     private fun shift() = "ShiftLeft" in down || "ShiftRight" in down
     private fun ctrl() = "ControlLeft" in down || "ControlRight" in down
     private fun alt() = "AltLeft" in down
+
+    /** 지금 Shift 가 눌려 있는가(Shift+휠 = 가로 스크롤 판정용). */
+    fun shiftDown(): Boolean = shift()
 
     /** 포커스가 바뀌었거나 눌린 키가 모두 풀릴 때: 조합과 눌림 상태를 비운다. */
     fun reset() { resetComposition(); down.clear() }
@@ -53,7 +63,13 @@ class UniKeyboard {
             "MetaLeft", "MetaRight" -> return if (wasDown || repeat) emptyList() else { resetComposition(); listOf(Action.Home) }
             "Escape" -> { resetComposition(); return listOf(Action.Back) }
             "Enter" -> { resetComposition(); return listOf(Action.Enter) }
-            "Tab" -> return if (alt() && !repeat) { resetComposition(); listOf(Action.Recents) } else emptyList()
+            "Tab" -> {
+                resetComposition()
+                return if (alt()) { if (repeat) emptyList() else listOf(Action.Recents) } else if (ctrl()) emptyList() else listOf(Action.Nav(if (shift()) "BackTab" else "Tab"))
+            }
+            "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End" -> { resetComposition(); return if (ctrl() || alt()) emptyList() else listOf(Action.Nav(code)) }
+            "Delete" -> { resetComposition(); return listOf(Action.Delete) }
+            "PageUp", "PageDown" -> { resetComposition(); return listOf(Action.Page(code == "PageDown")) }
             "Backspace" -> return backspace()
         }
         if (ctrl()) {

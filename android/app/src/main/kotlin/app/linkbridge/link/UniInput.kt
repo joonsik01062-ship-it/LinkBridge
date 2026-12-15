@@ -23,7 +23,9 @@ import app.linkbridge.R
 import app.linkbridge.core.Json
 import app.linkbridge.core.MsgType
 import app.linkbridge.core.ScreenMessages
+import app.linkbridge.core.HoldDrag
 import app.linkbridge.core.UniKeyboard
+import app.linkbridge.core.UniScroll
 import app.linkbridge.core.UniMessages
 import app.linkbridge.core.VirtualCursor
 import java.util.concurrent.Executors
@@ -54,7 +56,7 @@ object UniInput {
     enum class Phase { IDLE, CONSENT, ACTIVE }
 
     /** 카드에 보여 줄 상태(입력 내용 없음). */
-    data class Ui(val phase: Phase = Phase.IDLE, val deviceId: String = "", val deviceName: String = "", val focused: Boolean = false, val lang: String = "en", val sensitive: Boolean = false, val message: String = "")
+    data class Ui(val phase: Phase = Phase.IDLE, val deviceId: String = "", val deviceName: String = "", val focused: Boolean = false, val lang: String = "en", val sensitive: Boolean = false, val message: String = "", val clip: Boolean = false)
 
     var ui by mutableStateOf(Ui())
         private set
@@ -74,6 +76,7 @@ object UniInput {
         var lastRx = SystemClock.elapsedRealtime()
         var seq = 0L
         var leftHeld = false
+        val hold = HoldDrag()
         var screen = "on"
         var sensitive = false
         var lastLang = "en"
@@ -155,7 +158,7 @@ object UniInput {
         activeId = st.uniId
         val rot = (app.getSystemService(android.view.WindowManager::class.java).defaultDisplay.rotation) * 90
         send(from, MsgType.UNI_ACCEPT, UniMessages.accept(st.uniId, true, null, w, h, app.resources.displayMetrics.density, rot, true, st.clip, st.hangul, sess.kb.lang))
-        ui = Ui(Phase.ACTIVE, from, deviceName(from), focused = false, lang = sess.kb.lang)
+        ui = Ui(Phase.ACTIVE, from, deviceName(from), focused = false, lang = sess.kb.lang, clip = st.clip)
         UrlReaderService.borderShow()
         postActive(app, deviceName(from))
         val r = object : Runnable {
@@ -185,6 +188,8 @@ object UniInput {
             ui = ui.copy(sensitive = sens, lang = lang)
         }
         if (scr != "on" && sess.focused) leaveToLaptop(sess, 5000, "error")
+        // 누른 채 너무 오래(제스처 길이 제한) 가면 놓은 것으로 처리한다.
+        if (sess.hold.expired(now)) { sess.hold.release(); sess.leftHeld = false; sess.remote.release() }
     }
 
     private fun focus(app: Context, sess: Session, f: UniMessages.Focus) {
@@ -193,6 +198,7 @@ object UniInput {
             sess.cursor.enter(f.edge.takeIf { it in UniMessages.SIDES } ?: UniMessages.facingEdge(sess.peerSide), f.pos)
             sess.kb.reset()
             sess.leftHeld = false
+            sess.hold.release()
             sess.focused = true
             UrlReaderService.cursorShow(sess.cursor.x, sess.cursor.y)
             ui = ui.copy(focused = true, message = "")
@@ -204,6 +210,7 @@ object UniInput {
     private fun unfocus(sess: Session) {
         sess.focused = false
         sess.leftHeld = false
+        sess.hold.release()
         sess.remote.release()
         sess.kb.reset()
         UrlReaderService.cursorHide()
@@ -224,8 +231,12 @@ object UniInput {
             if (!sess.focused) break // 이 묶음 도중 돌아갔다
             when ((e["k"] as? Json.Str)?.v) {
                 "rel" -> move(sess, num(e, "dx").coerceIn(-1000, 1000), num(e, "dy").coerceIn(-1000, 1000))
-                "btn" -> button(sess, (e["b"] as? Json.Str)?.v, (e["a"] as? Json.Str)?.v)
-                "scroll" -> { val dy = num(e, "dy"); if (dy != 0) sess.remote.handle(listOf(ScreenMessages.scroll(sess.cursor.normX(), sess.cursor.normY(), dy.coerceIn(-5, 5)))) }
+                "btn" -> button(sess, (e["b"] as? Json.Str)?.v, (e["a"] as? Json.Str)?.v, num(e, "hold_ms"))
+                "scroll" -> {
+                    // 가로 휠(dx)과 Shift+세로 휠은 가로 스와이프가 된다.
+                    val (dx, dy) = UniScroll.applyShift(num(e, "dx"), num(e, "dy"), sess.kb.shiftDown())
+                    if (dx != 0 || dy != 0) sess.remote.handle(listOf(ScreenMessages.scroll(sess.cursor.normX(), sess.cursor.normY(), dy.coerceIn(-5, 5), dx.coerceIn(-5, 5))))
+                }
                 "key" -> if (!sess.sensitive) key(sess, (e["code"] as? Json.Str)?.v ?: "", (e["a"] as? Json.Str)?.v == "down", (e["repeat"] as? Json.Bool)?.v == true)
             }
         }
@@ -236,19 +247,25 @@ object UniInput {
     private fun move(sess: Session, dx: Int, dy: Int) {
         val exit = sess.cursor.move(dx, dy)
         UrlReaderService.cursorMove(sess.cursor.x, sess.cursor.y)
-        if (sess.leftHeld) sess.remote.handle(listOf(ScreenMessages.pointer("move", sess.cursor.normX(), sess.cursor.normY())))
+        if (sess.leftHeld) {
+            val kind = sess.hold.move(SystemClock.elapsedRealtime())
+            val nx = sess.cursor.normX(); val ny = sess.cursor.normY()
+            sess.remote.handle(listOf(if (kind == HoldDrag.Move.HOLD_THEN_DRAG) ScreenMessages.pointerHold(nx, ny) else ScreenMessages.pointer("move", nx, ny)))
+        }
         if (exit != null) leaveToLaptop(sess, exit, "edge")
     }
 
-    private fun button(sess: Session, b: String?, a: String?) {
+    private fun button(sess: Session, b: String?, a: String?, holdMs: Int = 0) {
         val x = sess.cursor.normX(); val y = sess.cursor.normY()
         when (b) {
             "l" -> if (a == "down" && !sess.leftHeld) {
                 sess.kb.resetComposition() // 다른 칸을 눌렀을 수 있다
                 sess.leftHeld = true
+                sess.hold.down(SystemClock.elapsedRealtime(), holdMs)
                 sess.remote.handle(listOf(ScreenMessages.pointer("down", x, y)))
             } else if (a == "up" && sess.leftHeld) {
                 sess.leftHeld = false
+                sess.hold.up()
                 sess.remote.handle(listOf(ScreenMessages.pointer("up", x, y)))
             }
             // 오른쪽 버튼 = 폰의 '뒤로'(RemoteInput 규칙). 가운데 버튼은 폰에 대응이 없어 무시한다.
@@ -269,8 +286,45 @@ object UniInput {
                 UniKeyboard.Action.Paste -> UrlReaderService.editAction("paste")
                 UniKeyboard.Action.SelectAll -> UrlReaderService.editAction("all")
                 is UniKeyboard.Action.Lang -> { ui = ui.copy(lang = act.lang) }
+                UniKeyboard.Action.Delete -> UrlReaderService.editDelete()
+                is UniKeyboard.Action.Nav -> nav(act.key)
+                is UniKeyboard.Action.Page -> sess.remote.handle(listOf(ScreenMessages.scroll(sess.cursor.normX(), sess.cursor.normY(), if (act.down) -3 else 3)))
             }
         }
+    }
+
+    /** 방향키·Home·End·Tab: 입력칸이면 커서 이동, 아니면 포커스 이동(접근성으로 할 수 있는 동작만). */
+    private fun nav(key: String) {
+        when (key) {
+            "ArrowLeft", "ArrowRight", "Home", "End" -> {
+                if (UrlReaderService.caretMove(key)) return
+                if (key == "ArrowLeft") UrlReaderService.focusMove("left") else if (key == "ArrowRight") UrlReaderService.focusMove("right")
+            }
+            "ArrowUp" -> UrlReaderService.focusMove("up")
+            "ArrowDown" -> UrlReaderService.focusMove("down")
+            "Tab" -> UrlReaderService.focusMove("forward")
+            "BackTab" -> UrlReaderService.focusMove("backward")
+        }
+    }
+
+    /**
+     * 폰 -> 노트북 클립보드: 안드로이드 10 이상은 앱이 앞에 있을 때만 클립보드를 읽을 수 있어서,
+     * 이 폰 앱 카드의 [노트북으로 복사 보내기]를 **사용자가 누른 순간에만** 읽어 보낸다(백그라운드 감시 없음).
+     * 보호 표시(비밀번호 관리자 등)가 있는 복사본·비밀번호 칸 포커스 중에는 보내지 않는다. 글자 내용은 기록하지 않는다.
+     * 돌려주는 글은 사용자에게 보여 줄 결과(내용 없음).
+     */
+    fun sendClipboardToLaptop(app: Context): String {
+        val sess = s ?: return "통합 입력 중이 아니에요."
+        if (!sess.clip) return "노트북이 글자 복사 전달을 지원하지 않아요."
+        if (sess.sensitive) return "비밀번호 칸이라 보내지 않아요."
+        val cm = app.getSystemService(ClipboardManager::class.java) ?: return "클립보드를 쓸 수 없어요."
+        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return "복사한 글자가 없어요. 먼저 이 폰에서 글자를 복사해 주세요."
+        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true) return "보호 표시가 있는 복사본(또는 노트북에서 받은 글자)은 보내지 않아요."
+        if (clip.itemCount == 0) return "복사한 글자가 없어요."
+        val text = clip.getItemAt(0).coerceToText(app)?.toString().orEmpty()
+        val body = UniMessages.clipOut(sess.uniId, text) ?: return if (text.isEmpty()) "복사한 글자가 없어요." else "글자가 너무 길어요(32 KiB까지)."
+        send(sess.device, MsgType.UNI_CLIP, body)
+        return "복사한 글자를 노트북으로 보냈어요. 노트북에서 붙여넣기(Ctrl+V) 하세요."
     }
 
     private fun setClipboard(app: Context, text: String) {
@@ -294,7 +348,9 @@ object UniInput {
         activeId = null
         tick?.let { main.removeCallbacks(it) }
         tick = null
-        sess.remote.release()
+        sess.leftHeld = false
+        sess.hold.release()
+        sess.remote.release() // 끌던 손가락을 뗀다(연결 끊김·앱 종료·중단 모두 여기를 지난다)
         sess.kb.reset()
         UrlReaderService.cursorHide()
         UrlReaderService.borderHide()

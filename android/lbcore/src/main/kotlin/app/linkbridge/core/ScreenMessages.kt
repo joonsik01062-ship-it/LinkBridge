@@ -46,7 +46,9 @@ object ScreenMessages {
     // ── 입력 이벤트(좌표는 0~10000 정규화) ──
     fun click(x: Int, y: Int, button: Char = 'l') = obj("k" to Json.Str("click"), "x" to n(x), "y" to n(y), "b" to Json.Str(button.toString()))
     fun pointer(action: String, x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str(action), "x" to n(x), "y" to n(y))
-    fun scroll(x: Int, y: Int, dy: Int) = obj("k" to Json.Str("scroll"), "x" to n(x), "y" to n(y), "dx" to n(0), "dy" to n(dy))
+    fun scroll(x: Int, y: Int, dy: Int, dx: Int = 0) = obj("k" to Json.Str("scroll"), "x" to n(x), "y" to n(y), "dx" to n(dx), "dy" to n(dy))
+    /** 끌기 첫 이동에서 "길게 누른 뒤 끌기"로 시작하라는 표시(통합 입력). */
+    fun pointerHold(x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str("move"), "x" to n(x), "y" to n(y), "hold" to Json.Bool(true))
     /** 핸드폰 마우스: 지금 커서에서 (dx, dy) 픽셀만큼 상대 이동. */
     fun rel(dx: Int, dy: Int) = obj("k" to Json.Str("rel"), "dx" to n(dx.coerceIn(-1000, 1000)), "dy" to n(dy.coerceIn(-1000, 1000)))
     /** 위치 없는 버튼: [action]은 down·up·click. */

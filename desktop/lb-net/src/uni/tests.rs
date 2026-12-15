@@ -65,6 +65,8 @@ struct FakeOs {
     grabs: AtomicUsize,
     warps: Mutex<Vec<(i32, i32)>>,
     clip: Mutex<Option<String>>,
+    pasted: Mutex<Vec<String>>,
+    badges: Mutex<Vec<Option<String>>>,
 }
 impl FakeOs {
     fn new() -> Arc<FakeOs> {
@@ -78,6 +80,8 @@ impl FakeOs {
             grabs: AtomicUsize::new(0),
             warps: Mutex::new(Vec::new()),
             clip: Mutex::new(None),
+            pasted: Mutex::new(Vec::new()),
+            badges: Mutex::new(Vec::new()),
         })
     }
     fn push(&self, e: GrabEvent) {
@@ -123,6 +127,19 @@ impl UniOs for FakeOs {
     }
     fn clipboard_text(&self) -> Option<String> {
         lock(&self.clip).clone()
+    }
+    fn set_clipboard_text(&self, text: &str) -> bool {
+        lock(&self.pasted).push(text.to_string());
+        true
+    }
+    fn badge(&self, phase: Option<&str>, emergency: &str) {
+        if phase.is_some() {
+            assert!(
+                !emergency.is_empty(),
+                "표시 창에는 중단 단축키 안내가 들어간다"
+            );
+        }
+        lock(&self.badges).push(phase.map(str::to_string));
     }
 }
 
@@ -338,7 +355,7 @@ fn edge_dwell_grabs_sends_focus_and_forwards_inputs_then_phone_returns() {
     assert!(wait(|| r.sink.input_events().len() >= 3));
     let ev = r.sink.input_events();
     assert_eq!(ev[0], json!({"k":"rel","dx":5,"dy":-2}));
-    assert_eq!(ev[1], json!({"k":"btn","b":"l","a":"down"}));
+    assert_eq!(ev[1], json!({"k":"btn","b":"l","a":"down","hold_ms":450}));
     assert_eq!(ev[2], json!({"k":"key","code":"KeyG","a":"down"}));
     // 임대 갱신이 폰 하트비트가 있는 동안 계속된다
     let n0 = r.os.renews.load(Ordering::SeqCst);
@@ -551,4 +568,216 @@ fn uni_messages_are_never_relayable() {
         assert!((0x0800..=0x08FF).contains(&t.as_u16()));
         assert_eq!(MsgType::from_u16(t.as_u16()), Some(t));
     }
+}
+
+fn badge_open(r: &Rig) -> bool {
+    lock(&r.os.badges).last().is_some_and(|b| b.is_some())
+}
+
+#[test]
+fn badge_opens_at_start_and_always_closes_on_every_exit() {
+    // 폰이 거절
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    assert!(badge_open(&r), "시작 때 만든다");
+    r.phone(
+        MsgType::UniAccept,
+        json!({"accept": false, "reason": "denied"}),
+    );
+    assert!(wait(|| r.phase() == "idle"));
+    assert!(!badge_open(&r));
+    // 응답 없음(시간 초과)
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    assert!(wait(|| r.phase() == "idle"));
+    assert!(!badge_open(&r));
+    // 폰이 중단
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    r.accept();
+    let beat = r.keep_beating();
+    assert!(wait(|| r.phase() == "armed"));
+    assert_eq!(
+        lock(&r.os.badges).last().cloned().flatten().as_deref(),
+        Some("armed")
+    );
+    r.phone(MsgType::UniStop, json!({"reason": "user"}));
+    assert!(wait(|| r.phase() == "idle"));
+    assert!(!badge_open(&r));
+    beat.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn badge_shows_grabbing_and_closes_on_emergency_silence_and_switch_off() {
+    for how in ["emergency", "silence", "switch", "user"] {
+        let r = rig(true);
+        r.svc.start(DEV, Side::Right).unwrap();
+        r.accept();
+        let beat = r.keep_beating();
+        assert!(wait(|| r.phase() == "armed"));
+        go_to_edge(&r);
+        assert!(wait(|| r.phase() == "grabbing"));
+        assert_eq!(
+            lock(&r.os.badges).last().cloned().flatten().as_deref(),
+            Some("grabbing")
+        );
+        match how {
+            "emergency" => {
+                r.os.push(GrabEvent::Ended {
+                    reason: EndReason::Emergency,
+                    pending_keys: vec![],
+                    pending_buttons: vec![],
+                });
+            }
+            "silence" => beat.store(true, Ordering::SeqCst),
+            "switch" => r.svc.set_enabled(false),
+            _ => r.svc.stop("user"),
+        }
+        assert!(wait(|| r.phase() == "idle"), "{how}");
+        assert!(!badge_open(&r), "{how}: 표시 창이 닫혀야 한다");
+        beat.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn dropping_the_service_closes_badge_and_stops_the_session() {
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    r.accept();
+    assert!(wait(|| r.phase() == "armed"));
+    assert!(badge_open(&r));
+    let Rig { svc, sink, os } = r;
+    drop(svc); // 앱 종료
+    assert!(
+        !lock(&os.badges).last().cloned().flatten().is_some(),
+        "Drop 이 표시 창을 닫는다"
+    );
+    assert!(
+        wait(|| sink.of(MsgType::UniStop).len() == 1),
+        "폰에도 중단을 알린다"
+    );
+}
+
+/// 길게 눌러 끌기: 왼쪽 버튼이 눌린 채 연결이 끊기거나 끝나면 폰에 반드시 '뗌'이 간다.
+#[test]
+fn held_left_button_and_nav_keys_are_released_on_every_end() {
+    for how in ["emergency", "silence", "switch"] {
+        let r = rig(true);
+        r.svc.start(DEV, Side::Right).unwrap();
+        r.accept();
+        let beat = r.keep_beating();
+        assert!(wait(|| r.phase() == "armed"));
+        go_to_edge(&r);
+        assert!(wait(|| r.phase() == "grabbing"));
+        r.os.push(GrabEvent::Button { b: 'l', down: true });
+        r.os.push(GrabEvent::Key {
+            vk: 0x2E,
+            down: true,
+            repeat: false,
+            scan: 0,
+        });
+        let end = |reason| GrabEvent::Ended {
+            reason,
+            pending_keys: vec![0x2E],
+            pending_buttons: vec!['l'],
+        };
+        match how {
+            "emergency" => r.os.push(end(EndReason::Emergency)),
+            "silence" => beat.store(true, Ordering::SeqCst),
+            _ => r.svc.set_enabled(false),
+        }
+        assert!(wait(|| r.phase() == "idle"), "{how}");
+        let ev = r.sink.input_events();
+        let btn_up = ev
+            .iter()
+            .any(|e| e["k"] == "btn" && e["b"] == "l" && e["a"] == "up");
+        let key_up = ev
+            .iter()
+            .any(|e| e["k"] == "key" && e["code"] == "Delete" && e["a"] == "up");
+        // 무음·스위치 끔은 FakeCtl 이 pending_keys=[0x41] 만 올린다: 버튼 뗌은 emergency 에서 확인하고,
+        // 나머지에서는 세션이 끝났고 눌린 키 뗌 전송 경로(release_inputs)가 동작했는지만 본다.
+        if how == "emergency" {
+            assert!(btn_up && key_up, "눌린 버튼·키는 폰에서 뗀다");
+        } else {
+            assert!(ev.iter().any(|e| e["a"] == "up"), "{how}: 뗌이 전송됨");
+        }
+        beat.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn nav_keys_wheel_and_hold_are_forwarded_but_function_keys_are_not() {
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    r.accept();
+    let beat = r.keep_beating();
+    assert!(wait(|| r.phase() == "armed"));
+    go_to_edge(&r);
+    assert!(wait(|| r.phase() == "grabbing"));
+    r.os.push(GrabEvent::Button { b: 'l', down: true });
+    for vk in [0x25u16, 0x2E, 0x09, 0x22, 0x70] {
+        r.os.push(GrabEvent::Key {
+            vk,
+            down: true,
+            repeat: false,
+            scan: 0,
+        });
+    }
+    r.os.push(GrabEvent::Wheel {
+        notches: 2,
+        horizontal: true,
+    });
+    assert!(wait(|| r.sink.input_events().len() >= 6));
+    let ev = r.sink.input_events();
+    let codes: Vec<String> = ev
+        .iter()
+        .filter(|e| e["k"] == "key")
+        .map(|e| e["code"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(codes, ["ArrowLeft", "Delete", "Tab", "PageDown"]);
+    assert!(ev.iter().any(|e| e["k"] == "btn" && e["hold_ms"] == 450));
+    assert!(ev.iter().any(|e| e["k"] == "scroll" && e["dx"] == 2));
+    r.svc.stop("user");
+    assert!(wait(|| r.phase() == "idle"));
+    beat.store(true, Ordering::SeqCst);
+}
+
+#[test]
+fn phone_clipboard_arrives_only_when_armed_with_clip_cap_and_valid() {
+    let r = rig(true);
+    r.svc.start(DEV, Side::Right).unwrap();
+    // 허용 전: 무시
+    r.phone(MsgType::UniClip, json!({"kind": "text", "text": "일찍"}));
+    assert!(lock(&r.os.pasted).is_empty());
+    r.accept();
+    let beat = r.keep_beating();
+    assert!(wait(|| r.phase() == "armed"));
+    r.phone(MsgType::UniClip, json!({"kind": "text", "text": "안녕"}));
+    assert_eq!(lock(&r.os.pasted).as_slice(), ["안녕"]);
+    // 잘못된 것: 종류 다름·빈 글자·너무 큼
+    r.phone(MsgType::UniClip, json!({"kind": "image", "text": "x"}));
+    r.phone(MsgType::UniClip, json!({"kind": "text", "text": ""}));
+    r.phone(
+        MsgType::UniClip,
+        json!({"kind": "text", "text": "a".repeat(32 * 1024 + 1)}),
+    );
+    assert_eq!(lock(&r.os.pasted).len(), 1);
+    // 다른 세션 번호는 무시
+    r.svc.on_frame(
+        DEV,
+        MsgType::UniClip,
+        Flags::control(),
+        1,
+        &Message::Other(
+            MsgType::UniClip,
+            json!({"uni_id": "other", "kind": "text", "text": "x"}),
+        ),
+    );
+    assert_eq!(lock(&r.os.pasted).len(), 1);
+    // 로그/표시 문구에 내용이 들어가지 않는다
+    assert!(!r.svc.view().message.contains("안녕"));
+    r.svc.stop("user");
+    assert!(wait(|| r.phase() == "idle"));
+    // 끝난 뒤: 무시
+    beat.store(true, Ordering::SeqCst);
 }

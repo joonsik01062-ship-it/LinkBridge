@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import app.linkbridge.core.BrowserUrl
+import app.linkbridge.core.UniEdit
 
 /**
  * 접근성 서비스: **요청이 있을 때만** 지금 앞에 있는 브라우저의 주소창 글 한 줄을 읽는다.
@@ -17,9 +18,9 @@ import app.linkbridge.core.BrowserUrl
 class UrlReaderService : AccessibilityService() {
     override fun onServiceConnected() { instance = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-    override fun onInterrupt() {}
-    override fun onUnbind(intent: android.content.Intent?): Boolean { if (instance === this) instance = null; overlay?.destroy(); overlay = null; return super.onUnbind(intent) }
-    override fun onDestroy() { if (instance === this) instance = null; overlay?.destroy(); overlay = null; super.onDestroy() }
+    override fun onInterrupt() { dragAbort() }
+    override fun onUnbind(intent: android.content.Intent?): Boolean { dragAbort(); if (instance === this) instance = null; overlay?.destroy(); overlay = null; return super.onUnbind(intent) }
+    override fun onDestroy() { dragAbort(); if (instance === this) instance = null; overlay?.destroy(); overlay = null; super.onDestroy() }
 
     /** 통합 입력: 가상 커서·테두리 오버레이(주 스레드에서만 만지고 지운다). */
     private var overlay: CursorOverlay? = null
@@ -104,13 +105,24 @@ class UrlReaderService : AccessibilityService() {
     private var dragBusy = false
     private var dragDownAt = 0L
 
+    /** 길게 누른 뒤 끌기: 첫 이동에서 제자리에 [HOLD_STROKE_MS]만큼 손가락을 대고 있다가 움직인다. */
+    private var dragHold = false
+
     private fun dragBegin(p: Pair<Float, Float>) {
-        dragCur = null; dragLast = p; dragPending = null; dragEnd = false; dragBusy = false
+        dragCur = null; dragLast = p; dragPending = null; dragEnd = false; dragBusy = false; dragHold = false
         dragDownAt = android.os.SystemClock.uptimeMillis()
     }
 
-    private fun dragTo(p: Pair<Float, Float>, end: Boolean) {
+    /** 서비스가 꺼지거나 끊길 때: 진행 중인 끌기를 버린다(손가락을 대고 있던 제스처는 시스템이 취소한다). */
+    private fun dragAbort() {
+        val last = dragLast
+        if (last != null && dragCur != null) { dragPending = last; dragEnd = true; dragHold = false; dragPump() }
+        dragCur = null; dragLast = null; dragPending = null; dragEnd = false; dragBusy = false; dragHold = false
+    }
+
+    private fun dragTo(p: Pair<Float, Float>, end: Boolean, hold: Boolean = false) {
         if (dragLast == null) return
+        if (hold && dragCur == null && !dragBusy) dragHold = true
         dragPending = p
         dragEnd = dragEnd || end
         dragPump()
@@ -119,6 +131,21 @@ class UrlReaderService : AccessibilityService() {
     private fun dragPump() {
         if (dragBusy) return
         val from = dragLast ?: return
+        if (dragHold && dragCur == null) {
+            dragHold = false
+            val hp = Path().apply { moveTo(from.first, from.second); lineTo(from.first + 0.1f, from.second) }
+            val hsd = try { GestureDescription.StrokeDescription(hp, 0, HOLD_STROKE_MS, true) } catch (e: Exception) { dragLast = null; dragCur = null; return }
+            dragCur = hsd
+            dragBusy = true
+            val hdone = object : GestureResultCallback() {
+                override fun onCompleted(g: GestureDescription?) { dragBusy = false; dragPump() }
+                override fun onCancelled(g: GestureDescription?) { dragBusy = false; dragCur = null; if (dragEnd) { dragLast = null; dragEnd = false } }
+            }
+            if (!runCatching { dispatchGesture(GestureDescription.Builder().addStroke(hsd).build(), hdone, null) }.getOrDefault(false)) {
+                dragBusy = false; dragCur = null
+            }
+            return
+        }
         val to = dragPending ?: return
         dragPending = null
         val end = dragEnd
@@ -164,21 +191,76 @@ class UrlReaderService : AccessibilityService() {
         try { return n.isPassword } finally { n.recycleCompat() }
     }
 
-    /** 입력칸 끝에서 [replace]를 지우고 [insert]를 붙인다([backspace]면 마지막 글자 하나 삭제). 비밀번호 칸이면 아무것도 안 한다. */
+    /** 커서 위치에서 [replace]를 지우고 [insert]를 붙인다([backspace]면 선택 영역 또는 커서 앞 한 글자 삭제). 비밀번호 칸이면 아무것도 안 한다. */
     private fun editReplace(replace: String, insert: String, backspace: Boolean): Boolean {
         val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         try {
             if (n.isPassword) return false
-            val shown = if (android.os.Build.VERSION.SDK_INT >= 26 && n.isShowingHintText) "" else n.text?.toString().orEmpty()
-            var next = shown
-            if (backspace) next = next.dropLast(1)
-            else {
-                if (replace.isNotEmpty() && next.endsWith(replace)) next = next.dropLast(replace.length)
-                next += insert
-            }
-            val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next) }
-            return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            val hint = android.os.Build.VERSION.SDK_INT >= 26 && n.isShowingHintText
+            val shown = if (hint) "" else n.text?.toString().orEmpty()
+            val r = if (hint) UniEdit.replaceAt("", -1, -1, replace, insert, backspace) else UniEdit.replaceAt(shown, n.textSelectionStart, n.textSelectionEnd, replace, insert, backspace)
+            return setTextAndCaret(n, r)
         } finally { n.recycleCompat() }
+    }
+
+    private fun setTextAndCaret(n: AccessibilityNodeInfo, r: UniEdit.Result): Boolean {
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, r.text) }
+        if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return false
+        // 글자를 바꾸면 많은 앱이 커서를 끝으로 보낸다: 계산한 위치로 되돌린다(앱이 거절하면 그대로 둔다).
+        if (r.caret < r.text.length) {
+            n.refresh()
+            val sel = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, r.caret)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, r.caret)
+            }
+            n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+        }
+        return true
+    }
+
+    /** Delete 키: 커서 뒤 글자(또는 선택 영역)를 지운다. 비밀번호 칸이면 아무것도 안 한다. */
+    private fun editDelete(): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            if (n.isPassword) return false
+            val hint = android.os.Build.VERSION.SDK_INT >= 26 && n.isShowingHintText
+            if (hint) return false
+            val shown = n.text?.toString().orEmpty()
+            return setTextAndCaret(n, UniEdit.delete(shown, n.textSelectionStart, n.textSelectionEnd))
+        } finally { n.recycleCompat() }
+    }
+
+    /** 입력칸이면 커서를 옮긴다(ArrowLeft·ArrowRight·Home·End). 입력칸이 아니거나 비밀번호 칸이면 false. */
+    private fun caretMove(key: String): Boolean {
+        val n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        try {
+            if (n.isPassword || !n.isEditable) return false
+            val shown = n.text?.toString().orEmpty()
+            val pos = UniEdit.caret(shown, n.textSelectionStart, n.textSelectionEnd, key) ?: return false
+            val sel = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
+            }
+            return n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel)
+        } finally { n.recycleCompat() }
+    }
+
+    /** 포커스를 [dir](`up`·`down`·`left`·`right`·`forward`·`backward`) 쪽 다음 칸으로 옮긴다. 옮길 곳이 없으면 false. */
+    private fun focusMove(dir: String): Boolean {
+        val d = when (dir) {
+            "up" -> android.view.View.FOCUS_UP
+            "down" -> android.view.View.FOCUS_DOWN
+            "left" -> android.view.View.FOCUS_LEFT
+            "right" -> android.view.View.FOCUS_RIGHT
+            "backward" -> android.view.View.FOCUS_BACKWARD
+            else -> android.view.View.FOCUS_FORWARD
+        }
+        val start = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) ?: rootInActiveWindow ?: return false
+        var target: AccessibilityNodeInfo? = null
+        try {
+            target = start.focusSearch(d) ?: return false
+            return target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) || target.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+        } finally { target?.recycleCompat(); start.recycleCompat() }
     }
 
     /** 포커스된 입력칸에 복사·잘라내기·붙여넣기·전체 선택(앱이 지원하는 경우만 동작). 비밀번호 칸은 제외. */
@@ -232,7 +314,7 @@ class UrlReaderService : AccessibilityService() {
         fun canControl(): Boolean = instance != null
 
         fun dragBegin(p: Pair<Float, Float>) { instance?.let { i -> i.mainHandler.post { i.dragBegin(p) } } }
-        fun dragTo(p: Pair<Float, Float>, end: Boolean) { instance?.let { i -> i.mainHandler.post { i.dragTo(p, end) } } }
+        fun dragTo(p: Pair<Float, Float>, end: Boolean, hold: Boolean = false) { instance?.let { i -> i.mainHandler.post { i.dragTo(p, end, hold) } } }
         fun performStroke(points: List<Pair<Float, Float>>, durationMs: Long) { instance?.stroke(points, durationMs) }
         fun global(action: Int): Boolean = instance?.performGlobalAction(action) == true
 
@@ -259,5 +341,9 @@ class UrlReaderService : AccessibilityService() {
         fun focusedIsPassword(): Boolean = instance?.focusedIsPassword() == true
         fun editReplace(replace: String, insert: String, backspace: Boolean): Boolean = instance?.editReplace(replace, insert, backspace) == true
         fun editAction(kind: String): Boolean = instance?.editAction(kind) == true
+        fun editDelete(): Boolean = instance?.editDelete() == true
+        fun caretMove(key: String): Boolean = instance?.caretMove(key) == true
+        fun focusMove(dir: String): Boolean = instance?.focusMove(dir) == true
+        private const val HOLD_STROKE_MS = 550L
     }
 }

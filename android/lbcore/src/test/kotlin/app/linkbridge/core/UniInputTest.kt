@@ -109,7 +109,7 @@ class UniInputTest {
         kb.onKey("AltLeft", false)
         assertEquals(listOf<UniKeyboard.Action>(UniKeyboard.Action.Home), kb.onKey("MetaLeft", true))
         assertEquals(listOf<UniKeyboard.Action>(UniKeyboard.Action.Back), kb.onKey("Escape", true))
-        assertTrue(kb.onKey("ArrowLeft", true).isEmpty())
+        assertEquals(listOf<UniKeyboard.Action>(UniKeyboard.Action.Nav("ArrowLeft")), kb.onKey("ArrowLeft", true)) // 방향키는 커서/포커스 이동
     }
 
     @Test fun `기호와 숫자`() {

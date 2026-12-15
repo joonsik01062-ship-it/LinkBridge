@@ -70,6 +70,12 @@ object UniMessages {
     }.getOrNull()
 
     // ── 폰 → 노트북 ──
+    /** 폰 -> 노트북 공유 클립보드 글자(32 KiB 이하의 비지 않은 글자만, 아니면 null). 앱이 앞에 있을 때 사용자가 단추를 눌러야만 만든다. */
+    fun clipOut(uniId: String, text: String): ByteArray? {
+        if (text.isEmpty() || text.toByteArray(Charsets.UTF_8).size > 32 * 1024) return null
+        return obj("uni_id" to Json.Str(uniId), "kind" to Json.Str("text"), "text" to Json.Str(text)).toBytes()
+    }
+
     fun accept(uniId: String, accept: Boolean, reason: String?, width: Int, height: Int, density: Float, rotation: Int, overlayOk: Boolean, clip: Boolean, hangul: Boolean, lang: String): ByteArray {
         val m = linkedMapOf<String, Json>("uni_id" to Json.Str(uniId), "accept" to Json.Bool(accept))
         if (!accept) m["reason"] = Json.Str(reason ?: "denied")

@@ -7,6 +7,7 @@ use lb_os::grab::{grab_start, Chord, GrabConfig, GrabEvent};
 use serde::Serialize;
 use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
+use tauri::{Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 use crate::PairApp;
 
@@ -22,7 +23,69 @@ impl GrabCtl for RealCtl {
 }
 
 /// 실제 운영체제(Windows만 동작, 그 밖에는 `supported()`가 거짓).
-pub struct RealOs;
+pub struct RealOs {
+    handle: tauri::AppHandle,
+}
+
+const BADGE_LABEL: &str = "uni-badge";
+const BADGE_W: f64 = 460.0;
+const BADGE_H: f64 = 40.0;
+
+/// 화면 위쪽 가운데에 "통합 입력 중" 표시 창을 만들거나 갱신하고(`Some`), 닫는다(`None`).
+/// 클릭을 통과시키고 포커스를 받지 않으며 항상 위에 있다. 창 만들기는 메인 스레드를 막지 않게 따로 한다.
+fn show_badge(handle: tauri::AppHandle, text: Option<String>) {
+    let _ = std::thread::Builder::new()
+        .name("lb-uni-badge".into())
+        .spawn(move || {
+            let Some(text) = text else {
+                if let Some(w) = handle.get_webview_window(BADGE_LABEL) {
+                    let _ = w.close();
+                }
+                return;
+            };
+            let win = match handle.get_webview_window(BADGE_LABEL) {
+                Some(w) => w,
+                None => {
+                    match WebviewWindowBuilder::new(
+                        &handle,
+                        BADGE_LABEL,
+                        WebviewUrl::App("uni.html".into()),
+                    )
+                    .inner_size(BADGE_W, BADGE_H)
+                    .decorations(false)
+                    .always_on_top(true)
+                    .skip_taskbar(true)
+                    .focused(false)
+                    .focusable(false)
+                    .resizable(false)
+                    .visible(false)
+                    .build()
+                    {
+                        Ok(w) => {
+                            let _ = w.set_ignore_cursor_events(true);
+                            if let Ok(Some(m)) = handle.primary_monitor() {
+                                let scale = m.scale_factor();
+                                let x = m.position().x
+                                    + ((m.size().width as f64 - BADGE_W * scale) / 2.0) as i32;
+                                let _ = w.set_position(PhysicalPosition::new(
+                                    x,
+                                    m.position().y + (8.0 * scale) as i32,
+                                ));
+                            }
+                            w
+                        }
+                        Err(_) => return,
+                    }
+                }
+            };
+            let js = format!(
+                "document.getElementById('t').textContent={};",
+                serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".into())
+            );
+            let _ = win.eval(&js);
+            let _ = win.show();
+        });
+}
 
 impl UniOs for RealOs {
     fn supported(&self) -> bool {
@@ -79,12 +142,34 @@ impl UniOs for RealOs {
         }
         lb_os::clipboard_text()
     }
+    fn set_clipboard_text(&self, text: &str) -> bool {
+        #[cfg(windows)]
+        {
+            lb_os::set_clipboard_text(Some(text))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = text;
+            false
+        }
+    }
+    fn badge(&self, phase: Option<&str>, emergency: &str) {
+        let text = phase.map(|p| {
+            let head = match p {
+                "grabbing" => "폰을 조작하는 중",
+                "armed" => "통합 입력 켜짐(마우스를 가장자리로 밀면 폰으로)",
+                _ => "통합 입력: 폰의 허용을 기다리는 중",
+            };
+            format!("{head} · 중단: {emergency}")
+        });
+        show_badge(self.handle.clone(), text);
+    }
 }
 
 pub fn new_service(handle: tauri::AppHandle, enabled: bool) -> Arc<UniService> {
     Arc::new(UniService::new(
-        Arc::new(crate::screen::EngineSink(handle)),
-        Arc::new(RealOs),
+        Arc::new(crate::screen::EngineSink(handle.clone())),
+        Arc::new(RealOs { handle }),
         enabled,
     ))
 }

@@ -16,7 +16,11 @@ pub const MAX_EVENTS: usize = 32;
 /// `rel` 한 번의 상한(규격 2.7).
 pub const REL_MAX: i32 = 1000;
 
+/// 길게 눌러 끌기: 왼쪽 버튼을 누르고 이 시간(ms) 이상 가만히 있다가 움직이면 폰이 "길게 누른 뒤 끌기"로 바꾼다(`btn down`의 `hold_ms`).
+pub const HOLD_MS: u32 = 450;
+
 /// 가상 키 코드 → 물리 키 이름(브라우저 `KeyboardEvent.code` 와 같은 이름). 모르는 키는 `None`(폰으로 보내지 않는다).
+/// 폰이 접근성으로 할 수 없는 키(F1~F12·Insert·PrintScreen·미디어 키 등)는 아예 보내지 않는다.
 pub fn vk_to_code(vk: u16) -> Option<String> {
     Some(
         match vk {
@@ -57,7 +61,6 @@ pub fn vk_to_code(vk: u16) -> Option<String> {
             0xDE => "Quote",
             0x30..=0x39 => return Some(format!("Digit{}", vk - 0x30)),
             0x41..=0x5A => return Some(format!("Key{}", (b'A' + (vk - 0x41) as u8) as char)),
-            0x70..=0x7B => return Some(format!("F{}", vk - 0x6F)),
             _ => return None,
         }
         .to_string(),
@@ -116,9 +119,12 @@ pub fn to_event_batches(input: &[RawIn]) -> Vec<Vec<Value>> {
             }
             RawIn::Button { b, down } => {
                 if matches!(b, 'l' | 'r' | 'm') {
-                    out.push(
-                        json!({"k": "btn", "b": b.to_string(), "a": if *down {"down"} else {"up"}}),
-                    );
+                    let mut e =
+                        json!({"k": "btn", "b": b.to_string(), "a": if *down {"down"} else {"up"}});
+                    if *down && *b == 'l' {
+                        e["hold_ms"] = json!(HOLD_MS);
+                    }
+                    out.push(e);
                 }
             }
             RawIn::Key { vk, down, repeat } => {
@@ -159,7 +165,26 @@ mod tests {
     fn key_codes() {
         assert_eq!(vk_to_code(0x47).as_deref(), Some("KeyG"));
         assert_eq!(vk_to_code(0x31).as_deref(), Some("Digit1"));
-        assert_eq!(vk_to_code(0x7B).as_deref(), Some("F12"));
+        assert_eq!(
+            vk_to_code(0x7B),
+            None,
+            "F키는 폰에서 할 일이 없어 보내지 않는다"
+        );
+        assert_eq!(vk_to_code(0x2D), None, "Insert");
+        for (vk, name) in [
+            (0x25, "ArrowLeft"),
+            (0x26, "ArrowUp"),
+            (0x27, "ArrowRight"),
+            (0x28, "ArrowDown"),
+            (0x24, "Home"),
+            (0x23, "End"),
+            (0x2E, "Delete"),
+            (0x09, "Tab"),
+            (0x21, "PageUp"),
+            (0x22, "PageDown"),
+        ] {
+            assert_eq!(vk_to_code(vk).as_deref(), Some(name));
+        }
         assert_eq!(vk_to_code(0x15).as_deref(), Some("HangulMode"));
         assert_eq!(vk_to_code(0xBD).as_deref(), Some("Minus"));
         assert_eq!(vk_to_code(0xFF), None);
@@ -197,7 +222,10 @@ mod tests {
         let e = &b[0];
         assert_eq!(e.len(), 4);
         assert_eq!(e[0]["k"], "rel");
-        assert_eq!(e[1], json!({"k":"btn","b":"l","a":"down"}));
+        assert_eq!(
+            e[1],
+            json!({"k":"btn","b":"l","a":"down","hold_ms":HOLD_MS})
+        );
         assert_eq!(e[2], json!({"k":"rel","dx":7,"dy":0}));
         assert_eq!(e[3], json!({"k":"btn","b":"l","a":"up"}));
     }
@@ -236,6 +264,30 @@ mod tests {
                 json!({"k":"key","code":"KeyA","a":"down","repeat":true}),
             ]
         );
+    }
+
+    #[test]
+    fn only_left_down_carries_hold_ms() {
+        let b = to_event_batches(&[
+            RawIn::Button { b: 'r', down: true },
+            RawIn::Button { b: 'l', down: true },
+            RawIn::Button {
+                b: 'l',
+                down: false,
+            },
+        ]);
+        assert!(b[0][0].get("hold_ms").is_none());
+        assert_eq!(b[0][1]["hold_ms"], HOLD_MS);
+        assert!(b[0][2].get("hold_ms").is_none());
+    }
+
+    #[test]
+    fn horizontal_wheel_is_dx() {
+        let b = to_event_batches(&[RawIn::Wheel {
+            notches: 2,
+            horizontal: true,
+        }]);
+        assert_eq!(b[0], vec![json!({"k":"scroll","dx":2,"dy":0})]);
     }
 
     #[test]

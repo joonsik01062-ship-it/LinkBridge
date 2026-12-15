@@ -55,6 +55,13 @@ pub trait UniOs: Send + Sync {
     fn warp(&self, x: i32, y: i32);
     /// 노트북 클립보드의 글자(없거나 비밀번호 관리자 등 보호 형식이면 `None`).
     fn clipboard_text(&self) -> Option<String>;
+    /// 폰에서 받은 글자를 노트북 클립보드에 넣는다(폰 카드의 [노트북으로 복사 보내기]). 성공하면 `true`.
+    fn set_clipboard_text(&self, _text: &str) -> bool {
+        false
+    }
+    /// 노트북 화면의 "통합 입력 중" 표시 창. `Some(phase)`면 만들거나 갱신하고(`starting`·`armed`·`grabbing`), `None`이면 반드시 닫는다.
+    /// 클릭 통과·포커스 안 받음·항상 위. `emergency`는 중단 단축키 안내 글자.
+    fn badge(&self, _phase: Option<&str>, _emergency: &str) {}
 }
 
 /// 시간 설정(시험에서는 짧게).
@@ -271,12 +278,14 @@ impl UniService {
             *lock(&i.sess) = None;
             return Err("폰과 같은 Wi-Fi로 연결돼 있지 않아요.".into());
         }
+        i.os.badge(Some("starting"), &i.chord.label());
         let inner = self.inner.clone();
         let spawned = std::thread::Builder::new()
             .name("lb-uni".into())
             .spawn(move || inner.run(s));
         if spawned.is_err() {
             *lock(&i.sess) = None;
+            i.os.badge(None, "");
             return Err("시작하지 못했어요.".into());
         }
         Ok(())
@@ -328,6 +337,12 @@ impl Inner {
         self.base.elapsed().as_millis() as u64 + 1
     }
 
+    /// 단계를 바꾸고 화면 표시 창에 알린다.
+    fn set_phase(&self, s: &Sess, p: u8) {
+        s.phase.store(p, Ordering::SeqCst);
+        self.os.badge(Some(phase_name(p)), &self.chord.label());
+    }
+
     fn say(&self, m: &str) {
         *lock(&self.message) = m.to_string();
     }
@@ -369,7 +384,7 @@ impl Inner {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        s.phase.store(PH_ARMED, Ordering::SeqCst);
+        self.set_phase(&s, PH_ARMED);
         s.last_rx.store(self.now(), Ordering::SeqCst);
         self.say("");
         // 2) 가장자리 넘김 대기.
@@ -397,7 +412,7 @@ impl Inner {
                     Exit::Armed => {}
                     Exit::Stop(r) => return self.finish(&s, r),
                 }
-                s.phase.store(PH_ARMED, Ordering::SeqCst);
+                self.set_phase(&s, PH_ARMED);
                 next_beat = 0;
             }
             std::thread::sleep(Duration::from_millis(t.poll_ms));
@@ -432,7 +447,7 @@ impl Inner {
                 return Exit::Armed;
             }
         };
-        s.phase.store(PH_GRABBING, Ordering::SeqCst);
+        self.set_phase(s, PH_GRABBING);
         self.say(&format!(
             "폰을 조작하는 중이에요. 노트북으로 돌아오기: {}",
             self.chord.label()
@@ -657,6 +672,8 @@ impl Inner {
             self.send(s, MsgType::UniStop, json!({"reason": reason}));
         }
         s.phase.store(PH_IDLE, Ordering::SeqCst);
+        // 어떤 이유로 끝나든 표시 창은 반드시 닫는다.
+        self.os.badge(None, "");
         let mut g = lock(&self.sess);
         if g.as_ref().is_some_and(|x| Arc::ptr_eq(x, s)) {
             *g = None;
@@ -680,6 +697,14 @@ fn reject_words(reason: &str) -> &'static str {
         "locked" => "폰이 잠겨 있어요.",
         "unsupported" => "폰 앱이 이 기능을 지원하지 않아요.",
         _ => "폰이 거절했어요.",
+    }
+}
+
+impl Drop for UniService {
+    /// 앱이 끝날 때도 세션을 끝내고 표시 창을 닫는다.
+    fn drop(&mut self) {
+        self.stop("user");
+        self.inner.os.badge(None, "");
     }
 }
 
@@ -751,6 +776,22 @@ impl FrameHandler for UniService {
                 }
                 if let Some(x) = v.get("lang").and_then(Value::as_str) {
                     *lock(&s.lang) = x.chars().take(4).collect();
+                }
+            }
+            MsgType::UniClip => {
+                // 폰 -> 노트북: 폰 앱 카드의 [노트북으로 복사 보내기]를 눌렀을 때만 온다(글자만, 32 KiB 이하).
+                // 시작·허용이 끝난 세션에서만 받고, 내용은 기록하지 않는다.
+                let ph = s.phase.load(Ordering::SeqCst);
+                let text = v.get("text").and_then(Value::as_str).unwrap_or("");
+                let ok = (ph == PH_ARMED || ph == PH_GRABBING)
+                    && s.clip_ok.load(Ordering::SeqCst)
+                    && v.get("kind").and_then(Value::as_str) == Some("text")
+                    && !text.is_empty()
+                    && text.len() <= 32 * 1024;
+                if ok && i.os.set_clipboard_text(text) {
+                    i.say(
+                        "폰에서 보낸 글자를 노트북 클립보드에 넣었어요. 붙여넣기(Ctrl+V)로 쓰세요.",
+                    );
                 }
             }
             MsgType::UniStop => {

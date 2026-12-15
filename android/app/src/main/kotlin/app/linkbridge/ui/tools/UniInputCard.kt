@@ -41,6 +41,7 @@ fun UniInputCard() {
     var always by remember { mutableStateOf(UniInputPrefs.alwaysAllowed(ctx)) }
     val a11y = run { tick; UrlReaderService.isEnabled(ctx) }
     val ui = UniInput.ui
+    var clipMsg by remember { mutableStateOf("") }
     val alwaysName = always?.let { id -> LinkRuntime.registered().firstOrNull { it.deviceId.equals(id, true) }?.name ?: "등록된 노트북" }
 
     Card(Modifier.fillMaxWidth()) {
@@ -83,6 +84,11 @@ fun UniInputCard() {
                     )
                     Text("한/영: ${if (ui.lang == "ko") "한글" else "영문"} (노트북 한/영 키로 바꿔요)", style = MaterialTheme.typography.bodySmall)
                     if (ui.sensitive) Text("비밀번호 칸이에요. 노트북 키보드 입력은 받지 않아요. 이 폰에서 직접 입력해 주세요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    if (ui.clip) {
+                        OutlinedButton(onClick = { clipMsg = UniInput.sendClipboardToLaptop(ctx) }, modifier = Modifier.minTouch()) { Text("노트북으로 복사 보내기") }
+                        Text("이 폰에서 복사한 글자를 노트북 클립보드로 보내요(누를 때만 읽어요).", style = MaterialTheme.typography.bodySmall)
+                        if (clipMsg.isNotEmpty()) Text(clipMsg, style = MaterialTheme.typography.bodyMedium)
+                    }
                     Button(onClick = { UniInput.userStop(ctx) }, modifier = Modifier.minTouch()) { Text("조작 중단") }
                 }
                 UniInput.Phase.IDLE -> {}
@@ -93,7 +99,8 @@ fun UniInputCard() {
                 OutlinedButton(onClick = { UniInputPrefs.setAlwaysAllowed(ctx, null); always = null }, modifier = Modifier.minTouch()) { Text("항상 허용 해제") }
             }
             Text(
-                "안 되는 것: 파일 끌어다 놓기, 이 폰에서 노트북으로 복사 전달(안드로이드가 백그라운드 클립보드 읽기를 막아요), 가로 스크롤, 마우스 올려 놓기(호버), 방향키·Home·End·Delete, 길게 누르며 끌기. " +
+                "안 되는 것: 파일 끌어다 놓기, 마우스 올려 놓기(호버), F1~F12·Insert 같은 키. 클릭한 채 가만히 있다가 움직이면 '길게 눌러 끌기'(글자 선택)가 돼요. " +
+                    "방향키는 입력칸에서는 커서, 아니면 포커스 이동이에요. 가로 휠·Shift+휠은 가로 스와이프예요. " +
                     "오른쪽 버튼은 '뒤로', 노트북 Win 키는 '홈', Alt+Tab은 '최근 앱'이에요. 비밀번호 칸·잠금 화면은 조작하지 않아요.",
                 style = MaterialTheme.typography.bodySmall,
             )
