@@ -1,5 +1,5 @@
 // 작업 바통·작업 타임캡슐·동작 녹화의 노트북 쪽 허용 카드(제작팀 D). 창 제목·사이트 주소를 읽는 기능이라 기본 꺼짐.
-// 카드는 [전송·조작] 화면 끝에 이 파일이 만든다(index.html을 건드리지 않는다).
+// 카드는 [도구 허용] 화면 끝에 이 파일이 만든다(index.html을 건드리지 않는다).
 (function () {
   "use strict";
   const invoke = (cmd, args) => {
@@ -33,7 +33,12 @@
   exNote.textContent = "여기 적은 앱의 창과 (브라우저를 적으면) 그 브라우저의 사이트 주소는 폰에 보이지도, 저장되지도 않아요. 비밀번호 관리자는 처음부터 들어 있어요.";
   const stat = mk("p", "note", "capsule-status"); stat.setAttribute("role", "status");
   const stopBtn = mk("button", "secondary", "capsule-stop"); stopBtn.textContent = "복원 정지"; stopBtn.hidden = true;
-  card.append(h, intro, osNote, label, how, exLabel, exRow, exNote, stat, stopBtn);
+  const cBox = mk("div", "handoff-card", "capsule-confirm"); cBox.hidden = true; cBox.setAttribute("role", "alertdialog");
+  const cTitle = mk("div", "hd"); const cList = mk("ul"); cList.style.cssText = "max-height:30vh;overflow:auto;word-break:break-all;margin:6px 0";
+  const cYes = mk("button", null, "capsule-confirm-yes"); cYes.textContent = "열기";
+  const cNo = mk("button", "secondary", "capsule-confirm-no"); cNo.textContent = "열지 않기";
+  cBox.append(cTitle, cList, cYes, " ", cNo);
+  card.append(h, intro, osNote, label, how, exLabel, exRow, exNote, stat, cBox, stopBtn);
   const tail = host.querySelector(":scope > p.note:last-child");
   if (tail) host.insertBefore(card, tail); else host.appendChild(card);
 
@@ -49,6 +54,9 @@
     try { const l = await invoke("capsule_set_exclude", { text: ex.value }); ex.value = l.join(", "); } catch (_) {}
     editing = false; refresh();
   });
+  const answer = async (allow) => { try { await invoke("capsule_confirm", { allow }); } catch (_) {} refresh(); };
+  cYes.addEventListener("click", () => answer(true));
+  cNo.addEventListener("click", () => answer(false));
   stopBtn.addEventListener("click", async () => { try { await invoke("capsule_stop"); } catch (_) {} refresh(); });
 
   async function refresh() {
@@ -60,6 +68,14 @@
     if (!editing) ex.value = s.exclude.join(", ");
     stat.textContent = s.running ? "복원 중: " + s.running : s.supported && s.enabled ? "저장된 묶음 " + s.count + "개" : "";
     stopBtn.hidden = !s.running;
+    if (s.confirm) {
+      if (cBox.dataset.name !== s.confirm.name + s.confirm.urls.length) {
+        cBox.dataset.name = s.confirm.name + s.confirm.urls.length;
+        cTitle.textContent = `폰이 '${s.confirm.name}' 묶음을 복원하려고 해요. 이 노트북에서 사이트 ${s.confirm.urls.length}개를 새 탭으로 열까요?`;
+        cList.replaceChildren(...s.confirm.urls.map((u) => { const li = document.createElement("li"); li.textContent = u; return li; }));
+      }
+      cBox.hidden = false;
+    } else { cBox.hidden = true; cBox.dataset.name = ""; }
   }
   refresh();
   setInterval(refresh, 1500);

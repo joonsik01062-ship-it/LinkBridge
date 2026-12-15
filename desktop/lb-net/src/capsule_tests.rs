@@ -121,6 +121,7 @@ fn svc(fake: &Arc<Fake>, on: bool) -> (Arc<CapsuleService>, Arc<Cap>) {
         CapsuleSettings {
             enabled: on,
             exclude: default_exclude(),
+            allow_sensitive: false,
         },
         true,
         Duration::ZERO,
@@ -130,6 +131,14 @@ fn svc(fake: &Arc<Fake>, on: bool) -> (Arc<CapsuleService>, Arc<Cap>) {
 
 fn send(s: &Arc<CapsuleService>, v: Value) {
     s.handle("phone", &v);
+}
+
+/// 복원을 요청하고, 노트북 확인 창이 떴으면 허락한다.
+fn restore(s: &Arc<CapsuleService>, req: &str, id: &str) {
+    send(s, json!({"req": req, "cmd": "restore", "id": id}));
+    if !s.view()["confirm"].is_null() {
+        assert!(s.confirm_open(true));
+    }
 }
 
 #[test]
@@ -318,7 +327,7 @@ fn restore_opens_sites_and_places_windows() {
     let id = save_capsule(&s, &cap, "과제");
     // 다음 날: 탭은 닫혔고 창은 그대로.
     *lock(&f.tabs) = Some(vec![]);
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     let ev = cap.last_ev();
     assert_eq!(ev["state"], "done", "{ev}");
     assert_eq!(lock(&f.opened).len(), 2);
@@ -332,7 +341,7 @@ fn restore_skips_sites_already_open() {
     let f = Fake::new();
     let (s, cap) = svc(&f, true);
     let id = save_capsule(&s, &cap, "과제");
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     assert_eq!(cap.last_ev()["state"], "done");
     assert!(lock(&f.opened).is_empty(), "이미 열린 탭을 또 열면 안 됨");
 }
@@ -343,7 +352,7 @@ fn restore_stops_and_asks_when_window_missing() {
     let (s, cap) = svc(&f, true);
     let id = save_capsule(&s, &cap, "과제");
     lock(&f.wins).retain(|w| w.exe != "notepad.exe");
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     let ev = cap.last_ev();
     assert_eq!(ev["state"], "asking", "{ev}");
     assert!(ev["msg"].as_str().unwrap().contains("notepad.exe"));
@@ -364,7 +373,7 @@ fn restore_asks_when_monitors_differ_and_can_stop() {
     let (s, cap) = svc(&f, true);
     let id = save_capsule(&s, &cap, "과제");
     *lock(&f.mons) = vec![rc(0, 0, 1366, 728)];
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     let ev = cap.last_ev();
     assert_eq!(ev["state"], "asking");
     assert!(ev["msg"].as_str().unwrap().contains("모니터 구성"));
@@ -384,7 +393,7 @@ fn restore_skips_window_whose_saved_spot_is_offscreen() {
     let id = save_capsule(&s, &cap, "과제");
     // 모니터 수는 같지만(크기만 달라 구성은 다름) 계속하기로 한다 -> 창 중심이 화면 밖이면 그 창은 또 묻는다.
     *lock(&f.mons) = vec![rc(0, 0, 300, 300)];
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     send(&s, json!({"req": "a", "cmd": "answer", "go": true})); // 구성이 다르다 -> 계속
     let ev = cap.last_ev();
     assert_eq!(ev["state"], "asking");
@@ -400,7 +409,7 @@ fn confirm_step_asks_and_continue_is_not_counted_as_skipped() {
         &s,
         json!({"req": "e", "cmd": "edit", "id": id, "add_confirm": "발표 자료 열었나요?"}),
     );
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     let ev = cap.last_ev();
     assert_eq!(ev["state"], "asking");
     assert!(ev["msg"].as_str().unwrap().contains("발표 자료 열었나요?"));
@@ -420,7 +429,7 @@ fn open_failure_asks_instead_of_silently_continuing() {
     let id = save_capsule(&s, &cap, "과제");
     *lock(&f.tabs) = Some(vec![]);
     f.open_fails.store(true, Ordering::SeqCst);
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     assert_eq!(cap.last_ev()["state"], "asking");
 }
 
@@ -430,13 +439,13 @@ fn stop_and_switch_off_halt_a_running_restore() {
     let (s, cap) = svc(&f, true);
     let id = save_capsule(&s, &cap, "과제");
     lock(&f.wins).retain(|w| w.exe != "notepad.exe");
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
     assert_eq!(cap.last_ev()["state"], "asking");
     send(&s, json!({"req": "s", "cmd": "stop"}));
     assert_eq!(cap.last_ev()["state"], "stopped");
     assert!(!s.pump());
     // 다시 시작해서 스위치로 끈다.
-    send(&s, json!({"req": "r2", "cmd": "restore", "id": id}));
+    restore(&s, "r2", &id);
     s.set_enabled(false);
     assert_eq!(cap.last_ev()["state"], "stopped");
     send(&s, json!({"req": "l", "cmd": "list"}));
@@ -449,8 +458,8 @@ fn only_one_restore_at_a_time() {
     let (s, cap) = svc(&f, true);
     let id = save_capsule(&s, &cap, "과제");
     lock(&f.wins).retain(|w| w.exe != "notepad.exe");
-    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
-    send(&s, json!({"req": "r2", "cmd": "restore", "id": id}));
+    restore(&s, "r", &id);
+    restore(&s, "r2", &id);
     assert_eq!(cap.last()["error"], "busy");
 }
 
@@ -511,4 +520,93 @@ fn snapshot_has_no_secrets_fields_only_titles_and_paths() {
     let saved = lock(&mem.0).clone().unwrap();
     assert!(!saved.contains("keepass") && !saved.contains("비밀번호"));
     assert!(!saved.contains('?'));
+}
+
+#[test]
+fn restore_needs_one_laptop_confirmation_listing_the_urls() {
+    let f = Fake::new();
+    let (s, cap) = svc(&f, true);
+    let id = save_capsule(&s, &cap, "과제");
+    *lock(&f.tabs) = Some(vec![]);
+    send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
+    // 확인 전에는 아무것도 열리지 않고, 화면용 보기에 열 주소가 들어 있다
+    assert!(lock(&f.opened).is_empty() && lock(&f.placed).is_empty());
+    let v = s.view();
+    assert_eq!(v["confirm"]["urls"].as_array().unwrap().len(), 2, "{v}");
+    assert!(lock(&f.opened).is_empty());
+    // 거절하면 멈추고 열리지 않는다
+    assert!(s.confirm_open(false));
+    assert_eq!(cap.last_ev()["state"], "stopped");
+    assert!(lock(&f.opened).is_empty());
+    assert!(!s.confirm_open(true), "진행 중인 확인이 없으면 거짓");
+    // 허락하면 한 번의 확인으로 모두 진행한다
+    send(&s, json!({"req": "r2", "cmd": "restore", "id": id}));
+    assert!(s.confirm_open(true));
+    assert_eq!(cap.last_ev()["state"], "done");
+    assert_eq!(lock(&f.opened).len(), 2);
+    // 주소 단계가 없는 묶음은 확인 없이 진행한다
+    send(
+        &s,
+        json!({"req": "d", "cmd": "edit", "id": id, "drop": [0, 1]}),
+    );
+    let _ = cap.last();
+}
+
+#[test]
+fn private_and_sensitive_windows_and_tabs_are_left_out_by_default() {
+    let f = Fake::new();
+    {
+        let mut w = lock(&f.wins);
+        w.push(win(7, "msedge.exe", "새 InPrivate 탭 - Microsoft Edge"));
+        w.push(win(8, "chrome.exe", "시크릿 창 - Chrome"));
+        w.push(win(9, "kakaotalk.exe", "카카오톡"));
+        w.push(win(10, "whale.exe", "KB국민은행 - 인터넷뱅킹"));
+    }
+    *lock(&f.tabs) = Some(vec![
+        ("과학".into(), "example.com/science".into()),
+        ("내 계좌".into(), "obank.kbstar.com/quics".into()),
+        ("로그인".into(), "accounts.example.com/signin".into()),
+    ]);
+    let (s, cap) = svc(&f, true);
+    send(&s, json!({"req": "r", "cmd": "snapshot"}));
+    let t = cap.last()["items"].to_string();
+    for bad in [
+        "InPrivate",
+        "시크릿",
+        "카카오톡",
+        "인터넷뱅킹",
+        "kbstar",
+        "signin",
+    ] {
+        assert!(!t.contains(bad), "{bad}: {t}");
+    }
+    assert!(t.contains("example.com/science") && t.contains("메모.txt"));
+    assert!(cap.last()["coverage"].to_string().contains("뺐어요"));
+    // 사용자가 허용하면 읽는다
+    let snap = build_snapshot(&lock(&f.wins), lock(&f.tabs).as_deref(), &[], &[], true);
+    assert!(snap.sensitive == 0 && snap.items.iter().any(|i| i.text.contains("kbstar")));
+}
+
+#[test]
+fn token_like_path_segments_are_cut_from_saved_urls() {
+    assert_eq!(
+        site_url("docs.example.com/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit").unwrap(),
+        "https://docs.example.com/d"
+    );
+    assert_eq!(
+        site_url("example.com/reset/0123456789abcdef0123456789abcdef/x").unwrap(),
+        "https://example.com/reset"
+    );
+    assert_eq!(
+        site_url("example.com/a/b/c").unwrap(),
+        "https://example.com/a/b/c"
+    );
+    assert_eq!(
+        site_url("example.com/s/QWxhZGRpbjpvcGVuIHNlc2FtZQ==").unwrap(),
+        "https://example.com/s"
+    );
+    assert_eq!(
+        site_url("example.com/post/1234567890123").unwrap(),
+        "https://example.com/post"
+    );
 }

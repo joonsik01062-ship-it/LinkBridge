@@ -1,4 +1,4 @@
-//! 제작팀 D "작업 바통·작업 타임캡슐·나만의 동작 녹화"(규격 2.21, 메시지 0x1101 CAPSULE_CMD / 0x1102 CAPSULE_STATE).
+//! 제작팀 D "작업 바통·작업 타임캡슐·나만의 동작 녹화"(규격 2.24, 메시지 0x1101 CAPSULE_CMD / 0x1102 CAPSULE_STATE).
 //! 세 기능이 **같은 저장 구조**([`Capsule`]: 사이트 주소 열기·창 위치 맞추기·확인받기 단계의 묶음)를 쓴다.
 //!
 //! - 작업 바통(33): 지금 열린 창 제목·사이트 주소 목록을 폰에 보여 준다(저장하지 않음, 메모는 폰이 한 줄 붙인다). 제외한 앱은 목록에 없다.
@@ -48,6 +48,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct CapsuleSettings {
     pub enabled: bool,
     pub exclude: Vec<String>,
+    /// 참이면 시크릿·비공개 창과 은행·메신저로 보이는 창·주소도 읽는다. 기본 거짓(빼고 읽는다).
+    pub allow_sensitive: bool,
 }
 
 /// 처음부터 제외해 두는 앱(비밀번호 관리자). 사용자가 목록에서 지울 수 있다.
@@ -68,6 +70,7 @@ impl Default for CapsuleSettings {
         CapsuleSettings {
             enabled: false,
             exclude: default_exclude(),
+            allow_sensitive: false,
         }
     }
 }
@@ -100,6 +103,72 @@ pub fn normalize_exclude(text: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// 창 제목·실행 파일·주소에 시크릿(비공개) 탐색, 은행, 메신저로 보이는 낱말이 있는가(기본으로 읽지 않는다. 완벽한 판별은 아니다).
+pub fn looks_sensitive(title: &str, exe: &str, host: &str) -> bool {
+    const PRIVATE: [&str; 9] = [
+        "inprivate",
+        "incognito",
+        "private browsing",
+        "private window",
+        "시크릿",
+        "비공개",
+        "프라이빗",
+        "개인 정보 보호 모드",
+        "사생활 보호",
+    ];
+    const KEYWORDS: [&str; 17] = [
+        "은행",
+        "뱅킹",
+        "bank",
+        "banking",
+        "카카오톡",
+        "kakaotalk",
+        "카톡",
+        "telegram",
+        "텔레그램",
+        "whatsapp",
+        "messenger",
+        "메신저",
+        "discord",
+        "wechat",
+        "paypal",
+        "토스",
+        "증권",
+    ];
+    const EXES: [&str; 8] = [
+        "kakaotalk.exe",
+        "telegram.exe",
+        "whatsapp.exe",
+        "signal.exe",
+        "discord.exe",
+        "wechat.exe",
+        "line.exe",
+        "slack.exe",
+    ];
+    const HOSTS: [&str; 10] = [
+        "bank",
+        "kbstar",
+        "shinhan",
+        "wooribank",
+        "hanabank",
+        "nonghyup",
+        "toss.im",
+        "paypal",
+        "web.whatsapp",
+        "web.telegram",
+    ];
+    let t = title.to_lowercase();
+    let e = exe.to_lowercase();
+    let h = host.to_lowercase();
+    PRIVATE.iter().any(|k| t.contains(k))
+        || KEYWORDS.iter().any(|k| t.contains(k))
+        || EXES.contains(&e.as_str())
+        || HOSTS.iter().any(|k| h.contains(k))
+        || h.starts_with("login.")
+        || h.starts_with("accounts.")
+        || h.starts_with("auth.")
 }
 
 fn is_excluded(exe: &str, exclude: &[String]) -> bool {
@@ -246,6 +315,8 @@ pub struct Snapshot {
     pub mons: Vec<R>,
     /// 제외 앱 때문에 뺀 창 수.
     pub excluded: usize,
+    /// 시크릿·은행·메신저로 보여 뺀 수(창+주소).
+    pub sensitive: usize,
     /// 관리자 권한 창이라 건드릴 수 없어 뺀 수.
     pub elevated: usize,
     /// 브라우저 창은 있는데 주소를 알 수 없어(확장 프로그램 없음) 복원하지 못하는 수.
@@ -253,12 +324,49 @@ pub struct Snapshot {
     pub tabs_known: bool,
 }
 
-/// 제목에서 ` - Chrome`처럼 붙는 브라우저 이름 꼬리는 그대로 둔다(그냥 표시용). 여기서는 사이트 주소 정규화만 한다.
+/// 길고 뒤죽박죽인 조각(토큰·세션·문서 id)인가: 길이 20+ 영숫자/-/_ 에 글자·숫자가 섞임, 16+ 16진수, `=`로 끝나는 base64, 12+ 숫자.
+fn token_like(seg: &str) -> bool {
+    let n = seg.chars().count();
+    if n >= 12 && seg.bytes().all(|b| b.is_ascii_digit()) {
+        return true;
+    }
+    if n >= 16 && seg.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    let body = seg.trim_end_matches('=');
+    let ok = body
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+'));
+    if !ok {
+        return false;
+    }
+    let has_d = body.bytes().any(|b| b.is_ascii_digit());
+    let has_a = body.bytes().any(|b| b.is_ascii_alphabetic());
+    (n >= 20 && has_d && has_a) || (seg.ends_with('=') && n >= 12)
+}
+
+/// `host/path`에서 토큰처럼 보이는 조각부터 뒤를 버린다(`?`·`#` 뒤는 처음부터 없다).
+fn strip_token_path(hp: &str) -> String {
+    let mut parts = hp.trim().split('/');
+    let host = parts.next().unwrap_or("");
+    let mut out = host.to_string();
+    for seg in parts {
+        if token_like(seg) {
+            break;
+        }
+        out.push('/');
+        out.push_str(seg);
+    }
+    out
+}
+
+/// 사이트 주소 정규화: `?`·`#`이 있으면 버리고, 토큰처럼 보이는 경로 조각은 그 뒤까지 잘라 낸다.
 fn site_url(hostpath: &str) -> Option<String> {
     let h = hostpath.trim();
     if h.is_empty() || h.contains(['?', '#', ' ']) || h.chars().any(|c| c.is_control()) {
         return None;
     }
+    let h = strip_token_path(h);
     let url = format!("https://{h}");
     lb_core::page_handoff::validate_url(&url).ok()?;
     Some(url)
@@ -270,6 +378,7 @@ pub fn build_snapshot(
     tabs: Option<&[(String, String)]>,
     mons: &[R],
     exclude: &[String],
+    allow_sensitive: bool,
 ) -> Snapshot {
     let mut s = Snapshot {
         mons: mons.to_vec(),
@@ -294,6 +403,10 @@ pub fn build_snapshot(
         }
         if w.elevated {
             s.elevated += 1;
+            continue;
+        }
+        if !allow_sensitive && looks_sensitive(&w.title, &w.exe, "") {
+            s.sensitive += 1;
             continue;
         }
         let browser = is_browser(&w.exe);
@@ -336,12 +449,22 @@ pub fn build_snapshot(
             let mut seen: HashSet<String> = HashSet::new();
             for (title, hp) in t {
                 let Some(url) = site_url(hp) else { continue };
+                if !allow_sensitive
+                    && looks_sensitive(title, "", url.trim_start_matches("https://"))
+                {
+                    s.sensitive += 1;
+                    continue;
+                }
                 if !seen.insert(url.clone()) || s.steps.len() >= MAX_STEPS / 2 {
                     continue;
                 }
                 s.items.push(Item {
                     kind: "site",
-                    text: format!("{} ({})", clean(title, 60), hp),
+                    text: format!(
+                        "{} ({})",
+                        clean(title, 60),
+                        url.trim_start_matches("https://")
+                    ),
                     exe: String::new(),
                     restore: "새 탭으로 다시 열어요(?뒤 주소·로그인 상태는 복원 안 돼요)",
                 });
@@ -594,6 +717,10 @@ struct Run {
     ask_since: Option<Instant>,
     ask_sent: bool,
     gen: u64,
+    /// 사이트를 열기 전 노트북에서 받을 확인(열 주소 목록). `Some`이면 확인이 올 때까지 아무것도 열지 않는다.
+    confirm: Option<Vec<String>>,
+    confirm_since: Instant,
+    confirm_sent: bool,
 }
 
 pub struct CapsuleService {
@@ -653,6 +780,12 @@ fn coverage(s: &Snapshot) -> Vec<String> {
     }
     if s.excluded > 0 {
         v.push(format!("제외 앱 창 {}개는 뺐어요", s.excluded));
+    }
+    if s.sensitive > 0 {
+        v.push(format!(
+            "시크릿·비공개 창, 은행·메신저로 보이는 창·주소 {}개는 뺐어요",
+            s.sensitive
+        ));
     }
     if s.elevated > 0 {
         v.push(format!(
@@ -731,6 +864,9 @@ impl CapsuleService {
             "exclude": s.exclude,
             "count": lock(&self.list).len(),
             "running": lock(&self.run).as_ref().map(|r| r.name.clone()),
+            "confirm": lock(&self.run).as_ref().and_then(|r| {
+                r.confirm.as_ref().map(|u| json!({"name": r.name, "urls": u}))
+            }),
         })
     }
 
@@ -869,13 +1005,17 @@ impl CapsuleService {
     }
 
     fn take_snapshot(&self) -> Snapshot {
-        let ex = lock(&self.settings).exclude.clone();
+        let (ex, allow) = {
+            let g = lock(&self.settings);
+            (g.exclude.clone(), g.allow_sensitive)
+        };
         let tabs = self.os.tabs();
         build_snapshot(
             &self.os.windows(),
             tabs.as_deref(),
             &self.os.monitors(),
             &ex,
+            allow,
         )
     }
 
@@ -1053,6 +1193,19 @@ impl CapsuleService {
                 ask_since: None,
                 ask_sent: false,
                 gen,
+                confirm: {
+                    let urls: Vec<String> = c
+                        .steps
+                        .iter()
+                        .filter_map(|s| match s {
+                            Step::Url { url } => Some(url.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    (!urls.is_empty()).then_some(urls)
+                },
+                confirm_since: Instant::now(),
+                confirm_sent: false,
             });
         }
         self.reply(
@@ -1087,6 +1240,31 @@ impl CapsuleService {
         }
     }
 
+    /// 노트북 화면의 확인 창 답: 열 주소 목록을 보고 `allow`면 복원을 이어가고, 아니면 멈춘다.
+    pub fn confirm_open(&self, allow: bool) -> bool {
+        let known = {
+            let mut g = lock(&self.run);
+            match g.as_mut() {
+                Some(r) if r.confirm.is_some() => {
+                    if allow {
+                        r.confirm = None;
+                    }
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !known {
+            return false;
+        }
+        if !allow {
+            self.stop_run("노트북에서 사이트 열기를 허락하지 않아 멈췄어요.");
+        } else if self.inline.load(Ordering::SeqCst) {
+            while self.pump() {}
+        }
+        true
+    }
+
     /// 노트북 화면의 [정지] 버튼.
     pub fn stop(&self) {
         self.stop_run("노트북에서 멈췄어요.");
@@ -1105,6 +1283,29 @@ impl CapsuleService {
         let Some(run) = g.as_mut() else {
             return false;
         };
+        if run.confirm.is_some() {
+            // 저장된 주소를 여는 일은 노트북 앞에서 한 번 확인받은 뒤에만 한다(폰 쪽 요청만으로는 열지 않는다).
+            let (idx, total) = (run.runner.index(), run.runner.total());
+            if run.confirm_since.elapsed() > ASK_TTL {
+                let e = json!({"ev": "run", "state": "stopped", "name": run.name,
+                    "msg": "노트북에서 확인하지 않아 멈췄어요.", "idx": idx, "total": total});
+                let d = run.device.clone();
+                *g = None;
+                drop_lock(g);
+                self.send(&d, e);
+                return false;
+            }
+            if !run.confirm_sent {
+                run.confirm_sent = true;
+                let n = run.confirm.as_ref().map_or(0, Vec::len);
+                let e = json!({"ev": "run", "state": "running", "name": run.name,
+                    "msg": format!("노트북에서 사이트 {n}개를 열어도 되는지 확인을 기다려요."), "idx": idx, "total": total});
+                let d = run.device.clone();
+                drop_lock(g);
+                self.send(&d, e);
+            }
+            return !self.inline.load(Ordering::SeqCst);
+        }
         let p = run.runner.step(&*self.os);
         let (idx, total) = (run.runner.index(), run.runner.total());
         let ev = |state: &str, msg: &str, name: &str| json!({"ev": "run", "state": state, "name": name, "msg": msg, "idx": idx, "total": total});

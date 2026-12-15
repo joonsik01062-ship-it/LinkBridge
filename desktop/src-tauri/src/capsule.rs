@@ -78,6 +78,21 @@ impl CapsuleOs for OsCapsule {
     }
 }
 
+/// 소유자만 읽고 쓰게(가능한 OS에서) 파일을 쓴다. Windows는 사용자 폴더(AppData)의 기본 접근 권한을 따른다.
+fn write_private(p: &std::path::Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o.open(p)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
 /// 앱 데이터 폴더의 한 파일(`capsules.json`). 임시 파일에 쓴 뒤 바꿔치기해 중간에 꺼져도 깨지지 않는다.
 struct FileStore(PathBuf);
 
@@ -91,7 +106,7 @@ impl CapsuleStore for FileStore {
             .0
             .parent()
             .is_none_or(|d| std::fs::create_dir_all(d).is_ok())
-            && std::fs::write(&tmp, text).is_ok()
+            && write_private(&tmp, text).is_ok()
             && std::fs::rename(&tmp, &self.0).is_ok();
         if !ok {
             let _ = std::fs::remove_file(&tmp);
@@ -146,4 +161,10 @@ pub fn capsule_set_exclude(app: tauri::State<PairApp>, text: String) -> Vec<Stri
 #[tauri::command]
 pub fn capsule_stop(app: tauri::State<PairApp>) {
     app.capsule.stop();
+}
+
+/// 노트북 화면의 복원 확인 창 답(열 사이트 목록을 보고 허락/거절).
+#[tauri::command]
+pub fn capsule_confirm(app: tauri::State<PairApp>, allow: bool) -> bool {
+    app.capsule.confirm_open(allow)
 }
