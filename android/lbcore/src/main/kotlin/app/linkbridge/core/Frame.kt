@@ -38,6 +38,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     LAYOUT_LIST_REQUEST(0x0603), LAYOUT_LIST(0x0604), LAYOUT_APPLY(0x0605), LAYOUT_RESULT(0x0606), LAYOUT_UNDO(0x0607),
     // 규격 2.20: 제작팀 B(노트북 지킴이·상태), 0x0A00~0x0AFF, 직접 연결만.
     GUARD_CMD(0x0A01), GUARD_STATE(0x0A02), WATCH_CMD(0x0A11), WATCH_STATE(0x0A12), PERF_CMD(0x0A21), PERF_STATE(0x0A22), POWER_CMD(0x0A31), POWER_STATE(0x0A32), RESCUE_DATA(0x0A33), FOCUS_STATE(0x0A41), FOCUS_CTL(0x0A42), APPROVAL_REQUEST(0x0A51), APPROVAL_DECISION(0x0A52), APPROVAL_CANCEL(0x0A53), SCHED_CMD(0x0A61), SCHED_STATE(0x0A62),
+    // 규격 2.21: 글과 명령 실행(폰이 친 명령을 노트북이 실행). 0x0D01~0x0D02, 직접 연결만, `features`에 `cmd`.
+    CMD_REQ(0x0D01), CMD_STATE(0x0D02),
     // 규격 2.9: 웹 조작(브라우저 확장). 직접 연결에서만, `features`에 `web`.
     WEB_TABS_REQUEST(0x0701), WEB_TABS(0x0702), WEB_CMD(0x0703), WEB_RESULT(0x0704),
     // 규격 2.11: 빠른 전달(글·서명 그림을 노트북으로). 직접 연결에서만, `features`에 `quick_file`·`quick_clip`.

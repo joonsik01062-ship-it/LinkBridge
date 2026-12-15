@@ -53,6 +53,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         val need = when {
             className.endsWith("LayoutActivity") -> "layout"
             className.endsWith("WebControlActivity") -> "web"
+            className.endsWith("CmdActivity") -> "cmd"
             className.endsWith("TouchpadActivity") -> "remote_control"
             else -> return true
         }
@@ -202,6 +203,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스로 이동", "app.linkbridge.TouchpadActivity"),
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
+            DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", "app.linkbridge.CmdActivity"),
             DialAction.Run("quit", "연결\n끊기", "노트북과 연결 끊기") { ScreenViewer.stop() },
         )
         // 노트북이 받지 않는 키 조합과, 아직 없는 화면으로 가는 항목은 뺀다(눌러도 아무 일 없는 항목 금지).

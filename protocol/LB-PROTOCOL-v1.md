@@ -587,6 +587,25 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - 지문 열쇠: 요청은 30초 뒤 만료되고(노트북이 `APPROVAL_CANCEL(expired)`), 요청을 받은 기기의 답만 **한 번** 받는다(상태가 바뀐 번호의 답·옛 번호의 답은 무시). 승인된 경우에만 노트북이 등록해 둔 동작을 실행한다(거절·만료·취소·폰 연결 없음·지문 열쇠 허용 꺼짐이면 실행하지 않는다). 동시 대기는 1개(폰이 한 번에 하나만 보여 줌). 노트북 앱에서 **동작마다** 고르는 "폰 지문 승인 필요"(기본 꺼짐): 폰의 프로그램 종료 요청(`kill`)·안전 금고 복원(`vault_restore`)·통합 입력 시작(`uni_start`)·폰이 보낸 글/서명 받기(`quick_receive`, QUICK_SEND 전체)·지킴이 해제(`guard_off`, `disarm`). 승인 때문에 실행하지 못했으면 폰의 해당 요청(`PERF_STATE`·`GUARD_STATE`의 `error`, `QUICK_RESULT`·`VAULT_RESTORE_RESULT`의 `status`)에 `denied`·`approval_expired`·`approval_cancelled`·`approval_no_phone`·`approval_off`·`approval_busy`로 이유를 답한다. 승인을 기다리는 동안 노트북은 `QUICK_RESULT`/`VAULT_RESTORE_RESULT`에 `status:"approval_wait"`를 한 번 보내고, 폰은 대기 시간을 늘린다. 노트북은 승인 기록(시각·동작·결과, 내용 제외) 최근 50개를 화면에 보이고, 폰도 자기 기록 50개를 보인다.
 
 
+### 2.21 글과 명령 실행: 폰이 친 명령을 노트북이 실행 (직접 연결만; 번호 0x0D01~0x0D02)
+폰에서 친 한 줄 명령(또는 안전한 내장 동작·미리 등록한 명령)을 노트북이 실행하고 결과를 돌려준다. **가장 위험한 기능**이라 `LAN_ONLY`(중계 금지; 노트북은 중계 엔진 처리기에 연결하지 않는다)이고, mTLS로 인증된 등록 기기만 보낼 수 있으며, `features`에 `cmd`(스위치가 꺼져 있어도 광고; 꺼져 있으면 모든 요청에 `disabled`).
+
+| 유형 | 방향 | 본문 |
+|---|---|---|
+| CMD_REQ (0x0D01) | 폰 -> 노트북 | `req`(요청마다 새 번호, 8~64자 영문·숫자·`_-`), `kind`: `run`(`text`: 자유 명령 한 줄), `safe`(`action`: `open_url`(`arg`=주소)·`lock`·`volume_up`·`volume_down`·`volume_mute`·`registered`(`arg`=등록 번호)), `list`(방식·등록 목록 확인), `cancel`(`target`=멈출 요청 번호) |
+| CMD_STATE (0x0D02) | 노트북 -> 폰 | `req`(번호가 잘못된 요청의 오류는 `null`), `status`: `approval_wait`(`secs`, `danger`), `running`, `done`(`exit`(시간 초과·취소면 `null`), `out`(앞 8 KiB), `truncated`, `timed_out`, `cancelled`, `ms`), `list`(`mode`: `free`·`safe`, `via`, `max_chars`, `timeout_s`, `shell`, `busy`, `registered`: `[{id, name}]`), `cancel_ok`, `error`(`error` 코드, `message`) |
+
+오류 코드: `disabled`·`bad_request`·`empty`·`too_long`·`multi_line`·`bad_chars`·`replay`·`rate_limited`·`busy`·`mode_denied`·`unsupported`·`not_found`·`bad_url`·`unknown_action`·`denied`·`approval_expired`·`approval_cancelled`·`approval_off`·`approval_busy`·`phone_too_long`·`elevated`·`spawn_failed`·`cancelled`.
+
+**규칙**
+- 허용 스위치(노트북 앱, 기본 꺼짐, 켤 때 위험 설명 확인 창). 끄면 대기 중인 승인은 거절하고 실행 중인 명령은 멈춘다.
+- 방식 두 가지(노트북 설정): **자유 명령 + 승인(기본)**은 `run`을 플랫폼 셸(Windows `cmd /d /s /c` 또는 `powershell -NoProfile -NonInteractive`, 그 밖 `/bin/sh -c`)로 실행하되 매번 승인이 있어야 한다. **안전형**은 `run`을 `mode_denied`로 거절하고, 내장 동작과 노트북에 미리 등록한 프로그램(프로그램+인자를 **셸 없이** 그대로 실행; 폰은 번호만 보내며 인자를 바꿀 수 없다)만 실행하며 승인은 묻지 않는다(등록이 승인). 내장·등록 동작은 두 방식 모두에서 쓸 수 있다.
+- 승인 방법(자유 명령): 노트북 확인 창(명령 전체가 보임, 60초 뒤 거절)·폰 지문 열쇠(0x0A51 `APPROVAL_REQUEST`, `action:"cmd"`, 상세에 명령 앞 150자와 총 글자 수)·둘 중 먼저. 150자를 넘는 명령은 폰 승인으로 받지 않는다(`phone_too_long`/노트북 확인 창만). 위험 패턴(포맷·`rm -r`·`del /s`·`shutdown`·`reg delete`·`sudo`·내려받아 바로 실행 등)은 **노트북 확인 창에서 위험 확인 칸을 한 번 더 체크**해야 하고 폰 승인만으로는 통과하지 않는다. 이 목록은 과속방지턱일 뿐 샌드박스가 아니다(스크립트 파일·변수·인코딩된 명령은 못 막는다).
+- 검사: `req`는 기기마다 한 번만(중복은 `replay`, 1시간·2048개 기억), 요청 분당 30회·실행 시작(`run`·`safe`) 분당 6회(기기마다), 한 번에 하나(`busy`), 명령 한 줄 2000자 이하·줄바꿈 금지·제어문자와 방향 조작 문자(U+202A~202E, 2066~2069, 200B~200F, FEFF) 금지, 주소는 `http(s)`·공백/따옴표/사용자정보 없음.
+- 실행: 표준입력 없음, 시간 제한(기본 30초, 설정 3~120; 넘거나 취소하면 하위 프로세스까지 종료), 표준출력·표준오류를 합쳐 앞 8 KiB만(`truncated`), 제어문자는 공백으로, 관리자(root) 권한으로 돌고 있으면 실행하지 않는다(`elevated`).
+- 노트북 화면: 실행 중 표시와 [멈추기], 감사 기록(시각·기기 이름·종류·명령 SHA-256 앞 8바이트·명령 앞 80자·결과; 노트북 앱 데이터에 저장, 최근 200개). 폰은 명령 글과 한 줄 결과를 최근 20개만 저장하고 출력은 저장하지 않는다.
+- 승인 중 요청 번호로 `cancel`하면 승인 대기가 거절되고, 실행 중이면 멈춘다(요청한 기기만).
+
 ---
 
 ## 3. 기기 검색 (같은 Wi-Fi)

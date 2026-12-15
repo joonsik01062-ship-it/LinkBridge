@@ -49,5 +49,9 @@ fun ToolsScreen() {
         // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
         app.linkbridge.ui.tools.UniInputCard()
         // ── /구역 E
+
+        // ── 구역 F: 글과 명령 (폰이 친 명령을 노트북이 실행, 규격 2.21)
+        app.linkbridge.ui.tools.CmdCard()
+        // ── /구역 F
     }
 }
