@@ -9,6 +9,8 @@ pub fn vk_for(name: &str) -> Option<u16> {
             'a'..='z' => Some(c.to_ascii_uppercase() as u16),
             'A'..='Z' | '0'..='9' => Some(c as u16),
             ' ' => Some(0x20),
+            '=' => Some(0xBB), // VK_OEM_PLUS (Ctrl+= 확대)
+            '-' => Some(0xBD), // VK_OEM_MINUS (Ctrl+- 축소)
             _ => None,
         };
     }
@@ -83,6 +85,8 @@ mod tests {
         assert_eq!(vk_for("Enter"), Some(0x0D));
         assert_eq!(vk_for("Escape"), Some(0x1B));
         assert_eq!(vk_for("a"), Some(0x41));
+        assert_eq!(vk_for("="), Some(0xBB));
+        assert_eq!(vk_for("-"), Some(0xBD));
         assert_eq!(vk_for("Z"), Some(0x5A));
         assert_eq!(vk_for("5"), Some(0x35));
         assert_eq!(vk_for("F1"), Some(0x70));
