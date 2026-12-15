@@ -1,0 +1,275 @@
+package app.linkbridge.ui
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import app.linkbridge.core.FtDir
+import app.linkbridge.core.FtEngine
+import app.linkbridge.core.FtOut
+import app.linkbridge.core.FtPoint
+import app.linkbridge.core.FtProximity
+import app.linkbridge.core.FtShakeMap
+import app.linkbridge.core.FtSwipe3Map
+import app.linkbridge.core.FtTiltMode
+import app.linkbridge.core.Json
+
+/**
+ * 미래 터치 모드(핸드폰 마우스 화면 위): 판단은 lbcore 의 [FtEngine] 이 하고, 여기서는 센서·카메라·화면 효과·진동만 잇는다.
+ * 기본 꺼짐. 켜면 항상 **잠금**으로 시작하고, 잠긴 동안은 터치패드도 멈춘다(주머니 속 오작동 방지). 센서·카메라는 잠금이 풀린 동안만 켠다.
+ * 화면을 떠나면(onPause/onStop/창 포커스 잃음) 잠그고 센서·카메라를 모두 푼다.
+ */
+class FutureTouch(
+    private val act: Activity,
+    private val prefs: SharedPreferences,
+    private val rotation: () -> Int,
+    private val send: (List<Json.Obj>) -> Unit,
+    private val onChanged: () -> Unit,
+) : SensorEventListener {
+    private val main = Handler(Looper.getMainLooper())
+    private val d = act.resources.displayMetrics.density
+    private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, act.resources.displayMetrics)
+    private val engine = FtEngine(slopPx = 10f * d)
+    private val sm = act.getSystemService(SensorManager::class.java)
+    private val accel: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val prox: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    private var sensing = false
+    val overlay = FutureOverlayView(act)
+    private lateinit var lockBtn: TextView
+    private lateinit var camChip: TextView
+    private lateinit var legend: LinearLayout
+    private lateinit var legendText: TextView
+    private lateinit var swipeBtn: Button
+    private lateinit var shakeBtn: Button
+    private var cam: MotionCamera? = null
+    private var camWanted = false
+    private var focused = true
+    /** 우리 안내창·권한창이 떠 있는 동안은 창 포커스를 잃어도 잠그지 않는다(센서만 잠시 푼다). */
+    private var ownDialog = false
+    var hapticOn = true
+    private val tickRun = object : Runnable { override fun run() { apply(engine.tick(SystemClock.uptimeMillis())); if (engine.enabled) main.postDelayed(this, 5000) } }
+
+    val enabled: Boolean get() = engine.enabled
+    val locked: Boolean get() = engine.enabled && engine.locked
+    /** 터치패드가 두 손가락 스크롤·우클릭을 하지 않아야 할 때(확대·축소 중 또는 방사형 메뉴 중). */
+    val suppressTwoFinger: Boolean get() = engine.enabled && (engine.touch.pinchLocked || engine.touch.radialOpen)
+    val hasAccel: Boolean get() = accel != null
+    val cameraSupported: Boolean get() = act.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) && (cam ?: makeCam()).available()
+    val cameraOn: Boolean get() = cam?.running == true
+    val sensitivity: Int get() = engine.sensitivity
+    val tiltMode: FtTiltMode get() = engine.tilt.mode
+
+    init {
+        engine.sensitivity = prefs.getInt("ft_sens", 3)
+        engine.tilt.mode = FtTiltMode.values()[prefs.getInt("ft_tilt", 0).coerceIn(0, 2)].let { if (accel == null) FtTiltMode.OFF else it }
+        engine.swipe3 = FtSwipe3Map.values()[prefs.getInt("ft_swipe3", 0).coerceIn(0, 1)]
+        engine.shakeMap = FtShakeMap.values()[prefs.getInt("ft_shake", 0).coerceIn(0, 1)]
+    }
+
+    private fun makeCam(): MotionCamera = MotionCamera(act, { when (rotation()) { 1 -> 90; 2 -> 180; 3 -> 270; else -> 0 } }, { dir -> apply(engine.onHandSwipe(dir)) }) { msg ->
+        camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged()
+    }.also { cam = it }
+
+    /** 화면 트리에 효과 층·잠금 줄·카메라 표시·도움말 패널을 붙인다. */
+    fun attach(root: FrameLayout) {
+        root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        lockBtn = TextView(act).apply {
+            textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; visibility = View.GONE
+            setPadding(dp(18f).toInt(), dp(10f).toInt(), dp(18f).toInt(), dp(10f).toInt())
+            setBackgroundColor(0xCC8E0000.toInt()); minimumHeight = dp(48f).toInt()
+            text = "잠김 · 여기를 길게 눌러 해제 (또는 두 손가락 길게)"
+            contentDescription = "미래 터치 잠김. 길게 누르면 잠금이 풀려요"
+            var unlock: Runnable? = null
+            setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { unlock = Runnable { apply(engine.unlock(SystemClock.uptimeMillis())) }; main.postDelayed(unlock!!, 700); v.alpha = 0.6f }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { unlock?.let { main.removeCallbacks(it) }; v.alpha = 1f }
+                }
+                true
+            }
+        }
+        root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8f).toInt() })
+        camChip = TextView(act).apply {
+            textSize = 13f; setTextColor(Color.WHITE); visibility = View.GONE; gravity = Gravity.CENTER
+            setPadding(dp(12f).toInt(), dp(8f).toInt(), dp(12f).toInt(), dp(8f).toInt()); setBackgroundColor(0xDDB71C1C.toInt())
+            text = "● 카메라 켜짐 (간이 손 움직임) · 눌러서 끄기"
+            contentDescription = "카메라가 켜져 있어요. 누르면 꺼요"
+            setOnClickListener { setCamera(false) }
+        }
+        root.addView(camChip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12f).toInt() })
+        legendText = TextView(act).apply { setTextColor(Color.WHITE); textSize = 13f; setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(6f).toInt()) }
+        swipeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.swipe3 = engine.swipe3.next(); prefs.edit().putInt("ft_swipe3", engine.swipe3.ordinal).apply(); updateLegend() } }
+        shakeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.shakeMap = engine.shakeMap.next(); prefs.edit().putInt("ft_shake", engine.shakeMap.ordinal).apply(); updateLegend() } }
+        val close = Button(act).apply { text = "닫기"; setOnClickListener { legend.visibility = View.GONE } }
+        legend = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(0xEE06121F.toInt()); visibility = View.GONE
+            addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(close)
+        }
+        root.addView(legend, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(dp(16f).toInt(), 0, dp(16f).toInt(), 0) })
+        updateUi()
+    }
+
+    fun setEnabled(on: Boolean) {
+        if (on == engine.enabled) return
+        if (!on) { setCamera(false); legend.visibility = View.GONE; overlay.clear() }
+        apply(engine.setEnabled(on, SystemClock.uptimeMillis()))
+        if (on) { main.removeCallbacks(tickRun); main.postDelayed(tickRun, 5000); showLegend() } else main.removeCallbacks(tickRun)
+        updateUi(); onChanged()
+    }
+
+    fun cycleSensitivity() { engine.sensitivity = engine.sensitivity % 5 + 1; prefs.edit().putInt("ft_sens", engine.sensitivity).apply(); overlay.showLabel("민감도 ${engine.sensitivity}/5"); onChanged() }
+
+    fun cycleTilt() {
+        engine.tilt.mode = engine.tilt.mode.next(); engine.tilt.reset()
+        prefs.edit().putInt("ft_tilt", engine.tilt.mode.ordinal).apply()
+        overlay.showLabel("기울기: " + engine.tilt.mode.label); updateSensors(); onChanged()
+    }
+
+    fun calibrate() = apply(engine.calibrate())
+
+    fun showLegend() { updateLegend(); legend.visibility = View.VISIBLE }
+
+    /** 터치패드가 받은 모든 터치를 먼저 여기로 넘긴다(소비하지 않는다). */
+    fun onPadTouch(e: MotionEvent) {
+        if (!engine.enabled) return
+        val up = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL
+        val skip = if (e.actionMasked == MotionEvent.ACTION_POINTER_UP) e.actionIndex else -1
+        val pts = ArrayList<FtPoint>()
+        if (!up) for (i in 0 until e.pointerCount) if (i != skip) pts += FtPoint(e.getPointerId(i), e.getX(i), e.getY(i))
+        overlay.setPoints(pts.map { Triple(it.id, it.x, it.y) })
+        apply(engine.onTouch(SystemClock.uptimeMillis(), pts))
+    }
+
+    private fun apply(outs: List<FtOut>) {
+        for (o in outs) when (o) {
+            is FtOut.Send -> { send(o.events); overlay.showLabel(o.label) }
+            is FtOut.Fx -> overlay.ripple(o.kind, o.x, o.y)
+            is FtOut.Haptic -> if (hapticOn) overlay.performHapticFeedback(if (o.strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP)
+            is FtOut.LockChanged -> { overlay.locked = o.locked; updateUi(); updateSensors(); updateCamera(); onChanged(); if (o.locked && o.reason != "켜짐" && o.reason != "꺼짐") overlay.showLabel("잠김 · " + o.reason) }
+            is FtOut.RadialOpen -> overlay.openRadial(o.cx, o.cy, o.items)
+            is FtOut.RadialHover -> overlay.hover(o.index)
+            FtOut.RadialClose -> overlay.closeRadial()
+            FtOut.ShowLegend -> showLegend()
+            FtOut.RequestOff -> setEnabled(false)
+            is FtOut.ConfigChanged -> { overlay.showLabel(o.what); prefs.edit().putInt("ft_tilt", engine.tilt.mode.ordinal).apply(); updateSensors(); onChanged() }
+        }
+    }
+
+    private fun updateUi() {
+        if (!::lockBtn.isInitialized) return
+        lockBtn.visibility = if (locked) View.VISIBLE else View.GONE
+        camChip.visibility = if (cameraOn) View.VISIBLE else View.GONE
+        overlay.locked = engine.locked
+    }
+
+    private fun updateLegend() {
+        val sens = "민감도 ${engine.sensitivity}/5(다이얼 [민감도]에서 바꿈)"
+        legendText.text = "미래 터치 · " + (if (engine.locked) "잠김" else "켜짐") + " · $sens\n\n" +
+            "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+= / Ctrl+-)\n" +
+            "• 세 손가락 좌우 밀기: " + (if (engine.swipe3 == FtSwipe3Map.HISTORY) "뒤로 / 앞으로 (Alt+←/→)" else "이전 / 다음 탭 (Ctrl+Shift+Tab / Ctrl+Tab)") + "\n" +
+            "• 네 손가락 모으기: 원래 크기(Ctrl+0) — 바탕화면 보기(Win+D)는 노트북이 막아서 못 써요\n" +
+            "• 네 손가락 펼치기: 전체 화면 (F11)\n" +
+            "• 기울기: " + (if (accel == null) "이 폰에는 가속도 센서가 없어요" else engine.tilt.mode.label + " (다이얼 [기울기]·방사형 메뉴에서 바꿈, [기울기 맞추기]로 기준 자세 설정)") + "\n" +
+            "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
+            "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
+            "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
+            "• 카메라: 손 움직임 방향만 봐요(손가락 인식 아님)\n" +
+            "• 1분 동안 안 만지면 자동 잠김. 끄기: 다이얼 [미래 터치]"
+        swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
+        shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
+        shakeBtn.isEnabled = accel != null
+    }
+
+    // ── 센서: 잠금이 풀리고 창이 앞에 있을 때만 ──
+    private fun updateSensors() {
+        val want = engine.enabled && !engine.locked && focused
+        if (want == sensing) return
+        if (want) {
+            sensing = true
+            accel?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            if (engine.proximityLock) prox?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        } else { sensing = false; runCatching { sm?.unregisterListener(this) } }
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        if (!sensing) return
+        when (e.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> if (e.values.size >= 3) apply(engine.onAccel(e.timestamp / 1_000_000, e.values[0], e.values[1], e.values[2], rotation()))
+            Sensor.TYPE_PROXIMITY -> if (e.values.isNotEmpty() && FtProximity.near(e.values[0], e.sensor.maximumRange)) apply(engine.onProximity(true))
+        }
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+
+    // ── 카메라(간이 손 움직임) ──
+    fun setCamera(on: Boolean) {
+        if (!on) { camWanted = false; cam?.stop(); updateUi(); onChanged(); return }
+        if (!engine.enabled || camWanted) return
+        if (!cameraSupported) { Toast.makeText(act, "이 폰에서 쓸 수 있는 카메라가 없어요", Toast.LENGTH_LONG).show(); return }
+        AlertDialog.Builder(act)
+            .setTitle("카메라 손 움직임(간이)")
+            .setMessage("앞 카메라로 손이 크게 움직이는 방향(좌·우·위·아래)만 읽어요.\n\n• 손가락·관절 인식이 아니에요. 얼굴·배경 움직임에도 반응할 수 있어요.\n• 영상은 화면에 보이지 않고 저장·전송하지 않아요.\n• 켜 있는 동안 배터리를 더 쓰고 화면 아래에 빨간 표시가 떠요.\n• 이 화면을 나가거나 잠기면 자동으로 꺼져요.")
+            .setPositiveButton("켜기") { _, _ ->
+                camWanted = true
+                if (act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { ownDialog = false; updateCamera() }
+                else act.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA) // 권한창이 닫힐 때 onPermissionResult 가 ownDialog 를 푼다
+                onChanged()
+            }
+            .setNegativeButton("취소", null).setOnDismissListener { if (!camWanted) ownDialog = false }.also { ownDialog = true }.show()
+    }
+
+    fun onPermissionResult(code: Int, granted: Boolean) {
+        if (code != REQ_CAMERA) return
+        ownDialog = false
+        if (granted) updateCamera() else { camWanted = false; Toast.makeText(act, "카메라 권한이 없어 켜지 않았어요", Toast.LENGTH_LONG).show() }
+        onChanged()
+    }
+
+    /** 카메라는 켜기를 원했고, 잠금이 풀렸고, 창이 앞에 있고, 권한이 있을 때만 돈다. */
+    private fun updateCamera() {
+        val ok = camWanted && engine.enabled && !engine.locked && focused && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val c = cam ?: if (ok) makeCam() else return
+        if (ok && !c.running) c.start() else if (!ok && c.running) c.stop()
+        updateUi()
+    }
+
+    /** 앞에 있을 때만 true. 잃으면 잠그고 센서·카메라를 푼다(전화·알림창·홈). */
+    fun onFocus(has: Boolean) {
+        focused = has
+        if (!has && !ownDialog) { apply(engine.suspend("화면을 떠나서")); overlay.clear() }
+        updateSensors(); updateCamera()
+    }
+
+    fun release() {
+        focused = false; ownDialog = false
+        camWanted = false
+        main.removeCallbacks(tickRun)
+        apply(engine.suspend("화면을 떠나서"))
+        runCatching { sm?.unregisterListener(this) }; sensing = false
+        cam?.stop()
+        overlay.clear()
+    }
+
+    companion object { const val REQ_CAMERA = 4107 }
+}

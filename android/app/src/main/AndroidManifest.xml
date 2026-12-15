@@ -19,6 +19,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 속삭임 받아쓰기(도구 탭): 사용자가 [말하기]를 누를 때만 요청한다. 인식은 폰의 음성 인식 서비스가 하고 앱은 인식된 글만 노트북에 보낸다. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 미래 터치의 카메라 손 움직임(간이): 사용자가 그 기능을 켤 때만 요청한다. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>

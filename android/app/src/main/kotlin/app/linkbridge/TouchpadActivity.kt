@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
@@ -54,6 +55,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var bar: LinearLayout
     private lateinit var air: AirMouse
     private var airOn = false
+    private lateinit var future: app.linkbridge.ui.FutureTouch
+    private var futureWasOn = false
     private var device: String? = null
 
     /** 노트북이 그 기능을 알릴 때만 다이얼에 보인다(지원 안 하는 노트북에서 세션만 끊기는 것 방지). */
@@ -80,6 +83,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         this.device = device
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         pad = PadView(this).apply { gain = speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]; hapticOn = prefs.getBoolean("haptic", true) }
+        future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
+            if (::dial.isInitialized) { if (future.enabled != futureWasOn) { futureWasOn = future.enabled; dial.setItems(buildDialItems()) } else dial.refresh() }
+        }.apply { hapticOn = pad.hapticOn }
+        pad.touchHook = { e -> future.onPadTouch(e) }
+        pad.frozen = { future.locked }
+        pad.suppressTwo = { future.suppressTwoFinger }
         air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
         air.gain = pad.gain
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
@@ -99,7 +108,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setBackgroundColor(0x553949AB); contentDescription = "공중 마우스: 누르고 있는 동안 폰을 기울이면 커서가 움직여요"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { if (pad.ready) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                    MotionEvent.ACTION_DOWN -> { if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { air.stop(); v.setBackgroundColor(0x553949AB) }
                 }
                 true
@@ -124,6 +133,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            future.attach(this)
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         applyBarSide()
@@ -190,6 +200,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
             DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 밀면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
             DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", { airOn }, { setAir(!airOn) }),
+            *futureItems(),
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
             DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { cycleSpeed() }),
@@ -200,6 +211,22 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             DialAction.Run("quit", "연결\n끊기", "노트북과 연결 끊기") { ScreenViewer.stop() },
         )
         return DialModel.filter(all, { DialMenuView.canOpen(this, it) && peerSupports(it) }, hasGyro = air.available)
+    }
+
+    /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */
+    private fun futureItems(): Array<DialAction> {
+        val l = ArrayList<DialAction>()
+        l += DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", { future.enabled }, { future.setEnabled(!future.enabled) }, keepOpen = false)
+        if (future.enabled) {
+            l += DialAction.Toggle("ft_sens", { "민감도\n" + future.sensitivity }, "미래 터치 민감도 바꾸기 (1~5)", { false }, { future.cycleSensitivity() })
+            if (future.hasAccel) {
+                l += DialAction.Toggle("ft_tilt", { "기울기\n" + future.tiltMode.label }, "기울기로 스크롤 또는 커서 (끔·스크롤·커서 순서로 바뀜)", { future.tiltMode != app.linkbridge.core.FtTiltMode.OFF }, { future.cycleTilt() })
+                if (future.tiltMode != app.linkbridge.core.FtTiltMode.OFF) l += DialAction.Run("ft_cal", "기울기\n맞추기", "지금 폰 자세를 기울기의 기준으로 맞추기") { future.calibrate() }
+            }
+            l += DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { future.showLegend() }
+            if (future.cameraSupported) l += DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "카메라 손 움직임(간이, 손가락 인식 아님): 켜면 안내가 나와요", { future.cameraOn }, { future.setCamera(!future.cameraOn) }, keepOpen = false)
+        }
+        return l.toTypedArray()
     }
 
     private fun rotateScreen() {
@@ -215,12 +242,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (::future.isInitialized) future.onFocus(hasFocus)
         if (hasFocus) hideBars()
         else { pad.cancelDrag(); air.stop() } // 전화·알림창이 위에 뜨면 눌린 버튼을 놓고 센서를 푼다.
     }
 
     override fun onPause() {
-        pad.cancelDrag(); air.stop()
+        pad.cancelDrag(); air.stop(); future.onFocus(false)
         super.onPause()
     }
 
@@ -240,7 +268,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         if (ended) return
         ended = true
         pad.ready = false
-        air.stop()
+        air.stop(); future.release()
         val msg = when (reason) {
             "user" -> null
             "busy" -> R.string.screen_end_busy
@@ -257,12 +285,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onStop() {
         super.onStop()
         // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
-        air.stop()
+        air.stop(); future.release()
         if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
     }
 
     override fun onDestroy() {
         hintFade?.let { main.removeCallbacks(it) }
+        future.release()
         if (!duplicate) {
             air.stop()
             ScreenViewer.detach(this)
@@ -270,6 +299,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             if (!ScreenViewer.active) app.linkbridge.link.HandleOverlay.sync(this)
         }
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        future.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -282,6 +316,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         /** 켜면 한 손가락 밀기가 커서 이동 대신 스크롤이 된다(길게 눌러 끌기는 꺼진다). */
         var scrollMode = false
         var hapticOn = true
+        /** 미래 터치: 모든 터치를 먼저 받아 보는 곳, 잠금(포인터 멈춤) 판정, 두 손가락 스크롤 억제 판정. */
+        var touchHook: ((MotionEvent) -> Unit)? = null
+        var frozen: () -> Boolean = { false }
+        var suppressTwo: () -> Boolean = { false }
         private var oneAcc = 0f
         private val main = Handler(Looper.getMainLooper())
         private val slop = max(10f, android.view.ViewConfiguration.get(ctx).scaledTouchSlop.toFloat())
@@ -337,6 +375,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            touchHook?.invoke(e)
+            if (frozen()) { cancelDrag(); mode = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) M.IDLE else M.IGNORE; return true }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.getTouchMajor(0) > palm) { mode = M.IGNORE; return true }
@@ -369,13 +409,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                         val a = (e.getY(0) + e.getY(1)) / 2f
                         scrollAcc += a - avgY; avgY = a
                         if (abs(a - twoStartAvgY) > slop) twoMoved = true
-                        val n = (scrollAcc / scrollStep).toInt()
+                        val n = if (suppressTwo()) 0 else (scrollAcc / scrollStep).toInt()
                         if (n != 0) { scrollAcc -= n * scrollStep; send(ScreenMessages.wheel(n)) }
                     }
                     else -> {}
                 }
                 MotionEvent.ACTION_POINTER_UP -> if (mode == M.TWO) {
-                    if (!twoMoved && e.eventTime - twoAt < 300) { send(ScreenMessages.btn('r', "click")); tap(HapticFeedbackConstants.KEYBOARD_TAP) }
+                    if (!twoMoved && e.eventTime - twoAt < 300 && !suppressTwo()) { send(ScreenMessages.btn('r', "click")); tap(HapticFeedbackConstants.KEYBOARD_TAP) }
                     mode = M.IGNORE
                 }
                 MotionEvent.ACTION_UP -> {
