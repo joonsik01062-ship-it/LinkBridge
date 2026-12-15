@@ -247,7 +247,7 @@ class CapsuleMessagesTest {
         val ev = CapsuleMessages.parseState("""{"ev":"run","state":"asking","name":"과제","msg":"계속할까요?","idx":2,"total":5}""".toByteArray())!!
         assertEquals("asking", ev.run!!.state)
         val bad = CapsuleMessages.parseState("""{"req":"k","cmd":"list","ok":false,"error":"disabled"}""".toByteArray())!!
-        assertFalse(bad.ok); assertTrue("켜야" in CapsuleMessages.errorText(bad.error))
+        assertFalse(bad.ok); assertTrue("스위치" in CapsuleMessages.errorText(bad.error) && "켜 주세요" in CapsuleMessages.errorText(bad.error))
         assertNull(CapsuleMessages.parseState("not json".toByteArray()))
     }
 
