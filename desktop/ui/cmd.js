@@ -74,6 +74,7 @@
   const mTitle = el("div", { className: "hd", textContent: "폰이 이 명령을 실행하려고 해요" });
   const mWho = el("p", { className: "note" });
   const mCmd = el("pre", { style: "white-space:pre-wrap;word-break:break-all;max-height:30vh;overflow:auto;background:var(--bg2);padding:8px;margin:8px 0" });
+  const mNotice = el("p", { className: "note warn", textContent: "※ '위험 표시'는 흔한 위험 모양만 걸러 주는 과속방지턱일 뿐이에요. 표시가 없어도 안전하다는 뜻이 아니니, 위 내용을 끝까지 직접 읽고 실행하세요." });
   const mDanger = el("p", { className: "note warn" });
   const dangerChk = el("input", { type: "checkbox" });
   const dangerRow = el("label", { className: "switch-row" }, [dangerChk, el("span", { className: "switch-label", textContent: "위험할 수 있는 것을 알고 실행해요" })]);
@@ -81,7 +82,7 @@
   const okBtn = el("button", { textContent: "실행" });
   const noBtn = el("button", { className: "secondary", textContent: "거절" });
   const mErr = el("p", { className: "note warn", role: "alert" });
-  modal.append(mTitle, mWho, mCmd, mDanger, dangerRow, mLeft, el("div", {}, [okBtn, " ", noBtn]), mErr);
+  modal.append(mTitle, mWho, mCmd, mNotice, mDanger, dangerRow, mLeft, el("div", {}, [okBtn, " ", noBtn]), mErr);
   document.body.append(modal);
   let modalReq = "";
 
@@ -169,6 +170,7 @@
       if (st.pending) {
         if (modalReq !== st.pending.req) {
           modalReq = st.pending.req; dangerChk.checked = false; mErr.textContent = "";
+          mTitle.textContent = st.pending.kind === "safe:open_url" ? "폰이 이 주소를 노트북에서 열려고 해요" : (st.pending.kind === "free" ? "폰이 이 명령을 실행하려고 해요" : "폰이 이 동작을 하려고 해요");
           mWho.textContent = `기기: ${st.pending.device}`;
           mCmd.textContent = st.pending.text;
           mDanger.textContent = st.pending.danger ? "위험해 보여요: " + st.pending.danger + ". 아래 칸을 체크해야 실행할 수 있어요." : "";

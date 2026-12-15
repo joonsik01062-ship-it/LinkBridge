@@ -301,6 +301,24 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "C:\\Windows\\System32\\shutdown.exe /r",
         "taskkill /f /im app.exe",
         ":(){ :|:& };:",
+        // 가리기: 따옴표·캐럿·백틱·여러 공백·대소문자
+        "\"del\" /S /Q x",
+        "d^el /s /q x",
+        "Rem`ove-Item x -Recurse",
+        "RM    -RF   /",
+        "rm   -f  a.txt",
+        "del *.*",
+        "find . -name x -delete",
+        "find / -exec rm {} ;",
+        "git clean -fdx",
+        "git reset --hard HEAD~3",
+        "git push --force origin main",
+        "mv a.txt b.txt",
+        "move /y a b",
+        "schtasks /create /tn x /tr calc",
+        "echo hi > C:\\Users\\a\\notes.txt",
+        "echo pwn>~/.bashrc",
+        "set-content x.txt hello",
     ] {
         assert!(danger_reason(c).is_some(), "위험으로 잡아야 함: {c}");
     }
@@ -314,6 +332,11 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "del a.txt",
         "git status",
         "ping 127.0.0.1",
+        "echo hi >> log.txt",
+        "dir > nul",
+        "ping x 2>&1",
+        "git log --oneline",
+        "echo a > /dev/null",
     ] {
         assert!(danger_reason(c).is_none(), "평범한 명령: {c}");
     }
@@ -576,7 +599,12 @@ fn safe_mode_runs_registered_without_a_shell_and_without_approval() {
 #[test]
 fn safe_builtin_actions() {
     let r = rig(Mode::Safe, Via::Laptop);
+    // 주소 열기는 안전형에서도 노트북 승인을 거친다(승인 전에는 열리지 않는다).
     safe_req(&r, "req00001", "open_url", "https://example.com/x");
+    assert!(lock(&r.os.urls).is_empty());
+    assert_eq!(r.cap.statuses("req00001"), ["approval_wait"]);
+    assert_eq!(r.svc.view().pending.unwrap().kind, "safe:open_url");
+    r.svc.laptop_decide("req00001", true, false).unwrap();
     assert_eq!(*lock(&r.os.urls), ["https://example.com/x"]);
     safe_req(&r, "req00002", "open_url", "javascript:alert(1)");
     assert_eq!(r.cap.statuses("req00002"), ["error:bad_url"]);
@@ -595,8 +623,23 @@ fn safe_builtin_actions() {
         "내장 동작은 프로세스를 만들지 않는다"
     );
     // 내장 동작도 감사 기록에 남는다.
-    assert!(r.svc.view().audit.len() >= 5);
+    assert!(r.svc.view().audit.len() >= 4);
     assert!(lock(&r2.os.runs).is_empty());
+}
+
+#[test]
+fn free_mode_routes_safe_actions_through_approval() {
+    let r = rig(Mode::Free, Via::Laptop);
+    safe_req(&r, "req00001", "lock", "");
+    assert_eq!(r.os.locks.load(Ordering::SeqCst), 0, "승인 전에는 실행하지 않는다");
+    assert_eq!(r.cap.statuses("req00001"), ["approval_wait"]);
+    // 거절하면 실행되지 않는다
+    r.svc.laptop_decide("req00001", false, false).unwrap();
+    assert_eq!(r.os.locks.load(Ordering::SeqCst), 0);
+    safe_req(&r, "req00002", "open_url", "https://example.com/");
+    assert!(lock(&r.os.urls).is_empty());
+    r.svc.laptop_decide("req00002", true, false).unwrap();
+    assert_eq!(*lock(&r.os.urls), ["https://example.com/"]);
 }
 
 #[test]

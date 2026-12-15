@@ -214,10 +214,52 @@ pub fn valid_url(u: &str) -> bool {
     !authority.is_empty() && !authority.contains('@') && !authority.starts_with('.')
 }
 
+/// 폰 승인 창 끝에 항상 붙이는 안내(위험 표시는 참고용이라는 것).
+pub const PHONE_NOTICE: &str = " ※ 위험 표시는 참고용 과속방지턱이에요. 표시가 없어도 안전하다는 뜻이 아니니 전체 명령을 읽고 승인하세요.";
+
+/// 위험 검사 전에 흔한 가리기를 걷어 낸다: 소문자, 따옴표·캐럿(^)·백틱 제거(`"del" /s`, `d^el`, `Rem`ove-Item`), 공백 뭉치기.
+pub fn normalize_cmd(text: &str) -> String {
+    let stripped: String = text
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '^' | '`'))
+        .collect();
+    stripped
+        .to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `>`로 파일을 덮어쓰는 모양인가(`>>`·`2>&1`·`>nul`·`>/dev/null`은 제외).
+fn overwrites_file(low: &str) -> bool {
+    let b: Vec<char> = low.chars().collect();
+    for (i, &c) in b.iter().enumerate() {
+        if c != '>' {
+            continue;
+        }
+        if i > 0 && b[i - 1] == '>' {
+            continue;
+        }
+        if b.get(i + 1).is_some_and(|n| *n == '>' || *n == '&') {
+            continue;
+        }
+        let target: String = b[i + 1..]
+            .iter()
+            .skip_while(|c| c.is_whitespace())
+            .take_while(|c| !c.is_whitespace() && !";&|".contains(**c))
+            .collect();
+        if target.is_empty() || matches!(target.as_str(), "nul" | "$null" | "/dev/null" | "/dev/stderr" | "/dev/stdout") {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
 /// 위험해 보이는 명령인가. **과속방지턱일 뿐 샌드박스가 아니다**: 변형·간접 실행(스크립트 파일, 환경 변수, 인코딩된 명령)은 못 막는다.
 /// 걸리면 이유를 돌려주고, 승인 창에서 한 번 더 명시적으로 확인해야 한다.
 pub fn danger_reason(text: &str) -> Option<&'static str> {
-    let low = text.to_lowercase();
+    let low = normalize_cmd(text);
     let toks: Vec<&str> = low
         .split(|c: char| c.is_whitespace() || ";&|()<>`\"'".contains(c))
         .filter(|t| !t.is_empty())
@@ -246,20 +288,53 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
                 return Some("디스크·복구 지점을 지우거나 포맷할 수 있어요");
             }
             t2 if t2.starts_with("mkfs") => return Some("디스크를 포맷할 수 있어요"),
-            "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f")) => {
+            "del" | "erase" | "rm" | "remove-item" | "ri" | "unlink" | "rmdir" | "rd"
+                if flags(&|a| a.contains('*') || a == "." || a == "/" || a == "~") =>
+            {
+                return Some("여러 파일을 한꺼번에 지울 수 있어요(와일드카드)");
+            }
+            "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
                 return Some("파일을 통째로 지울 수 있어요(del /s 등)");
+            }
+            "find" if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") => {
+                return Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)");
+            }
+            "git"
+                if (rest.first() == Some(&"clean"))
+                    || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
+                    || (rest.first() == Some(&"push")
+                        && flags(&|a| a == "--force" || a == "-f" || a.starts_with("--force-"))) =>
+            {
+                return Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)");
+            }
+            "mv" | "move" | "ren" | "rename" | "robocopy"
+                if t != "robocopy"
+                    || flags(&|a| matches!(a, "/mir" | "/purge" | "/move" | "/mov")) =>
+            {
+                return Some("파일을 옮기거나 덮어쓸 수 있어요(mv/move/copy)");
+            }
+            "schtasks" | "crontab"
+                if flags(&|a| matches!(a, "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e")) =>
+            {
+                return Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)");
+            }
+            "set-content" | "out-file" | "clear-content" | "add-content" | "new-item" | "tee"
+                if t != "tee" || !flags(&|a| a == "-a" || a == "--append") =>
+            {
+                return Some("파일을 덮어쓰거나 만들 수 있어요");
             }
             "rd" | "rmdir" if flags(&|a| a == "/s" || a.starts_with("/s")) => {
                 return Some("폴더를 통째로 지울 수 있어요(rd /s)");
             }
             "rm" if flags(&|a| {
                 a == "--recursive"
-                    || a == "-rf"
-                    || a == "-fr"
-                    || (a.starts_with('-') && !a.starts_with("--") && a.contains('r'))
+                    || a == "--force"
+                    || (a.starts_with('-')
+                        && !a.starts_with("--")
+                        && (a.contains('r') || a.contains('f')))
             }) =>
             {
-                return Some("폴더를 통째로 지울 수 있어요(rm -r)");
+                return Some("파일·폴더를 강제로/통째로 지울 수 있어요(rm -r/-f)");
             }
             "remove-item" | "ri" if flags(&|a| a.starts_with("-r")) => {
                 return Some("폴더를 통째로 지울 수 있어요(Remove-Item -Recurse)")
@@ -335,6 +410,9 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
             || compact.contains("downloadstring"))
     {
         return Some("내려받은 것을 바로 실행해요");
+    }
+    if overwrites_file(&low) {
+        return Some("파일을 덮어쓸 수 있어요(> 리디렉션)");
     }
     if compact.contains(":(){") {
         return Some("프로세스를 무한히 만드는 모양이에요");
@@ -585,6 +663,8 @@ pub struct PendingView {
     pub device: String,
     pub text: String,
     pub danger: Option<String>,
+    /// "free" | "safe:open_url" | "safe:lock" … (확인 창 제목용).
+    pub kind: String,
     pub secs_left: u64,
     pub via: Via,
     pub phone_waiting: bool,
@@ -778,6 +858,7 @@ impl CmdService {
                 device: self.os.device_name(&p.job.device),
                 text: p.job.text.clone(),
                 danger: p.danger.map(str::to_string),
+                kind: p.job.kind.clone(),
                 secs_left: LAPTOP_APPROVAL_SECS
                     .saturating_sub(now.saturating_duration_since(p.created).as_secs()),
                 via: p.via,
@@ -1049,7 +1130,7 @@ impl CmdService {
             let detail = {
                 let n = text.chars().count();
                 let head: String = text.chars().take(PHONE_DETAIL_CHARS).collect();
-                format!("노트북에서 실행할 명령(총 {n}자): {head}")
+                format!("노트북에서 실행할 명령(총 {n}자): {head}{PHONE_NOTICE}")
             };
             let done: Box<dyn FnOnce(Outcome) + Send> = Box::new(move |o| {
                 if let Some(s) = weak.upgrade() {
@@ -1205,11 +1286,13 @@ impl CmdService {
         let rq = json!(req);
         let action = v.get("action").and_then(Value::as_str).unwrap_or("");
         let arg = v.get("arg").and_then(Value::as_str).unwrap_or("");
-        let (timeout, registered) = {
+        let (timeout, registered, mode, via) = {
             let g = lock(&self.inner);
             (
                 Duration::from_secs(g.cfg.timeout_secs),
                 g.cfg.registered.clone(),
+                g.cfg.mode,
+                g.cfg.via,
             )
         };
         let (kind, text, plan, safe): (String, String, Option<RunPlan>, Option<SafeAct>) =
@@ -1286,6 +1369,83 @@ impl CmdService {
             plan,
             safe,
         };
+        // 승인 길: 안전형이라도 주소 열기는 늘, 자유형이면 안전형 동작도 모두 승인을 거친다
+        // (자유형은 '승인을 받고 실행'이 원칙이라, 안전형 동작이 그 길을 우회하지 못하게 한다).
+        let needs_approval = mode == Mode::Free || job.kind == "safe:open_url";
+        if needs_approval {
+            let too_long = job.text.chars().count() > PHONE_DETAIL_CHARS;
+            if via == Via::Phone && too_long {
+                self.audit_denied(device, &job.kind, &job.text, "폰 승인 전용인데 주소가 길어 거절");
+                self.reply_err(
+                    device,
+                    rq,
+                    "phone_too_long",
+                    "폰 승인 전용이라 긴 항목(150자 초과)은 받지 않아요. 노트북 승인 방식으로 바꾸거나 짧게 보내세요.",
+                );
+                return;
+            }
+            let detail = if job.kind == "safe:open_url" {
+                format!("노트북에서 열 주소: {}", job.text)
+            } else {
+                format!("노트북에서 할 동작: {}", job.text)
+            };
+            {
+                let mut g = lock(&self.inner);
+                if g.pending.is_some() || g.running.is_some() {
+                    drop(g);
+                    self.reply_err(
+                        device,
+                        rq,
+                        "busy",
+                        "다른 명령을 처리하는 중이에요. 끝난 뒤에 다시 보내 주세요.",
+                    );
+                    return;
+                }
+                g.pending = Some(Pending {
+                    job,
+                    created: Instant::now(),
+                    danger: None,
+                    via,
+                    laptop_ok: false,
+                    phone_ok: false,
+                    phone_dead: false,
+                    phone_id: None,
+                    wants_phone: via != Via::Laptop && !too_long,
+                });
+            }
+            self.send(
+                device,
+                json!({"req": rq, "status": "approval_wait", "secs": LAPTOP_APPROVAL_SECS,
+                       "message": "노트북(또는 폰 지문)에서 승인을 기다려요.", "danger": false}),
+            );
+            self.ui.attention();
+            if via != Via::Laptop && !too_long {
+                let weak = self.weak.clone();
+                let rq2 = req.clone();
+                let done: Box<dyn FnOnce(Outcome) + Send> = Box::new(move |o| {
+                    if let Some(s) = weak.upgrade() {
+                        s.on_phone(&rq2, o);
+                    }
+                });
+                match self.phone.request(device, &detail, done) {
+                    Ok(id) => {
+                        let mut stale = false;
+                        {
+                            let mut g = lock(&self.inner);
+                            match g.pending.as_mut().filter(|p| p.job.req == req) {
+                                Some(p) => p.phone_id = Some(id.clone()),
+                                None => stale = true,
+                            }
+                        }
+                        if stale {
+                            self.phone.cancel(&id);
+                        }
+                    }
+                    Err((o, _done)) => self.on_phone_failed(&req, o),
+                }
+            }
+            return;
+        }
         {
             let mut g = lock(&self.inner);
             if g.pending.is_some() || g.running.is_some() {
