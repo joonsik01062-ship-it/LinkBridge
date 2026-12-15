@@ -497,7 +497,7 @@ fn restore_from_local_store_and_gone_and_pin() {
     );
     // 고정
     s.on_pin(&json!({"rel":"doc.bin","sha":sha,"pinned":true}));
-    assert!(lock(&s.st).store.as_ref().unwrap().versions()[0].pinned);
+    assert!(lock(lock(&s.st).store.as_ref().unwrap()).versions()[0].pinned);
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -510,4 +510,57 @@ fn files_over_big_limit_are_ignored() {
     assert_eq!(s.view().tracked, 0);
     assert_eq!(s.view().stored_versions, 0);
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn sanitize_rejects_executables_and_judges_reserved_names_by_first_part() {
+    for bad in [
+        "a.exe",
+        "A.BAT",
+        "x.cmd",
+        "m.msi",
+        "s.ps1",
+        "q.vbs",
+        "z.JS",
+        "l.lnk",
+        "h.hta",
+        "d.dll",
+        "r.reg",
+        "j.jar",
+        "report.pdf.exe",
+        "evil.exe.txt",
+    ] {
+        assert!(sanitize_name(bad).is_none(), "{bad}");
+    }
+    assert_eq!(
+        sanitize_name("메모.txt"),
+        Some(("메모".into(), ".txt".into()))
+    );
+    assert_eq!(sanitize_name("a.tar.gz").map(|x| x.1), Some(".gz".into()));
+    // 예약 이름은 첫 점 앞부분 기준: `NUL.txt`, `con.tar.gz`, `aux.`도 막힌다.
+    assert_eq!(sanitize_name("NUL.txt").unwrap().0, "_NUL");
+    assert_eq!(sanitize_name("con.tar.gz").unwrap().0, "_con.tar");
+    assert_eq!(sanitize_name("com1.x.txt").unwrap().0, "_com1.x");
+    assert_eq!(sanitize_name("console.txt").unwrap().0, "console");
+    let d = tmp();
+    assert_eq!(
+        write_restored(&d, "go.exe", b"x"),
+        Err(RestoreError::Invalid)
+    );
+}
+
+#[test]
+fn big_guard_returns_its_slot_even_on_panic() {
+    let c = Arc::new(AtomicUsize::new(0));
+    let a = BigGuard::take(&c, 2).unwrap();
+    let b = BigGuard::take(&c, 2).unwrap();
+    assert!(BigGuard::take(&c, 2).is_none());
+    assert_eq!(c.load(Ordering::SeqCst), 2);
+    drop(a);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _b = b;
+        panic!("boom");
+    }));
+    assert!(r.is_err());
+    assert_eq!(c.load(Ordering::SeqCst), 0);
 }

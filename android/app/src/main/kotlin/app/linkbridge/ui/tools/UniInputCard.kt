@@ -85,7 +85,7 @@ fun UniInputCard() {
                     Text("한/영: ${if (ui.lang == "ko") "한글" else "영문"} (노트북 한/영 키로 바꿔요)", style = MaterialTheme.typography.bodySmall)
                     if (ui.sensitive) Text("비밀번호 칸이에요. 노트북 키보드 입력은 받지 않아요. 이 폰에서 직접 입력해 주세요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                     if (ui.clip) {
-                        OutlinedButton(onClick = { clipMsg = UniInput.sendClipboardToLaptop(ctx) }, modifier = Modifier.minTouch()) { Text("노트북으로 복사 보내기") }
+                        OutlinedButton(onClick = { UniInput.sendClipboardToLaptop(ctx) { clipMsg = it } }, modifier = Modifier.minTouch()) { Text("노트북으로 복사 보내기") }
                         Text("이 폰에서 복사한 글자를 노트북 클립보드로 보내요(누를 때만 읽어요).", style = MaterialTheme.typography.bodySmall)
                         if (clipMsg.isNotEmpty()) Text(clipMsg, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -98,6 +98,7 @@ fun UniInputCard() {
                 Text("항상 허용 중인 노트북: $alwaysName", style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = { UniInputPrefs.setAlwaysAllowed(ctx, null); always = null }, modifier = Modifier.minTouch()) { Text("항상 허용 해제") }
             }
+            Text("노트북에서 바로 끝내려면 Ctrl+Alt+Shift+F12(긴급 해제)를 누르세요.", style = MaterialTheme.typography.bodySmall)
             Text(
                 "안 되는 것: 파일 끌어다 놓기, 마우스 올려 놓기(호버), F1~F12·Insert 같은 키. 클릭한 채 가만히 있다가 움직이면 '길게 눌러 끌기'(글자 선택)가 돼요. " +
                     "방향키는 입력칸에서는 커서, 아니면 포커스 이동이에요. 가로 휠·Shift+휠은 가로 스와이프예요. " +

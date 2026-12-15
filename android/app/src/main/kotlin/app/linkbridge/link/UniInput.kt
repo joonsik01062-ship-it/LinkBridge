@@ -78,12 +78,13 @@ object UniInput {
         var leftHeld = false
         val hold = HoldDrag()
         var screen = "on"
-        var sensitive = false
+        @Volatile var sensitive = false
         var lastLang = "en"
     }
 
-    private var pending: Pending? = null
-    private var s: Session? = null
+    // 연결 스레드·화면(메인) 스레드가 함께 읽으므로 @Volatile. 변경은 모두 메인 핸들러에서만 한다.
+    @Volatile private var pending: Pending? = null
+    @Volatile private var s: Session? = null
     private var tick: Runnable? = null
     @Volatile private var activeId: String? = null
 
@@ -313,18 +314,28 @@ object UniInput {
      * 보호 표시(비밀번호 관리자 등)가 있는 복사본·비밀번호 칸 포커스 중에는 보내지 않는다. 글자 내용은 기록하지 않는다.
      * 돌려주는 글은 사용자에게 보여 줄 결과(내용 없음).
      */
-    fun sendClipboardToLaptop(app: Context): String {
-        val sess = s ?: return "통합 입력 중이 아니에요."
-        if (!sess.clip) return "노트북이 글자 복사 전달을 지원하지 않아요."
-        if (sess.sensitive) return "비밀번호 칸이라 보내지 않아요."
-        val cm = app.getSystemService(ClipboardManager::class.java) ?: return "클립보드를 쓸 수 없어요."
-        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return "복사한 글자가 없어요. 먼저 이 폰에서 글자를 복사해 주세요."
-        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true) return "보호 표시가 있는 복사본(또는 노트북에서 받은 글자)은 보내지 않아요."
-        if (clip.itemCount == 0) return "복사한 글자가 없어요."
+    fun sendClipboardToLaptop(app: Context, onResult: (String) -> Unit) {
+        val early = prepareClipboardSend(app)
+        if (early.first == null) return onResult(early.second)
+        val (device, body) = early.first!!
+        // 네트워크 쓰기는 입출력 스레드에서 하고, 실제 결과(성공/실패)를 화면에 돌려준다.
+        io.execute {
+            val ok = runCatching { LinkRuntime.sendScreenFrame(device, MsgType.UNI_CLIP, body) }.getOrDefault(false)
+            main.post { onResult(if (ok) "복사한 글자를 노트북으로 보냈어요. 노트북에서 붙여넣기(Ctrl+V) 하세요." else "노트북으로 보내지 못했어요. 연결을 확인하고 다시 눌러 주세요.") }
+        }
+    }
+
+    private fun prepareClipboardSend(app: Context): Pair<Pair<String, ByteArray>?, String> {
+        val sess = s ?: return null to "통합 입력 중이 아니에요."
+        if (!sess.clip) return null to "노트북이 글자 복사 전달을 지원하지 않아요."
+        if (sess.sensitive) return null to "비밀번호 칸이라 보내지 않아요."
+        val cm = app.getSystemService(ClipboardManager::class.java) ?: return null to "클립보드를 쓸 수 없어요."
+        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return null to "복사한 글자가 없어요. 먼저 이 폰에서 글자를 복사해 주세요."
+        if (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true) return null to "보호 표시가 있는 복사본(또는 노트북에서 받은 글자)은 보내지 않아요."
+        if (clip.itemCount == 0) return null to "복사한 글자가 없어요."
         val text = clip.getItemAt(0).coerceToText(app)?.toString().orEmpty()
-        val body = UniMessages.clipOut(sess.uniId, text) ?: return if (text.isEmpty()) "복사한 글자가 없어요." else "글자가 너무 길어요(32 KiB까지)."
-        send(sess.device, MsgType.UNI_CLIP, body)
-        return "복사한 글자를 노트북으로 보냈어요. 노트북에서 붙여넣기(Ctrl+V) 하세요."
+        val body = UniMessages.clipOut(sess.uniId, text) ?: return null to (if (text.isEmpty()) "복사한 글자가 없어요." else "글자가 너무 길어요(32 KiB까지).")
+        return (sess.device to body) to ""
     }
 
     private fun setClipboard(app: Context, text: String) {

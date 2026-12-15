@@ -232,6 +232,13 @@ pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
     Some((buf, mt))
 }
 
+/// 복원·받기로 만들지 않는 실행·스크립트·바로가기 확장자(소문자, 점 없이).
+const DANGEROUS_EXTS: &[&str] = &[
+    "exe", "bat", "cmd", "com", "scr", "msi", "msp", "lnk", "pif", "ps1", "psm1", "vbs", "vbe",
+    "js", "jse", "wsf", "wsh", "hta", "dll", "sys", "cpl", "reg", "jar", "sh", "app", "apk", "url",
+    "scf", "inf", "gadget", "appx", "msix", "chm", "iso", "vhd", "rdp",
+];
+
 /// 폰이 알려 준 이름에서 파일 이름만 안전하게 뽑는다(폴더 구분·금지 글자·윈도 예약 이름·점 처리). 쓸 수 없으면 None.
 pub fn sanitize_name(raw: &str) -> Option<(String, String)> {
     let leaf = raw.rsplit(['/', '\\']).next().unwrap_or("");
@@ -257,12 +264,21 @@ pub fn sanitize_name(raw: &str) -> Option<(String, String)> {
     if ext.chars().count() > 12 {
         return None;
     }
+    // 실행·스크립트 파일은 복원본·받은 파일 폴더에 만들지 않는다(여러 점이 있는 이름도 모든 부분을 본다).
+    if s.split('.')
+        .skip(1)
+        .any(|part| DANGEROUS_EXTS.contains(&part.trim().to_lowercase().as_str()))
+    {
+        return None;
+    }
     let mut stem: String = stem.chars().take(80).collect();
-    let up = stem.to_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&up.as_str())
-        || (up.len() == 4
+    // 윈도 예약 이름은 첫 점 앞부분으로 판단한다(`CON.tar.gz`, `NUL.txt`도 예약).
+    let first = stem.split('.').next().unwrap_or("").trim_end();
+    let up = first.to_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&up.as_str())
+        || (up.chars().count() == 4
             && (up.starts_with("COM") || up.starts_with("LPT"))
-            && up.as_bytes()[3].is_ascii_digit());
+            && up.chars().nth(3).is_some_and(|c| c.is_ascii_digit()));
     if reserved {
         stem.insert(0, '_');
     }
@@ -394,7 +410,8 @@ struct State {
     last: String,
     /// 앱 데이터 폴더의 `vault`(버전 보관소 상위 폴더). 없으면 로컬 보관소 없이 예전처럼 최신 한 개만 알린다.
     store_base: Option<PathBuf>,
-    store: Option<VersionStore>,
+    /// 보관소는 자기 자물쇠를 가진다: 파일을 읽고 쓰는 동안 `st`를 잡고 있지 않기 위해서다(순서: st -> store, 거꾸로는 금지).
+    store: Option<Arc<Mutex<VersionStore>>>,
     /// 폰에 알린 보관소 버전 (rel, sha, mtime_ms).
     offered_v: HashSet<(String, String, u64)>,
 }
@@ -413,6 +430,23 @@ pub struct VaultView {
     pub store_on: bool,
     pub stored_versions: usize,
     pub stored_bytes: u64,
+}
+
+/// 큰 파일 전송 자리 하나. 사라지면 자리를 돌려준다.
+struct BigGuard(Arc<std::sync::atomic::AtomicUsize>);
+impl BigGuard {
+    fn take(c: &Arc<std::sync::atomic::AtomicUsize>, max: usize) -> Option<BigGuard> {
+        if c.fetch_add(1, Ordering::SeqCst) >= max {
+            c.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(BigGuard(c.clone()))
+    }
+}
+impl Drop for BigGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub struct VaultService {
@@ -496,7 +530,7 @@ impl VaultService {
                 .map(|b| b.starts_with(&root))
                 .unwrap_or(true);
         if !inside {
-            st.store = VersionStore::open(&dir);
+            st.store = VersionStore::open(&dir).map(|s| Arc::new(Mutex::new(s)));
         }
     }
 
@@ -511,6 +545,7 @@ impl VaultService {
 
     pub fn view(&self) -> VaultView {
         let st = lock(&self.st);
+        let store = st.store.clone();
         VaultView {
             enabled: self.enabled(),
             folder: st
@@ -524,8 +559,11 @@ impl VaultService {
             restored: self.restored_total.load(Ordering::SeqCst),
             last: st.last.clone(),
             store_on: st.store.is_some(),
-            stored_versions: st.store.as_ref().map(|s| s.versions().len()).unwrap_or(0),
-            stored_bytes: st.store.as_ref().map(|s| s.total_bytes()).unwrap_or(0),
+            stored_versions: store
+                .as_ref()
+                .map(|s| lock(s).versions().len())
+                .unwrap_or(0),
+            stored_bytes: store.as_ref().map(|s| lock(s).total_bytes()).unwrap_or(0),
         }
     }
 
@@ -564,8 +602,10 @@ impl VaultService {
                 let sha = sha_hex(&data);
                 // 내용이 바뀐 버전은 폰이 끊겨 있어도 노트북 로컬 보관소에 남긴다(연결되면 폰이 따라잡는다).
                 if old.get(&f.rel).map(|k| k.sha.as_str()) != Some(sha.as_str()) {
-                    if let Some(store) = lock(&self.st).store.as_mut() {
-                        store.add(&f.rel, &sha, mtime_ms(mt), &data);
+                    // `st`는 놓고 보관소 자물쇠만 잡은 채 블롭을 쓴다(쓰기·정리 중에도 화면·폰 요청이 막히지 않는다).
+                    let store = lock(&self.st).store.clone();
+                    if let Some(store) = store {
+                        lock(&store).add(&f.rel, &sha, mtime_ms(mt), &data);
                     }
                 }
                 next.insert(
@@ -627,9 +667,10 @@ impl VaultService {
     fn push_store_offers(&self) {
         let (sub, todo) = {
             let st = lock(&self.st);
-            let (Some(sub), Some(store)) = (st.subscriber.clone(), st.store.as_ref()) else {
+            let (Some(sub), Some(store)) = (st.subscriber.clone(), st.store.clone()) else {
                 return;
             };
+            let store = lock(&store);
             let todo: Vec<_> = store
                 .versions()
                 .iter()
@@ -710,13 +751,12 @@ impl VaultService {
         let want_sha = v.get("sha").and_then(Value::as_str).unwrap_or("");
         let want_mt = v.get("mtime_ms").and_then(Value::as_u64);
         // 1) 노트북 로컬 보관소의 버전(rel은 이름표로만 쓰고 내용은 해시로 찾는다).
-        let from_store = {
-            let st = lock(&self.st);
-            st.store.as_ref().and_then(|s| {
-                let ver = s.find(rel, want_sha, want_mt)?;
-                Some((ver.mtime_ms, ver.sha.clone(), s.read(&ver.sha)?))
-            })
-        };
+        let store = lock(&self.st).store.clone();
+        let from_store = store.and_then(|s| {
+            let s = lock(&s); // `st`는 이미 놓았다: 파일 읽기·해시 중에도 다른 요청이 막히지 않는다
+            let ver = s.find(rel, want_sha, want_mt)?;
+            Some((ver.mtime_ms, ver.sha.clone(), s.read(&ver.sha)?))
+        });
         if let Some((mt, sha, data)) = from_store {
             self.send_data(device, rel, &sha, mt, data);
             return;
@@ -760,19 +800,20 @@ impl VaultService {
             self.reply(device, MsgType::VaultData, body);
             return;
         }
-        if data.len() > MAX_BIG || self.big_pending.fetch_add(1, Ordering::SeqCst) >= 8 {
-            if data.len() <= MAX_BIG {
-                self.big_pending.fetch_sub(1, Ordering::SeqCst);
-            }
+        if data.len() > MAX_BIG {
             return;
         }
+        // 가드가 사라질 때(스레드 시작 실패·패닉 포함) 자리를 반드시 돌려준다.
+        let Some(guard) = BigGuard::take(&self.big_pending, 8) else {
+            return;
+        };
         let sink = self.sink.clone();
         let lockp = self.big_lock.clone();
         let (device, rel, sha) = (device.to_string(), rel.to_string(), sha.to_string());
-        let pending = self.big_pending.clone();
         let _ = std::thread::Builder::new()
             .name("lb-vault-big".into())
             .spawn(move || {
+                let _guard = guard;
                 {
                     let _one = lock(&lockp); // 한 번에 하나만 보낸다(속도 제한)
                     let count = data.len().div_ceil(CHUNK_BYTES);
@@ -785,7 +826,6 @@ impl VaultService {
                         }
                     }
                 }
-                pending.fetch_sub(1, Ordering::SeqCst);
             });
     }
 
@@ -802,8 +842,9 @@ impl VaultService {
             return;
         };
         let mt = v.get("mtime_ms").and_then(Value::as_u64);
-        if let Some(store) = lock(&self.st).store.as_mut() {
-            store.set_pinned(rel, sha, mt, on);
+        let store = lock(&self.st).store.clone();
+        if let Some(store) = store {
+            lock(&store).set_pinned(rel, sha, mt, on);
         }
     }
 
@@ -860,10 +901,12 @@ impl VaultService {
                 .and_then(Value::as_str)
                 .ok_or(RestoreError::Invalid)?;
             let mt = v.get("mtime_ms").and_then(Value::as_u64);
-            let data = lock(&self.st)
-                .store
-                .as_ref()
-                .and_then(|s| s.find(rel, sha, mt).and_then(|ver| s.read(&ver.sha)))
+            let store = lock(&self.st).store.clone();
+            let data = store
+                .and_then(|s| {
+                    let s = lock(&s);
+                    s.find(rel, sha, mt).and_then(|ver| s.read(&ver.sha))
+                })
                 .ok_or(RestoreError::Gone)?;
             return write_restored(&root, name, &data);
         }

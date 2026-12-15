@@ -79,7 +79,7 @@ object LinkFrames {
         MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_CANCEL, MsgType.SCHED_STATE,
     )
     /** 통합 입력(규격 2.11): 폰이 보내는 것과 받는 것. 직접 연결에서만. 입력 자체는 INPUT_EVENT(SCREEN)로 온다. */
-    val UNI_OUT: Set<MsgType> = setOf(MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP)
+    val UNI_OUT: Set<MsgType> = setOf(MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI_IN: Set<MsgType> = setOf(MsgType.UNI_START, MsgType.UNI_FOCUS, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI: Set<MsgType> = UNI_IN + UNI_OUT
 

@@ -113,8 +113,32 @@ pub struct QuickService {
     paste_enabled: AtomicBool,
     paste_busy: AtomicBool,
     paste_cancel: AtomicBool,
+    /// 지금 처리 중인 (기기, req). 같은 요청이 겹쳐 오면(재전송) 두 번 실행하지 않는다.
+    inflight: Mutex<Vec<(String, String)>>,
     xfer: Mutex<Option<Xfer>>,
     xfer_recent: Mutex<VecDeque<Instant>>,
+}
+
+/// 만들어지면 플래그를 켜고, 사라질 때(패닉 포함) 반드시 끈다.
+struct FlagGuard<'a>(&'a AtomicBool);
+impl Drop for FlagGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 처리 중 표시: 사라질 때(패닉 포함) 목록에서 뺀다.
+struct InflightGuard<'a> {
+    list: &'a Mutex<Vec<(String, String)>>,
+    key: (String, String),
+}
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        let mut l = lock(self.list);
+        if let Some(i) = l.iter().position(|k| *k == self.key) {
+            l.remove(i);
+        }
+    }
 }
 
 /// 본문 글 검사: 줄바꿈 외 제어문자·보이지 않는 방향 문자는 거절, 길이 제한.
@@ -157,6 +181,7 @@ impl QuickService {
             paste_enabled: AtomicBool::new(false),
             paste_busy: AtomicBool::new(false),
             paste_cancel: AtomicBool::new(false),
+            inflight: Mutex::new(Vec::new()),
             xfer: Mutex::new(None),
             xfer_recent: Mutex::new(VecDeque::new()),
         })
@@ -238,6 +263,19 @@ impl QuickService {
         {
             return Some(r.clone());
         }
+        // 같은 (기기, req)가 아직 처리 중이면(폰의 재전송) 다시 실행하지 않고 바쁨으로 답한다.
+        let _inflight = {
+            let mut l = lock(&self.inflight);
+            let key = (device_id.to_string(), req.to_string());
+            if l.contains(&key) {
+                return Some(result(req, "busy", "같은 요청을 처리하는 중이에요."));
+            }
+            l.push(key.clone());
+            InflightGuard {
+                list: &self.inflight,
+                key,
+            }
+        };
         let out = self.run(device_id, req, v);
         if cacheable
             && out["status"] != "rate"
@@ -645,6 +683,7 @@ impl QuickService {
         if self.paste_busy.swap(true, Ordering::SeqCst) {
             return result(req, "busy", "이미 붙여넣기를 준비하는 중이에요.");
         }
+        let _busy = FlagGuard(&self.paste_busy);
         self.paste_cancel.store(false, Ordering::SeqCst);
         let out = if !self.backend.clip_png(&png) {
             result(req, "failed", "노트북이 받지 못했어요.")
@@ -661,7 +700,6 @@ impl QuickService {
                 "노트북에서 취소했어요. 그림은 클립보드에 있어요.",
             )
         };
-        self.paste_busy.store(false, Ordering::SeqCst);
         out
     }
 }
@@ -784,6 +822,34 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn same_request_in_flight_is_not_run_twice() {
+        let (s, f) = svc(true, true);
+        lock(&s.inflight).push(("d1".into(), "a".into()));
+        assert_eq!(
+            status(&s, json!({"req":"a","kind":"clip_text","text":"x"})),
+            "busy"
+        );
+        assert!(lock(&f.calls).is_empty());
+        lock(&s.inflight).clear();
+        assert_eq!(
+            status(&s, json!({"req":"a","kind":"clip_text","text":"x"})),
+            "ok"
+        );
+        assert!(lock(&s.inflight).is_empty(), "끝나면 표시가 지워진다");
+    }
+
+    #[test]
+    fn paste_busy_flag_is_released_on_panic() {
+        let flag = AtomicBool::new(true);
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = FlagGuard(&flag);
+            panic!("boom");
+        }));
+        assert!(r.is_err());
+        assert!(!flag.load(Ordering::SeqCst));
     }
 
     #[test]

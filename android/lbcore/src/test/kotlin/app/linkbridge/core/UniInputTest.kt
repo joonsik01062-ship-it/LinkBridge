@@ -188,4 +188,9 @@ class UniInputTest {
             assertEquals(t, MsgType.fromValue(t.value))
         }
     }
+
+    @Test fun `폰에서 노트북으로 가는 UNI_CLIP 은 보낼 수 있는 종류에 들어 있다`() {
+        assertTrue(MsgType.UNI_CLIP in app.linkbridge.core.link.LinkFrames.UNI_OUT)
+        assertTrue(MsgType.UNI_CLIP in app.linkbridge.core.link.LinkFrames.OUT)
+    }
 }
