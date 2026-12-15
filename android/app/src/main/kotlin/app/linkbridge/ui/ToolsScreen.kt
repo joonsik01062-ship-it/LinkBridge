@@ -53,5 +53,8 @@ fun ToolsScreen() {
         // ── 구역 F(배치 A): 카메라·사진으로 현실과 잇기 (오려 붙이기, 색 뽑기, 실물 바로가기; 글자 인식·자세·손짓은 설명 카드)
         app.linkbridge.ui.tools.BatchASection()
         // ── /구역 F
+        // ── 구역 BB: 배치 B (연결 주치의, 발표 코치, 휙 던지기, 책상 스티커, 책상 두드리기, 소음 감지) — 한 블록
+        app.linkbridge.ui.tools.BatchBSection()
+        // ── /구역 BB
     }
 }
