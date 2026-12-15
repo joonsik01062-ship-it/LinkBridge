@@ -199,7 +199,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             keys("undo", "실행\n취소", "실행 취소 (Ctrl+Z)", KeySpec("z", listOf("ctrl"))),
             keys("all", "전체\n선택", "전체 선택 (Ctrl+A)", KeySpec("a", listOf("ctrl"))),
             keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
-            DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 밀면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
+            DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
             DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", { airOn }, { setAir(!airOn) }),
             *futureItems(),
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
@@ -210,7 +210,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }, keepOpen = false),
             DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", { pad.hapticOn }, { pad.hapticOn = !pad.hapticOn; prefs.edit().putBoolean("haptic", pad.hapticOn).apply() }),
             DialAction.Run("help", "도움말", "사용법 안내 다시 보기") { showHint(6000) },
-            DialAction.Run("quit", "연결\n끊기", "노트북과 연결 끊기") { ScreenViewer.stop() },
+            DialAction.Run("quit", "조종\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { ScreenViewer.stop() },
         )
         return DialModel.filter(all, { DialMenuView.canOpen(this, it) && peerSupports(it) }, hasGyro = air.available)
     }

@@ -135,12 +135,13 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
+        item { Text("노트북을 등록하고, 연결 상태를 확인해요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
         if (vm.storeWasReset) item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp)) {
                     Text(stringResource(R.string.pair_store_reset), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { vm.dismissReset() }) { Text(stringResource(R.string.pair_dismiss)) }
+                    TextButton(onClick = { vm.dismissReset() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_dismiss)) }
                 }
             }
         }
@@ -168,6 +169,7 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
             }
         }
 
+        item { SectionTitle("노트북 등록", "처음 한 번, 노트북 앱의 QR이나 코드로 등록해요.") }
         // 눈에 띄는 '기기 등록' 카드
         item {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
@@ -222,8 +224,7 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
             }
         }
 
-        item { HorizontalDivider() }
-        item { Text(stringResource(R.string.pair_registered_title), style = MaterialTheme.typography.titleMedium) }
+        item { SectionTitle(stringResource(R.string.pair_registered_title), "등록된 노트북과 지금 연결 상태예요.") }
         if (vm.devices.isEmpty()) {
             item { Text(stringResource(R.string.pair_registered_empty), style = MaterialTheme.typography.bodyMedium) }
         } else {

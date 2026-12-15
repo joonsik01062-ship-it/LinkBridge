@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,11 +41,11 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item { Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
-        item { SectionTitle("연결") }
+        item { SectionTitle("연결", "노트북과 이어지는 방식과 권한을 점검해요.") }
         item { PermissionChecklistEntryCard() }
         item { AlwaysOnCard(onOpenBattery) }
         item { RelayCard() }
-        item { SectionTitle("기능") }
+        item { SectionTitle("기능", "페이지 넘기기·알림 보여 주기 등 기능별 설정이에요.") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
@@ -106,7 +107,7 @@ private fun FeatureRow(f: FeatureSpec) {
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(f.title), style = MaterialTheme.typography.bodyLarge)
                     Text(stringResource(f.desc), style = MaterialTheme.typography.bodySmall)
@@ -142,7 +143,7 @@ private fun FeatureRow(f: FeatureSpec) {
             if (showDenied) {
                 val reason = if (!specialOk && permsGranted) R.string.perm_special_missing else R.string.perm_denied_reason
                 Text(stringResource(reason), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
-                OutlinedButton(onClick = { ctx.openAppSettings() }) { Text(stringResource(R.string.perm_open_settings)) }
+                OutlinedButton(onClick = { ctx.openAppSettings() }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.perm_open_settings)) }
             }
         }
     }
@@ -181,6 +182,9 @@ private fun AlwaysOnCard(onOpenBattery: () -> Unit) {
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 16.dp, bottom = 2.dp))
+internal fun SectionTitle(text: String, desc: String = "") {
+    Column(Modifier.padding(top = 16.dp, bottom = 2.dp)) {
+        Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        if (desc.isNotEmpty()) Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }

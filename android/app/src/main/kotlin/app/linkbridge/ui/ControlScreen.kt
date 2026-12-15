@@ -2,6 +2,7 @@ package app.linkbridge.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -10,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -126,18 +128,46 @@ private fun RunningBanner() {
 }
 
 /**
- * 미래 터치 안내 카드: 이 모드는 핸드폰 마우스 화면의 다이얼 메뉴에서 켜고 끈다. 아래 버튼은 그 화면을 연다.
- * (미래 터치는 핸드폰 마우스가 열려 있어야 쓸 수 있어서 따로 시작 화면이 없다.)
+ * 미래 터치 카드: 핸드폰 마우스 화면 위에서 켜는 모드의 설정(민감도·기울기·세 손가락·흔들기)을 여기서 미리 고르고, 제스처 목록과 카메라 안내를 보고,
+ * 바로 핸드폰 마우스를 연다. 값은 핸드폰 마우스와 같은 저장소("touchpad")에 써서 다음에 마우스 화면을 열 때 적용된다.
+ * 켜고 끄기와 카메라 손짓은 안전을 위해 마우스 화면 안에서 직접 해야 한다(켜면 항상 잠금으로 시작, 카메라는 켤 때마다 확인창).
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun FutureTouchGuideCard() {
     val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("touchpad", android.content.Context.MODE_PRIVATE) }
+    var sens by remember { mutableStateOf(prefs.getInt("ft_sens", 3).coerceIn(1, 5)) }
+    var tilt by remember { mutableStateOf(prefs.getInt("ft_tilt", 0).coerceIn(0, 2)) }
+    var swipe by remember { mutableStateOf(prefs.getInt("ft_swipe3", 0).coerceIn(0, 1)) }
+    var shake by remember { mutableStateOf(prefs.getInt("ft_shake", 0).coerceIn(0, 1)) }
     val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).second }
+    val tilts = app.linkbridge.core.FtTiltMode.values()
+    val swipes = app.linkbridge.core.FtSwipe3Map.values()
+    val shakes = app.linkbridge.core.FtShakeMap.values()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("미래 터치", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "핸드폰 마우스 화면에서 다이얼 메뉴의 [미래 터치]를 켜면, 여러 손가락 제스처·폰 기울기·흔들기로 노트북을 조종할 수 있어요. 켜면 잠금 상태로 시작해요.",
+            Text("여러 손가락 제스처·기울기·흔들기로 조종하는 모드예요. 켜는 곳은 핸드폰 마우스 화면의 다이얼 메뉴 [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
+            Text("민감도 (1 낮음 ~ 5 높음)", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (v in 1..5) androidx.compose.material3.FilterChip(selected = sens == v, onClick = { sens = v; prefs.edit().putInt("ft_sens", v).apply() }, label = { Text("$v") }, modifier = Modifier.minTouch())
+            }
+            Text("폰 기울이기", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in tilts) androidx.compose.material3.FilterChip(selected = tilt == m.ordinal, onClick = { tilt = m.ordinal; prefs.edit().putInt("ft_tilt", m.ordinal).apply() }, label = { Text(m.label) }, modifier = Modifier.minTouch())
+            }
+            Text("세 손가락 좌우 밀기", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in swipes) androidx.compose.material3.FilterChip(selected = swipe == m.ordinal, onClick = { swipe = m.ordinal; prefs.edit().putInt("ft_swipe3", m.ordinal).apply() }, label = { Text(m.label) }, modifier = Modifier.minTouch())
+            }
+            Text("폰 흔들기", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (m in shakes) androidx.compose.material3.FilterChip(selected = shake == m.ordinal, onClick = { shake = m.ordinal; prefs.edit().putInt("ft_shake", m.ordinal).apply() }, label = { Text(m.label) }, modifier = Modifier.minTouch())
+            }
+            HubDesc(
+                "• 두 손가락 벌리기/모으기: 확대/축소\n• 세 손가락 좌우 밀기: 위에서 고른 동작\n• 네 손가락 모으기: 원래 크기, 펼치기: 전체 화면\n" +
+                    "• 기울기: 끔·스크롤·커서 (다이얼 [기울기 맞추기]로 기준 자세 설정)\n• 흔들기: 위에서 고른 동작\n• 폰 가리기(근접 센서): 잠금\n• 두 손가락 길게 누르기: 방사형 메뉴\n" +
+                    "• 1분 동안 안 만지면 자동 잠김\n\n[카메라 손짓]은 앞 카메라로 손이 움직이는 방향만 봐요(손가락 인식 아님). 카메라를 쓰므로 마우스 화면의 다이얼에서 켤 때마다 확인창이 떠요.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(
