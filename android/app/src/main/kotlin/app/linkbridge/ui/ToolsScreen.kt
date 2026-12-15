@@ -58,6 +58,8 @@ fun ToolsScreen() {
         // ── /구역 BB
         // ── 구역 F: 글과 명령 (폰이 친 명령을 노트북이 실행, 규격 2.21)
         app.linkbridge.ui.tools.CmdCard()
+        // ── 구역 F: 규칙·자동화·도우미 (오류 해결사, 말로 규칙 만들기, 복습 퀴즈, 작업 바통, 타임캡슐·동작 녹화, 상황 알아채기)
+        app.linkbridge.ui.tools.BatchDSection()
         // ── /구역 F
     }
 }

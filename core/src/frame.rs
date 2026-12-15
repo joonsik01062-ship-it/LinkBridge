@@ -119,6 +119,9 @@ pub enum MsgType {
     /// 글과 명령 실행(규격 2.21, 직접 연결만, features `cmd`): 폰 -> 노트북 요청, 노트북 -> 폰 상태·결과.
     CmdReq = 0x0D01,
     CmdState = 0x0D02,
+    /// 작업 바통·타임캡슐·동작 녹화(제작팀 D, 규격 2.21): 직접 연결만.
+    CapsuleCmd = 0x1101,
+    CapsuleState = 0x1102,
     /// 통합 입력(노트북 키보드·마우스로 폰 조종, 규격 2.11): 직접 연결만.
     UniStart = 0x0801,
     UniAccept = 0x0802,
@@ -226,6 +229,8 @@ impl MsgType {
             0x0A62 => SchedState,
             0x0D01 => CmdReq,
             0x0D02 => CmdState,
+            0x1101 => CapsuleCmd,
+            0x1102 => CapsuleState,
             0x0801 => UniStart,
             0x0802 => UniAccept,
             0x0803 => UniFocus,

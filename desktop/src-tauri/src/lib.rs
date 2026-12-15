@@ -19,6 +19,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 mod audio;
 mod cmd;
+mod capsule;
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
@@ -54,6 +55,7 @@ struct PairApp {
     web: Arc<lb_net::web_control::WebControlService>,
     /// 폰이 보낸 글·서명 그림 받기(기본 꺼짐).
     quick: Arc<lb_net::quick::QuickService>,
+    capsule: Arc<lb_net::capsule::CapsuleService>,
     /// 노트북 소리를 폰으로 보내기(기본 꺼짐, Windows만).
     audio: Arc<lb_net::audio_cast::AudioCastService>,
     /// 과제 안전 금고(기본 꺼짐).
@@ -295,6 +297,8 @@ struct Settings {
     tools_b: lb_net::tools_b::Allow,
     /// 글과 명령 실행(규격 2.21): 켜짐(기본 꺼짐)·방식·승인 방법·등록 명령.
     cmd: lb_net::cmd::CmdConfig,
+    /// 작업 바통·타임캡슐·동작 녹화(창 제목·사이트 주소를 읽음): 기본 꺼짐, 제외 앱 목록.
+    capsule: lb_net::capsule::CapsuleSettings,
     /// 노트북 키보드·마우스로 폰을 조작하도록 허용(통합 입력). 기본 꺼짐.
     uni_enabled: bool,
     /// 폰이 노트북의 어느 쪽에 놓여 있는지(`left`·`right`·`top`·`bottom`).
@@ -321,6 +325,7 @@ impl Default for Settings {
             vault_root: String::new(),
             tools_b: lb_net::tools_b::Allow::default(),
             cmd: lb_net::cmd::CmdConfig::default(),
+            capsule: lb_net::capsule::CapsuleSettings::default(),
             uni_enabled: false,
             uni_side: "right".to_string(),
             standby_enabled: false,
@@ -1009,6 +1014,7 @@ fn shutdown_all(handle: &AppHandle) {
         // 집중 중이면 풀고, 운영체제 알림 설정을 원래대로 되돌린다.
         p.tools_b.shutdown();
         p.cmd.stop_all();
+        p.capsule.stop();
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
@@ -1119,6 +1125,10 @@ pub fn run() {
                 app.handle().clone(),
                 link.settings().cmd,
                 tools_b.clone(),
+            let capsule = capsule::new_service(
+                app.handle().clone(),
+                link.settings().capsule.clone(),
+                edge.bridge.clone(),
                 link.settings_path
                     .as_ref()
                     .and_then(|p| p.parent().map(|d| d.to_path_buf())),
@@ -1129,6 +1139,7 @@ pub fn run() {
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 tools_b::handler(&tools_b),
                 cmd::handler(&cmd),
+                capsule::handler(&capsule),
                 web::handler(&web),
                 // 지문 승인 문(허용 스위치 "폰 지문 승인 필요"를 고른 동작만 폰 승인을 기다린다).
                 tools_b::gate_quick(&tools_b, quick::handler(&quick), &quick),
@@ -1155,6 +1166,7 @@ pub fn run() {
                 notify,
                 web,
                 quick,
+                capsule,
                 audio,
                 vault,
                 tools_b,
@@ -1274,6 +1286,10 @@ pub fn run() {
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,
         quick::quick_paste_cancel,
+        capsule::capsule_state,
+        capsule::capsule_set_enabled,
+        capsule::capsule_set_exclude,
+        capsule::capsule_stop,
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,
@@ -1356,6 +1372,10 @@ pub fn run() {
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,
         quick::quick_paste_cancel,
+        capsule::capsule_state,
+        capsule::capsule_set_enabled,
+        capsule::capsule_set_exclude,
+        capsule::capsule_stop,
         audio::audio_state,
         audio::audio_set_enabled,
         audio::audio_stop,

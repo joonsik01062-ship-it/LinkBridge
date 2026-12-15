@@ -53,6 +53,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     UNI_START(0x0801), UNI_ACCEPT(0x0802), UNI_FOCUS(0x0803), UNI_STATE(0x0804), UNI_BEAT(0x0805), UNI_STOP(0x0806), UNI_CLIP(0x0807),
     // 필요할 때만 켜기(제작팀 N): 대기 모드 상태·깨우기 정보(직접 연결만, features `standby`), 화면 영상 수신확인(features `screen_ack`).
     STANDBY_STATE(0x0E01), STANDBY_CMD(0x0E02), SCREEN_ACK(0x0E11),
+    // 규격 2.21: 제작팀 D(작업 바통·타임캡슐·동작 녹화), 0x1101~0x11FF, 직접 연결만, `features`에 `capsule`.
+    CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     EXT_MESSAGE(0x0F01);
 
     companion object {
