@@ -55,6 +55,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     STANDBY_STATE(0x0E01), STANDBY_CMD(0x0E02), SCREEN_ACK(0x0E11),
     // 규격 2.21: 제작팀 D(작업 바통·타임캡슐·동작 녹화), 0x1101~0x11FF, 직접 연결만, `features`에 `capsule`.
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
+    // 규격 2.21: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.
+    FIND_REQ(0x1301), FIND_RES(0x1302), SNAP_REQ(0x1303), SNAP_RES(0x1304), BLOB_REQ(0x1305), BLOB_RES(0x1306),
     EXT_MESSAGE(0x0F01);
 
     companion object {

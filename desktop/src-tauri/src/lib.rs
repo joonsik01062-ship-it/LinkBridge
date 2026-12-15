@@ -18,6 +18,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 mod audio;
+mod batchc;
 mod capsule;
 mod cmd;
 #[cfg(feature = "dev-tools")]
@@ -60,6 +61,8 @@ struct PairApp {
     audio: Arc<lb_net::audio_cast::AudioCastService>,
     /// 과제 안전 금고(기본 꺼짐).
     vault: Arc<lb_net::vault::VaultService>,
+    /// 배치 C 서비스(내 자료 찾기·화면 조준·임시 웹 공유).
+    batchc: batchc::BatchC,
     /// 노트북 지킴이·상태 기능(제작팀 B). 허용 스위치는 모두 기본 꺼짐.
     tools_b: Arc<lb_net::tools_b::ToolsService>,
     cmd: Arc<lb_net::cmd::CmdService>,
@@ -293,6 +296,12 @@ struct Settings {
     /// 안전 금고: 켜짐 여부(기본 꺼짐)와 지킬 폴더(사용자가 입력해 검사를 통과한 경로).
     vault_enabled: bool,
     vault_root: String,
+    /// 배치 C: 내 자료 찾기·질문(색인 폴더·제외 폴더), 화면 조준, 임시 웹 공유(우편함·모둠판). 스위치는 모두 기본 꺼짐.
+    find_enabled: bool,
+    find_roots: Vec<String>,
+    find_excludes: Vec<String>,
+    snap_enabled: bool,
+    share_enabled: bool,
     /// 제작팀 B 도구 허용 스위치(지킴이·끝나면 알림·진단·배터리·집중·지문 열쇠). 기본 모두 꺼짐.
     tools_b: lb_net::tools_b::Allow,
     /// 글과 명령 실행(규격 2.21): 켜짐(기본 꺼짐)·방식·승인 방법·등록 명령.
@@ -323,6 +332,11 @@ impl Default for Settings {
             audio_enabled: false,
             vault_enabled: false,
             vault_root: String::new(),
+            find_enabled: false,
+            find_roots: Vec::new(),
+            find_excludes: Vec::new(),
+            snap_enabled: false,
+            share_enabled: false,
             tools_b: lb_net::tools_b::Allow::default(),
             cmd: lb_net::cmd::CmdConfig::default(),
             capsule: lb_net::capsule::CapsuleSettings::default(),
@@ -1113,6 +1127,13 @@ pub fn run() {
                 &link.settings().vault_root,
                 app.path().app_data_dir().ok().map(|d| d.join("vault")),
             );
+            let batchc = batchc::new_services(app.handle().clone(), &link.settings());
+            if batchc.find.enabled() {
+                let f = batchc.find.clone();
+                std::thread::spawn(move || {
+                    f.rebuild();
+                });
+            }
             let tools_b = tools_b::start(
                 app.handle().clone(),
                 link.settings().tools_b,
@@ -1140,7 +1161,7 @@ pub fn run() {
             let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let standby =
                 standby::new_service(app.handle().clone(), link.settings().standby_enabled);
-            let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+            let mut handlers: Vec<Arc<dyn FrameHandler>> = vec![
                 tools_b::handler(&tools_b),
                 cmd::handler(&cmd),
                 capsule::handler(&capsule),
@@ -1156,7 +1177,9 @@ pub fn run() {
                 notify.clone(),
                 screen::handler(&screen),
                 layout::handler(app.handle().clone(), &screen),
-            ]));
+            ];
+            handlers.extend(batchc::handlers(&batchc));
+            let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(handlers));
             app.manage(PairApp {
                 store,
                 session: Mutex::new(None),
@@ -1173,6 +1196,7 @@ pub fn run() {
                 capsule,
                 audio,
                 vault,
+                batchc,
                 tools_b,
                 cmd,
                 uni,
@@ -1301,6 +1325,26 @@ pub fn run() {
         vault::vault_set_enabled,
         vault::vault_set_root,
         vault::vault_clear_root,
+        batchc::find_state,
+        batchc::find_set_enabled,
+        batchc::find_add_root,
+        batchc::find_remove_root,
+        batchc::find_add_exclude,
+        batchc::find_remove_exclude,
+        batchc::find_rebuild,
+        batchc::snap_state,
+        batchc::snap_set_enabled,
+        batchc::share_state,
+        batchc::share_set_enabled,
+        batchc::share_start_mailbox,
+        batchc::share_start_board,
+        batchc::share_approve_upload,
+        batchc::share_reject_upload,
+        batchc::share_close_mailbox,
+        batchc::share_approve_card,
+        batchc::share_close_board,
+        batchc::share_extend_board,
+        batchc::share_save_result,
         tools_b::tools_b_state,
         tools_b::tools_b_set,
         tools_b::tools_b_focus_end,
@@ -1387,6 +1431,26 @@ pub fn run() {
         vault::vault_set_enabled,
         vault::vault_set_root,
         vault::vault_clear_root,
+        batchc::find_state,
+        batchc::find_set_enabled,
+        batchc::find_add_root,
+        batchc::find_remove_root,
+        batchc::find_add_exclude,
+        batchc::find_remove_exclude,
+        batchc::find_rebuild,
+        batchc::snap_state,
+        batchc::snap_set_enabled,
+        batchc::share_state,
+        batchc::share_set_enabled,
+        batchc::share_start_mailbox,
+        batchc::share_start_board,
+        batchc::share_approve_upload,
+        batchc::share_reject_upload,
+        batchc::share_close_mailbox,
+        batchc::share_approve_card,
+        batchc::share_close_board,
+        batchc::share_extend_board,
+        batchc::share_save_result,
         tools_b::tools_b_state,
         tools_b::tools_b_set,
         tools_b::tools_b_focus_end,

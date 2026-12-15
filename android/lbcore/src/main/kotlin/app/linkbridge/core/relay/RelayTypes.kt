@@ -149,6 +149,7 @@ object RelayRoutes {
         MsgType.CAPSULE_CMD, MsgType.CAPSULE_STATE, // 작업 바통·타임캡슐·동작 녹화(제작팀 D, 0x1101~0x11FF): 직접 연결만
         MsgType.UNI_START, MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP, // 통합 입력(규격 2.11): 직접 연결만
         MsgType.STANDBY_STATE, MsgType.STANDBY_CMD, MsgType.SCREEN_ACK, // 대기 모드(MAC 주소 포함)·화면 수신확인: 직접 연결만
+        MsgType.FIND_REQ, MsgType.FIND_RES, MsgType.SNAP_REQ, MsgType.SNAP_RES, MsgType.BLOB_REQ, MsgType.BLOB_RES, // 내 자료 찾기·화면 조준(규격 2.21): 직접 연결만
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

@@ -78,13 +78,19 @@ pub use wins::{
 mod win;
 #[cfg(windows)]
 pub use win::{
-    clipboard_is_protected, clipboard_text, key_down, key_vk, mouse_button, mouse_move_abs,
-    mouse_move_rel, mouse_wheel, probe, set_clipboard_png, set_clipboard_text, type_text,
-    virtual_desktop, Capturer,
+    capture_window, clipboard_is_protected, clipboard_text, key_down, key_vk, mouse_button,
+    mouse_move_abs, mouse_move_rel, mouse_wheel, probe, set_clipboard_png, set_clipboard_text,
+    type_text, virtual_desktop, Capturer,
 };
 
 #[cfg(not(windows))]
 pub fn probe() -> Option<Probe> {
+    None
+}
+
+/// 창 하나만 캡처(Windows만). 다른 OS는 `None`.
+#[cfg(not(windows))]
+pub fn capture_window(_id: u64) -> Option<(u32, u32, Vec<u8>)> {
     None
 }
 

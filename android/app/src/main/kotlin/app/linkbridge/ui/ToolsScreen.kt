@@ -60,6 +60,8 @@ fun ToolsScreen() {
         app.linkbridge.ui.tools.CmdCard()
         // ── 구역 F: 규칙·자동화·도우미 (오류 해결사, 말로 규칙 만들기, 복습 퀴즈, 작업 바통, 타임캡슐·동작 녹화, 상황 알아채기)
         app.linkbridge.ui.tools.BatchDSection()
+        // ── 구역 F(배치 C): 내 자료 찾기·질문, 화면 조준해서 가져오기
+        app.linkbridge.ui.tools.FindSection()
         // ── /구역 F
     }
 }

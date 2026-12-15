@@ -502,6 +502,7 @@ object LinkRuntime {
                     t in LinkFrames.CAPSULE_IN -> { CapsuleClient.onFrame(id, t, b); true }
                     t in LinkFrames.AUDIO_IN -> { AudioCastPlayer.onFrame(id, t, b); true }
                     t in LinkFrames.VAULT_IN -> { VaultClient.onFrame(app, id, t, b); true }
+                    t in LinkFrames.FIND_IN -> { FindClient.onFrame(id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }

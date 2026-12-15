@@ -135,6 +135,13 @@ pub enum MsgType {
     StandbyCmd = 0x0E02,
     /// 화면 영상 수신확인(0x0E11, 직접 연결 전용, features `screen_ack`).
     ScreenAck = 0x0E11,
+    /// 내 자료 찾기·질문(0x1301~0x1306, 직접 연결 전용, features `find`·`ask_docs`·`snap`).
+    FindReq = 0x1301,
+    FindRes = 0x1302,
+    SnapReq = 0x1303,
+    SnapRes = 0x1304,
+    BlobReq = 0x1305,
+    BlobRes = 0x1306,
     ExtMessage = 0x0F01,
 }
 
@@ -241,6 +248,12 @@ impl MsgType {
             0x0E01 => StandbyState,
             0x0E02 => StandbyCmd,
             0x0E11 => ScreenAck,
+            0x1301 => FindReq,
+            0x1302 => FindRes,
+            0x1303 => SnapReq,
+            0x1304 => SnapRes,
+            0x1305 => BlobReq,
+            0x1306 => BlobRes,
             0x0F01 => ExtMessage,
             _ => return None,
         })

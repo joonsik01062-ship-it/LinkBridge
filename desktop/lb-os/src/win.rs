@@ -188,6 +188,9 @@ extern "system" {
 extern "system" {
     fn GetDC(h: Hwnd) -> Hdc;
     fn ReleaseDC(h: Hwnd, dc: Hdc) -> i32;
+    fn PrintWindow(h: Hwnd, dc: Hdc, flags: u32) -> i32;
+    fn IsIconic(h: Hwnd) -> i32;
+    fn IsWindow(h: Hwnd) -> i32;
 }
 
 const SRCCOPY: u32 = 0x00CC_0020;
@@ -312,6 +315,76 @@ impl Drop for Capturer {
             DeleteDC(self.mem);
             ReleaseDC(std::ptr::null_mut(), self.screen);
         }
+    }
+}
+
+/// 창 하나만 그려 BGRA(위에서 아래)로 돌려준다(겹친 다른 창은 들어가지 않는다). 최소화됐거나 없는 창·너무 큰 창은 `None`.
+/// `PrintWindow(PW_RENDERFULLCONTENT)`를 쓰므로 일부 프로그램(보호된 영상·일부 게임)은 검은 화면이 될 수 있다.
+pub fn capture_window(id: u64) -> Option<(u32, u32, Vec<u8>)> {
+    let r = crate::wins::window_rect(id)?;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if w <= 0 || h <= 0 || i64::from(w) * i64::from(h) > 48_000_000 {
+        return None;
+    }
+    let hwnd = id as usize as Hwnd;
+    // SAFETY: 만든 GDI 객체는 모두 아래에서 해제하고, 버퍼는 w*h*4바이트로 확보한 뒤 GetDIBits가 그 크기만 채운다.
+    unsafe {
+        if IsWindow(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(screen);
+        let bmp = if mem.is_null() {
+            std::ptr::null_mut()
+        } else {
+            CreateCompatibleBitmap(screen, w, h)
+        };
+        let mut out = None;
+        if !bmp.is_null() {
+            let old = SelectObject(mem, bmp);
+            let ok = PrintWindow(hwnd, mem, 2);
+            SelectObject(mem, old);
+            if ok != 0 {
+                let mut info = BitmapInfo {
+                    header: BitmapInfoHeader {
+                        size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                        width: w,
+                        height: -h,
+                        planes: 1,
+                        bit_count: 32,
+                        compression: 0,
+                        size_image: 0,
+                        x_ppm: 0,
+                        y_ppm: 0,
+                        clr_used: 0,
+                        clr_important: 0,
+                    },
+                    colors: [0],
+                };
+                let mut buf = vec![0u8; w as usize * h as usize * 4];
+                let lines = GetDIBits(
+                    mem,
+                    bmp,
+                    0,
+                    h as u32,
+                    buf.as_mut_ptr() as *mut c_void,
+                    &mut info,
+                    DIB_RGB_COLORS,
+                );
+                if lines != 0 {
+                    out = Some((w as u32, h as u32, buf));
+                }
+            }
+            DeleteObject(bmp);
+        }
+        if !mem.is_null() {
+            DeleteDC(mem);
+        }
+        ReleaseDC(std::ptr::null_mut(), screen);
+        out
     }
 }
 
