@@ -20,6 +20,7 @@ class ToolsBTest {
             MsgType.PERF_CMD to 0x0A21, MsgType.PERF_STATE to 0x0A22, MsgType.POWER_CMD to 0x0A31, MsgType.POWER_STATE to 0x0A32,
             MsgType.RESCUE_DATA to 0x0A33, MsgType.FOCUS_STATE to 0x0A41, MsgType.FOCUS_CTL to 0x0A42,
             MsgType.APPROVAL_REQUEST to 0x0A51, MsgType.APPROVAL_DECISION to 0x0A52, MsgType.APPROVAL_CANCEL to 0x0A53,
+            MsgType.SCHED_CMD to 0x0A61, MsgType.SCHED_STATE to 0x0A62,
         )
         for ((t, v) in all) {
             assertEquals(v, t.value)
@@ -178,51 +179,85 @@ class ToolsBTest {
         assertFalse(d.active)
     }
 
-    // ───────── 조건 예약 ─────────
 
-    private fun ps(percent: Int?, ac: Boolean?) = ToolsBMessages.PowerState(null, true, null, percent, ac, ac == true, percent != null, true, false)
+    // ───────── 제작팀 Z: 조건 예약·지문 승인 기록 ─────────
 
     @Test
-    fun rulesFireOnlyOnTransitionAndOncePerCrossing() {
-        val eng = PowerRules.Engine()
-        val r80 = PowerRules.Rule("a", PowerRules.Kind.PERCENT_AT_LEAST, 80)
-        val rules = listOf(r80)
-        assertTrue(eng.step(rules, ps(70, true)).isEmpty())
-        assertTrue(eng.step(rules, ps(79, true)).isEmpty())
-        assertEquals(listOf(r80), eng.step(rules, ps(80, true)))
-        assertTrue(eng.step(rules, ps(81, true)).isEmpty(), "조건 한 번에 한 번만")
-        assertTrue(eng.step(rules, ps(95, true)).isEmpty())
-        assertTrue(eng.step(rules, ps(60, false)).isEmpty())
-        assertEquals(1, eng.step(rules, ps(85, true)).size, "한 번 내려갔다 다시 오르면 다시 알린다")
+    fun schedBuildsAddWithConditionsAndRejectsBadDrafts() {
+        val d = SchedMessages.Draft(
+            listOf(SchedMessages.Cond.PercentAtLeast(80), SchedMessages.Cond.Cpu(90, 5), SchedMessages.Cond.Time(18, 30)),
+            SchedMessages.Join.OR, SchedMessages.Repeat.EVERY,
+        )
+        val o = obj(SchedMessages.add("r1", d)!!)
+        assertEquals("add", (o["cmd"] as Json.Str).v)
+        assertEquals("or", (o["join"] as Json.Str).v)
+        assertEquals("every", (o["repeat"] as Json.Str).v)
+        val conds = (o["conds"] as Json.Arr).items.map { it as Json.Obj }
+        assertEquals(listOf("pct_ge", "cpu", "time"), conds.map { (it["k"] as Json.Str).v })
+        assertEquals("5", (conds[1]["mins"] as Json.Num).text)
+        assertEquals("30", (conds[2]["m"] as Json.Num).text)
+        assertTrue(d.label().contains("또는") && d.label().contains("매번") && d.label().contains("18:30"))
+        // 조건 0개·4개·중복·범위 밖은 보내지 않는다.
+        assertNull(SchedMessages.add("r", SchedMessages.Draft(emptyList(), SchedMessages.Join.AND, SchedMessages.Repeat.ONCE)))
+        val four = listOf(SchedMessages.Cond.Plugged, SchedMessages.Cond.Unplugged, SchedMessages.Cond.PercentAtLeast(5), SchedMessages.Cond.PercentAtMost(9))
+        assertNull(SchedMessages.add("r", SchedMessages.Draft(four, SchedMessages.Join.AND, SchedMessages.Repeat.ONCE)))
+        assertNull(SchedMessages.add("r", SchedMessages.Draft(listOf(SchedMessages.Cond.Plugged, SchedMessages.Cond.Plugged), SchedMessages.Join.AND, SchedMessages.Repeat.ONCE)))
+        assertFalse(SchedMessages.Cond.PercentAtLeast(0).valid())
+        assertFalse(SchedMessages.Cond.Cpu(5, 5).valid())
+        assertFalse(SchedMessages.Cond.Cpu(50, 31).valid())
+        assertFalse(SchedMessages.Cond.Time(24, 0).valid())
+        assertEquals("remove", (obj(SchedMessages.remove("r", "s1"))["cmd"] as Json.Str).v)
+        assertEquals("list", (obj(SchedMessages.list("r"))["cmd"] as Json.Str).v)
     }
 
     @Test
-    fun rulesFirstObservationDoesNotFireAndUnknownKeepsState() {
-        val eng = PowerRules.Engine()
-        val low = PowerRules.Rule("l", PowerRules.Kind.PERCENT_AT_MOST, 20)
-        assertTrue(eng.step(listOf(low), ps(10, false)).isEmpty(), "처음부터 참이면 알리지 않는다")
-        assertTrue(eng.step(listOf(low), ps(null, null)).isEmpty())
-        assertTrue(eng.step(listOf(low), ps(10, false)).isEmpty())
-        eng.step(listOf(low), ps(50, true))
-        assertEquals(1, eng.step(listOf(low), ps(19, false)).size)
-        val plug = PowerRules.Rule("p", PowerRules.Kind.PLUGGED, 0)
-        val unplug = PowerRules.Rule("u", PowerRules.Kind.UNPLUGGED, 0)
-        val e2 = PowerRules.Engine()
-        e2.step(listOf(plug, unplug), ps(50, false))
-        assertEquals(listOf(plug), e2.step(listOf(plug, unplug), ps(50, true)))
-        assertEquals(listOf(unplug), e2.step(listOf(plug, unplug), ps(50, false)))
+    fun schedParsesListEventMissedAndErrors() {
+        val st = SchedMessages.parseState(
+            j("""{"req":"r","ok":true,"cmd":"list","max":8,"caps":{"power":true,"cpu":false,"time":true},"rules":[{"id":"s1","label":"배터리 80% 이상 (한 번만)","repeat":"once","fired":2}],"missed":[{"label":"a","at_ms":5},{"label":"b","at_ms":6}]}"""),
+        )!!
+        assertTrue(st.ok && st.caps.power && !st.caps.cpu && st.caps.time)
+        assertEquals("s1", st.rules[0].id)
+        assertEquals(2, st.rules[0].fired)
+        assertEquals(2, st.missed.size)
+        assertTrue(SchedMessages.missedSummary(st.missed)!!.contains("2개"))
+        assertNull(SchedMessages.missedSummary(emptyList()))
+        val ev = SchedMessages.parseState(j("""{"req":null,"ok":true,"cmd":"event","event":{"id":"s1","label":"x","at_ms":7,"removed":true}}"""))!!
+        assertEquals(true, ev.event!!.removed)
+        val bad = SchedMessages.parseState(j("""{"req":"r","ok":false,"error":"too_many"}"""))!!
+        assertFalse(bad.ok)
+        assertTrue(SchedMessages.errorText(bad.error).contains("8"))
+        assertTrue(SchedMessages.errorText("time_passed").contains("지났"))
+        assertNull(SchedMessages.parseState(j("""{"x":1}""")))
+        // 20개를 넘는 쌓인 알림은 20개로 줄여 받는다.
+        val many = (1..30).joinToString(",") { """{"label":"m$it","at_ms":$it}""" }
+        assertEquals(20, SchedMessages.parseState(j("""{"ok":true,"missed":[$many]}"""))!!.missed.size)
     }
 
     @Test
-    fun disabledRulesNeverFireAndLabelsAreReadable() {
-        val eng = PowerRules.Engine()
-        val off = PowerRules.Rule("o", PowerRules.Kind.PERCENT_AT_LEAST, 50, enabled = false)
-        eng.step(listOf(off), ps(10, true))
-        assertTrue(eng.step(listOf(off), ps(60, true)).isEmpty())
-        assertTrue(PowerRules.Rule("x", PowerRules.Kind.PERCENT_AT_LEAST, 80).label().contains("80%"))
-        assertTrue(PowerRules.valid(PowerRules.Rule("x", PowerRules.Kind.PERCENT_AT_LEAST, 80)))
-        assertFalse(PowerRules.valid(PowerRules.Rule("x", PowerRules.Kind.PERCENT_AT_LEAST, 0)))
-        assertFalse(PowerRules.valid(PowerRules.Rule("x", PowerRules.Kind.PERCENT_AT_MOST, 101)))
-        assertNotNull(PowerRules.Rule("x", PowerRules.Kind.PLUGGED, 0).message(ps(5, true)))
+    fun approvalRequestHasActionAndDeniedCodesAreExplained() {
+        val a = ToolsBMessages.parseApprovalRequest(j("""{"id":"a3-abcdef012345","kind":"linkbridge","action":"kill","title":"폰의 프로그램 종료 요청","detail":"x","at_ms":5,"expires_s":30}"""))!!
+        assertEquals("kill", a.action)
+        assertEquals("a3-abcdef012345", a.id)
+        // action 이 없는 옛 노트북도 읽힌다.
+        assertEquals("", ToolsBMessages.parseApprovalRequest(j("""{"id":"a1","title":"t"}"""))!!.action)
+        for (c in listOf("denied", "approval_expired", "approval_cancelled", "approval_no_phone", "approval_off", "approval_busy")) {
+            assertNotNull(ToolsBMessages.approvalText(c))
+            assertFalse(ToolsBMessages.errorText(c).contains("처리하지 못했어요"))
+        }
+        assertNull(ToolsBMessages.approvalText("disabled"))
+    }
+
+    @Test
+    fun approvalHistoryKeepsFiftyNewestFirstAndRoundTrips() {
+        var l = emptyList<ApprovalHistory.Entry>()
+        for (i in 1..60) l = ApprovalHistory.add(l, ApprovalHistory.Entry(i.toLong(), "동작$i", if (i % 2 == 0) "approved" else "denied"))
+        assertEquals(50, l.size)
+        assertEquals(60L, l[0].atMs)
+        assertEquals(11L, l.last().atMs)
+        val back = ApprovalHistory.decode(ApprovalHistory.encode(l))
+        assertEquals(l, back)
+        assertEquals(emptyList(), ApprovalHistory.decode("not json"))
+        assertEquals("승인", ApprovalHistory.resultText("approved"))
+        assertEquals("거절", ApprovalHistory.resultText("denied"))
     }
 }

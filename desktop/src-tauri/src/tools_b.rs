@@ -5,7 +5,8 @@ use lb_net::link::{FrameHandler, LinkState};
 use lb_net::screen_source::Sink;
 use lb_net::tab_bridge::TabBridge;
 use lb_net::tools_b::{
-    Allow, FileEntry, Power, ProcSample, ToolsHandler, ToolsOs, ToolsService, ToolsUi, ToolsView,
+    Allow, ApprovalAction, FileEntry, GatedHandler, Outcome, Power, ProcSample, ToolsHandler,
+    ToolsOs, ToolsService, ToolsStore, ToolsUi, ToolsView,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -124,6 +125,21 @@ impl ToolsOs for OsTools {
     fn self_pid(&self) -> u32 {
         std::process::id()
     }
+    fn local_minute(&self) -> Option<u16> {
+        lb_os::local_time().map(|t| u16::from(t.hour) * 60 + u16::from(t.minute))
+    }
+    fn cpu_times(&self) -> Option<(u64, u64)> {
+        lb_os::cpu_times().map(|c| (c.idle, c.total))
+    }
+    fn toast_supported(&self) -> bool {
+        lb_os::TOAST_SUPPORTED
+    }
+    fn toast_read(&self) -> Option<Option<u32>> {
+        lb_os::toast_read()
+    }
+    fn toast_write(&self, v: Option<u32>) -> bool {
+        lb_os::toast_write(v)
+    }
     fn cpu_count(&self) -> u32 {
         std::thread::available_parallelism().map_or(1, |n| n.get() as u32)
     }
@@ -145,14 +161,61 @@ impl ToolsUi for AppUi {
     }
 }
 
-/// 서비스를 만들고 0.25초 주기 일을 도는 스레드를 켠다.
-pub fn start(handle: AppHandle, allow: Allow, bridge: Option<TabBridge>) -> Arc<ToolsService> {
+/// 앱 데이터 폴더의 작은 파일 저장소(조건 예약 목록, 집중 중 알림 설정의 원래 값). 비밀은 넣지 않는다.
+/// 파일은 임시 파일에 쓴 뒤 바꿔치기로 저장해 중간에 꺼져도 반쯤 쓴 파일이 남지 않는다.
+struct FileStore {
+    dir: PathBuf,
+}
+
+impl FileStore {
+    fn path(&self, key: &str) -> Option<PathBuf> {
+        key.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            .then(|| self.dir.join(format!("tools_b_{key}.json")))
+    }
+}
+
+impl ToolsStore for FileStore {
+    fn load(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.path(key)?).ok()
+    }
+    fn save(&self, key: &str, text: Option<&str>) -> bool {
+        let Some(p) = self.path(key) else {
+            return false;
+        };
+        match text {
+            None => !p.exists() || std::fs::remove_file(&p).is_ok(),
+            Some(t) => {
+                let tmp = p.with_extension("json.tmp");
+                let ok = std::fs::create_dir_all(&self.dir).is_ok()
+                    && std::fs::write(&tmp, t).is_ok()
+                    && std::fs::rename(&tmp, &p).is_ok();
+                if !ok {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                ok
+            }
+        }
+    }
+}
+
+/// 서비스를 만들고 0.25초 주기 일을 도는 스레드를 켠다. `data_dir`이 있으면 조건 예약을 저장·복원하고,
+/// 지난번 비정상 종료로 되돌리지 못한 운영체제 알림 설정이 있으면 지금 되돌린다.
+pub fn start(
+    handle: AppHandle,
+    allow: Allow,
+    bridge: Option<TabBridge>,
+    data_dir: Option<PathBuf>,
+) -> Arc<ToolsService> {
     let svc = ToolsService::new(
         Arc::new(OsTools { bridge }),
         Arc::new(EngineSink(handle.clone())) as Arc<dyn Sink>,
         Arc::new(AppUi(handle.clone())),
         allow,
     );
+    if let Some(dir) = data_dir {
+        svc.attach_store(Arc::new(FileStore { dir }));
+    }
     let s = svc.clone();
     let _ = std::thread::Builder::new()
         .name("lb-tools-b".into())
@@ -170,6 +233,38 @@ pub fn start(handle: AppHandle, allow: Allow, bridge: Option<TabBridge>) -> Arc<
 
 pub fn handler(s: &Arc<ToolsService>) -> Arc<dyn FrameHandler> {
     Arc::new(ToolsHandler(s.clone()))
+}
+
+/// 폰이 보낸 글·서명 받기(빠른 전달) 앞의 지문 승인 문. 이 동작을 "승인 필요"로 고르지 않았으면 그대로 통과한다.
+pub fn gate_quick(
+    s: &Arc<ToolsService>,
+    inner: Arc<dyn FrameHandler>,
+    q: &Arc<lb_net::quick::QuickService>,
+) -> Arc<dyn FrameHandler> {
+    let q = q.clone();
+    Arc::new(GatedHandler::new(
+        s.clone(),
+        inner,
+        ApprovalAction::QuickReceive,
+        &[lb_core::frame::MsgType::QuickSend],
+        Box::new(move || q.enabled()),
+    ))
+}
+
+/// 안전 금고 복원 앞의 지문 승인 문.
+pub fn gate_vault(
+    s: &Arc<ToolsService>,
+    inner: Arc<dyn FrameHandler>,
+    v: &Arc<lb_net::vault::VaultService>,
+) -> Arc<dyn FrameHandler> {
+    let v = v.clone();
+    Arc::new(GatedHandler::new(
+        s.clone(),
+        inner,
+        ApprovalAction::VaultRestore,
+        &[lb_core::frame::MsgType::VaultRestore],
+        Box::new(move || v.enabled()),
+    ))
 }
 
 #[derive(Serialize)]
@@ -241,4 +336,36 @@ pub fn tools_b_approval_test(app: tauri::State<PairApp>) -> Result<String, Strin
 #[tauri::command]
 pub fn tools_b_approval_cancel(app: tauri::State<PairApp>, id: String) -> bool {
     app.tools_b.cancel_approval(&id)
+}
+
+/// 통합 입력 시작 앞의 지문 승인 문. "승인 필요"로 고르지 않았으면 바로 `start`를 부른다. 골랐으면 폰 승인을 기다렸다가 **승인됐을 때만** `start`를 부른다
+/// (이때 반환 `Err`는 "기다리는 중" 안내 또는 실행하지 않는 이유이고, 승인 뒤 시작 실패는 "최근 동작"에 남긴다).
+pub fn gate_uni_start(
+    svc: &Arc<ToolsService>,
+    device: &str,
+    start: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    if !svc.allow().needs(ApprovalAction::UniStart) {
+        return start();
+    }
+    let s2 = svc.clone();
+    match svc.try_require(
+        device,
+        ApprovalAction::UniStart,
+        "노트북 키보드·마우스로 폰 조종 시작",
+        Box::new(move |o| {
+            if o == Outcome::Approved {
+                if let Err(e) = start() {
+                    s2.log_line(&format!("통합 입력을 시작하지 못했어요: {e}"));
+                }
+            }
+        }),
+    ) {
+        Ok(_) => Err("폰에서 지문으로 승인하면 시작돼요. 30초 안에 폰을 확인하세요.".to_string()),
+        Err((Outcome::Approved, done)) => {
+            done(Outcome::Approved);
+            Ok(())
+        }
+        Err((o, _)) => Err(o.text().to_string()),
+    }
 }

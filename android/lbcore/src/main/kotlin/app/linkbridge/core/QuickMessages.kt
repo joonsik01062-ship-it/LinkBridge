@@ -74,6 +74,6 @@ object QuickMessages {
         "no_link" -> "같은 Wi-Fi로 직접 연결된 노트북이 없어요."
         "send_failed" -> "보내지 못했어요. 연결을 확인해 주세요."
         "no_answer" -> "노트북이 답하지 않아요. 보냈는지 확실하지 않으니 노트북을 확인해 주세요."
-        else -> "알 수 없는 결과예요."
+        else -> ToolsBMessages.approvalText(status) ?: "알 수 없는 결과예요."
     }
 }

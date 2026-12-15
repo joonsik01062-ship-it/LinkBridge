@@ -9,11 +9,13 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -21,11 +23,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.linkbridge.ToolsApprovalActivity
+import app.linkbridge.core.ApprovalHistory
 import app.linkbridge.core.ToolsBMessages
 import app.linkbridge.link.ToolsBFocus
 import app.linkbridge.link.ToolsBHub
 import app.linkbridge.ui.minTouch
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /** ⑥ 뒤집기 집중 모드: 폰을 엎어 3초 두면 타이머가 시작되고 노트북 앱 안의 폰 알림 보여 주기가 멈춘다. 다시 들면 끝. */
 @Composable
@@ -34,7 +40,7 @@ fun FocusCard() {
     val t = directTarget()
     ToolsBCard(
         "뒤집기 집중 모드",
-        "폰을 화면이 아래로 가게 엎어 3초 두면 집중 타이머가 시작돼요. 다시 들면 멈춰요. 켜진 동안 노트북 앱이 폰 알림 보여 주기를 멈춰요. 운영체제 자체의 알림은 끄지 않아요(범위를 확인하지 못해 만들지 않았어요).",
+        "폰을 화면이 아래로 가게 엎어 3초 두면 집중 타이머가 시작돼요. 다시 들면 멈춰요. 켜진 동안 노트북 앱이 폰 알림 보여 주기를 멈춰요. 노트북 앱에서 '집중 중 노트북 알림 끄기'를 따로 켜 두면(Windows만) 집중 동안 노트북의 Windows 알림 설정도 꺼요. 끝나면 원래대로 돌려놓지만 바로 반영되지 않을 수 있어요.",
         t, null,
     ) {
         var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -70,7 +76,7 @@ fun ApprovalCard() {
     val t = directTarget()
     ToolsBCard(
         "지문 열쇠",
-        "노트북 앱이 승인이 필요한 일을 요청하면 폰에 승인 창이 떠요. 지문을 대면 승인, 거절·취소·30초 경과면 아무 일도 실행되지 않아요. 지금은 LinkBridge 안의 승인 요청만 돼요(윈도우·맥 로그인 해제는 못 해요).",
+        "노트북 앱이 승인이 필요한 일을 요청하면 폰에 승인 창이 떠요. 지문을 대면 승인, 거절·취소·30초 경과면 아무 일도 실행되지 않아요. 노트북 앱에서 골라 둔 위험한 동작(프로그램 종료·안전 금고 복원·통합 입력 시작·글/서명 받기·지킴이 해제)에만 걸려요. 윈도우·맥 로그인 해제는 못 해요.",
         t, null,
     ) {
         val p = ToolsBHub.pendingApproval
@@ -78,11 +84,16 @@ fun ApprovalCard() {
             Text("승인을 기다리는 요청: ${p.req.title}", style = MaterialTheme.typography.titleSmall)
             Button(onClick = { ctx.startActivity(Intent(ctx, ToolsApprovalActivity::class.java)) }, modifier = Modifier.fillMaxWidth().minTouch()) { Text("승인 창 열기") }
         } else {
-            Text("지금 대기 중인 요청이 없어요. 노트북 앱 [전송·조작] 화면의 '승인 요청 시험 보내기'로 해 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+            Text("지금 대기 중인 요청이 없어요. 노트북 앱 [전송·조작] 화면에서 '이 동작은 폰 지문 승인이 필요해요'를 고르면, 그 동작을 할 때 여기로 승인 요청이 와요.", style = MaterialTheme.typography.bodySmall)
         }
         if (ToolsBHub.approvalHistory.isNotEmpty()) {
-            Text("최근 기록", style = MaterialTheme.typography.titleSmall)
-            ToolsBHub.approvalHistory.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            var all by remember { mutableStateOf(false) }
+            val fmt = remember { SimpleDateFormat("M월 d일 HH:mm:ss", Locale.KOREA) }
+            Text("승인 기록 (최근 ${ApprovalHistory.MAX}개까지, 내용은 남기지 않아요)", style = MaterialTheme.typography.titleSmall)
+            ToolsBHub.approvalHistory.take(if (all) ApprovalHistory.MAX else 8).forEach {
+                Text("${fmt.format(Date(it.atMs))} · ${it.title} · ${ApprovalHistory.resultText(it.result)}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (ToolsBHub.approvalHistory.size > 8) TextButton(onClick = { all = !all }, modifier = Modifier.minTouch()) { Text(if (all) "접기" else "전체 보기(${ToolsBHub.approvalHistory.size}개)") }
         }
         val bm = ctx.getSystemService(android.hardware.biometrics.BiometricManager::class.java)
         val ok = bm != null && (if (android.os.Build.VERSION.SDK_INT >= 30) bm.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG) else @Suppress("DEPRECATION") bm.canAuthenticate()) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS

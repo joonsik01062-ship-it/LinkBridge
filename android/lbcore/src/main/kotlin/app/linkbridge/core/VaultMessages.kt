@@ -80,6 +80,6 @@ object VaultMessages {
         "no_answer" -> "노트북이 답하지 않아요. 같은 Wi-Fi에 연결돼 있는지 확인해 주세요."
         "no_link" -> "같은 Wi-Fi로 직접 연결된 노트북이 없어요(인터넷 중계로는 복원할 수 없어요)."
         "send_failed" -> "노트북으로 보내지 못했어요. 연결을 확인하고 다시 시도해 주세요."
-        else -> r.message ?: "복원하지 못했어요."
+        else -> ToolsBMessages.approvalText(r.status) ?: r.message ?: "복원하지 못했어요."
     }
 }

@@ -21,7 +21,8 @@ import app.linkbridge.MainActivity
 import app.linkbridge.R
 import app.linkbridge.ToolsApprovalActivity
 import app.linkbridge.core.MsgType
-import app.linkbridge.core.PowerRules
+import app.linkbridge.core.ApprovalHistory
+import app.linkbridge.core.SchedMessages
 import app.linkbridge.core.ToolsBMessages
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -51,14 +52,16 @@ object ToolsBHub {
     var perfPrevLoad by mutableStateOf<Int?>(null); private set
     var killOffer by mutableStateOf<String?>(null)
     var power by mutableStateOf<ToolsBMessages.PowerState?>(null); private set
-    var rules by mutableStateOf<List<PowerRules.Rule>>(emptyList()); private set
+    /** 조건 예약(노트북이 재고 판정한다): 마지막으로 받은 목록·가능한 조건. */
+    var sched by mutableStateOf<SchedMessages.State?>(null); private set
     var rescueOn by mutableStateOf(false); private set
     var rescueVersion by mutableIntStateOf(0); private set
     var status by mutableStateOf<Map<String, String>>(emptyMap()); private set
     var busy by mutableStateOf<Set<String>>(emptySet()); private set
     var pendingApproval by mutableStateOf<PendingApproval?>(null); private set
     val recent = mutableStateListOf<String>()
-    val approvalHistory = mutableStateListOf<String>()
+    /** 지문 승인 기록(최근 50개, 새것 먼저). 폰에 저장된다. */
+    val approvalHistory = mutableStateListOf<ApprovalHistory.Entry>()
 
     class PendingApproval(val req: ToolsBMessages.ApprovalReq, val deviceId: String, val deviceName: String, val receivedAt: Long) {
         fun leftMs(now: Long = SystemClock.elapsedRealtime()) = (req.expiresS * 1000L - (now - receivedAt)).coerceAtLeast(0)
@@ -67,7 +70,7 @@ object ToolsBHub {
     private class Pend(val what: String, val timeout: Runnable)
     private val pend = ConcurrentHashMap<String, Pend>()
     private val lastSub = HashMap<String, Long>()
-    private val engine = PowerRules.Engine()
+    private val lastSchedAsk = HashMap<String, Long>()
     private var lastAlarmKey: String? = null
     private var lastLockedKey: String? = null
 
@@ -79,7 +82,8 @@ object ToolsBHub {
         main.post {
             if (started) return@post
             started = true
-            rules = ToolsBPrefs.rules(a)
+            approvalHistory.clear()
+            approvalHistory.addAll(ToolsBPrefs.approvalHistory(a))
             rescueOn = ToolsBPrefs.rescueOn(a)
             ToolsBFocus.restore(a)
             main.postDelayed(object : Runnable {
@@ -91,21 +95,27 @@ object ToolsBHub {
     private fun tick() {
         if (app == null) return
         val targets = LinkRuntime.reachable().filter { !it.viaRelay }
-        val wantPower = rules.any { it.enabled } || rescueOn
+        val wantPower = rescueOn
         val now = SystemClock.elapsedRealtime()
         for (t in targets) {
             val feats = LinkRuntime.peerFeatures(t.deviceId) ?: continue
+            // 조건 예약: 연결되면(그리고 50초마다) 목록을 물어 본다. 연결이 끊긴 동안 맞은 예약은 이때 한 번에 알려 준다.
+            if (ToolsBMessages.F_SCHED in feats && now - (lastSchedAsk[t.deviceId] ?: -100_000L) >= 50_000) {
+                lastSchedAsk[t.deviceId] = now
+                sendRaw(t.deviceId, MsgType.SCHED_CMD, SchedMessages.list(ToolsBMessages.newReq()))
+            }
             if (ToolsBMessages.F_POWER !in feats) continue
             if (wantPower) {
                 if (now - (lastSub[t.deviceId] ?: -100_000L) >= 50_000) {
                     lastSub[t.deviceId] = now
-                    sendRaw(t.deviceId, MsgType.POWER_CMD, ToolsBMessages.powerSub(ToolsBMessages.newReq(), push = rules.any { it.enabled }, rescue = rescueOn))
+                    sendRaw(t.deviceId, MsgType.POWER_CMD, ToolsBMessages.powerSub(ToolsBMessages.newReq(), push = false, rescue = rescueOn))
                 }
             } else if (lastSub.remove(t.deviceId) != null) {
                 sendRaw(t.deviceId, MsgType.POWER_CMD, ToolsBMessages.powerUnsub(ToolsBMessages.newReq()))
             }
         }
         lastSub.keys.retainAll(targets.map { it.deviceId }.toSet())
+        lastSchedAsk.keys.retainAll(targets.map { it.deviceId }.toSet())
         ToolsBFocus.heartbeat()
     }
 
@@ -205,11 +215,22 @@ object ToolsBHub {
         request(device, "power", MsgType.POWER_CMD, req, ToolsBMessages.powerGet(req))
     }
 
-    fun saveRules(list: List<PowerRules.Rule>) {
-        val a = app ?: return
-        rules = list.take(PowerRules.MAX_RULES)
-        ToolsBPrefs.setRules(a, rules)
-        resubscribe()
+    fun schedList(device: String) {
+        val req = ToolsBMessages.newReq()
+        request(device, "sched", MsgType.SCHED_CMD, req, SchedMessages.list(req))
+    }
+
+    /** 예약을 더한다. 초안이 올바르지 않으면 보내지 않고 이유를 화면에 낸다. */
+    fun schedAdd(device: String, d: SchedMessages.Draft) {
+        val req = ToolsBMessages.newReq()
+        val body = SchedMessages.add(req, d)
+        if (body == null) { setStatus("sched", SchedMessages.errorText("invalid")); return }
+        request(device, "sched", MsgType.SCHED_CMD, req, body)
+    }
+
+    fun schedRemove(device: String, id: String) {
+        val req = ToolsBMessages.newReq()
+        request(device, "sched", MsgType.SCHED_CMD, req, SchedMessages.remove(req, id))
     }
 
     fun saveRescueOn(on: Boolean) {
@@ -226,8 +247,7 @@ object ToolsBHub {
         val p = pendingApproval ?: return
         if (approve && p.leftMs() <= 0) { expireApproval(); return } // 30초가 지난 요청은 승인해도 보내지 않는다
         pendingApproval = null
-        approvalHistory.add(0, (if (approve) "승인" else "거절") + ": " + p.req.title + (if (why.isNotEmpty()) " ($why)" else ""))
-        while (approvalHistory.size > 10) approvalHistory.removeAt(approvalHistory.size - 1)
+        recordApproval(p.req.title, if (approve) "approved" else if (why.contains("취소")) "denied_prompt" else "denied")
         sendRaw(p.deviceId, MsgType.APPROVAL_DECISION, ToolsBMessages.approvalDecision(p.req.id, approve))
         cancelNotification(NOTIF_APPROVAL)
     }
@@ -237,8 +257,16 @@ object ToolsBHub {
         val p = pendingApproval ?: return
         if (p.leftMs() > 0) return
         pendingApproval = null
-        approvalHistory.add(0, "만료: " + p.req.title)
+        recordApproval(p.req.title, "expired")
         cancelNotification(NOTIF_APPROVAL)
+    }
+
+    /** 승인 기록 한 줄을 남긴다(시각·동작 이름·결과만). 폰에 저장되고 최근 50개만 유지한다. */
+    private fun recordApproval(title: String, result: String) {
+        val next = ApprovalHistory.add(approvalHistory.toList(), ApprovalHistory.Entry(System.currentTimeMillis(), title, result))
+        approvalHistory.clear()
+        approvalHistory.addAll(next)
+        app?.let { ToolsBPrefs.setApprovalHistory(it, next) }
     }
 
     // ───────── 받기 ─────────
@@ -315,10 +343,23 @@ object ToolsBHub {
                 complete(p.req)
                 if (!p.ok) { setStatus("power", ToolsBMessages.errorText(p.error)); return }
                 power = p
-                for (r in engine.step(rules, p)) {
-                    val text = r.message(p)
-                    addRecent("조건 예약: $text")
-                    alert(a, "조건 예약", text, peerId)
+            }
+            MsgType.SCHED_STATE -> {
+                val st = SchedMessages.parseState(body) ?: return
+                val mine = complete(st.req) != null
+                if (!st.ok) { if (mine) setStatus("sched", SchedMessages.errorText(st.error)); return }
+                val ev = st.event
+                if (ev != null) {
+                    addRecent("조건 예약: ${ev.label}")
+                    alert(a, "조건 예약", "조건이 맞았어요: ${ev.label}", peerId)
+                    sched = sched?.copy(rules = if (ev.removed) sched!!.rules.filterNot { it.id == ev.id } else sched!!.rules)
+                    return
+                }
+                sched = st
+                // 연결이 끊긴 동안 맞은 예약은 한 번만 알린다.
+                SchedMessages.missedSummary(st.missed)?.let { txt ->
+                    addRecent("조건 예약: $txt")
+                    alert(a, "조건 예약", txt, peerId)
                 }
             }
             MsgType.RESCUE_DATA -> {
@@ -346,7 +387,7 @@ object ToolsBHub {
                 val p = pendingApproval
                 if (p != null && p.req.id == id) {
                     pendingApproval = null
-                    approvalHistory.add(0, (if (reason == "expired") "만료: " else "노트북이 취소: ") + p.req.title)
+                    recordApproval(p.req.title, if (reason == "expired") "expired" else "cancelled")
                     cancelNotification(NOTIF_APPROVAL)
                 }
             }

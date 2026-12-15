@@ -14,6 +14,9 @@ import java.util.concurrent.Executors
 object QuickClient {
     const val TIMEOUT_MS = 10_000L
 
+    /** 노트북이 폰의 지문 승인을 기다린다고 알린 뒤 기다리는 시간(승인 30초 + 여유). */
+    const val APPROVAL_WAIT_MS = 36_000L
+
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-quick-io").apply { isDaemon = true } }
 
@@ -44,6 +47,13 @@ object QuickClient {
         if (type != MsgType.QUICK_RESULT) return
         val r = QuickMessages.parseResult(body) ?: return
         val p = pending[r.req]?.takeIf { it.deviceId.equals(deviceId, ignoreCase = true) } ?: return
+        if (r.status == "approval_wait") {
+            p.timer?.let(main::removeCallbacks)
+            val t = Runnable { pending.remove(r.req)?.let { it.done(QuickMessages.Result(r.req, "no_answer", null)) } }
+            p.timer = t
+            main.postDelayed(t, APPROVAL_WAIT_MS)
+            return
+        }
         if (pending.remove(r.req, p)) { p.timer?.let(main::removeCallbacks); main.post { p.done(r) } }
     }
 }

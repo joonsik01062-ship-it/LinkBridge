@@ -16,6 +16,7 @@ pub mod pair;
 pub mod peer;
 pub mod quick;
 pub mod relay;
+pub mod schedule;
 pub mod screen_codec;
 pub mod screen_source;
 pub mod screen_viewer;

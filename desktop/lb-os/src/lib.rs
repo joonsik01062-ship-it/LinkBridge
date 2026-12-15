@@ -32,6 +32,12 @@ pub use audio::{
 
 /// 지킴이·상태 기능용 전원·잠금·프로세스(Windows만 동작).
 mod sys;
+/// 집중 모드의 운영체제 알림 끄기·되돌리기(HKCU 토스트 설정, Windows만).
+mod toast;
+pub use toast::{toast_read, toast_write, TOAST_SUPPORTED};
+/// 조건 예약용 지역 시각·전체 CPU 시간.
+mod clock;
+pub use clock::{cpu_times, local_time, CpuTimes, LocalTime};
 pub use sys::{
     close_process_windows, list_processes, lock_workstation, power_status, terminate_process,
     PowerStatus, ProcInfo,
