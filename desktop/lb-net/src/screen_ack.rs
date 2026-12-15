@@ -16,6 +16,8 @@ pub const SLOW_RTT_MS: u64 = 250;
 pub const FAST_RTT_MS: u64 = 120;
 /// 정지 화면이어도 이 간격(ms)마다 한 장은 보낸다.
 pub const KEEPALIVE_MS: u64 = 1_000;
+/// 조작 입력을 받은 뒤 이 시간(ms) 동안은 정지 화면 생략을 쉬고 매 장을 보낸다(원격 조작이 즉각 보이게).
+pub const INPUT_ACTIVE_MS: u64 = 700;
 
 /// 같은 장을 두 번 세지 않도록 u32 순번의 앞뒤 비교(되감김 허용).
 fn seq_le(a: u32, b: u32) -> bool {
@@ -127,6 +129,16 @@ impl StaticFilter {
 
     /// 이 장을 보내야 하는가. 보내기로 하면 기록한다. 해시가 같고 마지막 전송이 [`KEEPALIVE_MS`] 안이면 건너뛴다.
     pub fn should_send(&mut self, hash: u64, now_ms: u64) -> bool {
+        self.should_send_with(hash, now_ms, false)
+    }
+
+    /// [`Self::should_send`]에 "방금 조작 입력이 있었다"(`input_active`)를 더한 것: 그 동안은 같은 화면이어도 보낸다.
+    /// 줄인 화면에서는 커서 같은 작은 변화가 표본에 안 잡힐 수 있어, 해시 비교만으로는 조작이 굼뜨게 느껴지기 때문이다.
+    pub fn should_send_with(&mut self, hash: u64, now_ms: u64, input_active: bool) -> bool {
+        if input_active {
+            self.last = Some((hash, now_ms));
+            return true;
+        }
         if let Some((h, t)) = self.last {
             if h == hash && now_ms.saturating_sub(t) < KEEPALIVE_MS {
                 self.skipped += 1;
@@ -233,6 +245,20 @@ mod tests {
         let mut b = [0u8; 100];
         b[99] = 1; // 마지막 바이트 하나만 달라도(8의 배수가 아닌 꼬리) 다른 장이다
         assert!(s.should_send(hash_frame(&b), 10));
+    }
+
+    #[test]
+    fn recent_input_disables_static_skip() {
+        let mut s = StaticFilter::new();
+        let h = hash_frame(&[7; 64]);
+        assert!(s.should_send(h, 0));
+        assert!(!s.should_send(h, 100), "정지 화면은 건너뛴다");
+        // 조작 직후에는 같은 화면이어도 보낸다
+        assert!(s.should_send_with(h, 150, true));
+        assert!(s.should_send_with(h, 200, true));
+        // 조작이 멈추면 다시 건너뛴다(마지막 전송 기준 KEEPALIVE)
+        assert!(!s.should_send_with(h, 300, false));
+        assert!(s.should_send_with(h, 200 + KEEPALIVE_MS, false));
     }
 
     #[test]

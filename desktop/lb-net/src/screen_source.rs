@@ -4,13 +4,13 @@
 //! 규칙: 한 번에 세션 하나(`busy`), 내 등록 기기의 요청만(`FrameHandler`가 등록된 기기에서만 불린다), 사용자가 기능을 끄면 `disabled`.
 //! 입력은 `control_granted`일 때만, 초당 240개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
-use crate::screen_ack::{hash_frame, FlowLimiter, StaticFilter};
+use crate::screen_ack::{self, hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use lb_core::util::{uuid_to_bytes, uuid_to_string};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -80,6 +80,8 @@ struct Session {
     /// `screen_ack` 협상이 된 세션의 전송 장 수 제한(옛 상대면 None: 지금까지의 동작 그대로).
     flow: Option<Arc<Mutex<FlowLimiter>>>,
     t0: Instant,
+    /// 마지막으로 조작 입력을 받은 시각(세션 시작 후 ms + 1, 0이면 없음). 입력 직후에는 정지 화면 생략을 하지 않는다(커서·작은 변화가 줄인 화면에서 묻히지 않게).
+    touched: Arc<AtomicU64>,
 }
 
 pub struct ScreenSourceService {
@@ -230,6 +232,7 @@ impl ScreenSourceService {
         let ack = v.get("screen_ack").and_then(Value::as_bool) == Some(true);
         let flow = ack.then(|| Arc::new(Mutex::new(FlowLimiter::new())));
         let t0 = Instant::now();
+        let touched = Arc::new(AtomicU64::new(0));
         *g = Some(Session {
             id,
             device_id: device.to_string(),
@@ -239,6 +242,7 @@ impl ScreenSourceService {
             recent: Vec::new(),
             flow: flow.clone(),
             t0,
+            touched: touched.clone(),
         });
         drop(g);
         self.sink.send_ctl(
@@ -268,7 +272,7 @@ impl ScreenSourceService {
                     fps,
                     stop,
                     frames,
-                    (flow, t0),
+                    (flow, t0, touched),
                 )
             })
             .ok();
@@ -285,7 +289,7 @@ impl ScreenSourceService {
         fps: u32,
         stop: Arc<AtomicBool>,
         frames: Arc<Mutex<u64>>,
-        (flow, t0): (Option<Arc<Mutex<FlowLimiter>>>, Instant),
+        (flow, t0, touched): (Option<Arc<Mutex<FlowLimiter>>>, Instant, Arc<AtomicU64>),
     ) {
         let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
@@ -310,7 +314,10 @@ impl ScreenSourceService {
                             continue;
                         }
                         // 줄인 화면이 직전과 같으면 보내지 않는다(1초마다 한 장은 보낸다).
-                        if !still.should_send(hash_frame(&rgb), now) {
+                        let last_in = touched.load(Ordering::Relaxed);
+                        let active = last_in != 0
+                            && now.saturating_sub(last_in - 1) < screen_ack::INPUT_ACTIVE_MS;
+                        if !still.should_send_with(hash_frame(&rgb), now, active) {
                             continue;
                         }
                     }
@@ -418,6 +425,10 @@ impl ScreenSourceService {
                 s.recent.push(now);
                 pass.push(ev);
             }
+        }
+        if !pass.is_empty() {
+            s.touched
+                .store(s.t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
         }
         drop(g);
         for ev in pass {
