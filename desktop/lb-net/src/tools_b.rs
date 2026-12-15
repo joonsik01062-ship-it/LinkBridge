@@ -628,6 +628,8 @@ pub struct ToolsService {
     ui: Arc<dyn ToolsUi>,
     allow: Mutex<Allow>,
     store: Mutex<Arc<dyn ToolsStore>>,
+    /// 운영체제 알림 끄기·되돌리기는 한 번에 하나만(읽기-기록-쓰기가 겹쳐 원래 값을 잃지 않게).
+    notify_mx: Mutex<()>,
     inner: Mutex<Inner>,
     /// 진단 표본 사이 대기(시험에서는 0).
     sample_wait: Duration,
@@ -673,6 +675,7 @@ impl ToolsService {
             ui,
             allow: Mutex::new(allow),
             store: Mutex::new(Arc::new(NullStore)),
+            notify_mx: Mutex::new(()),
             sample_wait,
             inline,
             inner: Mutex::new(Inner {
@@ -1793,9 +1796,12 @@ impl ToolsService {
             self.note("폰과 연락이 끊겨 집중 모드를 풀었어요.");
         }
         // 되돌리기에 실패했으면 5초마다 다시 시도한다(집중 중이 아닐 때만).
+        // 집중이 아닌데 알림을 꺼 둔 채(toast_changed)이거나 되돌리기 재시도 시각이 됐으면 되돌린다.
         let retry = {
             let g = lock(&self.inner);
-            g.focus.is_none() && g.toast_restore_due.is_some_and(|t| t <= now)
+            g.focus.is_none()
+                && (g.toast_changed || g.toast_restore_due.is_some())
+                && g.toast_restore_due.is_none_or(|t| t <= now)
         };
         if retry {
             self.os_notify_restore();
@@ -1807,6 +1813,7 @@ impl ToolsService {
     /// 집중이 시작될 때(허용 스위치 둘 다 켜져 있고 Windows일 때만) 사용자(HKCU)의 토스트 알림 값을 읽어 **먼저 앱 데이터에 기록한 뒤** 0으로 바꾼다.
     /// 값이 바로 반영되지 않을 수 있다. 되돌리기는 [`ToolsService::os_notify_restore`].
     fn os_notify_off(&self) {
+        let _one = lock(&self.notify_mx);
         let a = self.allow();
         if !(a.focus && a.focus_os) || !self.os.toast_supported() {
             return;
@@ -1838,6 +1845,7 @@ impl ToolsService {
 
     /// 저장해 둔 원래 값으로 운영체제 알림 설정을 되돌린다. 기록이 없으면 아무것도 하지 않는다. 실패하면 기록을 남기고 다시 시도한다.
     pub fn os_notify_restore(&self) {
+        let _one = lock(&self.notify_mx);
         let store = lock(&self.store).clone();
         let Some(text) = store.load(TOAST_KEY) else {
             let mut g = lock(&self.inner);
@@ -1853,8 +1861,14 @@ impl ToolsService {
                 Some(x) => x.as_u64().and_then(|n| u32::try_from(n).ok()).map(Some),
             })
             .unwrap_or(Some(1));
-        if self.os.toast_write(orig) {
-            store.save(TOAST_KEY, None);
+        // 지금 값이 우리가 쓴 0일 때만 되돌린다(그 사이 사용자가 직접 바꿨다면 건드리지 않는다).
+        let still_ours = match self.os.toast_read() {
+            Some(cur) => cur == Some(0),
+            None => true, // 읽지 못하면 안전하게 되돌리는 쪽
+        };
+        let wrote = !still_ours || self.os.toast_write(orig);
+        // 기록 지우기에 실패하면 되돌린 것으로 치지 않고 계속 다시 시도한다.
+        if wrote && store.save(TOAST_KEY, None) {
             let mut g = lock(&self.inner);
             g.toast_changed = false;
             g.toast_restore_due = None;

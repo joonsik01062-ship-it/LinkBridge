@@ -1914,3 +1914,37 @@ fn focus_os_is_off_by_default_and_ignored_on_unsupported_os() {
     assert!(lock(&os2.toast_writes).is_empty());
     assert!(!s2.view().os_notify_supported);
 }
+
+#[test]
+fn focus_os_restore_keeps_retrying_when_record_cannot_be_cleared_and_respects_user_change() {
+    let (s, os, store, _) = focus_os_setup(Some(1));
+    handle(&s, MsgType::FocusState, json!({"active": true}));
+    assert_eq!(*lock(&os.toast), Some(0));
+    // 기록 지우기 실패 -> 기록이 남고 재시도가 예약된다.
+    store.fail_save.store(true, Ordering::SeqCst);
+    s.focus_end();
+    assert!(store.load("toast").is_some());
+    assert!(lock(&s.inner).toast_restore_due.is_some());
+    store.fail_save.store(false, Ordering::SeqCst);
+    s.tick_focus(Instant::now() + Duration::from_secs(6));
+    assert!(store.load("toast").is_none());
+    assert_eq!(*lock(&os.toast), Some(1));
+    // 집중 중 사용자가 값을 직접 바꿨다면(0이 아님) 덮어쓰지 않는다.
+    handle(&s, MsgType::FocusState, json!({"active": true}));
+    *lock(&os.toast) = Some(1);
+    lock(&os.toast_writes).clear();
+    s.focus_end();
+    assert!(lock(&os.toast_writes).is_empty());
+    assert!(store.load("toast").is_none());
+}
+
+#[test]
+fn tick_focus_restores_when_not_focused_but_toast_still_changed() {
+    let (s, os, store, _) = focus_os_setup(Some(1));
+    handle(&s, MsgType::FocusState, json!({"active": true}));
+    assert_eq!(*lock(&os.toast), Some(0));
+    lock(&s.inner).focus = None; // 어떤 경로로든 집중만 사라지고 되돌리기가 빠진 상태
+    s.tick_focus(Instant::now());
+    assert_eq!(*lock(&os.toast), Some(1));
+    assert!(store.load("toast").is_none());
+}
