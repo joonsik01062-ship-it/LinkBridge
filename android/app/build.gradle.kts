@@ -71,6 +71,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    // .task/.tflite 모델은 이미 압축된 형식이라 다시 압축하지 않는다(MediaPipe가 asset을 mmap으로 읽는다).
+    androidResources { noCompress += listOf("task", "tflite") }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
     lint { abortOnError = false }
 }
@@ -82,6 +84,17 @@ dependencies {
     // QR 스캔(규격 4.3): Google 코드 스캐너. 카메라 권한이 필요 없다(스캔 화면은 Google Play 서비스가 연다).
     // 안내: 기기에 Play 서비스가 없거나 모듈이 아직 내려받아지지 않았으면 실패하므로 앱은 코드 직접 입력으로 안내한다.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    // 제작-카메라: CameraX(카메라 층) + ML Kit 글자·자세(번들 모델) + MediaPipe 손·분할·임베딩(assets/models)
+    val camerax = "1.4.2"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
+    implementation("com.google.mediapipe:tasks-vision:0.10.21")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

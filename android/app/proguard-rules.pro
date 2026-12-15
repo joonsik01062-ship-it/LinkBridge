@@ -32,3 +32,16 @@
 -keep class app.linkbridge.WebControlActivity$Companion { *; }
 -keep class app.linkbridge.TouchpadActivity { *; }
 -keep class app.linkbridge.TouchpadActivity$Companion { *; }
+
+# 제작-카메라: MediaPipe tasks-vision(JNI·protobuf 리플렉션)·ML Kit·CameraX. 실기기 미검증.
+-keep class com.google.mediapipe.** { *; }
+-keep class com.google.protobuf.** { *; }
+-dontwarn com.google.mediapipe.**
+-dontwarn com.google.protobuf.**
+-dontwarn javax.lang.model.**
+-dontwarn autovalue.shaded.**
+-dontwarn com.google.auto.value.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
