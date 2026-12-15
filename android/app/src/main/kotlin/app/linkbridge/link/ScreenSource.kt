@@ -15,6 +15,7 @@ import androidx.core.app.NotificationManagerCompat
 import app.linkbridge.R
 import app.linkbridge.ScreenConsentActivity
 import app.linkbridge.core.MsgType
+import app.linkbridge.core.ScreenFlow
 import app.linkbridge.core.ScreenMessages
 
 /**
@@ -30,7 +31,11 @@ object ScreenSource {
     private val main = Handler(Looper.getMainLooper())
 
     private class Pending(val req: ScreenMessages.StartRequest, val peer: String, val timeout: Runnable)
-    class Session(val sid: String, val peer: String, val control: Boolean, val w: Int, val h: Int, val fps: Int, val input: RemoteInput?)
+    class Session(val sid: String, val peer: String, val control: Boolean, val w: Int, val h: Int, val fps: Int, val input: RemoteInput?, val ack: Boolean = false) {
+        /** `screen_ack` 협상이 된 세션만: 전송 장 수 제한과 정지 화면 생략. 옛 노트북이면 쓰지 않는다. */
+        val flow = ScreenFlow.FlowLimiter()
+        val still = ScreenFlow.StaticFilter()
+    }
 
     @Volatile private var pending: Pending? = null
     @Volatile var session: Session? = null; private set
@@ -50,6 +55,10 @@ object ScreenSource {
             MsgType.SCREEN_STOP -> ScreenMessages.parseStop(body)?.let { st ->
                 if (session?.sid == st.sessionId && session?.peer.equals(peer, true)) end(notify = false, reason = st.reason ?: "user")
                 else if (pending?.req?.sessionId == st.sessionId) { clearPending(); cancelNotification() }
+            }
+            MsgType.SCREEN_ACK -> ScreenFlow.parseAck(body)?.let { a ->
+                val s = session ?: return
+                if (s.ack && s.peer.equals(peer, true) && a.sessionId == s.sid) s.flow.onAck(a.seq, android.os.SystemClock.elapsedRealtime())
             }
             MsgType.INPUT_EVENT -> {
                 val s = session ?: return
@@ -144,10 +153,10 @@ object ScreenSource {
         val ctx = app ?: return null
         val (w, h) = ScreenMessages.fitSize(realSize(ctx).first, realSize(ctx).second, p.req.maxW, p.req.maxH)
         val control = p.req.control && UrlReaderService.canControl()
-        val s = Session(sid, p.peer, control, w, h, p.req.maxFps.coerceAtMost(30), if (control) RemoteInput { realSize(ctx) } else null)
+        val s = Session(sid, p.peer, control, w, h, p.req.maxFps.coerceAtMost(30), if (control) RemoteInput { realSize(ctx) } else null, p.req.screenAck)
         sentFrames = 0; lastError = null
         session = s
-        send(p.peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.accept(sid, w, h, s.fps, control))
+        send(p.peer, MsgType.SCREEN_START_ACCEPT, ScreenMessages.accept(sid, w, h, s.fps, control, screenAck = s.ack))
         return s
     }
 

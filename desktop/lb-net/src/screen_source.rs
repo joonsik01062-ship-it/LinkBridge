@@ -4,6 +4,7 @@
 //! 규칙: 한 번에 세션 하나(`busy`), 내 등록 기기의 요청만(`FrameHandler`가 등록된 기기에서만 불린다), 사용자가 기능을 끄면 `disabled`.
 //! 입력은 `control_granted`일 때만, 초당 240개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
+use crate::screen_ack::{hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
@@ -76,6 +77,9 @@ struct Session {
     frames: Arc<Mutex<u64>>,
     /// 입력 속도 제한(최근 1초의 시각).
     recent: Vec<Instant>,
+    /// `screen_ack` 협상이 된 세션의 전송 장 수 제한(옛 상대면 None: 지금까지의 동작 그대로).
+    flow: Option<Arc<Mutex<FlowLimiter>>>,
+    t0: Instant,
 }
 
 pub struct ScreenSourceService {
@@ -222,6 +226,10 @@ impl ScreenSourceService {
         let control = want_control && self.backend.can_inject();
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(0u64));
+        // 상대가 요청에 `screen_ack: true`를 실었을 때만 수신확인 방식을 쓴다(옛 상대는 이 필드가 없다).
+        let ack = v.get("screen_ack").and_then(Value::as_bool) == Some(true);
+        let flow = ack.then(|| Arc::new(Mutex::new(FlowLimiter::new())));
+        let t0 = Instant::now();
         *g = Some(Session {
             id,
             device_id: device.to_string(),
@@ -229,6 +237,8 @@ impl ScreenSourceService {
             stop: stop.clone(),
             frames: frames.clone(),
             recent: Vec::new(),
+            flow: flow.clone(),
+            t0,
         });
         drop(g);
         self.sink.send_ctl(
@@ -237,7 +247,7 @@ impl ScreenSourceService {
             Message::Other(
                 MsgType::ScreenStartAccept,
                 json!({"session_id": sid_s, "accept": true, "codec": "mjpeg", "width": w, "height": h, "fps": fps,
-                       "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor}),
+                       "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor, "screen_ack": ack}),
             ),
         );
         let Some(grabber) = grabber else {
@@ -248,7 +258,19 @@ impl ScreenSourceService {
         let dev = device.to_string();
         std::thread::Builder::new()
             .name("lb-screen".into())
-            .spawn(move || me.capture_loop(grabber, id, dev, (sw, sh), (w, h), fps, stop, frames))
+            .spawn(move || {
+                me.capture_loop(
+                    grabber,
+                    id,
+                    dev,
+                    (sw, sh),
+                    (w, h),
+                    fps,
+                    stop,
+                    frames,
+                    (flow, t0),
+                )
+            })
             .ok();
     }
 
@@ -263,9 +285,9 @@ impl ScreenSourceService {
         fps: u32,
         stop: Arc<AtomicBool>,
         frames: Arc<Mutex<u64>>,
+        (flow, t0): (Option<Arc<Mutex<FlowLimiter>>>, Instant),
     ) {
         let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
-        let t0 = Instant::now();
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
         // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
         let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(0);
@@ -276,9 +298,21 @@ impl ScreenSourceService {
                 let mut q = QUALITY;
                 let mut calm = 0u32;
                 let mut seq = 0u32;
+                let mut still = StaticFilter::new();
                 while let Ok(rgb) = rx.recv() {
                     if stop.load(Ordering::Relaxed) {
                         return;
+                    }
+                    if let Some(fl) = &flow {
+                        let now = t0.elapsed().as_millis() as u64;
+                        // 받는 쪽이 아직 확인하지 않은 장이 한도면 이번 장은 버린다(다음 박자의 최신 장을 쓴다).
+                        if !lock(fl).can_send(now) {
+                            continue;
+                        }
+                        // 줄인 화면이 직전과 같으면 보내지 않는다(1초마다 한 장은 보낸다).
+                        if !still.should_send(hash_frame(&rgb), now) {
+                            continue;
+                        }
                     }
                     if self.sink.backlog() >= 1 {
                         q = q.saturating_sub(4).max(40);
@@ -313,6 +347,9 @@ impl ScreenSourceService {
                         // 연결이 끊겼다: 세션을 정리한다.
                         self.device_gone(device);
                         return;
+                    }
+                    if let Some(fl) = &flow {
+                        lock(fl).on_sent(seq, t0.elapsed().as_millis() as u64);
                     }
                     seq = seq.wrapping_add(1);
                     *lock(frames) += 1;
@@ -428,6 +465,26 @@ impl FrameHandler for ScreenSourceService {
                 self.input(v);
                 true
             }
+            MsgType::ScreenAck => {
+                // 받는 쪽의 수신확인: 이 세션의 보낸 장 수 제한을 푼다. 다른 세션·기기의 확인은 무시.
+                if let (Some(id), Some(seq)) = (
+                    v.get("session_id")
+                        .and_then(Value::as_str)
+                        .and_then(uuid_to_bytes),
+                    v.get("seq").and_then(Value::as_u64),
+                ) {
+                    let g = lock(&self.cur);
+                    if let Some(s) = g
+                        .as_ref()
+                        .filter(|s| s.id == id && s.device_id.eq_ignore_ascii_case(device_id))
+                    {
+                        if let (Some(fl), Ok(seq)) = (&s.flow, u32::try_from(seq)) {
+                            lock(fl).on_ack(seq, s.t0.elapsed().as_millis() as u64);
+                        }
+                    }
+                }
+                true
+            }
             MsgType::ScreenStatus => true, // 수신 상태(화질 조절)는 다음 버전
             _ => false,
         }
@@ -441,6 +498,7 @@ impl FrameHandler for ScreenSourceService {
         if self.backend.can_inject() {
             f.push("remote_control".to_string());
         }
+        f.push(crate::screen_ack::FEATURE.to_string());
         f
     }
 }
@@ -594,6 +652,28 @@ mod tests {
     }
 
     #[test]
+    fn legacy_request_gets_no_ack_mode_and_ack_request_skips_static_frames() {
+        // 옛 상대: screen_ack 필드 없음 -> accept에 false, 정지 화면도 계속 보낸다(이전 동작).
+        let (h, _b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        assert_eq!(lock(&s.ctl)[0].1["screen_ack"], false);
+        wait(|| lock(&s.data).len() >= 3);
+        h.0.stop_current("user");
+        // 새 상대: 정지 화면은 첫 장만 가고, 1초 유지 신호 때 한 장이 더 간다.
+        let (h, _b, s) = rig(true, true);
+        let mut req = start_req(false);
+        req["screen_ack"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        assert_eq!(lock(&s.ctl)[0].1["screen_ack"], true);
+        wait(|| !lock(&s.data).is_empty());
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(lock(&s.data).len(), 1, "같은 장은 건너뛴다");
+        send(&h, MsgType::ScreenAck, json!({"session_id": SID, "seq": 0}));
+        wait(|| lock(&s.data).len() >= 2);
+        h.0.stop_current("user");
+    }
+
+    #[test]
     fn video_less_session_accepts_input_without_capturing() {
         // 핸드폰 마우스: 영상 없이 조작만 받는다(캡처 스레드·빠른 읽기 없음, 영상 장도 없음).
         let (h, b, s) = rig(true, true);
@@ -730,10 +810,13 @@ mod tests {
     #[test]
     fn features_follow_the_enabled_switch_and_inject_support() {
         let (h, _, _) = rig(true, true);
-        assert_eq!(h.features(), vec!["screen_view", "remote_control"]);
+        assert_eq!(
+            h.features(),
+            vec!["screen_view", "remote_control", "screen_ack"]
+        );
         h.0.set_enabled(false);
         assert!(h.features().is_empty());
         let (h2, _, _) = rig(false, true);
-        assert_eq!(h2.features(), vec!["screen_view"]);
+        assert_eq!(h2.features(), vec!["screen_view", "screen_ack"]);
     }
 }
