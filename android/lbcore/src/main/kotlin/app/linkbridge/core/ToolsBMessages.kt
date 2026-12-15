@@ -192,7 +192,7 @@ object ToolsBMessages {
 
     /** 노트북이 돌려준 오류 코드를 사용자 말로. */
     fun errorText(code: String?): String = when (code) {
-        "disabled" -> "노트북에서 이 기능의 허용 스위치가 꺼져 있어요. 노트북 앱 [전송·조작] 화면의 '폰의 도구 허용'에서 켜 주세요."
+        "disabled" -> "노트북에서 이 기능의 허용 스위치가 꺼져 있어요. 노트북 앱 [도구 허용] 화면의 '폰 도구 허용'에서 켜 주세요."
         "unsupported" -> "이 노트북은 이 기능을 지원하지 않아요(Windows 노트북만 돼요)."
         "rate_limited" -> "요청이 너무 잦아요. 잠시 뒤 다시 해 주세요."
         "invalid" -> "요청이 올바르지 않아요."

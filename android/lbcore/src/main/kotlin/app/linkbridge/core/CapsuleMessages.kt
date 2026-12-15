@@ -99,7 +99,7 @@ object CapsuleMessages {
     }.getOrNull()
 
     fun errorText(code: String?): String = when (code) {
-        "disabled" -> "노트북 앱 [전송·조작] 화면의 '창 제목·사이트 주소 읽기 허용'을 켜야 해요(처음에는 꺼져 있어요)."
+        "disabled" -> "노트북 앱 [도구 허용] 화면의 '창 제목·사이트 주소 읽기 허용'을 켜야 해요(처음에는 꺼져 있어요)."
         "unsupported" -> "이 노트북에서는 쓸 수 없어요. 창 목록을 읽고 창 위치를 맞추는 일은 Windows 노트북만 돼요."
         "rate" -> "요청이 너무 잦아요. 잠시 뒤에 다시 해 주세요."
         "draft_gone" -> "찍어 둔 목록이 오래돼서 사라졌어요. 다시 찍어 주세요."
