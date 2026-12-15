@@ -20,6 +20,7 @@ pub mod schedule;
 pub mod screen_codec;
 pub mod screen_source;
 pub mod screen_viewer;
+pub mod standby;
 pub mod store;
 pub mod tab_bridge;
 pub mod tls;

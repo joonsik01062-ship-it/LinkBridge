@@ -758,6 +758,24 @@
   });
   refreshQuick();
   setInterval(refreshQuick, 2000);
+  // ── 대기 모드(배터리 아끼기) ──
+  async function refreshStandby() {
+    try {
+      const st = await invoke("standby_state");
+      const sw = $("standby-switch");
+      if (document.activeElement !== sw) sw.checked = st.enabled;
+      $("standby-state").textContent = st.label;
+      $("standby-wol").textContent = st.mac
+        ? "깨우기용 MAC 주소: " + st.mac + " (폰이 연결되면 폰에 저장돼요)"
+        : "이 노트북의 MAC 주소를 읽지 못했어요. 폰이 깨우기를 시도할 수 없어요.";
+    } catch (_) { $("standby-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("standby-switch").addEventListener("change", async (e) => {
+    try { await invoke("standby_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshStandby();
+  });
+  refreshStandby();
+  setInterval(() => { if (!document.hidden) refreshStandby(); }, 5000);
   // ── 소리 넘겨받기(노트북 소리를 폰으로) ──
   async function refreshAudio() {
     try {

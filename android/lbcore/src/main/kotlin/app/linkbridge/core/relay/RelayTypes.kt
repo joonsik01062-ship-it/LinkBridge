@@ -146,6 +146,7 @@ object RelayRoutes {
         MsgType.APPROVAL_REQUEST, MsgType.APPROVAL_DECISION, MsgType.APPROVAL_CANCEL,
         MsgType.SCHED_CMD, MsgType.SCHED_STATE, // 조건 예약(제작팀 Z): 직접 연결만
         MsgType.UNI_START, MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP, // 통합 입력(규격 2.11): 직접 연결만
+        MsgType.STANDBY_STATE, MsgType.STANDBY_CMD, MsgType.SCREEN_ACK, // 대기 모드(MAC 주소 포함)·화면 수신확인: 직접 연결만
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

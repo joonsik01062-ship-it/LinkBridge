@@ -239,6 +239,9 @@ object LinkRuntime {
         }
     }
 
+    /** [연결] 버튼(깨우기): 이 노트북의 재시도 간격을 건너뛰고 지금 한 번 건다. 엔진이 없으면 아무것도 하지 않는다. */
+    fun retryNow(deviceId: String) { ops.execute { engine?.manager?.retryNow(deviceId) } }
+
     /** 등록(페어링) 직후 알게 된 상대 주소(host:port)를 연결 후보로 넣는다. mDNS를 기다리지 않고 바로 걸어 본다. */
     fun hintAddress(deviceId: String, host: String, port: Int) {
         val id = deviceId.lowercase()
@@ -265,7 +268,7 @@ object LinkRuntime {
     private const val RETRY_MAX = 4
 
     /** DEVICE_INFO.features: 이 앱이 보낼 수 있는 기능. 페이지 넘기기는 보내기만 구현(받기는 다음 조각). 스위치는 보낼 때 따로 확인한다. */
-    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control", app.linkbridge.core.NotificationMirror.FEATURE, app.linkbridge.core.UniMessages.FEATURE)
+    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control", app.linkbridge.core.NotificationMirror.FEATURE, app.linkbridge.core.UniMessages.FEATURE, app.linkbridge.core.Wake.FEATURE)
 
     // ───────────── 웹 페이지 넘기기(폰→노트북) ─────────────
 
@@ -481,6 +484,7 @@ object LinkRuntime {
             ToolsBHub.start(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
+                    t == MsgType.STANDBY_STATE -> { WakeRuntime.onState(app, id, b); true }
                     t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
                     t in LinkFrames.UNI -> UniInput.onFrame(app, id, t, b)
@@ -569,6 +573,7 @@ object LinkRuntime {
 
         override fun onSnapshot(snapshot: LinkSnapshot) {
             LinkRuntime.snapshot = snapshot
+            runCatching { WakeRuntime.onSnapshot(snapshot) }
             synchronized(hookLock) { hook }?.let { runCatching { it(snapshot) } }
             // 마지막 기기를 지웠고 보류 해제도 모두 전달됐으면 할 일이 없으니 서비스를 끈다.
             if (snapshot.running && snapshot.peers.isEmpty() && snapshot.pending.isEmpty() && !autoStopPosted) {

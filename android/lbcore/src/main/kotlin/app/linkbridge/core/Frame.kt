@@ -49,6 +49,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     VAULT_RESTORE(0x0B06), VAULT_RESTORE_RESULT(0x0B07), VAULT_PIN(0x0B08),
     // 규격 2.11: 통합 입력(노트북 키보드·마우스로 폰 조종). 직접 연결에서만, `features`에 `unified_input`.
     UNI_START(0x0801), UNI_ACCEPT(0x0802), UNI_FOCUS(0x0803), UNI_STATE(0x0804), UNI_BEAT(0x0805), UNI_STOP(0x0806), UNI_CLIP(0x0807),
+    // 필요할 때만 켜기(제작팀 N): 대기 모드 상태·깨우기 정보(직접 연결만, features `standby`), 화면 영상 수신확인(features `screen_ack`).
+    STANDBY_STATE(0x0E01), STANDBY_CMD(0x0E02), SCREEN_ACK(0x0E11),
     EXT_MESSAGE(0x0F01);
 
     companion object {

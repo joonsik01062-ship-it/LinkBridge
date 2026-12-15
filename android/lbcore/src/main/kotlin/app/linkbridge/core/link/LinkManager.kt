@@ -220,6 +220,19 @@ class LinkManager(
         return true
     }
 
+    /**
+     * "지금 연결" 요청(깨우기): 이 기기의 백오프를 처음으로 돌리고 곧바로 한 번 건다. 이미 연결·거는 중이면 아무것도 하지 않는다.
+     * 사용자가 [연결]을 눌렀을 때만 부른다(자동 반복에 쓰지 않는다).
+     */
+    fun retryNow(peerDeviceId: String) {
+        synchronized(lock) {
+            val c = ctls[peerDeviceId.lowercase()] ?: return
+            if (c.session != null || c.dialing) return
+            c.failures = 0; c.nextAttemptAt = clock.nowMs(); c.waitingSince = clock.nowMs()
+        }
+        tick()
+    }
+
     private fun reloadPeersLocked() {
         val list = store.list()
         val ids = list.map { it.deviceId.lowercase() }.toSet()

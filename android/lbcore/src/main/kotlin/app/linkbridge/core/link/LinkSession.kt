@@ -83,11 +83,17 @@ object LinkFrames {
     val UNI_IN: Set<MsgType> = setOf(MsgType.UNI_START, MsgType.UNI_FOCUS, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI: Set<MsgType> = UNI_IN + UNI_OUT
 
+    /** 필요할 때만 켜기(제작팀 N): 폰이 보내는 것(문의)과 받는 것(노트북 상태·MAC). 직접 연결에서만. */
+    val STANDBY_OUT: Set<MsgType> = setOf(MsgType.STANDBY_CMD)
+    val STANDBY_IN: Set<MsgType> = setOf(MsgType.STANDBY_STATE)
+    /** 알림 닫기·답장(규격 2.6): 폰은 닫기(DISMISS)를 보내고 노트북의 닫기·답장을 받는다. 중계도 허용(종단 암호화). */
+    val NOTIF_SYNC_IN: Set<MsgType> = setOf(MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY)
+
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + UNI_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK) + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + UNI_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + UNI_IN
 
 }
 

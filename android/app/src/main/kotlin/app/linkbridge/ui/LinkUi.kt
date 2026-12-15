@@ -44,6 +44,7 @@ import app.linkbridge.core.relay.RelayPeerState
 import app.linkbridge.core.relay.RelayPeerView
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
+import app.linkbridge.link.WakeRuntime
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -245,6 +246,9 @@ fun DeviceStatusCard(
                         color = if (authBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                WakeRuntime.texts[d.deviceId.lowercase()]?.let { // "노트북 깨우는 중…" / "깨우지 못했어요(이유)"
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = if (it.startsWith("깨우지")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                }
                 if (state == LinkState.NOT_FOUND && networkAvailable) {
                     TextButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.minTouch()) {
                         Text(stringResource(if (helpOpen) R.string.link_help_hide else R.string.link_help_show))
@@ -255,7 +259,13 @@ fun DeviceStatusCard(
             if (removing) {
                 Text(stringResource(R.string.link_deleting), style = MaterialTheme.typography.bodySmall)
             } else {
-                TextButton(onClick = onDelete, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_delete)) }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (state != LinkState.CONNECTED && !relayUp) {
+                        val ctx = LocalContext.current
+                        Button(onClick = { WakeRuntime.wake(ctx, d.deviceId) }, modifier = Modifier.minTouch()) { Text("연결") }
+                    }
+                    TextButton(onClick = onDelete, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_delete)) }
+                }
             }
         }
     }

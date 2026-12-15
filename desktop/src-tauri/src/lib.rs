@@ -25,6 +25,7 @@ mod layout;
 mod notify;
 mod quick;
 mod screen;
+mod standby;
 mod tools_b;
 mod uni;
 mod vault;
@@ -60,6 +61,8 @@ struct PairApp {
     tools_b: Arc<lb_net::tools_b::ToolsService>,
     /// 노트북 키보드·마우스로 폰 조작(통합 입력, 기본 꺼짐).
     uni: Arc<lb_net::uni::UniService>,
+    /// 필요할 때만 켜기: 대기 모드(기본 꺼짐).
+    standby: Arc<lb_net::standby::StandbyService>,
     toasts: Arc<notify::Toasts>,
     /// 직접 연결 처리기(페이지 넘기기 + 화면 공유).
     direct_handler: Arc<dyn FrameHandler>,
@@ -292,6 +295,8 @@ struct Settings {
     uni_enabled: bool,
     /// 폰이 노트북의 어느 쪽에 놓여 있는지(`left`·`right`·`top`·`bottom`).
     uni_side: String,
+    /// 대기 모드(배터리 아끼기): 먼저 폰을 찾거나 걸지 않고 폰이 부르면 받는다. 기본 꺼짐.
+    standby_enabled: bool,
 }
 
 impl Default for Settings {
@@ -313,6 +318,7 @@ impl Default for Settings {
             tools_b: lb_net::tools_b::Allow::default(),
             uni_enabled: false,
             uni_side: "right".to_string(),
+            standby_enabled: false,
         }
     }
 }
@@ -399,6 +405,7 @@ impl LinkApp {
                 // 기다리는 사이 끄기를 눌렀다면 바로 멈춘다.
                 if self.settings().link_enabled && !self.quitting.load(Ordering::SeqCst) {
                     e.set_handler(Some(handler));
+                    e.set_standby(self.settings().standby_enabled);
                     if let Ok(mut g) = self.engine.lock() {
                         *g = Some(Arc::new(e));
                     }
@@ -1103,6 +1110,8 @@ pub fn run() {
                     .and_then(|p| p.parent().map(|d| d.to_path_buf())),
             );
             let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
+            let standby =
+                standby::new_service(app.handle().clone(), link.settings().standby_enabled);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
                 tools_b::handler(&tools_b),
                 web::handler(&web),
@@ -1111,6 +1120,7 @@ pub fn run() {
                 tools_b::gate_vault(&tools_b, vault::handler(&vault), &vault),
                 audio::handler(&audio),
                 uni.clone(),
+                standby.clone(),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1134,6 +1144,7 @@ pub fn run() {
                 vault,
                 tools_b,
                 uni,
+                standby,
                 toasts,
                 direct_handler,
             });
@@ -1256,6 +1267,8 @@ pub fn run() {
         uni::uni_set_enabled,
         uni::uni_start,
         uni::uni_stop,
+        standby::standby_state,
+        standby::standby_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1323,6 +1336,8 @@ pub fn run() {
         uni::uni_set_enabled,
         uni::uni_start,
         uni::uni_stop,
+        standby::standby_state,
+        standby::standby_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,
