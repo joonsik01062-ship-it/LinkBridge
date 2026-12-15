@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import app.linkbridge.core.Json
 import app.linkbridge.core.MsgType
+import app.linkbridge.core.ScreenFlow
 import app.linkbridge.core.ScreenMessages
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -34,6 +35,8 @@ object ScreenViewer {
     @Volatile private var deviceId: String? = null
     @Volatile private var listener: Listener? = null
     @Volatile private var accepted = false
+    /** 노트북이 `screen_ack`를 받아들였다: 장을 화면에 넘길 때마다 확인을 돌려준다(옛 노트북이면 false). */
+    @Volatile private var ackOn = false
     @Volatile var imgW = 0; private set
     @Volatile var imgH = 0; private set
     @Volatile var controlGranted = false; private set
@@ -51,10 +54,10 @@ object ScreenViewer {
     fun start(device: String, control: Boolean, l: Listener, video: Boolean = true): Boolean {
         if (sessionId != null) return false
         val sid = ScreenMessages.newSessionId()
-        sessionId = sid; deviceId = device; listener = l; accepted = false; controlGranted = false; seq = 0
+        sessionId = sid; deviceId = device; listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
-            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 30, control, video))
+            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 30, control, video, screenAck = true))
             if (!ok && sessionId == sid) end("send_failed", notifyPeer = false)
         }
         return true
@@ -86,7 +89,7 @@ object ScreenViewer {
                 val a = ScreenMessages.parseAccept(body) ?: return
                 if (!a.sessionId.equals(sid, true)) return
                 if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
-                accepted = true; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
+                accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 timeout?.let { main.removeCallbacks(it) }
                 val l = listener
                 main.post { l?.onAccepted(a.width, a.height, a.controlGranted) }
@@ -121,6 +124,9 @@ object ScreenViewer {
             imgW = bmp.width; imgH = bmp.height
             val l = listener
             main.post { l?.onFrame(bmp) }
+            // 해독을 마쳐 화면에 넘겼다: 보낸 쪽이 다음 장을 보내도 된다(누적 확인). 건너뛴 중간 장은 번호가 큰 쪽 확인으로 함께 풀린다.
+            val dev = deviceId
+            if (ackOn && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, f.seq)) }
         }
     }
 

@@ -124,6 +124,11 @@ pub enum MsgType {
     UniBeat = 0x0805,
     UniStop = 0x0806,
     UniClip = 0x0807,
+    /// 필요할 때만 켜기(제작팀 N): 노트북 대기 모드 상태·깨우기 정보(0x0E01~0x0E02, 직접 연결 전용, features `standby`).
+    StandbyState = 0x0E01,
+    StandbyCmd = 0x0E02,
+    /// 화면 영상 수신확인(0x0E11, 직접 연결 전용, features `screen_ack`).
+    ScreenAck = 0x0E11,
     ExtMessage = 0x0F01,
 }
 
@@ -223,6 +228,9 @@ impl MsgType {
             0x0805 => UniBeat,
             0x0806 => UniStop,
             0x0807 => UniClip,
+            0x0E01 => StandbyState,
+            0x0E02 => StandbyCmd,
+            0x0E11 => ScreenAck,
             0x0F01 => ExtMessage,
             _ => return None,
         })

@@ -23,6 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import app.linkbridge.R
 import app.linkbridge.core.MsgType
+import app.linkbridge.core.ScreenFlow
 import app.linkbridge.core.ScreenMessages
 import java.io.ByteArrayOutputStream
 
@@ -47,6 +48,8 @@ class ScreenCaptureService : Service() {
     private var quality = 72
     private var calm = 0
     private var lastJpeg: ByteArray? = null
+    /** 마지막으로 복사해 둔 장의 해시(정지 화면 판정, `screen_ack` 협상 때만 쓴다). */
+    private var curHash = 0L
     private var bmp: Bitmap? = null
     private val out = ByteArrayOutputStream(256 * 1024)
     @Volatile private var closed = false
@@ -142,6 +145,7 @@ class ScreenCaptureService : Service() {
                 val full = java.nio.ByteBuffer.allocate(need)
                 full.put(buf); full.rewind(); buf = full
             }
+            if (ScreenSource.session?.ack == true) curHash = ScreenFlow.hash(buf)
             b.copyPixelsFromBuffer(buf)
             if (early) { // 복사해 두고 간격이 지난 뒤 보낸다
                 pendingCopy = true
@@ -158,6 +162,14 @@ class ScreenCaptureService : Service() {
         run {
             pendingCopy = false
             val b = bmp ?: return
+            val ses = ScreenSource.session
+            if (ses != null && ses.ack) {
+                val now = SystemClock.elapsedRealtime()
+                // 받는 쪽이 아직 확인하지 않은 장이 한도면 보내지 않는다. 마지막 변화를 잃지 않게 곧 다시 시도한다.
+                if (!ses.flow.canSend(now)) { pendingCopy = true; handler?.removeCallbacks(retry); handler?.postDelayed(retry, 30); return }
+                // 화면이 직전과 같으면(해시) 보내지 않는다. 1초마다 한 장은 아래 keepAlive/shouldSend가 보낸다.
+                if (!ses.still.shouldSend(curHash, now)) return
+            }
             val bw = b.width
             val src = if (bw == w) b else Bitmap.createBitmap(b, 0, 0, w, h)
             var q = quality
@@ -176,11 +188,15 @@ class ScreenCaptureService : Service() {
 
     private fun sendJpeg(jpeg: ByteArray) {
         val id = sid ?: return
+        val ses = ScreenSource.session
+        val ackMode = ses != null && ses.ack
+        if (ackMode && !ses!!.flow.canSend(SystemClock.elapsedRealtime())) return // 유지 신호도 한도를 지킨다
         val body = ScreenMessages.packData(id, seq++, SystemClock.elapsedRealtime() - startedAt, ScreenMessages.FLAG_KEY, jpeg) ?: return
         val t0 = SystemClock.elapsedRealtime()
         lastSentAt = t0
         val sentOk = LinkRuntime.sendScreenFrame(peer, MsgType.SCREEN_DATA, body)
         val took = SystemClock.elapsedRealtime() - t0
+        if (sentOk && ackMode) ses!!.flow.onSent(seq - 1, SystemClock.elapsedRealtime())
         // 한 장이 크면(와이파이에 쌓여 0.5초씩 늦어진다) 화질을 바로 낮추고, 작고 한가하면 천천히 올린다.
         if (jpeg.size > 140_000) { quality = (quality - 6).coerceAtLeast(35); calm = 0 }
         else if (took > minGapMs * 1.5) { quality = (quality - 8).coerceAtLeast(35); calm = 0 }

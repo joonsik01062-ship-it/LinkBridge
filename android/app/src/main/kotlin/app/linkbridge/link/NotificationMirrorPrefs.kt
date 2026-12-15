@@ -13,6 +13,14 @@ object NotificationMirrorPrefs {
     fun messengerBody(c: Context) = sp(c).getBoolean("messenger_body", false)
     fun setMessengerBody(c: Context, v: Boolean) = sp(c).edit().putBoolean("messenger_body", v).apply()
 
+    /** 노트북에서 알림을 닫으면 폰의 같은 알림도 닫기(기본 꺼짐). 폰에서 닫은 것을 노트북에 알리는 것은 항상 한다. */
+    fun syncDismissFromLaptop(c: Context) = sp(c).getBoolean("sync_dismiss", false)
+    fun setSyncDismissFromLaptop(c: Context, v: Boolean) = sp(c).edit().putBoolean("sync_dismiss", v).apply()
+
+    /** 노트북에서 알림에 빠른 답장 허용(기본 꺼짐). 켜면 글자 답장 동작이 있는 알림(메신저 등)에 노트북이 보낸 글이 폰에서 전송된다. */
+    fun replyFromLaptop(c: Context) = sp(c).getBoolean("reply_laptop", false)
+    fun setReplyFromLaptop(c: Context, v: Boolean) = sp(c).edit().putBoolean("reply_laptop", v).apply()
+
     fun disabledApps(c: Context): Set<String> = sp(c).getStringSet("disabled", emptySet()).orEmpty().toSet()
     fun setAppEnabled(c: Context, pkg: String, on: Boolean) {
         val s = disabledApps(c).toMutableSet()

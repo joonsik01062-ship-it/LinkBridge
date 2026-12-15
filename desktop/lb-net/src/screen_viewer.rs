@@ -41,6 +41,8 @@ struct Session {
     control: bool,
     frames: u64,
     seq: u64,
+    /// 폰이 `screen_ack`를 받아들였다: 영상 한 장을 화면에 넘길 때마다 SCREEN_ACK를 돌려준다.
+    ack: bool,
     started: Instant,
     recent: Vec<Instant>,
 }
@@ -92,6 +94,7 @@ impl ScreenViewerService {
                 control: false,
                 frames: 0,
                 seq: 0,
+                ack: false,
                 started: Instant::now(),
                 recent: Vec::new(),
             });
@@ -102,7 +105,7 @@ impl ScreenViewerService {
             Message::Other(
                 MsgType::ScreenStartRequest,
                 json!({"session_id": sid, "max_width": 1440, "max_height": 2560, "max_fps": 30,
-                       "codecs": ["mjpeg"], "control": want_control, "orientation": "auto"}),
+                       "codecs": ["mjpeg"], "control": want_control, "orientation": "auto", "screen_ack": true}),
             ),
         );
         if !ok {
@@ -228,6 +231,7 @@ impl FrameHandler for ScreenViewerService {
                     if let Some(s) = g.as_mut() {
                         s.accepted = true;
                         s.control = control;
+                        s.ack = v.get("screen_ack").and_then(Value::as_bool) == Some(true);
                     }
                 }
                 self.sink.set_fast(true);
@@ -264,7 +268,20 @@ impl FrameHandler for ScreenViewerService {
             }
             s.frames += 1;
         }
+        let (seq, session) = (u.seq, u.session);
         self.events.frame(u.data);
+        // 화면에 넘겼다: 보낸 쪽이 다음 장을 보내도 된다고 알린다(옛 폰은 협상하지 않아 보내지 않는다).
+        let ack = lock(&self.cur).as_ref().is_some_and(|s| s.ack);
+        if ack {
+            self.sink.send_ctl(
+                device_id,
+                MsgType::ScreenAck,
+                Message::Other(
+                    MsgType::ScreenAck,
+                    json!({"session_id": uuid_to_string(&session), "seq": seq}),
+                ),
+            );
+        }
     }
 }
 
@@ -351,6 +368,46 @@ mod tests {
         assert_eq!(lock(&c.0).last().unwrap().0, MsgType::ScreenStop);
         assert_eq!(lock(&e.ended)[0], "user");
         assert!(!s.view().active);
+    }
+
+    #[test]
+    fn acks_frames_only_when_the_phone_negotiated_screen_ack() {
+        // 요청에는 항상 screen_ack: true를 싣는다.
+        let (s, c, _e, sid) = setup();
+        assert_eq!(lock(&c.0)[0].1["screen_ack"], true);
+        let id = uuid_to_bytes(&sid).unwrap();
+        // 옛 폰: 협상 없음 -> 확인을 보내지 않는다.
+        feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": true, "width": 10, "height": 10}),
+        );
+        let n = lock(&c.0).len();
+        s.on_data(
+            "dev",
+            MsgType::ScreenData,
+            &codec::pack(&id, 7, 0, codec::FLAG_KEY, &[1]).unwrap(),
+        );
+        assert_eq!(lock(&c.0).len(), n);
+        // 새 폰: 장마다 확인(누적 번호).
+        let (s, c, _e, sid) = setup();
+        let id = uuid_to_bytes(&sid).unwrap();
+        feed(
+            &s,
+            MsgType::ScreenStartAccept,
+            json!({"session_id": sid, "accept": true, "width": 10, "height": 10, "screen_ack": true}),
+        );
+        s.on_data(
+            "dev",
+            MsgType::ScreenData,
+            &codec::pack(&id, 7, 0, codec::FLAG_KEY, &[1]).unwrap(),
+        );
+        let last = lock(&c.0).last().unwrap().clone();
+        assert_eq!(last.0, MsgType::ScreenAck);
+        assert_eq!(
+            (last.1["seq"].as_u64(), last.1["session_id"].as_str()),
+            (Some(7), Some(sid.as_str()))
+        );
     }
 
     #[test]

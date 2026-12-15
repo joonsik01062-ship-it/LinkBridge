@@ -758,6 +758,24 @@
   });
   refreshQuick();
   setInterval(refreshQuick, 2000);
+  // ── 대기 모드(배터리 아끼기) ──
+  async function refreshStandby() {
+    try {
+      const st = await invoke("standby_state");
+      const sw = $("standby-switch");
+      if (document.activeElement !== sw) sw.checked = st.enabled;
+      $("standby-state").textContent = st.label;
+      $("standby-wol").textContent = st.mac
+        ? "깨우기용 MAC 주소: " + st.mac + " (폰이 연결되면 폰에 저장돼요)"
+        : "이 노트북의 MAC 주소를 읽지 못했어요. 폰이 깨우기를 시도할 수 없어요.";
+    } catch (_) { $("standby-state").textContent = "앱에서만 볼 수 있어요"; }
+  }
+  $("standby-switch").addEventListener("change", async (e) => {
+    try { await invoke("standby_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshStandby();
+  });
+  refreshStandby();
+  setInterval(() => { if (!document.hidden) refreshStandby(); }, 5000);
   // ── 소리 넘겨받기(노트북 소리를 폰으로) ──
   async function refreshAudio() {
     try {
@@ -868,6 +886,40 @@
   });
   refreshNotify();
   setInterval(refreshNotify, 3000);
+  // ── 받은 알림 목록: 닫기·빠른 답장 ──
+  async function refreshNotifyItems() {
+    const box = $("notify-items");
+    if (!box || box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    try {
+      const v = await invoke("notify_items");
+      box.textContent = "";
+      for (const it of v.items) {
+        const row = document.createElement("div");
+        row.className = "note";
+        const t = document.createElement("span");
+        t.textContent = it.app_name + (it.title ? " · " + it.title : "") + (it.text ? " — " + it.text : "") + " ";
+        const x = document.createElement("button");
+        x.className = "secondary"; x.textContent = "닫기";
+        x.addEventListener("click", async () => { try { await invoke("notify_dismiss", { deviceId: it.device_id, notifId: it.notif_id }); } catch (_) {} refreshNotifyItems(); });
+        row.append(t, x);
+        if (it.can_reply) {
+          const inp = document.createElement("input");
+          inp.type = "text"; inp.placeholder = "답장 쓰기"; inp.maxLength = 1000;
+          const b = document.createElement("button");
+          b.textContent = "보내기";
+          b.addEventListener("click", async () => {
+            try { await invoke("notify_reply", { deviceId: it.device_id, notifId: it.notif_id, text: inp.value }); inp.value = ""; $("notify-reply-msg").textContent = "답장을 보냈어요."; }
+            catch (e) { $("notify-reply-msg").textContent = String(e); }
+          });
+          row.append(document.createElement("br"), inp, b);
+        }
+        box.appendChild(row);
+      }
+      if (v.last_reply) $("notify-reply-msg").textContent = v.last_reply;
+    } catch (_) {}
+  }
+  refreshNotifyItems();
+  setInterval(() => { if (!document.hidden) refreshNotifyItems(); }, 2000);
   // ── 노트북 -> 폰 화면 보기·조작 ──
   const VIEW_ERR = { busy: "이미 폰 화면을 보고 있어요.", busy_other: "폰이 지금 이 노트북 화면을 보고 있어요. 먼저 그걸 끝내 주세요.", not_connected: "폰이 연결돼 있지 않아요.", send_failed: "폰에 요청을 보내지 못했어요.", error: "시작하지 못했어요." };
   async function refreshViewer() {

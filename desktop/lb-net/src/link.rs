@@ -1023,6 +1023,8 @@ enum HsKind {
 }
 
 struct Shared {
+    /// 대기 모드(필요할 때만 켜기): 켜져 있으면 먼저 걸지도, mDNS로 찾지도 않고 폰이 걸어 오기만 기다린다(`standby.rs`).
+    standby: AtomicBool,
     /// 화면 공유 중이면 true: 연결 스레드가 짧게 읽어 보낼 영상이 오래 기다리지 않게 한다.
     fast_poll: AtomicBool,
     /// 보내려고 줄 선 영상 프레임 수. 너무 쌓이면(느린 상대·Wi-Fi) 새 프레임을 버려 지연이 커지지 않게 한다.
@@ -2604,7 +2606,13 @@ fn dialer_loop(sh: Arc<Shared>) {
     let mut last_ip_epoch_sync = Instant::now();
     sh.sync_targets();
     while !sh.stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(200));
+        let standby = sh.standby.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(
+            crate::standby::loop_sleep_ms(standby).0,
+        ));
+        if standby {
+            continue; // 대기 모드: 먼저 걸지 않는다(폰이 걸어 오면 받는다). 디스크 읽기·걸기·재시도 없음.
+        }
         if last_ip_epoch_sync.elapsed() >= Duration::from_secs(1) {
             sh.sync_targets();
             last_ip_epoch_sync = Instant::now();
@@ -2815,13 +2823,17 @@ fn discovery_loop(sh: Arc<Shared>) {
     let origin = Instant::now();
     let mut resume = ResumeDetector::new(real_wall(()), 0);
     while !sh.stop.load(Ordering::Relaxed) {
-        std::thread::sleep(Duration::from_millis(100));
+        let standby = sh.standby.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(
+            crate::standby::loop_sleep_ms(standby).1,
+        ));
         let resumed = resume.check(real_wall(()), origin.elapsed().as_millis() as u64);
         if resumed {
             sh.resumed();
         }
         if resumed || Instant::now() >= next_net {
-            next_net = Instant::now() + o.timing.net_check;
+            next_net =
+                Instant::now() + crate::standby::net_check_every(standby, o.timing.net_check);
             let changed = sh.net_changed(detect_local_ip());
             if changed || resumed {
                 // 주소가 바뀌었거나 잠자기에서 깼다: 광고·탐색을 새로 시작한다.
@@ -2859,7 +2871,7 @@ fn discovery_loop(sh: Arc<Shared>) {
         }
         // 탐색: 연결되지 않은 기기가 있을 때만 켠다(규격 3.3: 연결이 성립하면 탐색을 멈춘다).
         if o.browse_mdns {
-            let want = sh.any_unconnected();
+            let want = sh.any_unconnected() && !standby;
             if want && browser.is_none() && Instant::now() >= next_browse_try {
                 let started = netsel::lan_daemon().and_then(|d| {
                     let r = d.browse(SERVICE_TYPE).map_err(|e| e.to_string())?;
@@ -3009,6 +3021,7 @@ impl LinkEngine {
             Platform::Windows
         };
         let sh = Arc::new(Shared {
+            standby: AtomicBool::new(false),
             fast_poll: AtomicBool::new(false),
             data_pending: AtomicUsize::new(0),
             audio_pending: AtomicUsize::new(0),
@@ -3195,6 +3208,19 @@ impl LinkEngine {
     pub fn set_audio_fast(&self, on: bool) {
         self.sh.audio_pending.store(0, Ordering::SeqCst);
         self.sh.audio_fast.store(on, Ordering::Relaxed);
+    }
+
+    /// 대기 모드를 켜고 끈다. 켜면 탐색(mDNS browse)·먼저 걸기·재시도가 멈추고(광고와 받기는 그대로),
+    /// 끄면 곧바로 평소처럼 찾고 건다. 이미 연결된 폰과의 연결은 건드리지 않는다.
+    pub fn set_standby(&self, on: bool) {
+        let was = self.sh.standby.swap(on, Ordering::SeqCst);
+        if was && !on {
+            self.sh.sync_targets();
+        }
+    }
+
+    pub fn standby(&self) -> bool {
+        self.sh.standby.load(Ordering::Relaxed)
     }
 
     /// 화면 공유 중에 켠다(연결 스레드가 소켓을 4ms 조각으로 읽어 영상 지연을 줄인다).
