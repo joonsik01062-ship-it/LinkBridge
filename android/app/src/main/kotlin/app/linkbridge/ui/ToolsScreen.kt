@@ -49,5 +49,9 @@ fun ToolsScreen() {
         // ── 구역 E: 통합 입력 (노트북 키보드·마우스로 이 폰 조작)
         app.linkbridge.ui.tools.UniInputCard()
         // ── /구역 E
+
+        // ── 구역 F(배치 A): 카메라·사진으로 현실과 잇기 (오려 붙이기, 색 뽑기, 실물 바로가기; 글자 인식·자세·손짓은 설명 카드)
+        app.linkbridge.ui.tools.BatchASection()
+        // ── /구역 F
     }
 }
