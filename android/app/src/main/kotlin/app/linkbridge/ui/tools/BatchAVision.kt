@@ -85,9 +85,13 @@ private fun PhotoSourceButtons(enabled: Boolean, max: Int, onBitmap: (Bitmap?) -
         if (uri != null) bg.execute { val b = loadSmall(ctx, uri, max); main.post { onBitmap(b) } }
     }
     val shoot = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { b -> if (b != null) onBitmap(b) }
+    var camOpen by remember { mutableStateOf(false) }
+    val camStart = app.linkbridge.ui.tools.cam.rememberCameraStarter()
+    if (camOpen) app.linkbridge.ui.tools.cam.CameraCaptureDialog(max, onBitmap = { onBitmap(it) }, onClose = { camOpen = false })
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { pick.launch("image/*") }, enabled = enabled, modifier = Modifier.minTouch()) { Text("사진 고르기") }
-        OutlinedButton(onClick = { shoot.launch(null) }, enabled = enabled, modifier = Modifier.minTouch()) { Text("카메라로 한 장 찍기") }
+        Button(onClick = { camStart { camOpen = true } }, enabled = enabled, modifier = Modifier.minTouch()) { Text("카메라로 찍기(미리보기)") }
+        OutlinedButton(onClick = { shoot.launch(null) }, enabled = enabled, modifier = Modifier.minTouch()) { Text("시스템 카메라(작은 사진)") }
     }
 }
 
@@ -103,7 +107,7 @@ fun CutoutCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("현실 오려 붙이기", style = MaterialTheme.typography.titleMedium)
-            Text("사진 속 물건을 손가락으로 빙 둘러 그리면 그 안쪽만 남기고 배경을 투명하게 만들어 노트북에 보내요. 자동으로 배경을 지우는 기능은 아니라서 윤곽은 직접 그려요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
+            Text("사진 속 물건을 자동으로 찾아 배경을 투명하게 만들어 노트북에 보내요(폰 안의 AI 모델, 인터넷 없음). 잘 안 맞으면 손가락으로 윤곽을 그려 직접 오리거나, 윤곽 안에서만 자동으로 다듬을 수 있어요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { open = true }, modifier = Modifier.minTouch()) { Text("오리기 시작") }
             Text(
                 if (target == null) "노트북이 연결되지 않아도 오릴 수 있지만, 보내려면 같은 Wi-Fi 연결이 필요해요."
@@ -144,6 +148,28 @@ private fun CutoutDialog(target: QuickTarget?, onClose: () -> Unit) {
                 busy = false
                 cut = out
                 msg = if (out == null) "윤곽이 너무 작거나 닫히지 않았어요. 물건을 한 바퀴 크게 돌려 그려 주세요." else null
+            }
+        }
+    }
+
+    val ctx = LocalContext.current
+    var autoModel by remember { mutableStateOf(app.linkbridge.ui.tools.cam.SubjectSegmenter.Model.DEEPLAB) }
+    /** 자동 오리기. 윤곽을 이미 그려 뒀으면 그 안쪽에서만 자동으로 다듬는다(손 보정). */
+    fun makeAuto() {
+        val s = src ?: return
+        val pts = outline.mapNotNull { Cutout.toImage(it.x, it.y, box.width.toFloat(), box.height.toFloat(), s.width, s.height) }
+        val limit = if (pts.size >= Cutout.MIN_POINTS) pts else null
+        busy = true; msg = "AI가 물건을 찾는 중…"
+        bg.execute {
+            val r = app.linkbridge.ui.tools.cam.SubjectSegmenter.cut(ctx, s, autoModel, limit)
+            val out = r.getOrNull()?.let {
+                val bmp = Bitmap.createBitmap(it.cut.argb, it.cut.width, it.cut.height, Bitmap.Config.ARGB_8888)
+                val o = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
+                bmp to o.toByteArray()
+            }
+            main.post {
+                busy = false; cut = out
+                msg = if (out == null) (r.exceptionOrNull()?.message ?: "자동으로 오리지 못했어요") + " 윤곽을 직접 그려 [오리기]를 눌러 보세요." else null
             }
         }
     }
@@ -192,8 +218,12 @@ private fun CutoutDialog(target: QuickTarget?, onClose: () -> Unit) {
                             }
                         }
                     }
-                    FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { makeCut() }, enabled = !busy && outline.size >= Cutout.MIN_POINTS, modifier = Modifier.minTouch()) { Text("오리기") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (m in app.linkbridge.ui.tools.cam.SubjectSegmenter.Model.entries) androidx.compose.material3.FilterChip(selected = autoModel == m, onClick = { autoModel = m }, label = { Text(m.label, style = MaterialTheme.typography.labelSmall) })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { makeAuto() }, enabled = !busy, modifier = Modifier.minTouch()) { Text(if (outline.size >= Cutout.MIN_POINTS) "윤곽 안에서 자동 오리기" else "자동으로 오리기") }
+                        OutlinedButton(onClick = { makeCut() }, enabled = !busy && outline.size >= Cutout.MIN_POINTS, modifier = Modifier.minTouch()) { Text("그린 윤곽대로 오리기") }
                         OutlinedButton(onClick = { outline.clear() }, enabled = !busy && outline.isNotEmpty(), modifier = Modifier.minTouch()) { Text("지우고 다시") }
                         OutlinedButton(onClick = { src = null; outline.clear() }, enabled = !busy, modifier = Modifier.minTouch()) { Text("다른 사진") }
                     }
@@ -224,7 +254,7 @@ fun ColorPickCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("현실 색 뽑기", style = MaterialTheme.typography.titleMedium)
+            Text("현실 색 뽑기(사진에서)", style = MaterialTheme.typography.titleMedium)
             Text("사진을 찍거나 고르고 색을 알고 싶은 곳을 누르면 그 둘레 작은 영역의 평균 색을 색 코드로 알려 줘요. 조명에 따라 실제 색과 다르게 찍힐 수 있어요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             PhotoSourceButtons(enabled = !busy, max = 800) { b ->
                 if (b == null) { msg = "사진을 읽지 못했어요." } else { bmp = b; px = b.pixels(); mark = null; color = null; msg = null }

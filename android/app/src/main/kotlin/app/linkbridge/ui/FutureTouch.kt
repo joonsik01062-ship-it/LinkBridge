@@ -63,6 +63,9 @@ class FutureTouch(
     private lateinit var swipeBtn: Button
     private lateinit var shakeBtn: Button
     private var cam: MotionCamera? = null
+    /** 손 랜드마크 카메라(CameraX + MediaPipe). 모델을 못 불러오면 [handFailed] 가 켜지고 위의 간이 Camera2 모드로 바꾼다. */
+    private var hand: app.linkbridge.ui.tools.cam.HandCamera? = null
+    private var handFailed = false
     private var camWanted = false
     private var focused = true
     /** 우리 안내창·권한창이 떠 있는 동안은 창 포커스를 잃어도 잠그지 않는다(센서만 잠시 푼다). */
@@ -76,7 +79,9 @@ class FutureTouch(
     val suppressTwoFinger: Boolean get() = engine.enabled && (engine.touch.pinchLocked || engine.touch.radialOpen)
     val hasAccel: Boolean get() = accel != null
     val cameraSupported: Boolean get() = act.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) && (cam ?: makeCam()).available()
-    val cameraOn: Boolean get() = cam?.running == true
+    val cameraOn: Boolean get() = cam?.running == true || hand?.running == true
+    /** 지금 켜진 카메라가 간이(손가락 인식 아님) 모드인가. */
+    val cameraIsFallback: Boolean get() = cam?.running == true
     val sensitivity: Int get() = engine.sensitivity
     val tiltMode: FtTiltMode get() = engine.tilt.mode
 
@@ -90,6 +95,24 @@ class FutureTouch(
     private fun makeCam(): MotionCamera = MotionCamera(act, { when (rotation()) { 1 -> 90; 2 -> 180; 3 -> 270; else -> 0 } }, { dir -> apply(engine.onHandSwipe(dir)) }) { msg ->
         camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged()
     }.also { cam = it }
+
+    private fun makeHand(): app.linkbridge.ui.tools.cam.HandCamera = app.linkbridge.ui.tools.cam.HandCamera(act,
+        onOut = { outs -> onHandOuts(outs) },
+        onModelFail = { why -> handFailed = true; Toast.makeText(act, "$why — 대신 간이 손 움직임(손가락 인식 아님)으로 켜요", Toast.LENGTH_LONG).show(); updateCamera() },
+        onError = { msg -> camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged() },
+    ).also { hand = it }
+
+    /** 손 랜드마크 인식의 결과를 노트북 입력으로 보낸다(잠금이 풀린 동안만). 키는 lbcore 의 막힘 규칙을 이미 통과한 것만 나온다. */
+    private fun onHandOuts(outs: List<app.linkbridge.core.HandOut>) {
+        if (!engine.enabled || engine.locked) return
+        for (o in outs) when (o) {
+            is app.linkbridge.core.HandOut.Swipe -> apply(engine.onHandSwipe(o.dir))
+            is app.linkbridge.core.HandOut.Pause -> overlay.showLabel(if (o.paused) "손짓 일시정지(손바닥 1초로 다시 시작)" else "손짓 다시 시작")
+            is app.linkbridge.core.HandOut.Key -> { val ev = app.linkbridge.core.HandRemoteMap.events(o); if (ev.isNotEmpty()) { send(ev); overlay.showLabel(o.label); if (hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+            is app.linkbridge.core.HandOut.Click -> { send(app.linkbridge.core.HandRemoteMap.events(o)); overlay.showLabel("클릭") }
+            else -> { val ev = app.linkbridge.core.HandRemoteMap.events(o); if (ev.isNotEmpty()) send(ev) }
+        }
+    }
 
     /** 화면 트리에 효과 층·잠금 줄·카메라 표시·도움말 패널을 붙인다. */
     fun attach(root: FrameLayout) {
@@ -109,11 +132,12 @@ class FutureTouch(
                 true
             }
         }
+        (hand ?: makeHand()).attach(root)
         root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8f).toInt() })
         camChip = TextView(act).apply {
             textSize = 13f; setTextColor(Color.WHITE); visibility = View.GONE; gravity = Gravity.CENTER
             setPadding(dp(12f).toInt(), dp(8f).toInt(), dp(12f).toInt(), dp(8f).toInt()); setBackgroundColor(0xDDB71C1C.toInt())
-            text = "● 카메라 켜짐 (간이 손 움직임) · 눌러서 끄기"
+            text = "● 카메라 켜짐 · 눌러서 끄기"
             contentDescription = "카메라가 켜져 있어요. 누르면 꺼요"
             setOnClickListener { setCamera(false) }
         }
@@ -180,6 +204,7 @@ class FutureTouch(
         if (!::lockBtn.isInitialized) return
         lockBtn.visibility = if (locked) View.VISIBLE else View.GONE
         camChip.visibility = if (cameraOn) View.VISIBLE else View.GONE
+        camChip.text = if (cameraIsFallback) "● 카메라 켜짐 (간이 손 움직임, 손가락 인식 아님) · 눌러서 끄기" else "● 카메라 켜짐 (손 랜드마크 인식) · 눌러서 끄기"
         overlay.locked = engine.locked
     }
 
@@ -194,7 +219,7 @@ class FutureTouch(
             "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
             "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
             "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
-            "• 카메라: 손 움직임 방향만 봐요(손가락 인식 아님)\n" +
+            "• 카메라 손짓: " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서, 집기 = 클릭, 손바닥·주먹·엄지 척·브이 1초 유지 = 멈춤·Esc·스페이스·F11, 손바닥 휘두르기 = 뒤로/앞으로") + "\n" +
             "• 1분 동안 안 만지면 자동 잠김. 끄기: 다이얼 [미래 터치]"
         swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
         shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
@@ -224,12 +249,12 @@ class FutureTouch(
 
     // ── 카메라(간이 손 움직임) ──
     fun setCamera(on: Boolean) {
-        if (!on) { camWanted = false; cam?.stop(); updateUi(); onChanged(); return }
+        if (!on) { camWanted = false; cam?.stop(); hand?.stop(); updateUi(); onChanged(); return }
         if (!engine.enabled || camWanted) return
         if (!cameraSupported) { Toast.makeText(act, "이 폰에서 쓸 수 있는 카메라가 없어요", Toast.LENGTH_LONG).show(); return }
         AlertDialog.Builder(act)
-            .setTitle("카메라 손 움직임(간이)")
-            .setMessage("앞 카메라로 손이 크게 움직이는 방향(좌·우·위·아래)만 읽어요.\n\n• 손가락·관절 인식이 아니에요. 얼굴·배경 움직임에도 반응할 수 있어요.\n• 영상은 화면에 보이지 않고 저장·전송하지 않아요.\n• 켜 있는 동안 배터리를 더 쓰고 화면 아래에 빨간 표시가 떠요.\n• 이 화면을 나가거나 잠기면 자동으로 꺼져요.")
+            .setTitle("카메라 손짓 리모컨")
+            .setMessage("앞 카메라로 손가락 21개 관절 위치를 읽어(MediaPipe, 폰 안에서만) 손짓으로 노트북을 조작해요.\n\n• 검지만 펴면 커서 이동, 엄지·검지 집기 = 클릭(1초 유지 = 잡고 끌기)\n• 손바닥/주먹/엄지 척/브이를 1초 유지하면 멈춤·Esc·스페이스·F11. 손바닥을 좌우로 휘두르면 뒤로/앞으로.\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 움직임 방향 모드로 바뀌고 그렇게 표시해요.\n• 영상은 작은 미리보기로만 보이고 저장·전송하지 않아요.\n• 켜 있는 동안 배터리를 더 쓰고 화면 아래에 빨간 표시가 떠요.\n• 이 화면을 나가거나 잠기면 자동으로 꺼져요.")
             .setPositiveButton("켜기") { _, _ ->
                 camWanted = true
                 if (act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { ownDialog = false; updateCamera() }
@@ -249,8 +274,16 @@ class FutureTouch(
     /** 카메라는 켜기를 원했고, 잠금이 풀렸고, 창이 앞에 있고, 권한이 있을 때만 돈다. */
     private fun updateCamera() {
         val ok = camWanted && engine.enabled && !engine.locked && focused && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val c = cam ?: if (ok) makeCam() else return
-        if (ok && !c.running) c.start() else if (!ok && c.running) c.stop()
+        if (!ok) { cam?.stop(); hand?.stop(); updateUi(); return }
+        if (!handFailed) {
+            cam?.takeIf { it.running }?.stop()
+            val h = hand ?: makeHand()
+            if (!h.running) h.start()
+        } else {
+            hand?.stop()
+            val c = cam ?: makeCam()
+            if (!c.running) c.start()
+        }
         updateUi()
     }
 
@@ -268,6 +301,7 @@ class FutureTouch(
         apply(engine.suspend("화면을 떠나서"))
         runCatching { sm?.unregisterListener(this) }; sensing = false
         cam?.stop()
+        hand?.release()
         overlay.clear()
     }
 

@@ -108,7 +108,11 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("sticker", "책상 마법 스티커", "NFC·QR 스티커에 폰을 대면 정해 둔 동작을 해요.", "nfc qr 타이머 스티커") { StickerTool() },
             HubEntry("knock", "책상 두드리기", "책상을 두세 번 두드려 동작을 실행해요.", "노크 두드림 센서") { KnockTool() },
             HubEntry("noise", "소음 감지 안내", "주변 소리 크기만 재서 시끄러우면 알려 줘요.", "소리 크기 마이크 데시벨") { NoiseTool() },
-            HubEntry("unavail", "아직 못 쓰는 기능 3가지", "글자 인식·자세 지킴이·손짓 리모컨은 아직 안 만들었어요.", "현실 복붙 자세 손짓 준비 중") { BatchAUnavailable() },
+            HubEntry("textcap", "현실 복붙(글자 인식)", "카메라로 비춘 글자를 골라 고친 뒤 노트북에 입력해요.", "글자 인식 ocr 복사 붙여넣기 교과서 칠판", QUICK) { app.linkbridge.ui.tools.cam.TextCaptureCard() },
+            HubEntry("livecolor", "실시간 색 뽑기", "카메라 십자 표시 자리의 색을 바로 뽑아요.", "색상 스포이트 팔레트 컬러", QUICK) { app.linkbridge.ui.tools.cam.LiveColorCard() },
+            HubEntry("objimg", "사진으로 실물 바로가기", "물건 사진을 비추면 찾아서 확인 후 동작을 실행해요.", "사물 인식 단축 사진") { app.linkbridge.ui.tools.cam.ObjectImageCard() },
+            HubEntry("posture", "자세 지킴이", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭") { app.linkbridge.ui.tools.cam.PostureCard() },
+            HubEntry("handremote", "손짓 리모컨", "손 모양을 1초 유지하면 노트북 동작을 실행해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
         ),
     ),
     HubCategory(
