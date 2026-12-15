@@ -2428,6 +2428,18 @@ pub struct GatedHandler {
     types: &'static [MsgType],
     /// 그 모듈이 켜져 있는가(꺼져 있으면 어차피 거절될 요청이라 승인을 묻지 않는다).
     is_on: Box<dyn Fn() -> bool + Send + Sync>,
+    /// 승인된 청크 전송((기기, 전송 id) → 승인 시각). `*_begin`이 승인돼야 `*_chunk`/`*_end`가 지나간다.
+    approved_xfers: Arc<Mutex<Vec<(String, String, Instant)>>>,
+}
+
+const XFER_APPROVAL_TTL: Duration = Duration::from_secs(15 * 60);
+const XFER_APPROVAL_MAX: usize = 16;
+
+fn is_xfer_begin(k: &str) -> bool {
+    matches!(k, "image_begin" | "file_begin")
+}
+fn is_xfer_follow(k: &str) -> bool {
+    matches!(k, "image_chunk" | "file_chunk" | "image_end" | "file_end")
 }
 
 impl GatedHandler {
@@ -2444,13 +2456,43 @@ impl GatedHandler {
             action,
             types,
             is_on,
+            approved_xfers: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    fn xfer_id(v: &Value) -> String {
+        v.get("xfer")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    fn xfer_approved(&self, dev: &str, id: &str, consume: bool) -> bool {
+        let mut a = lock(&self.approved_xfers);
+        a.retain(|(_, _, t)| t.elapsed() < XFER_APPROVAL_TTL);
+        let Some(i) = a.iter().position(|(d, x, _)| d == dev && x == id) else {
+            return false;
+        };
+        if consume {
+            a.remove(i);
+        } else {
+            a[i].2 = Instant::now();
+        }
+        true
     }
 
     fn detail(&self, v: &Value) -> String {
         match (self.action, v.get("kind").and_then(Value::as_str)) {
             (ApprovalAction::QuickReceive, Some("clip_text")) => "폰이 보낸 글을 클립보드에 넣기",
-            (ApprovalAction::QuickReceive, Some("type_text")) => "폰이 보낸 글을 커서 위치에 입력",
+            (ApprovalAction::QuickReceive, Some("type_text")) => {
+                return type_text_detail(v.get("text").and_then(Value::as_str).unwrap_or(""));
+            }
+            (ApprovalAction::QuickReceive, Some("image_begin")) => {
+                "폰이 보낸 그림을 받기(여러 조각으로 나눠 전송)"
+            }
+            (ApprovalAction::QuickReceive, Some("file_begin")) => {
+                "폰이 보낸 파일을 받아 저장(여러 조각으로 나눠 전송)"
+            }
             (ApprovalAction::QuickReceive, Some("image_clip")) => {
                 "폰이 보낸 그림(서명)을 클립보드에 넣기"
             }
@@ -2464,6 +2506,18 @@ impl GatedHandler {
         }
         .to_string()
     }
+}
+
+/// type_text 승인 문구: 앞 40글자와 전체 글자 수(줄바꿈은 공백으로 보여 준다).
+fn type_text_detail(t: &str) -> String {
+    let head: String = t
+        .chars()
+        .take(40)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let n = t.chars().count();
+    let more = if n > 40 { "…" } else { "" };
+    format!("폰이 보낸 글을 커서 위치에 입력(총 {n}자): \"{head}{more}\"")
 }
 
 impl FrameHandler for GatedHandler {
@@ -2484,6 +2538,27 @@ impl FrameHandler for GatedHandler {
             _ => None,
         };
         let req = req_of(v);
+        if t == MsgType::QuickSend {
+            let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
+            // 청크·끝 조각은 승인된 전송(같은 기기·같은 id)에만 지나간다. 조각마다 승인을 묻지 않는다.
+            if is_xfer_follow(kind) {
+                let end = kind.ends_with("_end");
+                if self.xfer_approved(d, &Self::xfer_id(v), end) {
+                    return self.inner.on_frame(d, t, f, rid, m);
+                }
+                self.svc.send(
+                    d,
+                    MsgType::QuickResult,
+                    json!({"req": req, "status": "denied",
+                           "message": "승인되지 않은 전송이에요."}),
+                );
+                return true;
+            }
+        }
+        let begin_id = (t == MsgType::QuickSend
+            && is_xfer_begin(v.get("kind").and_then(Value::as_str).unwrap_or("")))
+        .then(|| Self::xfer_id(v));
+        let approved_xfers = self.approved_xfers.clone();
         let (svc, inner, dev, msg) = (
             self.svc.clone(),
             self.inner.clone(),
@@ -2497,6 +2572,15 @@ impl FrameHandler for GatedHandler {
             &self.detail(v),
             Box::new(move |o| {
                 if o == Outcome::Approved {
+                    if let Some(id) = begin_id {
+                        let mut a = lock(&approved_xfers);
+                        a.retain(|(_, _, t)| t.elapsed() < XFER_APPROVAL_TTL);
+                        a.retain(|(d, x, _)| !(d == &dev && x == &id));
+                        if a.len() >= XFER_APPROVAL_MAX {
+                            a.remove(0);
+                        }
+                        a.push((dev.clone(), id, Instant::now()));
+                    }
                     inner.on_frame(&dev, t, f, rid, &msg);
                 } else if let Some(rt) = rt {
                     svc.send(

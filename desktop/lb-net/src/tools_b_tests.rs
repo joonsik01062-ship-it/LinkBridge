@@ -1392,6 +1392,67 @@ fn gated_handler_holds_frames_until_approved_and_replies_when_refused() {
 }
 
 #[test]
+fn gated_quick_approves_begin_once_then_chunks_pass_and_orphans_are_rejected() {
+    let (s, cap, _) = svc_with(gated(|a| a.need_quick = true), Os::new());
+    let probe = Arc::new(Probe {
+        got: Mutex::new(vec![]),
+    });
+    let g = GatedHandler::new(
+        s.clone(),
+        probe.clone(),
+        ApprovalAction::QuickReceive,
+        &[MsgType::QuickSend],
+        Box::new(|| true),
+    );
+    let send = |kind: &str, xfer: &str, req: &str| {
+        g.on_frame(
+            "dev1",
+            MsgType::QuickSend,
+            Flags::control(),
+            1,
+            &Message::Other(
+                MsgType::QuickSend,
+                json!({"req": req, "kind": kind, "xfer": xfer}),
+            ),
+        )
+    };
+    // 승인 없는 청크는 거절(승인 요청도 만들지 않는다).
+    send("file_chunk", "x1", "c0");
+    assert!(lock(&probe.got).is_empty());
+    assert!(cap.of(MsgType::ApprovalRequest).is_empty());
+    assert_eq!(
+        cap.of(MsgType::QuickResult).last().unwrap()["status"],
+        "denied"
+    );
+    // begin은 승인을 묻는다.
+    send("file_begin", "x1", "b1");
+    assert!(lock(&probe.got).is_empty());
+    let id = pending_id(&cap);
+    decide(&s, &id, "approve");
+    assert_eq!(lock(&probe.got).len(), 1);
+    for i in 0..200 {
+        send("file_chunk", "x1", &format!("c{i}"));
+    }
+    send("file_end", "x1", "e1");
+    assert_eq!(lock(&probe.got).len(), 202);
+    assert_eq!(
+        cap.of(MsgType::ApprovalRequest).len(),
+        1,
+        "조각마다 승인하지 않는다"
+    );
+    // 끝난 전송, 다른 id의 청크는 다시 거절된다.
+    send("file_chunk", "x1", "late");
+    send("file_chunk", "other", "o1");
+    assert_eq!(lock(&probe.got).len(), 202);
+}
+
+#[test]
+fn type_text_approval_detail_shows_head_and_length() {
+    let d = type_text_detail(&format!("안녕\n{}", "a".repeat(60)));
+    assert!(d.contains("총 63자") && d.contains("안녕 aaa") && d.contains('…'));
+}
+
+#[test]
 fn gated_frame_times_out_and_is_dropped_and_phone_gets_reason() {
     let (s, cap, _) = svc_with(gated(|a| a.need_vault = true), Os::new());
     let probe = Arc::new(Probe {
