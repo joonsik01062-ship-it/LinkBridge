@@ -30,12 +30,72 @@ pub fn sha_hex(data: &[u8]) -> String {
 /// 폰으로 보내거나 노트북에서 열면 위험한 실행 파일·스크립트·바로 가기 확장자인가(이름의 마지막 확장자 기준, 대소문자 무시).
 pub fn blocked_ext(name: &str) -> bool {
     const BAD: [&str; 66] = [
-        "exe", "dll", "bat", "cmd", "com", "msi", "scr", "ps1", "psm1", "vbs", "vbe", "js", "jse",
-        "wsf", "wsh", "hta", "lnk", "reg", "jar", "sh", "app", "apk", "dmg", "pkg", "cpl", "msc",
-        "pif", "appx", "msix", "gadget", "inf", "sys", "drv", "ocx", "url", "scf", "py", "pyw",
-        "command", "run", "docm", "xlsm", "pptm", "chm", "iso", "vhd", "vhdx", "ws", "wsc", "jnlp",
-        "xll", "iqy", "slk", "settingcontent-ms", "library-ms", "application", "diagcab", "msp",
-        "mst", "bash", "pl", "rb", "php", "dotm", "xlam", "ppam",
+        "exe",
+        "dll",
+        "bat",
+        "cmd",
+        "com",
+        "msi",
+        "scr",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "lnk",
+        "reg",
+        "jar",
+        "sh",
+        "app",
+        "apk",
+        "dmg",
+        "pkg",
+        "cpl",
+        "msc",
+        "pif",
+        "appx",
+        "msix",
+        "gadget",
+        "inf",
+        "sys",
+        "drv",
+        "ocx",
+        "url",
+        "scf",
+        "py",
+        "pyw",
+        "command",
+        "run",
+        "docm",
+        "xlsm",
+        "pptm",
+        "chm",
+        "iso",
+        "vhd",
+        "vhdx",
+        "ws",
+        "wsc",
+        "jnlp",
+        "xll",
+        "iqy",
+        "slk",
+        "settingcontent-ms",
+        "library-ms",
+        "application",
+        "diagcab",
+        "msp",
+        "mst",
+        "bash",
+        "pl",
+        "rb",
+        "php",
+        "dotm",
+        "xlam",
+        "ppam",
     ];
     let l = name.to_lowercase();
     // 점으로 이어진 모든 조각을 본다("보고서.pdf.exe", "a.exe.txt"도 걸러낸다: 중간 확장자가 실행 형식이면 거절).
@@ -44,7 +104,9 @@ pub fn blocked_ext(name: &str) -> bool {
 
 /// 노트북에서 **대신 열면 안 되는** 형식(스크립트·외부 요청을 담을 수 있는 웹 문서·그림). 폰으로 보내거나 저장하는 것은 허용한다.
 pub fn open_blocked_ext(name: &str) -> bool {
-    const ACTIVE: [&str; 8] = ["html", "htm", "xhtml", "shtml", "mht", "mhtml", "svg", "svgz"];
+    const ACTIVE: [&str; 8] = [
+        "html", "htm", "xhtml", "shtml", "mht", "mhtml", "svg", "svgz",
+    ];
     let l = name.to_lowercase();
     l.split('.').skip(1).any(|p| ACTIVE.contains(&p.trim()))
 }
@@ -95,10 +157,12 @@ pub fn safe_name(raw: &str, fallback: &str) -> String {
         s = format!("{}{}", stem.chars().take(keep).collect::<String>(), ext);
     }
     let stem = s.split('.').next().unwrap_or("").to_lowercase();
-    let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
-        || ((stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.len() == 4
-            && matches!(stem.as_bytes()[3], b'1'..=b'9'));
+    let device = matches!(
+        stem.as_str(),
+        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$"
+    ) || ((stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && matches!(stem.as_bytes()[3], b'1'..=b'9'));
     if s.is_empty() || device {
         return fallback.to_string();
     }
@@ -328,15 +392,37 @@ mod tests {
         assert!(!looks_executable(b"hello # not a shebang"));
         // 새로 막는 형식
         for n in [
-            "a.docm", "a.xlsm", "a.pptm", "a.chm", "a.iso", "a.vhd", "a.vhdx", "a.ws", "a.wsc",
-            "a.jnlp", "a.xll", "a.iqy", "a.slk", "a.settingcontent-ms", "a.library-ms",
-            "a.application", "a.diagcab", "a.msp", "a.mst", "a.bash", "a.pl", "a.rb", "a.php",
+            "a.docm",
+            "a.xlsm",
+            "a.pptm",
+            "a.chm",
+            "a.iso",
+            "a.vhd",
+            "a.vhdx",
+            "a.ws",
+            "a.wsc",
+            "a.jnlp",
+            "a.xll",
+            "a.iqy",
+            "a.slk",
+            "a.settingcontent-ms",
+            "a.library-ms",
+            "a.application",
+            "a.diagcab",
+            "a.msp",
+            "a.mst",
+            "a.bash",
+            "a.pl",
+            "a.rb",
+            "a.php",
         ] {
             assert!(blocked_ext(n), "{n}");
         }
         assert!(!blocked_ext("a.docx") && !blocked_ext("a.html"));
         // html·svg는 보내고 저장은 되지만 노트북에서 대신 열지 않는다
-        assert!(open_blocked_ext("p.HTML") && open_blocked_ext("a.svg") && open_blocked_ext("b.htm"));
+        assert!(
+            open_blocked_ext("p.HTML") && open_blocked_ext("a.svg") && open_blocked_ext("b.htm")
+        );
         assert!(!open_blocked_ext("a.pdf"));
     }
 

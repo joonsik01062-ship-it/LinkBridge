@@ -631,7 +631,11 @@ fn safe_builtin_actions() {
 fn free_mode_routes_safe_actions_through_approval() {
     let r = rig(Mode::Free, Via::Laptop);
     safe_req(&r, "req00001", "lock", "");
-    assert_eq!(r.os.locks.load(Ordering::SeqCst), 0, "승인 전에는 실행하지 않는다");
+    assert_eq!(
+        r.os.locks.load(Ordering::SeqCst),
+        0,
+        "승인 전에는 실행하지 않는다"
+    );
     assert_eq!(r.cap.statuses("req00001"), ["approval_wait"]);
     // 거절하면 실행되지 않는다
     r.svc.laptop_decide("req00001", false, false).unwrap();

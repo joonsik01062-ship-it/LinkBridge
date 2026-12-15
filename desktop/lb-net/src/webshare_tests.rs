@@ -548,7 +548,13 @@ fn board_group_cache_is_reused_until_cards_change() {
     let code = s.start_board(false, false).unwrap().code;
     let (_, j) = join(&s, &code, "192.168.1.2");
     let tok = j["token"].as_str().unwrap().to_string();
-    card(&s, &code, &tok, "192.168.1.2", "급식 메뉴가 다양했으면 좋겠어요");
+    card(
+        &s,
+        &code,
+        &tok,
+        "192.168.1.2",
+        "급식 메뉴가 다양했으면 좋겠어요",
+    );
     {
         let mut g = lock(&s.shared.rooms);
         let b = g.board.as_mut().unwrap();
@@ -561,7 +567,7 @@ fn board_group_cache_is_reused_until_cards_change() {
         assert_eq!(b.gid.get(&999), Some(&7));
         b.cards_ver += 1;
         b.ensure_groups();
-        assert!(b.gid.get(&999).is_none() && b.gid.len() == b.cards.len());
+        assert!(!b.gid.contains_key(&999) && b.gid.len() == b.cards.len());
     }
     let (st, v) = state(&s, &code, &tok, "192.168.1.2");
     assert_eq!(st, 200);

@@ -248,7 +248,12 @@ fn overwrites_file(low: &str) -> bool {
             .skip_while(|c| c.is_whitespace())
             .take_while(|c| !c.is_whitespace() && !";&|".contains(**c))
             .collect();
-        if target.is_empty() || matches!(target.as_str(), "nul" | "$null" | "/dev/null" | "/dev/stderr" | "/dev/stdout") {
+        if target.is_empty()
+            || matches!(
+                target.as_str(),
+                "nul" | "$null" | "/dev/null" | "/dev/stderr" | "/dev/stdout"
+            )
+        {
             continue;
         }
         return true;
@@ -296,14 +301,18 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
             "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
                 return Some("파일을 통째로 지울 수 있어요(del /s 등)");
             }
-            "find" if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") => {
+            "find"
+                if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") =>
+            {
                 return Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)");
             }
             "git"
                 if (rest.first() == Some(&"clean"))
                     || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
                     || (rest.first() == Some(&"push")
-                        && flags(&|a| a == "--force" || a == "-f" || a.starts_with("--force-"))) =>
+                        && flags(&|a| {
+                            a == "--force" || a == "-f" || a.starts_with("--force-")
+                        })) =>
             {
                 return Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)");
             }
@@ -314,7 +323,12 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
                 return Some("파일을 옮기거나 덮어쓸 수 있어요(mv/move/copy)");
             }
             "schtasks" | "crontab"
-                if flags(&|a| matches!(a, "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e")) =>
+                if flags(&|a| {
+                    matches!(
+                        a,
+                        "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e"
+                    )
+                }) =>
             {
                 return Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)");
             }
@@ -1375,7 +1389,12 @@ impl CmdService {
         if needs_approval {
             let too_long = job.text.chars().count() > PHONE_DETAIL_CHARS;
             if via == Via::Phone && too_long {
-                self.audit_denied(device, &job.kind, &job.text, "폰 승인 전용인데 주소가 길어 거절");
+                self.audit_denied(
+                    device,
+                    &job.kind,
+                    &job.text,
+                    "폰 승인 전용인데 주소가 길어 거절",
+                );
                 self.reply_err(
                     device,
                     rq,

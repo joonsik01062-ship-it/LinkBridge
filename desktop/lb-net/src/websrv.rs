@@ -238,10 +238,7 @@ pub fn parse_head(head: &[u8]) -> Result<Head, HttpErr> {
 
 /// 스트림에서 머리 끝(`\r\n\r\n`)까지 읽는다. 돌려주는 것: (머리 바이트, 머리 뒤에 이미 읽힌 몸 바이트).
 /// `deadline`을 넘으면(한 바이트씩 천천히 보내는 slowloris) 읽기를 접는다.
-pub fn read_head<R: Read>(
-    r: &mut R,
-    deadline: Instant,
-) -> Result<(Vec<u8>, Vec<u8>), HttpErr> {
+pub fn read_head<R: Read>(r: &mut R, deadline: Instant) -> Result<(Vec<u8>, Vec<u8>), HttpErr> {
     let mut buf: Vec<u8> = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
@@ -688,7 +685,11 @@ mod tests {
             HttpErr::HeadTooLarge
         );
         assert_eq!(
-            read_head(&mut &b"GET / HTTP/1.1\r\n"[..], Instant::now() + Duration::from_secs(1)).unwrap_err(),
+            read_head(
+                &mut &b"GET / HTTP/1.1\r\n"[..],
+                Instant::now() + Duration::from_secs(1)
+            )
+            .unwrap_err(),
             HttpErr::Closed
         );
     }
@@ -746,7 +747,8 @@ mod tests {
 
     #[test]
     fn slow_head_hits_the_deadline_and_body_time_scales() {
-        let req = b"GET /x HTTP/1.1\r\nA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\r\n\r\n".to_vec();
+        let req =
+            b"GET /x HTTP/1.1\r\nA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\r\n\r\n".to_vec();
         let mut slow = Drip(req.clone(), 0);
         let t0 = Instant::now();
         let r = read_head(&mut slow, Instant::now() + Duration::from_millis(150));
