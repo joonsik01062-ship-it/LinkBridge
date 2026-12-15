@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Switch
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -131,6 +135,11 @@ fun CmdCard() {
         }
 
         // 기록
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Switch(checked = CmdClient.historyOff, onCheckedChange = { CmdClient.changeHistoryOff(it) })
+            Spacer(Modifier.width(8.dp))
+            Text("기록 안 남기기 (켜면 최근 명령을 이 폰에 저장하지 않아요. 꺼 두면 명령 글만 최대 20개 저장하고, 출력은 저장하지 않아요)", style = MaterialTheme.typography.bodySmall)
+        }
         if (CmdClient.history.isNotEmpty()) {
             Text("최근 명령 (이 폰에만 저장, 최대 20개)", style = MaterialTheme.typography.titleSmall)
             CmdClient.history.forEach { h ->

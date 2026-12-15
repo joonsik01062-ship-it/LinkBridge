@@ -38,6 +38,8 @@ object CmdClient {
     var info by mutableStateOf<CmdMessages.State?>(null); private set
     var listError by mutableStateOf<String?>(null); private set
     val history = mutableStateListOf<CmdMessages.Entry>()
+    /** 참이면 '기록 안 남기기'가 켜진 것: 명령 기록을 저장하지 않는다(출력은 어느 쪽이든 저장하지 않는다). */
+    var historyOff by mutableStateOf(false); private set
 
     private var listReq: String? = null
     private var timer: Runnable? = null
@@ -46,8 +48,10 @@ object CmdClient {
     fun start(a: Application) {
         app = a
         main.post {
+            val sp = a.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            historyOff = sp.getBoolean("history_off", false)
             history.clear()
-            history.addAll(CmdMessages.historyFromJson(a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("history", null)))
+            if (!historyOff) history.addAll(CmdMessages.historyFromJson(sp.getString("history", null)).take(CmdMessages.HISTORY_MAX))
         }
     }
 
@@ -57,6 +61,13 @@ object CmdClient {
     }
 
     fun clearHistory() { history.clear(); saveHistory() }
+
+    /** '기록 안 남기기'. 켜면 지금까지의 기록도 지운다. */
+    fun changeHistoryOff(off: Boolean) {
+        historyOff = off
+        app?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean("history_off", off)?.apply()
+        if (off) clearHistory()
+    }
 
     val busy get() = run?.phase.let { it == Phase.SENDING || it == Phase.WAITING || it == Phase.RUNNING }
 
@@ -134,7 +145,7 @@ object CmdClient {
             else -> msg.take(40)
         }
         val a = app
-        if (a != null) { history.clear(); history.addAll(CmdMessages.addHistory(history.toList(), CmdMessages.Entry(System.currentTimeMillis(), runText.ifEmpty { r.label }, result))); saveHistory() }
+        if (a != null && !historyOff) { history.clear(); history.addAll(CmdMessages.addHistory(history.toList(), CmdMessages.Entry(System.currentTimeMillis(), runText.ifEmpty { r.label }, result))); saveHistory() }
     }
 
     /** 노트북이 보낸 CMD_STATE(연결 스레드). 요청한 적 없는 번호나 다른 기기의 답은 버린다. */
