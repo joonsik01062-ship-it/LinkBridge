@@ -360,17 +360,3 @@ private fun FlowRowChips(weekdays: Boolean, set: (Boolean) -> Unit) {
         FilterChip(selected = !weekdays, onClick = { set(false) }, label = { Text("매일") })
     }
 }
-
-/** 도구 탭 구역 F(제작팀 D): 규칙·자동화·도우미. */
-@Composable
-fun BatchDSection() {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("규칙·자동화·도우미", style = MaterialTheme.typography.titleLarge)
-        ErrorHelperCard()
-        VoiceRuleCard()
-        QuizCard()
-        BatonCard()
-        CapsuleCard()
-        SituationCard()
-    }
-}

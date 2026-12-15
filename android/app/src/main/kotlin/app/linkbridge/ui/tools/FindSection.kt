@@ -61,15 +61,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/**
- * 도구 탭 구역 F(배치 C): "내 자료 찾기·질문"(아이디어 10·30)과 "화면 조준해서 가져오기"(아이디어 25). 노트북 앱에서 각각의 스위치를 켜야 동작한다.
- * 검색은 노트북이 고른 폴더만 대상으로 한다. 폰은 경로를 보내지 않고 결과 번호만 보낸다.
- */
-@Composable
-fun FindSection() {
-    FindCard()
-    SnapCard()
-}
+// "내 자료 찾기·질문"(FindCard)과 "화면 조준해서 가져오기"(SnapCard)는 도구 탭 허브(ToolsScreen)가 각각 부른다. 노트북 앱에서 각각의 스위치를 켜야 동작한다.
+// 검색은 노트북이 고른 폴더만 대상으로 한다. 폰은 경로를 보내지 않고 결과 번호만 보낸다.
 
 /** 받은 파일을 폰의 다운로드/LinkBridge, 사진은 사진/LinkBridge에 새 파일로 저장한다(MediaStore, 권한 불필요). 저장한 주소를 돌려준다. */
 object FindSave {

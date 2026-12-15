@@ -5,11 +5,25 @@ package app.linkbridge.core
  * 연결·허용 상태를 읽는 일은 화면 쪽이 하고, 여기서는 읽은 값으로 문구만 고른다(JVM 시험 대상).
  */
 object FeatureAvailability {
-    enum class Kind { READY, PHONE_ONLY, NO_PAIRED, OFFLINE, RELAY_ONLY, NOT_ADVERTISED }
+    enum class Kind {
+        READY, PHONE_ONLY, NO_PAIRED, OFFLINE, RELAY_ONLY,
+        /** 노트북이 (허용이 꺼지면 알리지 않는 종류의) 기능을 알리지 않는다: 허용이 꺼졌거나 이 노트북이 못 한다. */
+        NOT_ADVERTISED,
+        /** 노트북이 기능을 알린다. 알린다고 허용이 켜진 것은 아니다(스위치가 꺼져도 광고하는 기능이 많다). */
+        SUPPORTED_NEEDS_ALLOW,
+        /** 허용과 상관없이 알리는 기능인데 알리지 않는다: 이 노트북(OS)이 지원하지 않는다. */
+        UNSUPPORTED,
+    }
+
+    /**
+     * 노트북이 **스위치가 꺼지면 아예 알리지 않는** 기능(그래서 '알림 = 허용 켜짐'으로 읽어도 되는 것)과 [Result.ready] 규칙.
+     * 이 밖의 기능은 스위치가 꺼져 있어도 알리므로, 알린다는 것은 '지원한다'일 뿐 '허용됐다'가 아니다.
+     */
+    val HIDES_WHEN_OFF: Set<String> = setOf("screen_view", "remote_control", "audio_cast", "notification", "page_handoff")
 
     data class Result(val kind: Kind, val text: String) {
         /** 눌러서 실제로 시작할 수 있는 상태인가(폰만으로 되는 기능 포함). */
-        val ready: Boolean get() = kind == Kind.READY || kind == Kind.PHONE_ONLY
+        val ready: Boolean get() = kind == Kind.READY || kind == Kind.PHONE_ONLY || kind == Kind.SUPPORTED_NEEDS_ALLOW
     }
 
     /**
@@ -21,6 +35,8 @@ object FeatureAvailability {
      * @param needsDirect 인터넷 중계로는 안 되는 기능인가.
      * @param laptopSwitch 노트북 앱에서 켜야 하는 스위치 이름(예: "폰이 화면 보기·조작 허용").
      * @param laptopWhere 그 스위치가 있는 노트북 앱 화면(예: "조종 허용").
+     * @param hidesWhenOff 이 기능을 노트북이 스위치가 꺼지면 알리지 않는가([HIDES_WHEN_OFF]). 거짓이면 알린다 = 지원한다일 뿐 허용 여부는 모른다.
+     * @param laptopOs 노트북 운영체제 이름("맥", "윈도" 등, 모르면 빈 값).
      */
     fun evaluate(
         needsLaptop: Boolean = true,
@@ -31,6 +47,8 @@ object FeatureAvailability {
         needsDirect: Boolean = true,
         laptopSwitch: String = "",
         laptopWhere: String = "",
+        hidesWhenOff: Boolean = true,
+        laptopOs: String = "",
     ): Result {
         if (!needsLaptop) return Result(Kind.PHONE_ONLY, "노트북 없이 폰만으로 쓸 수 있어요.")
         if (!hasPaired) return Result(Kind.NO_PAIRED, "먼저 [연결] 탭에서 노트북을 등록해 주세요.")
@@ -39,14 +57,54 @@ object FeatureAvailability {
             return if (needsDirect) Result(Kind.RELAY_ONLY, "같은 Wi-Fi로 직접 연결돼야 해요. 지금은 인터넷으로만 연결돼 있어요.")
             else Result(Kind.READY, "쓸 수 있어요.")
         }
-        if (!advertised) return Result(Kind.NOT_ADVERTISED, offText(laptopSwitch, laptopWhere))
-        return Result(Kind.READY, "쓸 수 있어요.")
+        if (!advertised) {
+            return if (hidesWhenOff) Result(Kind.NOT_ADVERTISED, offText(laptopSwitch, laptopWhere, laptopOs))
+            else Result(Kind.UNSUPPORTED, unsupportedText(laptopOs))
+        }
+        if (hidesWhenOff) return Result(Kind.READY, "쓸 수 있어요.")
+        return Result(Kind.SUPPORTED_NEEDS_ALLOW, supportedText(laptopSwitch, laptopWhere))
+    }
+
+    /** 노트북이 지원하지만 허용이 켜졌는지는 처음 쓸 때 알 수 있다는 한 줄. */
+    fun supportedText(laptopSwitch: String, laptopWhere: String): String {
+        val sw = laptopSwitch.trim()
+        val where = laptopWhere.trim()
+        val place = when {
+            sw.isNotEmpty() && where.isNotEmpty() -> "노트북 앱 [$where]에서 '$sw'을(를) 켜야 해요."
+            where.isNotEmpty() -> "노트북 앱 [$where]에서 허용을 켜야 해요."
+            else -> "노트북 앱에서 허용을 켜야 해요."
+        }
+        return "노트북이 지원하는 기능이에요. $place 켜져 있는지는 처음 쓸 때 알려 줘요."
+    }
+
+    /** 이 노트북(OS)이 지원하지 않는다는 한 줄(스위치 문제가 아님을 분명히). */
+    fun unsupportedText(laptopOs: String): String {
+        val os = laptopOs.trim()
+        return if (os.isEmpty()) "이 노트북에서는 지원하지 않아요(스위치를 켜도 안 돼요)."
+        else "이 노트북($os)에서는 지원하지 않아요(스위치를 켜도 안 돼요)."
+    }
+
+    /** 노트북이 '허용 꺼짐'이라고 답했을 때(`disabled`) 처음 쓸 때 보여 줄 안내. */
+    fun disabledAnswerText(laptopSwitch: String, laptopWhere: String): String {
+        val sw = laptopSwitch.trim()
+        val where = laptopWhere.trim()
+        return when {
+            sw.isNotEmpty() && where.isNotEmpty() -> "노트북 앱 [$where] 탭에서 ‘$sw’ 스위치를 켜 주세요."
+            where.isNotEmpty() -> "노트북 앱 [$where] 탭에서 스위치를 켜 주세요."
+            else -> "노트북 앱에서 이 기능의 스위치를 켜 주세요."
+        }
     }
 
     /** 노트북 쪽 허용이 꺼져 있을 때의 한 줄 안내(어디서 켜는지 포함). */
-    fun offText(laptopSwitch: String, laptopWhere: String): String {
+    fun offText(laptopSwitch: String, laptopWhere: String, laptopOs: String = ""): String {
         val sw = laptopSwitch.trim()
         val where = laptopWhere.trim()
+        val os = laptopOs.trim()
+        val base = offBase(sw, where)
+        return if (os.isEmpty() || sw.isEmpty() && where.isEmpty()) base else "$base 켰는데도 안 되면 이 노트북($os)이 지원하지 않는 것일 수 있어요."
+    }
+
+    private fun offBase(sw: String, where: String): String {
         return when {
             sw.isEmpty() && where.isEmpty() -> "노트북 앱에서 이 기능이 꺼져 있거나 이 노트북이 지원하지 않아요."
             where.isEmpty() -> "노트북 앱에서 '$sw'을(를) 켜 주세요. 이미 켰다면 연결을 한 번 껐다 켜면 반영돼요."
@@ -63,6 +121,8 @@ object FeatureAvailability {
         Kind.OFFLINE -> "연결 안 됨"
         Kind.RELAY_ONLY -> "같은 Wi-Fi 필요"
         Kind.NOT_ADVERTISED -> "허용 꺼짐"
+        Kind.SUPPORTED_NEEDS_ALLOW -> "지원함 · 노트북에서 허용 필요"
+        Kind.UNSUPPORTED -> "이 노트북은 지원 안 함"
     }
 }
 

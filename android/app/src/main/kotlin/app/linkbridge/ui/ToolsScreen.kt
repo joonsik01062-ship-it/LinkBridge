@@ -33,6 +33,7 @@ import app.linkbridge.core.QuickMessages
 import app.linkbridge.core.ToolFilter
 import app.linkbridge.core.ToolsBMessages
 import app.linkbridge.core.VaultMessages
+import app.linkbridge.core.FeatureAvailability
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.ui.tools.*
 
@@ -112,7 +113,7 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("livecolor", "실시간 색 뽑기", "카메라 십자 표시 자리의 색을 바로 뽑아요.", "색상 스포이트 팔레트 컬러", QUICK) { app.linkbridge.ui.tools.cam.LiveColorCard() },
             HubEntry("objimg", "사진으로 실물 바로가기", "물건 사진을 비추면 찾아서 확인 후 동작을 실행해요.", "사물 인식 단축 사진") { app.linkbridge.ui.tools.cam.ObjectImageCard() },
             HubEntry("posture", "자세 지킴이", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭") { app.linkbridge.ui.tools.cam.PostureCard() },
-            HubEntry("handremote", "손짓 리모컨", "손 모양을 1초 유지하면 노트북 동작을 실행해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
+            HubEntry("handremote", "손짓 리모컨", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 → 미래 터치 → 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
         ),
     ),
     HubCategory(
@@ -203,7 +204,7 @@ fun ToolsScreen() {
     }
 }
 
-/** 노트북이 폰에 허용해 둔 도구를 한눈에(노트북이 알리는 기능 목록 기준). 같은 Wi-Fi로 직접 연결돼 있을 때만 알 수 있다. */
+/** 노트북이 지원하는 도구를 한눈에(노트북이 알리는 기능 목록 기준이라 허용 스위치 상태는 아니다). 같은 Wi-Fi로 직접 연결돼 있을 때만 알 수 있다. */
 @Composable
 private fun AllowSummaryCard(chips: List<Pair<String, List<String>>>) {
     val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay }
@@ -211,26 +212,27 @@ private fun AllowSummaryCard(chips: List<Pair<String, List<String>>>) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (feats == null) {
-                Text("노트북 허용 현황", style = MaterialTheme.typography.titleMedium)
+                Text("노트북이 지원하는 도구", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "같은 Wi-Fi로 노트북이 직접 연결돼야 어떤 도구가 허용돼 있는지 알 수 있어요. 처음에는 노트북에서 모두 꺼져 있어요.",
+                    "같은 Wi-Fi로 노트북이 직접 연결돼야 어떤 도구를 지원하는지 알 수 있어요. 지원해도 허용은 노트북에서 따로 켜야 하고, 처음에는 모두 꺼져 있어요.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 val on = chips.count { (_, f) -> f.any { it in feats } }
-                Text("노트북이 허용한 도구 $on/${chips.size}", style = MaterialTheme.typography.titleMedium)
+                Text("노트북이 지원하는 도구 $on/${chips.size}", style = MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((label, f) in chips) {
                         val ok = f.any { it in feats }
+                        val hides = f.any { it in FeatureAvailability.HIDES_WHEN_OFF }
                         Text(
-                            (if (ok) "● " else "○ ") + label,
+                            (if (ok) "● " else "○ ") + label + (if (!ok && hides) " (허용 꺼짐)" else ""),
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Text(
-                    "○는 꺼져 있거나 지원하지 않는 것이에요. 노트북 앱 [도구 허용]에서 켜면 연결을 다시 맺을 때 반영돼요.",
+                    "●는 노트북이 지원한다는 뜻이고 허용이 켜졌다는 뜻은 아니에요(켜져 있는지는 처음 쓸 때 알려 줘요). ○는 지원하지 않거나, 화면 보기·조작·소리·알림·페이지 받기는 허용이 꺼진 것이에요. 노트북 앱 [도구 허용]·[조종 허용]에서 켜면 연결을 다시 맺을 때 반영돼요.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

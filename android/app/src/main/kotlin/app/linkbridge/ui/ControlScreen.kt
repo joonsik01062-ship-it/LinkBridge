@@ -85,7 +85,7 @@ fun ControlScreen() {
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    "기능이 '허용 꺼짐'이면 노트북 앱의 [조종 허용] 화면에서 해당 스위치를 켜 주세요. 처음에는 모두 꺼져 있어요.",
+                    "'허용 꺼짐'이면 노트북 앱의 [조종 허용] 탭에서 해당 스위치를 켜 주세요. '지원함 · 노트북에서 허용 필요'는 노트북이 지원한다는 뜻이고, 허용이 켜졌는지는 처음 쓸 때 알려 줘요. 처음에는 모두 꺼져 있어요.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

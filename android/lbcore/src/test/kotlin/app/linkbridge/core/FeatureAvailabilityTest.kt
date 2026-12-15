@@ -39,6 +39,24 @@ class FeatureAvailabilityTest {
         assertEquals("허용 꺼짐", FeatureAvailability.badge(r))
     }
 
+    @Test fun advertisedIsNotTheSameAsAllowedForAlwaysAdvertisedFeatures() {
+        // 스위치가 꺼져도 알리는 기능: 알림 = 지원함일 뿐이라 '허용 꺼짐/쓸 수 있음'으로 말하지 않는다.
+        val r = FeatureAvailability.evaluate(true, true, true, false, advertised = true, needsDirect = true, laptopSwitch = "폰이 보낸 명령 실행 허용", laptopWhere = "조종 허용", hidesWhenOff = false)
+        assertEquals(Kind.SUPPORTED_NEEDS_ALLOW, r.kind); assertTrue(r.ready)
+        assertEquals("지원함 · 노트북에서 허용 필요", FeatureAvailability.badge(r))
+        assertTrue("[조종 허용]" in r.text && "처음 쓸 때" in r.text)
+        // 스위치를 꺼도 알리는 기능인데 알리지 않으면 스위치 문제가 아니라 미지원이다.
+        val u = FeatureAvailability.evaluate(true, true, true, false, advertised = false, needsDirect = true, laptopSwitch = "스위치", laptopWhere = "도구 허용", hidesWhenOff = false, laptopOs = "맥")
+        assertEquals(Kind.UNSUPPORTED, u.kind); assertFalse(u.ready)
+        assertTrue("이 노트북(맥)에서는 지원하지 않아요" in u.text && "허용" !in u.text.substringBefore("지원하지"))
+        // 알림이 안 오면 허용이 꺼진 것인 기능: 스위치 안내 + OS가 알려져 있으면 미지원 가능성도 함께.
+        val o = FeatureAvailability.evaluate(true, true, true, false, advertised = false, needsDirect = true, laptopSwitch = "화면 보기·조작 허용", laptopWhere = "조종 허용", hidesWhenOff = true, laptopOs = "맥")
+        assertEquals(Kind.NOT_ADVERTISED, o.kind)
+        assertTrue("'화면 보기·조작 허용'" in o.text && "이 노트북(맥)이 지원하지 않는 것일 수 있어요" in o.text)
+        assertEquals("노트북 앱 [조종 허용] 탭에서 ‘화면 보기·조작 허용’ 스위치를 켜 주세요.", FeatureAvailability.disabledAnswerText("화면 보기·조작 허용", "조종 허용"))
+        assertTrue("screen_view" in FeatureAvailability.HIDES_WHEN_OFF && "cmd" !in FeatureAvailability.HIDES_WHEN_OFF)
+    }
+
     @Test fun readyWhenDirectAndAdvertised() {
         val r = ev()
         assertEquals(Kind.READY, r.kind); assertTrue(r.ready)

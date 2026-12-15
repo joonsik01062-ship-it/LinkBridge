@@ -5,7 +5,7 @@ import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 내 자료 찾기·질문·화면 조준(규격 2.21): 0x1301 FIND_REQ/0x1302 FIND_RES, 0x1303 SNAP_REQ/0x1304 SNAP_RES, 노트북 -> 폰 덩어리 받기 0x1305 BLOB_REQ/0x1306 BLOB_RES.
+ * 내 자료 찾기·질문·화면 조준(규격 2.25): 0x1301 FIND_REQ/0x1302 FIND_RES, 0x1303 SNAP_REQ/0x1304 SNAP_RES, 노트북 -> 폰 덩어리 받기 0x1305 BLOB_REQ/0x1306 BLOB_RES.
  * 같은 Wi-Fi 직접 연결만(중계 금지). 폰은 파일 경로를 보내지 않고 결과 번호(`id`)만 보낸다. 모든 값은 노트북이 한 번 더 검사한다.
  */
 object FindMessages {

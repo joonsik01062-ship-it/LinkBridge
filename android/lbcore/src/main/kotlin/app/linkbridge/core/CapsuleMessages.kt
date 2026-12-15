@@ -3,7 +3,7 @@ package app.linkbridge.core
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 작업 바통·작업 타임캡슐·나만의 동작 녹화(제작팀 D, 규격 2.21, 0x1101 CAPSULE_CMD / 0x1102 CAPSULE_STATE)의 만들기·읽기와 쉬운 말 변환.
+ * 작업 바통·작업 타임캡슐·나만의 동작 녹화(제작팀 D, 규격 2.24, 0x1101 CAPSULE_CMD / 0x1102 CAPSULE_STATE)의 만들기·읽기와 쉬운 말 변환.
  * 세 기능이 같은 저장 구조(사이트 열기·창 위치 맞추기·확인받기 단계 묶음)를 노트북에 두고 쓴다. 같은 Wi-Fi 직접 연결만(중계 금지).
  * 화면·네트워크 없이 시험한다.
  */
@@ -99,7 +99,7 @@ object CapsuleMessages {
     }.getOrNull()
 
     fun errorText(code: String?): String = when (code) {
-        "disabled" -> "노트북 앱 [도구 허용] 화면의 '창 제목·사이트 주소 읽기 허용'을 켜야 해요(처음에는 꺼져 있어요)."
+        "disabled" -> "노트북 앱 [도구 허용] 탭에서 ‘폰이 창 제목·사이트 주소를 읽고 저장하도록 허용’ 스위치를 켜 주세요(처음에는 꺼져 있어요)."
         "unsupported" -> "이 노트북에서는 쓸 수 없어요. 창 목록을 읽고 창 위치를 맞추는 일은 Windows 노트북만 돼요."
         "rate" -> "요청이 너무 잦아요. 잠시 뒤에 다시 해 주세요."
         "draft_gone" -> "찍어 둔 목록이 오래돼서 사라졌어요. 다시 찍어 주세요."

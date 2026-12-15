@@ -100,7 +100,7 @@ object CmdMessages {
 
     /** 오류 코드를 쉬운 말로. */
     fun errorText(code: String?, msg: String?): String = when (code) {
-        "disabled" -> "노트북에서 '글과 명령 실행'을 켜 주세요(노트북 앱 [조종 허용])."
+        "disabled" -> "노트북 앱 [조종 허용] 탭에서 ‘폰이 보낸 명령 실행 허용’ 스위치를 켜 주세요."
         "mode_denied" -> "노트북이 '안전형'이라 자유 명령은 안 돼요. 등록된 동작만 쓸 수 있어요."
         "denied" -> "노트북 또는 폰에서 거절해서 실행하지 않았어요."
         "approval_expired" -> "시간 안에 승인이 오지 않아 실행하지 않았어요."

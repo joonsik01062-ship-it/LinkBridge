@@ -85,7 +85,16 @@ fun rememberAvailability(need: Need?): FeatureAvailability.Result {
     return FeatureAvailability.evaluate(
         needsLaptop = true, hasPaired = hasPaired, direct = directs.isNotEmpty(), viaRelay = reach.isNotEmpty(),
         advertised = advertised, needsDirect = need.needsDirect, laptopSwitch = need.laptopSwitch, laptopWhere = need.laptopWhere,
+        // 알림이 곧 허용 켜짐인 기능은 5가지뿐이다. 나머지는 스위치가 꺼져도 알리므로 '지원함'으로만 말한다.
+        hidesWhenOff = need.features.isEmpty() || need.features.any { it in FeatureAvailability.HIDES_WHEN_OFF },
+        laptopOs = directs.firstOrNull()?.let { LinkRuntime.peerPlatform(it.deviceId) }?.let { osName(it) }.orEmpty(),
     )
+}
+
+private fun osName(p: app.linkbridge.core.Platform): String = when (p) {
+    app.linkbridge.core.Platform.MACOS -> "맥"
+    app.linkbridge.core.Platform.WINDOWS -> "윈도"
+    else -> ""
 }
 
 /** 자주 쓰는 기능 기록(폰 안에만 저장, 펼친 횟수). */

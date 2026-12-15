@@ -81,10 +81,10 @@ object LinkFrames {
     /** 글과 명령 실행(규격 2.21): 폰이 보내는 요청과 노트북이 돌려주는 상태·결과. 직접 연결에서만. */
     val CMD_OUT: Set<MsgType> = setOf(MsgType.CMD_REQ)
     val CMD_IN: Set<MsgType> = setOf(MsgType.CMD_STATE)
-    /** 작업 바통·타임캡슐·동작 녹화(제작팀 D, 규격 2.21): 폰이 보내는 명령과 노트북이 돌려주는 상태. 직접 연결에서만. */
+    /** 작업 바통·타임캡슐·동작 녹화(제작팀 D, 규격 2.24): 폰이 보내는 명령과 노트북이 돌려주는 상태. 직접 연결에서만. */
     val CAPSULE_OUT: Set<MsgType> = setOf(MsgType.CAPSULE_CMD)
     val CAPSULE_IN: Set<MsgType> = setOf(MsgType.CAPSULE_STATE)
-    /** 내 자료 찾기·질문·화면 조준(규격 2.21): 폰이 보내는 요청과 노트북이 돌려주는 결과·덩어리. 직접 연결에서만. */
+    /** 내 자료 찾기·질문·화면 조준(규격 2.25): 폰이 보내는 요청과 노트북이 돌려주는 결과·덩어리. 직접 연결에서만. */
     val FIND_OUT: Set<MsgType> = setOf(MsgType.FIND_REQ, MsgType.SNAP_REQ, MsgType.BLOB_REQ)
     val FIND_IN: Set<MsgType> = setOf(MsgType.FIND_RES, MsgType.SNAP_RES, MsgType.BLOB_RES)
     /** 통합 입력(규격 2.11): 폰이 보내는 것과 받는 것. 직접 연결에서만. 입력 자체는 INPUT_EVENT(SCREEN)로 온다. */

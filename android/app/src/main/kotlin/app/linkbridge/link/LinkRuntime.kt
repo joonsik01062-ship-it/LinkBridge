@@ -297,6 +297,10 @@ object LinkRuntime {
     fun peerFeatures(deviceId: String): List<String>? =
         engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features
 
+    /** 직접 연결된 노트북이 DEVICE_INFO로 알린 운영체제(직접 연결이 없으면 null). */
+    fun peerPlatform(deviceId: String): app.linkbridge.core.Platform? =
+        engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.platform
+
     /** 연결된 모든 노트북에 작은 메시지(알림 등)를 보낸다: 직접 연결이 있으면 그쪽으로, 없으면 인터넷 중계로. 보낸 노트북 수를 돌려준다. */
     fun sendSmallToAll(type: MsgType, body: ByteArray): Int = engine?.sendSmallToAll(type, body) ?: 0
 
