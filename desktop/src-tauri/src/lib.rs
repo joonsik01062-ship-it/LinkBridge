@@ -18,8 +18,8 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 mod audio;
-mod cmd;
 mod capsule;
+mod cmd;
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
@@ -1125,6 +1125,10 @@ pub fn run() {
                 app.handle().clone(),
                 link.settings().cmd,
                 tools_b.clone(),
+                link.settings_path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf())),
+            );
             let capsule = capsule::new_service(
                 app.handle().clone(),
                 link.settings().capsule.clone(),
