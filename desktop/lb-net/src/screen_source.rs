@@ -1227,6 +1227,7 @@ mod tests {
             injected: Mutex::new(vec![]),
             inject_ok: true,
             open_ok: true,
+            released: Mutex::new(vec![]),
         });
         let s = Arc::new(FakeSink::default());
         (
