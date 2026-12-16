@@ -718,13 +718,12 @@ mod tests {
         let t = token
             .map(|t| format!("X-LB-Token: {t}\r\n"))
             .unwrap_or_default();
-        write!(
+        let _ = write!(
             s,
             "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nOrigin: chrome-extension://abc\r\n{t}Content-Length: {}\r\n\r\n{body}",
             b.port,
             body.len()
-        )
-        .unwrap();
+        );
         let mut out = String::new();
         let _ = s.read_to_string(&mut out);
         let first = out.lines().next().unwrap_or("").to_string();

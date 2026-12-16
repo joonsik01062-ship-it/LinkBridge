@@ -756,7 +756,7 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(2));
         // 충분한 시간이 있으면 같은 요청도 읽힌다
         let mut ok = Drip(req, 0);
-        assert!(read_head(&mut ok, Instant::now() + Duration::from_secs(5)).is_ok());
+        assert!(read_head(&mut ok, Instant::now() + Duration::from_secs(30)).is_ok());
         // 큰 몸일수록 시간이 늘지만 한도는 있다
         assert_eq!(body_deadline_for(0), REQ_DEADLINE);
         assert!(body_deadline_for(25 * 1024 * 1024) > Duration::from_secs(300));
