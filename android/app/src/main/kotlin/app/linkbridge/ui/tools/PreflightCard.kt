@@ -46,7 +46,7 @@ private fun loadRules(ctx: Context): List<Preflight.Rules> =
     Preflight.decode(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("rules", "") ?: "").ifEmpty { listOf(Preflight.Rules()) }
 private fun saveRules(ctx: Context, l: List<Preflight.Rules>) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("rules", Preflight.encode(l)).apply()
 
-private class Picked(val name: String, val size: Long?, val bytes: ByteArray?)
+private class Picked(val name: String, val size: Long?, val bytes: ByteArray?, val uri: Uri? = null, val stamp: Long = 0L)
 
 private fun readPicked(ctx: Context, uri: Uri): Picked? {
     var name: String? = null
@@ -58,7 +58,8 @@ private fun readPicked(ctx: Context, uri: Uri): Picked? {
     }
     val limit = 20_000_000
     val bytes = if ((size ?: 0L) > limit) null else runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readNBytes(limit + 1) }?.takeIf { it.size <= limit } }.getOrNull()
-    return Picked(name ?: return null, size ?: bytes?.size?.toLong(), bytes)
+    val stamp = app.linkbridge.link.BigFiles.meta(ctx, uri)?.third ?: 0L
+    return Picked(name ?: return null, size ?: bytes?.size?.toLong(), bytes, uri, stamp)
 }
 
 /**
@@ -88,6 +89,13 @@ fun PreflightCard() {
         val p = picked
         sending = true; sendMsg = null
         if (p != null) {
+            if (p.bytes == null && p.uri != null && p.size != null) {
+                // 20 MB를 넘는 큰 파일: 이어받기 청크 전송(quick_big). 진행·취소·이어 보내기는 BigFiles가 맡는다.
+                app.linkbridge.link.BigFiles.startUpload(ctx, t.deviceId, p.uri, p.name, p.size, p.stamp)
+                sending = false
+                sendMsg = "큰 파일 보내기를 시작했어요. 진행 상황은 아래에 나와요."
+                return
+            }
             val bytes = p.bytes ?: run { sending = false; sendMsg = "파일을 읽지 못했어요."; return }
             xfer = sendQuickBytes(t, bytes, null, p.name, { d, n -> progress = "$d/$n 조각 보냄" }) { _, m -> sending = false; progress = null; xfer = null; sendMsg = m }
         } else {
@@ -105,7 +113,11 @@ fun PreflightCard() {
         sendMsg = null
         val p = picked
         if (p != null) {
-            val rd = if (p.bytes != null) Preflight.readText(p.name, p.bytes) else Preflight.Readable.Unreadable("파일이 너무 크거나 읽지 못했어요.")
+            val rd = when {
+                p.bytes != null -> Preflight.readText(p.name, p.bytes)
+                p.uri != null -> Preflight.readTextStream(p.name, p.size ?: 0L) { ctx.contentResolver.openInputStream(p.uri)!! } // 큰 파일도 스트림으로 본다
+                else -> Preflight.Readable.Unreadable("파일을 읽지 못했어요.")
+            }
             result = Preflight.check(r, p.name, p.size, (rd as? Preflight.Readable.Text)?.text, (rd as? Preflight.Readable.Unreadable)?.reason)
             checkedWhat = p.name
         } else {
@@ -164,7 +176,10 @@ fun PreflightCard() {
                     target == null -> "같은 Wi-Fi로 직접 연결된 노트북이 없어서 보낼 수 없어요."
                     p != null -> when {
                         !target.image || !target.file -> "연결된 노트북 앱이 파일 받기를 지원하지 않아요(새 버전이 필요해요)."
-                        p.bytes == null -> "파일을 읽지 못했어요(20MB 넘음 등)."
+                        p.bytes == null && p.uri != null && p.size != null ->
+                            if (!app.linkbridge.link.FinClient.supports(target.deviceId, app.linkbridge.core.BigTransfer.FEATURE)) "20 MB가 넘는 파일은 노트북 앱을 최신으로 바꿔야 보낼 수 있어요."
+                            else app.linkbridge.core.BigTransfer.problem(p.name, p.size)
+                        p.bytes == null -> "파일을 읽지 못했어요."
                         else -> QuickTransfer.fileProblem(p.name, p.bytes.size.toLong())
                     }
                     !target.clip -> "연결된 노트북은 글을 클립보드로 받지 못해요(Windows 노트북 앱이 필요해요)."
@@ -183,6 +198,11 @@ fun PreflightCard() {
                 if (problem != null) Text(problem, style = MaterialTheme.typography.bodySmall)
                 else Text("노트북 앱에서 '폰이 보낸 글·그림 받기'를 켜 두세요(기본은 꺼짐). 글은 노트북 클립보드에 들어가고, 파일은 노트북 다운로드\\LinkBridge 폴더에 새 파일로 저장돼요.", style = MaterialTheme.typography.bodySmall)
                 if (sending) Text(progress ?: "보내는 중…", style = MaterialTheme.typography.bodyMedium)
+                app.linkbridge.link.BigFiles.up?.let { u ->
+                    Text("${u.title}: ${u.done / 1024 / 1024} / ${u.total / 1024 / 1024} MB" + (u.message?.let { " — $it" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+                    if (u.running) TextButton(modifier = Modifier.minTouch(), onClick = { app.linkbridge.link.BigFiles.cancelUpload() }) { Text("큰 파일 보내기 취소") }
+                    if (u.resumable && !u.running) TextButton(modifier = Modifier.minTouch(), onClick = { app.linkbridge.link.BigFiles.resumeUpload(ctx) }) { Text("이어 보내기") }
+                }
                 sendMsg?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary) }
                 if (forceAsk) {
                     AlertDialog(

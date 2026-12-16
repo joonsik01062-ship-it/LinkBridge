@@ -304,6 +304,9 @@ object LinkRuntime {
     /** 연결된 모든 노트북에 작은 메시지(알림 등)를 보낸다: 직접 연결이 있으면 그쪽으로, 없으면 인터넷 중계로. 보낸 노트북 수를 돌려준다. */
     fun sendSmallToAll(type: MsgType, body: ByteArray): Int = engine?.sendSmallToAll(type, body) ?: 0
 
+    /** 한 노트북에 작은 메시지: 직접 연결이 있으면 그쪽, 없고 [allowRelay]면 인터넷 중계(중계 허용 유형만). */
+    fun sendSmallTo(deviceId: String, type: MsgType, body: ByteArray, allowRelay: Boolean): Boolean = engine?.sendSmallTo(deviceId, type, body, allowRelay) == true
+
     /** 직접 연결된 노트북이 화면 보내기(`screen_view`)를 지원하는가, 조작(`remote_control`)도 되는가. */
     fun screenSupport(deviceId: String): Pair<Boolean, Boolean> {
         val f = engine?.takeIf { it.manager.isDirectConnected(deviceId) }?.manager?.peerInfo(deviceId)?.features ?: return Pair(false, false)
@@ -402,6 +405,10 @@ object LinkRuntime {
         private var relay: RelayEngine? = null
         @Volatile var handoff: PageHandoffSender? = null
 
+        fun sendSmallTo(id: String, type: MsgType, body: ByteArray, allowRelay: Boolean): Boolean =
+            if (manager.isDirectConnected(id)) manager.sendFrame(id, type, body)
+            else allowRelay && relay?.let { it.isPeerConnected(id) && it.sendFeatureFrame(id, type, body) == RelaySendResult.OK } == true
+
         fun sendSmallToAll(type: MsgType, body: ByteArray): Int {
             var n = 0
             for (p in manager.snapshot().peers) {
@@ -489,6 +496,7 @@ object LinkRuntime {
             CmdClient.start(app)
             manager.frameHandler = LinkFrameHandler { id, t, h, b ->
                 when {
+                    t == MsgType.SUMMON_RES -> { FinClient.onFrame(app, id, t, b); true } // 잊은 파일 소환(2.35)만 중계 허용
                     t in LinkFrames.NOTIF_SYNC_IN -> { if (!h.isResponse) NotificationMirrorService.onPeerFrame(app, t, b) { r -> manager.sendFrame(id, MsgType.NOTIFICATION_REPLY, r, response = true) }; true }
                     t == MsgType.SCREEN_ACK -> { ScreenSource.onFrame(app, id, t, b); true }
                     t == MsgType.STANDBY_STATE -> { WakeRuntime.onState(app, id, b); true }
@@ -507,6 +515,7 @@ object LinkRuntime {
                     t in LinkFrames.AUDIO_IN -> { AudioCastPlayer.onFrame(id, t, b); true }
                     t in LinkFrames.VAULT_IN -> { VaultClient.onFrame(app, id, t, b); true }
                     t in LinkFrames.FIND_IN -> { FindClient.onFrame(id, t, b); true }
+                    t in LinkFrames.FIN_IN -> { FinClient.onFrame(app, id, t, b); true }
                     else -> sender.onFrame(id, t, h, b)
                 }
             }

@@ -251,6 +251,22 @@ pub fn gate_quick(
     ))
 }
 
+/// 큰 파일 받기(BIG_REQ) 앞의 지문 승인 문. 빠른 전달과 같은 "승인 필요" 선택을 따른다(`big_begin`에서 한 번만 묻는다).
+pub fn gate_big(
+    s: &Arc<ToolsService>,
+    inner: Arc<dyn FrameHandler>,
+    q: &Arc<lb_net::quick::QuickService>,
+) -> Arc<dyn FrameHandler> {
+    let q = q.clone();
+    Arc::new(GatedHandler::new(
+        s.clone(),
+        inner,
+        ApprovalAction::QuickReceive,
+        &[lb_core::frame::MsgType::BigReq],
+        Box::new(move || q.enabled()),
+    ))
+}
+
 /// 안전 금고 복원 앞의 지문 승인 문.
 pub fn gate_vault(
     s: &Arc<ToolsService>,

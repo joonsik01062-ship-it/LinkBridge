@@ -57,6 +57,9 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     // 규격 2.25: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.
     FIND_REQ(0x1301), FIND_RES(0x1302), SNAP_REQ(0x1303), SNAP_RES(0x1304), BLOB_REQ(0x1305), BLOB_RES(0x1306),
+    // 완성 라운드(규격 2.30~2.35): 큰 파일·금고 관리·동작 묶음·잊은 파일 소환. 소환만 중계 허용.
+    BIG_REQ(0x1401), BIG_RES(0x1402), BIG_PUSH(0x1403), VAULT_ADMIN(0x1411), VAULT_ADMIN_RES(0x1412),
+    MACRO_CMD(0x1421), MACRO_STATE(0x1422), SUMMON_REQ(0x1431), SUMMON_RES(0x1432),
     EXT_MESSAGE(0x0F01);
 
     companion object {

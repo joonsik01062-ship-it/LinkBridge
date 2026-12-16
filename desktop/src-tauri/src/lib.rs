@@ -24,6 +24,7 @@ mod cmd;
 #[cfg(feature = "dev-tools")]
 mod devtools;
 mod edge;
+mod finround;
 mod layout;
 mod notify;
 mod quick;
@@ -1179,6 +1180,9 @@ pub fn run() {
                 layout::handler(app.handle().clone(), &screen),
             ];
             handlers.extend(batchc::handlers(&batchc));
+            let fin = finround::new_fin(app.handle().clone(), &quick);
+            handlers.extend(finround::handlers(&fin, &tools_b, &quick));
+            app.manage(fin);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(handlers));
             app.manage(PairApp {
                 store,
@@ -1314,6 +1318,8 @@ pub fn run() {
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,
         quick::quick_paste_cancel,
+        finround::fin_big_state,
+        finround::fin_push_files,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,
@@ -1421,6 +1427,8 @@ pub fn run() {
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,
         quick::quick_paste_cancel,
+        finround::fin_big_state,
+        finround::fin_push_files,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,

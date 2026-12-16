@@ -4,6 +4,7 @@
 
 pub mod appstore;
 pub mod audio_cast;
+pub mod bigxfer;
 pub mod blobs;
 pub mod capsule;
 pub mod cert;

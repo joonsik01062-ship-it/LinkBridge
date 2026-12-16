@@ -1948,3 +1948,59 @@ fn tick_focus_restores_when_not_focused_but_toast_still_changed() {
     assert_eq!(*lock(&os.toast), Some(1));
     assert!(store.load("toast").is_none());
 }
+
+#[test]
+fn gated_big_transfer_asks_once_at_begin_and_lets_cancel_and_pull_through() {
+    struct BigProbe(Mutex<Vec<String>>);
+    impl FrameHandler for BigProbe {
+        fn on_frame(&self, _d: &str, t: MsgType, _f: Flags, _r: u64, m: &Message) -> bool {
+            if let (MsgType::BigReq, Message::Other(_, v)) = (t, m) {
+                lock(&self.0).push(v["kind"].as_str().unwrap_or("").to_string());
+                return true;
+            }
+            false
+        }
+    }
+    let (s, cap, _) = svc_with(gated(|a| a.need_quick = true), Os::new());
+    let probe = Arc::new(BigProbe(Mutex::new(vec![])));
+    let g = GatedHandler::new(
+        s.clone(),
+        probe.clone(),
+        ApprovalAction::QuickReceive,
+        &[MsgType::BigReq],
+        Box::new(|| true),
+    );
+    let send = |kind: &str| {
+        g.on_frame(
+            "dev1",
+            MsgType::BigReq,
+            Flags::control(),
+            1,
+            &Message::Other(
+                MsgType::BigReq,
+                json!({"req": "q1", "kind": kind, "xfer": "x9", "push": "p1"}),
+            ),
+        )
+    };
+    // 승인 전 청크는 거절
+    send("big_chunk");
+    assert_eq!(cap.of(MsgType::BigRes)[0]["status"], "denied");
+    send("big_begin");
+    assert!(lock(&probe.0).is_empty());
+    let id = pending_id(&cap);
+    decide(&s, &id, "approve");
+    assert_eq!(*lock(&probe.0), vec!["big_begin".to_string()]);
+    send("big_chunk");
+    send("big_end");
+    assert_eq!(lock(&probe.0).len(), 3);
+    // 끝이 지나간 뒤 같은 전송의 조각은 다시 거절된다
+    send("big_chunk");
+    assert_eq!(lock(&probe.0).len(), 3);
+    // 취소·당겨 가기는 승인 없이 통과
+    let n = cap.of(MsgType::ApprovalRequest).len();
+    send("pull");
+    send("push_reply");
+    send("big_cancel");
+    assert_eq!(lock(&probe.0).len(), 6);
+    assert_eq!(cap.of(MsgType::ApprovalRequest).len(), n);
+}

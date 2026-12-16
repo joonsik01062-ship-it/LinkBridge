@@ -22,6 +22,8 @@ pub struct Probe {
     pub screen: Rect,
 }
 
+/// 완성 라운드용: 남은 디스크 공간·십자 커서.
+pub mod fin;
 pub mod keys;
 
 /// 노트북 소리 가로채기(WASAPI loopback, Windows만).

@@ -142,6 +142,16 @@ pub enum MsgType {
     SnapRes = 0x1304,
     BlobReq = 0x1305,
     BlobRes = 0x1306,
+    /// 완성 라운드(0x1401~0x14FF): 큰 파일 전송·밀어 보내기(features `quick_big`), 금고 관리(`vault_admin`), 동작 묶음(`macro_safe`), 잊은 파일 소환(`summon`, 중계 허용).
+    BigReq = 0x1401,
+    BigRes = 0x1402,
+    BigPush = 0x1403,
+    VaultAdmin = 0x1411,
+    VaultAdminRes = 0x1412,
+    MacroCmd = 0x1421,
+    MacroState = 0x1422,
+    SummonReq = 0x1431,
+    SummonRes = 0x1432,
     ExtMessage = 0x0F01,
 }
 
@@ -254,6 +264,15 @@ impl MsgType {
             0x1304 => SnapRes,
             0x1305 => BlobReq,
             0x1306 => BlobRes,
+            0x1401 => BigReq,
+            0x1402 => BigRes,
+            0x1403 => BigPush,
+            0x1411 => VaultAdmin,
+            0x1412 => VaultAdminRes,
+            0x1421 => MacroCmd,
+            0x1422 => MacroState,
+            0x1431 => SummonReq,
+            0x1432 => SummonRes,
             0x0F01 => ExtMessage,
             _ => return None,
         })
