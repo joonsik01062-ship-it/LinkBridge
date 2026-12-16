@@ -158,6 +158,32 @@ export function validateCommand(c) {
   }
 }
 
+/**
+ * 어느 브라우저인지 알아낸다(앱이 크롬·엣지를 구분해 탭을 묶어 보여 주려고 알린다). 값: edge · opera · vivaldi · brave · chrome.
+ * @param {string} ua navigator.userAgent  @param {Array<{brand:string}>} [brands] navigator.userAgentData.brands  @param {boolean} [braveApi] navigator.brave 가 있는가
+ */
+export function detectBrowser(ua, brands, braveApi) {
+  const u = String(ua || "");
+  const b = (brands || []).map((x) => String((x && x.brand) || "").toLowerCase());
+  if (/\bEdg(e|A|iOS)?\//.test(u) || b.some((x) => x.includes("microsoft edge"))) return "edge";
+  if (/\bOPR\//.test(u) || b.some((x) => x.includes("opera"))) return "opera";
+  if (/\bVivaldi\//.test(u) || b.some((x) => x.includes("vivaldi"))) return "vivaldi";
+  if (braveApi || b.some((x) => x.includes("brave"))) return "brave";
+  return "chrome";
+}
+
+/** 재접속 대기(ms): 1초에서 시작해 두 배씩 늘려 15초까지. `fails`는 연달아 실패한 횟수(1부터). */
+export function backoffMs(fails) {
+  const n = Math.max(1, Math.floor(fails) || 1);
+  return Math.min(15000, 1000 * 2 ** Math.min(n - 1, 4));
+}
+
+/** 앱이 넣어 준 파일(app_token.json)에서 연결 암호를 읽는다. 모양이 이상하면 빈 문자열. */
+export function tokenFromFile(obj) {
+  const t = obj && typeof obj.token === "string" ? obj.token.trim() : "";
+  return t.length >= 16 && !/\s/.test(t) ? t : "";
+}
+
 /** 사진 줄이기 계획: 폭·품질 후보(앞에서부터 시도해 base64가 한도 이하가 되는 첫 번째를 쓴다). */
 export const SHOT_STEPS = Object.freeze([
   { w: 480, q: 0.55 },

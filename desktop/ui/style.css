@@ -163,3 +163,4 @@ button.chip.sw:hover:not(:disabled) { background:var(--bg); filter:none; border-
 .card.sum .chips { margin:6px 0; }
 .page-sub { margin:0 0 10px; font-size:14px; }
 .pair-sas { max-width:100%; }
+.card-sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--line,#ddd)}

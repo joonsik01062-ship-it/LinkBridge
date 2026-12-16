@@ -188,17 +188,28 @@
           <input type="checkbox" id="web-switch" role="switch" disabled>
           <span class="switch-label"><b>폰이 웹 페이지 조작 허용</b> <span id="web-state" class="note"></span></span>
         </label>
-        <p class="note" id="web-ext" role="status"></p>
+        <p class="note" id="web-ext" role="status"><b id="web-live">확인하는 중…</b></p>
+        <p class="note" id="web-why" role="status"></p>
         <p class="note" id="web-last" role="status"></p>
+        <p class="note"><b>한 번에 설치:</b> <button id="web-install-edge" class="secondary">엣지에 확장 설치 도우미</button> <button id="web-install-chrome" class="secondary">크롬에 확장 설치 도우미</button> <button id="web-token-copy2" class="secondary">연결 암호 복사</button></p>
+        <p class="note" id="web-install-msg" role="status"></p>
+        <div class="card-sub">
+          <label class="switch-row">
+            <input type="checkbox" id="web-cdp-switch" role="switch">
+            <span class="switch-label"><b>전용 창 허용</b> <span id="web-cdp-state" class="note"></span></span>
+          </label>
+          <p class="note">확장을 설치하지 않아도 되는 두 번째 방법이에요. 앱이 <b>크롬·엣지를 따로(전용 프로필, 로그인 없음)</b> 띄우고 화면 밖에 두어 폰이 그 창의 페이지를 조작해요. 내 평소 브라우저의 로그인·탭은 건드리지 않아요. 폰의 [전용 창에서 열기]를 누르거나 아래 버튼으로 띄워요.</p>
+          <button id="web-cdp-start" class="secondary">전용 창 열기</button> <button id="web-cdp-stop" class="secondary">전용 창 닫기</button>
+        </div>
         <details class="more"><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
           <ol class="help-list">
-            <li>브라우저 주소창에 <b>chrome://extensions</b>(엣지는 <b>edge://extensions</b>)를 쓰고 엔터.</li>
-            <li>오른쪽 위 <b>개발자 모드</b>를 켜요.</li>
-            <li><b>압축해제된 확장 프로그램을 로드합니다</b>를 누르고, 설치한 LinkBridge 폴더 안 <b>extension/chromium</b> 폴더를 골라요.</li>
-            <li>확장의 <b>세부 정보 → 확장 프로그램 옵션</b>(또는 툴바의 확장 아이콘)을 열고, 아래 <b>연결 암호</b>를 붙여 넣어 [저장]을 눌러요.</li>
-            <li>위의 <b>[폰이 웹 페이지 조작 허용]</b> 스위치를 켜요.</li>
+            <li>위의 <b>[엣지에 확장 설치 도우미]</b>(또는 크롬)를 눌러요. 확장 폴더와 브라우저의 확장 관리 페이지가 열려요. 연결 암호는 폴더에 함께 들어 있어서 <b>붙여 넣지 않아도</b> 돼요.</li>
+            <li>확장 관리 페이지 오른쪽 위(엣지는 왼쪽 아래) <b>개발자 모드</b>를 켜요.</li>
+            <li><b>압축해제된 확장 프로그램을 로드합니다</b>(엣지: <b>압축 풀린 항목 로드</b>)를 누르고 방금 열린 폴더를 골라요(폴더 경로: <span id="web-ext-folder"></span>).</li>
+            <li>위 상태 줄이 <b>확장 연결됨</b>으로 바뀌면 성공이에요(몇 초 걸릴 수 있어요). 안 바뀌면 상태 줄 아래 안내를 따라 해요.</li>
+            <li><b>[폰이 웹 페이지 조작 허용]</b> 스위치를 켜요.</li>
           </ol>
-          <p class="note">크롬이 "개발자 모드 확장 프로그램 사용 중지"를 물으면 <b>[취소]</b>를 눌러요.</p>
+          <p class="note">직접 하려면: 확장의 옵션 화면에 아래 <b>연결 암호</b>를 붙여 넣어도 돼요. 크롬이 "개발자 모드 확장 프로그램 사용 중지"를 물으면 <b>[취소]</b>를 눌러요. 크롬과 엣지에 모두 설치해도 돼요(폰에서 브라우저별로 나뉘어 보여요).</p>
           <p class="note">연결 암호: <input type="password" id="web-token" readonly size="34" aria-label="연결 암호" autocomplete="off"> <button id="web-token-show" class="secondary" aria-pressed="false">보기</button> <button id="web-token-copy" class="secondary">복사</button> <button id="web-token-new" class="secondary">새로 만들기</button></p>
           <p class="note">새로 만들면 예전 암호로 연결해 둔 확장은 끊겨서 새 암호를 다시 붙여 넣어야 해요. 이 암호를 아는 프로그램은 확장인 척할 수 있으니 다른 사람에게 알려 주지 마세요.</p>
           <p class="note" id="web-token-msg" role="status"></p>

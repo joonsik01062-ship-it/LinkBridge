@@ -461,13 +461,21 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 | 메시지 | 방향 | 필드 |
 |---|---|---|
 | WEB_TABS_REQUEST (0x0701) | 폰 -> 노트북 | `req`(문자열 1~64자, 영문·숫자·`-_:.`) |
-| WEB_TABS (0x0702) | 노트북 -> 폰 | `req`, `status`, `message`(선택), `enabled`(허용 스위치), `extension`(확장 연결됨), `tabs`(최대 50개: `id`, `window_id`, `title`≤120자, `host`≤100자, `path`≤60자(`?`·`#` 뒤는 보내지 않음), `active`(그 창에서 앞 탭), `minimized`(창이 최소화됨)) |
+| WEB_TABS (0x0702) | 노트북 -> 폰 | `req`, `status`, `message`(선택), `enabled`(허용 스위치), `extension`(확장 연결됨), `tabs`(최대 80개: `id`, `window_id`, `title`≤120자, `host`≤100자, `path`≤60자(`?`·`#` 뒤는 보내지 않음), `active`(그 창에서 앞 탭), `minimized`(창이 최소화됨), **추가 필드** `browser`·`browser_name`·`backend`), **추가 필드** `why`·`dedicated`·`backends`(아래) |
 | WEB_CMD (0x0703) | 폰 -> 노트북 | `req`, `cmd`, `tab_id`(정수; `new_tab`만 없음), `args`(객체) |
-| WEB_RESULT (0x0704) | 노트북 -> 폰 | `req`, `cmd`, `status`, `message`(선택, 100자 이하), `enabled`, `extension`, `data`(선택) |
+| WEB_RESULT (0x0704) | 노트북 -> 폰 | `req`, `cmd`, `status`, `message`(선택, 100자 이하), `enabled`, `extension`, `data`(선택), **추가 필드** `why`·`dedicated`·`backends` |
 
-`cmd`와 `args`: `snapshot`(없음) · `click`(`snap`, `el` 1~80) · `type`(`snap`, `el`, `text` ≤500자, `enter` 불리언, `append` 불리언) · `scroll`(`dir`: `up`·`down`·`top`·`bottom`, `px` 1~10000 선택) · `navigate`(`url`: http·https만, ≤2000자) · `reload` · `back` · `forward` · `activate_tab`(`restore` 불리언, 기본 거짓 = 최소화된 창을 복원하지 않음) · `new_tab`(`url` 선택, `window_id` 선택) · `close_tab` · `screenshot`. 모르는 `cmd`·검사에 실패한 값은 `invalid`.
+`cmd`와 `args`: `snapshot`(없음) · `click`(`snap`, `el` 1~80) · `type`(`snap`, `el`, `text` ≤500자, `enter` 불리언, `append` 불리언) · `scroll`(`dir`: `up`·`down`·`top`·`bottom`, `px` 1~10000 선택) · `navigate`(`url`: http·https만, ≤2000자) · `reload` · `back` · `forward` · `activate_tab`(`restore` 불리언, 기본 거짓 = 최소화된 창을 복원하지 않음) · `new_tab`(`url` 선택, `window_id` 선택) · `close_tab` · `screenshot` · `open_dedicated`(위). 모르는 `cmd`·검사에 실패한 값은 `invalid`.
 
-`data`: `snapshot` -> `snap`(이 목록의 번호; `click`·`type`에 그대로 돌려준다), `title`, `host`, `truncated`, `elements`(최대 80개: `n`(1부터), `role`(`button`·`link`·`input`·`textarea`·`select`·`checkbox`·`radio`·`tab`·`other`), `label`≤60자, `kind`(입력칸 종류)). **입력칸에 적힌 값은 어떤 경우에도 보내지 않는다**(비밀번호 포함). `new_tab` -> `tab_id`. `screenshot` -> `mime`(`image/jpeg`), `b64`(≤52000자: 제어 프레임 64 KiB 한도 때문에 작은 사진만), `w`, `h`.
+`data`: `snapshot` -> `snap`(이 목록의 번호; `click`·`type`에 그대로 돌려준다), `title`, `host`, `truncated`, `elements`(최대 80개: `n`(1부터), `role`(`button`·`link`·`input`·`textarea`·`select`·`checkbox`·`radio`·`tab`·`other`), `label`≤60자, `kind`(입력칸 종류)). **입력칸에 적힌 값은 어떤 경우에도 보내지 않는다**(비밀번호 포함). `new_tab`·`open_dedicated` -> `tab_id`. `screenshot` -> `mime`(`image/jpeg`), `b64`(≤52000자: 제어 프레임 64 KiB 한도 때문에 작은 사진만), `w`, `h`.
+
+**두 길(추가).** 노트북은 페이지를 두 가지로 조작한다: (1) `ext` = 브라우저 확장(크롬·엣지 등, 브라우저·프로필마다 하나씩 동시에 여러 개 연결 가능), (2) `cdp` = **전용 창**: 앱이 크롬·엣지를 따로(전용 프로필 폴더, 임의 포트, 127.0.0.1 전용) 띄워 CDP 로 조작. 노트북에서 "전용 창 허용"을 켠 경우만 쓰며 기본 꺼짐. 폰 화면은 두 길을 같은 메시지로 쓴다.
+- **탭 번호 이름 공간**: `tab_id`·`window_id`는 `(슬롯 << 32) | 지역번호`인 정수(2^53 미만). 슬롯 1~254는 확장 인스턴스, 255는 전용 창. 폰은 번호를 **불투명한 값**으로 다루어 그대로 되돌려 보낸다(그래서 크롬·엣지에 같은 지역 번호가 있어도 섞이지 않고, 명령은 그 탭이 속한 길로만 간다). 슬롯은 노트북 앱이 켜져 있는 동안 바뀌지 않는다.
+- 탭 항목의 `browser`(`edge`·`chrome`·`brave`·`opera`·`vivaldi`·`dedicated`), `browser_name`(화면에 보일 이름: "Edge", 같은 브라우저가 둘이면 "Edge 1"·"Edge 2", 전용 창은 "전용 창 (Edge)"), `backend`(`ext`·`cdp`). 옛 노트북은 보내지 않는다(폰은 `ext`로 본다).
+- **`why`(이유 코드, 실패일 때만)**: `switch_off`(허용 스위치 꺼짐) · `browser_closed`(브라우저가 꺼져 있음) · `ext_never`(브라우저는 켜져 있는데 확장이 한 번도 연결되지 않음 = 설치 안 함·꺼 둠) · `ext_lost`(연결됐다가 끊김) · `ext_no_token`(확장이 암호 없이 옴) · `ext_bad_token`(확장의 암호가 다름) · `browser_slow` · `no_tab` · `page_changed` · `page_loading` · `protected_page` · `no_site_permission` · `cdp_off`(전용 창 허용 꺼짐) · `cdp_no_browser`(크롬·엣지를 못 찾음) · `cdp_failed`. 모르는 코드는 무시하고 `status`로 안내한다. 연결 진단은 노트북이 한다(최근 5분 안에 틀린 암호로 온 요청이 있으면 `ext_bad_token`, 암호 없이 온 요청이면 `ext_no_token`, 브라우저 프로세스 유무는 윈도에서만 확인).
+- `dedicated`(전용 창이 열려 있음), `backends`: `{ext: [{browser, name, connected}], cdp: "off"|"stopped"|"running"|"no_browser"|"failed", cdp_allowed}`.
+- 추가 명령 `open_dedicated`(`tab_id` 없음, `args.url` 선택, http·https): 전용 창을 (필요하면) 띄워 새 탭을 연다. 결과 `data.tab_id`. 띄우는 데 8초 넘게 걸리면 `loading`으로 답하고, 폰이 다시 보낸다. `click`의 `args.trusted`(불리언, 선택): 브라우저가 만든 진짜 마우스 클릭(확장은 사용자가 확장 설정에서 디버거 권한을 허용한 경우만, 아니면 `no_extension_permission`; 전용 창은 항상 진짜 클릭).
+- 추가 `status`: `cdp_off` · `cdp_no_browser` · `cdp_failed`.
 
 `status`: `ok` · `disabled`(노트북 앱의 허용 스위치가 꺼짐, 기본값) · `no_extension`(확장이 최근 35초 안에 연결하지 않음) · `timeout`(10초 안에 결과 없음) · `rate_limited`(분당 120개 초과) · `busy`(처리 중 요청이 너무 많음) · `invalid`(값 오류) · `too_large` · 확장이 정하는 값: `tab_not_found` · `stale`(snapshot 뒤 페이지가 바뀜: 다시 snapshot) · `loading`(로딩 중, 5초 기다린 뒤에도) · `blocked`(chrome://·확장·웹 스토어 등 보호 페이지) · `no_extension_permission` · `unsupported`(예: 최소화된 창은 사진을 못 찍음) · `error`(`message`에 짧은 이유). 모르는 `status`는 실패로 취급한다. **모든 요청은 결과 메시지 하나를 받는다**(시간 초과 포함). 확장이 돌려준 값은 노트북 앱이 모양·길이를 다시 검사해서 보낸다.
 
@@ -1885,6 +1893,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-15 | 배치 C 추가: 2.21, 0x1301~0x1306(직접 연결만), `features`에 `find`·`ask_docs`·`snap`. 우편함·모둠판은 폰 연결 메시지 없이 노트북 임시 웹 서버(HTTP)로 동작 |
 | 2026-12-15 | 완성 Y: 빠른 전달에 청크 전송(`image_*`/`file_*`, `quick_image`)·붙여넣기(`image_paste`, `quick_paste`) 추가, 안전 금고에 노트북 로컬 보관소·큰 파일 청크·`VAULT_PIN`(0x0B08, `vault_big`) 추가 |
 | 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
+| 2026-12-16 | 웹 조작 2.10 추가 필드: 전용 창(CDP) 길, 탭 번호 이름 공간, `why`·`backends`·`dedicated`, `open_dedicated`, `click.trusted`(모두 추가·하위 호환) |
 | 2026-12-14 | 웹 조작 추가(제작 부서): 2.10, 0x0701~0x0704(직접 연결만), `features`에 `web` |
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
 | 2026-12-14 | 노트북 지킴이·상태 추가(제작팀 B): 2.20, 0x0A01~0x0A53(직접 연결만), `features`에 `guard`·`watch`·`perf`·`power`·`focus`·`approve` |

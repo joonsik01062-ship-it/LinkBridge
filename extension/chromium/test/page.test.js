@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pageSnapshot, pageClick, pageType, pageScroll } from "../page.js";
+import { pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint, pageFocusField } from "../page.js";
 
 // ── 아주 작은 가짜 DOM ──
 class El {
@@ -182,4 +182,35 @@ test("scroll: 창 전체 → 안쪽 영역 → 끝이면 안내", () => {
   const r2 = pageScroll("down", 0);
   assert.equal(r2.data.moved, "inner");
   assert.equal(inner.scrollTop, 640);
+});
+
+test("clickPoint: 가운데 좌표를 돌려주고(누르지는 않는다) 오래된 번호·잠긴 버튼·크기 0은 거절", () => {
+  const a = btn("a", { rect: { width: 100, height: 40, top: 100, bottom: 140, left: 200, right: 300 } });
+  const off = btn("b", { disabled: true });
+  setup([a, off]);
+  pageSnapshot(8);
+  const p = pageClickPoint(8, 1);
+  assert.equal(p.status, "ok");
+  assert.deepEqual(p.data, { x: 250, y: 120 });
+  assert.equal(a.clicks, 0, "DOM click 을 부르지 않는다");
+  assert.equal(pageClickPoint(7, 1).status, "stale");
+  assert.equal(pageClickPoint(8, 2).status, "error");
+  a.rect = { width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 };
+  assert.equal(pageClickPoint(8, 1).status, "stale");
+});
+
+test("focusField: 입력칸만 통과하고 값은 읽지 않는다", () => {
+  const inp = new El("input", { attrs: { type: "text" }, value: "비밀" });
+  inp.select = () => { inp.selected = true; };
+  const pw = new El("input", { attrs: { type: "password" }, value: "x" });
+  const cb = new El("input", { attrs: { type: "checkbox" } });
+  setup([inp, pw, cb, btn("x")]);
+  pageSnapshot(3);
+  const r = pageFocusField(3, 1, false);
+  assert.equal(r.status, "ok");
+  assert.equal(inp.selected, true, "덧붙이지 않으면 기존 글을 선택해 둔다");
+  assert.equal(JSON.stringify(r).includes("비밀"), false);
+  assert.equal(pageFocusField(3, 3, false).status, "error");
+  assert.equal(pageFocusField(3, 4, false).status, "error");
+  assert.equal(pageFocusField(2, 1, false).status, "stale");
 });

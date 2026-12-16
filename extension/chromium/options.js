@@ -22,3 +22,18 @@ $("clear").addEventListener("click", async () => {
 });
 show();
 chrome.storage.onChanged.addListener(show);
+
+async function showDbg() {
+  let on = false;
+  try { on = await chrome.permissions.contains({ permissions: ["debugger"] }); } catch { on = false; }
+  $("dbg-s").textContent = on ? "진짜 클릭: 허용됨" : "진짜 클릭: 꺼져 있어요";
+}
+$("dbg").addEventListener("click", async () => {
+  try { await chrome.permissions.request({ permissions: ["debugger"] }); } catch { /* 사용자가 거절 */ }
+  showDbg();
+});
+$("dbg-off").addEventListener("click", async () => {
+  try { await chrome.permissions.remove({ permissions: ["debugger"] }); } catch { /* 무시 */ }
+  showDbg();
+});
+showDbg();

@@ -701,16 +701,51 @@
       const sw = $("web-switch");
       sw.disabled = !st.bridge_ok; sw.checked = st.enabled;
       $("web-state").textContent = !st.bridge_ok ? "이 컴퓨터에서는 쓸 수 없어요" : st.enabled ? "켜짐" : "꺼짐";
-      const ext = !st.bridge_ok ? "브라우저 확장과 이야기할 통로를 열지 못했어요(다른 프로그램이 쓰는 중이거나 지원하지 않는 컴퓨터예요)." : st.extension_connected ? "✅ 브라우저 확장이 연결돼 있어요." : "⚪ 브라우저 확장이 연결돼 있지 않아요. 브라우저를 켜고 확장을 설치·암호 입력했는지 확인해 주세요.";
-      $("web-ext").textContent = ext;
+      $("web-live").textContent = !st.bridge_ok ? "브라우저 확장과 이야기할 통로를 열지 못했어요(다른 프로그램이 쓰는 중이거나 지원하지 않는 컴퓨터예요)." : (st.extension_connected ? "✅ " : "⚪ ") + st.status_line;
+      const WHY = {
+        switch_off: "위의 [폰이 웹 페이지 조작 허용] 스위치를 켜 주세요.",
+        browser_closed: "브라우저(크롬·엣지)가 꺼져 있어요. 브라우저를 켜 주세요(창은 최소화해도 돼요).",
+        ext_never: "브라우저는 켜져 있지만 확장이 아직 한 번도 연결되지 않았어요. [엣지/크롬에 확장 설치 도우미]를 눌러 확장을 설치하세요. 이미 설치했다면 확장 관리 페이지에서 켜져 있는지 보세요.",
+        ext_lost: "확장 연결이 끊겼어요. 브라우저를 켜 두고 잠시 기다려 보세요(확장은 몇 초마다 다시 붙어요).",
+        ext_no_token: "확장에 연결 암호가 없어요. [연결 암호 복사]를 눌러 확장 옵션에 붙여 넣거나, 설치 도우미로 다시 설치하세요.",
+        ext_bad_token: "확장의 연결 암호가 이 앱과 달라요. 설치 도우미를 다시 눌러 폴더를 갱신하거나 [연결 암호 복사] 후 확장 옵션에 붙여 넣으세요.",
+      };
+      $("web-why").textContent = !st.bridge_ok || st.extension_connected || st.dedicated === "running" ? "" : (WHY[st.why] || "");
       $("web-last").textContent = st.last || "";
-      $("web-line").textContent = !st.bridge_ok ? "" : st.extension_connected ? (st.enabled ? "웹 조작 확장: 연결됨 (폰 조작 허용 켜짐)" : "웹 조작 확장: 연결됨 (폰 조작 허용은 꺼져 있어요)") : "웹 조작 확장: 연결 안 됨";
+      $("web-ext-folder").textContent = st.ext_folder || "";
+      const cs = $("web-cdp-switch"); cs.checked = st.cdp_enabled;
+      const DED = { off: "꺼짐", stopped: "켜짐 (창은 아직 안 열렸어요)", running: "창이 열려 있어요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : ""), no_browser: "크롬·엣지를 찾지 못했어요", failed: "창을 열지 못했어요" };
+      $("web-cdp-state").textContent = st.cdp_enabled ? (DED[st.dedicated === "off" ? "stopped" : st.dedicated] || "") : "꺼짐";
+      $("web-cdp-start").disabled = !st.cdp_enabled || st.dedicated === "running";
+      $("web-cdp-stop").disabled = st.dedicated !== "running";
+      $("web-line").textContent = !st.bridge_ok ? "" : (st.enabled ? "웹 조작: " : "웹 조작(허용 꺼짐): ") + st.status_line;
     } catch (_) { $("web-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("web-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
     try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (_) {}
     refreshWeb();
+  });
+  $("web-cdp-switch").addEventListener("change", async (e) => {
+    if (e.target.checked && !confirm("전용 창을 허용하면 폰이 앱이 따로 띄운 브라우저 창(내 평소 로그인과 분리됨)의 페이지를 조작할 수 있어요.\n켤까요?")) { e.target.checked = false; return; }
+    try { await invoke("web_set_cdp_enabled", { enabled: e.target.checked }); } catch (_) {}
+    refreshWeb();
+  });
+  $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); } catch (err) { $("web-install-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
+  $("web-cdp-stop").addEventListener("click", async () => { try { await invoke("web_cdp_stop"); } catch (_) {} refreshWeb(); });
+  async function installHelper(b) {
+    const m = $("web-install-msg");
+    m.textContent = "확장 파일을 준비하는 중…";
+    try { const dir = await invoke("web_install_helper", { browser: b }); m.textContent = "폴더를 열었어요: " + dir + " — 브라우저의 확장 관리 페이지에서 개발자 모드를 켜고 [압축해제된 확장 프로그램을 로드합니다]로 이 폴더를 골라 주세요."; }
+    catch (err) { m.textContent = String(err); }
+    refreshWeb();
+  }
+  $("web-install-edge").addEventListener("click", () => installHelper("edge"));
+  $("web-install-chrome").addEventListener("click", () => installHelper("chrome"));
+  $("web-token-copy2").addEventListener("click", async () => {
+    const m = $("web-install-msg");
+    try { await navigator.clipboard.writeText(await invoke("web_token")); m.textContent = "연결 암호를 복사했어요. 확장 옵션 화면에 붙여 넣어 [저장]을 눌러 주세요."; }
+    catch (_) { m.textContent = "자동 복사가 안 돼요. 아래 '설치하는 방법'을 펼쳐 암호를 직접 복사해 주세요."; }
   });
   async function loadWebToken() { try { $("web-token").value = await invoke("web_token"); } catch (_) {} }
   $("web-token-copy").addEventListener("click", async () => {

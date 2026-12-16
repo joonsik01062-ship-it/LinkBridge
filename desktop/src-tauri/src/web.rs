@@ -1,10 +1,13 @@
 //! 폰이 노트북 브라우저 "안쪽"을 조작(웹 조작). 로직은 `lb-net::web_control`, 여기는 서비스 생성·설정 저장·화면 명령.
 //! 스위치는 기본 꺼짐. 확장과 앱이 쓰는 설치 토큰(`web_token`)은 처음 한 번 만들어 설정 파일에 저장하고, 화면에서 복사해 확장 옵션에 붙여 넣는다.
+use lb_net::cdp::CdpBackend;
 use lb_net::tab_bridge::{new_token, TabBridge};
-use lb_net::web_control::{NoBridge, WebBridge, WebControlHandler, WebControlService};
+use lb_net::web_control::{BrowserEntry, WebBridge, WebControlHandler, WebControlService};
+use lb_net::web_router::Router;
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::PairApp;
 
@@ -12,10 +15,11 @@ use crate::PairApp;
 pub fn new_service(
     handle: AppHandle,
     enabled: bool,
+    cdp_enabled: bool,
     bridge: Option<TabBridge>,
     token: &str,
     save_token: impl FnOnce(&str),
-) -> Arc<WebControlService> {
+) -> (Arc<WebControlService>, Arc<CdpBackend>) {
     let mut token = token.to_string();
     if token.len() < 16 {
         if let Some(t) = new_token() {
@@ -23,18 +27,38 @@ pub fn new_service(
             token = t;
         }
     }
-    let svc_bridge: Arc<dyn WebBridge> = match bridge {
-        Some(b) => {
-            b.set_token(&token);
-            Arc::new(b)
+    if let Some(b) = &bridge {
+        b.set_token(&token);
+        // 확장 폴더의 app_token.json 도 같은 암호로 맞춰 둔다(이미 풀어 둔 적이 있을 때만).
+        let dir = ext_dir(&handle);
+        if dir.join("manifest.json").is_file() {
+            let _ = lb_net::ext_files::write_extension(&dir, &token);
         }
-        None => Arc::new(NoBridge),
-    };
-    WebControlService::new(
-        svc_bridge,
-        Arc::new(crate::screen::EngineSink(handle)),
-        enabled,
+    }
+    let profile = handle
+        .path()
+        .app_data_dir()
+        .map(|d| d.join("cdp-profile"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("linkbridge-cdp-profile"));
+    let cdp = Arc::new(CdpBackend::new(profile));
+    cdp.set_allowed(cdp_enabled);
+    let svc_bridge: Arc<dyn WebBridge> = Arc::new(Router::new(bridge, cdp.clone()));
+    (
+        WebControlService::new(
+            svc_bridge,
+            Arc::new(crate::screen::EngineSink(handle)),
+            enabled,
+        ),
+        cdp,
     )
+}
+
+/// 확장 파일을 풀어 놓는 폴더(앱 데이터 안). 브라우저에서 "압축해제된 확장 프로그램을 로드합니다"로 이 폴더를 고른다.
+fn ext_dir(h: &AppHandle) -> PathBuf {
+    h.path()
+        .app_data_dir()
+        .map(|d| d.join("extension").join("chromium"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("linkbridge-extension"))
 }
 
 /// 직접 연결 처리기(연결 스레드를 막지 않는다).
@@ -50,6 +74,17 @@ pub struct WebState {
     pub extension_connected: bool,
     pub handled: u64,
     pub last: String,
+    /// 화면에 그대로 보일 한 줄 상태(예: "확장 연결됨: Edge 1개 · 전용 창 꺼짐").
+    pub status_line: String,
+    /// 연결된 확장(브라우저·프로필).
+    pub browsers: Vec<BrowserEntry>,
+    /// 전용 창(CDP): off · stopped · running · no_browser · failed.
+    pub dedicated: String,
+    pub dedicated_browser: String,
+    pub cdp_enabled: bool,
+    /// 연결 안 될 때의 이유 코드(규격 2.10 `why`), 연결돼 있으면 빈 문자열.
+    pub why: String,
+    pub ext_folder: String,
 }
 
 #[tauri::command]
@@ -62,7 +97,86 @@ pub fn web_state(app: tauri::State<PairApp>) -> WebState {
         extension_connected: v.extension_connected,
         handled: v.handled,
         last: v.last,
+        status_line: v.status_line,
+        browsers: v.browsers,
+        dedicated: v.dedicated,
+        dedicated_browser: v.dedicated_browser,
+        cdp_enabled: app.web_cdp.allowed(),
+        why: v.why,
+        ext_folder: ext_dir_of(&app).display().to_string(),
     }
+}
+
+fn ext_dir_of(app: &PairApp) -> PathBuf {
+    app.web_ext_dir.clone()
+}
+
+/// 전용 창 허용 스위치(끄면 띄운 브라우저도 닫는다).
+#[tauri::command]
+pub fn web_set_cdp_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.web_cdp.set_allowed(enabled);
+    app.link.update_settings(|s| s.web_cdp_enabled = enabled);
+}
+
+/// 전용 창을 지금 띄운다(최대 20초 걸려서 별도 스레드에서; 결과는 상태 줄이 보여 준다).
+#[tauri::command]
+pub fn web_cdp_start(app: tauri::State<PairApp>) -> Result<(), String> {
+    if !app.web_cdp.allowed() {
+        return Err("먼저 '전용 창 허용'을 켜 주세요.".into());
+    }
+    let c = app.web_cdp.clone();
+    std::thread::spawn(move || {
+        let _ = c.start();
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn web_cdp_stop(app: tauri::State<PairApp>) {
+    app.web_cdp.stop();
+}
+
+/// 확장 설치 도우미: 확장 파일(연결 암호 포함)을 폴더에 풀고, 그 폴더와 브라우저의 확장 관리 페이지를 연다.
+/// `browser`: `edge`·`chrome`(없는 브라우저면 다른 쪽). 폴더 경로를 돌려준다.
+#[tauri::command]
+pub fn web_install_helper(app: tauri::State<PairApp>, browser: String) -> Result<String, String> {
+    let dir = ext_dir_of(&app);
+    let token = app.link.settings().web_token;
+    lb_net::ext_files::write_extension(&dir, &token)
+        .map_err(|_| "확장 파일을 폴더에 풀지 못했어요.".to_string())?;
+    open_folder(&dir);
+    let (first, second) = if browser == "chrome" {
+        ("chrome", "edge")
+    } else {
+        ("edge", "chrome")
+    };
+    let page = |k: &str| {
+        if k == "edge" {
+            "edge://extensions"
+        } else {
+            "chrome://extensions"
+        }
+    };
+    if !lb_net::cdp::open_in_browser(first, page(first))
+        && !lb_net::cdp::open_in_browser(second, page(second))
+    {
+        return Err(format!(
+            "크롬·엣지를 찾지 못했어요. 폴더는 열었어요: {}",
+            dir.display()
+        ));
+    }
+    Ok(dir.display().to_string())
+}
+
+fn open_folder(p: &std::path::Path) {
+    // 셸을 거치지 않고 인자로만 넘긴다.
+    let _ = if cfg!(windows) {
+        std::process::Command::new("explorer.exe").arg(p).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(p).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(p).spawn()
+    };
 }
 
 #[tauri::command]
@@ -83,6 +197,11 @@ pub fn web_new_token(app: tauri::State<PairApp>) -> Result<String, String> {
     let t = new_token().ok_or("이 컴퓨터에서 무작위 값을 만들지 못했어요.")?;
     if let Some(b) = &app.edge.bridge {
         b.set_token(&t);
+    }
+    // 풀어 둔 확장 폴더의 암호 파일도 새 암호로(이미 푼 적이 있을 때만).
+    let dir = ext_dir_of(&app);
+    if dir.join("manifest.json").is_file() {
+        let _ = lb_net::ext_files::write_extension(&dir, &t);
     }
     app.link.update_settings(|s| s.web_token = t.clone());
     Ok(t)
