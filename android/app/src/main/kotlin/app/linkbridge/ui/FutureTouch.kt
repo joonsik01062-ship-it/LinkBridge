@@ -170,6 +170,15 @@ class FutureTouch(
         overlay.showLabel("기울기: " + engine.tilt.mode.label); updateSensors(); onChanged()
     }
 
+    /** 세 손가락 좌우 밀기 동작 바꾸기(제스처 도움말 창의 단추와 같은 저장값). */
+    fun cycleSwipe3() { engine.swipe3 = engine.swipe3.next(); prefs.edit().putInt("ft_swipe3", engine.swipe3.ordinal).apply(); overlay.showLabel("세 손가락: " + engine.swipe3.label); onChanged() }
+    val swipe3Label: String get() = engine.swipe3.label
+
+    /** 흔들기 동작 바꾸기. */
+    fun cycleShake() { engine.shakeMap = engine.shakeMap.next(); prefs.edit().putInt("ft_shake", engine.shakeMap.ordinal).apply(); overlay.showLabel("흔들기: " + engine.shakeMap.label); onChanged() }
+    val shakeLabel: String get() = engine.shakeMap.label
+    val hasShakeSensor: Boolean get() = accel != null
+
     fun calibrate() = apply(engine.calibrate())
 
     fun showLegend() { updateLegend(); legend.visibility = View.VISIBLE }

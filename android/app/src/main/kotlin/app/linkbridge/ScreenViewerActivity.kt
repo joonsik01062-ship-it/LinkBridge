@@ -29,7 +29,10 @@ import app.linkbridge.link.ScreenViewer
 import app.linkbridge.ui.DialAction
 import app.linkbridge.ui.DialMenuView
 import app.linkbridge.ui.DialModel
+import app.linkbridge.ui.AndroidRingHost
 import app.linkbridge.ui.RingCatalog
+import app.linkbridge.ui.RingEnvs
+import app.linkbridge.ui.RingMode
 import app.linkbridge.ui.KeyboardPanel
 import app.linkbridge.ui.KeySpec
 import kotlin.math.abs
@@ -179,35 +182,21 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     // ───────── 도넛 다이얼 ─────────
     /**
-     * 링(2단계): 가운데 [기능] → 묶음 → 항목. 핸드폰 마우스 전용 항목(미래 터치·공중 마우스·속도)은 [핸드폰 마우스]로 가서 쓴다.
-     * 못 쓰는 항목은 빼지 않고 회색으로 남긴다.
+     * 링(2단계): 구조는 [RingCatalog.build](시험 대상), 여기서는 이 화면의 동작만 연결한다.
+     * 핸드폰 마우스 전용 항목(공중 마우스·속도·진동·미래 터치)은 [핸드폰 마우스]로 가서 쓰도록 이동 항목이 대신한다. 못 쓰는 항목은 회색 + 이유.
      */
     private fun buildDialItems(): List<DialAction> {
-        val rawRoot = listOf(
-            DialAction.Group("g_mouse", "마우스\n·터치", "화면을 직접 누르는 방식 설정, 핸드폰 마우스로 바꾸기") {
-                listOf(
-                    DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", { view.scrollMode }, { view.scrollMode = !view.scrollMode }),
-                    DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스(터치패드)로 이동", "app.linkbridge.TouchpadActivity"),
-                )
-            },
-            DialAction.Group("g_keys", "키보드\n·단축키", "키보드 패널과 복사·붙여넣기 등 단축키") {
-                listOf<DialAction>(DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", { kbPanel.visibility == View.VISIBLE }, { KeyboardPanel.toggle(kbPanel) }, keepOpen = false)) + RingCatalog.editKeys()
-            },
-            DialAction.Group("g_window", "창·화면", "노트북 창 나누기") {
-                listOf(DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"))
-            },
-            DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
-            DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", "app.linkbridge.CmdActivity"),
-            // 미래 터치·카메라 손짓은 핸드폰 마우스 화면에서만 돈다. 여기서는 그리로 가는 길을 보여 준다(회색이면 이유가 나온다).
-            DialAction.Open("future", "미래\n터치", "미래 터치·카메라 손짓은 핸드폰 마우스 화면에서 켜요. 누르면 그리로 가요", "app.linkbridge.TouchpadActivity"),
-            RingCatalog.audio(this, device),
-            DialAction.Group("g_settings", "보기\n·설정", "링 안내") {
-                listOf(DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { dial.showLegend() })
-            },
-            DialAction.Run("quit", "연결\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { ScreenViewer.stop() },
-        )
+        val host = object : AndroidRingHost(this, device) {
+            override fun kbOn() = kbPanel.visibility == View.VISIBLE
+            override fun toggleKb() { KeyboardPanel.toggle(kbPanel) }
+            override fun scrollOn() = view.scrollMode
+            override fun toggleScroll() { view.scrollMode = !view.scrollMode }
+            override fun showLegend() = dial.showLegend()
+            override fun quit() = ScreenViewer.stop()
+            override fun openCards(page: String) = app.linkbridge.ui.DialNav.goIntent(this@ScreenViewerActivity, main, ControlCardsActivity.intent(this@ScreenViewerActivity, page)) { runCatching { stopLockTask() } }
+        }
         // 노트북이 받지 않는 키 조합은 뺀다. 아직 없는 화면·노트북이 안 받는 기능으로 가는 항목은 회색으로 남긴다.
-        return DialModel.resolve(rawRoot, RingCatalog.env(this, device, hasGyro = false))
+        return DialModel.resolve(RingCatalog.build(RingMode.VIEWER, host), RingEnvs.env(this, device, hasGyro = false))
     }
 
     // ───────── 화면과 터치 ─────────

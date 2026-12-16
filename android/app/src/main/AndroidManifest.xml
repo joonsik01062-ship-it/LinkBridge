@@ -166,6 +166,22 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge.Share" />
 
+        <!-- 링 > 세부 설정: 소리·폰 이동·미래 터치의 슬라이더·허용 카드. -->
+        <activity
+            android:name=".ControlCardsActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true" />
+
+        <!-- 창 목록: 노트북에 열린 창을 폰에서 앞으로 가져오거나 최소화한다(화면 나누기와 같은 layout 기능). -->
+        <activity
+            android:name=".WindowsActivity"
+            android:exported="false"
+            android:screenOrientation="userPortrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge.Share" />
+
         <!-- 노트북이 폰 화면을 볼 때: 안드로이드 화면 공유 허용 창(투명)과 캡처 서비스(mediaProjection). -->
         <activity
             android:name=".ScreenConsentActivity"

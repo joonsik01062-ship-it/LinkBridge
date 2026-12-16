@@ -545,3 +545,46 @@ fn only_layout_types_are_handled() {
         &Message::Other(MsgType::LayoutResult, json!({}))
     ));
 }
+
+#[test]
+fn window_action_needs_list_first_and_known_id() {
+    let (svc, f, cap, _) = rig(3, true);
+    // 목록 없이는 거절
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"a","action":"minimize","window_id":"2"}),
+    );
+    assert_eq!(cap.last().1["error"], "list_first");
+    send(&svc, MsgType::LayoutListRequest, json!({"request_id": "l"}));
+    // 목록에 없는 창·모르는 동작은 거절
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"b","action":"minimize","window_id":"99"}),
+    );
+    assert_eq!(cap.last().1["error"], "list_first");
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"c","action":"close","window_id":"2"}),
+    );
+    assert_eq!(cap.last().1["error"], "invalid");
+    // 최소화는 성공, 앞으로 가져오기는 기본 백엔드가 못 하므로 failed 로 알린다
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"d","action":"minimize","window_id":"2"}),
+    );
+    let v = cap.last().1;
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["kind"], "window");
+    assert_eq!(v["items"][0]["status"], "placed");
+    assert_eq!(*lock(&f.minimized), vec![2]);
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"e","action":"focus","window_id":"2"}),
+    );
+    assert_eq!(cap.last().1["items"][0]["status"], "failed");
+}

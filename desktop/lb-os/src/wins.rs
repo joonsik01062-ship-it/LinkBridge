@@ -73,8 +73,8 @@ impl Placement {
 
 #[cfg(windows)]
 pub use imp::{
-    get_placement, list_windows, minimize_window, monitors, place_window, set_placement,
-    window_rect,
+    focus_window, get_placement, list_windows, minimize_window, monitors, place_window,
+    set_placement, window_rect,
 };
 
 #[cfg(not(windows))]
@@ -91,6 +91,10 @@ pub fn place_window(_id: u64, _r: Rect) -> bool {
 }
 #[cfg(not(windows))]
 pub fn minimize_window(_id: u64) -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn focus_window(_id: u64) -> bool {
     false
 }
 #[cfg(not(windows))]
@@ -176,6 +180,8 @@ mod imp {
         fn SetWindowPlacement(h: Hwnd, p: *const WinPlacement) -> i32;
         fn SetWindowPos(h: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
+        fn SetForegroundWindow(h: Hwnd) -> i32;
+        fn GetForegroundWindow() -> Hwnd;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -516,6 +522,22 @@ mod imp {
             }
             ShowWindow(h, SW_MINIMIZE);
             IsIconic(h) != 0
+        }
+    }
+
+    /// 창을 맨 앞으로 가져온다(최소화돼 있으면 먼저 복원). 윈도가 다른 프로그램의 앞으로 가져오기를 막으면 `false`.
+    pub fn focus_window(id: u64) -> bool {
+        let h = hwnd(id);
+        // SAFETY: 창 번호만 넘긴다. 없는 창이면 먼저 걸러 낸다.
+        unsafe {
+            if IsWindow(h) == 0 {
+                return false;
+            }
+            if IsIconic(h) != 0 {
+                ShowWindow(h, SW_RESTORE);
+            }
+            SetForegroundWindow(h);
+            GetForegroundWindow() == h
         }
     }
 

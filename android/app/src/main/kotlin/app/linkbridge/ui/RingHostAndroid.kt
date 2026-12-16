@@ -1,0 +1,89 @@
+package app.linkbridge.ui
+
+import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import app.linkbridge.core.PcmQueue
+import app.linkbridge.link.AudioCastPlayer
+import app.linkbridge.link.AudioCastPrefs
+import app.linkbridge.link.LinkRuntime
+import app.linkbridge.link.ScreenSource
+import app.linkbridge.link.ScreenSourcePrefs
+import app.linkbridge.link.UniInput
+import app.linkbridge.link.UniInputPrefs
+import app.linkbridge.link.UrlReaderService
+
+/**
+ * 링 동작 연결의 안드로이드 쪽 공통 부분(소리·통합 입력·내 폰 보여 주기). 화면별 항목(마우스·키보드 등)은 각 화면이 덮어쓴다.
+ * 입력 처리(마우스·키 전송)는 여기에 없다.
+ */
+open class AndroidRingHost(protected val ctx: Context, protected val device: String?) : RingHost {
+    override fun audioReason(): String? {
+        val d = device ?: return DialModel.WHY_NO_LINK
+        val f = LinkRuntime.peerFeatures(d) ?: return DialModel.WHY_NO_LINK
+        return if (AudioCastPlayer.supported(d) && AudioCastPlayer.direct(d)) null
+        else if (app.linkbridge.core.AudioCastMessages.FEATURE in f) DialModel.WHY_NO_LINK else DialModel.WHY_NOT_ALLOWED
+    }
+    override fun audioRunning() = AudioCastPlayer.isRunning()
+    override fun toggleAudio() { if (AudioCastPlayer.isRunning()) AudioCastPlayer.stop() else device?.let { AudioCastPlayer.start(ctx.applicationContext, it) } }
+    override fun volumeStep(delta: Int) {
+        val max = AudioCastPlayer.maxVolume(ctx).coerceAtLeast(1)
+        AudioCastPlayer.setVolume(ctx, (AudioCastPlayer.volume(ctx) + delta).coerceIn(0, max))
+    }
+    private val limits = intArrayOf(PcmQueue.MIN_LIMIT_MS, 80, 120, 200, 300).distinct().sorted()
+    override fun latencyLabel() = AudioCastPrefs.limitMs(ctx).toString() + "ms"
+    override fun cycleLatency() {
+        val cur = AudioCastPrefs.limitMs(ctx)
+        AudioCastPlayer.setLimit(ctx, limits.firstOrNull { it > cur } ?: limits.first())
+    }
+    override fun nightOn() = AudioCastPrefs.nightOn(ctx)
+    override fun toggleNight() {
+        AudioCastPrefs.setNightOn(ctx, !AudioCastPrefs.nightOn(ctx))
+        AudioCastPlayer.setVolume(ctx, AudioCastPlayer.volume(ctx))
+    }
+
+    override fun uniAllowOn() = UniInputPrefs.enabled(ctx)
+    override fun toggleUniAllow() {
+        val on = !UniInputPrefs.enabled(ctx)
+        UniInputPrefs.setEnabled(ctx, on)
+        if (!on) UniInput.userStop(ctx)
+    }
+    override fun uniActive() = UniInput.ui.phase == UniInput.Phase.ACTIVE
+    override fun uniStop() { UniInput.userStop(ctx) }
+    override fun uniConsentPending() = UniInput.ui.phase == UniInput.Phase.CONSENT
+    override fun uniConsent(allow: Boolean) { UniInput.consent(ctx, if (allow) UniInput.ACT_ALLOW else UniInput.ACT_DENY) }
+
+    override fun shareAllowOn() = ScreenSourcePrefs.enabled(ctx)
+    override fun toggleShareAllow() {
+        val on = !ScreenSourcePrefs.enabled(ctx)
+        ScreenSourcePrefs.setEnabled(ctx, on)
+        if (!on) ScreenSource.userStop()
+    }
+    override fun shareActive() = ScreenSource.active
+    override fun shareStop() { ScreenSource.userStop() }
+
+    override fun a11yMissing() = (UniInputPrefs.enabled(ctx) || ScreenSourcePrefs.enabled(ctx)) && !UrlReaderService.isEnabled(ctx)
+    override fun openA11y() { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** 링 항목 중 다른 화면으로 가는 것을 못 쓰는 이유(한 단어)와 판정 환경. */
+object RingEnvs {
+    private fun featureOf(className: String): String? = when {
+        className.endsWith("LayoutActivity") || className.endsWith("WindowsActivity") -> "layout"
+        className.endsWith("WebControlActivity") -> "web"
+        className.endsWith("CmdActivity") -> "cmd"
+        className.endsWith("TouchpadActivity") -> "remote_control"
+        className.endsWith("ScreenViewerActivity") -> "screen_view"
+        else -> null
+    }
+
+    fun openReason(ctx: Context, device: String?, className: String): String? {
+        if (!DialMenuView.canOpen(ctx, className)) return DialModel.WHY_UNSUPPORTED
+        val need = featureOf(className) ?: return null
+        val d = device ?: return DialModel.WHY_NO_LINK
+        val f = LinkRuntime.peerFeatures(d) ?: return DialModel.WHY_NO_LINK
+        return if (need in f) null else DialModel.WHY_NOT_ALLOWED
+    }
+
+    fun env(ctx: Context, device: String?, hasGyro: Boolean) = DialModel.Env({ openReason(ctx, device, it) }, hasGyro)
+}

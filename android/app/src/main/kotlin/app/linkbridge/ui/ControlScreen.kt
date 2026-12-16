@@ -41,31 +41,17 @@ import app.linkbridge.link.LinkRuntime
 private const val SCREEN_SWITCH = "폰이 화면 보기·조작 허용"
 
 private const val CONTROL_HELP = "• [화면 열기]를 누르면 노트북 화면(또는 터치패드)이 열리고, 화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요.\n" +
-    "• 링 안: 마우스·터치 / 키보드·단축키 / 창·화면(화면 나누기·노트북 화면) / 웹 조작 / 글·명령 / 미래 터치(기울기·흔들기·카메라 손짓) / 소리 받기 / 보기·설정 / 연결 끝내기.\n" +
+    "• 링 안: 마우스·터치 / 키보드·단축키 / 창·화면(화면 나누기·창 목록·노트북 화면) / 웹 조작 / 글·명령 / 미래 터치 / 소리(받기·음량·지연) / 폰 이동(통합 입력·내 폰 보여 주기) / 보기·설정 / 연결 끝내기.\n" +
     "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
 /**
- * "조종" 탭: 연결 상태 한 줄 + 큰 [화면 열기] 버튼 하나. 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리는 모두 화면 안의 링에 있다.
- * 링으로 못 옮기는 것(노트북이 폰을 조종하는 허용, 소리 설정, 미래 터치 설정)만 아래 작은 줄 세 개로 둔다.
+ * "조종" 탭: 연결 상태 한 줄 + 큰 [화면 열기] 버튼 하나(와 동작 중 배너)만 둔다.
+ * 마우스·키보드·화면 나누기·창 목록·웹·명령·미래 터치·소리·통합 입력(폰 이동)·내 폰 보여 주기는 모두 화면 안의 링에 있다([ControlFeatures]).
  */
-@Composable
-fun ControlScreen() {
-    var sub by rememberSaveable { mutableStateOf<String?>(null) }
-    when (sub) {
-        "pc" -> SubScreen("노트북으로 폰 조종", onBack = { sub = null }) {
-            ScreenShareCard()
-            app.linkbridge.ui.tools.UniInputCard()
-        }
-        "audio" -> SubScreen("소리 넘겨받기", onBack = { sub = null }) { app.linkbridge.ui.tools.AudioCastCard() }
-        "future" -> SubScreen("미래 터치 설정", onBack = { sub = null }) { FutureTouchGuideCard() }
-        else -> ControlMain(open = { sub = it })
-    }
-}
-
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ControlMain(open: (String) -> Unit) {
+fun ControlScreen() {
     val ctx = LocalContext.current
     val reach = LinkRuntime.reachable()
     val direct = reach.firstOrNull { !it.viaRelay }
@@ -112,11 +98,6 @@ private fun ControlMain(open: (String) -> Unit) {
         ) { Text("화면 열기", style = MaterialTheme.typography.titleLarge, maxLines = 1) }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (target != null && viewer != null && pad != null) {
-            TextButton(onClick = { if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show() else ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, pad.deviceId)) }, modifier = Modifier.minTouch()) {
-                Text("화면 없이 터치패드만 열기")
-            }
-        }
         if (others.isNotEmpty()) {
             Text("지금 쓸 수 있는 조종", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -130,58 +111,6 @@ private fun ControlMain(open: (String) -> Unit) {
             }
         }
         RunningBanner()
-        HubSectionTitle("더 보기")
-        SmallRow("노트북으로 폰 조종", "통합 입력 · 내 폰 보여 주기 허용", "열기") { open("pc") }
-        AudioRow(direct != null, onSettings = { open("audio") })
-        SmallRow("미래 터치 설정", "민감도·기울기·세 손가락·흔들기", "열기") { open("future") }
-    }
-}
-
-/** 작은 줄 하나: 제목·설명(가로 전체) + 오른쪽 버튼. */
-@Composable
-private fun SmallRow(title: String, desc: String, action: String, onClick: () -> Unit) {
-    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            androidx.compose.material3.FilledTonalButton(onClick = onClick, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text(action, maxLines = 1, softWrap = false) }
-        }
-    }
-}
-
-/** 소리 넘겨받기: 시작·끄기를 줄에서 바로, 음량·지연 같은 세부는 [설정]. 링에서도 같은 시작·끄기가 있다. */
-@Composable
-private fun AudioRow(linked: Boolean, onSettings: () -> Unit) {
-    val ctx = LocalContext.current
-    val ui = app.linkbridge.link.AudioCastPlayer.ui
-    val idle = ui.phase == app.linkbridge.link.AudioCastPlayer.Phase.IDLE
-    val d = LinkRuntime.directPeer(AudioCastMessages.FEATURE)
-    val ok = d != null && app.linkbridge.link.AudioCastPlayer.supported(d.deviceId)
-    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("소리 넘겨받기", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        when {
-                            !idle -> "노트북 소리를 받는 중"
-                            ok -> "노트북 소리를 폰으로 들어요"
-                            !linked -> "연결된 노트북이 없어요"
-                            else -> "허용 필요: 노트북 앱 [조종 허용]에서 '폰의 소리 넘겨받기 허용'"
-                        },
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                androidx.compose.material3.FilledTonalButton(
-                    onClick = { if (idle) d?.let { app.linkbridge.link.AudioCastPlayer.start(ctx.applicationContext, it.deviceId) } else app.linkbridge.link.AudioCastPlayer.stop() },
-                    enabled = ok || !idle,
-                    modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp),
-                ) { Text(if (idle) "시작" else "끄기", maxLines = 1, softWrap = false) }
-            }
-            TextButton(onClick = onSettings, modifier = Modifier.minTouch()) { Text("음량·지연 설정") }
-        }
     }
 }
 

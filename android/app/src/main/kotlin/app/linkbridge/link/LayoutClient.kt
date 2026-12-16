@@ -36,6 +36,10 @@ object LayoutClient {
     fun apply(device: String, monitor: Int, cells: List<Cell>, windowIds: List<String?>, minimizeRest: Boolean) =
         send(device, "apply", MsgType.LAYOUT_APPLY) { LayoutMessages.apply(it, monitor, cells, windowIds, minimizeRest) }
 
+    /** 창 하나 앞으로/최소화(폰 [창 목록]). 답은 [Listener.onResult] 로 온다. */
+    fun windowAction(device: String, windowId: String, action: String) =
+        send(device, "apply", MsgType.LAYOUT_APPLY) { LayoutMessages.windowAction(it, windowId, action) }
+
     fun undo(device: String, undoId: String) = send(device, "undo", MsgType.LAYOUT_UNDO) { LayoutMessages.undo(it, undoId) }
 
     private fun send(device: String, what: String, type: MsgType, body: (String) -> ByteArray) {

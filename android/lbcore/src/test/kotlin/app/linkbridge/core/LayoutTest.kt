@@ -24,6 +24,13 @@ class LayoutTest {
         assertEquals(Json.Null, (slots[1] as Json.Obj)["window_id"])
     }
 
+    @Test fun `창 하나 동작 요청 모양`() {
+        val o = Json.parseObject(LayoutMessages.windowAction("r9", "777", LayoutMessages.ACTION_FOCUS))
+        assertEquals(Json.Str("focus"), o["action"]); assertEquals(Json.Str("777"), o["window_id"]); assertEquals(Json.Str("r9"), o["request_id"])
+        assertEquals(Json.Str("minimize"), Json.parseObject(LayoutMessages.windowAction("r", "1", "minimize"))["action"])
+        assertTrue(runCatching { LayoutMessages.windowAction("r", "1", "close") }.isFailure) // 닫기는 만들지 않는다
+    }
+
     @Test fun `칸 수가 안 맞으면 만들지 않는다`() {
         val r = runCatching { LayoutMessages.apply("r", 0, listOf(Cell(0, 0, 10, 10)), emptyList(), false) }
         assertTrue(r.isFailure)
