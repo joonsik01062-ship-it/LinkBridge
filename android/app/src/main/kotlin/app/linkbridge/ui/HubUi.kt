@@ -280,9 +280,11 @@ fun ToolRow(e: HubEntry, onOpen: () -> Unit, categoryLabel: String? = null, pinn
                     if (categoryLabel != null) Text(categoryLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 androidx.compose.material3.FilledTonalButton(onClick = onOpen, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
-                    Text(e.actionLabel, maxLines = 1, softWrap = false)
+                    Text(if (e.id in app.linkbridge.ui.tools.QUICK_IDS) "자세히" else e.actionLabel, maxLines = 1, softWrap = false)
                 }
             }
+            // 줄 안에서 바로 하는 일이 있는 도구는 여기서 입력·실행한다(상태가 막혀 있으면 이유만 보인다).
+            if (e.id in app.linkbridge.ui.tools.QUICK_IDS && a.ready) app.linkbridge.ui.tools.ToolQuick(e.id, onOpen)
             StatusLine(a)
         }
     }

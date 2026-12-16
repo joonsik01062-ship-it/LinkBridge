@@ -64,6 +64,7 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
         listOf(
             HubEntry("pagesend", "웹 페이지 주소 보내기", "보던 페이지 주소를 노트북 브라우저로 넘겨요.", "링크 url 이어보기 핸드오프", HANDOFF) { PageSendCard() },
             HubEntry("opensearch", "노트북에서 열기·검색", "주소나 검색어를 노트북 새 탭으로 열어요.", "검색 브라우저 열기", HANDOFF) { OpenSearchCard() },
+            HubEntry("clipsend", "복사한 글 보내기", "폰에 복사해 둔 글을 노트북 클립보드로 보내요.", "클립보드 복사 붙여넣기 글", QUICK) { QuickClipDetail() },
             HubEntry("pocket", "작업 주머니", "글·링크·그림을 담아 두고 노트북으로 보내요.", "클립보드 복사 붙여넣기 메모", QUICK) { PocketCard() },
             HubEntry("dictation", "속삭임 받아쓰기", "말한 내용을 노트북 커서 자리에 글로 넣어요.", "음성 받아쓰기 입력 마이크", QUICK) { DictationCard() },
             HubEntry("signature", "손 서명 배달", "손으로 쓴 서명을 노트북 문서에 붙여넣어요.", "사인 도장 그림", QUICK) { SignatureCard() },
