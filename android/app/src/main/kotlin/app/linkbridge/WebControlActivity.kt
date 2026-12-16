@@ -95,6 +95,8 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
     var query by remember { mutableStateOf("") }
     var typeFor by remember { mutableStateOf<WebMessages.Element?>(null) }
     var urlDialog by remember { mutableStateOf(false) }
+    var dedicatedDialog by remember { mutableStateOf<String?>(null) }
+    var trusted by remember { mutableStateOf(false) }
     var closeDialog by remember { mutableStateOf(false) }
     var shot by remember { mutableStateOf<WebMessages.Shot?>(null) }
     val notSupported = remember(resumed) { WebControlClient.direct(device) && !WebControlClient.supported(device) }
@@ -113,7 +115,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
                 if (selected == null || tabs.none { it.id == selected }) selected = (tabs.firstOrNull { it.active && !it.minimized } ?: tabs.firstOrNull { it.active } ?: tabs.firstOrNull())?.id
                 if (!quiet) outcome = null
             } else {
-                val txt = WebMessages.statusText(r.status, r.message)
+                val txt = WebMessages.statusText(r.status, r.message, r.why)
                 outcome = Outcome(txt, false) { refreshTabs() }
                 if (!quiet) toast(txt)
             }
@@ -124,12 +126,12 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
     fun run(label: String, body: (String) -> ByteArray?, cmd: String, after: (WebMessages.Result) -> Unit = {}) {
         if (busy) return
         busy = true
-        val changing = setOf("click", "type", "new_tab", "close_tab", "navigate")
+        val changing = setOf("click", "type", "new_tab", "close_tab", "navigate", "open_dedicated")
         outcome = Outcome("$label: ${ctx.getString(R.string.web_status_working)}", true, null)
         val req = WebMessages.newReq()
         WebControlClient.command(device, req, cmd, body(req)) { r ->
             busy = false
-            val txt = WebMessages.statusText(r.status, r.message)
+            val txt = WebMessages.statusText(r.status, r.message, r.why)
             val extra = if (r.ok && r.message != null && cmd == "scroll") " ${r.message}" else ""
             val shown = "$label: $txt$extra" + if (!r.ok && WebMessages.maybeExecuted(r.status) && cmd in changing) " 이미 실행됐을 수 있어요. 목록을 새로 불러와 확인해 주세요." else ""
             outcome = Outcome(shown, r.ok, if (!r.ok && WebMessages.retryable(r.status) && !(WebMessages.maybeExecuted(r.status) && cmd in changing)) ({ run(label, body, cmd, after) }) else null)
@@ -162,28 +164,35 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
             Text(stringResource(R.string.web_title), style = MaterialTheme.typography.headlineSmall)
             OutlinedButton(onClick = onExit, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.web_close)) }
         }
-        Text(
-            when {
-                notSupported -> stringResource(R.string.web_not_supported)
-                !WebControlClient.direct(device) -> stringResource(R.string.web_noway)
-                else -> WebMessages.connectionText(reply?.takeIf { it.status != "no_link" && it.status != "no_answer" && it.status != "send_failed" })
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (reply?.let { it.enabled && it.extension } == true && !notSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        val linked = !notSupported && WebControlClient.direct(device)
+        val okReply = reply?.takeIf { it.status != "no_link" && it.status != "no_answer" && it.status != "send_failed" }
+        val connected = linked && okReply != null && okReply.enabled && (okReply.extension || okReply.dedicated)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                when {
+                    notSupported -> stringResource(R.string.web_not_supported)
+                    !WebControlClient.direct(device) -> stringResource(R.string.web_noway)
+                    else -> WebMessages.connectionText(okReply)
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f),
+            )
+            if (!connected && linked && !busy) OutlinedButton(onClick = { refreshTabs() }, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.web_recheck)) }
+        }
         Spacer(Modifier.height(4.dp))
         Column(Modifier.weight(1f)) {
             if (mode == Mode.TABS) {
                 TabsPane(reply, selected, tab, busy, { selected = it }, ::refreshTabs, device, run = ::run, onUrl = { urlDialog = true }, onClose = { closeDialog = true },
+                    onDedicated = { dedicatedDialog = it },
                     onElements = { mode = Mode.ELEMENTS; snap = null; query = ""; loadElements() }, onShot = { sh -> shot = sh })
             } else {
-                ElementsPane(snap, query, busy, tab, { query = it }, ::loadElements, { mode = Mode.TABS }, { e ->
+                ElementsPane(snap, query, busy, tab, { query = it }, ::loadElements, { mode = Mode.TABS }, trusted, { trusted = it }, { e ->
                     if (WebMessages.isTextField(e)) typeFor = e
                     else {
                         val s = snap ?: return@ElementsPane
                         val t = selected ?: return@ElementsPane
-                        run("${WebMessages.roleText(e.role)} ‘${e.label.ifEmpty { ctx.getString(R.string.web_no_name) }}’ 누르기", { WebMessages.click(it, t, s.snap, e.n) }, "click")
+                        run("${WebMessages.roleText(e.role)} ‘${e.label.ifEmpty { ctx.getString(R.string.web_no_name) }}’ 누르기", { WebMessages.click(it, t, s.snap, e.n, trusted && tab?.backend != "cdp") }, "click")
                     }
                 })
             }
@@ -204,6 +213,12 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
             val t = selected
             if (inNew) run(ctx.getString(R.string.web_new_tab), { WebMessages.newTab(it, text, tab?.windowId) }, "new_tab") { refreshTabs(quiet = true) }
             else if (t != null) run(ctx.getString(R.string.web_open_url), { WebMessages.navigate(it, t, text) }, "navigate")
+        }
+    }
+    dedicatedDialog?.let { initial ->
+        DedicatedDialog(initial, onDismiss = { dedicatedDialog = null }) { text ->
+            dedicatedDialog = null
+            run(ctx.getString(R.string.web_open_dedicated), { WebMessages.openDedicated(it, text) }, "open_dedicated") { r -> refreshTabs(quiet = true); r.newTabId?.let { id -> selected = id } }
         }
     }
     if (closeDialog) {
@@ -235,7 +250,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
 @Composable
 private fun TabsPane(
     reply: WebMessages.TabsReply?, selected: Long?, tab: WebMessages.Tab?, busy: Boolean, onPick: (Long) -> Unit, onRefresh: (Boolean) -> Unit, device: String,
-    run: (String, (String) -> ByteArray?, String, (WebMessages.Result) -> Unit) -> Unit, onUrl: () -> Unit, onClose: () -> Unit, onElements: () -> Unit,
+    run: (String, (String) -> ByteArray?, String, (WebMessages.Result) -> Unit) -> Unit, onUrl: () -> Unit, onClose: () -> Unit, onDedicated: (String) -> Unit, onElements: () -> Unit,
     onShot: (WebMessages.Shot) -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -250,22 +265,40 @@ private fun TabsPane(
             }
         }
         val tabs = reply?.takeIf { it.status == "ok" }?.tabs.orEmpty()
-        if (reply?.status == "ok" && tabs.isEmpty()) item { Text(s(R.string.web_tabs_empty)) }
-        items(tabs, key = { it.id }) { tb ->
-            val sel = tb.id == selected
-            Card(
-                Modifier.fillMaxWidth().clickable { onPick(tb.id) },
-                colors = CardDefaults.cardColors(containerColor = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(tb.title.ifEmpty { tb.host.ifEmpty { "(제목 없음)" } }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(tb.host + tb.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val tags = buildList {
-                        if (sel) add(s(R.string.web_tab_selected))
-                        if (tb.active) add(s(R.string.web_tab_active))
-                        if (tb.minimized) add(s(R.string.web_tab_minimized))
+        val bad = reply?.takeIf { it.status != "ok" && it.status != "no_link" && it.status != "no_answer" && it.status != "send_failed" }
+        if (bad != null) item(key = "err") {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(WebMessages.statusText(bad.status, bad.message, bad.why), style = MaterialTheme.typography.bodyMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onRefresh(false) }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_retry)) }
+                        if (WebMessages.canOpenDedicated(bad) && bad.enabled) OutlinedButton(onClick = { onDedicated("") }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_open_dedicated)) }
                     }
-                    if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    if (bad.enabled && WebMessages.canOpenDedicated(bad)) Text(s(R.string.web_dedicated_hint), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (reply?.status == "ok" && tabs.isEmpty()) item { Text(s(R.string.web_tabs_empty)) }
+        for (g in WebMessages.groupTabs(tabs)) {
+            item(key = "h:${g.key}") {
+                Text(g.label + " · " + s(if (g.backend == "cdp") R.string.web_backend_dedicated else R.string.web_backend_ext) + " (${g.tabs.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            }
+            items(g.tabs, key = { it.id }) { tb ->
+                val sel = tb.id == selected
+                Card(
+                    Modifier.fillMaxWidth().clickable { onPick(tb.id) },
+                    colors = CardDefaults.cardColors(containerColor = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(tb.title.ifEmpty { tb.host.ifEmpty { "(제목 없음)" } }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(tb.host + tb.path, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val tags = buildList {
+                            if (sel) add(s(R.string.web_tab_selected))
+                            if (tb.active) add(s(R.string.web_tab_active))
+                            if (tb.minimized) add(s(R.string.web_tab_minimized))
+                        }
+                        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                 }
             }
         }
@@ -273,6 +306,12 @@ private fun TabsPane(
         if (t == null) {
             item { Text(s(R.string.web_pick_tab)) }
         } else {
+            item {
+                Text(
+                    (tab?.browserName?.ifEmpty { null } ?: s(R.string.web_browser_generic)) + " · " + (tab?.let { WebMessages.backendLabel(it) } ?: ""),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                )
+            }
             item {
                 BtnRow(
                     s(R.string.web_scroll_up) to { run(s(R.string.web_scroll_up), { WebMessages.scroll(it, t, "up") }, "scroll", noop) },
@@ -307,6 +346,12 @@ private fun TabsPane(
             item {
                 Button(onClick = onElements, enabled = !busy, modifier = Modifier.fillMaxWidth().height(56.dp)) { Text(s(R.string.web_elements)) }
             }
+            if (WebMessages.canOpenDedicated(reply)) item {
+                OutlinedButton(
+                    onClick = { onDedicated(if (tab != null && tab.backend == "ext" && tab.host.isNotEmpty()) tab.host + tab.path else "") },
+                    enabled = !busy, modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text(s(R.string.web_open_dedicated_this)) }
+            }
             item {
                 OutlinedButton(
                     onClick = { run(s(R.string.web_screenshot), { WebMessages.screenshot(it, t) }, "screenshot") { r -> r.shot?.let(onShot) } },
@@ -330,7 +375,7 @@ private fun BtnRow(vararg items: Pair<String, () -> Unit>, enabled: Boolean) {
 @Composable
 private fun ElementsPane(
     snap: WebMessages.Snapshot?, query: String, busy: Boolean, tab: WebMessages.Tab?, onQuery: (String) -> Unit, onLoad: () -> Unit, onBack: () -> Unit,
-    onPick: (WebMessages.Element) -> Unit,
+    trusted: Boolean, onTrusted: (Boolean) -> Unit, onPick: (WebMessages.Element) -> Unit,
 ) {
     val ctx = LocalContext.current
     val shown = snap?.let { WebMessages.filter(it.elements, query) }.orEmpty()
@@ -347,6 +392,12 @@ private fun ElementsPane(
             value = query, onValueChange = onQuery, singleLine = true, label = { Text(stringResource(R.string.web_elements_search)) },
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         )
+        if (tab?.backend == "ext") {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { onTrusted(!trusted) }) {
+                Checkbox(checked = trusted, onCheckedChange = onTrusted); Text(stringResource(R.string.web_trusted_click), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (snap != null) Text(stringResource(R.string.web_elements_count, shown.size, snap.elements.size), style = MaterialTheme.typography.labelMedium)
         if (snap != null && snap.truncated) Text(stringResource(R.string.web_elements_truncated), style = MaterialTheme.typography.bodySmall)
         if (snap == null || shown.isEmpty()) {
             Text(stringResource(R.string.web_elements_empty), modifier = Modifier.padding(top = 12.dp))
@@ -409,6 +460,28 @@ private fun TypeDialog(el: WebMessages.Element, onDismiss: () -> Unit, onSend: (
             }
         },
         confirmButton = { TextButton(onClick = { onSend(text, enter, append) }, enabled = !tooLong) { Text(stringResource(R.string.web_type_send)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.web_cancel)) } },
+    )
+}
+
+@Composable
+private fun DedicatedDialog(initial: String, onDismiss: () -> Unit, onOpen: (String?) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    val ok = text.isBlank() || WebMessages.normalizeUrl(text) != null
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.web_open_dedicated)) },
+        text = {
+            Column {
+                Text(stringResource(R.string.web_dedicated_explain), style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true, label = { Text(stringResource(R.string.web_url_hint)) },
+                    isError = !ok, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onOpen(text.ifBlank { null }) }, enabled = ok) { Text(stringResource(R.string.web_url_open)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.web_cancel)) } },
     )
 }

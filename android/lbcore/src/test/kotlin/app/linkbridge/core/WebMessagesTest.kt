@@ -99,7 +99,7 @@ class WebMessagesTest {
     }
 
     @Test fun `상태 문구는 모든 상태에서 쉬운 말이다`() {
-        val all = listOf("ok", "disabled", "no_extension", "timeout", "rate_limited", "busy", "invalid", "too_large", "tab_not_found", "stale", "loading", "blocked", "no_extension_permission", "unsupported", "error", "no_link", "send_failed", "no_answer")
+        val all = listOf("ok", "disabled", "no_extension", "timeout", "rate_limited", "busy", "invalid", "too_large", "tab_not_found", "stale", "loading", "blocked", "no_extension_permission", "unsupported", "error", "no_link", "send_failed", "no_answer", "cdp_off", "cdp_no_browser", "cdp_failed")
         for (s in all) assertFalse(WebMessages.statusText(s).contains("알 수 없는"), s)
         assertTrue(WebMessages.statusText("weird").contains("알 수 없는"))
         assertEquals("실패했어요. (더 이상 뒤로 갈 곳이 없어요.)", WebMessages.statusText("error", "더 이상 뒤로 갈 곳이 없어요."))
@@ -112,7 +112,7 @@ class WebMessagesTest {
         fun r(en: Boolean, ex: Boolean) = WebMessages.TabsReply("r", "ok", null, en, ex, emptyList())
         assertTrue(WebMessages.connectionText(r(false, true)).contains("꺼져"))
         assertTrue(WebMessages.connectionText(r(true, false)).contains("확장"))
-        assertEquals("브라우저 확장 연결됨", WebMessages.connectionText(r(true, true)))
+        assertEquals("확장 연결됨", WebMessages.connectionText(r(true, true)))
     }
 
     @Test fun `웹 유형 번호와 허용 목록`() {
@@ -121,5 +121,75 @@ class WebMessagesTest {
         assertTrue(MsgType.WEB_CMD in app.linkbridge.core.link.LinkFrames.OUT && MsgType.WEB_TABS_REQUEST in app.linkbridge.core.link.LinkFrames.OUT)
         assertTrue(MsgType.WEB_RESULT in app.linkbridge.core.link.LinkFrames.IN && MsgType.WEB_TABS in app.linkbridge.core.link.LinkFrames.IN)
         assertFalse(app.linkbridge.core.relay.RelayRoutes.allowed(MsgType.WEB_CMD)) // 중계로는 가지 않는다
+    }
+
+    @Test fun `이유 코드마다 다음 행동이 담긴 쉬운 말이 있다`() {
+        val codes = listOf(
+            "switch_off", "browser_closed", "ext_never", "ext_lost", "ext_no_token", "ext_bad_token", "browser_slow", "no_tab",
+            "page_changed", "page_loading", "protected_page", "no_site_permission", "cdp_off", "cdp_no_browser", "cdp_failed",
+        )
+        for (c in codes) assertTrue(WebMessages.whyText(c).isNotEmpty(), c)
+        assertEquals("", WebMessages.whyText("something_new"))
+        // 서로 다른 원인은 서로 다른 안내다(스위치 안내가 모든 실패에 붙던 문제 방지)
+        assertEquals(codes.size, codes.map(WebMessages::whyText).toSet().size)
+        assertTrue(WebMessages.whyText("switch_off").contains("스위치"))
+        assertTrue(WebMessages.whyText("ext_never").contains("설치"))
+        assertTrue(WebMessages.whyText("ext_bad_token").contains("연결 암호"))
+        assertTrue(WebMessages.whyText("browser_closed").contains("꺼져"))
+        // 이유가 있으면 이유를, 없으면 기존 상태 문구를 쓴다. 성공에는 이유를 붙이지 않는다.
+        assertEquals(WebMessages.whyText("ext_bad_token"), WebMessages.statusText("no_extension", null, "ext_bad_token"))
+        assertEquals(WebMessages.statusText("no_extension"), WebMessages.statusText("no_extension", null, ""))
+        assertEquals(WebMessages.statusText("no_extension"), WebMessages.statusText("no_extension", null, "unknown_code"))
+        assertEquals("됐어요.", WebMessages.statusText("ok", null, "switch_off"))
+    }
+
+    @Test fun `연결 문구는 노트북이 알려 준 이유를 그대로 말한다`() {
+        fun r(en: Boolean, ex: Boolean, why: String, status: String = "no_extension", ded: Boolean = false, b: WebMessages.Backends? = null) =
+            WebMessages.TabsReply("r", status, null, en, ex, emptyList(), why, ded, b)
+        // 스위치는 켜져 있는데 "허용하세요"라고 하면 안 된다
+        assertFalse(WebMessages.connectionText(r(true, false, "ext_never")).contains("스위치"))
+        assertTrue(WebMessages.connectionText(r(true, false, "ext_bad_token")).contains("연결 암호"))
+        assertTrue(WebMessages.connectionText(r(true, false, "browser_closed")).contains("꺼져"))
+        assertTrue(WebMessages.connectionText(r(false, false, "switch_off", "disabled")).contains("스위치"))
+        // 옛 노트북(why 없음): 확장 안내로
+        assertTrue(WebMessages.connectionText(r(true, false, "")).contains("확장"))
+        // 확장 없이 전용 창만 열려 있어도 연결됨
+        val b = WebMessages.Backends(emptyList(), "running", true)
+        assertEquals("전용 창 열림", WebMessages.connectionText(r(true, false, "", "ok", true, b)))
+        val b2 = WebMessages.Backends(listOf(WebMessages.ExtBrowser("edge", "Edge", true), WebMessages.ExtBrowser("chrome", "Chrome", false)), "stopped", true)
+        assertEquals("확장 연결됨(Edge)", WebMessages.connectionText(r(true, true, "", "ok", false, b2)))
+    }
+
+    @Test fun `탭 목록은 브라우저별 이름과 길을 읽는다`() {
+        val body = """{"req":"a","status":"ok","enabled":true,"extension":true,"dedicated":true,"why":"",
+            "backends":{"ext":[{"browser":"edge","name":"Edge","connected":true}],"cdp":"running","cdp_allowed":true},
+            "tabs":[{"id":4294967297,"window_id":4294967298,"title":"메일","host":"mail.example.com","path":"/in","active":true,"minimized":true,"browser":"edge","browser_name":"Edge","backend":"ext"},
+                    {"id":1095216660481,"window_id":1095216660481,"title":"전용","host":"b.com","path":"","active":true,"minimized":false,"browser":"dedicated","browser_name":"전용 창 (Edge)","backend":"cdp"},
+                    {"id":8589934593,"window_id":8589934594,"title":"크롬 탭","host":"c.com","path":"","active":false,"minimized":false,"browser":"chrome","browser_name":"Chrome","backend":"ext"}]}"""
+        val r = WebMessages.parseTabs(body.toByteArray())!!
+        assertEquals(3, r.tabs.size)
+        assertEquals(4294967297L, r.tabs[0].id) // 이름 공간이 붙은 큰 번호도 그대로
+        assertEquals("cdp", r.tabs[1].backend)
+        assertTrue(r.dedicated); assertEquals("running", r.backends!!.cdp); assertTrue(WebMessages.canOpenDedicated(r))
+        assertEquals(1, r.backends!!.extConnected)
+        val g = WebMessages.groupTabs(r.tabs)
+        assertEquals(listOf("Edge", "Chrome", "전용 창 (Edge)"), g.map { it.label }) // 전용 창은 맨 뒤
+        assertEquals(listOf("확장", "확장", "전용 창"), r.tabs.map(WebMessages::backendLabel).let { listOf(it[0], it[2], it[1]) })
+        // 옛 노트북 응답(새 필드 없음)도 읽는다
+        val old = WebMessages.parseTabs("""{"req":"a","status":"ok","enabled":true,"extension":true,"tabs":[{"id":3,"window_id":1,"title":"t","host":"h","path":"","active":true,"minimized":false}]}""".toByteArray())!!
+        assertEquals("ext", old.tabs[0].backend); assertNull(old.backends); assertFalse(WebMessages.canOpenDedicated(old))
+        assertEquals(listOf("브라우저"), WebMessages.groupTabs(old.tabs).map { it.label })
+    }
+
+    @Test fun `전용 창 명령과 진짜 클릭 모양`() {
+        val d = o(WebMessages.openDedicated("r", "example.com")!!)
+        assertEquals(Json.Str("open_dedicated"), d["cmd"]); assertNull(d["tab_id"])
+        assertEquals(Json.Str("https://example.com"), (d["args"] as Json.Obj)["url"])
+        assertNull(WebMessages.openDedicated("r", "javascript:alert(1)"))
+        assertTrue((o(WebMessages.openDedicated("r", null)!!)["args"] as Json.Obj).map.isEmpty())
+        assertNull((o(WebMessages.click("r", 1, 2, 3))["args"] as Json.Obj)["trusted"])
+        assertEquals(Json.Bool(true), (o(WebMessages.click("r", 1, 2, 3, trusted = true))["args"] as Json.Obj)["trusted"])
+        val res = WebMessages.parseResult("""{"req":"a","cmd":"open_dedicated","status":"cdp_off","enabled":true,"extension":false,"why":"cdp_off"}""".toByteArray())!!
+        assertEquals("cdp_off", res.why); assertEquals(WebMessages.whyText("cdp_off"), WebMessages.statusText(res.status, res.message, res.why))
     }
 }
