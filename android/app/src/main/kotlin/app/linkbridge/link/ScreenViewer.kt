@@ -8,6 +8,8 @@ import app.linkbridge.core.Json
 import app.linkbridge.core.MsgType
 import app.linkbridge.core.ScreenFlow
 import app.linkbridge.core.ScreenMessages
+import app.linkbridge.core.ScreenPerf
+import android.os.SystemClock
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
@@ -22,6 +24,8 @@ object ScreenViewer {
         fun onAccepted(width: Int, height: Int, controlGranted: Boolean)
         /** 새 화면 한 장(최신 것만 온다). */
         fun onFrame(bmp: Bitmap)
+        /** 노트북 커서 위치·모양이 바뀌었다(그리기만 다시 요청하면 된다; 값은 [ScreenViewer.cursor]에서 읽는다). 주 스레드에서 불린다. */
+        fun onCursor() {}
         /** 끝났다. [reason]은 쉬운 말로 바꿀 수 있는 코드(`busy`·`disabled`·`unsupported`·`user`·`peer_gone`·`timeout`·`send_failed` 등). */
         fun onEnded(reason: String)
     }
@@ -43,6 +47,34 @@ object ScreenViewer {
     private var seq = 0L
     private var timeout: Runnable? = null
 
+    // ── 지연 측정·커서(규격 2.40, docs/제작-지연.md) ──
+    /** 노트북이 커서를 따로 보내기로 했다(`cursor: true`). 그러면 폰이 직접 커서를 그린다. */
+    @Volatile var cursorOn = false; private set
+    @Volatile private var perfOn = false
+    @Volatile private var captureKind = ""
+    val cursor = ScreenPerf.CursorPredictor()
+    private val clock = ScreenPerf.ClockSync()
+    private val stats = ScreenPerf.Stats()
+    private val cursorDirty = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val recvUs = HashMap<Long, Long>()
+    private val timings = HashMap<Long, ScreenPerf.Timing>()
+    /** 마지막으로 화면에 넘긴 장의 번호와 해독을 마친 시각(나노초): 그리는 쪽이 첫 그리기까지의 시간을 잰다. */
+    @Volatile var lastSeq = -1L; private set
+    @Volatile var lastDecodedNs = 0L; private set
+    private val pending2 = java.util.concurrent.ConcurrentHashMap<Long, ScreenPerf.StageMs>()
+    private val pingTick = object : Runnable {
+        var n = 0
+        override fun run() {
+            val sid = sessionId ?: return
+            val dev = deviceId ?: return
+            if (!accepted || !cursorOn) return
+            io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_CLOCK_PING, ScreenPerf.pingBody(sid, nowUs())) }
+            n++
+            main.postDelayed(this, if (n < 8) 200L else 5_000L)
+        }
+    }
+    private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1_000
+
     val active: Boolean get() = sessionId != null
 
     fun attach(l: Listener?) { listener = l }
@@ -51,13 +83,15 @@ object ScreenViewer {
     fun detach(l: Listener) { if (listener === l) listener = null }
 
     /** 시작 요청을 보낸다. 이미 세션이 있으면 false. 8초 안에 수락이 없으면 `timeout`으로 끝낸다. */
-    fun start(device: String, control: Boolean, l: Listener, video: Boolean = true): Boolean {
+    fun start(device: String, control: Boolean, l: Listener, video: Boolean = true, perf: Boolean = false): Boolean {
         if (sessionId != null) return false
         val sid = ScreenMessages.newSessionId()
         sessionId = sid; deviceId = device; listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
+        cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
+        synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
-            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, 30, control, video, screenAck = true))
+            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, if (video) 60 else 30, control, video, screenAck = true, cursor = video, perf = video && perf))
             if (!ok && sessionId == sid) end("send_failed", notifyPeer = false)
         }
         return true
@@ -71,7 +105,7 @@ object ScreenViewer {
         val dev = deviceId
         sessionId = null; deviceId = null; accepted = false
         timeout?.let { main.removeCallbacks(it) }; timeout = null
-        pending.set(null)
+        pending.set(null); cursorOn = false
         if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, reason)) }
         val l = listener
         main.post { l?.onEnded(reason) }
@@ -90,6 +124,8 @@ object ScreenViewer {
                 if (!a.sessionId.equals(sid, true)) return
                 if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
                 accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
+                cursorOn = a.cursor; captureKind = a.capture ?: ""
+                if (a.cursor) { main.post(pingTick.also { it.n = 0 }) }
                 timeout?.let { main.removeCallbacks(it) }
                 val l = listener
                 main.post { l?.onAccepted(a.width, a.height, a.controlGranted) }
@@ -98,10 +134,30 @@ object ScreenViewer {
                 val s = ScreenMessages.parseStop(body) ?: return
                 if (s.sessionId.equals(sid, true)) end(s.reason ?: "peer_stop", notifyPeer = false)
             }
+            MsgType.SCREEN_CURSOR -> {
+                if (!accepted || !cursorOn) return
+                val c = ScreenPerf.parseCursor(body) ?: return
+                if (!c.sessionId.equals(sid, true)) return
+                cursor.onRemote(c.n, c.x, c.y, c.shape, c.visible, SystemClock.elapsedRealtime())
+                val l = listener
+                // 120Hz로 와도 그리기 요청은 한 번에 하나만 쌓는다.
+                if (l != null && cursorDirty.compareAndSet(false, true)) main.post { cursorDirty.set(false); l.onCursor() }
+            }
+            MsgType.SCREEN_CLOCK_PONG -> {
+                val c3 = nowUs()
+                val p = ScreenPerf.parsePong(body) ?: return
+                if (p.sessionId.equals(sid, true)) clock.add(p.c0, p.s1, p.s2, c3)
+            }
+            MsgType.SCREEN_FRAME_TIMING -> {
+                val t = ScreenPerf.parseTiming(body) ?: return
+                if (!t.sessionId.equals(sid, true)) return
+                synchronized(this) { timings[t.seq] = t; if (timings.size > 32) timings.keys.minOrNull()?.let { timings.remove(it) } }
+            }
             MsgType.SCREEN_DATA -> {
                 if (!accepted) return
                 // 늦게 도착한 옛 화면은 버리고 최신 한 장만 해독한다(지연이 쌓이지 않게).
-                if (ScreenMessages.unpackData(body, sid) == null) return
+                val fr = ScreenMessages.unpackData(body, sid) ?: return
+                synchronized(this) { recvUs[fr.seq] = nowUs(); if (recvUs.size > 32) recvUs.keys.minOrNull()?.let { recvUs.remove(it) } }
                 val had = pending.getAndSet(body)
                 if (had == null) decoder.execute { drain(sid) }
             }
@@ -118,16 +174,68 @@ object ScreenViewer {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, f.data.size - f.dataOffset, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth > 8192 || bounds.outHeight > 8192) continue
-            val opts = BitmapFactory.Options().apply { inSampleSize = if (bounds.outWidth.toLong() * bounds.outHeight > 4096L * 2304L) 2 else 1 }
-            val bmp = runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, f.data.size - f.dataOffset, opts) }.getOrNull() ?: continue
+            val sample = if (bounds.outWidth.toLong() * bounds.outHeight > 4096L * 2304L) 2 else 1
+            val decStart = System.nanoTime()
+            val bmp = decode(f, bounds.outWidth, bounds.outHeight, sample) ?: continue
+            val decodedNs = System.nanoTime()
             if (sessionId != sid) return
             imgW = bmp.width; imgH = bmp.height
+            // 단계별 시간: 캡처·압축은 노트북이 알린 값, 전송은 시계 맞춤으로 어림, 해독은 여기서 잰다. 표시(첫 그리기까지)는 그린 뒤 채운다.
+            val rUs = synchronized(this) { recvUs.remove(f.seq) }
+            val tm = synchronized(this) { timings.remove(f.seq) }
+            val off = clock.best()?.first
+            val transferMs = if (tm != null && rUs != null && off != null) ((rUs - (tm.txUs - off)) / 1000.0).coerceAtLeast(0.0) else 0.0
+            pending2[f.seq] = ScreenPerf.StageMs(
+                capture = (tm?.capUs ?: 0) / 1000.0, encode = (tm?.encUs ?: 0) / 1000.0, transfer = transferMs,
+                decode = (decodedNs - decStart) / 1_000_000.0,
+            )
+            if (pending2.size > 16) pending2.keys.minOrNull()?.let { pending2.remove(it) }
+            if (tm != null) timingSeen = true
+            lastSeq = f.seq; lastDecodedNs = decodedNs
+            lastBytes = (f.data.size - f.dataOffset).toLong()
             val l = listener
             main.post { l?.onFrame(bmp) }
             // 해독을 마쳐 화면에 넘겼다: 보낸 쪽이 다음 장을 보내도 된다(누적 확인). 건너뛴 중간 장은 번호가 큰 쪽 확인으로 함께 풀린다.
             val dev = deviceId
             if (ackOn && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, f.seq)) }
         }
+    }
+
+    @Volatile private var lastBytes = 0L
+    @Volatile private var timingSeen = false
+    private val ring = arrayOfNulls<Bitmap>(3)
+    private var ringIdx = 0
+
+    /** JPEG 한 장을 푼다. 같은 크기의 비트맵 세 개를 돌려 쓴다(장마다 새로 만들지 않아 메모리·GC 지연이 줄어든다). 재사용이 안 되면 새로 만든다. */
+    private fun decode(f: ScreenMessages.Frame, w: Int, h: Int, sample: Int): Bitmap? {
+        val len = f.data.size - f.dataOffset
+        if (sample == 1) {
+            val cand = ring[ringIdx]
+            if (cand != null && !cand.isRecycled && cand.isMutable && cand.width == w && cand.height == h) {
+                val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = cand }
+                val r = runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, len, o) }.getOrNull()
+                if (r != null) { ring[ringIdx] = r; ringIdx = (ringIdx + 1) % ring.size; return r }
+            }
+            val o = BitmapFactory.Options().apply { inMutable = true }
+            val r = runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, len, o) }.getOrNull() ?: return null
+            ring[ringIdx] = r; ringIdx = (ringIdx + 1) % ring.size
+            return r
+        }
+        return runCatching { BitmapFactory.decodeByteArray(f.data, f.dataOffset, len, BitmapFactory.Options().apply { inSampleSize = sample }) }.getOrNull()
+    }
+
+    /** 그리는 쪽이 [seq] 장을 처음 그렸다(해독 끝난 뒤 [decodedNs]부터 걸린 시간 = 표시). 지연 표시줄 통계에 넣는다. */
+    fun frameShown(seq: Long, decodedNs: Long) {
+        val st = pending2.remove(seq) ?: return
+        val drawMs = (System.nanoTime() - decodedNs) / 1_000_000.0
+        stats.add(st.copy(draw = drawMs), lastBytes, SystemClock.elapsedRealtime())
+    }
+
+    /** 지연 표시줄 문장(설정에서 켠 경우만 화면에 보인다). */
+    fun overlayText(): String {
+        val now = SystemClock.elapsedRealtime()
+        val s = if (stats.samples() > 0) stats.avgMs() else null
+        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen)
     }
 
     /** 조작을 보낸다(조작이 허용된 세션에서만). */

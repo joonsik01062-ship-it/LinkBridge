@@ -1,0 +1,166 @@
+package app.linkbridge.core
+
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 화면 지연 줄이기의 폰 쪽 순수 로직(규격 2.40, features `screen_cursor`). Rust `lb-net/src/screen_perf.rs`와 같은 규칙이다.
+ * 메시지 읽기·만들기, 시계 맞춤(NTP 방식), 단계별 시간 통계, 커서 위치 예측(폰 터치 우선), 지연 표시줄 문장.
+ */
+object ScreenPerf {
+    const val FEATURE = "screen_cursor"
+
+    private fun obj(vararg p: Pair<String, Json>) = Json.Obj(linkedMapOf(*p))
+    private fun num(o: Json.Obj, k: String): Long? = (o[k] as? Json.Num)?.text?.toDoubleOrNull()?.toLong()
+
+    fun pingBody(sessionId: String, c0Us: Long): ByteArray =
+        obj("session_id" to Json.Str(sessionId), "c0" to Json.Num(c0Us.toString())).toBytes()
+
+    /** 커서: 위치는 캡처 모니터 안 0~65535, 모양 번호는 규격 2.40 표. */
+    class Cursor(val sessionId: String, val n: Long, val x: Int, val y: Int, val shape: Int, val visible: Boolean, val tUs: Long)
+
+    fun parseCursor(body: ByteArray): Cursor? = runCatching {
+        val o = Json.parseObject(body)
+        val sid = (o["session_id"] as? Json.Str)?.v?.lowercase() ?: return null
+        Cursor(
+            sid, num(o, "n") ?: return null,
+            (num(o, "x") ?: return null).toInt().coerceIn(0, 65535), (num(o, "y") ?: return null).toInt().coerceIn(0, 65535),
+            (num(o, "sh") ?: 0).toInt().coerceIn(0, 255), (num(o, "v") ?: 1) != 0L, num(o, "t") ?: 0,
+        )
+    }.getOrNull()
+
+    class Pong(val sessionId: String, val c0: Long, val s1: Long, val s2: Long)
+
+    fun parsePong(body: ByteArray): Pong? = runCatching {
+        val o = Json.parseObject(body)
+        Pong((o["session_id"] as? Json.Str)?.v?.lowercase() ?: return null, num(o, "c0") ?: return null, num(o, "s1") ?: return null, num(o, "s2") ?: return null)
+    }.getOrNull()
+
+    /** 노트북이 보낸 영상 한 장의 단계별 시간(마이크로초). */
+    class Timing(val sessionId: String, val seq: Long, val capUs: Long, val encUs: Long, val txUs: Long, val bytes: Long, val w: Int, val h: Int, val q: Int)
+
+    fun parseTiming(body: ByteArray): Timing? = runCatching {
+        val o = Json.parseObject(body)
+        Timing(
+            (o["session_id"] as? Json.Str)?.v?.lowercase() ?: return null, num(o, "seq") ?: return null,
+            num(o, "cap_us") ?: 0, num(o, "enc_us") ?: 0, num(o, "tx_us") ?: return null, num(o, "bytes") ?: 0,
+            (num(o, "w") ?: 0).toInt(), (num(o, "h") ?: 0).toInt(), (num(o, "q") ?: 0).toInt(),
+        )
+    }.getOrNull()
+
+    /**
+     * 노트북 시계 - 폰 시계(마이크로초). 표본 (c0, s1, s2, c3) = (폰이 보낸 때, 노트북이 받은 때, 노트북이 답한 때, 폰이 받은 때).
+     * 왕복이 가장 짧은 최근 8개 표본을 쓴다(길이 한쪽으로 쏠린 표본의 오차를 줄인다).
+     */
+    class ClockSync {
+        private val samples = ArrayDeque<Pair<Long, Long>>() // (rtt, offset)
+
+        @Synchronized fun add(c0: Long, s1: Long, s2: Long, c3: Long): Boolean {
+            val rtt = (c3 - c0) - (s2 - s1)
+            if (rtt < 0 || s2 < s1) return false
+            samples.addLast(rtt to ((s1 - c0) + (s2 - c3)) / 2)
+            while (samples.size > 8) samples.removeFirst()
+            return true
+        }
+
+        @Synchronized fun ready() = samples.isNotEmpty()
+
+        /** (차이, 왕복) 마이크로초. 표본이 없으면 null. */
+        @Synchronized fun best(): Pair<Long, Long>? = samples.minByOrNull { it.first }?.let { it.second to it.first }
+    }
+
+    /** 영상 한 장의 단계별 시간(밀리초). */
+    data class StageMs(val capture: Double = 0.0, val encode: Double = 0.0, val transfer: Double = 0.0, val decode: Double = 0.0, val draw: Double = 0.0) {
+        val total: Double get() = capture + encode + transfer + decode + draw
+    }
+
+    /** 단계별 이동 평균(처음은 값 그대로, 이후 1/8씩 섞음)과 초당 장수·최근 크기. */
+    class Stats {
+        private var avg = StageMs()
+        private var n = 0L
+        private val frameTimes = ArrayDeque<Long>()
+        var lastBytes = 0L; private set
+
+        @Synchronized fun add(s: StageMs, bytes: Long, nowMs: Long) {
+            val a = if (n == 0L) 1.0 else 0.125
+            fun mix(o: Double, v: Double) = o + (v - o) * a
+            avg = StageMs(mix(avg.capture, s.capture), mix(avg.encode, s.encode), mix(avg.transfer, s.transfer), mix(avg.decode, s.decode), mix(avg.draw, s.draw))
+            n++; lastBytes = bytes
+            frameTimes.addLast(nowMs)
+            while (frameTimes.isNotEmpty() && nowMs - frameTimes.first() > 1_000) frameTimes.removeFirst()
+        }
+
+        @Synchronized fun avgMs() = avg
+        @Synchronized fun samples() = n
+        @Synchronized fun fps(nowMs: Long): Int { while (frameTimes.isNotEmpty() && nowMs - frameTimes.first() > 1_000) frameTimes.removeFirst(); return frameTimes.size }
+    }
+
+    /** 지연 표시줄 문장: '지연 상태: 캡처 xx · 인코딩 xx · 전송 xx · 표시 xx · 합계 xx ms, 프레임 xx fps, 크기 xx KB'. 시계 맞춤 전에는 전송을 '-'로 둔다. */
+    fun overlayLine(s: StageMs?, fps: Int, bytes: Long, codec: String, capture: String, clockReady: Boolean, timing: Boolean = true): String {
+        fun ms(v: Double) = v.roundToInt().toString()
+        val head = "지연 상태: "
+        val tail = ", 프레임 $fps fps, 크기 ${(bytes + 512) / 1024} KB · $codec/$capture"
+        if (s == null) return head + "측정 중" + tail
+        // 노트북 시간표가 없거나(옛 노트북·표시줄 꺼짐 요청) 시계 맞춤 전이면 모르는 항목은 '-'로 둔다(0으로 속이지 않는다).
+        val cap = if (timing) ms(s.capture) else "-"
+        val enc = if (timing) ms(s.encode) else "-"
+        val transfer = if (clockReady && timing) ms(s.transfer) else "-"
+        val total = if (clockReady && timing) ms(s.total) else "-"
+        return head + "캡처 $cap · 인코딩 $enc · 전송 $transfer · 표시 ${ms(s.decode + s.draw)} · 합계 $total ms" + tail
+    }
+
+    /**
+     * 커서 위치 정하기. 폰 터치가 있으면(손가락이 닿은 동안과 뗀 뒤 [HOLD_MS]) 터치 위치를 바로 보이고(예측: 노트북 소식을 기다리지 않는다),
+     * 그 뒤에는 노트북이 알린 위치를 쓰되 움직이는 중이면 속도로 [LEAD_MS]만큼 앞서 그린다.
+     * 위치는 0~65535 정규화 좌표.
+     */
+    class CursorPredictor {
+        companion object {
+            const val HOLD_MS = 250L
+            const val LEAD_MS = 25L
+            const val MAX_AGE_MS = 60L
+            const val STALE_MS = 80L
+        }
+
+        class Pos(val x: Int, val y: Int, val shape: Int, val visible: Boolean, val local: Boolean)
+
+        private var rx = 0.0; private var ry = 0.0; private var rAt = Long.MIN_VALUE
+        private var px = 0.0; private var py = 0.0; private var pAt = Long.MIN_VALUE
+        private var shape = 0; private var visible = false; private var haveRemote = false
+        private var lx = 0.0; private var ly = 0.0; private var lAt = Long.MIN_VALUE; private var touching = false
+        private var lastN = -1L
+
+        @Synchronized fun onRemote(n: Long, x: Int, y: Int, shape: Int, visible: Boolean, nowMs: Long) {
+            if (haveRemote && n <= lastN && lastN - n < 1_000_000) return // 늦게 온 옛 메시지
+            lastN = n
+            px = rx; py = ry; pAt = rAt
+            rx = x.toDouble(); ry = y.toDouble(); rAt = nowMs
+            this.shape = shape; this.visible = visible; haveRemote = true
+        }
+
+        /** 손가락이 닿거나 움직였다(정규화 좌표). */
+        @Synchronized fun onLocal(x: Int, y: Int, nowMs: Long) { lx = x.toDouble(); ly = y.toDouble(); lAt = nowMs; touching = true }
+
+        /** 손가락을 뗐다. */
+        @Synchronized fun onLocalEnd(nowMs: Long) { lAt = nowMs; touching = false }
+
+        @Synchronized fun position(nowMs: Long): Pos? {
+            val localFresh = lAt != Long.MIN_VALUE && (touching || nowMs - lAt < HOLD_MS)
+            if (localFresh) {
+                // 뗀 뒤에는 노트북 커서가 거의 도착했으면(40/65535 이내, 새 소식) 노트북 쪽으로 넘긴다.
+                val arrived = !touching && haveRemote && rAt >= lAt && kotlin.math.abs(rx - lx) < 400 && kotlin.math.abs(ry - ly) < 400
+                if (!arrived) return Pos(lx.roundToInt(), ly.roundToInt(), if (haveRemote) shape else 0, true, true)
+            }
+            if (!haveRemote) return null
+            var x = rx; var y = ry
+            val dt = rAt - pAt
+            val age = nowMs - rAt
+            if (pAt != Long.MIN_VALUE && dt in 1..STALE_MS && age <= MAX_AGE_MS) {
+                val reach = min(age + LEAD_MS, MAX_AGE_MS).toDouble()
+                x += (rx - px) / dt * reach; y += (ry - py) / dt * reach
+            }
+            return Pos(min(65535.0, max(0.0, x)).roundToInt(), min(65535.0, max(0.0, y)).roundToInt(), shape, visible, false)
+        }
+    }
+}

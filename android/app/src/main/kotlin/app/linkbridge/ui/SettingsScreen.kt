@@ -48,6 +48,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { SectionTitle("기능", "페이지 넘기기·알림 보여 주기 등 기능별 설정이에요.") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
+        item { ScreenPerfCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
         // 아직 못 쓰는 기능(준비 중)은 숨겨 화면을 깔끔하게 둔다.
         items(Features.all.filter { it.available }, key = { it.id }) { FeatureRow(it) }
@@ -186,5 +187,23 @@ internal fun SectionTitle(text: String, desc: String = "") {
     Column(Modifier.padding(top = 16.dp, bottom = 2.dp)) {
         Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         if (desc.isNotEmpty()) Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** 폰으로 노트북 화면을 볼 때 위에 지연 상태 한 줄을 띄우는 스위치(기본 꺼짐). 느리게 느껴질 때 숫자를 알려 주려고 켠다(docs/제작-지연.md). */
+@Composable
+private fun ScreenPerfCard() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(app.linkbridge.link.ScreenPerfPrefs.overlay(ctx)) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("노트북 화면 지연 상태 표시", style = MaterialTheme.typography.titleMedium)
+                    Text("켜면 노트북 화면을 볼 때 위쪽에 캡처·인코딩·전송·표시 시간(ms)과 프레임·크기가 한 줄로 보여요.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenPerfPrefs.setOverlay(ctx, it) })
+            }
+        }
     }
 }
