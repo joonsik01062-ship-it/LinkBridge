@@ -342,6 +342,7 @@ fn edge_dwell_grabs_sends_focus_and_forwards_inputs_then_phone_returns() {
         (Some("peer"), Some("left"), Some(5000))
     );
     // 공용 클립보드(글자)가 들어갈 때 한 번 전달된다
+    assert!(wait(|| !r.sink.of(MsgType::UniClip).is_empty()));
     assert_eq!(r.sink.of(MsgType::UniClip)[0]["text"], "복사한 글");
     // 입력 전달
     r.os.push(GrabEvent::MouseRel { dx: 5, dy: -2 });
