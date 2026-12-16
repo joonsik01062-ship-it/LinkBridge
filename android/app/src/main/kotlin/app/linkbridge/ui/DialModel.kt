@@ -167,12 +167,13 @@ object AirMouseMath {
      * 자이로 값(gx, gy, gz: 장치 축 기준 rad/s)과 화면 회전(0,1,2,3 = ROTATION_0/90/180/270), 시간(초), 속도 배율 → (dx, dy) 픽셀(소수).
      * 가로 움직임 = 화면 수직축(z) 회전: 오른쪽으로 돌리면 z 는 음수이므로 부호를 뒤집는다.
      * 세로 움직임 = 화면 오른쪽 축 회전: 위로 들면 양수이므로 뒤집는다. 가로 모드에서는 화면 오른쪽 축이 장치 y(90°)·−y(270°)·−x(180°) 이다.
+     * [invertY] 는 위아래만 뒤집는다(가로 방향이 실기기에서 확인되지 않아 설정으로 둔다).
      */
-    fun delta(gx: Float, gy: Float, gz: Float, rotation: Int, dtSec: Float, gain: Float): Pair<Float, Float> {
+    fun delta(gx: Float, gy: Float, gz: Float, rotation: Int, dtSec: Float, gain: Float, invertY: Boolean = false): Pair<Float, Float> {
         if (dtSec <= 0f || dtSec > 0.5f) return 0f to 0f
         val pitch = when (rotation) { 1 -> gy; 2 -> -gx; 3 -> -gy; else -> gx }
         val dx = -dead(gz) * dtSec * PX_PER_RAD * gain
-        val dy = -dead(pitch) * dtSec * PX_PER_RAD * gain
+        val dy = -dead(pitch) * dtSec * PX_PER_RAD * gain * (if (invertY) -1f else 1f)
         return dx to dy
     }
 }

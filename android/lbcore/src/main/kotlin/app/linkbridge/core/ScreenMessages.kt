@@ -61,9 +61,17 @@ object ScreenMessages {
     )
     fun text(t: String) = obj("k" to Json.Str("text"), "text" to Json.Str(t.take(256)))
 
-    /** 입력 묶음. 한 번에 최대 32개(넘으면 앞의 32개). */
-    fun inputEvent(sessionId: String, seq: Long, events: List<Json.Obj>): ByteArray =
-        obj("session_id" to Json.Str(sessionId), "seq" to n(seq), "events" to Json.Arr(events.take(32))).toBytes()
+    /** 폰 [가운데] 버튼: 노트북이 눌린 버튼을 놓고 커서를 주 모니터 가운데로 옮긴다(포인터 상태 초기화). */
+    fun center() = obj("k" to Json.Str("center"))
+
+    /**
+     * 입력 묶음. 한 번에 최대 32개(넘으면 앞의 32개). [tsMs]는 보내는 순간 폰의 단조 시계(ms, 0 이상): 노트북이 이것으로 늦게 도착한
+     * 이동을 알아채 버린다(모르는 노트북은 무시한다). 음수면 싣지 않는다.
+     */
+    fun inputEvent(sessionId: String, seq: Long, events: List<Json.Obj>, tsMs: Long = -1): ByteArray = obj(
+        "session_id" to Json.Str(sessionId), "seq" to n(seq), "events" to Json.Arr(events.take(32)),
+        *(if (tsMs >= 0) arrayOf("ts" to n(tsMs)) else emptyArray()),
+    ).toBytes()
 
     /** 영상 조각(SCREEN_DATA 본문). 짧거나 다른 세션이면 null. */
     class Frame(val seq: Long, val ptsMs: Long, val flags: Int, val data: ByteArray, val dataOffset: Int)

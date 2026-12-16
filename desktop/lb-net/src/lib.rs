@@ -11,6 +11,7 @@ pub mod cmd;
 pub mod docsearch;
 pub mod edge_drag;
 pub mod find;
+pub mod input_gate;
 pub mod layout;
 pub mod link;
 pub mod mdns;

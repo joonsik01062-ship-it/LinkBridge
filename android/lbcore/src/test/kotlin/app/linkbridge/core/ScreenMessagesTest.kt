@@ -47,6 +47,15 @@ class ScreenMessagesTest {
         assertEquals(256, (ScreenMessages.text("가".repeat(300))["text"] as Json.Str).v.length)
     }
 
+    @Test fun `입력 묶음 시각과 가운데 이벤트`() {
+        val o = Json.parseObject(ScreenMessages.inputEvent(sid, 5, listOf(ScreenMessages.rel(1, 2)), tsMs = 12345))
+        assertEquals("12345", (o["ts"] as Json.Num).text)
+        assertNull(Json.parseObject(ScreenMessages.inputEvent(sid, 5, listOf(ScreenMessages.rel(1, 2))))["ts"])
+        assertEquals("""{"k":"center"}""", ScreenMessages.center().toBytes().decodeToString())
+        // 이동 한 번의 한 축은 -1000..1000으로 자른다.
+        assertEquals("""{"k":"rel","dx":1000,"dy":-1000}""", ScreenMessages.rel(99999, -99999).toBytes().decodeToString())
+    }
+
     @Test fun `영상 조각 읽기와 다른 세션 거르기`() {
         val b = ByteArray(25 + 3)
         val raw = sid.replace("-", "")

@@ -63,6 +63,12 @@ impl Sink for EngineSink {
             .and_then(|p| p.link.engine())
             .map_or(0, |e| e.data_backlog())
     }
+    fn connected(&self, device_id: &str) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.is_connected(device_id))
+    }
 }
 
 /// 캡처하는 모니터(가상 데스크톱 좌표: 왼쪽·위·너비·높이).
@@ -163,16 +169,22 @@ impl Backend for OsBackend {
             }
             // 핸드폰 마우스: 상대 이동(픽셀)과 위치 없는 버튼.
             Some("rel") => {
+                // 한 번에 크게 튀지 않게 한 축 600픽셀(lb-net `input_gate`와 같은 한도)로 자르고, 포인터 가속 없이 1:1로 옮긴다.
                 let d = |k: &str| {
-                    ev.get(k)
-                        .and_then(Value::as_i64)
-                        .unwrap_or(0)
-                        .clamp(-1000, 1000) as i32
+                    ev.get(k).and_then(Value::as_i64).unwrap_or(0).clamp(
+                        -lb_net::input_gate::MAX_REL_BATCH,
+                        lb_net::input_gate::MAX_REL_BATCH,
+                    ) as i32
                 };
                 let (dx, dy) = (d("dx"), d("dy"));
                 if dx != 0 || dy != 0 {
-                    lb_os::mouse_move_rel(dx, dy);
+                    lb_os::mouse_move_by(dx, dy);
                 }
+            }
+            // 폰 [가운데] 버튼: 눌린 왼쪽 버튼을 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
+            Some("center") => {
+                self.release_all();
+                lb_os::center_cursor();
             }
             Some("btn") => {
                 let b = btn(ev);
@@ -297,11 +309,21 @@ impl Backend for OsBackend {
 }
 
 pub fn new_service(handle: AppHandle, enabled: bool) -> Arc<ScreenSourceService> {
-    ScreenSourceService::new(
+    let svc = ScreenSourceService::new(
         Arc::new(OsBackend::new()),
         Arc::new(EngineSink(handle)),
         enabled,
-    )
+    );
+    // 폰과 연결이 끊겼는데 세션이 남아 다음 시작이 '사용 중'으로 막히거나 버튼이 눌린 채 남는 일을 막는다(창이 숨겨져 있어도 도는 스레드).
+    let weak = Arc::downgrade(&svc);
+    let _ = std::thread::Builder::new()
+        .name("lb-screen-watch".into())
+        .spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let Some(s) = weak.upgrade() else { return };
+            s.check_link();
+        });
+    svc
 }
 
 pub fn handler(svc: &Arc<ScreenSourceService>) -> Arc<dyn FrameHandler> {

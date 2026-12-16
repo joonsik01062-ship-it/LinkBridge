@@ -512,6 +512,38 @@ pub fn mouse_move_abs(ax: i32, ay: i32) -> bool {
     )])
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+    fn GetSystemMetrics(i: i32) -> i32;
+}
+
+/// 지금 커서에서 (dx, dy)픽셀만큼 1:1로 옮긴다(가상 데스크톱 안으로 자름). 윈도 포인터 가속을 거치지 않아
+/// 이동이 한꺼번에 몰려 들어와도 커서가 몇 배로 튀지 않는다. 읽기·쓰기가 안 되면(보안 화면 등) 상대 이동으로 대신한다.
+pub fn mouse_move_by(dx: i32, dy: i32) -> bool {
+    let mut p = Point::default();
+    // SAFETY: 지역 변수 포인터 하나를 넘기는 조회.
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return mouse_move_rel(dx, dy);
+    }
+    let (x, y) = crate::keys::offset_clamped((p.x, p.y), (dx, dy), virtual_desktop());
+    // SAFETY: 값 두 개만 넘긴다.
+    if unsafe { SetCursorPos(x, y) } != 0 {
+        true
+    } else {
+        mouse_move_rel(dx, dy)
+    }
+}
+
+/// 커서를 주 모니터 가운데로 옮긴다(폰 [가운데] 버튼).
+pub fn center_cursor() -> bool {
+    // SAFETY: 값만 읽고 쓰는 시스템 호출.
+    unsafe {
+        let (w, h) = (GetSystemMetrics(0), GetSystemMetrics(1));
+        w > 0 && h > 0 && SetCursorPos(w / 2, h / 2) != 0
+    }
+}
+
 /// 지금 커서에서 (dx, dy)픽셀만큼 상대 이동(윈도우 포인터 속도 설정이 적용된다).
 pub fn mouse_move_rel(dx: i32, dy: i32) -> bool {
     send(&[mouse(MOUSEEVENTF_MOVE, dx, dy, 0)])

@@ -92,6 +92,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         pad.suppressTwo = { future.suppressTwoFinger }
         air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
         air.gain = pad.gain
+        air.invertY = prefs.getBoolean("air_invert_y", false)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
         hint = TextView(this).apply {
             setTextColor(0xCCFFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_hint); visibility = View.GONE
@@ -102,7 +103,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             text = getString(R.string.screen_close); isAllCaps = false; alpha = 0.7f; minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt()
             setOnClickListener { ScreenViewer.stop() }
         }
-        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(close) }
+        // [가운데]: 노트북 커서를 화면 가운데로 옮기고 포인터 상태(눌린 버튼·남은 이동)를 초기화한다. 커서를 잃었을 때 쓴다.
+        val center = Button(this).apply {
+            text = "⌖ 가운데"; isAllCaps = false; alpha = 0.7f; minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt()
+            contentDescription = "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화"
+            setOnClickListener { centerCursor() }
+        }
+        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(center); addView(close) }
         kbPanel = KeyboardPanel.build(this)
         airArea = TextView(this).apply {
             text = getString(R.string.touchpad_air_area); setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; visibility = View.GONE
@@ -175,6 +182,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         main.postDelayed(r, afterMs)
     }
 
+    /** 커서를 가운데로 + 폰 쪽 포인터 상태 초기화. */
+    private fun centerCursor() {
+        pad.resetPointer(); air.resetRemainder()
+        if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.center()))
+    }
+
     private fun cycleSpeed() {
         val i = (prefs.getInt("speed", 2) + 1) % speeds.size
         prefs.edit().putInt("speed", i).apply(); pad.gain = speeds[i]; air.gain = speeds[i]
@@ -205,6 +218,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
             DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", "app.linkbridge.CmdActivity"),
+            DialAction.Run("center", "커서\n가운데", "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화") { centerCursor() },
+            DialAction.Toggle("air_inv", { "공중 상하\n반전" }, "공중 마우스 위아래 방향 뒤집기 (가로로 쓸 때 반대로 움직이면 켜세요)", { air.invertY }, { air.invertY = !air.invertY; prefs.edit().putBoolean("air_invert_y", air.invertY).apply() }),
             DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { cycleSpeed() }),
             DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, { rotateScreen() }, keepOpen = false),
             DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }, keepOpen = false),
@@ -245,7 +260,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (::future.isInitialized) future.onFocus(hasFocus)
-        if (hasFocus) hideBars()
+        if (hasFocus) { hideBars(); pad.resetPointer(); air.resetRemainder() } // 돌아올 때 옛 이동 찌꺼기가 한꺼번에 나가지 않게
         else { pad.cancelDrag(); air.stop() } // 전화·알림창이 위에 뜨면 눌린 버튼을 놓고 센서를 푼다.
     }
 
@@ -355,6 +370,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
         private fun send(e: app.linkbridge.core.Json.Obj) { if (ready) ScreenViewer.sendInput(listOf(e)) }
 
+        /** 화면에 돌아오거나 [가운데]를 누를 때: 모인 이동·남은 소수·진행 중이던 제스처를 모두 버린다. */
+        fun resetPointer() {
+            cancelDrag()
+            pendX = 0f; pendY = 0f; remX = 0f; remY = 0f; oneAcc = 0f; scrollAcc = 0f; mode = M.IDLE
+        }
+
         fun cancelDrag() { main.removeCallbacks(longPress); if (dragging) { send(ScreenMessages.btn('l', "up")); dragging = false }; mode = M.IDLE }
 
         private fun flushMove(force: Boolean) {
@@ -401,8 +422,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                         if (downAt != 0L) {
                             // 아직 탭 후보: 일정 거리 이상 움직이면 이동으로 바꾼다(그때부터 클릭이 아니다).
                             if (hypot(e.x - downX, e.y - downY) > slop) {
+                                // 탭 판정 거리(slop)만큼 움직인 지점부터 따라간다: 그 거리를 한꺼번에 곱해 보내면 움직임을 시작할 때 커서가 튄다.
                                 main.removeCallbacks(longPress); downAt = 0L
-                                lastX = downX; lastY = downY; moveOrScroll(e.x, e.y)
+                                lastX = e.x; lastY = e.y
                             }
                         } else moveOrScroll(e.x, e.y)
                     }
