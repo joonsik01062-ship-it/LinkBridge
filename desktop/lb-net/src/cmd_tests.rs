@@ -607,12 +607,18 @@ fn only_one_at_a_time_while_running_and_cancel_works() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(r.svc.view().running.is_none());
-    let done = r
-        .cap
-        .all()
-        .into_iter()
-        .find(|m| m["req"] == "req00001" && m["status"] == "done")
-        .unwrap();
+    // 실행 표시가 풀린 뒤 완료 메시지가 쌓이기까지 잠깐 걸릴 수 있다.
+    let find_done = || {
+        r.cap
+            .all()
+            .into_iter()
+            .find(|m| m["req"] == "req00001" && m["status"] == "done")
+    };
+    let t0 = Instant::now();
+    while find_done().is_none() && t0.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let done = find_done().unwrap();
     assert_eq!(done["cancelled"], true);
     // 다른 기기가 남의 명령을 멈출 수는 없다.
     r.svc.handle(
