@@ -22,6 +22,8 @@ object CmdClient {
     class Run(
         val req: String, val device: String, val label: String, val phase: Phase, val message: String = "",
         val out: String = "", val exit: Int? = null, val truncated: Boolean = false, val timedOut: Boolean = false, val danger: Boolean = false,
+        /** 끝난 결과를 풀어 쓴 설명(왜 실패했는지), 창을 띄운 경우 표시. */
+        val hint: String? = null, val launched: Boolean = false,
     )
 
     private const val PREFS = "cmd_client"
@@ -136,10 +138,11 @@ object CmdClient {
         if (r.req == req) finish(r, Phase.ERROR, msg)
     }
 
-    private fun finish(r: Run, phase: Phase, msg: String, out: String = "", exit: Int? = null, truncated: Boolean = false, timedOut: Boolean = false) {
+    private fun finish(r: Run, phase: Phase, msg: String, out: String = "", exit: Int? = null, truncated: Boolean = false, timedOut: Boolean = false, hint: String? = null, launched: Boolean = false) {
         timer?.let(main::removeCallbacks)
-        run = Run(r.req, r.device, r.label, phase, msg, out, exit, truncated, timedOut)
+        run = Run(r.req, r.device, r.label, phase, msg, out, exit, truncated, timedOut, hint = hint, launched = launched)
         val result = when {
+            phase == Phase.DONE && launched -> "띄움"
             phase == Phase.DONE && timedOut -> "시간 초과"
             phase == Phase.DONE -> "exit ${exit ?: "?"}"
             else -> msg.take(40)
@@ -166,9 +169,9 @@ object CmdClient {
         if (s.req != r.req && !(s.req == null && s.status == "error")) return
         if (!busyPhase(r.phase)) return
         when (s.status) {
-            "approval_wait" -> { run = Run(r.req, r.device, r.label, Phase.WAITING, "노트북(또는 폰 지문)에서 승인을 기다려요.", danger = s.danger); arm(APPROVAL_MS, r.req) }
+            "approval_wait" -> { run = Run(r.req, r.device, r.label, Phase.WAITING, s.message ?: "노트북(또는 폰 지문)에서 승인을 기다려요.", danger = s.danger); arm(APPROVAL_MS, r.req) }
             "running" -> { run = Run(r.req, r.device, r.label, Phase.RUNNING, "노트북에서 실행 중이에요."); arm(RUN_MS, r.req) }
-            "done" -> finish(r, Phase.DONE, "", s.out, s.exit, s.truncated, s.timedOut)
+            "done" -> finish(r, Phase.DONE, "", s.out, s.exit, s.truncated, s.timedOut, s.hint, s.launched)
             "error" -> { finish(r, Phase.ERROR, CmdMessages.errorText(s.error, s.message)); refreshList(r.device) }
             "cancel_ok" -> {}
         }

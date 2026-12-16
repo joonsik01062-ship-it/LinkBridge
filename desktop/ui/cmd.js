@@ -187,4 +187,7 @@
   }
   refresh();
   setInterval(refresh, 1000);
+  // 앱 창이 숨겨져 있다가 승인 요청 때문에 나타날 때: 타이머를 기다리지 않고 바로 읽는다.
+  try { window.__TAURI__.event.listen("cmd-pending", () => refresh()); } catch (_) {}
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();

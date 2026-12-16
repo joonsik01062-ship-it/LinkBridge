@@ -25,6 +25,9 @@ pub struct RunSpec {
     pub max_out: usize,
     /// 작업 폴더(없으면 앱의 것).
     pub cwd: Option<std::path::PathBuf>,
+    /// 이 시간이 지났는데 아직 돌고 있고 출력이 하나도 없으면 "창을 띄운 프로그램"으로 보고 끝내지 않은 채 넘어간다(시간 제한으로 죽이지 않는다).
+    /// 메모장·계산기처럼 닫기 전에는 끝나지 않는 프로그램이 30초 뒤 강제로 닫히는 것을 막는다. 윈도만 켠다.
+    pub launch_after: Option<Duration>,
 }
 
 /// 실행 결과.
@@ -40,6 +43,8 @@ pub struct RunOutcome {
     pub cancelled: bool,
     /// 프로그램을 시작하지 못한 이유(있으면 다른 필드는 비어 있다).
     pub spawn_error: Option<String>,
+    /// [`RunSpec::launch_after`]로 "창을 띄웠다"고 보고 끝내지 않고 넘어갔는가(`exit`는 `None`).
+    pub launched: bool,
     pub millis: u64,
 }
 
@@ -48,6 +53,20 @@ pub struct RunOutcome {
 pub enum WinShell {
     Cmd,
     PowerShell,
+}
+
+/// 창 프로그램을 띄웠다고 보는 시간(윈도).
+const LAUNCH_AFTER: Duration = Duration::from_secs(2);
+
+/// `cmd /d /s /c` 뒤에 붙일 한 줄: 맨 앞에 코드 페이지를 UTF-8로 바꾸고(출력은 숨김) 사용자의 명령을 이어 붙이고, 전체를 따옴표로 감싼다
+/// (`/s`가 첫·끝 따옴표 한 쌍만 벗기므로 명령 안의 따옴표·`&`·`|`·`>`는 그대로 살아난다).
+pub fn cmd_tail(text: &str) -> String {
+    format!("\"chcp 65001 >nul 2>&1 & {text}\"")
+}
+
+/// PowerShell `-Command`에 넘길 글: 출력을 UTF-8로 맞춘 뒤 사용자의 명령.
+pub fn ps_command(text: &str) -> String {
+    format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; {text}")
 }
 
 /// 셸로 한 줄을 돌리는 명세. 윈도는 `cmd /d /s /c` 또는 `powershell -NoProfile -NonInteractive`, 그 밖은 `/bin/sh -c`.
@@ -59,6 +78,7 @@ pub fn shell_spec(text: &str, win: WinShell, timeout: Duration) -> RunSpec {
         timeout,
         max_out: MAX_OUT,
         cwd: home_dir(),
+        launch_after: cfg!(windows).then_some(LAUNCH_AFTER),
     };
     if cfg!(windows) {
         match win {
@@ -66,15 +86,16 @@ pub fn shell_spec(text: &str, win: WinShell, timeout: Duration) -> RunSpec {
                 s.program = "cmd".into();
                 s.args = vec!["/d".into(), "/s".into(), "/c".into()];
                 // 출력이 한글 코드 페이지로 깨지지 않게 UTF-8로 바꾼 뒤 실행한다.
-                s.raw_tail = Some(format!("\"chcp 65001>nul & {text}\""));
+                s.raw_tail = Some(cmd_tail(text));
             }
             WinShell::PowerShell => {
                 s.program = "powershell".into();
                 s.args = vec![
+                    "-NoLogo".into(),
                     "-NoProfile".into(),
                     "-NonInteractive".into(),
                     "-Command".into(),
-                    format!("[Console]::OutputEncoding=[Text.Encoding]::UTF8; {text}"),
+                    ps_command(text),
                 ];
             }
         }
@@ -94,6 +115,7 @@ pub fn program_spec(program: &str, args: &[String], timeout: Duration) -> RunSpe
         timeout,
         max_out: MAX_OUT,
         cwd: home_dir(),
+        launch_after: cfg!(windows).then_some(LAUNCH_AFTER),
     }
 }
 
@@ -226,7 +248,8 @@ fn run_inner(
         readers += 1;
     }
     let deadline = t0 + spec.timeout;
-    let (mut timed_out, mut cancelled) = (false, false);
+    let (mut timed_out, mut cancelled, mut launched) = (false, false, false);
+    let launch_at = spec.launch_after.map(|d| t0 + d);
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
@@ -238,6 +261,14 @@ fn run_inner(
             kill_tree(&mut child);
             break child.wait().ok();
         }
+        if let Some(at) = launch_at {
+            let silent = cap.lock().unwrap_or_else(|e| e.into_inner()).buf.is_empty();
+            if Instant::now() >= at && silent {
+                // 창을 띄우고 계속 도는 프로그램: 끝내지도 기다리지도 않고 넘어간다(자식은 그대로 둔다).
+                launched = true;
+                break None;
+            }
+        }
         if Instant::now() >= deadline {
             timed_out = true;
             kill_tree(&mut child);
@@ -246,7 +277,7 @@ fn run_inner(
         std::thread::sleep(Duration::from_millis(10));
     };
     // 끝난 뒤에도 손자 프로세스가 파이프를 쥐고 있으면 오래 기다리지 않는다.
-    let grace = Instant::now() + Duration::from_millis(1000);
+    let grace = Instant::now() + Duration::from_millis(if launched { 0 } else { 1000 });
     while done.load(Ordering::SeqCst) < readers && Instant::now() < grace {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -255,17 +286,42 @@ fn run_inner(
         (c.buf.clone(), c.truncated)
     };
     RunOutcome {
-        exit: if timed_out || cancelled {
+        exit: if timed_out || cancelled || launched {
             None
         } else {
             status.and_then(|s| s.code())
         },
-        out,
+        out: normalize_output(out),
+        launched,
         truncated,
         timed_out,
         cancelled,
         spawn_error: None,
         millis: t0.elapsed().as_millis() as u64,
+    }
+}
+
+/// UTF-16 LE BOM(`FF FE`)이면 UTF-8로 바꾼다. 아니면 `None`.
+fn utf16le_to_utf8(b: &[u8]) -> Option<Vec<u8>> {
+    let body = b.strip_prefix(&[0xFF, 0xFE])?;
+    let units: Vec<u16> = body
+        .chunks(2)
+        .filter(|c| c.len() == 2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    Some(String::from_utf16_lossy(&units).into_bytes())
+}
+
+/// 출력이 UTF-8이 아니면(한글 코드 페이지 CP949 프로그램·UTF-16) UTF-8로 바꾼다. 8 KiB에서 잘려 끝 글자가 반쪽인 UTF-8은 그대로 둔다.
+fn normalize_output(raw: Vec<u8>) -> Vec<u8> {
+    if let Some(u) = utf16le_to_utf8(&raw) {
+        return u;
+    }
+    match std::str::from_utf8(&raw) {
+        Ok(_) => raw,
+        // 끝이 잘렸을 뿐(`error_len`이 없음): 올바른 UTF-8이다.
+        Err(e) if e.error_len().is_none() => raw,
+        Err(_) => imp::legacy_to_utf8(&raw).unwrap_or(raw),
     }
 }
 
@@ -378,6 +434,40 @@ mod imp {
     const TOKEN_QUERY: u32 = 0x0008;
     const TOKEN_ELEVATION_CLASS: u32 = 20;
 
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(
+            cp: u32,
+            flags: u32,
+            src: *const u8,
+            n: i32,
+            dst: *mut u16,
+            m: i32,
+        ) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    const CP_OEMCP: u32 = 1;
+
+    /// 한글 윈도의 콘솔(OEM)·ANSI 코드 페이지(CP949) 바이트를 UTF-8로. 어느 쪽도 못 바꾸면 `None`.
+    pub fn legacy_to_utf8(b: &[u8]) -> Option<Vec<u8>> {
+        for cp in [CP_OEMCP, CP_ACP] {
+            // SAFETY: 입력 슬라이스와 크기를 그대로 넘기고, 먼저 필요한 길이를 묻고(dst=null) 그만큼의 버퍼를 만들어 다시 부른다.
+            unsafe {
+                let n =
+                    MultiByteToWideChar(cp, 0, b.as_ptr(), b.len() as i32, std::ptr::null_mut(), 0);
+                if n <= 0 {
+                    continue;
+                }
+                let mut w = vec![0u16; n as usize];
+                let m = MultiByteToWideChar(cp, 0, b.as_ptr(), b.len() as i32, w.as_mut_ptr(), n);
+                if m > 0 {
+                    return Some(String::from_utf16_lossy(&w[..m as usize]).into_bytes());
+                }
+            }
+        }
+        None
+    }
+
     pub fn self_is_elevated() -> bool {
         let mut tok: Handle = std::ptr::null_mut();
         // SAFETY: 가짜 핸들(GetCurrentProcess)로 자기 토큰을 읽고, 지역 변수 포인터만 넘기며, 연 토큰은 닫는다.
@@ -402,6 +492,11 @@ mod imp {
 
 #[cfg(not(windows))]
 mod imp {
+    /// 윈도가 아니면 옛 코드 페이지 변환은 하지 않는다(대체 문자로 보인다).
+    pub fn legacy_to_utf8(_b: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+
     pub fn self_is_elevated() -> bool {
         static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *CACHE.get_or_init(
@@ -502,6 +597,25 @@ mod tests {
     }
 
     #[test]
+    fn quiet_long_runner_is_treated_as_launched_and_not_killed() {
+        // 메모장처럼 닫기 전에는 끝나지 않고 출력도 없는 프로그램: 시간 제한(1초)보다 먼저 "띄웠다"로 넘어가고 죽이지 않는다.
+        let mut spec = program_spec("sleep", &["3".into()], Duration::from_secs(1));
+        spec.launch_after = Some(Duration::from_millis(200));
+        let t0 = Instant::now();
+        let r = run_inner(&spec, &AtomicBool::new(false), || {}, true);
+        assert!(r.launched && !r.timed_out && r.exit.is_none(), "{r:?}");
+        assert!(t0.elapsed() < Duration::from_millis(900));
+    }
+
+    #[test]
+    fn chatty_long_runner_is_still_killed_by_the_time_limit() {
+        let mut spec = sh("echo hi; sleep 30", 1);
+        spec.launch_after = Some(Duration::from_millis(200));
+        let r = run_inner(&spec, &AtomicBool::new(false), || {}, true);
+        assert!(r.timed_out && !r.launched, "{r:?}");
+    }
+
+    #[test]
     fn missing_program_reports_spawn_error() {
         if skip() {
             return;
@@ -509,5 +623,69 @@ mod tests {
         let spec = program_spec("/no/such/prog", &[], Duration::from_secs(5));
         let r = run_inner(&spec, &AtomicBool::new(false), || {}, true);
         assert!(r.spawn_error.is_some());
+    }
+}
+
+#[cfg(test)]
+mod pure_tests {
+    use super::*;
+
+    #[test]
+    fn cmd_tail_wraps_the_whole_line_in_one_quote_pair_after_a_quiet_chcp() {
+        let t = cmd_tail("echo hi > a.txt & dir \"C:\\Program Files\"");
+        // /s는 첫·끝 따옴표 한 쌍만 벗긴다: 앞 `"chcp ...` 와 끝 `..."`.
+        assert!(t.starts_with("\"chcp 65001 >nul 2>&1 & "));
+        assert!(t.ends_with("\"C:\\Program Files\"\""));
+        assert_eq!(t.matches('"').count(), 4);
+        // 사용자의 `&`·`>`는 그대로, chcp의 출력만 숨긴다(`65001>nul`처럼 숫자에 붙은 `>`를 쓰지 않는다).
+        assert!(t.contains("echo hi > a.txt & dir"));
+        assert!(!t.contains("65001>"));
+    }
+
+    #[test]
+    fn powershell_command_sets_utf8_before_the_user_text() {
+        let c = ps_command("Get-Date");
+        assert!(c.starts_with("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"));
+        assert!(c.ends_with("; Get-Date"));
+    }
+
+    #[test]
+    fn shell_spec_keeps_the_text_untouched_on_unix() {
+        if cfg!(windows) {
+            return;
+        }
+        let s = shell_spec("echo 'a b' | cat", WinShell::Cmd, Duration::from_secs(3));
+        assert_eq!(s.program, "/bin/sh");
+        assert_eq!(
+            s.args,
+            vec!["-c".to_string(), "echo 'a b' | cat".to_string()]
+        );
+        assert!(s.launch_after.is_none());
+    }
+
+    #[test]
+    fn output_decoding_keeps_utf8_even_when_cut_mid_character() {
+        let s = "안녕하세요".as_bytes().to_vec();
+        assert_eq!(normalize_output(s.clone()), s);
+        let cut = s[..s.len() - 1].to_vec(); // 마지막 글자의 반쪽
+        assert_eq!(normalize_output(cut.clone()), cut);
+    }
+
+    #[test]
+    fn output_decoding_converts_utf16_with_bom() {
+        let mut b = vec![0xFF, 0xFE];
+        for u in "안녕 ok".encode_utf16() {
+            b.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(String::from_utf8(normalize_output(b)).unwrap(), "안녕 ok");
+    }
+
+    #[test]
+    fn invalid_utf8_is_left_for_lossy_display_off_windows() {
+        if cfg!(windows) {
+            return;
+        }
+        let b = vec![b'a', 0xB0, 0xA1, b'b']; // CP949 '가'
+        assert_eq!(normalize_output(b.clone()), b);
     }
 }

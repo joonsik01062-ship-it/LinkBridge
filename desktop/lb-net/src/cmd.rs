@@ -287,9 +287,36 @@ fn overwrites_file(low: &str) -> bool {
 /// 인자를 "글자"로만 다루는 명령: 이 명령 뒤의 같은 줄 조각(`echo format c:`, `git commit -m "fix format"`, `man shutdown`)은 위험 단어를 검사하지 않는다.
 /// (`git`은 자기 규칙을 먼저 본다.) 파이프·`&&`·`;` 뒤는 새 명령이라 다시 검사한다.
 const DATA_ARG_CMDS: &[&str] = &[
-    "echo", "type", "cat", "more", "less", "head", "tail", "ls", "dir", "man", "help", "where",
-    "which", "whereis", "grep", "egrep", "fgrep", "rg", "findstr", "write-output", "write-host",
-    "rem", "git", "title", "printf", "ping", "tracert", "nslookup", "get-help", "get-command",
+    "echo",
+    "type",
+    "cat",
+    "more",
+    "less",
+    "head",
+    "tail",
+    "ls",
+    "dir",
+    "man",
+    "help",
+    "where",
+    "which",
+    "whereis",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "findstr",
+    "write-output",
+    "write-host",
+    "rem",
+    "git",
+    "title",
+    "printf",
+    "ping",
+    "tracert",
+    "nslookup",
+    "get-help",
+    "get-command",
 ];
 
 /// 명령 하나(`t`는 경로·확장자를 뗀 소문자 이름)와 같은 줄의 뒤 조각(`rest`)이 위험한가.
@@ -547,6 +574,8 @@ pub struct RunOut {
     pub truncated: bool,
     pub timed_out: bool,
     pub cancelled: bool,
+    /// 창을 띄우고 계속 도는 프로그램이라 끝을 기다리지 않고 넘어갔다(종료 코드 없음).
+    pub launched: bool,
     /// 시작하지 못한 이유 코드(`elevated`·`spawn…`).
     pub error: Option<String>,
 }
@@ -567,6 +596,10 @@ pub trait CmdOs: Send + Sync {
     }
     /// 계획을 실행하고 끝날 때까지 기다린다. `cancel`이 참이 되면 끝낸다.
     fn run(&self, plan: &RunPlan, cancel: &AtomicBool) -> RunOut;
+    /// [`QUICK`] 목록을 쓸 수 있는 노트북인가(윈도). 시험용 가짜는 기본 참.
+    fn quick_supported(&self) -> bool {
+        true
+    }
     fn open_url(&self, url: &str) -> bool;
     fn lock_screen(&self) -> bool;
     fn volume(&self, v: Volume) -> bool;
@@ -579,6 +612,139 @@ pub trait CmdOs: Send + Sync {
     }
     fn audit_append(&self, _line: &str) {}
     fn audit_clear(&self) {}
+}
+
+/// 폰의 [빠른 실행]에 보이는, 노트북에 미리 정해 둔 동작(폰은 번호만 보내고 프로그램·인자를 바꿀 수 없다).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickAct {
+    /// 프로그램과 고정 인자(셸 없음).
+    Program(&'static str, &'static [&'static str]),
+    /// 기본 브라우저로 열 고정 주소.
+    Url(&'static str),
+}
+
+/// 빠른 실행 목록(번호, 폰에 보일 이름, 동작). **윈도 노트북용**이다. 고정된 안전한 동작(프로그램 열기·사이트 열기·내 IP 보기)만 있고 승인 없이 실행된다.
+pub const QUICK: &[(&str, &str, QuickAct)] = &[
+    ("notepad", "메모장", QuickAct::Program("notepad", &[])),
+    ("calc", "계산기", QuickAct::Program("calc", &[])),
+    ("explorer", "탐색기", QuickAct::Program("explorer", &[])),
+    (
+        "downloads",
+        "다운로드 폴더",
+        QuickAct::Program("explorer", &["shell:Downloads"]),
+    ),
+    ("paint", "그림판", QuickAct::Program("mspaint", &[])),
+    (
+        "snip",
+        "화면 캡처(캡처 도구)",
+        QuickAct::Program("explorer", &["ms-screenclip:"]),
+    ),
+    (
+        "desktop",
+        "바탕화면 보기",
+        QuickAct::Program(
+            "explorer",
+            &["shell:::{3080F90D-D7AD-11D9-BD98-0000595050DC}"],
+        ),
+    ),
+    ("taskmgr", "작업 관리자", QuickAct::Program("taskmgr", &[])),
+    (
+        "settings",
+        "Windows 설정",
+        QuickAct::Program("explorer", &["ms-settings:"]),
+    ),
+    ("ip", "내 IP 보기", QuickAct::Program("ipconfig", &[])),
+    (
+        "naver",
+        "네이버 열기",
+        QuickAct::Url("https://www.naver.com"),
+    ),
+    (
+        "google",
+        "구글 열기",
+        QuickAct::Url("https://www.google.com"),
+    ),
+    (
+        "youtube",
+        "유튜브 열기",
+        QuickAct::Url("https://www.youtube.com"),
+    ),
+];
+
+/// 빠른 실행 번호로 동작을 찾는다.
+pub fn quick_find(id: &str) -> Option<&'static (&'static str, &'static str, QuickAct)> {
+    QUICK.iter().find(|q| q.0 == id)
+}
+
+/// 끝난 명령의 결과를 쉬운 말로 풀어 준다(종료 코드·출력 유무·시간 초과 이유). 성공(종료 코드 0)이면 `None`.
+pub fn explain_result(
+    exit: Option<i32>,
+    timed_out: bool,
+    cancelled: bool,
+    launched: bool,
+    out_empty: bool,
+    timeout_secs: u64,
+) -> Option<String> {
+    if launched {
+        return Some("프로그램을 띄웠어요. 2초 넘게 아무 출력 없이 도는 프로그램은 창을 연 것으로 보고 기다리지 않아요(끝났는지는 알 수 없어요).".into());
+    }
+    if timed_out {
+        return Some(format!(
+            "{timeout_secs}초 안에 끝나지 않아 멈췄어요. 계속 도는 명령이면 시간 제한을 늘리거나, 창이 뜨는 프로그램이면 앞에 'start ' 를 붙여 보세요."
+        ));
+    }
+    if cancelled {
+        return Some("멈춰서 끝냈어요.".into());
+    }
+    match exit {
+        Some(0) => None,
+        // cmd: 명령을 찾지 못함(9009), sh: 127, 실행 권한 없음 126
+        Some(9009) | Some(127) => Some(format!(
+            "명령이나 프로그램을 찾지 못했어요(종료 코드 {}). 이름의 철자와 PATH를 확인하세요. 내장 명령은 cmd(기본)에서, PowerShell 전용 명령은 노트북 설정을 PowerShell로 바꿔야 해요.",
+            exit.unwrap_or(0)
+        )),
+        Some(126) | Some(5) => Some(format!(
+            "실행 권한이 없어요(종료 코드 {}). 관리자 권한이 필요한 명령은 실행할 수 없어요.",
+            exit.unwrap_or(0)
+        )),
+        Some(c) => Some(if out_empty {
+            format!("오류로 끝났어요(종료 코드 {c}). 출력이 없어 이유를 알 수 없어요. 명령의 철자와 인자를 확인하세요.")
+        } else {
+            format!("오류로 끝났어요(종료 코드 {c}). 아래 출력에 이유가 있을 수 있어요.")
+        }),
+        None => Some("종료 코드를 알 수 없이 끝났어요(프로그램이 강제로 닫혔을 수 있어요).".into()),
+    }
+}
+
+/// 폰에 보이는 "승인 기다리는 중" 안내(어디서 무엇을 눌러야 하는지, 창이 숨어 있을 때 어떻게 하는지).
+pub fn approval_message(via: Via, danger: bool) -> String {
+    let who = match via {
+        Via::Laptop => "노트북 화면의 확인 창에서 [실행]을 눌러 주세요",
+        Via::Phone => "이 폰의 지문 승인 창에서 승인해 주세요",
+        Via::Either => {
+            "노트북 화면의 확인 창에서 [실행]을 누르거나 이 폰의 지문 승인 창에서 승인해 주세요"
+        }
+    };
+    let extra = if danger {
+        " 위험해 보이는 명령이라 노트북 확인 창에서 위험 확인 칸도 체크해야 해요."
+    } else {
+        ""
+    };
+    format!(
+        "{who}({LAPTOP_APPROVAL_SECS}초 안에).{extra} 노트북 앱 창이 숨어 있거나 최소화돼 있으면 자동으로 앞으로 나와요. 안 보이면 작업표시줄·트레이의 LinkBridge를 눌러 주세요."
+    )
+}
+
+/// 시작하지 못한 이유(`spawn: NotFound` 같은 코드)를 쉬운 말로.
+pub fn explain_spawn(code: &str) -> String {
+    let kind = code.strip_prefix("spawn: ").unwrap_or(code);
+    let why = match kind {
+        "NotFound" => "프로그램을 찾을 수 없어요(이름 철자·PATH 확인)",
+        "PermissionDenied" => "실행 권한이 없어요",
+        "InvalidInput" | "InvalidData" => "프로그램 이름이나 인자가 올바르지 않아요",
+        _ => "프로그램을 시작하지 못했어요",
+    };
+    format!("{why} [{kind}]")
 }
 
 /// 노트북 화면 쪽 일.
@@ -1035,6 +1201,11 @@ impl CmdService {
             "shell": self.os.shell_supported(),
             "busy": g.pending.is_some() || g.running.is_some(),
             "registered": g.cfg.registered.iter().map(|r| json!({"id": r.id, "name": r.name})).collect::<Vec<_>>(),
+            "quick": if self.os.quick_supported() {
+                QUICK.iter().map(|q| json!({"id": q.0, "name": q.1})).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            },
         });
         drop(g);
         self.send(device, body);
@@ -1174,7 +1345,7 @@ impl CmdService {
         self.send(
             device,
             json!({"req": rq, "status": "approval_wait", "secs": LAPTOP_APPROVAL_SECS,
-                   "message": "노트북(또는 폰 지문)에서 승인을 기다려요.", "danger": danger.is_some()}),
+                   "message": approval_message(via, danger.is_some()), "danger": danger.is_some()}),
         );
         self.ui.attention();
         // 폰 승인: 노트북 확인 창과 동시에 요청한다(먼저 오는 쪽).
@@ -1392,6 +1563,38 @@ impl CmdService {
                     None,
                     Some(SafeAct::Volume(Volume::Mute)),
                 ),
+                "quick" => {
+                    let Some((id, name, act)) =
+                        quick_find(arg).filter(|_| self.os.quick_supported())
+                    else {
+                        self.audit_denied(device, "quick", arg, "없는 빠른 실행 번호");
+                        self.reply_err(
+                            device,
+                            rq,
+                            "not_found",
+                            "이 노트북에 없는 빠른 실행이에요.",
+                        );
+                        return;
+                    };
+                    match *act {
+                        QuickAct::Program(prog, args) => (
+                            format!("quick:{id}"),
+                            (*name).to_string(),
+                            Some(RunPlan::Program {
+                                program: prog.to_string(),
+                                args: args.iter().map(|a| a.to_string()).collect(),
+                                timeout,
+                            }),
+                            None,
+                        ),
+                        QuickAct::Url(u) => (
+                            format!("quick:{id}"),
+                            (*name).to_string(),
+                            None,
+                            Some(SafeAct::OpenUrl(u.to_string())),
+                        ),
+                    }
+                }
                 "registered" => {
                     let Some(r) = registered.iter().find(|r| r.id == arg) else {
                         self.audit_denied(device, "reg", arg, "등록되지 않은 번호");
@@ -1429,7 +1632,9 @@ impl CmdService {
         };
         // 승인 길: 안전형이라도 주소 열기는 늘, 자유형이면 안전형 동작도 모두 승인을 거친다
         // (자유형은 '승인을 받고 실행'이 원칙이라, 안전형 동작이 그 길을 우회하지 못하게 한다).
-        let needs_approval = mode == Mode::Free || job.kind == "safe:open_url";
+        // 빠른 실행(`quick:`)은 노트북이 정해 둔 고정 동작(프로그램 열기·사이트·IP 보기)이라 어느 방식에서도 승인을 묻지 않는다.
+        let needs_approval =
+            (mode == Mode::Free && !job.kind.starts_with("quick:")) || job.kind == "safe:open_url";
         if needs_approval {
             let too_long = job.text.chars().count() > PHONE_DETAIL_CHARS;
             if via == Via::Phone && too_long {
@@ -1479,7 +1684,7 @@ impl CmdService {
             self.send(
                 device,
                 json!({"req": rq, "status": "approval_wait", "secs": LAPTOP_APPROVAL_SECS,
-                       "message": "노트북(또는 폰 지문)에서 승인을 기다려요.", "danger": false}),
+                       "message": approval_message(via, false), "danger": false}),
             );
             self.ui.attention();
             if via != Via::Laptop && !too_long {
@@ -1631,9 +1836,9 @@ impl CmdService {
                         "spawn_failed"
                     };
                     let msg = if e == "elevated" {
-                        "LinkBridge가 관리자 권한으로 실행 중이라 명령을 실행하지 않았어요. 일반 권한으로 다시 켜 주세요."
+                        "LinkBridge가 관리자 권한으로 실행 중이라 명령을 실행하지 않았어요. 일반 권한으로 다시 켜 주세요.".to_string()
                     } else {
-                        "프로그램을 시작하지 못했어요."
+                        explain_spawn(e)
                     };
                     (
                         json!({"req": job.req, "status": "error", "error": code, "message": msg}),
@@ -1642,7 +1847,18 @@ impl CmdService {
                 }
                 None => {
                     let out = clean_output(&o.out, o.truncated);
-                    let res = if o.timed_out {
+                    let timeout_secs = lock(&self.inner).cfg.timeout_secs;
+                    let hint = explain_result(
+                        o.exit,
+                        o.timed_out,
+                        o.cancelled,
+                        o.launched,
+                        out.trim().is_empty(),
+                        timeout_secs,
+                    );
+                    let res = if o.launched {
+                        "프로그램을 띄움".to_string()
+                    } else if o.timed_out {
                         "시간 초과로 끝냄".to_string()
                     } else if o.cancelled {
                         "멈춤".to_string()
@@ -1651,7 +1867,8 @@ impl CmdService {
                     };
                     (
                         json!({"req": job.req, "status": "done", "exit": o.exit, "out": out, "truncated": o.truncated,
-                               "timed_out": o.timed_out, "cancelled": o.cancelled, "ms": t0.elapsed().as_millis() as u64}),
+                               "timed_out": o.timed_out, "cancelled": o.cancelled, "launched": o.launched, "hint": hint,
+                               "ms": t0.elapsed().as_millis() as u64}),
                         res,
                     )
                 }

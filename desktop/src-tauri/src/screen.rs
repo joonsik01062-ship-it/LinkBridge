@@ -178,7 +178,13 @@ impl Backend for OsBackend {
                 };
                 let (dx, dy) = (d("dx"), d("dy"));
                 if dx != 0 || dy != 0 {
-                    lb_os::mouse_move_by(dx, dy);
+                    // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
+                    let dragging = self.held_left.lock().map(|h| *h).unwrap_or(false);
+                    if dragging {
+                        lb_os::mouse_move_rel(dx, dy);
+                    } else {
+                        lb_os::mouse_move_by(dx, dy);
+                    }
                 }
             }
             // 폰 [가운데] 버튼: 눌린 왼쪽 버튼을 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
