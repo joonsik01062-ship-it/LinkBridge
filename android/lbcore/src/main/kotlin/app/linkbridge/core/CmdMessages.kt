@@ -42,7 +42,7 @@ object CmdMessages {
         return obj("req" to Json.Str(req), "kind" to Json.Str("run"), "text" to Json.Str(text.trim())).toBytes()
     }
 
-    val SAFE_ACTIONS = setOf("open_url", "lock", "volume_up", "volume_down", "volume_mute", "registered")
+    val SAFE_ACTIONS = setOf("open_url", "lock", "volume_up", "volume_down", "volume_mute", "registered", "quick")
 
     /** 안전형 동작(내장 동작·등록 번호). 모르는 동작이거나 인자가 길면 null. */
     fun safe(req: String, action: String, arg: String = ""): ByteArray? {
@@ -72,6 +72,14 @@ object CmdMessages {
         val busy: Boolean = false,
         val danger: Boolean = false,
         val registered: List<Reg> = emptyList(),
+        /** 노트북이 정해 둔 빠른 실행 목록(`list` 답). 옛 노트북은 비어 있다. */
+        val quick: List<Reg> = emptyList(),
+        /** 끝난 결과를 풀어 쓴 설명(종료 코드·시간 초과·찾지 못함 등). 없으면 null. */
+        val hint: String? = null,
+        /** 창을 띄우고 계속 도는 프로그램이라 끝을 기다리지 않았다. */
+        val launched: Boolean = false,
+        /** 승인 기다림의 제한 시간(초). */
+        val secs: Int = 0,
     ) {
         /** 이 요청이 끝났는가(더 기다릴 상태가 없다). */
         val terminal get() = status == "done" || status == "error" || status == "cancel_ok"
@@ -85,16 +93,19 @@ object CmdMessages {
         fun s(k: String) = (o[k] as? Json.Str)?.v
         fun b(k: String) = (o[k] as? Json.Bool)?.v ?: false
         val exit = (o["exit"] as? Json.Num)?.text?.toIntOrNull()
-        val regs = ((o["registered"] as? Json.Arr)?.items ?: emptyList()).mapNotNull {
+        fun regList(k: String, max: Int) = ((o[k] as? Json.Arr)?.items ?: emptyList()).mapNotNull {
             val r = it as? Json.Obj ?: return@mapNotNull null
             val id = (r["id"] as? Json.Str)?.v ?: return@mapNotNull null
             Reg(id.take(32), ((r["name"] as? Json.Str)?.v ?: id).take(40))
-        }.take(20)
+        }.take(max)
+        val regs = regList("registered", 20)
         State(
             req = s("req")?.takeIf { validReq(it) },
             status = status, error = s("error"), message = s("message")?.take(300), exit = exit,
             out = (s("out") ?: "").take(9000), truncated = b("truncated"), timedOut = b("timed_out"), cancelled = b("cancelled"),
             ms = (o["ms"] as? Json.Num)?.asU64()?.toLong() ?: 0, mode = s("mode"), via = s("via"), busy = b("busy"), danger = b("danger"), registered = regs,
+            quick = regList("quick", 40), hint = s("hint")?.take(400), launched = b("launched"),
+            secs = (o["secs"] as? Json.Num)?.text?.toDoubleOrNull()?.toInt() ?: 0,
         )
     }.getOrNull()
 
@@ -115,8 +126,18 @@ object CmdMessages {
         "not_found" -> "노트북에 없는 동작이에요."
         "bad_url" -> "열 수 없는 주소예요(http·https만)."
         "unsupported" -> "이 노트북에서는 할 수 없어요."
+        "spawn_failed" -> msg ?: "프로그램을 시작하지 못했어요. 이름의 철자를 확인하세요."
         "too_long", "empty", "multi_line", "bad_chars" -> msg ?: "명령을 보낼 수 없어요."
         else -> msg ?: "실행하지 못했어요."
+    }
+
+    /** 결과 화면 머리글: 끝난 모양(성공·종료 코드·시간 초과·띄움)을 한 줄로. [hint]가 있으면 그것도 보인다. */
+    fun resultHead(exit: Int?, timedOut: Boolean, launched: Boolean): String = when {
+        launched -> "프로그램을 띄웠어요"
+        timedOut -> "시간이 지나 끝냈어요"
+        exit == 0 -> "끝났어요 (종료 코드 0)"
+        exit != null -> "오류로 끝났어요 (종료 코드 $exit)"
+        else -> "끝났어요 (종료 코드를 알 수 없어요)"
     }
 
     /** 폰에 남기는 기록 한 줄(명령 글과 한 줄 결과). 출력은 저장하지 않는다. */

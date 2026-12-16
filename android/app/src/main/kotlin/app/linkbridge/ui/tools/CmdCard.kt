@@ -88,13 +88,18 @@ fun CmdCard() {
         if (run != null) {
             val head = when (run.phase) {
                 CmdClient.Phase.SENDING -> "보내는 중…"
-                CmdClient.Phase.WAITING -> if (run.danger) "위험해 보이는 명령이라 노트북에서 한 번 더 확인해요. 승인을 기다려요…" else run.message
+                CmdClient.Phase.WAITING -> "승인을 기다리는 중… " + run.message
                 CmdClient.Phase.RUNNING -> run.message
-                CmdClient.Phase.DONE -> if (run.timedOut) "시간이 지나 끝냈어요." else "끝났어요 (종료 코드 ${run.exit ?: "?"})"
+                CmdClient.Phase.DONE -> CmdMessages.resultHead(run.exit, run.timedOut, run.launched)
                 CmdClient.Phase.ERROR -> run.message
             }
             Text(run.label.take(120), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
             Text(head, style = MaterialTheme.typography.bodyMedium, color = if (run.phase == CmdClient.Phase.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            // 왜 실패했는지(종료 코드·시간 초과·찾지 못함 등)를 쉬운 말로.
+            if (run.phase == CmdClient.Phase.DONE && !run.hint.isNullOrBlank()) {
+                val bad = !run.launched && run.exit != 0
+                Text(run.hint, style = MaterialTheme.typography.bodySmall, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+            }
             if (run.phase == CmdClient.Phase.DONE) {
                 SelectionContainer {
                     Text(
@@ -106,6 +111,17 @@ fun CmdCard() {
             }
             if (busy) OutlinedButton(onClick = { CmdClient.cancel() }, modifier = Modifier.fillMaxWidth().minTouch()) { Text("취소·멈추기") }
             else TextButton(onClick = { CmdClient.dismiss() }, modifier = Modifier.minTouch()) { Text("결과 닫기") }
+        }
+
+        // 빠른 실행: 노트북이 정해 둔 고정 동작(프로그램 열기·사이트·IP 보기). 쳐서 보낼 필요 없이 눌러서 쓴다. 승인은 묻지 않는다.
+        val quick = info?.quick.orEmpty()
+        if (quick.isNotEmpty()) {
+            Text("빠른 실행 (눌러서 바로)", style = MaterialTheme.typography.titleSmall)
+            FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                quick.forEach { q ->
+                    OutlinedButton(onClick = { CmdClient.safeAction(t.id, "quick", q.id, q.name) }, enabled = !busy, modifier = Modifier.minTouch()) { Text(q.name) }
+                }
+            }
         }
 
         // 안전한 동작(두 방식 모두)

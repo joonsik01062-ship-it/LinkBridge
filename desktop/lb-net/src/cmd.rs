@@ -230,7 +230,29 @@ pub fn normalize_cmd(text: &str) -> String {
         .join(" ")
 }
 
-/// `>`로 파일을 덮어쓰는 모양인가(`>>`·`2>&1`·`>nul`·`>/dev/null`은 제외).
+/// `>` 뒤 대상이 "지금 폴더의 평범한 파일 이름"인가(`echo hi > memo.txt`). 경로(`\\`·`/`·`~`·`..`)·환경 변수·점으로 시작하는 설정 파일·
+/// 실행·설정 확장자(.bat .ps1 .sh .exe .ini .reg …)는 평범하지 않다.
+fn plain_local_name(t: &str) -> bool {
+    if t.is_empty()
+        || t.starts_with('.')
+        || t.chars()
+            .any(|c| matches!(c, '/' | '\\' | '~' | '$' | '%' | ':' | '*' | '?' | '@'))
+    {
+        return false;
+    }
+    const RISKY_EXT: &[&str] = &[
+        "bat", "cmd", "ps1", "psm1", "sh", "bash", "exe", "com", "dll", "sys", "scr", "msi", "lnk",
+        "vbs", "vbe", "js", "jse", "wsf", "hta", "jar", "reg", "ini", "cfg", "conf", "inf", "py",
+        "pl", "rb", "php", "profile", "rc",
+    ];
+    match t.rsplit_once('.') {
+        Some((_, ext)) => !RISKY_EXT.contains(&ext),
+        None => true,
+    }
+}
+
+/// `>`로 파일을 덮어쓰는 모양인가(`>>`·`2>&1`·`>nul`·`>/dev/null`은 제외). 지금 폴더의 평범한 파일 이름(`> memo.txt`)은 위험으로 보지 않는다
+/// (폴더는 사용자 홈이고, 이것까지 막으면 `echo hi > file` 같은 흔한 명령이 매번 위험 표시가 된다). 다른 경로·설정·실행 파일로의 덮어쓰기는 잡는다.
 fn overwrites_file(low: &str) -> bool {
     let b: Vec<char> = low.chars().collect();
     for (i, &c) in b.iter().enumerate() {
@@ -253,6 +275,7 @@ fn overwrites_file(low: &str) -> bool {
                 target.as_str(),
                 "nul" | "$null" | "/dev/null" | "/dev/stderr" | "/dev/stdout"
             )
+            || plain_local_name(&target)
         {
             continue;
         }
@@ -261,14 +284,178 @@ fn overwrites_file(low: &str) -> bool {
     false
 }
 
+/// 인자를 "글자"로만 다루는 명령: 이 명령 뒤의 같은 줄 조각(`echo format c:`, `git commit -m "fix format"`, `man shutdown`)은 위험 단어를 검사하지 않는다.
+/// (`git`은 자기 규칙을 먼저 본다.) 파이프·`&&`·`;` 뒤는 새 명령이라 다시 검사한다.
+const DATA_ARG_CMDS: &[&str] = &[
+    "echo",
+    "type",
+    "cat",
+    "more",
+    "less",
+    "head",
+    "tail",
+    "ls",
+    "dir",
+    "man",
+    "help",
+    "where",
+    "which",
+    "whereis",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "findstr",
+    "write-output",
+    "write-host",
+    "rem",
+    "git",
+    "title",
+    "printf",
+    "ping",
+    "tracert",
+    "nslookup",
+    "get-help",
+    "get-command",
+];
+
+/// 명령 하나(`t`는 경로·확장자를 뗀 소문자 이름)와 같은 줄의 뒤 조각(`rest`)이 위험한가.
+fn danger_token(t: &str, rest: &[&str]) -> Option<&'static str> {
+    let flags = |f: &dyn Fn(&str) -> bool| rest.iter().take(8).any(|a| f(a));
+    match t {
+        "format" | "format-volume" | "diskpart" | "clear-disk" | "cipher" | "bcdedit" | "vssadmin"
+        | "fdisk" | "parted" | "wipefs" | "shred" => {
+            if t == "cipher" && !flags(&|a| a.starts_with("/w")) {
+                return None;
+            }
+            if t == "vssadmin" && !rest.contains(&"delete") {
+                return None;
+            }
+            Some("디스크·복구 지점을 지우거나 포맷할 수 있어요")
+        }
+        t2 if t2.starts_with("mkfs") => Some("디스크를 포맷할 수 있어요"),
+        "del" | "erase" | "rm" | "remove-item" | "ri" | "unlink" | "rmdir" | "rd"
+            if flags(&|a| a.contains('*') || a == "." || a == "/" || a == "~") =>
+        {
+            Some("여러 파일을 한꺼번에 지울 수 있어요(와일드카드)")
+        }
+        "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
+            Some("파일을 통째로 지울 수 있어요(del /s 등)")
+        }
+        "find"
+            if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") =>
+        {
+            Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)")
+        }
+        "git"
+            if (rest.first() == Some(&"clean"))
+                || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
+                || (rest.first() == Some(&"push")
+                    && flags(&|a| a == "--force" || a == "-f" || a.starts_with("--force-"))) =>
+        {
+            Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)")
+        }
+        // 이름만 바꾸거나 옮기는 것은 윈도에서 이미 있는 파일을 덮어쓰지 않는다(move는 묻고, ren·Move-Item은 실패). 덮어쓰기를 강제하거나 와일드카드일 때만.
+        "mv" | "move" | "move-item" | "mi" | "robocopy"
+            if flags(&|a| {
+                matches!(
+                    a,
+                    "/y" | "-f" | "--force" | "-force" | "/mir" | "/purge" | "/move" | "/mov"
+                ) || a.contains('*')
+            }) =>
+        {
+            Some("파일을 강제로 덮어쓰며 옮길 수 있어요(mv -f·move /y·robocopy /mir)")
+        }
+        "schtasks" | "crontab"
+            if flags(&|a| {
+                matches!(
+                    a,
+                    "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e"
+                )
+            }) =>
+        {
+            Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)")
+        }
+        // 파일 내용을 통째로 바꾸는 cmdlet. (New-Item·Add-Content는 새로 만들거나 덧붙이기라 위험으로 보지 않는다.)
+        "set-content" | "out-file" | "clear-content" | "tee"
+            if t != "tee" || !flags(&|a| a == "-a" || a == "--append") =>
+        {
+            Some("파일을 덮어쓰거나 비울 수 있어요")
+        }
+        "rd" | "rmdir" if flags(&|a| a == "/s" || a.starts_with("/s")) => {
+            Some("폴더를 통째로 지울 수 있어요(rd /s)")
+        }
+        "rm" if flags(&|a| {
+            a == "--recursive"
+                || a == "--force"
+                || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('f')))
+        }) =>
+        {
+            Some("파일·폴더를 강제로/통째로 지울 수 있어요(rm -r/-f)")
+        }
+        "remove-item" | "ri" if flags(&|a| a.starts_with("-r")) => {
+            Some("폴더를 통째로 지울 수 있어요(Remove-Item -Recurse)")
+        }
+        "shutdown" | "reboot" | "halt" | "poweroff" | "stop-computer" | "restart-computer" => {
+            Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
+        }
+        "init" if rest.first().is_some_and(|a| matches!(*a, "0" | "6")) => {
+            Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
+        }
+        "reg"
+            if rest
+                .first()
+                .is_some_and(|a| matches!(*a, "delete" | "import" | "load")) =>
+        {
+            Some("레지스트리를 지우거나 바꿀 수 있어요")
+        }
+        "remove-itemproperty" | "remove-item-property" => Some("레지스트리를 지울 수 있어요"),
+        "dd" if flags(&|a| a.starts_with("of=")) => Some("디스크에 직접 쓸 수 있어요(dd)"),
+        "sudo" | "su" | "doas" | "runas" | "pkexec" => Some("관리자 권한을 얻으려는 시도예요"),
+        "takeown" | "icacls" | "chmod" | "chown" | "attrib"
+            if flags(&|a| matches!(a, "/r" | "-r" | "/t" | "-recurse" | "/grant" | "777")) =>
+        {
+            Some("파일 권한·소유자를 대량으로 바꿀 수 있어요")
+        }
+        // `net user`·`net localgroup`만 쓰면 목록 보기다. 이름·옵션이 붙으면 계정을 바꾼다. `net stop`은 서비스를 멈춘다.
+        "net"
+            if (rest.first() == Some(&"stop"))
+                || (rest
+                    .first()
+                    .is_some_and(|a| matches!(*a, "user" | "localgroup"))
+                    && rest.len() >= 2) =>
+        {
+            Some("계정을 바꾸거나 서비스를 멈출 수 있어요")
+        }
+        "sc" if rest
+            .first()
+            .is_some_and(|a| matches!(*a, "delete" | "stop" | "config")) =>
+        {
+            Some("서비스를 지우거나 멈출 수 있어요")
+        }
+        "taskkill" | "pkill" | "killall"
+            if flags(&|a| matches!(a, "/f" | "-9" | "-kill" | "-f")) =>
+        {
+            Some("프로그램을 강제로 끝낼 수 있어요")
+        }
+        "wmic" if rest.iter().any(|a| matches!(*a, "delete" | "call")) => {
+            Some("시스템 개체를 지우거나 호출할 수 있어요")
+        }
+        "invoke-expression" | "iex" => Some("글을 그대로 실행해요(Invoke-Expression)"),
+        "powershell" | "pwsh" if flags(&|a| matches!(a, "-enc" | "-encodedcommand" | "-e")) => {
+            Some("인코딩된 명령은 내용을 알 수 없어요")
+        }
+        _ => None,
+    }
+}
+
 /// 위험해 보이는 명령인가. **과속방지턱일 뿐 샌드박스가 아니다**: 변형·간접 실행(스크립트 파일, 환경 변수, 인코딩된 명령)은 못 막는다.
 /// 걸리면 이유를 돌려주고, 승인 창에서 한 번 더 명시적으로 확인해야 한다.
+///
+/// 줄을 `; & | ( ) { }`로 조각(명령)으로 나눠 조각마다 앞에서부터 본다. `echo`·`git`·`man` 같은 "글자만 다루는" 명령([`DATA_ARG_CMDS`])을 만나면
+/// 그 조각의 나머지는 검사하지 않는다(`echo format`, `git commit -m "fix format"` 같은 오탐 방지).
 pub fn danger_reason(text: &str) -> Option<&'static str> {
     let low = normalize_cmd(text);
-    let toks: Vec<&str> = low
-        .split(|c: char| c.is_whitespace() || ";&|()<>`\"'".contains(c))
-        .filter(|t| !t.is_empty())
-        .collect();
     let base = |t: &str| -> String {
         let name = t.rsplit(['/', '\\']).next().unwrap_or(t);
         name.strip_suffix(".exe")
@@ -277,135 +464,19 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
             .unwrap_or(name)
             .to_string()
     };
-    for (i, raw) in toks.iter().enumerate() {
-        let t = base(raw);
-        let rest = &toks[i + 1..];
-        let flags = |f: &dyn Fn(&str) -> bool| rest.iter().take(8).any(|a| f(a));
-        match t.as_str() {
-            "format" | "format-volume" | "diskpart" | "clear-disk" | "cipher" | "bcdedit"
-            | "vssadmin" | "fdisk" | "parted" | "wipefs" | "shred" => {
-                if t == "cipher" && !flags(&|a| a.starts_with("/w")) {
-                    continue;
-                }
-                if t == "vssadmin" && !rest.contains(&"delete") {
-                    continue;
-                }
-                return Some("디스크·복구 지점을 지우거나 포맷할 수 있어요");
+    for seg in low.split(|c: char| ";&|(){}".contains(c)) {
+        let toks: Vec<&str> = seg
+            .split(|c: char| c.is_whitespace() || "<>`\"'".contains(c))
+            .filter(|t| !t.is_empty())
+            .collect();
+        for (i, raw) in toks.iter().enumerate() {
+            let t = base(raw);
+            if let Some(r) = danger_token(&t, &toks[i + 1..]) {
+                return Some(r);
             }
-            t2 if t2.starts_with("mkfs") => return Some("디스크를 포맷할 수 있어요"),
-            "del" | "erase" | "rm" | "remove-item" | "ri" | "unlink" | "rmdir" | "rd"
-                if flags(&|a| a.contains('*') || a == "." || a == "/" || a == "~") =>
-            {
-                return Some("여러 파일을 한꺼번에 지울 수 있어요(와일드카드)");
+            if DATA_ARG_CMDS.contains(&t.as_str()) {
+                break;
             }
-            "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
-                return Some("파일을 통째로 지울 수 있어요(del /s 등)");
-            }
-            "find"
-                if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") =>
-            {
-                return Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)");
-            }
-            "git"
-                if (rest.first() == Some(&"clean"))
-                    || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
-                    || (rest.first() == Some(&"push")
-                        && flags(&|a| {
-                            a == "--force" || a == "-f" || a.starts_with("--force-")
-                        })) =>
-            {
-                return Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)");
-            }
-            "mv" | "move" | "ren" | "rename" | "robocopy"
-                if t != "robocopy"
-                    || flags(&|a| matches!(a, "/mir" | "/purge" | "/move" | "/mov")) =>
-            {
-                return Some("파일을 옮기거나 덮어쓸 수 있어요(mv/move/copy)");
-            }
-            "schtasks" | "crontab"
-                if flags(&|a| {
-                    matches!(
-                        a,
-                        "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e"
-                    )
-                }) =>
-            {
-                return Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)");
-            }
-            "set-content" | "out-file" | "clear-content" | "add-content" | "new-item" | "tee"
-                if t != "tee" || !flags(&|a| a == "-a" || a == "--append") =>
-            {
-                return Some("파일을 덮어쓰거나 만들 수 있어요");
-            }
-            "rd" | "rmdir" if flags(&|a| a == "/s" || a.starts_with("/s")) => {
-                return Some("폴더를 통째로 지울 수 있어요(rd /s)");
-            }
-            "rm" if flags(&|a| {
-                a == "--recursive"
-                    || a == "--force"
-                    || (a.starts_with('-')
-                        && !a.starts_with("--")
-                        && (a.contains('r') || a.contains('f')))
-            }) =>
-            {
-                return Some("파일·폴더를 강제로/통째로 지울 수 있어요(rm -r/-f)");
-            }
-            "remove-item" | "ri" if flags(&|a| a.starts_with("-r")) => {
-                return Some("폴더를 통째로 지울 수 있어요(Remove-Item -Recurse)")
-            }
-            "shutdown" | "reboot" | "halt" | "poweroff" | "stop-computer" | "restart-computer" => {
-                return Some("컴퓨터를 끄거나 다시 시작할 수 있어요");
-            }
-            "init" if rest.first().is_some_and(|a| matches!(*a, "0" | "6")) => {
-                return Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
-            }
-            "reg"
-                if rest
-                    .first()
-                    .is_some_and(|a| matches!(*a, "delete" | "import" | "load")) =>
-            {
-                return Some("레지스트리를 지우거나 바꿀 수 있어요");
-            }
-            "remove-itemproperty" | "remove-item-property" => {
-                return Some("레지스트리를 지울 수 있어요")
-            }
-            "dd" if flags(&|a| a.starts_with("of=")) => {
-                return Some("디스크에 직접 쓸 수 있어요(dd)")
-            }
-            "sudo" | "su" | "doas" | "runas" | "pkexec" => {
-                return Some("관리자 권한을 얻으려는 시도예요")
-            }
-            "takeown" | "icacls" | "chmod" | "chown" | "attrib"
-                if flags(&|a| matches!(a, "/r" | "-r" | "/t" | "-recurse" | "/grant" | "777")) =>
-            {
-                return Some("파일 권한·소유자를 대량으로 바꿀 수 있어요");
-            }
-            "net"
-                if rest
-                    .first()
-                    .is_some_and(|a| matches!(*a, "user" | "localgroup" | "stop")) =>
-            {
-                return Some("계정을 바꾸거나 서비스를 멈출 수 있어요");
-            }
-            "sc" if rest
-                .first()
-                .is_some_and(|a| matches!(*a, "delete" | "stop" | "config")) =>
-            {
-                return Some("서비스를 지우거나 멈출 수 있어요")
-            }
-            "taskkill" | "pkill" | "killall"
-                if flags(&|a| matches!(a, "/f" | "-9" | "-kill" | "-f")) =>
-            {
-                return Some("프로그램을 강제로 끝낼 수 있어요");
-            }
-            "wmic" if rest.iter().any(|a| matches!(*a, "delete" | "call")) => {
-                return Some("시스템 개체를 지우거나 호출할 수 있어요")
-            }
-            "invoke-expression" | "iex" => return Some("글을 그대로 실행해요(Invoke-Expression)"),
-            "powershell" | "pwsh" if flags(&|a| matches!(a, "-enc" | "-encodedcommand" | "-e")) => {
-                return Some("인코딩된 명령은 내용을 알 수 없어요");
-            }
-            _ => {}
         }
     }
     // 내려받아 바로 실행하는 모양: `curl ... | sh`, `iwr ... | iex`
@@ -503,6 +574,8 @@ pub struct RunOut {
     pub truncated: bool,
     pub timed_out: bool,
     pub cancelled: bool,
+    /// 창을 띄우고 계속 도는 프로그램이라 끝을 기다리지 않고 넘어갔다(종료 코드 없음).
+    pub launched: bool,
     /// 시작하지 못한 이유 코드(`elevated`·`spawn…`).
     pub error: Option<String>,
 }
@@ -523,6 +596,10 @@ pub trait CmdOs: Send + Sync {
     }
     /// 계획을 실행하고 끝날 때까지 기다린다. `cancel`이 참이 되면 끝낸다.
     fn run(&self, plan: &RunPlan, cancel: &AtomicBool) -> RunOut;
+    /// [`QUICK`] 목록을 쓸 수 있는 노트북인가(윈도). 시험용 가짜는 기본 참.
+    fn quick_supported(&self) -> bool {
+        true
+    }
     fn open_url(&self, url: &str) -> bool;
     fn lock_screen(&self) -> bool;
     fn volume(&self, v: Volume) -> bool;
@@ -535,6 +612,139 @@ pub trait CmdOs: Send + Sync {
     }
     fn audit_append(&self, _line: &str) {}
     fn audit_clear(&self) {}
+}
+
+/// 폰의 [빠른 실행]에 보이는, 노트북에 미리 정해 둔 동작(폰은 번호만 보내고 프로그램·인자를 바꿀 수 없다).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuickAct {
+    /// 프로그램과 고정 인자(셸 없음).
+    Program(&'static str, &'static [&'static str]),
+    /// 기본 브라우저로 열 고정 주소.
+    Url(&'static str),
+}
+
+/// 빠른 실행 목록(번호, 폰에 보일 이름, 동작). **윈도 노트북용**이다. 고정된 안전한 동작(프로그램 열기·사이트 열기·내 IP 보기)만 있고 승인 없이 실행된다.
+pub const QUICK: &[(&str, &str, QuickAct)] = &[
+    ("notepad", "메모장", QuickAct::Program("notepad", &[])),
+    ("calc", "계산기", QuickAct::Program("calc", &[])),
+    ("explorer", "탐색기", QuickAct::Program("explorer", &[])),
+    (
+        "downloads",
+        "다운로드 폴더",
+        QuickAct::Program("explorer", &["shell:Downloads"]),
+    ),
+    ("paint", "그림판", QuickAct::Program("mspaint", &[])),
+    (
+        "snip",
+        "화면 캡처(캡처 도구)",
+        QuickAct::Program("explorer", &["ms-screenclip:"]),
+    ),
+    (
+        "desktop",
+        "바탕화면 보기",
+        QuickAct::Program(
+            "explorer",
+            &["shell:::{3080F90D-D7AD-11D9-BD98-0000595050DC}"],
+        ),
+    ),
+    ("taskmgr", "작업 관리자", QuickAct::Program("taskmgr", &[])),
+    (
+        "settings",
+        "Windows 설정",
+        QuickAct::Program("explorer", &["ms-settings:"]),
+    ),
+    ("ip", "내 IP 보기", QuickAct::Program("ipconfig", &[])),
+    (
+        "naver",
+        "네이버 열기",
+        QuickAct::Url("https://www.naver.com"),
+    ),
+    (
+        "google",
+        "구글 열기",
+        QuickAct::Url("https://www.google.com"),
+    ),
+    (
+        "youtube",
+        "유튜브 열기",
+        QuickAct::Url("https://www.youtube.com"),
+    ),
+];
+
+/// 빠른 실행 번호로 동작을 찾는다.
+pub fn quick_find(id: &str) -> Option<&'static (&'static str, &'static str, QuickAct)> {
+    QUICK.iter().find(|q| q.0 == id)
+}
+
+/// 끝난 명령의 결과를 쉬운 말로 풀어 준다(종료 코드·출력 유무·시간 초과 이유). 성공(종료 코드 0)이면 `None`.
+pub fn explain_result(
+    exit: Option<i32>,
+    timed_out: bool,
+    cancelled: bool,
+    launched: bool,
+    out_empty: bool,
+    timeout_secs: u64,
+) -> Option<String> {
+    if launched {
+        return Some("프로그램을 띄웠어요. 2초 넘게 아무 출력 없이 도는 프로그램은 창을 연 것으로 보고 기다리지 않아요(끝났는지는 알 수 없어요).".into());
+    }
+    if timed_out {
+        return Some(format!(
+            "{timeout_secs}초 안에 끝나지 않아 멈췄어요. 계속 도는 명령이면 시간 제한을 늘리거나, 창이 뜨는 프로그램이면 앞에 'start ' 를 붙여 보세요."
+        ));
+    }
+    if cancelled {
+        return Some("멈춰서 끝냈어요.".into());
+    }
+    match exit {
+        Some(0) => None,
+        // cmd: 명령을 찾지 못함(9009), sh: 127, 실행 권한 없음 126
+        Some(9009) | Some(127) => Some(format!(
+            "명령이나 프로그램을 찾지 못했어요(종료 코드 {}). 이름의 철자와 PATH를 확인하세요. 내장 명령은 cmd(기본)에서, PowerShell 전용 명령은 노트북 설정을 PowerShell로 바꿔야 해요.",
+            exit.unwrap_or(0)
+        )),
+        Some(126) | Some(5) => Some(format!(
+            "실행 권한이 없어요(종료 코드 {}). 관리자 권한이 필요한 명령은 실행할 수 없어요.",
+            exit.unwrap_or(0)
+        )),
+        Some(c) => Some(if out_empty {
+            format!("오류로 끝났어요(종료 코드 {c}). 출력이 없어 이유를 알 수 없어요. 명령의 철자와 인자를 확인하세요.")
+        } else {
+            format!("오류로 끝났어요(종료 코드 {c}). 아래 출력에 이유가 있을 수 있어요.")
+        }),
+        None => Some("종료 코드를 알 수 없이 끝났어요(프로그램이 강제로 닫혔을 수 있어요).".into()),
+    }
+}
+
+/// 폰에 보이는 "승인 기다리는 중" 안내(어디서 무엇을 눌러야 하는지, 창이 숨어 있을 때 어떻게 하는지).
+pub fn approval_message(via: Via, danger: bool) -> String {
+    let who = match via {
+        Via::Laptop => "노트북 화면의 확인 창에서 [실행]을 눌러 주세요",
+        Via::Phone => "이 폰의 지문 승인 창에서 승인해 주세요",
+        Via::Either => {
+            "노트북 화면의 확인 창에서 [실행]을 누르거나 이 폰의 지문 승인 창에서 승인해 주세요"
+        }
+    };
+    let extra = if danger {
+        " 위험해 보이는 명령이라 노트북 확인 창에서 위험 확인 칸도 체크해야 해요."
+    } else {
+        ""
+    };
+    format!(
+        "{who}({LAPTOP_APPROVAL_SECS}초 안에).{extra} 노트북 앱 창이 숨어 있거나 최소화돼 있으면 자동으로 앞으로 나와요. 안 보이면 작업표시줄·트레이의 LinkBridge를 눌러 주세요."
+    )
+}
+
+/// 시작하지 못한 이유(`spawn: NotFound` 같은 코드)를 쉬운 말로.
+pub fn explain_spawn(code: &str) -> String {
+    let kind = code.strip_prefix("spawn: ").unwrap_or(code);
+    let why = match kind {
+        "NotFound" => "프로그램을 찾을 수 없어요(이름 철자·PATH 확인)",
+        "PermissionDenied" => "실행 권한이 없어요",
+        "InvalidInput" | "InvalidData" => "프로그램 이름이나 인자가 올바르지 않아요",
+        _ => "프로그램을 시작하지 못했어요",
+    };
+    format!("{why} [{kind}]")
 }
 
 /// 노트북 화면 쪽 일.
@@ -991,6 +1201,11 @@ impl CmdService {
             "shell": self.os.shell_supported(),
             "busy": g.pending.is_some() || g.running.is_some(),
             "registered": g.cfg.registered.iter().map(|r| json!({"id": r.id, "name": r.name})).collect::<Vec<_>>(),
+            "quick": if self.os.quick_supported() {
+                QUICK.iter().map(|q| json!({"id": q.0, "name": q.1})).collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            },
         });
         drop(g);
         self.send(device, body);
@@ -1130,7 +1345,7 @@ impl CmdService {
         self.send(
             device,
             json!({"req": rq, "status": "approval_wait", "secs": LAPTOP_APPROVAL_SECS,
-                   "message": "노트북(또는 폰 지문)에서 승인을 기다려요.", "danger": danger.is_some()}),
+                   "message": approval_message(via, danger.is_some()), "danger": danger.is_some()}),
         );
         self.ui.attention();
         // 폰 승인: 노트북 확인 창과 동시에 요청한다(먼저 오는 쪽).
@@ -1348,6 +1563,38 @@ impl CmdService {
                     None,
                     Some(SafeAct::Volume(Volume::Mute)),
                 ),
+                "quick" => {
+                    let Some((id, name, act)) =
+                        quick_find(arg).filter(|_| self.os.quick_supported())
+                    else {
+                        self.audit_denied(device, "quick", arg, "없는 빠른 실행 번호");
+                        self.reply_err(
+                            device,
+                            rq,
+                            "not_found",
+                            "이 노트북에 없는 빠른 실행이에요.",
+                        );
+                        return;
+                    };
+                    match *act {
+                        QuickAct::Program(prog, args) => (
+                            format!("quick:{id}"),
+                            (*name).to_string(),
+                            Some(RunPlan::Program {
+                                program: prog.to_string(),
+                                args: args.iter().map(|a| a.to_string()).collect(),
+                                timeout,
+                            }),
+                            None,
+                        ),
+                        QuickAct::Url(u) => (
+                            format!("quick:{id}"),
+                            (*name).to_string(),
+                            None,
+                            Some(SafeAct::OpenUrl(u.to_string())),
+                        ),
+                    }
+                }
                 "registered" => {
                     let Some(r) = registered.iter().find(|r| r.id == arg) else {
                         self.audit_denied(device, "reg", arg, "등록되지 않은 번호");
@@ -1385,7 +1632,9 @@ impl CmdService {
         };
         // 승인 길: 안전형이라도 주소 열기는 늘, 자유형이면 안전형 동작도 모두 승인을 거친다
         // (자유형은 '승인을 받고 실행'이 원칙이라, 안전형 동작이 그 길을 우회하지 못하게 한다).
-        let needs_approval = mode == Mode::Free || job.kind == "safe:open_url";
+        // 빠른 실행(`quick:`)은 노트북이 정해 둔 고정 동작(프로그램 열기·사이트·IP 보기)이라 어느 방식에서도 승인을 묻지 않는다.
+        let needs_approval =
+            (mode == Mode::Free && !job.kind.starts_with("quick:")) || job.kind == "safe:open_url";
         if needs_approval {
             let too_long = job.text.chars().count() > PHONE_DETAIL_CHARS;
             if via == Via::Phone && too_long {
@@ -1435,7 +1684,7 @@ impl CmdService {
             self.send(
                 device,
                 json!({"req": rq, "status": "approval_wait", "secs": LAPTOP_APPROVAL_SECS,
-                       "message": "노트북(또는 폰 지문)에서 승인을 기다려요.", "danger": false}),
+                       "message": approval_message(via, false), "danger": false}),
             );
             self.ui.attention();
             if via != Via::Laptop && !too_long {
@@ -1587,9 +1836,9 @@ impl CmdService {
                         "spawn_failed"
                     };
                     let msg = if e == "elevated" {
-                        "LinkBridge가 관리자 권한으로 실행 중이라 명령을 실행하지 않았어요. 일반 권한으로 다시 켜 주세요."
+                        "LinkBridge가 관리자 권한으로 실행 중이라 명령을 실행하지 않았어요. 일반 권한으로 다시 켜 주세요.".to_string()
                     } else {
-                        "프로그램을 시작하지 못했어요."
+                        explain_spawn(e)
                     };
                     (
                         json!({"req": job.req, "status": "error", "error": code, "message": msg}),
@@ -1598,7 +1847,18 @@ impl CmdService {
                 }
                 None => {
                     let out = clean_output(&o.out, o.truncated);
-                    let res = if o.timed_out {
+                    let timeout_secs = lock(&self.inner).cfg.timeout_secs;
+                    let hint = explain_result(
+                        o.exit,
+                        o.timed_out,
+                        o.cancelled,
+                        o.launched,
+                        out.trim().is_empty(),
+                        timeout_secs,
+                    );
+                    let res = if o.launched {
+                        "프로그램을 띄움".to_string()
+                    } else if o.timed_out {
                         "시간 초과로 끝냄".to_string()
                     } else if o.cancelled {
                         "멈춤".to_string()
@@ -1607,7 +1867,8 @@ impl CmdService {
                     };
                     (
                         json!({"req": job.req, "status": "done", "exit": o.exit, "out": out, "truncated": o.truncated,
-                               "timed_out": o.timed_out, "cancelled": o.cancelled, "ms": t0.elapsed().as_millis() as u64}),
+                               "timed_out": o.timed_out, "cancelled": o.cancelled, "launched": o.launched, "hint": hint,
+                               "ms": t0.elapsed().as_millis() as u64}),
                         res,
                     )
                 }

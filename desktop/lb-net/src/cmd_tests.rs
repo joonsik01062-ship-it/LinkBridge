@@ -280,6 +280,33 @@ fn registered_validation() {
 }
 
 #[test]
+fn redirect_target_rules() {
+    // 지금 폴더의 평범한 파일 이름만 허용. 경로·설정·실행 파일·점 파일은 위험.
+    for ok in [
+        "echo a > memo.txt",
+        "echo a>out",
+        "dir > list.csv",
+        "echo a > a.log",
+    ] {
+        assert!(danger_reason(ok).is_none(), "{ok}");
+    }
+    for bad in [
+        "echo a > run.bat",
+        "echo a > x.ps1",
+        "echo a > ..\\x.txt",
+        "echo a > c:\\x.txt",
+        "echo a > %userprofile%\\x.txt",
+        "echo a > $HOME/x",
+        "echo a > .bashrc",
+        "echo a > ~/x",
+        "echo a > setup.exe",
+        "echo a > hosts.ini",
+    ] {
+        assert!(danger_reason(bad).is_some(), "{bad}");
+    }
+}
+
+#[test]
 fn danger_patterns_are_flagged_and_plain_commands_are_not() {
     for c in [
         "format c:",
@@ -313,8 +340,16 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "git clean -fdx",
         "git reset --hard HEAD~3",
         "git push --force origin main",
-        "mv a.txt b.txt",
+        "mv -f a.txt b.txt",
+        "mv * backup",
         "move /y a b",
+        "robocopy a b /mir",
+        "cmd /c shutdown /s /t 0",
+        "for %i in (1) do del /q x",
+        "powershell -Command \"Get-ChildItem | ForEach-Object { Remove-Item -Recurse $_ }\"",
+        "echo ok & rd /s /q C:\\x",
+        "net user bob pw /add",
+        "net stop spooler",
         "schtasks /create /tn x /tr calc",
         "echo hi > C:\\Users\\a\\notes.txt",
         "echo pwn>~/.bashrc",
@@ -337,6 +372,35 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "ping x 2>&1",
         "git log --oneline",
         "echo a > /dev/null",
+        // 오탐이던 것들(평범한 파일 이름으로의 리디렉션, 이름 바꾸기·옮기기, 글자만 다루는 명령의 인자)
+        "echo hello > file",
+        "echo hello > file.txt",
+        "dir > out.txt",
+        "ipconfig /all > net.log",
+        "echo \"1 > 2\"",
+        "mv a.txt b.txt",
+        "move a.txt b.txt",
+        "ren a.txt b.txt",
+        "rename a.txt b.txt",
+        "Move-Item a.txt b.txt",
+        "new-item notes.txt -ItemType File",
+        "add-content log.txt hello",
+        "echo format c:",
+        "echo rm -rf /",
+        "git commit -m \"fix format of shutdown message\"",
+        "man shutdown",
+        "help format",
+        "where shutdown",
+        "type shutdown.txt",
+        "findstr reboot log.txt",
+        "grep -r shutdown .",
+        "net user",
+        "net localgroup",
+        "start notepad",
+        "start \"\" https://example.com",
+        "cmd /c dir",
+        "explorer .",
+        "calc",
     ] {
         assert!(danger_reason(c).is_none(), "평범한 명령: {c}");
     }
@@ -987,8 +1051,8 @@ fn list_reports_mode_and_registered_ids_only() {
         json!([{"id": "notes", "name": "이름 notes"}])
     );
     assert!(
-        !m.to_string().contains("notepad"),
-        "프로그램 경로는 폰에 알리지 않는다"
+        !m.to_string().contains("a.txt") && m["registered"][0].get("program").is_none(),
+        "프로그램 경로·인자는 폰에 알리지 않는다"
     );
 }
 
@@ -1024,4 +1088,136 @@ fn msgtype_numbers_are_stable() {
     assert_eq!(MsgType::CmdState.as_u16(), 0x0D02);
     assert_eq!(MsgType::from_u16(0x0D01), Some(MsgType::CmdReq));
     assert_eq!(MsgType::from_u16(0x0D02), Some(MsgType::CmdState));
+}
+
+// ───────── 빠른 실행 · 결과 설명 ─────────
+
+#[test]
+fn list_reports_quick_items_with_ids_and_names_only() {
+    let r = rig(Mode::Free, Via::Laptop);
+    r.svc
+        .handle("d1", &json!({"req": "req00001", "kind": "list"}));
+    let l = r.cap.last();
+    let q = l["quick"].as_array().expect("quick 목록");
+    assert!(q
+        .iter()
+        .any(|i| i["id"] == "notepad" && i["name"] == "메모장"));
+    assert!(q.iter().all(|i| i.as_object().unwrap().len() == 2));
+}
+
+#[test]
+fn quick_program_runs_without_approval_in_both_modes_with_fixed_args() {
+    for mode in [Mode::Free, Mode::Safe] {
+        let r = rig(mode, Via::Laptop);
+        safe_req(&r, "req00001", "quick", "snip");
+        assert_eq!(r.cap.statuses("req00001"), ["running", "done"]);
+        let runs = lock(&r.os.runs).clone();
+        assert_eq!(runs.len(), 1);
+        match &runs[0] {
+            RunPlan::Program { program, args, .. } => {
+                assert_eq!(program, "explorer");
+                assert_eq!(args, &["ms-screenclip:".to_string()]);
+            }
+            other => panic!("셸 없이 프로그램이어야 한다: {other:?}"),
+        }
+        assert!(r.svc.view().pending.is_none());
+    }
+}
+
+#[test]
+fn quick_site_opens_a_fixed_url_without_approval_and_unknown_id_is_refused() {
+    let r = rig(Mode::Free, Via::Laptop);
+    safe_req(&r, "req00001", "quick", "naver");
+    assert_eq!(*lock(&r.os.urls), ["https://www.naver.com"]);
+    // 폰이 인자로 다른 주소·프로그램을 끼워 넣을 수 없다: 번호가 목록에 없으면 거절.
+    safe_req(&r, "req00002", "quick", "https://evil.example");
+    safe_req(&r, "req00003", "quick", "notepad; calc");
+    safe_req(&r, "req00004", "quick", "");
+    for id in ["req00002", "req00003", "req00004"] {
+        assert_eq!(r.cap.statuses(id), ["error:not_found"], "{id}");
+    }
+    assert_eq!(lock(&r.os.urls).len(), 1);
+    assert_eq!(lock(&r.os.runs).len(), 0);
+}
+
+#[test]
+fn quick_ids_are_unique_and_args_never_contain_user_input() {
+    let mut seen = std::collections::HashSet::new();
+    for (id, name, act) in QUICK {
+        assert!(seen.insert(*id), "중복 번호 {id}");
+        assert!(!name.is_empty());
+        if let QuickAct::Url(u) = act {
+            assert!(valid_url(u), "{u}");
+        }
+    }
+}
+
+#[test]
+fn explain_result_gives_a_reason_for_each_failure_kind() {
+    assert!(explain_result(Some(0), false, false, false, false, 30).is_none());
+    let t = explain_result(None, true, false, false, true, 30).unwrap();
+    assert!(t.contains("30초") && t.contains("start"), "{t}");
+    assert!(explain_result(Some(9009), false, false, false, true, 30)
+        .unwrap()
+        .contains("찾지 못했어요"));
+    assert!(explain_result(Some(127), false, false, false, true, 30)
+        .unwrap()
+        .contains("찾지 못했어요"));
+    let e = explain_result(Some(1), false, false, false, true, 30).unwrap();
+    assert!(
+        e.contains("종료 코드 1") && e.contains("출력이 없어"),
+        "{e}"
+    );
+    let e = explain_result(Some(1), false, false, false, false, 30).unwrap();
+    assert!(e.contains("아래 출력"), "{e}");
+    assert!(explain_result(None, false, true, false, true, 30)
+        .unwrap()
+        .contains("멈춰서"));
+    assert!(explain_result(None, false, false, true, true, 30)
+        .unwrap()
+        .contains("띄웠어요"));
+    assert!(explain_result(None, false, false, false, true, 30).is_some());
+}
+
+#[test]
+fn explain_spawn_maps_error_kinds() {
+    assert!(explain_spawn("spawn: NotFound").contains("찾을 수 없어요"));
+    assert!(explain_spawn("spawn: PermissionDenied").contains("권한"));
+    assert!(explain_spawn("spawn: Other").contains("시작하지 못했어요"));
+}
+
+#[test]
+fn approval_message_says_where_to_click_and_what_if_the_window_is_hidden() {
+    let m = approval_message(Via::Either, false);
+    assert!(
+        m.contains("[실행]") && m.contains("지문") && m.contains("작업표시줄"),
+        "{m}"
+    );
+    assert!(approval_message(Via::Laptop, true).contains("위험 확인 칸"));
+    assert!(!approval_message(Via::Laptop, false).contains("지문"));
+}
+
+#[test]
+fn done_message_carries_the_hint_and_launched_flag() {
+    let r = rig(Mode::Free, Via::Laptop);
+    *lock(&r.os.result) = RunOut {
+        exit: Some(9009),
+        out: Vec::new(),
+        ..RunOut::default()
+    };
+    run_req(&r, "req00001", "nosuchcommand");
+    r.svc.laptop_decide("req00001", true, false).unwrap();
+    let d = r.cap.last();
+    assert_eq!(d["status"], "done");
+    assert_eq!(d["exit"], 9009);
+    assert!(d["hint"].as_str().unwrap().contains("찾지 못했어요"));
+    *lock(&r.os.result) = RunOut {
+        launched: true,
+        ..RunOut::default()
+    };
+    run_req(&r, "req00002", "notepad");
+    r.svc.laptop_decide("req00002", true, false).unwrap();
+    let d = r.cap.last();
+    assert_eq!(d["launched"], true);
+    assert!(d["hint"].as_str().unwrap().contains("띄웠어요"));
 }

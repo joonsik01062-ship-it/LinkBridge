@@ -16,6 +16,8 @@ class AirMouse(ctx: Context, private val rotation: () -> Int, private val send: 
     private val gyro: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     val available: Boolean get() = gyro != null
     var gain = 1f
+    /** 위아래 방향 뒤집기(가로로 쓸 때 방향이 반대로 느껴지면 켠다). */
+    var invertY = false
     var running = false; private set
     private var lastTs = 0L
     private var remX = 0f; private var remY = 0f
@@ -25,6 +27,9 @@ class AirMouse(ctx: Context, private val rotation: () -> Int, private val send: 
         lastTs = 0L; remX = 0f; remY = 0f
         running = sm?.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME) == true
     }
+
+    /** 남은 소수 이동을 버린다([가운데]·화면 복귀 때). */
+    fun resetRemainder() { remX = 0f; remY = 0f }
 
     fun stop() {
         if (!running) return
@@ -38,7 +43,7 @@ class AirMouse(ctx: Context, private val rotation: () -> Int, private val send: 
         lastTs = e.timestamp
         if (last == 0L) return
         val dt = (e.timestamp - last) / 1_000_000_000f
-        val (dx, dy) = AirMouseMath.delta(e.values[0], e.values[1], e.values[2], rotation(), dt, gain)
+        val (dx, dy) = AirMouseMath.delta(e.values[0], e.values[1], e.values[2], rotation(), dt, gain, invertY)
         val fx = remX + dx; val fy = remY + dy
         val ix = fx.roundToInt(); val iy = fy.roundToInt()
         remX = fx - ix; remY = fy - iy

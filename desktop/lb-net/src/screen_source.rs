@@ -3,6 +3,7 @@
 //!
 //! 규칙: 한 번에 세션 하나(`busy`), 내 등록 기기의 요청만(`FrameHandler`가 등록된 기기에서만 불린다), 사용자가 기능을 끄면 `disabled`.
 //! 입력은 `control_granted`일 때만, 초당 240개 이하, 한 번에 32개 이하. 영상·입력 내용은 로그에 남기지 않는다.
+use crate::input_gate::{self, StaleGate};
 use crate::link::FrameHandler;
 use crate::screen_ack::{self, hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
@@ -82,6 +83,10 @@ pub trait Sink: Send + Sync {
     fn backlog(&self) -> usize {
         0
     }
+    /// 그 기기와 지금 연결돼 있는가(끊긴 기기의 세션을 정리하는 데 쓴다). 모르면 참.
+    fn connected(&self, _device_id: &str) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -106,6 +111,8 @@ struct Session {
     t0: Instant,
     /// 마지막으로 조작 입력을 받은 시각(세션 시작 후 ms + 1, 0이면 없음). 입력 직후에는 정지 화면 생략을 하지 않는다(커서·작은 변화가 줄인 화면에서 묻히지 않게).
     touched: Arc<AtomicU64>,
+    /// 폰이 보낸 조작 묶음의 늦음·순서 판정.
+    gate: StaleGate,
 }
 
 /// 협상된 지연 줄이기 기능(규격 2.40).
@@ -250,6 +257,17 @@ impl ScreenSourceService {
             timing: cursor_ok && v.get("perf").and_then(Value::as_bool) == Some(true),
         };
         let mut g = lock(&self.cur);
+        // 같은 폰이 다시 시작을 요청했거나 앞 세션의 폰과 연결이 끊겼으면 앞 세션을 정리하고 이어받는다
+        // (연결이 끊겼다 이어진 뒤 '이미 사용 중'에 갇혀 조작이 안 되는 것 방지).
+        if let Some(old_dev) = g.as_ref().map(|s| s.device_id.clone()) {
+            if old_dev.eq_ignore_ascii_case(device) || !self.sink.connected(&old_dev) {
+                if let Some(old) = g.take() {
+                    old.stop.store(true, Ordering::Relaxed);
+                }
+                self.backend.release_all();
+                self.sink.set_fast(false);
+            }
+        }
         if g.is_some() {
             drop(g);
             return self.reject(device, &sid_s, "busy");
@@ -301,6 +319,7 @@ impl ScreenSourceService {
             flow: flow.clone(),
             t0,
             touched: touched.clone(),
+            gate: StaleGate::new(),
         });
         drop(g);
         self.sink.send_ctl(
@@ -595,15 +614,20 @@ impl ScreenSourceService {
             return; // 조작을 허용하지 않은 세션: 오류도 보내지 않고 무시
         }
         let now = Instant::now();
+        let arrival = s.t0.elapsed().as_millis() as u64;
+        let ts = v.get("ts").and_then(Value::as_u64);
+        let seq = v.get("seq").and_then(Value::as_u64);
+        let verdict = s.gate.admit(arrival, ts, seq);
+        // 늦은 묶음의 이동·스크롤은 버리고(커서가 뒤늦게 튀지 않게), 남은 상대 이동은 합쳐 한도 안으로 자른다.
+        let all: Vec<Value> = events.iter().take(MAX_EVENTS).cloned().collect();
+        let events = input_gate::filter_batch(&all, verdict);
         s.recent
             .retain(|t| now.duration_since(*t) < Duration::from_secs(1));
         let mut room = MAX_EVENTS_PER_SEC.saturating_sub(s.recent.len());
         // 버튼·키를 놓는 이벤트와 버튼 이벤트는 속도 제한에 걸려도 버리지 않는다(눌린 채 남는 것 방지).
-        let mut pass: Vec<&Value> = Vec::new();
-        for ev in events.iter().take(MAX_EVENTS) {
-            let critical = ev.get("k").and_then(Value::as_str) == Some("btn")
-                || ev.get("a").and_then(Value::as_str) == Some("up");
-            if critical {
+        let mut pass: Vec<Value> = Vec::new();
+        for ev in events {
+            if input_gate::critical(&ev) {
                 pass.push(ev);
             } else if room > 0 {
                 room -= 1;
@@ -616,8 +640,20 @@ impl ScreenSourceService {
                 .store(s.t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
         }
         drop(g);
-        for ev in pass {
+        for ev in &pass {
             self.backend.inject(ev);
+        }
+    }
+
+    /// 앞 세션의 폰과 연결이 끊겼으면 세션을 정리하고 눌린 버튼을 놓는다(주기적으로 불러 준다). 정리했으면 `true`.
+    pub fn check_link(&self) -> bool {
+        let dev = lock(&self.cur).as_ref().map(|s| s.device_id.clone());
+        match dev {
+            Some(d) if !self.sink.connected(&d) => {
+                self.device_gone(&d);
+                true
+            }
+            _ => false,
         }
     }
 }
@@ -759,6 +795,7 @@ mod tests {
     struct FakeBackend {
         grabs: Arc<Mutex<u32>>,
         injected: Mutex<Vec<Value>>,
+        released: Mutex<Vec<()>>,
         inject_ok: bool,
         open_ok: bool,
     }
@@ -776,6 +813,9 @@ mod tests {
         fn can_inject(&self) -> bool {
             self.inject_ok
         }
+        fn release_all(&self) {
+            lock(&self.released).push(());
+        }
     }
     #[derive(Default)]
     struct FakeSink {
@@ -783,8 +823,13 @@ mod tests {
         data: Mutex<Vec<Vec<u8>>>,
         fast: Mutex<Vec<bool>>,
         fail_data: AtomicBool,
+        /// 참이면 연결이 끊긴 것으로 답한다.
+        gone: AtomicBool,
     }
     impl Sink for FakeSink {
+        fn connected(&self, _d: &str) -> bool {
+            !self.gone.load(Ordering::Relaxed)
+        }
         fn send_ctl(&self, _d: &str, t: MsgType, m: Message) -> bool {
             if let Message::Other(_, v) = m {
                 lock(&self.ctl).push((t, v));
@@ -813,6 +858,7 @@ mod tests {
         let b = Arc::new(FakeBackend {
             grabs: Arc::new(Mutex::new(0)),
             injected: Mutex::new(vec![]),
+            released: Mutex::new(vec![]),
             inject_ok,
             open_ok,
         });
@@ -919,15 +965,117 @@ mod tests {
         assert!(!h.0.view().active);
     }
 
+    const SID2: &str = "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22";
+
+    fn video_less(sid: &str) -> Value {
+        json!({"session_id": sid, "control": true, "video": false})
+    }
+
+    #[test]
+    fn same_phone_restart_takes_over_a_stuck_session_and_releases_buttons() {
+        let (h, b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        send(&h, MsgType::ScreenStartRequest, video_less(SID2));
+        let last = lock(&s.ctl).last().unwrap().1.clone();
+        assert_eq!(last["session_id"], SID2);
+        assert_eq!(last["accept"], true, "같은 폰의 새 요청은 이어받는다");
+        assert_eq!(lock(&b.released).len(), 1);
+        // 옛 세션 번호의 조작은 무시, 새 세션 번호는 통과.
+        let ev = json!({"k": "rel", "dx": 1, "dy": 1});
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev]}),
+        );
+        assert!(lock(&b.injected).is_empty());
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID2, "seq": 1, "events": [ev]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 1);
+    }
+
+    #[test]
+    fn other_phone_can_start_once_the_old_one_is_disconnected() {
+        let (h, _b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        s.gone.store(true, Ordering::Relaxed);
+        let other = "99999999-2222-4333-8444-555555555555";
+        let m = msg(MsgType::ScreenStartRequest, video_less(SID2));
+        h.on_frame(other, MsgType::ScreenStartRequest, Flags::control(), 2, &m);
+        assert_eq!(lock(&s.ctl).last().unwrap().1["accept"], true);
+    }
+
+    #[test]
+    fn check_link_ends_a_session_whose_phone_is_gone() {
+        let (h, b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        assert!(!h.0.check_link());
+        assert!(h.0.view().active);
+        s.gone.store(true, Ordering::Relaxed);
+        assert!(h.0.check_link());
+        assert!(!h.0.view().active);
+        assert_eq!(lock(&b.released).len(), 1);
+    }
+
+    #[test]
+    fn late_move_batches_are_dropped_but_button_up_is_kept() {
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        let mv = json!({"k": "rel", "dx": 9, "dy": 9});
+        let up = json!({"k": "btn", "b": "l", "a": "up"});
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "ts": 1000, "events": [mv]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 1);
+        std::thread::sleep(Duration::from_millis(220));
+        // 폰은 220ms 전 시각(ts 1000)으로 보냈는데 이제야 도착한 것처럼: ts를 그대로 두고 늦게 보낸다.
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 2, "ts": 1001, "events": [mv, up]}),
+        );
+        let inj = lock(&b.injected).clone();
+        assert_eq!(inj.len(), 2, "늦은 이동은 버리고 떼기만 넣는다: {inj:?}");
+        assert_eq!(inj[1]["k"], "btn");
+    }
+
+    #[test]
+    fn batch_rel_events_are_merged_and_clamped() {
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        let evs: Vec<Value> = (0..10)
+            .map(|_| json!({"k": "rel", "dx": 1000, "dy": 0}))
+            .collect();
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": evs}),
+        );
+        let inj = lock(&b.injected).clone();
+        assert_eq!(inj.len(), 1);
+        assert_eq!(inj[0]["dx"], input_gate::MAX_REL_BATCH);
+    }
+
     #[test]
     fn busy_disabled_unsupported_codec_and_no_capture_are_rejected_with_reasons() {
         let (h, _b, s) = rig(true, true);
         send(&h, MsgType::ScreenStartRequest, start_req(false));
         let sid2 = "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22";
-        send(
-            &h,
+        // 다른 폰이 요청하면 사용 중(같은 폰이 다시 요청하면 이어받는다: 아래 시험).
+        let m2 = msg(
             MsgType::ScreenStartRequest,
             json!({"session_id": sid2, "codecs": ["mjpeg"]}),
+        );
+        h.on_frame(
+            "99999999-2222-4333-8444-555555555555",
+            MsgType::ScreenStartRequest,
+            Flags::control(),
+            2,
+            &m2,
         );
         let rej = lock(&s.ctl)
             .iter()

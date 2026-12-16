@@ -442,6 +442,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - `{"k":"key","key":"Enter","mods":["ctrl","alt","shift","meta"],"a":"press"}`: 이름 있는 키(`Enter`·`Escape`·`Tab`·`Backspace`·`Delete`·`ArrowUp/Down/Left/Right`·`Home`·`End`·`PageUp`·`PageDown`·`F1`~`F12`·글자 `a`~`z`·숫자). `a`는 `press`(누르고 뗌, 기본)·`down`·`up`.
 - `{"k":"text","text":"안녕"}`: 폰 키보드로 입력한 글자(최대 256자). source가 글자 그대로 넣는다(유니코드 입력).
 - source는 `control_granted=false`이면 INPUT_EVENT를 **전부 무시**한다(오류도 보내지 않는다). 처리율 상한 초당 120 이벤트(넘으면 버린다). 모르는 `k`·필드는 무시. 좌표가 범위 밖이면 버린다.
+- **늦은 이동 버리기·합치기(선택 필드, 모르는 상대는 무시)**: 묶음에 `ts`(보낸 순간 폰의 단조 시계 ms)를 실을 수 있다. source는 "도착 시각 - ts"의 최솟값(시계 차이, 초당 1ms씩 올려 드리프트를 따라감)보다 150ms를 넘게 늦은 묶음, 또는 이미 처리한 `seq` 이하의 묶음은 `rel`·`scroll`·`ptr move`를 **버린다**(버튼 `btn`·`up`·`click`·`key`·`text`는 절대 버리지 않는다). 남은 `rel`은 이어진 것끼리 합치고 이벤트당 한 축 300px·묶음 합계 600px로 자른다. 폰은 전송이 막힌 동안 이동을 보내지 않고 모았다가(150ms 넘은 조각은 버림) 한 번에 보낸다. `{"k":"center"}`: source가 눌린 왼쪽 버튼을 놓고 커서를 주 모니터 가운데로 옮긴다(폰 [가운데] 버튼). 같은 폰이 새 `SCREEN_START_REQUEST`를 보내면(또는 앞 세션의 폰과 연결이 끊겼으면) source는 앞 세션을 정리하고 이어받는다(`busy`로 막지 않는다).
 - **Windows source 한계**: 관리자 권한(상승된) 창, UAC 보안 데스크톱, 잠금 화면에는 입력이 들어가지 않는다(OS 차단, 우회하지 않는다). `Ctrl+Alt+Del`은 보내지 않는다.
 - **Android source**: 접근성 서비스 제스처(`dispatchGesture`)로 탭·길게·드래그·스와이프를 넣고, 글자 입력은 포커스된 입력 칸에 접근성으로 넣는다. `FLAG_SECURE` 화면(은행·DRM)은 캡처가 검게 나오고, 잠금 화면 해제·비밀번호 입력은 막힐 수 있다(우회하지 않는다).
 
@@ -617,8 +618,8 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 
 | 유형 | 방향 | 본문 |
 |---|---|---|
-| CMD_REQ (0x0D01) | 폰 -> 노트북 | `req`(요청마다 새 번호, 8~64자 영문·숫자·`_-`), `kind`: `run`(`text`: 자유 명령 한 줄), `safe`(`action`: `open_url`(`arg`=주소)·`lock`·`volume_up`·`volume_down`·`volume_mute`·`registered`(`arg`=등록 번호)), `list`(방식·등록 목록 확인), `cancel`(`target`=멈출 요청 번호) |
-| CMD_STATE (0x0D02) | 노트북 -> 폰 | `req`(번호가 잘못된 요청의 오류는 `null`), `status`: `approval_wait`(`secs`, `danger`), `running`, `done`(`exit`(시간 초과·취소면 `null`), `out`(앞 8 KiB), `truncated`, `timed_out`, `cancelled`, `ms`), `list`(`mode`: `free`·`safe`, `via`, `max_chars`, `timeout_s`, `shell`, `busy`, `registered`: `[{id, name}]`), `cancel_ok`, `error`(`error` 코드, `message`) |
+| CMD_REQ (0x0D01) | 폰 -> 노트북 | `req`(요청마다 새 번호, 8~64자 영문·숫자·`_-`), `kind`: `run`(`text`: 자유 명령 한 줄), `safe`(`action`: `open_url`(`arg`=주소)·`lock`·`volume_up`·`volume_down`·`volume_mute`·`registered`(`arg`=등록 번호)), `list`(방식·등록 목록 확인), `cancel`(`target`=멈출 요청 번호). `safe`의 `action`에 **`quick`**(`arg`=빠른 실행 번호: `list` 답의 `quick`에 있는 번호만, 노트북이 고정한 프로그램·사이트를 승인 없이 실행) |
+| CMD_STATE (0x0D02) | 노트북 -> 폰 | `req`(번호가 잘못된 요청의 오류는 `null`), `status`: `approval_wait`(`secs`, `danger`), `running`, `done`(`exit`(시간 초과·취소·`launched`면 `null`), `out`(앞 8 KiB, UTF-8로 바꿔 보냄), `truncated`, `timed_out`, `cancelled`, `launched`(2초 넘게 출력 없이 도는 프로그램은 창을 띄운 것으로 보고 끝을 기다리지 않음, 윈도), `hint`(실패·시간 초과 이유를 쉬운 말로), `ms`), `list`(`mode`: `free`·`safe`, `via`, `max_chars`, `timeout_s`, `shell`, `busy`, `registered`: `[{id, name}]`, `quick`: `[{id, name}]`(윈도 노트북만)), `cancel_ok`, `error`(`error` 코드, `message`) |
 
 오류 코드: `disabled`·`bad_request`·`empty`·`too_long`·`multi_line`·`bad_chars`·`replay`·`rate_limited`·`busy`·`mode_denied`·`unsupported`·`not_found`·`bad_url`·`unknown_action`·`denied`·`approval_expired`·`approval_cancelled`·`approval_off`·`approval_busy`·`phone_too_long`·`elevated`·`spawn_failed`·`cancelled`.
 

@@ -76,9 +76,38 @@ pub fn abs_from_norm(
     Some((ax.clamp(0, 65_535) as i32, ay.clamp(0, 65_535) as i32))
 }
 
+/// 핸드폰 마우스의 상대 이동: 지금 위치 `cur`에 `(dx, dy)`를 더해 가상 데스크톱 `virt`(왼쪽·위·너비·높이) 안으로 자른다.
+/// 윈도의 포인터 가속(빠르게 연속으로 들어온 이동이 몇 배로 튀는 것)을 거치지 않고 1:1 픽셀로 옮기려고 쓴다. 너비·높이가 0 이하면 자르지 않는다.
+pub fn offset_clamped(cur: (i32, i32), d: (i32, i32), virt: (i32, i32, i32, i32)) -> (i32, i32) {
+    let (vl, vt, vw, vh) = virt;
+    let mut x = cur.0 as i64 + d.0 as i64;
+    let mut y = cur.1 as i64 + d.1 as i64;
+    if vw > 0 && vh > 0 {
+        x = x.clamp(vl as i64, vl as i64 + vw as i64 - 1);
+        y = y.clamp(vt as i64, vt as i64 + vh as i64 - 1);
+    }
+    (
+        x.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        y.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_move_is_one_to_one_and_clamped_to_the_desktop() {
+        let v = (0, 0, 1920, 1080);
+        assert_eq!(offset_clamped((100, 100), (5, -7), v), (105, 93));
+        assert_eq!(offset_clamped((1915, 1075), (50, 50), v), (1919, 1079));
+        assert_eq!(offset_clamped((3, 3), (-50, -50), v), (0, 0));
+        // 왼쪽 모니터가 음수 좌표인 배치.
+        let v = (-1920, 0, 3840, 1080);
+        assert_eq!(offset_clamped((-1900, 10), (-100, 0), v), (-1920, 10));
+        // 크기를 모르면 자르지 않는다.
+        assert_eq!(offset_clamped((10, 10), (5, 5), (0, 0, 0, 0)), (15, 15));
+    }
 
     #[test]
     fn key_names() {

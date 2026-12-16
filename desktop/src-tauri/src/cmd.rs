@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::screen::EngineSink;
 use crate::PairApp;
@@ -59,8 +59,13 @@ impl CmdOs for OsCmd {
             truncated: o.truncated,
             timed_out: o.timed_out,
             cancelled: o.cancelled,
+            launched: o.launched,
             error: o.spawn_error,
         }
+    }
+
+    fn quick_supported(&self) -> bool {
+        cfg!(windows)
     }
 
     fn open_url(&self, url: &str) -> bool {
@@ -136,8 +141,23 @@ impl CmdOs for OsCmd {
 struct AppUi(AppHandle);
 
 impl CmdUi for AppUi {
+    /// 승인 창이 눈에 띄게: 숨겨져 있거나 최소화돼 있어도 창을 꺼내고(트레이→보이기, 최소화→복원), 작업표시줄을 깜박이고,
+    /// 윈도의 포커스 훔치기 제한으로 앞으로 못 나오는 경우를 위해 잠깐 '항상 위'로 올린다. 화면 쪽에는 바로 새로 읽으라는 신호를 보낸다
+    /// (숨겨진 웹뷰는 타이머가 느려지므로 1초 폴링만 믿지 않는다).
     fn attention(&self) {
         crate::show_main(&self.0);
+        if let Some(w) = self.0.get_webview_window("main") {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical));
+            let _ = w.set_always_on_top(true);
+            let w2 = w.clone();
+            let _ = std::thread::Builder::new()
+                .name("lb-cmd-front".into())
+                .spawn(move || {
+                    std::thread::sleep(Duration::from_millis(2500));
+                    let _ = w2.set_always_on_top(false);
+                });
+        }
+        let _ = self.0.emit("cmd-pending", ());
     }
 }
 

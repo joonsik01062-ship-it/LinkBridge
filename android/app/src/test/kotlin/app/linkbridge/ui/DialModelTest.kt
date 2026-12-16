@@ -205,4 +205,12 @@ class DialModelTest {
         for (g in r.filterIsInstance<DialAction.Group>()) assertTrue(g.children().none { it is DialAction.Group }, "묶음 안에 묶음 금지")
         assertEquals(3, DialModel.leafCount(r) - 2) // copy + layout(회색 아님) + web + air + quit = 5
     }
+
+    @Test
+    fun `위아래 반전은 세로 움직임 부호만 뒤집는다`() {
+        val a = AirMouseMath.delta(0f, 1f, -1f, 1, 0.02f, 1f)
+        val b = AirMouseMath.delta(0f, 1f, -1f, 1, 0.02f, 1f, invertY = true)
+        near(b.first, a.first); near(b.second, -a.second)
+        assertTrue(a.second != 0f)
+    }
 }

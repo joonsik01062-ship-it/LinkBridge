@@ -17,6 +17,9 @@ interface RingHost {
     fun toggleAir() {}
     fun speedLabel(): String = "1.0"
     fun cycleSpeed() {}
+    fun centerCursor() {}
+    fun airInvertOn(): Boolean = false
+    fun toggleAirInvert() {}
     fun hapticOn(): Boolean = false
     fun toggleHaptic() {}
     fun rotate() {}
@@ -104,6 +107,8 @@ object RingCatalog {
                 if (pad) {
                     add(DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", h::airOn, h::toggleAir))
                     add(DialAction.Toggle("speed", { "속도\n×" + h.speedLabel() }, "커서 속도 바꾸기(공중 마우스 감도도 같이 바뀌어요)", { false }, h::cycleSpeed))
+                    add(DialAction.Run("center", "커서\n가운데", "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화", h::centerCursor))
+                    add(DialAction.Toggle("air_inv", { "공중 상하\n반전" }, "공중 마우스 위아래 방향 뒤집기(가로로 쓸 때 반대로 움직이면 켜세요)", h::airInvertOn, h::toggleAirInvert))
                     add(DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", h::hapticOn, h::toggleHaptic))
                 } else {
                     add(DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스(터치패드)로 이동 — 공중 마우스·속도 설정은 거기서", CLS_PAD))
@@ -219,6 +224,7 @@ object ControlFeatures {
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
         Feature("view", "노트북 화면 보기", PAD),
         Feature(DialModel.ID_AIR, "공중 마우스", PAD), Feature("speed", "커서·공중 마우스 속도", PAD), Feature("haptic", "클릭 진동", PAD),
+        Feature("center", "커서 가운데로", PAD), Feature("air_inv", "공중 상하 반전", PAD),
         Feature("ft_sens", "미래 터치 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
         Feature("ft_shake", "미래 터치 흔들기", PAD), Feature("ft_swipe", "미래 터치 세 손가락", PAD),
         Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "카메라 손짓", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),

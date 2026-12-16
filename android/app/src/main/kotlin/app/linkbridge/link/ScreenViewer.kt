@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import app.linkbridge.core.Json
 import app.linkbridge.core.MsgType
+import app.linkbridge.core.RelCoalescer
 import app.linkbridge.core.ScreenFlow
 import app.linkbridge.core.ScreenMessages
 import app.linkbridge.core.ScreenPerf
@@ -89,6 +90,7 @@ object ScreenViewer {
         sessionId = sid; deviceId = device; listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
+        synchronized(relLock) { rel.clear(); relQueued = false }
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
             val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, 1920, 1080, if (video) 60 else 30, control, video, screenAck = true, cursor = video, perf = video && perf))
@@ -106,6 +108,7 @@ object ScreenViewer {
         sessionId = null; deviceId = null; accepted = false
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
+        synchronized(relLock) { rel.clear(); relQueued = false }
         if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, reason)) }
         val l = listener
         main.post { l?.onEnded(reason) }
@@ -238,12 +241,42 @@ object ScreenViewer {
         return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen)
     }
 
-    /** 조작을 보낸다(조작이 허용된 세션에서만). */
+
+    // 커서 이동(rel)은 보내는 스레드가 막혀 있는 동안 줄줄이 쌓이지 않게 한곳에 합쳐 두고, 보낼 때 오래된 조각은 버린다(순간이동 방지).
+    private val rel = RelCoalescer()
+    private val relLock = Any()
+    private var relQueued = false
+
+    private fun isRel(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "rel"
+    private fun num(e: Json.Obj, k: String) = ((e[k] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0).toInt()
+
+    /** 전송 스레드에서: 모인 이동을 꺼낸다(없으면 null). */
+    private fun takeRel(): Json.Obj? {
+        val d = synchronized(relLock) { relQueued = false; rel.take(android.os.SystemClock.uptimeMillis()) } ?: return null
+        return ScreenMessages.rel(d.first, d.second)
+    }
+
+    private fun sendNow(sid: String, dev: String, events: List<Json.Obj>) {
+        if (events.isEmpty() || sessionId != sid) return
+        val n = ++seq
+        LinkRuntime.sendScreenFrame(dev, MsgType.INPUT_EVENT, ScreenMessages.inputEvent(sid, n, events, android.os.SystemClock.uptimeMillis()))
+    }
+
+    /** 조작을 보낸다(조작이 허용된 세션에서만). 이동만 담긴 호출은 합쳐서, 그 밖의 호출은 앞서 모인 이동 뒤에 순서대로 보낸다. */
     fun sendInput(events: List<Json.Obj>) {
         val sid = sessionId ?: return
         val dev = deviceId ?: return
         if (!accepted || !controlGranted || events.isEmpty()) return
-        val n = ++seq
-        io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.INPUT_EVENT, ScreenMessages.inputEvent(sid, n, events)) }
+        if (events.all { isRel(it) }) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val schedule = synchronized(relLock) {
+                for (e in events) rel.add(now, num(e, "dx"), num(e, "dy"))
+                if (relQueued) false else { relQueued = true; true }
+            }
+            if (schedule) io.execute { takeRel()?.let { sendNow(sid, dev, listOf(it)) } }
+            return
+        }
+        // 버튼·휠·키: 앞서 모인 이동이 먼저 나가야 '이동 -> 누름' 순서가 지켜진다.
+        io.execute { sendNow(sid, dev, listOfNotNull(takeRel()) + events) }
     }
 }
