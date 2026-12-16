@@ -46,4 +46,39 @@
       else drop.style.borderColor = "";
     });
   } catch (_) { msg.textContent = "끌어다 놓기를 쓸 수 없어요. 경로를 붙여 넣어 주세요."; }
+
+  // ── 폰의 동작 묶음 실행(규격 2.33): 스위치(기본 꺼짐)·등록 프로그램·비상 정지 ──
+  const mMsg = el("p", { className: "note", role: "status" });
+  const mOn = el("input", { type: "checkbox", id: "fin-macro-on" });
+  const mProgs = el("textarea", { id: "fin-macro-progs", rows: 3, placeholder: "메모장 = C:\\Windows\\notepad.exe" });
+  mProgs.style.cssText = "width:100%;box-sizing:border-box;margin:6px 0";
+  const mSave = el("button", { className: "secondary", textContent: "등록 프로그램 저장" });
+  const mStop = el("button", { className: "secondary", textContent: "비상 정지" });
+  const mCard = el("div", { className: "card", id: "fin-macro-card" }, [
+    el("h3", {}, ["폰의 동작 묶음 실행"]),
+    el("p", { className: "note" }, ["폰이 정한 안전한 단계(사이트 열기·등록한 프로그램 실행·창 위치·허용된 단축키·기다리기)만 실행해요. 키 입력을 기록하지 않고, 아래에 등록한 프로그램만 실행돼요. 기본은 꺼짐이고, 앱을 다시 켜면 꺼져요."]),
+    el("label", {}, [mOn, " 폰이 동작 묶음을 실행하도록 허용"]),
+    el("p", { className: "note" }, ["등록 프로그램(한 줄에 '이름 = .exe 전체 경로'):"]),
+    mProgs, mSave, mStop, mMsg,
+  ]);
+  card.after(mCard);
+  mOn.addEventListener("change", async () => { try { await invoke("fin_macro_set_enabled", { enabled: mOn.checked }); } catch (_) {} });
+  mStop.addEventListener("click", async () => { try { await invoke("fin_macro_stop"); mMsg.textContent = "멈췄어요."; } catch (_) {} });
+  mSave.addEventListener("click", async () => {
+    try { await invoke("fin_macro_set_programs", { text: mProgs.value }); mMsg.textContent = "저장했어요."; }
+    catch (e) { mMsg.textContent = typeof e === "string" ? e : "저장하지 못했어요."; }
+  });
+  let mInit = false;
+  async function mRefresh() {
+    try {
+      const st = await invoke("fin_macro_state");
+      if (document.activeElement !== mOn) mOn.checked = !!st.enabled;
+      if (!mInit || document.activeElement !== mProgs) { if (!mInit) mProgs.value = st.programs_text || ""; mInit = true; }
+      mOn.disabled = !st.supported;
+      if (!st.supported) mMsg.textContent = "이 컴퓨터에서는 쓸 수 없어요(Windows만).";
+      else if (st.running) mMsg.textContent = "실행 중: " + st.running;
+      else if (st.last) mMsg.textContent = st.last;
+    } catch (_) {}
+  }
+  setInterval(mRefresh, 2000); mRefresh();
 })();

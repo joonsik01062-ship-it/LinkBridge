@@ -43,4 +43,20 @@ class QuickMessagesTest {
         assertFalse(app.linkbridge.core.relay.RelayRoutes.allowed(MsgType.QUICK_RESULT))
         assertTrue(QuickMessages.easy("zzz").isNotEmpty())
     }
+
+    @Test
+    fun place_messages_and_progress_text() {
+        val b = QuickMessages.imagePlace("q1", png(10, 10), 3)!!
+        val o = Json.parseObject(b)
+        assertEquals("image_place", (o["kind"] as Json.Str).v)
+        assertEquals(3L, (o["of"] as Json.Num).asU64()!!.toLong())
+        assertNull(QuickMessages.imagePlace("q1", png(10, 10), 0))
+        assertNull(QuickMessages.imagePlace("q1", png(10, 10), 21))
+        assertNull(QuickMessages.imagePlace("q1", byteArrayOf(1, 2, 3), 2))
+        assertTrue(QuickMessages.isPlaceProgress("place_click") && QuickMessages.isPlaceProgress("place_count"))
+        assertFalse(QuickMessages.isPlaceProgress("ok"))
+        val r = QuickMessages.parseResult("""{"req":"q1","status":"place_click","next":2,"of":3}""".toByteArray())!!
+        assertTrue(QuickMessages.placeProgressText(r, 3).startsWith("2/3"))
+        assertEquals("place_cancel", (Json.parseObject(QuickMessages.placeCancel("q2"))["kind"] as Json.Str).v)
+    }
 }

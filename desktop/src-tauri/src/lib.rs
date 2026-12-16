@@ -1180,7 +1180,13 @@ pub fn run() {
                 layout::handler(app.handle().clone(), &screen),
             ];
             handlers.extend(batchc::handlers(&batchc));
-            let fin = finround::new_fin(app.handle().clone(), &quick);
+            let fin = finround::new_fin(
+                app.handle().clone(),
+                &quick,
+                link.settings_path
+                    .as_ref()
+                    .and_then(|p| p.parent().map(|d| d.to_path_buf())),
+            );
             handlers.extend(finround::handlers(&fin, &tools_b, &quick));
             app.manage(fin);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(handlers));
@@ -1320,6 +1326,10 @@ pub fn run() {
         quick::quick_paste_cancel,
         finround::fin_big_state,
         finround::fin_push_files,
+        finround::fin_macro_state,
+        finround::fin_macro_set_enabled,
+        finround::fin_macro_stop,
+        finround::fin_macro_set_programs,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,
@@ -1429,6 +1439,10 @@ pub fn run() {
         quick::quick_paste_cancel,
         finround::fin_big_state,
         finround::fin_push_files,
+        finround::fin_macro_state,
+        finround::fin_macro_set_enabled,
+        finround::fin_macro_stop,
+        finround::fin_macro_set_programs,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,

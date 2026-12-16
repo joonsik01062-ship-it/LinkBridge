@@ -32,8 +32,8 @@ import app.linkbridge.link.LinkRuntime
  *   PushInboxCard()    — 노트북이 보내자고 한 파일 받기/거절                   [2]
  *   VaultAdminCard()   — 금고 보관 현황·버전/폴더 삭제                         [3]
  *   PresentationCoachCard() — 발표 코치(슬라이드별 시간·대본 따라가기·연습 기록) [4]
- *   SignaturePlaceCard()   — 서명을 노트북에서 클릭한 위치마다 붙이기          [5]
- *   MacroSafeCard()    — 안전 동작 묶음(주소·프로그램·창 배치·단축키)           [6]
+ *   SignaturePlaceCard(target,png) — 서명 자동 위치 [5] (이 파일 아래; SignatureCard의 미리보기에서 이미 쓰고 있어 따로 등록 불필요)
+ *   MacroSafeCard()    — 안전 동작 묶음(주소·프로그램·창 배치·단축키)  [6] (MacroUi.kt)
  *   SummonCard()       — 잊은 파일 소환(지문 서명, 기본 꺼짐)                  [7]
  */
 
@@ -101,5 +101,57 @@ fun PushInboxCard() {
             if (BigFiles.down?.running == true) OutlinedButton(onClick = { BigFiles.cancelDownload() }) { Text("받기 취소") }
             BigFiles.down?.let { ProgressBlock(it) }
         }
+    }
+}
+
+/**
+ * 서명 자동 위치(규격 2.32, 5번). 서명 그림([png])을 이미 만든 화면(SignatureCard의 미리보기)에 넣어 쓴다.
+ * 노트북이 십자 커서로 "놓을 곳을 클릭하세요"를 보이고, 클릭 → 3초 카운트다운 → 붙여넣기를 [횟수]번 되풀이한다.
+ * 노트북의 '붙여넣기 허용' 스위치(기본 꺼짐)가 켜져 있어야 하고 Windows 노트북만 된다.
+ */
+@Composable
+internal fun SignaturePlaceCard(target: QuickTarget, png: ByteArray) {
+    val supported = LinkRuntime.peerFeatures(target.deviceId)?.contains(app.linkbridge.core.QuickMessages.FEATURE_PLACE) == true
+    var total by remember { mutableStateOf(1) }
+    var running by remember { mutableStateOf<String?>(null) }
+    var line by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("놓을 곳을 노트북에서 클릭 (자동 위치)", style = MaterialTheme.typography.titleSmall)
+        if (!supported) {
+            Text("이 노트북은 자동 위치를 지원하지 않아요(Windows 노트북 앱의 새 버전이 필요해요).", style = MaterialTheme.typography.bodySmall)
+            return@Column
+        }
+        Text(
+            "누르면 노트북 마우스가 십자 모양이 돼요. 문서에서 서명을 놓을 곳을 클릭하면 3초 뒤 붙여넣고, 정한 횟수만큼 되풀이해요. 노트북에서 ESC를 누르거나 여기서 [멈추기]를 누르면 끝나요. 노트북 앱의 '붙여넣기 허용'이 켜져 있어야 해요(기본 꺼짐).",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("놓을 곳 ${total}군데", style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { if (total > 1) total-- }, enabled = running == null && total > 1) { Text("−") }
+            OutlinedButton(onClick = { if (total < 20) total++ }, enabled = running == null && total < 20) { Text("+") }
+        }
+        val req = running
+        if (req == null) {
+            Button(onClick = {
+                val r = app.linkbridge.core.QuickMessages.newReq()
+                val body = app.linkbridge.core.QuickMessages.imagePlace(r, png, total)
+                running = r
+                line = "노트북 화면을 확인하세요…"
+                val of = total
+                app.linkbridge.link.QuickClient.send(
+                    target.deviceId, r, body, app.linkbridge.link.QuickClient.PLACE_WAIT_MS,
+                    onProgress = { p -> line = app.linkbridge.core.QuickMessages.placeProgressText(p, of) },
+                ) { res ->
+                    running = null
+                    line = (res.message?.takeIf { res.status == "cancelled" } ?: app.linkbridge.core.QuickMessages.easy(res.status)).let { if (res.ok) "$of 곳에 붙였어요." else it }
+                }
+            }) { Text("자동 위치로 붙이기") }
+        } else {
+            OutlinedButton(onClick = {
+                val c = app.linkbridge.core.QuickMessages.newReq()
+                app.linkbridge.link.QuickClient.send(target.deviceId, c, app.linkbridge.core.QuickMessages.placeCancel(c)) { }
+            }) { Text("멈추기") }
+        }
+        line?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
     }
 }

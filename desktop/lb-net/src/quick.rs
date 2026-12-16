@@ -8,6 +8,7 @@
 //! 파일 이름은 노트북이 직접 만든다(폰이 정한 이름·경로는 쓰지 않는다). 같은 `req`가 다시 오면 다시 하지 않고 이전 결과를 돌려준다.
 //! 글·그림 내용은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
+use crate::place;
 use crate::screen_source::Sink;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lb_core::frame::{Flags, MsgType};
@@ -64,7 +65,28 @@ pub trait QuickBackend: Send + Sync {
     fn countdown_paste(&self, _secs: u32, _label: &str, _cancel: &AtomicBool) -> bool {
         false
     }
+    /// 놓을 곳 고르기를 할 수 있는 OS인가(Windows만). 십자 커서로 바꾸고 클릭·ESC를 읽는다.
+    fn pick_supported(&self) -> bool {
+        false
+    }
+    /// 십자 커서와 안내를 보이고 사용자의 다음 클릭(또는 ESC)을 기다린다. `cancel`이 켜지면 Cancelled.
+    fn pick_click(&self, _label: &str, _cancel: &AtomicBool, _timeout: Duration) -> Pick {
+        Pick::Unsupported
+    }
 }
+
+/// 놓을 곳 고르기 결과.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Clicked,
+    Esc,
+    Timeout,
+    Cancelled,
+    Unsupported,
+}
+
+/// 한 곳을 고르기까지 기다리는 시간.
+pub const PLACE_CLICK_WAIT: Duration = Duration::from_secs(60);
 
 /// 화면에 보일 상태.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -305,6 +327,10 @@ impl QuickService {
         }
         let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
         // 청크는 분당 개수 제한에서 빼고(전송 시작 횟수와 크기 상한으로 제한한다), 나머지는 분당 60개.
+        if kind == "place_cancel" {
+            self.paste_cancel.store(true, Ordering::SeqCst);
+            return result(req, "ok", "취소했어요.");
+        }
         if !matches!(kind, "image_chunk" | "file_chunk") && !self.rate_ok() {
             return result(req, "rate", "너무 자주 보냈어요. 잠시 뒤에 다시 해 주세요.");
         }
@@ -313,6 +339,7 @@ impl QuickService {
             "image_chunk" | "file_chunk" => self.xfer_chunk(device, req, v),
             "image_end" | "file_end" => self.xfer_end(device, req, v),
             "image_paste" => self.paste(req, v),
+            "image_place" => self.place(device, req, v),
             "clip_text" | "type_text" => {
                 if !self.backend.clip_supported() {
                     return result(
@@ -704,6 +731,125 @@ impl QuickService {
     }
 }
 
+impl QuickService {
+    /// 서명 자동 위치: 클립보드에 그림 → 십자 커서로 클릭 기다림 → 카운트다운 → Ctrl+V, `of`번 되풀이.
+    /// 기존 붙여넣기 스위치와 3초 카운트다운을 그대로 쓴다. 단계마다 폰에 진행 상태(`place_click`/`place_count`, next=번호)를 보낸다.
+    fn place(&self, device: &str, req: &str, v: &Value) -> Value {
+        if !self.backend.paste_supported()
+            || !self.backend.clip_supported()
+            || !self.backend.pick_supported()
+        {
+            return result(
+                req,
+                "unsupported",
+                "이 노트북은 놓을 곳 고르기를 지원하지 않아요(Windows만).",
+            );
+        }
+        if !self.paste_enabled() {
+            return result(
+                req,
+                "disabled",
+                "노트북에서 '폰이 붙여넣기 키를 누르도록 허용'이 꺼져 있어요.",
+            );
+        }
+        let Some(png) = v
+            .get("png")
+            .and_then(Value::as_str)
+            .filter(|s| s.len() <= MAX_PNG_BYTES * 2)
+            .and_then(|s| STANDARD.decode(s).ok())
+            .filter(|b| valid_png(b))
+        else {
+            return result(req, "invalid", "보낼 수 없는 그림이에요.");
+        };
+        let of = v
+            .get("of")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .clamp(1, u64::from(place::MAX_PLACES)) as u32;
+        if self.paste_busy.swap(true, Ordering::SeqCst) {
+            return result(req, "busy", "이미 붙여넣기를 준비하는 중이에요.");
+        }
+        let _busy = FlagGuard(&self.paste_busy);
+        self.paste_cancel.store(false, Ordering::SeqCst);
+        let progress = |status: &str, pos: u32, msg: &str| {
+            let mut r = result(req, status, msg);
+            r["next"] = json!(pos);
+            r["of"] = json!(of);
+            self.sink.send_ctl(
+                device,
+                MsgType::QuickResult,
+                Message::Other(MsgType::QuickResult, r),
+            );
+        };
+        let mut m = place::PlaceMachine::new(of);
+        let mut act = m.step(place::Event::Start);
+        while !m.finished() {
+            let ev = match act {
+                place::Action::ShowCrosshair { pos } => {
+                    if !self.backend.clip_png(&png) {
+                        return result(req, "failed", "노트북이 받지 못했어요.");
+                    }
+                    progress(
+                        "place_click",
+                        pos,
+                        &format!(
+                            "노트북 화면에서 {pos}/{of}번째 놓을 곳을 클릭하세요(ESC로 취소)."
+                        ),
+                    );
+                    match self.backend.pick_click(
+                        &format!("서명 놓을 곳 클릭 {pos}/{of}"),
+                        &self.paste_cancel,
+                        PLACE_CLICK_WAIT,
+                    ) {
+                        Pick::Clicked => place::Event::Clicked,
+                        Pick::Esc => place::Event::Esc,
+                        Pick::Timeout => place::Event::ClickTimeout,
+                        Pick::Cancelled | Pick::Unsupported => place::Event::PhoneCancel,
+                    }
+                }
+                place::Action::StartCountdown { pos } => {
+                    progress(
+                        "place_count",
+                        pos,
+                        &format!("{pos}/{of}번째: {PASTE_SECS}초 뒤 붙여넣어요."),
+                    );
+                    if self.backend.countdown_paste(
+                        PASTE_SECS,
+                        &format!("서명 붙여넣기 {pos}/{of}"),
+                        &self.paste_cancel,
+                    ) {
+                        // countdown_paste가 Ctrl+V까지 보냈다.
+                        place::Event::CountdownDone
+                    } else {
+                        place::Event::CountdownCancelled
+                    }
+                }
+                place::Action::Paste { .. } => place::Event::Pasted,
+                place::Action::Finish | place::Action::None => break,
+            };
+            act = m.step(ev);
+            // 카운트다운이 이미 붙여넣었으므로 Paste 동작은 곧바로 완료로 이어 준다.
+            if let place::Action::Paste { .. } = act {
+                act = m.step(place::Event::Pasted);
+            }
+        }
+        let n = m.pasted();
+        match m.phase() {
+            place::Phase::Done => result(req, "ok", &format!("{n}곳에 붙여넣었어요.")),
+            place::Phase::TimedOut => result(
+                req,
+                "cancelled",
+                &format!("클릭이 없어 멈췄어요. {n}곳에 붙여넣었어요."),
+            ),
+            _ => result(
+                req,
+                "cancelled",
+                &format!("취소했어요. {n}곳에 붙여넣었어요."),
+            ),
+        }
+    }
+}
+
 /// 연결 스레드를 막지 않는 처리기(OS 호출이 오래 걸릴 수 있어 요청마다 스레드 하나).
 pub struct QuickHandler(pub Arc<QuickService>);
 
@@ -736,6 +882,9 @@ impl FrameHandler for QuickHandler {
 
     fn features(&self) -> Vec<String> {
         let mut v = vec!["quick_file".to_string(), "quick_image".to_string()];
+        if self.0.backend.pick_supported() && self.0.backend.paste_supported() {
+            v.push("quick_place".to_string());
+        }
         if self.0.backend.clip_supported() {
             v.push("quick_clip".to_string());
         }
@@ -755,8 +904,22 @@ mod tests {
         calls: Mutex<Vec<String>>,
         clip: bool,
         cancel_paste: bool,
+        pick: bool,
+        picks: Mutex<Vec<Pick>>,
     }
     impl QuickBackend for Fake {
+        fn pick_supported(&self) -> bool {
+            self.pick
+        }
+        fn pick_click(&self, label: &str, _c: &AtomicBool, _t: Duration) -> Pick {
+            lock(&self.calls).push(format!("pick:{label}"));
+            let mut p = lock(&self.picks);
+            if p.is_empty() {
+                Pick::Timeout
+            } else {
+                p.remove(0)
+            }
+        }
         fn clip_supported(&self) -> bool {
             self.clip
         }
@@ -1219,5 +1382,71 @@ mod tests {
             st(&s3, json!({"req":"p5","kind":"image_paste","png":"!!"}))["status"],
             "invalid"
         );
+    }
+
+    fn place_svc(picks: Vec<Pick>, paste_on: bool) -> (Arc<QuickService>, Arc<Fake>) {
+        let f = Arc::new(Fake {
+            clip: true,
+            pick: true,
+            picks: Mutex::new(picks),
+            ..Default::default()
+        });
+        let s = QuickService::new(f.clone(), Arc::new(NoSink), true);
+        s.set_paste_enabled(paste_on);
+        (s, f)
+    }
+
+    fn place_req(id: &str, of: u32) -> Value {
+        use base64::engine::general_purpose::STANDARD;
+        json!({"req":id,"kind":"image_place","png":STANDARD.encode(png(10, 10, 0)),"of":of})
+    }
+
+    #[test]
+    fn place_needs_paste_switch_and_pastes_each_click() {
+        let (s, f) = place_svc(vec![Pick::Clicked, Pick::Clicked], false);
+        let r = s.process("d", &place_req("a1", 2)).unwrap();
+        assert_eq!(r["status"], "disabled");
+        assert!(lock(&f.calls).iter().all(|c| !c.starts_with("pick:")));
+        s.set_paste_enabled(true);
+        let r = s.process("d", &place_req("a2", 2)).unwrap();
+        assert_eq!(r["status"], "ok", "{r}");
+        let c = lock(&f.calls).clone();
+        assert_eq!(c.iter().filter(|x| x.starts_with("png:")).count(), 2);
+        assert_eq!(c.iter().filter(|x| x.starts_with("paste:")).count(), 2);
+        assert!(c.iter().any(|x| x.contains("1/2")) && c.iter().any(|x| x.contains("2/2")));
+    }
+
+    #[test]
+    fn place_esc_and_timeout_stop_and_report_partial() {
+        let (s, f) = place_svc(vec![Pick::Clicked, Pick::Esc], true);
+        let r = s.process("d", &place_req("b1", 3)).unwrap();
+        assert_eq!(r["status"], "cancelled");
+        assert!(r["message"].as_str().unwrap().contains("1곳"));
+        assert_eq!(
+            lock(&f.calls)
+                .iter()
+                .filter(|x| x.starts_with("paste:"))
+                .count(),
+            1
+        );
+        let (s, _) = place_svc(vec![], true);
+        let r = s.process("d", &place_req("b2", 1)).unwrap();
+        assert_eq!(r["status"], "cancelled");
+        assert!(r["message"].as_str().unwrap().contains("클릭이 없어"));
+    }
+
+    #[test]
+    fn place_rejects_bad_png_and_unsupported_backend() {
+        let (s, _) = place_svc(vec![], true);
+        let r = s
+            .process("d", &json!({"req":"c1","kind":"image_place","png":"!!"}))
+            .unwrap();
+        assert_eq!(r["status"], "invalid");
+        let (s2, _) = svc(true, true);
+        s2.set_paste_enabled(true);
+        let r = s2.process("d", &place_req("c2", 1)).unwrap();
+        assert_eq!(r["status"], "unsupported");
+        let h = QuickHandler(s2);
+        assert!(!h.features().contains(&"quick_place".to_string()));
     }
 }

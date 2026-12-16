@@ -19,6 +19,9 @@ object QuickMessages {
 
     /** 붙여넣기(Ctrl+V)까지 하기(Windows 노트북, 노트북에서 별도 스위치를 켜야 한다). */
     const val FEATURE_PASTE = "quick_paste"
+
+    /** 노트북이 '놓을 곳 클릭' 십자 커서로 서명 위치를 자동으로 잡는다(Windows만). 규격 2.32. */
+    const val FEATURE_PLACE = "quick_place"
     const val MAX_TEXT = 4000
     const val MAX_PNG_BYTES = 48_000
 
@@ -50,6 +53,30 @@ object QuickMessages {
             "req" to Json.Str(req), "kind" to Json.Str("image_paste"), "png" to Json.Str(Base64.getEncoder().encodeToString(png)),
             "pos" to Json.num(pos.toLong()), "of" to Json.num(of.toLong()),
         ).toBytes()
+    }
+
+    /** 서명을 [of]곳에 자동 위치로 놓는다: 노트북이 클릭을 기다려(ESC 취소) 3초 카운트다운 뒤 붙이기를 되풀이한다. */
+    fun imagePlace(req: String, png: ByteArray, of: Int): ByteArray? {
+        if (!validPng(png) || of !in 1..20) return null
+        return obj(
+            "req" to Json.Str(req), "kind" to Json.Str("image_place"), "png" to Json.Str(Base64.getEncoder().encodeToString(png)),
+            "of" to Json.num(of.toLong()),
+        ).toBytes()
+    }
+
+    fun placeCancel(req: String): ByteArray = obj("req" to Json.Str(req), "kind" to Json.Str("place_cancel")).toBytes()
+
+    /** 끝이 아니라 진행을 알리는 상태. */
+    fun isPlaceProgress(status: String) = status == "place_click" || status == "place_count"
+
+    /** 진행 상태를 쉬운 말로(번호는 노트북이 준 `next`, 전체는 우리가 보낸 [of]). */
+    fun placeProgressText(r: Result, of: Int): String {
+        val pos = (r.next ?: 1).coerceIn(1, of)
+        return when (r.status) {
+            "place_click" -> "$pos/$of: 노트북 화면에서 서명을 놓을 곳을 클릭하세요(노트북에서 ESC를 누르면 취소)."
+            "place_count" -> "$pos/$of: 노트북에서 3초 뒤 붙여넣어요(화면의 [취소]로 멈출 수 있어요)."
+            else -> ""
+        }
     }
 
     fun validText(t: String): Boolean {

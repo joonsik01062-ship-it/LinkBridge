@@ -170,6 +170,7 @@ private fun SignatureDialog(target: QuickTarget, onClose: () -> Unit) {
                         OutlinedButton(onClick = onClose, enabled = !sending, modifier = Modifier.minTouch()) { Text("닫기(버리기)") }
                     }
                     if (!target.clip) Text("이 노트북은 클립보드로 받지 못해요. 파일로 저장해 주세요.", style = MaterialTheme.typography.bodySmall)
+                    if (target.paste && target.clip && r != null) SignaturePlaceCard(target, r.first)
                     if (target.paste && target.clip) {
                         // 붙여넣기까지 하기: 노트북 앱의 별도 스위치가 꺼져 있으면 눌렀을 때 안내가 나온다.
                         Text("붙여넣기까지 하기", style = MaterialTheme.typography.titleSmall)
