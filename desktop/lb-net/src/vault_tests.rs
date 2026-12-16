@@ -357,7 +357,11 @@ fn handler_ignores_other_types_and_advertises_feature() {
     assert!(!h.on_frame("d", MsgType::WebCmd, Flags::control(), 1, &m));
     assert_eq!(
         h.features(),
-        vec!["vault".to_string(), "vault_big".to_string()]
+        vec![
+            "vault".to_string(),
+            "vault_big".to_string(),
+            "vault_admin".to_string()
+        ]
     );
 }
 
@@ -502,14 +506,13 @@ fn restore_from_local_store_and_gone_and_pin() {
 }
 
 #[test]
-fn files_over_big_limit_are_ignored() {
+fn files_over_big_limit_are_ignored_without_a_local_store() {
+    // 보관소가 없으면 예전처럼 20 MiB 넘는 파일은 지키지 않는다(보관소가 있으면 아래 시험처럼 노트북에만 보관).
     let r = tmp();
-    let (s, _sink, base) = store_svc(&r);
+    let (s, _sink) = svc(&r);
     put(&r, "huge.bin", &vec![1u8; MAX_BIG + 1]);
     s.tick();
     assert_eq!(s.view().tracked, 0);
-    assert_eq!(s.view().stored_versions, 0);
-    let _ = fs::remove_dir_all(&base);
 }
 
 #[test]
@@ -563,4 +566,207 @@ fn big_guard_returns_its_slot_even_on_panic() {
     }));
     assert!(r.is_err());
     assert_eq!(c.load(Ordering::SeqCst), 0);
+}
+
+fn admin(s: &Arc<VaultService>, sink: &FakeSink, body: Value) -> Value {
+    s.on_admin("dev1", &body);
+    sent(sink, MsgType::VaultAdminRes).pop().unwrap()
+}
+
+fn crypt_svc(r: &Path) -> (Arc<VaultService>, Arc<FakeSink>, PathBuf) {
+    let (s, sink, base) = store_svc(r);
+    s.set_crypt(Some(Arc::new(VaultCrypt::from_key(&[3u8; 32]))), true);
+    (s, sink, base)
+}
+
+#[test]
+fn store_is_encrypted_and_refuses_to_open_without_key_when_required() {
+    let r = tmp();
+    let (s, _sink, base) = crypt_svc(&r);
+    put(&r, "essay.txt", b"TOP-SECRET essay body");
+    s.tick();
+    let v = s.view();
+    assert!(v.store_on && v.store_encrypted && v.store_note.is_empty());
+    for e in fs::read_dir(
+        base.join(
+            fs::read_dir(&base)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+        )
+        .join("blobs"),
+    )
+    .unwrap()
+    {
+        let b = fs::read(e.unwrap().path()).unwrap();
+        assert!(!b.windows(10).any(|w| w == b"TOP-SECRET"));
+    }
+    // 열쇠 없음 + 필수 → 보관소를 켜지 않고 이유를 알린다(평문으로 내려가지 않음)
+    s.set_crypt(None, true);
+    let v = s.view();
+    assert!(!v.store_on && v.store_note.contains("열쇠"));
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn catch_up_scan_stores_files_changed_while_app_was_off_and_labels_them() {
+    let r = tmp();
+    let (s, _sink, base) = crypt_svc(&r);
+    put(&r, "a.txt", b"first");
+    put(&r, "same.txt", b"unchanged");
+    s.tick(); // 첫 훑기: baseline
+    drop(s);
+    // 앱이 꺼져 있는 동안 a.txt 수정, same.txt 그대로
+    put(&r, "a.txt", b"second after app was off");
+    let (s2, _sink2, _b) = {
+        let sink = Arc::new(FakeSink::default());
+        sink.online.store(true, Ordering::SeqCst);
+        let s = VaultService::new(sink.clone(), true, Some(r.to_str().unwrap()));
+        s.set_store_base(&base);
+        s.set_crypt(Some(Arc::new(VaultCrypt::from_key(&[3u8; 32]))), true);
+        (s, sink, base.clone())
+    };
+    s2.tick();
+    let store = lock(&s2.st).store.clone().unwrap();
+    let st = lock(&store);
+    let a: Vec<_> = st
+        .versions()
+        .iter()
+        .filter(|v| v.rel == "a.txt")
+        .map(|v| v.origin)
+        .collect();
+    assert_eq!(
+        a,
+        vec![
+            crate::vault_store::Origin::Baseline,
+            crate::vault_store::Origin::Catchup
+        ]
+    );
+    assert_eq!(
+        st.versions().iter().filter(|v| v.rel == "same.txt").count(),
+        1,
+        "안 바뀐 파일은 다시 보관하지 않는다"
+    );
+    // 이후 앱이 켜진 채 바뀐 것은 live
+    drop(st);
+    put(&r, "a.txt", b"third while running");
+    s2.tick();
+    let st = lock(&store);
+    assert_eq!(
+        st.versions().last().unwrap().origin,
+        crate::vault_store::Origin::Live
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn admin_lists_deletes_and_verifies_over_messages() {
+    let r = tmp();
+    let (s, sink, base) = crypt_svc(&r);
+    for b in ["one", "two two"] {
+        put(&r, "dir/x.txt", b.as_bytes());
+        s.tick();
+    }
+    put(&r, "y.txt", b"yy");
+    s.tick();
+    let l = admin(&s, &sink, json!({"req":"a","op":"list"}));
+    assert_eq!(l["status"], "ok");
+    assert_eq!(l["versions"], 3);
+    assert_eq!(l["encrypted"], true);
+    assert_eq!(l["limits"]["per_file"], 30);
+    assert_eq!(l["files"][0]["rel"], "dir/x.txt");
+    let v = admin(
+        &s,
+        &sink,
+        json!({"req":"b","op":"versions","rel":"dir/x.txt"}),
+    );
+    assert_eq!(v["items"].as_array().unwrap().len(), 2);
+    // 고정한 버전은 못 지운다
+    s.on_pin(&json!({"rel":"dir/x.txt","sha":sha_hex(b"one"),"pinned":true}));
+    let d = admin(
+        &s,
+        &sink,
+        json!({"req":"c","op":"delete_version","rel":"dir/x.txt","sha":sha_hex(b"one")}),
+    );
+    assert_eq!(d["status"], "pinned");
+    let d = admin(
+        &s,
+        &sink,
+        json!({"req":"d","op":"delete_version","rel":"dir/x.txt","sha":sha_hex(b"two two")}),
+    );
+    assert_eq!(d["status"], "ok");
+    // 폴더 삭제(슬래시로 끝남): 고정 하나는 남는다
+    let d = admin(&s, &sink, json!({"req":"e","op":"delete_rel","rel":"dir/"}));
+    assert_eq!(
+        (d["deleted"].clone(), d["kept_pinned"].clone()),
+        (json!(0), json!(1))
+    );
+    let d = admin(
+        &s,
+        &sink,
+        json!({"req":"f","op":"delete_rel","rel":"../etc"}),
+    );
+    assert_eq!(d["status"], "invalid");
+    // 무결성 검사: 스레드가 끝날 때까지 기다린다
+    s.admin("verify", &json!({"op":"verify"}), "dev1", "vv");
+    for _ in 0..50 {
+        if sent(&sink, MsgType::VaultAdminRes)
+            .iter()
+            .any(|x| x["req"] == "vv")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let r = sent(&sink, MsgType::VaultAdminRes)
+        .into_iter()
+        .find(|x| x["req"] == "vv")
+        .unwrap();
+    assert_eq!(
+        (r["status"].clone(), r["bad"].clone()),
+        (json!("ok"), json!(0))
+    );
+    // 꺼져 있으면 아무것도 안 한다
+    s.set_enabled(false);
+    assert_eq!(
+        admin(&s, &sink, json!({"req":"g","op":"list"}))["status"],
+        "disabled"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn files_over_20mib_are_kept_only_in_laptop_store_and_never_offered() {
+    let r = tmp();
+    let (s, sink, base) = crypt_svc(&r);
+    let p = r.join("video.bin");
+    let f = fs::File::create(&p).unwrap();
+    f.set_len(MAX_BIG as u64 + 1024).unwrap(); // 희소 파일: 0바이트로 가득
+    drop(f);
+    age(&p);
+    lock(&s.st).subscriber = Some("dev1".into());
+    s.tick();
+    let v = s.view();
+    assert_eq!(v.stored_versions, 1);
+    assert!(
+        sent(&sink, MsgType::VaultOffer).is_empty(),
+        "큰 파일 버전은 폰에 알리지 않는다"
+    );
+    // 노트북 보관소에서 복원(스트림)
+    let store = lock(&s.st).store.clone().unwrap();
+    let (sha, mt) = {
+        let st = lock(&store);
+        (st.versions()[0].sha.clone(), st.versions()[0].mtime_ms)
+    };
+    s.on_restore(
+        "dev1",
+        &json!({"req":"rr","rel":"video.bin","sha":sha,"mtime_ms":mt,"name":"video.bin"}),
+    );
+    let res = sent(&sink, MsgType::VaultRestoreResult).pop().unwrap();
+    assert_eq!(res["status"], "ok", "{res}");
+    let out = r.join(RESTORE_DIR).join(res["saved_as"].as_str().unwrap());
+    assert_eq!(fs::metadata(out).unwrap().len(), MAX_BIG as u64 + 1024);
+    let _ = fs::remove_dir_all(&base);
 }

@@ -2547,6 +2547,9 @@ impl GatedHandler {
             (ApprovalAction::QuickReceive, Some("image_file")) => {
                 "폰이 보낸 그림(서명)을 파일로 저장"
             }
+            (ApprovalAction::VaultRestore, _) if v.get("op").is_some() => {
+                "폰이 노트북에 보관된 이전 버전(또는 폴더의 버전들)을 지우기"
+            }
             (ApprovalAction::VaultRestore, _) => {
                 "폰에 보관한 이전 버전을 복원본 폴더에 새 파일로 저장"
             }
@@ -2583,10 +2586,20 @@ impl FrameHandler for GatedHandler {
         let reply = match t {
             MsgType::QuickSend => Some(MsgType::QuickResult),
             MsgType::BigReq => Some(MsgType::BigRes),
+            MsgType::VaultAdmin => Some(MsgType::VaultAdminRes),
             MsgType::VaultRestore => Some(MsgType::VaultRestoreResult),
             _ => None,
         };
         let req = req_of(v);
+        if t == MsgType::VaultAdmin
+            && !matches!(
+                v.get("op").and_then(Value::as_str).unwrap_or(""),
+                "delete_version" | "delete_rel"
+            )
+        {
+            // 현황 보기·무결성 검사는 읽기뿐이라 승인 없이 지나간다(삭제만 승인).
+            return self.inner.on_frame(d, t, f, rid, m);
+        }
         if t == MsgType::BigReq
             && matches!(
                 v.get("kind").and_then(Value::as_str).unwrap_or(""),

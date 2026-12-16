@@ -12,7 +12,8 @@
 //! - 파일 내용·이름은 로그에 남기지 않는다.
 use crate::link::FrameHandler;
 use crate::screen_source::Sink;
-use crate::vault_store::VersionStore;
+use crate::vault_crypt::VaultCrypt;
+use crate::vault_store::{AddKind, VersionStore, MAX_ONE};
 use base64::Engine;
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
@@ -29,6 +30,8 @@ use std::time::{Duration, Instant, SystemTime};
 pub const FEATURE: &str = "vault";
 /// 큰 파일(청크 전송)·노트북 로컬 버전 보관소·고정을 지원한다는 기능 이름(`vault`와 함께 광고한다).
 pub const FEATURE_BIG: &str = "vault_big";
+/// 폰에서 보관 현황 보기·버전/폴더 삭제·무결성 검사(규격 2.31).
+pub const FEATURE_ADMIN: &str = "vault_admin";
 /// 큰 파일 상한(바이트). 청크 단위 해시를 확인하고, 실패하면 처음부터 다시 보낸다(이어받기 없음).
 pub const MAX_BIG: usize = 20 * 1024 * 1024;
 /// 큰 파일 한 청크의 원본 크기(base64로 늘어나도 제어 프레임 64 KiB 안).
@@ -155,6 +158,11 @@ pub struct Found {
 
 /// 폴더를 훑어 지킬 파일 목록(최근 수정 순, 최대 [`MAX_FILES`])을 만든다. 심볼릭 링크는 따라가지 않는다.
 pub fn scan(root: &Path) -> Vec<Found> {
+    scan_with(root, MAX_BIG as u64)
+}
+
+/// [`scan`]과 같되 `max_len`까지의 큰 파일도 포함한다(로컬 보관소만 쓰는 큰 파일용).
+pub fn scan_with(root: &Path, max_len: u64) -> Vec<Found> {
     let mut out = Vec::new();
     let mut visited = 0usize;
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
@@ -187,7 +195,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
             } else if ft.is_file() && !skip_file_name(&name) {
                 let Ok(md) = e.metadata() else { continue };
                 let len = md.len();
-                if len == 0 || len > MAX_BIG as u64 {
+                if len == 0 || len > max_len {
                     continue;
                 }
                 let Ok(mtime) = md.modified() else { continue };
@@ -203,23 +211,7 @@ pub fn scan(root: &Path) -> Vec<Found> {
 /// `root` 밑의 `rel` 파일을 안전하게 읽는다: `rel`의 각 부분은 평범한 이름이어야 하고, 링크가 아니어야 하며,
 /// 실제 경로가 `root` 안이어야 하고, 크기가 [`MAX_BIG`] 이하여야 한다. 읽은 내용을 돌려준다.
 pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
-    let rp = Path::new(rel);
-    if rel.is_empty()
-        || rel.contains('\\')
-        || rp.components().any(|c| !matches!(c, Component::Normal(_)))
-    {
-        return None;
-    }
-    let p = root.join(rp);
-    let md = fs::symlink_metadata(&p).ok()?;
-    if md.file_type().is_symlink() || !md.is_file() || md.len() > MAX_BIG as u64 {
-        return None;
-    }
-    let canon = fs::canonicalize(&p).ok()?;
-    if !canon.starts_with(root) {
-        return None;
-    }
-    let mt = md.modified().ok()?;
+    let (canon, mt) = checked_path(root, rel, MAX_BIG as u64)?;
     let mut buf = Vec::new();
     fs::File::open(&canon)
         .ok()?
@@ -230,6 +222,27 @@ pub fn read_checked(root: &Path, rel: &str) -> Option<(Vec<u8>, SystemTime)> {
         return None;
     }
     Some((buf, mt))
+}
+
+/// [`read_checked`]의 경로 검사만: 안전한 상대 경로, 링크 아님, 실제 경로가 `root` 안, 크기가 `max_len` 이하. 실제 경로와 수정 시각.
+pub fn checked_path(root: &Path, rel: &str, max_len: u64) -> Option<(PathBuf, SystemTime)> {
+    let rp = Path::new(rel);
+    if rel.is_empty()
+        || rel.contains('\\')
+        || rp.components().any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let p = root.join(rp);
+    let md = fs::symlink_metadata(&p).ok()?;
+    if md.file_type().is_symlink() || !md.is_file() || md.len() > max_len {
+        return None;
+    }
+    let canon = fs::canonicalize(&p).ok()?;
+    if !canon.starts_with(root) {
+        return None;
+    }
+    Some((canon, md.modified().ok()?))
 }
 
 /// 복원·받기로 만들지 않는 실행·스크립트·바로가기 확장자(소문자, 점 없이).
@@ -353,13 +366,41 @@ impl RestoreError {
 
 /// `복원본` 폴더에 새 파일로 쓴다(`create_new`: 이미 있으면 번호를 올려 다른 이름으로). 쓴 파일 이름을 돌려준다.
 pub fn write_restored(root: &Path, name: &str, data: &[u8]) -> Result<String, RestoreError> {
-    let (stem, ext) = sanitize_name(name).ok_or(RestoreError::Invalid)?;
     if data.is_empty() {
         return Err(RestoreError::Invalid);
     }
     if data.len() > MAX_BIG {
         return Err(RestoreError::TooLarge);
     }
+    let (mut f, path, fname) = restore_slot(root, name)?;
+    match f.write_all(data).and_then(|_| f.flush()) {
+        Ok(()) => Ok(fname),
+        Err(_) => {
+            let _ = fs::remove_file(&path);
+            Err(RestoreError::Io)
+        }
+    }
+}
+
+/// 노트북 보관소의 버전을 스트림으로 복원 파일에 쓴다(큰 파일도 메모리에 올리지 않는다). 깨졌으면 파일을 지우고 `BadHash`.
+pub fn write_restored_from_store(
+    root: &Path,
+    name: &str,
+    store: &VersionStore,
+    sha: &str,
+) -> Result<String, RestoreError> {
+    let (mut f, path, fname) = restore_slot(root, name)?;
+    if store.read_to(sha, &mut f) && f.flush().is_ok() {
+        return Ok(fname);
+    }
+    drop(f);
+    let _ = fs::remove_file(&path);
+    Err(RestoreError::BadHash)
+}
+
+/// `복원본` 폴더에 새 파일 자리를 만든다(`create_new`: 이미 있으면 번호를 올려 다른 이름으로).
+fn restore_slot(root: &Path, name: &str) -> Result<(fs::File, PathBuf, String), RestoreError> {
+    let (stem, ext) = sanitize_name(name).ok_or(RestoreError::Invalid)?;
     let dir = restore_dir(root).ok_or(RestoreError::Io)?;
     if fs::read_dir(&dir).map(|r| r.count()).unwrap_or(0) >= MAX_RESTORE_FILES {
         return Err(RestoreError::Busy);
@@ -376,15 +417,7 @@ pub fn write_restored(root: &Path, name: &str, data: &[u8]) -> Result<String, Re
             .create_new(true)
             .open(&path)
         {
-            Ok(mut f) => {
-                return match f.write_all(data).and_then(|_| f.flush()) {
-                    Ok(()) => Ok(fname),
-                    Err(_) => {
-                        let _ = fs::remove_file(&path);
-                        Err(RestoreError::Io)
-                    }
-                };
-            }
+            Ok(f) => return Ok((f, path, fname)),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(_) => return Err(RestoreError::Io),
         }
@@ -414,6 +447,12 @@ struct State {
     store: Option<Arc<Mutex<VersionStore>>>,
     /// 폰에 알린 보관소 버전 (rel, sha, mtime_ms).
     offered_v: HashSet<(String, String, u64)>,
+    /// 켠 뒤 첫 훑기를 마쳤는가(첫 훑기에서 보관한 버전은 catch-up/baseline으로 표시한다).
+    scanned_once: bool,
+    /// 보관소 내용 암호화 열쇠. `crypt_required`면 열쇠가 없을 때 보관소를 켜지 않는다(평문으로 내려가지 않는다).
+    crypt: Option<Arc<VaultCrypt>>,
+    crypt_required: bool,
+    admin_ops: VecDeque<Instant>,
 }
 
 /// 화면에 보여 줄 상태.
@@ -430,6 +469,9 @@ pub struct VaultView {
     pub store_on: bool,
     pub stored_versions: usize,
     pub stored_bytes: u64,
+    /// 보관소 내용이 암호화돼 있는가, 켜지 못했다면 이유.
+    pub store_encrypted: bool,
+    pub store_note: String,
 }
 
 /// 큰 파일 전송 자리 하나. 사라지면 자리를 돌려준다.
@@ -491,6 +533,7 @@ impl VaultService {
         let mut st = lock(&self.st);
         st.offered.clear();
         st.offered_v.clear();
+        st.scanned_once = false;
         if !on {
             st.known.clear();
         }
@@ -503,6 +546,7 @@ impl VaultService {
         let mut st = lock(&self.st);
         st.root = Some(p);
         st.known.clear();
+        st.scanned_once = false;
         st.offered.clear();
         st.offered_v.clear();
         Self::open_store(&mut st);
@@ -513,6 +557,8 @@ impl VaultService {
     pub fn set_store_base(&self, base: &Path) {
         let mut st = lock(&self.st);
         st.store_base = Some(base.to_path_buf());
+        st.scanned_once = false;
+        st.known.clear();
         Self::open_store(&mut st);
     }
 
@@ -529,14 +575,29 @@ impl VaultService {
                 .or_else(|_| fs::create_dir_all(&base).and_then(|_| fs::canonicalize(&base)))
                 .map(|b| b.starts_with(&root))
                 .unwrap_or(true);
-        if !inside {
-            st.store = VersionStore::open(&dir).map(|s| Arc::new(Mutex::new(s)));
+        if st.crypt_required && st.crypt.is_none() {
+            return; // 열쇠 없이 평문으로 보관하지 않는다
         }
+        if !inside {
+            st.store =
+                VersionStore::open_with(&dir, st.crypt.clone()).map(|s| Arc::new(Mutex::new(s)));
+        }
+    }
+
+    /// 보관소 암호화 열쇠를 정한다. `required`면(제품) 열쇠가 없을 때 보관소를 열지 않는다. 열린 보관소는 다시 연다.
+    pub fn set_crypt(&self, c: Option<Arc<VaultCrypt>>, required: bool) {
+        let mut st = lock(&self.st);
+        st.crypt = c;
+        st.crypt_required = required;
+        st.scanned_once = false; // 보관소가 (다시) 열리면 다음 훑기가 catch-up 기준이 된다
+        st.known.clear();
+        Self::open_store(&mut st);
     }
 
     pub fn clear_root(&self) {
         let mut st = lock(&self.st);
         st.root = None;
+        st.scanned_once = false;
         st.known.clear();
         st.offered.clear();
         st.offered_v.clear();
@@ -564,6 +625,12 @@ impl VaultService {
                 .map(|s| lock(s).versions().len())
                 .unwrap_or(0),
             stored_bytes: store.as_ref().map(|s| lock(s).total_bytes()).unwrap_or(0),
+            store_encrypted: store.as_ref().is_some_and(|s| lock(s).encrypted()),
+            store_note: if st.crypt_required && st.crypt.is_none() {
+                "보안 저장소의 열쇠를 쓸 수 없어 버전 보관소를 켜지 않았어요.".into()
+            } else {
+                String::new()
+            },
         }
     }
 
@@ -575,7 +642,24 @@ impl VaultService {
         let Some(root) = lock(&self.st).root.clone() else {
             return;
         };
-        let found = scan(&root);
+        let (store_now, first) = {
+            let st = lock(&self.st);
+            (st.store.clone(), !st.scanned_once)
+        };
+        // 보관소가 있으면 큰 파일(최대 2 GiB)도 본다: 내용은 노트북 보관소에만 두고 폰에는 보내지 않는다.
+        let found = scan_with(
+            &root,
+            if store_now.is_some() {
+                MAX_ONE
+            } else {
+                MAX_BIG as u64
+            },
+        );
+        let kind = if first {
+            AddKind::FirstScan
+        } else {
+            AddKind::Live
+        };
         let old: BTreeMap<String, Known> = lock(&self.st).known.clone();
         let now = SystemTime::now();
         let mut next: BTreeMap<String, Known> = BTreeMap::new();
@@ -598,6 +682,46 @@ impl VaultService {
                 }
                 continue;
             }
+            // 켠 뒤 첫 훑기: 보관소의 마지막 버전과 크기·수정 시각이 같으면 읽지 않고 같은 것으로 본다(꺼져 있는 동안 안 바뀐 파일).
+            if first {
+                let same_as_stored = store_now.as_ref().and_then(|s| {
+                    let s = lock(s);
+                    s.latest(&f.rel)
+                        .filter(|v| v.size == f.len && v.mtime_ms == mtime_ms(f.mtime))
+                        .map(|v| v.sha.clone())
+                });
+                if let Some(sha) = same_as_stored {
+                    next.insert(
+                        f.rel,
+                        Known {
+                            len: f.len,
+                            mtime: f.mtime,
+                            sha,
+                        },
+                    );
+                    continue;
+                }
+            }
+            if f.len > MAX_BIG as u64 {
+                let Some(store) = store_now.as_ref() else {
+                    continue;
+                };
+                let Some((path, mt)) = checked_path(&root, &f.rel, MAX_ONE) else {
+                    continue;
+                };
+                let added = lock(store).add_path(&f.rel, mtime_ms(mt), &path, kind);
+                if let Some((sha, _)) = added {
+                    next.insert(
+                        f.rel,
+                        Known {
+                            len: f.len,
+                            mtime: mt,
+                            sha,
+                        },
+                    );
+                }
+                continue;
+            }
             if let Some((data, mt)) = read_checked(&root, &f.rel) {
                 let sha = sha_hex(&data);
                 // 내용이 바뀐 버전은 폰이 끊겨 있어도 노트북 로컬 보관소에 남긴다(연결되면 폰이 따라잡는다).
@@ -605,7 +729,7 @@ impl VaultService {
                     // `st`는 놓고 보관소 자물쇠만 잡은 채 블롭을 쓴다(쓰기·정리 중에도 화면·폰 요청이 막히지 않는다).
                     let store = lock(&self.st).store.clone();
                     if let Some(store) = store {
-                        lock(&store).add(&f.rel, &sha, mtime_ms(mt), &data);
+                        lock(&store).add_kind(&f.rel, &sha, mtime_ms(mt), &data, kind);
                     }
                 }
                 next.insert(
@@ -624,6 +748,7 @@ impl VaultService {
                 return; // 훑는 동안 폴더가 바뀜
             }
             st.known = next;
+            st.scanned_once = true;
             let keys: Vec<String> = st.known.keys().cloned().collect();
             st.offered.retain(|k, _| keys.contains(k));
         }
@@ -675,7 +800,8 @@ impl VaultService {
                 .versions()
                 .iter()
                 .filter(|v| {
-                    !st.offered_v
+                    v.size <= MAX_BIG as u64 // 큰 파일 버전은 폰에 알리지 않는다(노트북 보관소에서만 복원)
+                        && !st.offered_v
                         .contains(&(v.rel.clone(), v.sha.clone(), v.mtime_ms))
                 })
                 .take(OFFERS_PER_TICK)
@@ -848,6 +974,103 @@ impl VaultService {
         }
     }
 
+    /// 금고 관리(0x1411): 보관 현황(`list`·`versions`), 버전·파일·폴더 삭제(`delete_version`·`delete_rel`), 무결성 검사(`verify`).
+    /// 보관소가 있어야 하고 금고가 켜져 있어야 한다. 삭제는 분당 30번까지, 고정한 버전은 지우지 않는다.
+    fn on_admin(self: &Arc<Self>, device: &str, v: &Value) {
+        let req = req_of(v);
+        let op = v.get("op").and_then(Value::as_str).unwrap_or("");
+        let body = self.admin(op, v, device, &req);
+        if let Some(mut b) = body {
+            b["req"] = json!(req);
+            let t = MsgType::VaultAdminRes;
+            self.sink.send_ctl(device, t, Message::Other(t, b));
+        }
+    }
+
+    fn admin(self: &Arc<Self>, op: &str, v: &Value, device: &str, req: &str) -> Option<Value> {
+        if !self.enabled() {
+            return Some(
+                json!({"status":"disabled","message":"노트북에서 안전 금고를 켜지 않았어요."}),
+            );
+        }
+        let Some(store) = lock(&self.st).store.clone() else {
+            return Some(
+                json!({"status":"no_store","message":"노트북 버전 보관소가 꺼져 있어요(보안 저장소 열쇠를 쓸 수 없을 수 있어요)."}),
+            );
+        };
+        let rel = v.get("rel").and_then(Value::as_str).unwrap_or("");
+        if matches!(op, "delete_version" | "delete_rel") {
+            let mut st = lock(&self.st);
+            let now = Instant::now();
+            while st
+                .admin_ops
+                .front()
+                .is_some_and(|t| now.duration_since(*t) > Duration::from_secs(60))
+            {
+                st.admin_ops.pop_front();
+            }
+            if st.admin_ops.len() >= 30 {
+                return Some(json!({"status":"rate","message":"잠시 후에 다시 시도해 주세요."}));
+            }
+            st.admin_ops.push_back(now);
+        }
+        match op {
+            "list" => {
+                let s = lock(&store);
+                let files: Vec<_> = s.summary().into_iter().take(300).collect();
+                let catchup: usize = files.iter().map(|f| f.catchup).sum();
+                Some(
+                    json!({"status":"ok","files":files,"versions":s.versions().len(),
+                    "bytes":s.total_bytes(),"encrypted":s.encrypted(),"catchup":catchup,
+                    "limits":{"per_file":crate::vault_store::MAX_PER_FILE,"versions":crate::vault_store::MAX_VERSIONS,
+                              "bytes":crate::vault_store::MAX_BYTES,"pinned":crate::vault_store::MAX_PINNED,
+                              "one":MAX_ONE}}),
+                )
+            }
+            "versions" => {
+                let s = lock(&store);
+                let vs: Vec<Value> = s.versions().iter().rev().filter(|x| x.rel == rel).take(60)
+                    .map(|x| json!({"sha":x.sha,"size":x.size,"mtime_ms":x.mtime_ms,"pinned":x.pinned,"origin":x.origin.code()}))
+                    .collect();
+                Some(json!({"status":"ok","rel":rel,"items":vs}))
+            }
+            "delete_version" => {
+                let sha = v.get("sha").and_then(Value::as_str).unwrap_or("");
+                let mt = v.get("mtime_ms").and_then(Value::as_u64);
+                let r = lock(&store).delete_version(rel, sha, mt);
+                Some(match r {
+                    Ok(()) => {
+                        lock(&self.st).last = "폰의 요청으로 보관된 버전 하나를 지웠어요.".into();
+                        json!({"status":"ok","deleted":1})
+                    }
+                    Err("pinned") => {
+                        json!({"status":"pinned","message":"고정한 버전은 먼저 고정을 풀어야 지울 수 있어요."})
+                    }
+                    Err(_) => json!({"status":"gone","message":"이미 없는 버전이에요."}),
+                })
+            }
+            "delete_rel" => {
+                if rel.is_empty() || rel.len() > 400 || rel.contains("..") || rel.contains('\\') {
+                    return Some(json!({"status":"invalid","message":"이름이 올바르지 않아요."}));
+                }
+                let (n, kept) = lock(&store).delete_rel(rel);
+                lock(&self.st).last = format!("폰의 요청으로 보관된 버전 {n}개를 지웠어요.");
+                Some(json!({"status":"ok","deleted":n,"kept_pinned":kept}))
+            }
+            "verify" => {
+                // 큰 파일이 있으면 오래 걸리므로 따로 돌리고 끝나면 답한다.
+                let (me, dev, rq) = (self.clone(), device.to_string(), req.to_string());
+                let _ = std::thread::Builder::new().name("lb-vault-verify".into()).spawn(move || {
+                    let (checked, bad) = lock(&store).verify_all();
+                    let items: Vec<Value> = bad.iter().take(50).map(|(r, s)| json!({"rel":r,"sha":s})).collect();
+                    me.reply(&dev, MsgType::VaultAdminRes, json!({"req":rq,"status":"ok","checked":checked,"bad":items.len(),"items":items}));
+                });
+                None
+            }
+            _ => Some(json!({"status":"invalid","message":"알 수 없는 요청이에요."})),
+        }
+    }
+
     fn on_restore(&self, device: &str, v: &Value) {
         let req = req_of(v);
         let res = self.restore(v);
@@ -902,13 +1125,13 @@ impl VaultService {
                 .ok_or(RestoreError::Invalid)?;
             let mt = v.get("mtime_ms").and_then(Value::as_u64);
             let store = lock(&self.st).store.clone();
-            let data = store
-                .and_then(|s| {
-                    let s = lock(&s);
-                    s.find(rel, sha, mt).and_then(|ver| s.read(&ver.sha))
-                })
+            let store = store.ok_or(RestoreError::Gone)?;
+            let s = lock(&store);
+            let ver_sha = s
+                .find(rel, sha, mt)
+                .map(|v| v.sha.clone())
                 .ok_or(RestoreError::Gone)?;
-            return write_restored(&root, name, &data);
+            return write_restored_from_store(&root, name, &s, &ver_sha);
         }
         let b64 = v
             .get("data")
@@ -957,6 +1180,7 @@ impl FrameHandler for VaultHandler {
                 | MsgType::VaultWant
                 | MsgType::VaultRestore
                 | MsgType::VaultPin
+                | MsgType::VaultAdmin
         ) {
             return false;
         }
@@ -970,13 +1194,18 @@ impl FrameHandler for VaultHandler {
             MsgType::VaultStatusRequest => self.0.on_status_request(device_id, v),
             MsgType::VaultWant => self.0.on_want(device_id, v),
             MsgType::VaultPin => self.0.on_pin(v),
+            MsgType::VaultAdmin => self.0.on_admin(device_id, v),
             _ => self.0.on_restore(device_id, v),
         }
         true
     }
 
     fn features(&self) -> Vec<String> {
-        vec![FEATURE.to_string(), FEATURE_BIG.to_string()]
+        vec![
+            FEATURE.to_string(),
+            FEATURE_BIG.to_string(),
+            FEATURE_ADMIN.to_string(),
+        ]
     }
 }
 

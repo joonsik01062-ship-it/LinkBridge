@@ -35,6 +35,7 @@ pub mod tls;
 pub mod tools_b;
 pub mod uni;
 pub mod vault;
+pub mod vault_crypt;
 pub mod vault_store;
 pub mod web_control;
 pub mod webshare;

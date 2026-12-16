@@ -278,7 +278,10 @@ pub fn gate_vault(
         s.clone(),
         inner,
         ApprovalAction::VaultRestore,
-        &[lb_core::frame::MsgType::VaultRestore],
+        &[
+            lb_core::frame::MsgType::VaultRestore,
+            lb_core::frame::MsgType::VaultAdmin,
+        ],
         Box::new(move || v.enabled()),
     ))
 }
