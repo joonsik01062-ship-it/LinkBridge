@@ -171,8 +171,11 @@ fn spawn_relay_start(handle: &AppHandle) {
             if let Ok(mut g) = p.relay_start_error.lock() {
                 *g = None;
             }
-            let handler: Arc<dyn FrameHandler> =
-                Arc::new(screen::Multi(vec![p.handoff.clone(), p.notify.clone()]));
+            let handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(vec![
+                p.handoff.clone(),
+                p.notify.clone(),
+                Arc::new(finround::LazySummon(h.clone())),
+            ]));
             e.set_handler(Some(handler));
             if p.link.quitting.load(Ordering::SeqCst) {
                 e.shutdown();
@@ -1330,6 +1333,11 @@ pub fn run() {
         finround::fin_macro_set_enabled,
         finround::fin_macro_stop,
         finround::fin_macro_set_programs,
+        finround::fin_summon_state,
+        finround::fin_summon_set_enabled,
+        finround::fin_summon_set_roots,
+        finround::fin_summon_open_enroll,
+        finround::fin_summon_revoke,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,
@@ -1443,6 +1451,11 @@ pub fn run() {
         finround::fin_macro_set_enabled,
         finround::fin_macro_stop,
         finround::fin_macro_set_programs,
+        finround::fin_summon_state,
+        finround::fin_summon_set_enabled,
+        finround::fin_summon_set_roots,
+        finround::fin_summon_open_enroll,
+        finround::fin_summon_revoke,
         capsule::capsule_state,
         capsule::capsule_set_enabled,
         capsule::capsule_set_exclude,

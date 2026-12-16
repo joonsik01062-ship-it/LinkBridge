@@ -7,16 +7,98 @@ use lb_net::link::{FrameHandler, LinkState};
 use lb_net::macro_safe::{MacroHandler, MacroOs, MacroService, MacroStore, MacroView};
 use lb_net::page_handoff::{Opener, SystemOpener};
 use lb_net::quick::QuickService;
+use lb_net::screen_source::Sink;
+use lb_net::summon::{SummonBackend, SummonHandler, SummonService, SummonView};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::AppHandle;
+use tauri::Manager;
 
 use crate::PairApp;
 
 pub struct FinApp {
     pub big: Arc<BigService>,
     pub macros: Arc<MacroService>,
+    pub summon: Arc<SummonService>,
+}
+
+/// 소환 답을 보낸다: 직접 연결이 있으면 직접, 없으면 인터넷 중계(허용된 유형이라 작은 자료만 간다).
+struct SummonSink(AppHandle);
+
+impl Sink for SummonSink {
+    fn send_ctl(
+        &self,
+        device_id: &str,
+        t: lb_core::frame::MsgType,
+        m: lb_core::message::Message,
+    ) -> bool {
+        let Some(p) = self.0.try_state::<PairApp>() else {
+            return false;
+        };
+        if let Some(e) = p.link.engine().filter(|e| e.is_connected(device_id)) {
+            if e.send(device_id, t, m.clone()).is_ok() {
+                return true;
+            }
+        }
+        p.relay()
+            .is_some_and(|r| r.send_frame(device_id, t, &m).is_ok())
+    }
+    fn send_data(&self, _d: &str, _b: Vec<u8>) -> bool {
+        false
+    }
+    fn set_fast(&self, _on: bool) {}
+}
+
+/// 소환 저장소: 설정(스위치·허용 폴더·등록 키)은 `summon.json`, 감사 기록은 `summon-audit.log`(256 KB를 넘으면 한 번 돌려 쓴다).
+struct SummonFiles(Option<PathBuf>);
+
+impl SummonBackend for SummonFiles {
+    fn load(&self) -> Option<String> {
+        std::fs::read_to_string(self.0.as_ref()?.join("summon.json")).ok()
+    }
+    fn save(&self, text: &str) -> bool {
+        let Some(d) = &self.0 else { return false };
+        let f = d.join("summon.json");
+        let tmp = d.join("summon.json.tmp");
+        std::fs::create_dir_all(d).is_ok()
+            && std::fs::write(&tmp, text).is_ok()
+            && std::fs::rename(&tmp, &f).is_ok()
+    }
+    fn audit(&self, line: &str) {
+        use std::io::Write;
+        let Some(d) = &self.0 else { return };
+        let f = d.join("summon-audit.log");
+        if std::fs::metadata(&f).is_ok_and(|m| m.len() > 256 * 1024) {
+            let _ = std::fs::rename(&f, d.join("summon-audit.old.log"));
+        }
+        if let Ok(mut o) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&f)
+        {
+            let _ = writeln!(o, "{line}");
+        }
+    }
+}
+
+/// 중계로 온 소환 요청도 같은 서비스가 받게 하는 처리기(중계 엔진이 먼저 만들어져도 괜찮도록 앱 상태를 그때 찾는다).
+pub struct LazySummon(pub AppHandle);
+
+impl FrameHandler for LazySummon {
+    fn on_frame(
+        &self,
+        device_id: &str,
+        t: lb_core::frame::MsgType,
+        f: lb_core::frame::Flags,
+        rid: u64,
+        m: &lb_core::message::Message,
+    ) -> bool {
+        match self.0.try_state::<FinApp>() {
+            Some(fin) => SummonHandler(fin.summon.clone()).on_frame(device_id, t, f, rid, m),
+            None => false,
+        }
+    }
 }
 
 /// 동작 묶음의 OS 일(Windows만 지원). 프로그램은 노트북에서 등록한 경로만, 단축키는 허용 목록의 가상 키만 보낸다.
@@ -137,6 +219,7 @@ impl BigBackend for OsBig {
 }
 
 pub fn new_fin(handle: AppHandle, quick: &Arc<QuickService>, data_dir: Option<PathBuf>) -> FinApp {
+    let handle2 = handle.clone();
     let big = BigService::new(
         Arc::new(OsBig {
             quick: quick.clone(),
@@ -150,7 +233,15 @@ pub fn new_fin(handle: AppHandle, quick: &Arc<QuickService>, data_dir: Option<Pa
     if let Some(d) = &data_dir {
         macros.attach_store(Arc::new(MacroFile(d.join("macros.json"))));
     }
-    FinApp { big, macros }
+    let summon = SummonService::new(
+        Arc::new(SummonFiles(data_dir)),
+        Arc::new(SummonSink(handle2)),
+    );
+    FinApp {
+        big,
+        macros,
+        summon,
+    }
 }
 
 /// 직접 연결 처리기 목록에 더할 것들(지문 승인 문 포함).
@@ -162,6 +253,7 @@ pub fn handlers(
     vec![
         crate::tools_b::gate_big(tools_b, Arc::new(BigHandler(fin.big.clone())), quick),
         Arc::new(MacroHandler(fin.macros.clone())),
+        Arc::new(SummonHandler(fin.summon.clone())),
     ]
 }
 
@@ -266,4 +358,47 @@ pub fn fin_macro_set_programs(fin: tauri::State<FinApp>, text: String) -> Result
         })
         .collect::<Result<Vec<_>, _>>()?;
     fin.macros.set_programs(list)
+}
+
+/// 잊은 파일 소환 화면 상태. 키 값은 보이지 않고 기기 이름만 보인다.
+#[derive(Serialize)]
+pub struct FinSummonState {
+    #[serde(flatten)]
+    pub view: SummonView,
+    pub roots_text: String,
+}
+
+#[tauri::command]
+pub fn fin_summon_state(fin: tauri::State<FinApp>) -> FinSummonState {
+    let view = fin.summon.view();
+    FinSummonState {
+        roots_text: view.roots.join("\n"),
+        view,
+    }
+}
+
+#[tauri::command]
+pub fn fin_summon_set_enabled(fin: tauri::State<FinApp>, enabled: bool) {
+    fin.summon.set_enabled(enabled);
+}
+
+/// 허용 폴더(한 줄에 하나). 너무 넓거나 시스템·비밀 폴더면 거절한다.
+#[tauri::command]
+pub fn fin_summon_set_roots(
+    fin: tauri::State<FinApp>,
+    text: String,
+) -> Result<Vec<String>, String> {
+    let list: Vec<String> = text.lines().map(|l| l.trim().to_string()).collect();
+    fin.summon.set_roots(&list)
+}
+
+/// [폰 등록 시작]: 2분 동안만 폰이 공개 키를 등록할 수 있다.
+#[tauri::command]
+pub fn fin_summon_open_enroll(fin: tauri::State<FinApp>) -> Result<(), String> {
+    fin.summon.open_enroll()
+}
+
+#[tauri::command]
+pub fn fin_summon_revoke(fin: tauri::State<FinApp>, device: String) {
+    fin.summon.revoke(&device);
 }

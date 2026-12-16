@@ -32,6 +32,7 @@ pub mod screen_viewer;
 pub mod snap;
 pub mod standby;
 pub mod store;
+pub mod summon;
 pub mod tab_bridge;
 pub mod tls;
 pub mod tools_b;
