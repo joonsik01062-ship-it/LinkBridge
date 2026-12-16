@@ -45,18 +45,18 @@ pub fn parse_df(s: &str) -> Option<u64> {
 pub fn crosshair_begin() -> bool {
     #[link(name = "user32")]
     extern "system" {
-        fn LoadCursorW(inst: isize, name: usize) -> isize;
-        fn CopyIcon(h: isize) -> isize;
-        fn SetSystemCursor(h: isize, id: u32) -> i32;
+        fn LoadCursorW(inst: *mut std::ffi::c_void, name: usize) -> *mut std::ffi::c_void;
+        fn CopyIcon(h: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+        fn SetSystemCursor(h: *mut std::ffi::c_void, id: u32) -> i32;
     }
     const IDC_CROSS: usize = 32515;
     let mut ok = true;
     for id in [32512u32, 32513, 32649] {
         // SAFETY: 시스템 커서 핸들을 복사해 넘긴다(SetSystemCursor가 복사본의 소유권을 가져간다).
         unsafe {
-            let c = LoadCursorW(0, IDC_CROSS);
-            let copy = if c != 0 { CopyIcon(c) } else { 0 };
-            ok &= copy != 0 && SetSystemCursor(copy, id) != 0;
+            let c = LoadCursorW(std::ptr::null_mut(), IDC_CROSS);
+            let copy = if c.is_null() { c } else { CopyIcon(c) };
+            ok &= !copy.is_null() && SetSystemCursor(copy, id) != 0;
         }
     }
     ok

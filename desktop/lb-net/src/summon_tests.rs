@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static N: AtomicU64 = AtomicU64::new(0);
 
 fn tmpdir() -> PathBuf {
-    let d = std::env::temp_dir().join(format!(
+    // Windows의 임시 폴더는 AppData 아래라 '비밀 정보 폴더'로 거절되므로 소스 폴더 옆의 시험용 폴더를 쓴다.
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target-test-tmp");
+    let d = base.join(format!(
         "lb-summon-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)

@@ -11,3 +11,4 @@ node_modules/
 firebase/tests/.tmp-rules.json
 firebase/tests/database-debug.log
 firebase/tests/firebase-debug.log
+target-test-tmp/
