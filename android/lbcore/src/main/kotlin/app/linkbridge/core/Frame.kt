@@ -57,6 +57,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     // 규격 2.25: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.
     FIND_REQ(0x1301), FIND_RES(0x1302), SNAP_REQ(0x1303), SNAP_RES(0x1304), BLOB_REQ(0x1305), BLOB_RES(0x1306),
+    // 규격 2.40: 화면 지연 줄이기(커서·시계 맞춤·장별 시간). 직접 연결에서만, `features`에 `screen_cursor`.
+    SCREEN_CURSOR(0x1501), SCREEN_CLOCK_PING(0x1502), SCREEN_CLOCK_PONG(0x1503), SCREEN_FRAME_TIMING(0x1504),
     EXT_MESSAGE(0x0F01);
 
     companion object {
