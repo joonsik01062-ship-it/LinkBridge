@@ -239,3 +239,56 @@ export function pageScroll(dir, px) {
   // 움직일 곳이 없다(이미 끝이거나 스크롤할 내용이 없다). 실패가 아니라 끝이라는 뜻으로 알린다.
   return { status: "ok", data: { moved: "none" }, message: dir === "up" || dir === "top" ? "맨 위예요." : "맨 아래예요." };
 }
+
+/**
+ * "진짜 클릭"(브라우저가 만든 마우스 이벤트)용: 요소를 화면 가운데로 스크롤하고 가운데 좌표를 돌려준다. 누르는 일은 호출한 쪽이 한다
+ * (확장의 chrome.debugger 또는 전용 창의 CDP Input.dispatchMouseEvent).
+ */
+export function pageClickPoint(snap, n) {
+  const g = globalThis;
+  const reg = g.__lbSnap;
+  const STALE = { status: "stale", message: "페이지가 바뀌었어요. 요소를 다시 불러와 주세요." };
+  if (!reg || reg.id !== snap) return STALE;
+  const el = reg.els[n - 1];
+  if (!el || !el.isConnected) return STALE;
+  if (el.disabled || (el.getAttribute && el.getAttribute("aria-disabled") === "true")) {
+    return { status: "error", message: "지금은 눌러도 반응하지 않는 버튼이에요." };
+  }
+  try { el.scrollIntoView({ block: "center", inline: "center" }); } catch (e) { /* 무시 */ }
+  const r = el.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return { status: "stale", message: "요소가 화면에 없어요. 다시 불러와 주세요." };
+  const x = Math.min(Math.max(r.left + r.width / 2, 1), Math.max(1, (g.innerWidth || 1) - 1));
+  const y = Math.min(Math.max(r.top + r.height / 2, 1), Math.max(1, (g.innerHeight || 1) - 1));
+  return { status: "ok", data: { x: Math.round(x), y: Math.round(y) } };
+}
+
+/**
+ * 진짜 키 입력(Input.insertText)으로 글자를 넣기 전 준비: 입력칸에 초점을 주고, 덧붙이지 않는 경우 기존 글을 선택해 둔다(곧 덮어쓰인다).
+ * 입력칸의 값은 읽지 않는다.
+ */
+export function pageFocusField(snap, n, append) {
+  const g = globalThis;
+  const reg = g.__lbSnap;
+  const STALE = { status: "stale", message: "페이지가 바뀌었어요. 요소를 다시 불러와 주세요." };
+  if (!reg || reg.id !== snap) return STALE;
+  const el = reg.els[n - 1];
+  if (!el || !el.isConnected) return STALE;
+  const tag = String(el.tagName).toLowerCase();
+  const type = ((el.getAttribute && el.getAttribute("type")) || "text").toLowerCase();
+  const NOT_TEXT = ["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color", "hidden"];
+  const ce = el.getAttribute ? el.getAttribute("contenteditable") : null;
+  const editable = ce === "" || ce === "true";
+  const isField = tag === "textarea" || (tag === "input" && NOT_TEXT.indexOf(type) < 0);
+  if (!isField && !editable) return { status: "error", message: "글자를 넣을 수 있는 칸이 아니에요." };
+  if (el.disabled || el.readOnly) return { status: "error", message: "이 칸은 글자를 넣을 수 없어요(잠겨 있어요)." };
+  try { el.scrollIntoView({ block: "center" }); } catch (e) { /* 무시 */ }
+  try { el.focus({ preventScroll: true }); } catch (e) { /* 무시 */ }
+  try {
+    if (append) {
+      if (isField && el.setSelectionRange && el.value !== undefined) { const l = String(el.value).length; el.setSelectionRange(l, l); }
+      else if (editable) { g.document.execCommand("selectAll", false, null); g.getSelection().collapseToEnd(); }
+    } else if (isField && el.select) el.select();
+    else if (editable) g.document.execCommand("selectAll", false, null);
+  } catch (e) { /* 무시: 선택이 안 돼도 글자는 들어간다 */ }
+  return { status: "ok", data: { form: !!(tag === "input" && el.form) } };
+}

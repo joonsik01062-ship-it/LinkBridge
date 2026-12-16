@@ -54,6 +54,10 @@ struct PairApp {
     notify: Arc<lb_net::notify_mirror::NotifyService>,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작(기본 꺼짐).
     web: Arc<lb_net::web_control::WebControlService>,
+    /// 웹 조작의 두 번째 길: 앱이 따로 띄우는 전용 브라우저 창(CDP). 기본 꺼짐.
+    web_cdp: Arc<lb_net::cdp::CdpBackend>,
+    /// 풀어 둔 확장 폴더 경로.
+    web_ext_dir: std::path::PathBuf,
     /// 폰이 보낸 글·서명 그림 받기(기본 꺼짐).
     quick: Arc<lb_net::quick::QuickService>,
     capsule: Arc<lb_net::capsule::CapsuleService>,
@@ -286,6 +290,8 @@ struct Settings {
     notify_enabled: bool,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작하도록 허용. 기본 꺼짐.
     web_enabled: bool,
+    /// 전용 창(앱이 따로 띄우는 브라우저)으로 웹 조작 허용. 기본 꺼짐.
+    web_cdp_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
     /// 폰이 보낸 글·서명 그림을 받기(클립보드·커서 입력·파일 저장). 기본 꺼짐.
@@ -326,6 +332,7 @@ impl Default for Settings {
             screen_enabled: false,
             notify_enabled: true,
             web_enabled: false,
+            web_cdp_enabled: false,
             web_token: String::new(),
             quick_enabled: false,
             quick_paste_enabled: false,
@@ -1108,9 +1115,15 @@ pub fn run() {
             let viewer = viewer::new(app.handle().clone());
             let (notify, toasts) =
                 notify::new(app.handle().clone(), link.settings().notify_enabled);
-            let web = web::new_service(
+            let web_ext_dir = app
+                .path()
+                .app_data_dir()
+                .map(|d| d.join("extension").join("chromium"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("linkbridge-extension"));
+            let (web, web_cdp) = web::new_service(
                 app.handle().clone(),
                 link.settings().web_enabled,
+                link.settings().web_cdp_enabled,
                 edge.bridge.clone(),
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
@@ -1192,6 +1205,8 @@ pub fn run() {
                 viewer,
                 notify,
                 web,
+                web_cdp,
+                web_ext_dir,
                 quick,
                 capsule,
                 audio,
@@ -1310,6 +1325,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        web::web_set_cdp_enabled,
+        web::web_cdp_start,
+        web::web_cdp_stop,
+        web::web_install_helper,
         quick::quick_state,
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,
@@ -1417,6 +1436,10 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
+        web::web_set_cdp_enabled,
+        web::web_cdp_start,
+        web::web_cdp_stop,
+        web::web_install_helper,
         quick::quick_state,
         quick::quick_set_enabled,
         quick::quick_set_paste_enabled,

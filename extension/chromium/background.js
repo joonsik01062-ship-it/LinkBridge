@@ -4,8 +4,9 @@
 //    화면 좌표를 쓰지 않으므로 창이 최소화돼 있어도 된다. chrome.debugger는 쓰지 않는다(경고 띠가 뜨기 때문).
 import {
   STATUS, res, clip, buildTabList, isProtectedUrl, mapScriptError, validateCommand, SHOT_STEPS, SHOT_B64_MAX,
+  detectBrowser, backoffMs, tokenFromFile,
 } from "./core.js";
-import { pageSnapshot, pageClick, pageType, pageScroll } from "./page.js";
+import { pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint } from "./page.js";
 
 const PORTS = [47615, 47616, 47617];
 let port = PORTS[0];
@@ -38,8 +39,37 @@ async function setState(state) {
 async function getToken() {
   try {
     const o = await chrome.storage.local.get("lb_token");
-    return typeof o.lb_token === "string" ? o.lb_token.trim() : "";
-  } catch { return ""; }
+    if (typeof o.lb_token === "string" && o.lb_token.trim()) return o.lb_token.trim();
+  } catch { /* 아래 파일로 */ }
+  // 앱의 [확장 설치 도우미]가 폴더에 넣어 둔 파일(붙여 넣기 없이 연결된다). 앱이 암호를 새로 만들면 이 파일도 새로 써진다.
+  try {
+    const r = await fetch(chrome.runtime.getURL("app_token.json"), { cache: "no-store" });
+    if (r.ok) return tokenFromFile(await r.json());
+  } catch { /* 파일 없음 */ }
+  return "";
+}
+
+// ───────────── 나는 누구(앱이 크롬·엣지·프로필을 구분한다) ─────────────
+let identity = null;
+async function getIdentity() {
+  if (identity) return identity;
+  const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
+  let braveApi = false;
+  try { braveApi = !!(navigator.brave && (await navigator.brave.isBrave())); } catch { braveApi = false; }
+  const browser = detectBrowser(navigator.userAgent, brands, braveApi);
+  let iid = "";
+  try {
+    const o = await chrome.storage.local.get("lb_iid");
+    iid = typeof o.lb_iid === "string" ? o.lb_iid : "";
+    if (!/^[a-z0-9]{8,32}$/.test(iid)) {
+      const a = new Uint8Array(8);
+      crypto.getRandomValues(a);
+      iid = Array.from(a, (x) => x.toString(16).padStart(2, "0")).join("");
+      await chrome.storage.local.set({ lb_iid: iid });
+    }
+  } catch { iid = "tmp" + Math.random().toString(36).slice(2, 10); }
+  identity = { browser, iid };
+  return identity;
 }
 
 // ───────────── 명령 실행 ─────────────
@@ -83,6 +113,64 @@ async function inPage(tabId, func, args) {
   }
 }
 
+/** 선택 권한 "debugger"를 받았는가(옵션 화면에서 사용자가 [진짜 클릭 허용]을 눌렀을 때만 있다). */
+async function hasDebugger() {
+  try { return await chrome.permissions.contains({ permissions: ["debugger"] }); } catch { return false; }
+}
+const NEED_DEBUGGER = () => res(STATUS.NO_PERMISSION, "확장 설정에서 [진짜 클릭 허용]을 켜야 해요. 켜면 브라우저 위쪽에 '디버깅 중' 띠가 떠요.");
+const dbgSend = (target, method, params) => new Promise((resolve, reject) => {
+  chrome.debugger.sendCommand(target, method, params || {}, (r) => {
+    const e = chrome.runtime.lastError;
+    if (e) reject(new Error(e.message)); else resolve(r);
+  });
+});
+const dbgAttach = (target) => new Promise((resolve, reject) => {
+  chrome.debugger.attach(target, "1.3", () => {
+    const e = chrome.runtime.lastError;
+    if (e) reject(new Error(e.message)); else resolve();
+  });
+});
+const dbgDetach = (target) => new Promise((resolve) => { chrome.debugger.detach(target, () => { void chrome.runtime.lastError; resolve(); }); });
+
+/** 브라우저가 만든 진짜 마우스 이벤트로 누른다(사이트가 `isTrusted:false` 이벤트를 무시할 때). 창이 최소화돼 있어도 되는지는 실기기 미확인. */
+async function trustedClick(tabId, snap, n) {
+  if (!(await hasDebugger())) return NEED_DEBUGGER();
+  const pt = await inPage(tabId, pageClickPoint, [snap, n]);
+  if (pt.status !== STATUS.OK) return pt;
+  const target = { tabId };
+  try {
+    await dbgAttach(target);
+    try {
+      const { x, y } = pt.data;
+      await dbgSend(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await dbgSend(target, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+      await dbgSend(target, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+    } finally { await dbgDetach(target); }
+  } catch (e) {
+    return res(STATUS.ERROR, "진짜 클릭을 못 했어요: " + clip(e && e.message, 60));
+  }
+  return res(STATUS.OK);
+}
+
+/** 최소화된 창·뒤쪽 탭의 사진: 디버거 권한이 있을 때만 `Page.captureScreenshot`. */
+async function debuggerShot(tabId) {
+  const target = { tabId };
+  await dbgAttach(target);
+  try {
+    const m = await dbgSend(target, "Page.getLayoutMetrics");
+    const vp = m.cssVisualViewport || m.cssLayoutViewport || {};
+    const vw = vp.clientWidth || 0, vh = vp.clientHeight || 0;
+    if (vw < 1 || vh < 1) return res(STATUS.UNSUPPORTED, "이 탭은 사진을 찍을 수 없어요.");
+    for (const st of SHOT_STEPS) {
+      const w = Math.min(st.w, vw);
+      const scale = w / vw;
+      const r = await dbgSend(target, "Page.captureScreenshot", { format: "jpeg", quality: Math.round(st.q * 100), clip: { x: 0, y: 0, width: vw, height: vh, scale } });
+      if (r && r.data && r.data.length <= SHOT_B64_MAX) return res(STATUS.OK, "", { mime: "image/jpeg", b64: r.data, w: Math.round(w), h: Math.round(vh * scale) });
+    }
+    return res(STATUS.ERROR, "사진이 너무 커서 보낼 수 없어요.");
+  } finally { await dbgDetach(target); }
+}
+
 function b64(buf) {
   const a = new Uint8Array(buf);
   let s = "";
@@ -91,11 +179,16 @@ function b64(buf) {
 }
 
 async function screenshot(tab) {
-  const NO = res(STATUS.UNSUPPORTED, "이 상태에서는 사진을 못 찍어요. 브라우저 창이 최소화돼 있거나 이 탭이 앞에 없어요.");
-  if (!tab.active) return NO;
+  const NO = res(STATUS.UNSUPPORTED, "이 상태에서는 사진을 못 찍어요. 브라우저 창이 최소화돼 있거나 이 탭이 앞에 없어요(확장 설정의 [진짜 클릭 허용]을 켜면 찍을 수 있어요).");
+  // 가려진 탭·최소화된 창은 captureVisibleTab 이 안 되므로, 디버거 권한이 있으면 그쪽으로 찍는다.
+  const viaDebugger = async () => {
+    if (!(await hasDebugger())) return NO;
+    try { return await debuggerShot(tab.id); } catch { return NO; }
+  };
+  if (!tab.active) return viaDebugger();
   let win;
   try { win = await chrome.windows.get(tab.windowId); } catch { return NO; }
-  if (win.state === "minimized") return NO;
+  if (win.state === "minimized") return viaDebugger();
   let dataUrl;
   try { dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 60 }); } catch { return NO; }
   try {
@@ -177,6 +270,7 @@ async function execute(c) {
         return await inPage(c.tab_id, pageSnapshot, [id]);
       }
       case "click":
+        if (a.trusted) return await trustedClick(c.tab_id, a.snap, a.el);
         return await inPage(c.tab_id, pageClick, [a.snap, a.el]);
       case "type":
         return await inPage(c.tab_id, pageType, [a.snap, a.el, a.text, !!a.enter, !!a.append]);
@@ -210,28 +304,34 @@ async function handle(token, cmd) {
   try { await post("/result", token, out); } catch { /* 앱이 사라졌다: 폰은 시간 초과로 안내받는다 */ }
 }
 
+// 폴링 한 번은 최대 20초(서비스 워커는 30초 동안 아무 일이 없으면 잠든다). 실패하면 1→2→4→8→15초씩 늘려 가며 다시 붙는다.
+const POLL_SECS = 20;
 async function loop() {
   if (looping) return;
   looping = true;
+  let fails = 0;
   try {
     for (;;) {
       const token = await getToken();
       if (!token) { await setState("no_token"); return; }
+      const me = await getIdentity();
       let found = false;
       for (const p of [port, ...PORTS.filter((x) => x !== port)]) {
         let r;
         try {
-          r = await fetch(`http://127.0.0.1:${p}/cmd?wait=25`, { headers: { "x-lb-token": token } });
+          r = await fetch(`http://127.0.0.1:${p}/cmd?wait=${POLL_SECS}&b=${me.browser}&i=${me.iid}`, { headers: { "x-lb-token": token } });
         } catch { continue; }
         found = true;
         port = p;
         if (r.status === 401) { await setState("bad_token"); await sleep(10000); break; }
         if (r.status === 200) {
+          fails = 0;
           await setState("connected");
           let cmd = null;
           try { cmd = await r.json(); } catch { /* 무시 */ }
           if (cmd && typeof cmd.id === "number") handle(token, cmd); // 기다리지 않고 바로 다음 폴링(여러 명령 병행)
         } else if (r.status === 204) {
+          fails = 0;
           await setState("connected");
         } else {
           await setState("disconnected"); // 다른 프로그램이 이 포트를 쓰는 듯: 다음 포트를 본다
@@ -240,7 +340,7 @@ async function loop() {
         }
         break;
       }
-      if (!found) { await setState("disconnected"); await sleep(3000); }
+      if (!found) { fails += 1; await setState("disconnected"); await sleep(backoffMs(fails)); }
     }
   } finally {
     looping = false;

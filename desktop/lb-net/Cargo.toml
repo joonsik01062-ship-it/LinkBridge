@@ -26,6 +26,7 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 socket2 = "0.5"
 jpeg-encoder = { version = "0.6", default-features = false, features = ["simd"] }
 png = { version = "0.18", default-features = false }
+tungstenite = { version = "0.26", default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

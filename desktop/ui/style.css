@@ -144,3 +144,4 @@ button, .nav { min-height:40px; }
   input[type=text], input[type=email], input[type=password] { width:100%; }
 }
 @media (max-width:420px) { .chip { font-size:13px; padding:3px 9px; } h2 { font-size:21px; } .card { padding:14px; } }
+.card-sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--line,#ddd)}

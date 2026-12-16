@@ -30,9 +30,13 @@ const RESULT_MAX: usize = 256 * 1024;
 /// 알려 준 뒤 이 시간이 지나면 낡은 값으로 본다(확장이 30초마다·탭이 바뀔 때마다 다시 알린다).
 pub const FRESH: Duration = Duration::from_secs(90);
 /// 확장이 이 시간 안에 `/cmd`를 불렀으면 "연결됨"(긴 폴링은 25초 + 곧바로 다시 부른다).
-pub const CONNECTED_WITHIN: Duration = Duration::from_secs(35);
+pub const CONNECTED_WITHIN: Duration = Duration::from_secs(45);
+/// 잘못된 암호·출처로 들어온 요청을 "최근"으로 보는 시간(진단용).
+pub const DIAG_RECENT: Duration = Duration::from_secs(300);
+/// 동시에 알아 두는 확장 인스턴스(브라우저 프로필)의 최대 개수.
+const MAX_INSTANCES: usize = 8;
 /// 한 번에 기다릴 수 있는 폴링 시간 상한(초).
-const WAIT_MAX_SECS: u64 = 25;
+const WAIT_MAX_SECS: u64 = 20;
 /// 큐에 있거나 결과를 기다리는 요청의 최대 개수.
 pub const MAX_PENDING: usize = 8;
 /// 동시에 처리하는 연결(긴 폴링 포함)의 최대 개수.
@@ -55,11 +59,50 @@ pub enum BridgeError {
     Timeout,
 }
 
+/// 확장이 "나는 누구"라고 밝힌 정보(브라우저 종류 + 프로필마다 다른 임의 번호).
+#[derive(Clone, Debug)]
+struct Instance {
+    iid: String,
+    browser: String,
+    slot: u32,
+    last_poll: Instant,
+}
+
+/// 앱 밖에서 보는 확장 인스턴스 한 개.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExtInstance {
+    /// 탭 번호에 붙는 이름 공간(1부터). 같은 앱을 켜 둔 동안 바뀌지 않는다.
+    pub slot: u32,
+    /// `edge`·`chrome`·`brave`·`opera`·`vivaldi` 등(확장이 알려 준 값).
+    pub browser: String,
+    /// 최근 [`CONNECTED_WITHIN`] 안에 명령을 가지러 왔는가.
+    pub connected: bool,
+}
+
+/// 확장 연결이 안 될 때 이유(폰에 정확한 안내를 하려고 앱이 가려낸다).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtDiag {
+    /// 연결돼 있다.
+    Connected,
+    /// 앱을 켠 뒤 확장이 한 번도 오지 않았다(설치 안 함 · 암호 안 넣음 · 브라우저 꺼짐).
+    NeverSeen,
+    /// 연결된 적이 있으나 지금은 조용하다(브라우저 종료 · 잠듦).
+    Lost,
+    /// 확장이 암호 없이 왔다.
+    NoToken,
+    /// 확장이 틀린 암호로 왔다.
+    BadToken,
+}
+
 #[derive(Default)]
 struct Inner {
     last: Option<(Instant, TabInfo)>,
     token: Option<String>,
-    queue: VecDeque<(u64, Value)>,
+    queue: VecDeque<(u64, Option<u32>, Value)>,
+    instances: Vec<Instance>,
+    next_slot: u32,
+    bad_token_at: Option<Instant>,
+    no_token_at: Option<Instant>,
     /// 요청 id -> 결과(아직 없으면 `None`).
     pending: HashMap<u64, Option<Value>>,
     next_id: u64,
@@ -179,12 +222,55 @@ impl TabBridge {
             .is_some_and(|t| t.elapsed() <= CONNECTED_WITHIN)
     }
 
+    /// 지금까지 본 확장 인스턴스(브라우저 프로필)들. 연결이 끊긴 것도 `connected: false`로 남는다.
+    pub fn instances(&self) -> Vec<ExtInstance> {
+        lock(&self.shared.inner)
+            .instances
+            .iter()
+            .map(|i| ExtInstance {
+                slot: i.slot,
+                browser: i.browser.clone(),
+                connected: i.last_poll.elapsed() <= CONNECTED_WITHIN,
+            })
+            .collect()
+    }
+
+    /// 확장이 왜 연결돼 있지 않은지(연결돼 있으면 `Connected`).
+    pub fn diagnose(&self) -> ExtDiag {
+        let g = lock(&self.shared.inner);
+        diagnose_at(
+            g.instances
+                .iter()
+                .any(|i| i.last_poll.elapsed() <= CONNECTED_WITHIN),
+            !g.instances.is_empty() || g.last_poll.is_some(),
+            g.bad_token_at.map(|t| t.elapsed()),
+            g.no_token_at.map(|t| t.elapsed()),
+        )
+    }
+
     /// 확장에게 명령을 시키고 결과(확장이 `/result`로 보낸 JSON 전체)를 `timeout`까지 기다린다.
     /// `cmd`에는 `id`가 덧붙는다. 확장이 없으면 바로 `NoExtension`.
-    pub fn request(&self, mut cmd: Value, timeout: Duration) -> Result<Value, BridgeError> {
+    pub fn request(&self, cmd: Value, timeout: Duration) -> Result<Value, BridgeError> {
+        self.request_to(None, cmd, timeout)
+    }
+
+    /// [`TabBridge::request`]인데 특정 확장 인스턴스(`slot`)에게만 보낸다. `None`이면 아무 인스턴스나 가져간다.
+    pub fn request_to(
+        &self,
+        slot: Option<u32>,
+        mut cmd: Value,
+        timeout: Duration,
+    ) -> Result<Value, BridgeError> {
         let deadline = Instant::now() + timeout;
         let mut g = lock(&self.shared.inner);
-        if !g.last_poll.is_some_and(|t| t.elapsed() <= CONNECTED_WITHIN) {
+        let alive = match slot {
+            None => g.last_poll.is_some_and(|t| t.elapsed() <= CONNECTED_WITHIN),
+            Some(sl) => g
+                .instances
+                .iter()
+                .any(|i| i.slot == sl && i.last_poll.elapsed() <= CONNECTED_WITHIN),
+        };
+        if !alive {
             return Err(BridgeError::NoExtension);
         }
         if g.pending.len() >= MAX_PENDING {
@@ -195,7 +281,7 @@ impl TabBridge {
         if let Some(o) = cmd.as_object_mut() {
             o.insert("id".into(), Value::from(id));
         }
-        g.queue.push_back((id, cmd));
+        g.queue.push_back((id, slot, cmd));
         g.pending.insert(id, None);
         self.shared.cv.notify_all();
         loop {
@@ -205,7 +291,7 @@ impl TabBridge {
             let now = Instant::now();
             if now >= deadline {
                 g.pending.remove(&id);
-                g.queue.retain(|(i, _)| *i != id);
+                g.queue.retain(|(i, _, _)| *i != id);
                 return Err(BridgeError::Timeout);
             }
             g = self
@@ -240,11 +326,18 @@ impl TabBridge {
         );
     }
 
+    /// 암호가 맞는가. 틀리면(진단용으로) 언제 틀렸는지 기록한다.
     fn token_ok(&self, given: &str) -> bool {
-        lock(&self.shared.inner)
-            .token
-            .as_deref()
-            .is_some_and(|t| ct_eq(t, given))
+        let mut g = lock(&self.shared.inner);
+        let ok = g.token.as_deref().is_some_and(|t| ct_eq(t, given));
+        if !ok && g.token.is_some() {
+            if given.is_empty() {
+                g.no_token_at = Some(Instant::now());
+            } else {
+                g.bad_token_at = Some(Instant::now());
+            }
+        }
+        ok
     }
 
     fn route(&self, r: &Request, local: Option<SocketAddr>) -> (u16, String) {
@@ -277,7 +370,8 @@ impl TabBridge {
                     .and_then(|v| v.parse::<u64>().ok())
                     .unwrap_or(0)
                     .min(WAIT_MAX_SECS);
-                self.poll(Duration::from_secs(wait))
+                let who = Who::from_query(query);
+                self.poll(Duration::from_secs(wait), &who)
             }
             ("POST", "/result") => {
                 if !self.token_ok(&r.token) {
@@ -306,18 +400,23 @@ impl TabBridge {
     }
 
     /// 확장이 가져갈 명령을 `wait`까지 기다린다. 없으면 204.
-    fn poll(&self, wait: Duration) -> (u16, String) {
+    fn poll(&self, wait: Duration, who: &Who) -> (u16, String) {
         let deadline = Instant::now() + wait;
         let mut g = lock(&self.shared.inner);
-        g.last_poll = Some(Instant::now());
+        let slot = g.touch(who);
         loop {
-            if let Some((_, cmd)) = g.queue.pop_front() {
-                g.last_poll = Some(Instant::now());
+            if let Some(pos) = g
+                .queue
+                .iter()
+                .position(|(_, t, _)| t.is_none() || *t == Some(slot))
+            {
+                let (_, _, cmd) = g.queue.remove(pos).unwrap_or((0, None, Value::Null));
+                g.touch(who);
                 return (200, cmd.to_string());
             }
             let now = Instant::now();
             if now >= deadline {
-                g.last_poll = Some(now);
+                g.touch(who);
                 return (204, String::new());
             }
             g = self
@@ -327,6 +426,90 @@ impl TabBridge {
                 .unwrap_or_else(|e| e.into_inner())
                 .0;
         }
+    }
+}
+
+/// `/cmd`를 부른 확장이 밝힌 신원(`b=브라우저&i=인스턴스`). 없으면 옛 확장으로 본다.
+struct Who {
+    iid: String,
+    browser: String,
+}
+
+impl Who {
+    fn from_query(q: &str) -> Who {
+        let get = |k: &str| {
+            q.split('&')
+                .find_map(|kv| kv.strip_prefix(k).and_then(|v| v.strip_prefix('=')))
+                .unwrap_or("")
+        };
+        let ok = |s: &str, max: usize| {
+            !s.is_empty()
+                && s.len() <= max
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        };
+        let b = get("b");
+        let i = get("i");
+        Who {
+            iid: if ok(i, 40) { i } else { "legacy" }.to_string(),
+            browser: if ok(b, 16) { b } else { "chrome" }.to_string(),
+        }
+    }
+}
+
+impl Inner {
+    /// 이 확장 인스턴스가 방금 왔다고 적고 이름 공간 번호를 돌려준다(처음 보면 새로 준다; 한도를 넘으면 가장 오래 조용한 것을 밀어낸다).
+    fn touch(&mut self, who: &Who) -> u32 {
+        let now = Instant::now();
+        self.last_poll = Some(now);
+        if let Some(i) = self.instances.iter_mut().find(|i| i.iid == who.iid) {
+            i.last_poll = now;
+            i.browser.clone_from(&who.browser);
+            return i.slot;
+        }
+        if self.instances.len() >= MAX_INSTANCES {
+            if let Some(old) = self
+                .instances
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, i)| i.last_poll)
+                .map(|(k, _)| k)
+            {
+                self.instances.remove(old);
+            }
+        }
+        self.next_slot += 1;
+        let slot = self.next_slot;
+        self.instances.push(Instance {
+            iid: who.iid.clone(),
+            browser: who.browser.clone(),
+            slot,
+            last_poll: now,
+        });
+        slot
+    }
+}
+
+/// 진단 규칙(순수 함수, 시험 대상). 최근에 틀린 암호가 왔으면 그것이 가장 알려 줄 만한 이유다.
+pub fn diagnose_at(
+    any_connected: bool,
+    ever_seen: bool,
+    bad_token_ago: Option<Duration>,
+    no_token_ago: Option<Duration>,
+) -> ExtDiag {
+    if any_connected {
+        return ExtDiag::Connected;
+    }
+    if bad_token_ago.is_some_and(|d| d <= DIAG_RECENT) {
+        return ExtDiag::BadToken;
+    }
+    if no_token_ago.is_some_and(|d| d <= DIAG_RECENT) {
+        return ExtDiag::NoToken;
+    }
+    if ever_seen {
+        ExtDiag::Lost
+    } else {
+        ExtDiag::NeverSeen
     }
 }
 
@@ -717,5 +900,95 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
         assert!(ct_eq(&a, &a) && !ct_eq(&a, &b) && !ct_eq("ab", "abc"));
+    }
+
+    #[test]
+    fn who_parsing_accepts_only_safe_values() {
+        let w = Who::from_query("wait=5&b=edge&i=abc-123");
+        assert_eq!((w.browser.as_str(), w.iid.as_str()), ("edge", "abc-123"));
+        let w = Who::from_query("wait=5&b=Edge%20x&i=");
+        assert_eq!((w.browser.as_str(), w.iid.as_str()), ("chrome", "legacy"));
+        let w = Who::from_query("b=waytoolongbrowsername1&i=ok1");
+        assert_eq!(w.browser, "chrome");
+    }
+
+    #[test]
+    fn diagnosis_prefers_the_most_actionable_reason() {
+        let s = Duration::from_secs;
+        assert_eq!(
+            diagnose_at(true, true, Some(s(1)), None),
+            ExtDiag::Connected
+        );
+        assert_eq!(diagnose_at(false, false, None, None), ExtDiag::NeverSeen);
+        assert_eq!(diagnose_at(false, true, None, None), ExtDiag::Lost);
+        assert_eq!(
+            diagnose_at(false, false, Some(s(10)), None),
+            ExtDiag::BadToken
+        );
+        assert_eq!(
+            diagnose_at(false, false, None, Some(s(10))),
+            ExtDiag::NoToken
+        );
+        // 아주 오래전의 틀린 암호는 지금 이유가 아니다.
+        assert_eq!(diagnose_at(false, true, Some(s(9999)), None), ExtDiag::Lost);
+    }
+
+    #[test]
+    fn wrong_token_is_remembered_for_diagnosis() {
+        let b = TabBridge::start_ephemeral().unwrap();
+        b.set_token("tok");
+        assert_eq!(b.diagnose(), ExtDiag::NeverSeen);
+        assert!(reqx(&b, "GET", "/cmd?wait=0", Some("nope"), "")
+            .0
+            .contains("401"));
+        assert_eq!(b.diagnose(), ExtDiag::BadToken);
+        connect_ext(&b);
+        assert_eq!(b.diagnose(), ExtDiag::Connected);
+    }
+
+    #[test]
+    fn commands_go_only_to_the_targeted_browser() {
+        let b = TabBridge::start_ephemeral().unwrap();
+        b.set_token("tok");
+        let poll = |q: &str| reqx(&b, "GET", &format!("/cmd?wait=0&{q}"), Some("tok"), "");
+        assert!(poll("b=edge&i=e1").0.contains("204"));
+        assert!(poll("b=chrome&i=c1").0.contains("204"));
+        let ins = b.instances();
+        assert_eq!(ins.len(), 2);
+        assert!(ins.iter().all(|i| i.connected));
+        let edge = ins.iter().find(|i| i.browser == "edge").unwrap().slot;
+        let chrome = ins.iter().find(|i| i.browser == "chrome").unwrap().slot;
+        assert_ne!(edge, chrome);
+        // 크롬에게 보낸 명령은 엣지가 가져가지 못한다.
+        let b2 = b.clone();
+        let h = std::thread::spawn(move || {
+            b2.request_to(
+                Some(chrome),
+                serde_json::json!({"cmd":"x"}),
+                Duration::from_secs(4),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(
+            poll("b=edge&i=e1").0.contains("204"),
+            "엣지는 받으면 안 된다"
+        );
+        let (st, body) = poll("b=chrome&i=c1");
+        assert!(st.contains("200"), "{st}");
+        let id = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+        let res = serde_json::json!({"id": id, "status": "ok"});
+        assert!(reqx(&b, "POST", "/result", Some("tok"), &res.to_string())
+            .0
+            .contains("204"));
+        assert!(h.join().unwrap().is_ok());
+        // 모르는 슬롯은 연결 안 됨
+        assert_eq!(
+            b.request_to(
+                Some(99),
+                serde_json::json!({"cmd":"x"}),
+                Duration::from_millis(50)
+            ),
+            Err(BridgeError::NoExtension)
+        );
     }
 }

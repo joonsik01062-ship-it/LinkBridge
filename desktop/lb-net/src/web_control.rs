@@ -6,9 +6,10 @@
 //! 분당 120개까지, 글자 500자·주소 2000자 이하(http/https만), 확장이 없으면 `no_extension`, 10초 안에 결과가 없으면 `timeout`.
 //! 요청마다 반드시 결과 하나가 폰으로 돌아간다(성공·실패·시간 초과 모두). 입력한 글자·페이지 내용은 로그에 남기지 않는다.
 //! 확장이 돌려준 값은 그대로 믿지 않고 모양·길이를 다시 검사해(`sanitize_*`) 폰으로 보낸다.
+use crate::cdp::CdpView;
 use crate::link::FrameHandler;
 use crate::screen_source::Sink;
-use crate::tab_bridge::{BridgeError, TabBridge};
+use crate::tab_bridge::{BridgeError, ExtDiag, TabBridge};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use lb_core::page_handoff::validate_url;
@@ -22,7 +23,9 @@ pub const MAX_PER_MIN: usize = 120;
 pub const MAX_TEXT_CHARS: usize = 500;
 pub const MAX_URL_CHARS: usize = 2000;
 pub const MAX_ELEMENTS: usize = 80;
-pub const MAX_TABS: usize = 50;
+pub const MAX_TABS: usize = 80;
+/// 탭 번호(이름 공간 포함)의 상한: 슬롯(≤255) << 32 | 지역 번호.
+const MAX_TAB_ID: i64 = (256i64 << 32) - 1;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// 동시에 처리하는 요청 수(넘으면 `busy`).
 const MAX_INFLIGHT: usize = 6;
@@ -36,8 +39,62 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 브라우저 확장으로 가는 길(시험에서는 가짜).
 pub trait WebBridge: Send + Sync {
+    /// 쓸 수 있는 길(확장 또는 전용 창)이 하나라도 있는가.
     fn connected(&self) -> bool;
     fn request(&self, cmd: Value, timeout: Duration) -> Result<Value, BridgeError>;
+    /// 길별 상태(폰·화면에 정확한 이유를 말하려고). 기본은 `connected()`만으로 만든 단순한 값.
+    fn status(&self) -> BridgeStatus {
+        let c = self.connected();
+        BridgeStatus {
+            browsers: if c {
+                vec![BrowserEntry {
+                    slot: 1,
+                    id: "chrome".into(),
+                    name: "Chrome".into(),
+                    connected: true,
+                }]
+            } else {
+                Vec::new()
+            },
+            diag: if c {
+                ExtDiag::Connected
+            } else {
+                ExtDiag::NeverSeen
+            },
+            running: None,
+            cdp: None,
+        }
+    }
+}
+
+/// 확장 인스턴스(브라우저 프로필) 한 개.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BrowserEntry {
+    pub slot: u32,
+    /// `edge`·`chrome` 등.
+    pub id: String,
+    /// 화면에 보일 이름("Edge", 같은 브라우저가 둘이면 "Edge 1").
+    pub name: String,
+    pub connected: bool,
+}
+
+/// 두 길의 현재 상태.
+#[derive(Debug, Clone)]
+pub struct BridgeStatus {
+    pub browsers: Vec<BrowserEntry>,
+    pub diag: ExtDiag,
+    /// 지금 돌고 있는 브라우저 종류(알 수 있을 때만; 연결이 안 될 때만 채운다).
+    pub running: Option<Vec<String>>,
+    pub cdp: Option<CdpView>,
+}
+
+impl BridgeStatus {
+    pub fn ext_connected(&self) -> usize {
+        self.browsers.iter().filter(|b| b.connected).count()
+    }
+    pub fn cdp_running(&self) -> bool {
+        self.cdp.as_ref().is_some_and(|c| c.state == "running")
+    }
 }
 
 impl WebBridge for TabBridge {
@@ -46,6 +103,111 @@ impl WebBridge for TabBridge {
     }
     fn request(&self, cmd: Value, timeout: Duration) -> Result<Value, BridgeError> {
         TabBridge::request(self, cmd, timeout)
+    }
+}
+
+/// 연결이 안 되는 이유 코드(규격 2.10 `why`). 폰이 이 코드로 정확한 안내를 고른다.
+/// 허용 스위치가 꺼져 있으면 항상 `switch_off`. 성공이면 빈 문자열.
+pub fn why_code(enabled: bool, status: &str, st: &BridgeStatus) -> &'static str {
+    if !enabled {
+        return "switch_off";
+    }
+    match status {
+        "ok" => "",
+        "no_extension" => ext_why(st),
+        "timeout" if st.ext_connected() == 0 && !st.cdp_running() => ext_why(st),
+        "timeout" => "browser_slow",
+        "tab_not_found" => "no_tab",
+        "stale" => "page_changed",
+        "loading" => "page_loading",
+        "blocked" => "protected_page",
+        "no_extension_permission" => "no_site_permission",
+        "cdp_off" => "cdp_off",
+        "cdp_no_browser" => "cdp_no_browser",
+        "cdp_failed" => "cdp_failed",
+        _ => "",
+    }
+}
+
+fn ext_why(st: &BridgeStatus) -> &'static str {
+    match st.diag {
+        ExtDiag::Connected => "",
+        ExtDiag::NoToken => "ext_no_token",
+        ExtDiag::BadToken => "ext_bad_token",
+        ExtDiag::NeverSeen | ExtDiag::Lost => {
+            let closed = st.running.as_ref().is_some_and(|r| r.is_empty());
+            match (closed, st.diag) {
+                (true, _) => "browser_closed",
+                (false, ExtDiag::Lost) => "ext_lost",
+                _ => "ext_never",
+            }
+        }
+    }
+}
+
+/// 이유 코드 -> 쉬운 말 한 문장(옛 폰도 볼 수 있게 `message`에 넣는다). 화면 이름은 노트북 앱 기준.
+pub fn why_message(why: &str) -> &'static str {
+    match why {
+        "switch_off" => "노트북 앱의 웹 조작 카드에서 '폰이 브라우저 페이지를 조작하게 허용' 스위치를 켜 주세요.",
+        "browser_closed" => "노트북의 브라우저가 꺼져 있어요. 크롬이나 엣지를 켜 주세요(창은 최소화해도 돼요).",
+        "ext_never" => "브라우저는 켜져 있지만 확장이 연결된 적이 없어요. 확장을 설치하고 연결 암호를 넣었는지 노트북 앱 웹 조작 카드에서 확인해 주세요.",
+        "ext_lost" => "확장 연결이 잠시 끊겼어요. 브라우저를 다시 켜거나 잠시 뒤 다시 해 보세요.",
+        "ext_no_token" => "확장에 연결 암호가 없어요. 노트북 앱의 [연결 암호 복사]를 눌러 확장 설정에 붙여 넣어 주세요.",
+        "ext_bad_token" => "확장의 연결 암호가 앱과 달라요. 노트북 앱의 [연결 암호 복사]를 눌러 확장 설정에 다시 붙여 넣어 주세요.",
+        "browser_slow" => "브라우저가 10초 안에 답하지 않았어요. 다시 해 보세요.",
+        "no_tab" => "그 탭을 찾지 못했어요. 탭 목록을 새로 불러와 주세요.",
+        "page_changed" => "페이지가 바뀌었어요. 요소를 다시 불러와 주세요.",
+        "page_loading" => "페이지가 아직 로딩 중이에요. 잠시 뒤 다시 해 보세요.",
+        "protected_page" => "이 페이지는 보호돼 조작할 수 없어요.",
+        "no_site_permission" => "확장에 이 사이트를 조작할 권한이 없어요.",
+        "cdp_off" => "노트북 앱 웹 조작 카드에서 '전용 창 허용'을 켜 주세요.",
+        "cdp_no_browser" => "노트북에서 크롬이나 엣지를 찾지 못했어요.",
+        "cdp_failed" => "전용 창을 열지 못했어요.",
+        _ => "",
+    }
+}
+
+/// 노트북 화면의 한 줄 상태(예: "확장 연결됨: Edge 1개 · 전용 창 꺼짐").
+pub fn status_line(st: &BridgeStatus, enabled: bool) -> String {
+    let n = st.ext_connected();
+    let ext = if n == 0 {
+        let why = ext_why(st);
+        let hint = match why {
+            "browser_closed" => "브라우저가 꺼져 있어요",
+            "ext_no_token" => "연결 암호가 없어요",
+            "ext_bad_token" => "연결 암호가 달라요",
+            "ext_lost" => "연결이 끊겼어요",
+            _ => "아직 연결된 적이 없어요",
+        };
+        format!("확장 연결 안 됨 ({hint})")
+    } else {
+        let mut names: Vec<String> = Vec::new();
+        for b in st.browsers.iter().filter(|b| b.connected) {
+            let base = b
+                .name
+                .trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+            if !names.iter().any(|x| x.starts_with(base)) {
+                let k = st
+                    .browsers
+                    .iter()
+                    .filter(|x| x.connected && x.name.starts_with(base))
+                    .count();
+                names.push(format!("{base} {k}개"));
+            }
+        }
+        format!("확장 연결됨: {}", names.join(", "))
+    };
+    let cdp = match st.cdp.as_ref().map(|c| c.state) {
+        Some("running") => "전용 창 켜짐",
+        Some("off") | None => "전용 창 꺼짐",
+        Some("no_browser") => "전용 창: 크롬·엣지를 못 찾음",
+        Some("failed") => "전용 창: 열지 못함",
+        _ => "전용 창 대기",
+    };
+    if enabled {
+        format!("{ext} · {cdp}")
+    } else {
+        format!("허용 스위치 꺼짐 · {ext} · {cdp}")
     }
 }
 
@@ -68,6 +230,16 @@ pub struct WebView {
     pub handled: u64,
     /// 마지막 결과(쉬운 말, 없으면 빈 문자열).
     pub last: String,
+    /// 지금 연결된 확장 인스턴스(브라우저·프로필).
+    pub browsers: Vec<BrowserEntry>,
+    /// 전용 창(CDP) 상태(`off`·`stopped`·`running`·`no_browser`·`failed`).
+    pub dedicated: String,
+    /// 전용 창으로 띄운 브라우저 종류(없으면 빈 문자열).
+    pub dedicated_browser: String,
+    /// 화면에 그대로 보일 한 줄 상태.
+    pub status_line: String,
+    /// 연결이 안 될 때의 이유 코드(`why_code`), 연결돼 있으면 빈 문자열.
+    pub why: String,
 }
 
 pub struct WebControlService {
@@ -122,9 +294,10 @@ fn parse_cmd(v: &Value) -> Result<(String, Value), String> {
         return Err("args 모양이 올바르지 않아요.".into());
     }
     let mut args = Map::new();
-    let needs_tab = !matches!(cmd.as_str(), "new_tab");
+    let needs_tab = !matches!(cmd.as_str(), "new_tab" | "open_dedicated");
     match cmd.as_str() {
-        "snapshot" | "reload" | "back" | "forward" | "close_tab" | "screenshot" | "new_tab" => {}
+        "snapshot" | "reload" | "back" | "forward" | "close_tab" | "screenshot" | "new_tab"
+        | "open_dedicated" => {}
         "activate_tab" => {
             args.insert(
                 "restore".into(),
@@ -137,6 +310,10 @@ fn parse_cmd(v: &Value) -> Result<(String, Value), String> {
                 get_u(&a, "snap", 0, u64::from(u32::MAX))?.into(),
             );
             args.insert("el".into(), get_u(&a, "el", 1, MAX_ELEMENTS as u64)?.into());
+            // 진짜 마우스 클릭으로 누르기(확장은 디버거 권한이 있을 때만; 전용 창은 항상 진짜 클릭).
+            if a.get("trusted").and_then(Value::as_bool) == Some(true) {
+                args.insert("trusted".into(), Value::Bool(true));
+            }
         }
         "type" => {
             args.insert(
@@ -191,7 +368,7 @@ fn parse_cmd(v: &Value) -> Result<(String, Value), String> {
         }
         _ => return Err("알 수 없는 명령이에요.".into()),
     }
-    if cmd == "new_tab" {
+    if cmd == "new_tab" || cmd == "open_dedicated" {
         if let Some(u) = a.get("url").filter(|u| !u.is_null()) {
             let u = u.as_str().ok_or("주소 모양이 올바르지 않아요.")?;
             if u.chars().count() > MAX_URL_CHARS {
@@ -203,7 +380,7 @@ fn parse_cmd(v: &Value) -> Result<(String, Value), String> {
         if let Some(w) = a.get("window_id").filter(|w| !w.is_null()) {
             let w = w
                 .as_i64()
-                .filter(|w| (0..=i64::from(i32::MAX)).contains(w))
+                .filter(|w| (0..=MAX_TAB_ID).contains(w))
                 .ok_or("window_id 값이 올바르지 않아요.")?;
             args.insert("window_id".into(), w.into());
         }
@@ -213,11 +390,19 @@ fn parse_cmd(v: &Value) -> Result<(String, Value), String> {
         let t = v
             .get("tab_id")
             .and_then(Value::as_i64)
-            .filter(|t| (0..=i64::from(i32::MAX)).contains(t))
+            .filter(|t| (0..=MAX_TAB_ID).contains(t))
             .ok_or("대상 탭이 없어요.")?;
         wire["tab_id"] = t.into();
     }
     Ok((cmd, wire))
+}
+
+/// 소문자·숫자·`-`만 남긴 짧은 이름(브라우저 종류 표시용).
+fn safe_id(s: &str, max: usize) -> String {
+    s.chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .take(max)
+        .collect()
 }
 
 fn s_field(v: &Value, k: &str, max: usize) -> String {
@@ -243,6 +428,9 @@ pub fn sanitize_tabs(data: &Value) -> Value {
                 "path": s_field(t, "path", 60),
                 "active": t.get("active").and_then(Value::as_bool).unwrap_or(false),
                 "minimized": t.get("minimized").and_then(Value::as_bool).unwrap_or(false),
+                "browser": safe_id(t.get("browser").and_then(Value::as_str).unwrap_or(""), 16),
+                "browser_name": s_field(t, "browser_name", 30),
+                "backend": if t.get("backend").and_then(Value::as_str) == Some("cdp") { "cdp" } else { "ext" },
             }))
         })
         .take(MAX_TABS)
@@ -312,7 +500,10 @@ fn sanitize_data(cmd: &str, data: &Value) -> Value {
     }
 }
 
-const EXT_STATUSES: [&str; 9] = [
+const EXT_STATUSES: [&str; 12] = [
+    "cdp_off",
+    "cdp_no_browser",
+    "cdp_failed",
     "ok",
     "tab_not_found",
     "stale",
@@ -346,11 +537,30 @@ impl WebControlService {
     }
 
     pub fn view(&self) -> WebView {
+        let st = self.bridge.status();
+        let enabled = self.enabled();
+        let any = st.ext_connected() > 0 || st.cdp_running();
+        let why = if !enabled {
+            "switch_off"
+        } else if any {
+            ""
+        } else {
+            why_code(true, "no_extension", &st)
+        };
         WebView {
-            enabled: self.enabled(),
-            extension_connected: self.bridge.connected(),
+            enabled,
+            extension_connected: st.ext_connected() > 0,
             handled: self.handled.load(Ordering::Relaxed),
             last: lock(&self.last).clone(),
+            status_line: status_line(&st, enabled),
+            dedicated: st.cdp.as_ref().map_or("off", |c| c.state).to_string(),
+            dedicated_browser: st
+                .cdp
+                .as_ref()
+                .map(|c| c.browser.clone())
+                .unwrap_or_default(),
+            browsers: st.browsers,
+            why: why.to_string(),
         }
     }
 
@@ -386,8 +596,17 @@ impl WebControlService {
             MsgType::WebResult
         };
         let fail = |status: &str, msg: &str| {
+            let st = self.bridge.status();
+            let why = why_code(self.enabled(), status, &st);
+            let msg =
+                if matches!(status, "no_extension" | "timeout") && !why_message(why).is_empty() {
+                    why_message(why)
+                } else {
+                    msg
+                };
             let mut m = json!({"req": req, "status": status, "message": msg,
-                "enabled": self.enabled(), "extension": self.bridge.connected()});
+                "enabled": self.enabled(), "extension": st.ext_connected() > 0});
+            decorate(&mut m, why, &st);
             if is_tabs {
                 m["tabs"] = json!([]);
             } else {
@@ -432,6 +651,9 @@ impl WebControlService {
                     "브라우저 확장이 연결돼 있지 않아요. 브라우저를 켜고 확장을 설치했는지 확인해 주세요.",
                 )
             }
+            Err(BridgeError::Timeout) if cmd == "open_dedicated" => {
+                return fail("timeout", "전용 창이 10초 안에 답하지 않았어요.")
+            }
             Err(BridgeError::Busy) => {
                 return fail("busy", "아직 처리 중인 명령이 많아요. 잠시 뒤에 다시 해 보세요.")
             }
@@ -446,7 +668,9 @@ impl WebControlService {
             .unwrap_or("error");
         let message = clip(r.get("message").and_then(Value::as_str).unwrap_or(""), 100);
         let data = r.get("data").cloned().unwrap_or(Value::Null);
-        let mut m = json!({"req": req, "status": status, "enabled": true, "extension": true});
+        let st = self.bridge.status();
+        let mut m = json!({"req": req, "status": status, "enabled": true, "extension": st.ext_connected() > 0});
+        decorate(&mut m, why_code(true, status, &st), &st);
         if !message.is_empty() {
             m["message"] = message.into();
         }
@@ -489,6 +713,19 @@ impl WebControlService {
     }
 }
 
+/// 응답에 이유 코드(`why`)·길별 상태(`dedicated`, `backends`)를 덧붙인다(모두 추가 필드: 모르는 폰은 무시한다).
+fn decorate(m: &mut Value, why: &str, st: &BridgeStatus) {
+    if !why.is_empty() {
+        m["why"] = why.into();
+    }
+    m["dedicated"] = st.cdp_running().into();
+    m["backends"] = json!({
+        "ext": st.browsers.iter().map(|b| json!({"browser": b.id, "name": b.name, "connected": b.connected})).collect::<Vec<_>>(),
+        "cdp": st.cdp.as_ref().map_or("off", |c| c.state),
+        "cdp_allowed": st.cdp.as_ref().is_some_and(|c| c.allowed),
+    });
+}
+
 /// 상태 이름 -> 설정 화면에 보일 쉬운 말.
 pub fn status_text(s: &str) -> &'static str {
     match s {
@@ -503,6 +740,9 @@ pub fn status_text(s: &str) -> &'static str {
         "loading" => "마지막 명령: 페이지가 아직 로딩 중이었어요",
         "stale" => "마지막 명령: 페이지가 바뀌어 다시 불러와야 했어요",
         "tab_not_found" => "마지막 명령: 탭을 찾지 못했어요",
+        "cdp_off" => "마지막 명령: 전용 창 허용이 꺼져 있어요",
+        "cdp_no_browser" => "마지막 명령: 크롬·엣지를 찾지 못했어요",
+        "cdp_failed" => "마지막 명령: 전용 창을 열지 못했어요",
         _ => "마지막 명령: 실패했어요",
     }
 }
@@ -766,7 +1006,7 @@ mod tests {
 
     #[test]
     fn tabs_are_sanitized() {
-        let many: Vec<Value> = (0..70)
+        let many: Vec<Value> = (0..100)
             .map(|i| json!({"id":i,"window_id":1,"title":"가".repeat(300),"host":"example.com","path":"/".repeat(200),"active":i==0,"minimized":true,"url":"https://secret.example/full?token=1"}))
             .collect();
         let (s, _, _) = svc(true, true, Ok(json!({"status":"ok","data":{"tabs":many}})));
@@ -911,5 +1151,182 @@ mod tests {
             "no_extension"
         );
         assert!(!s.view().extension_connected);
+    }
+
+    fn status(diag: ExtDiag, running: Option<Vec<&str>>, n_ext: usize) -> BridgeStatus {
+        BridgeStatus {
+            browsers: (0..n_ext)
+                .map(|i| BrowserEntry {
+                    slot: i as u32 + 1,
+                    id: "edge".into(),
+                    name: if n_ext > 1 {
+                        format!("Edge {}", i + 1)
+                    } else {
+                        "Edge".into()
+                    },
+                    connected: true,
+                })
+                .collect(),
+            diag,
+            running: running.map(|v| v.into_iter().map(String::from).collect()),
+            cdp: None,
+        }
+    }
+
+    #[test]
+    fn why_codes_name_the_exact_next_step() {
+        use ExtDiag::*;
+        let w = |en: bool, stt: &str, st: &BridgeStatus| why_code(en, stt, st);
+        // 스위치가 꺼져 있으면 무엇이든 그것이 이유
+        assert_eq!(
+            w(false, "no_extension", &status(NeverSeen, None, 0)),
+            "switch_off"
+        );
+        assert_eq!(w(false, "ok", &status(Connected, None, 1)), "switch_off");
+        // 켜져 있고 확장이 없을 때: 브라우저가 꺼짐 / 확장 미설치 / 연결이 끊김 / 암호
+        assert_eq!(
+            w(true, "no_extension", &status(NeverSeen, Some(vec![]), 0)),
+            "browser_closed"
+        );
+        assert_eq!(
+            w(
+                true,
+                "no_extension",
+                &status(NeverSeen, Some(vec!["edge"]), 0)
+            ),
+            "ext_never"
+        );
+        assert_eq!(
+            w(true, "no_extension", &status(NeverSeen, None, 0)),
+            "ext_never"
+        );
+        assert_eq!(
+            w(true, "no_extension", &status(Lost, Some(vec!["edge"]), 0)),
+            "ext_lost"
+        );
+        assert_eq!(
+            w(true, "no_extension", &status(Lost, Some(vec![]), 0)),
+            "browser_closed"
+        );
+        assert_eq!(
+            w(true, "no_extension", &status(BadToken, Some(vec![]), 0)),
+            "ext_bad_token"
+        );
+        assert_eq!(
+            w(true, "no_extension", &status(NoToken, None, 0)),
+            "ext_no_token"
+        );
+        // 연결돼 있는데 탭이 없음 / 시간 초과
+        assert_eq!(
+            w(true, "tab_not_found", &status(Connected, None, 1)),
+            "no_tab"
+        );
+        assert_eq!(
+            w(true, "timeout", &status(Connected, None, 1)),
+            "browser_slow"
+        );
+        assert_eq!(
+            w(true, "timeout", &status(Lost, Some(vec![]), 0)),
+            "browser_closed"
+        );
+        assert_eq!(w(true, "ok", &status(Connected, None, 1)), "");
+        assert_eq!(w(true, "cdp_off", &status(Connected, None, 1)), "cdp_off");
+        // 모든 코드에 쉬운 말이 있다
+        for c in [
+            "switch_off",
+            "browser_closed",
+            "ext_never",
+            "ext_lost",
+            "ext_no_token",
+            "ext_bad_token",
+            "browser_slow",
+            "no_tab",
+            "page_changed",
+            "page_loading",
+            "protected_page",
+            "no_site_permission",
+            "cdp_off",
+            "cdp_no_browser",
+            "cdp_failed",
+        ] {
+            assert!(!why_message(c).is_empty(), "{c}");
+        }
+    }
+
+    #[test]
+    fn status_line_reads_like_the_card_spec() {
+        use ExtDiag::*;
+        assert_eq!(
+            status_line(&status(Connected, None, 1), true),
+            "확장 연결됨: Edge 1개 · 전용 창 꺼짐"
+        );
+        assert!(status_line(&status(Connected, None, 2), true).contains("Edge 2개"));
+        let l = status_line(&status(NeverSeen, Some(vec![]), 0), true);
+        assert!(
+            l.starts_with("확장 연결 안 됨") && l.contains("브라우저가 꺼져 있어요"),
+            "{l}"
+        );
+        assert!(status_line(&status(BadToken, None, 0), true).contains("연결 암호가 달라요"));
+        assert!(status_line(&status(Connected, None, 1), false).starts_with("허용 스위치 꺼짐"));
+    }
+
+    #[test]
+    fn replies_carry_why_and_backends_additively() {
+        let (s, _, _) = svc(true, false, Err(BridgeError::NoExtension));
+        let r = s
+            .process(MsgType::WebTabsRequest, &json!({"req":"r1"}), "r1")
+            .1;
+        assert_eq!(r["status"], "no_extension");
+        assert_eq!(r["why"], "ext_never");
+        assert_eq!(r["extension"], false);
+        assert_eq!(r["backends"]["cdp"], "off");
+        assert!(r["message"].as_str().unwrap().contains("확장"));
+        let (s, _, _) = svc(false, true, Ok(json!({"status":"ok"})));
+        let r = s
+            .process(MsgType::WebTabsRequest, &json!({"req":"r1"}), "r1")
+            .1;
+        assert_eq!(r["status"], "disabled");
+        assert_eq!(r["why"], "switch_off");
+        // 성공에는 why 가 없다
+        let (s, _, _) = svc(true, true, Ok(json!({"status":"ok","data":{"tabs":[]}})));
+        let r = s
+            .process(MsgType::WebTabsRequest, &json!({"req":"r1"}), "r1")
+            .1;
+        assert_eq!(r["status"], "ok");
+        assert!(r.get("why").is_none());
+        assert_eq!(r["backends"]["ext"][0]["browser"], "chrome");
+    }
+
+    #[test]
+    fn namespaced_tab_ids_and_dedicated_command_are_accepted() {
+        let big = (255i64 << 32) | 7;
+        let (_, w) = parse_cmd(&json!({"cmd":"reload","tab_id":big})).unwrap();
+        assert_eq!(w["tab_id"], big);
+        assert!(parse_cmd(&json!({"cmd":"reload","tab_id": 1i64 << 41})).is_err());
+        let (c, w) =
+            parse_cmd(&json!({"cmd":"open_dedicated","args":{"url":"https://example.com/"}}))
+                .unwrap();
+        assert_eq!(c, "open_dedicated");
+        assert!(w.get("tab_id").is_none());
+        assert_eq!(w["args"]["url"], "https://example.com/");
+        assert!(parse_cmd(&json!({"cmd":"open_dedicated","args":{"url":"javascript:1"}})).is_err());
+        // trusted 클릭 옵션은 불리언만 전달
+        let (_, w) =
+            parse_cmd(&json!({"cmd":"click","tab_id":1,"args":{"snap":3,"el":2,"trusted":true}}))
+                .unwrap();
+        assert_eq!(w["args"]["trusted"], true);
+    }
+
+    #[test]
+    fn tab_list_keeps_browser_grouping_fields_only_in_safe_form() {
+        let t = sanitize_tabs(&json!({"tabs":[
+            {"id": 4294967297i64, "browser":"Edge<script>", "browser_name":"Edge 1", "backend":"cdp", "title":"a"},
+            {"id": 2, "title":"b"}
+        ]}));
+        assert!(!t[0]["browser"].as_str().unwrap().contains('<'));
+        assert_eq!(t[0]["backend"], "cdp");
+        assert_eq!(t[0]["browser_name"], "Edge 1");
+        assert_eq!(t[1]["backend"], "ext");
+        assert_eq!(t[1]["browser"], "");
     }
 }

@@ -82,3 +82,30 @@ test("clip: 코드 포인트·제어문자", () => {
   assert.equal(clip("a\nb\u0000c", 10), "a b c");
   assert.equal(Array.from(clip("😀".repeat(10), 3)).length, 3);
 });
+
+import { detectBrowser, backoffMs, tokenFromFile } from "../core.js";
+
+test("detectBrowser: 엣지·크롬·오페라·비발디·브레이브를 가른다", () => {
+  const chromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+  assert.equal(detectBrowser(chromeUa, [], false), "chrome");
+  assert.equal(detectBrowser(chromeUa + " Edg/130.0.0.0", [], false), "edge");
+  assert.equal(detectBrowser(chromeUa, [{ brand: "Microsoft Edge" }], false), "edge");
+  assert.equal(detectBrowser(chromeUa + " OPR/115.0", [], false), "opera");
+  assert.equal(detectBrowser(chromeUa + " Vivaldi/6.9", [], false), "vivaldi");
+  assert.equal(detectBrowser(chromeUa, [], true), "brave");
+  assert.equal(detectBrowser("", undefined, undefined), "chrome");
+});
+
+test("backoffMs: 1초에서 두 배씩 늘어 15초에서 멈춘다", () => {
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 50].map(backoffMs), [1000, 2000, 4000, 8000, 15000, 15000, 15000]);
+  assert.equal(backoffMs(0), 1000);
+  assert.equal(backoffMs(NaN), 1000);
+});
+
+test("tokenFromFile: 짧거나 공백이 든 암호는 버린다", () => {
+  assert.equal(tokenFromFile({ token: "abcdefghjkmnpqrstuvwxyz234567899" }), "abcdefghjkmnpqrstuvwxyz234567899");
+  assert.equal(tokenFromFile({ token: "short" }), "");
+  assert.equal(tokenFromFile({ token: "abcdefghjkmn pqrstuvwxyz2345" }), "");
+  assert.equal(tokenFromFile(null), "");
+  assert.equal(tokenFromFile({ token: 5 }), "");
+});
