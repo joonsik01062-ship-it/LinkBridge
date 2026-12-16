@@ -30,8 +30,17 @@ sealed class DialAction(val id: String, val label: () -> String, val desc: Strin
     /** 한 번 실행하는 화면 안 기능(종료 등). */
     class Run(id: String, label: String, desc: String, val run: () -> Unit) : DialAction(id, { label }, desc)
 
-    /** 다른 기능 화면으로 이동. [className] 은 전체 이름. 클래스가 없으면 목록에서 빠진다. */
+    /** 다른 기능 화면으로 이동. [className] 은 전체 이름. 클래스가 없거나 노트북이 지원하지 않으면 [DialModel.resolve] 가 [Disabled] 로 바꾼다. */
     class Open(id: String, label: String, desc: String, val className: String) : DialAction(id, { label }, desc)
+
+    /** 묶음(링 2단계). 누르면 링이 [children] 으로 바뀐다. [children] 은 누를 때마다 다시 불러 켜짐 상태에 맞는 목록을 받는다. */
+    class Group(id: String, label: String, desc: String, val children: () -> List<DialAction>) : DialAction(id, { label }, desc, keepOpen = true)
+
+    /** 지금은 못 쓰는 항목. 회색으로 보이고, 누르면 [reason](한 단어)과 설명을 알려 준다(조용히 사라지지 않는다). */
+    class Disabled(id: String, label: String, desc: String, val reason: String) : DialAction(id, { label }, desc, keepOpen = true)
+
+    /** 묶음에서 위(첫 단계)로 돌아가는 항목. 링이 직접 처리한다. */
+    class Back : DialAction("back", { "‹\n위로" }, "위 단계로 돌아가기", keepOpen = true)
 }
 
 /** 다이얼 계산(그림·터치와 분리한 순수 계산이라 JVM 에서 시험한다). 각도는 도(°), 화면 좌표 기준(오른쪽 0°, 아래쪽 +90°). */
@@ -151,6 +160,35 @@ object DialModel {
     }
 
     const val ID_AIR = "air"
+
+    /** 한 단어 이유(회색 항목에 붙는다). */
+    const val WHY_UNSUPPORTED = "미지원"
+    const val WHY_NO_SENSOR = "센서없음"
+    const val WHY_NOT_ALLOWED = "허용필요"
+    const val WHY_NO_LINK = "연결필요"
+
+    /** [resolve] 가 항목을 판정할 때 쓰는 환경. [openReason] 은 이동 항목을 못 쓸 때의 한 단어 이유(쓸 수 있으면 null). */
+    class Env(val openReason: (String) -> String?, val hasGyro: Boolean, val needsGyro: Set<String> = setOf(ID_AIR))
+
+    /**
+     * 링에 올릴 항목 확정: 막힌 키 조합은 뺀다(노트북이 받지 않는다). 그 밖에 못 쓰는 항목(노트북 미지원·센서 없음)은 빼지 않고 [DialAction.Disabled] 로 바꿔
+     * 회색으로 보이게 한다. 묶음은 안쪽도 같은 규칙으로 걸러 다시 부를 때마다 최신으로 만들고, 안쪽이 비면 묶음 자체를 뺀다.
+     */
+    fun resolve(all: List<DialAction>, env: Env): List<DialAction> = all.mapNotNull { a ->
+        when (a) {
+            is DialAction.Keys -> if (a.keys.any { keyBlocked(it) }) null else a
+            is DialAction.Open -> env.openReason(a.className)?.let { DialAction.Disabled(a.id, a.label(), a.desc, it) } ?: a
+            is DialAction.Group -> if (resolve(a.children(), env).isEmpty()) null else DialAction.Group(a.id, a.label(), a.desc) { resolve(a.children(), env) }
+            is DialAction.Disabled, is DialAction.Back -> a
+            else -> if (a.id in env.needsGyro && !env.hasGyro) DialAction.Disabled(a.id, a.label(), a.desc, WHY_NO_SENSOR) else a
+        }
+    }
+
+    /** 링 항목 아이디 전체(묶음 안 포함, 중복 점검용). */
+    fun allIds(list: List<DialAction>): List<String> = list.flatMap { a -> listOf(a.id) + if (a is DialAction.Group) allIds(a.children()) else emptyList() }
+
+    /** 묶음 안의 말단(실제로 실행되는) 항목 수. */
+    fun leafCount(list: List<DialAction>): Int = list.sumOf { a -> if (a is DialAction.Group) leafCount(a.children()) else 1 }
 
     /** 올림 나눗셈(링 총 각도 계산 등에 쓴다). */
     fun ceilDiv(a: Int, b: Int): Int = ceil(a.toFloat() / b).toInt()

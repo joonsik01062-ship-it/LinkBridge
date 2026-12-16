@@ -90,6 +90,10 @@ pub trait LayoutBackend: Send + Sync {
     fn minimize(&self, id: u64) -> bool;
     /// 저장해 둔 상태로 되돌린다.
     fn restore(&self, id: u64, s: &Saved) -> bool;
+    /// 창을 맨 앞으로 가져온다(최소화돼 있으면 복원). 못 하면 `false`. 기본은 못 한다.
+    fn focus(&self, _id: u64) -> bool {
+        false
+    }
 }
 
 // ───────────────────────── 순수 로직 ─────────────────────────
@@ -385,10 +389,44 @@ impl LayoutService {
         );
     }
 
+    fn handle_window_action(&self, device: &str, v: &Value, rid: &str, act: &str) {
+        if act != "focus" && act != "minimize" {
+            return self.fail(device, MsgType::LayoutResult, rid, "invalid");
+        }
+        let Some(id) = v.get("window_id").and_then(parse_id) else {
+            return self.fail(device, MsgType::LayoutResult, rid, "invalid");
+        };
+        let known_ok = {
+            let k = lock(&self.known);
+            matches!(k.get(&device.to_ascii_lowercase()), Some(k) if k.at.elapsed() <= KNOWN_TTL && k.ids.contains(&id))
+        };
+        if !known_ok {
+            return self.fail(device, MsgType::LayoutResult, rid, "list_first");
+        }
+        let done = if act == "focus" {
+            self.backend.focus(id)
+        } else {
+            self.backend.minimize(id)
+        };
+        let item_status = if done { "placed" } else { "failed" };
+        self.send(
+            device,
+            MsgType::LayoutResult,
+            json!({"request_id": rid, "ok": true, "kind": "window", "action": act,
+                   "placed": if done {1} else {0},
+                   "items": [{"slot": 0, "window_id": id.to_string(), "status": item_status}],
+                   "adjusted": [], "minimized": [], "minimize_failed": 0}),
+        );
+    }
+
     fn handle_apply(self: &Arc<Self>, device: &str, v: &Value) {
         let rid = req_id(v);
         if !self.gate(device, MsgType::LayoutResult, &rid) {
             return;
+        }
+        // 창 하나만 앞으로 가져오거나 최소화한다(폰 [창 목록]). 목록을 받은 창 번호만 받는다.
+        if let Some(act) = v.get("action").and_then(Value::as_str) {
+            return self.handle_window_action(device, v, &rid, act);
         }
         let slots = match parse_slots(v.get("slots").unwrap_or(&Value::Null)) {
             Ok(s) => s,

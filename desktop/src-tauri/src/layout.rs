@@ -63,6 +63,9 @@ impl LayoutBackend for OsLayout {
     fn minimize(&self, id: u64) -> bool {
         lb_os::minimize_window(id)
     }
+    fn focus(&self, id: u64) -> bool {
+        lb_os::focus_window(id)
+    }
     fn restore(&self, id: u64, s: &Saved) -> bool {
         lb_os::Placement::from_slice(&s.0).is_some_and(|p| lb_os::set_placement(id, &p))
     }

@@ -28,6 +28,14 @@ object LayoutMessages {
         ).toBytes()
     }
 
+    /** 창 하나를 앞으로 가져오거나(`focus`) 최소화한다(`minimize`). [windowId]는 방금 받은 창 목록의 번호여야 한다. */
+    fun windowAction(requestId: String, windowId: String, action: String): ByteArray {
+        require(action == ACTION_FOCUS || action == ACTION_MINIMIZE) { "모르는 동작" }
+        return obj("request_id" to Json.Str(requestId), "action" to Json.Str(action), "window_id" to Json.Str(windowId)).toBytes()
+    }
+    const val ACTION_FOCUS = "focus"
+    const val ACTION_MINIMIZE = "minimize"
+
     fun undo(requestId: String, undoId: String): ByteArray = obj("request_id" to Json.Str(requestId), "undo_id" to Json.Str(undoId)).toBytes()
 
     data class Monitor(val index: Int, val primary: Boolean, val w: Int, val h: Int)

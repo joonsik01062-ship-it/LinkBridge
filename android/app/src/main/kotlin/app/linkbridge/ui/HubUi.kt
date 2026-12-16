@@ -3,7 +3,13 @@
 package app.linkbridge.ui
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -16,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
@@ -64,9 +72,11 @@ class HubEntry(
     val purpose: String,
     val keywords: String = "",
     val need: Need? = null,
+    /** 줄 오른쪽 버튼 글자(한 단어): 입력·설정이 있는 기능은 '열기', 켜고 끄는 기능은 '시작' 등. 누르면 전체 화면 하위 화면이 열린다. */
+    val actionLabel: String = "열기",
     val content: @Composable () -> Unit,
 ) {
-    fun withContent(c: @Composable () -> Unit) = HubEntry(id, title, purpose, keywords, need, c)
+    fun withContent(c: @Composable () -> Unit) = HubEntry(id, title, purpose, keywords, need, actionLabel, c)
 }
 
 /** 도구 탭의 묶음 한 개. */
@@ -169,125 +179,123 @@ fun LiveStrip(onOpen: (String) -> Unit) {
     }
 }
 
-/** 탭 한 장의 바탕: 제목, 한 줄 안내, 스크롤되는 본문. */
+/**
+ * 탭 한 장의 바탕: 제목 줄(오른쪽에 [도움말] 아이콘, 있으면), 스크롤되는 본문.
+ * 긴 설명은 본문에 두지 않고 [help] 로 넘겨 도움말 창에서 읽게 한다.
+ */
 @Composable
-fun HubPage(title: String, sub: String, content: @Composable ColumnScope.() -> Unit) {
+fun HubPage(title: String, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    var showHelp by rememberSaveable { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            if (help != null) HelpIcon { showHelp = true }
+        }
         content()
     }
+    if (help != null && showHelp) HelpDialog(title, help) { showHelp = false }
 }
 
-/** 탭 안의 구역 제목(펼치는 것이 아니라 그냥 제목). */
+/** 48dp 도움말 아이콘. */
 @Composable
-fun HubSectionTitle(title: String, desc: String) {
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun HelpIcon(onClick: () -> Unit) {
+    androidx.compose.material3.IconButton(onClick = onClick, modifier = Modifier.minTouch()) {
+        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Info, contentDescription = "도움말")
     }
 }
 
+/** 도움말 창: 긴 설명은 여기로 옮겨 화면을 짧게 둔다. */
 @Composable
-private fun StatusChip(a: FeatureAvailability.Result) {
-    val blocked = !a.ready
-    Surface(
-        color = if (blocked) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-        shape = MaterialTheme.shapes.small,
-    ) {
-        Text(
-            FeatureAvailability.badge(a),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = if (blocked) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+fun HelpDialog(title: String, text: String, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("$title 도움말") },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(text, style = MaterialTheme.typography.bodyMedium) } },
+        confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.minTouch()) { Text("닫기") } },
+    )
+}
+
+/**
+ * 하위 화면(한 기능을 화면 가득 연다). 위에 [뒤로] 줄과 제목, 아래에 기존 카드 본문.
+ * 뒤로 가기 키도 같은 동작이다. [actions] 는 제목 줄 오른쪽(고정 별 등).
+ */
+@Composable
+fun SubScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+    BackHandler(onBack = onBack)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.minTouch()) { Text("‹ 뒤로") }
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2)
+            actions()
+        }
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content,
         )
     }
 }
 
-/** 기능 한 줄. 접힌 상태: 이름 + 한 줄 설명 + 상태. 펼친 상태: 접기 줄 + 기존 카드. */
+/** 구역 제목 한 줄(펼치는 것이 아니라 항상 보이는 머리글). */
 @Composable
-fun HubEntryCard(e: HubEntry, expanded: Boolean, onToggle: () -> Unit, categoryLabel: String? = null, pinned: Boolean = false, onPin: (() -> Unit)? = null) {
+fun HubSectionTitle(title: String, desc: String = "") {
+    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        if (desc.isNotEmpty()) Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * 상태 한 줄: 작은 점 + 짧은 이름. 제목 옆이 아니라 항상 제목 아래 자기 줄에 둔다(제목 칸이 좁아지지 않게).
+ * 쓸 수 없을 때는 이유(어디서 켜는지 포함)를 같은 자리 아래에 한 문장으로 보인다.
+ */
+@Composable
+fun StatusLine(a: FeatureAvailability.Result, showReason: Boolean = true) {
+    val blocked = !a.ready
+    val c = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(8.dp).background(c, CircleShape))
+            Text(FeatureAvailability.badge(a), style = MaterialTheme.typography.labelMedium, color = c)
+        }
+        if (blocked && showReason) Text(a.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+/**
+ * 기능 한 줄(도구 탭): 제목(가로 전체) + 한 줄 설명 + [열기] 버튼. 상태는 그 아래 자기 줄.
+ * 줄 전체를 눌러도 열린다. 글자 칸은 weight(1f)라 버튼이 남기는 폭을 모두 쓰고, 버튼은 최소 폭을 고정해 글자가 한 글자씩 줄바꿈되지 않는다.
+ */
+@Composable
+fun ToolRow(e: HubEntry, onOpen: () -> Unit, categoryLabel: String? = null, pinned: Boolean = false) {
     val a = rememberAvailability(e.need)
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onToggle)
-                    .semantics { stateDescription = if (expanded) "펼쳐짐" else "접힘" }
-                    .heightIn(min = 56.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+    OutlinedCard(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (expanded) {
-                        Text(e.title, style = MaterialTheme.typography.titleMedium)
-                        Text("눌러서 접기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                    } else {
-                        Text(e.title, style = MaterialTheme.typography.titleMedium)
-                        Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (categoryLabel != null) Text(categoryLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    Text((if (pinned) "★ " else "") + e.title, style = MaterialTheme.typography.titleMedium)
+                    Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (categoryLabel != null) Text(categoryLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                StatusChip(a)
-                Text(if (expanded) "▲" else "▼", style = MaterialTheme.typography.titleMedium)
-            }
-            if (!a.ready) {
-                Text(
-                    a.text,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            if (expanded) {
-                Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (onPin != null) TextButton(onClick = onPin, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (pinned) "★ 자주 쓰는 기능에서 빼기" else "☆ 자주 쓰는 기능에 고정") }
-                    CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides e.id) { e.content() }
+                androidx.compose.material3.FilledTonalButton(onClick = onOpen, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
+                    Text(if (e.id in app.linkbridge.ui.tools.QUICK_IDS) "자세히" else e.actionLabel, maxLines = 1, softWrap = false)
                 }
             }
+            // 줄 안에서 바로 하는 일이 있는 도구는 여기서 입력·실행한다(상태가 막혀 있으면 이유만 보인다).
+            if (e.id in app.linkbridge.ui.tools.QUICK_IDS && a.ready) app.linkbridge.ui.tools.ToolQuick(e.id, onOpen)
+            StatusLine(a)
         }
     }
 }
 
-/** 도구 탭의 묶음 머리: 이름 + 한 줄 설명 + 개수. 열려 있으면 안쪽([content])에 기능 줄들이 나온다. */
-@Composable
-fun HubCategoryCard(cat: HubCategory, open: Boolean, onToggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column {
-            Row(
-                Modifier.fillMaxWidth()
-                    .clickable(role = Role.Button, onClick = onToggle)
-                    .semantics { stateDescription = if (open) "펼쳐짐" else "접힘" }
-                    .heightIn(min = 64.dp)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(cat.title, style = MaterialTheme.typography.titleMedium)
-                    Text(cat.desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Text("${cat.entries.size}개", style = MaterialTheme.typography.labelMedium)
-                Text(if (open) "▲" else "▼", style = MaterialTheme.typography.titleMedium)
-            }
-            if (open) Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
-        }
-    }
-}
-
-/** 눌러서 바로 펼치는 작은 칩 줄(자주 쓰는 기능). */
+/** 눌러서 바로 여는 작은 칩 줄(자주 쓰는 기능). */
 @Composable
 fun HubChipRow(items: List<Pair<String, () -> Unit>>) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((label, go) in items) {
-            androidx.compose.material3.AssistChip(onClick = go, label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+            androidx.compose.material3.AssistChip(onClick = go, label = { Text(label, maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
         }
     }
 }
-
-/** 접고 펴기 상태를 한 군데서 쓰기 위한 도우미: 같은 id를 다시 누르면 접는다. */
-fun toggled(current: String?, id: String): String? = if (current == id) null else id

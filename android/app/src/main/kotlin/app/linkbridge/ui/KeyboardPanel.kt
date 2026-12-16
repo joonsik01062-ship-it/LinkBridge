@@ -65,6 +65,17 @@ object KeyboardPanel {
 
 /** 다른 기능 화면으로 이동: 세션이 하나뿐이라 지금 세션을 끝낸 뒤에 새 화면을 시작한다. */
 object DialNav {
+    /** 이미 만든 [intent] 화면으로 간다(순서는 [go] 와 같다: 세션 종료 → 잠깐 뒤 시작). */
+    fun goIntent(activity: android.app.Activity, main: android.os.Handler, intent: android.content.Intent, beforeStop: () -> Unit = {}) {
+        beforeStop()
+        val app = activity.applicationContext
+        ScreenViewer.stop()
+        main.postDelayed({
+            runCatching { app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { android.widget.Toast.makeText(app, R.string.dial_open_failed, android.widget.Toast.LENGTH_LONG).show() }
+        }, 250)
+    }
+
     /**
      * [className] 화면으로 간다. [beforeStop] 은 세션을 끝내기 전에 할 정리(앱 고정 해제 등).
      * 순서: 이동할 화면의 Intent 를 먼저 만들어 보고(없으면 토스트) → 세션 종료(`stop()`; 종료 알림은 메인 큐로 오므로 이 화면이 먼저 닫힌다)

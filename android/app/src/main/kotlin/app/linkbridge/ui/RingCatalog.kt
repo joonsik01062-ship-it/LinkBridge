@@ -1,0 +1,227 @@
+package app.linkbridge.ui
+
+/**
+ * 링(도넛 다이얼)이 쓰는 화면별 동작 연결부. 모든 메서드에 기본 구현이 있어 시험에서는 빈 객체로 링 구조만 만들어 볼 수 있다.
+ * 핸드폰 마우스·화면 보기 두 화면과 [AndroidRingHost] 가 필요한 것만 덮어쓴다.
+ */
+interface RingHost {
+    // 두 화면 공통
+    fun kbOn(): Boolean = false
+    fun toggleKb() {}
+    fun scrollOn(): Boolean = false
+    fun toggleScroll() {}
+    fun quit() {}
+    fun showLegend() {}
+    // 핸드폰 마우스 전용
+    fun airOn(): Boolean = false
+    fun toggleAir() {}
+    fun speedLabel(): String = "1.0"
+    fun cycleSpeed() {}
+    fun hapticOn(): Boolean = false
+    fun toggleHaptic() {}
+    fun rotate() {}
+    fun leftyOn(): Boolean = false
+    fun toggleLefty() {}
+    fun showHint() {}
+    // 미래 터치(핸드폰 마우스 전용)
+    fun futureOn(): Boolean = true
+    fun toggleFuture() {}
+    fun sensLabel(): String = "3"
+    fun cycleSens() {}
+    fun hasAccel(): Boolean = true
+    fun tiltLabel(): String = "끔"
+    fun tiltOn(): Boolean = false
+    fun cycleTilt() {}
+    fun calibrate() {}
+    fun swipeLabel(): String = ""
+    fun cycleSwipe() {}
+    fun shakeLabel(): String = ""
+    fun cycleShake() {}
+    fun showFutureLegend() {}
+    fun cameraSupported(): Boolean = true
+    fun cameraOn(): Boolean = false
+    fun toggleCamera() {}
+    // 소리 넘겨받기
+    /** 쓸 수 없으면 한 단어 이유, 쓸 수 있으면 null. */
+    fun audioReason(): String? = null
+    fun audioRunning(): Boolean = false
+    fun toggleAudio() {}
+    fun volumeStep(delta: Int) {}
+    fun latencyLabel(): String = "120ms"
+    fun cycleLatency() {}
+    fun nightOn(): Boolean = false
+    fun toggleNight() {}
+    // 통합 입력(노트북 키보드·마우스로 폰 조종)과 내 폰 보여 주기
+    fun uniAllowOn(): Boolean = false
+    fun toggleUniAllow() {}
+    fun uniActive(): Boolean = false
+    fun uniStop() {}
+    fun uniConsentPending(): Boolean = false
+    fun uniConsent(allow: Boolean) {}
+    fun shareAllowOn(): Boolean = false
+    fun toggleShareAllow() {}
+    fun shareActive(): Boolean = false
+    fun shareStop() {}
+    fun a11yMissing(): Boolean = false
+    /** 세부 설정 화면(슬라이더·허용 카드)을 연다: "audio" / "remote" / "future". */
+    fun openCards(page: String) {}
+    fun openA11y() {}
+}
+
+/** 링을 어느 화면에서 그리는가. */
+enum class RingMode { PAD, VIEWER }
+
+/**
+ * 링 구조(순수 계산): 가운데 → 1단계 → (묶음이면) 2단계. 못 쓰는 항목 처리는 [DialModel.resolve] 가 한다.
+ * 조종 기능은 전부 여기에 있어야 하고, [ControlFeatures] 가 그 목록이다(시험이 둘을 맞춰 본다).
+ */
+object RingCatalog {
+    const val CLS_LAYOUT = "app.linkbridge.LayoutActivity"
+    const val CLS_WEB = "app.linkbridge.WebControlActivity"
+    const val CLS_CMD = "app.linkbridge.CmdActivity"
+    const val CLS_PAD = "app.linkbridge.TouchpadActivity"
+    const val CLS_VIEW = "app.linkbridge.ScreenViewerActivity"
+    const val CLS_WINDOWS = "app.linkbridge.WindowsActivity"
+
+    /** 편집 단축키(허용되는 조합만; 막힌 조합은 [DialModel.resolve] 가 다시 거른다). */
+    fun editKeys(): List<DialAction> {
+        fun keys(id: String, label: String, desc: String, k: KeySpec) = DialAction.Keys(id, label, desc, listOf(k))
+        return listOf(
+            keys("copy", "복사", "복사 (Ctrl+C)", KeySpec("c", listOf("ctrl"))),
+            keys("paste", "붙여\n넣기", "붙여넣기 (Ctrl+V)", KeySpec("v", listOf("ctrl"))),
+            keys("cut", "잘라\n내기", "잘라내기 (Ctrl+X)", KeySpec("x", listOf("ctrl"))),
+            keys("undo", "실행\n취소", "실행 취소 (Ctrl+Z)", KeySpec("z", listOf("ctrl"))),
+            keys("all", "전체\n선택", "전체 선택 (Ctrl+A)", KeySpec("a", listOf("ctrl"))),
+            keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
+        )
+    }
+
+    fun build(mode: RingMode, h: RingHost): List<DialAction> {
+        val pad = mode == RingMode.PAD
+        val mouse = DialAction.Group("g_mouse", "마우스\n·터치", "마우스·터치 설정") {
+            buildList {
+                add(DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", h::scrollOn, h::toggleScroll))
+                if (pad) {
+                    add(DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", h::airOn, h::toggleAir))
+                    add(DialAction.Toggle("speed", { "속도\n×" + h.speedLabel() }, "커서 속도 바꾸기(공중 마우스 감도도 같이 바뀌어요)", { false }, h::cycleSpeed))
+                    add(DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", h::hapticOn, h::toggleHaptic))
+                } else {
+                    add(DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스(터치패드)로 이동 — 공중 마우스·속도 설정은 거기서", CLS_PAD))
+                }
+            }
+        }
+        val keys = DialAction.Group("g_keys", "키보드\n·단축키", "키보드 패널과 복사·붙여넣기 등 단축키") {
+            listOf<DialAction>(DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", h::kbOn, h::toggleKb, keepOpen = false)) + editKeys()
+        }
+        val window = DialAction.Group("g_window", "창·화면", "창 나누기·창 목록·화면 보기") {
+            buildList {
+                add(DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", CLS_LAYOUT))
+                add(DialAction.Open("windows", "창\n목록", "열린 창을 앞으로 가져오기·최소화", CLS_WINDOWS))
+                if (pad) add(DialAction.Open("view", "노트북\n화면", "노트북 화면 보기로 이동", CLS_VIEW))
+            }
+        }
+        val future: DialAction = if (pad) DialAction.Group("g_future", "미래\n터치", "여러 손가락 제스처·기울기·흔들기·카메라 손짓") { futureItems(h) }
+        else DialAction.Open("future", "미래\n터치", "미래 터치·카메라 손짓은 핸드폰 마우스 화면에서 켜요. 누르면 그리로 가요", CLS_PAD)
+        val sound = DialAction.Group("g_sound", "소리", "노트북 소리를 폰으로 받기·음량·지연") {
+            listOf(
+                audioToggle(h),
+                DialAction.Toggle("audio_vol_up", { "음량\n+" }, "폰 음량 올리기", { false }, { h.volumeStep(+1) }),
+                DialAction.Toggle("audio_vol_down", { "음량\n−" }, "폰 음량 내리기", { false }, { h.volumeStep(-1) }),
+                DialAction.Toggle("audio_latency", { "지연\n" + h.latencyLabel() }, "지연 한도 바꾸기(작을수록 빠르지만 끊길 수 있어요)", { false }, h::cycleLatency),
+                DialAction.Toggle("audio_night", { "밤 음량\n제한" }, "밤에 음량이 너무 커지지 않게 제한", h::nightOn, h::toggleNight),
+                DialAction.Run("audio_more", "세부\n설정", "음량 슬라이더·지연·밤 음량 %를 자세히 정하기") { h.openCards("audio") },
+            )
+        }
+        val remote = DialAction.Group("g_remote", "폰\n이동", "노트북 키보드·마우스로 이 폰 조종(통합 입력), 내 폰 보여 주기") {
+            buildList {
+                add(DialAction.Toggle("uni_allow", { "통합 입력\n허용" }, "노트북 키보드·마우스로 이 폰을 조작하도록 허용(시작은 노트북 앱에서)", h::uniAllowOn, h::toggleUniAllow))
+                if (h.uniConsentPending()) {
+                    add(DialAction.Run("uni_yes", "넘기기\n허용", "노트북이 이 폰을 조작하려고 해요: 허용") { h.uniConsent(true) })
+                    add(DialAction.Run("uni_no", "넘기기\n거절", "노트북이 이 폰을 조작하려고 해요: 거절") { h.uniConsent(false) })
+                }
+                add(DialAction.Toggle("uni_stop", { "조작\n중단" }, "노트북이 폰을 조작 중이면 끝내기(켜져 있으면 조작 중)", h::uniActive, h::uniStop))
+                add(DialAction.Toggle("share_allow", { "내 폰\n보여주기" }, "노트북이 내 폰 화면을 보고 조작해도 되게 허용", h::shareAllowOn, h::toggleShareAllow))
+                add(DialAction.Toggle("share_stop", { "보여주기\n끝내기" }, "내 폰 화면을 노트북에 보여 주는 중이면 끝내기(켜져 있으면 보여 주는 중)", h::shareActive, h::shareStop))
+                add(DialAction.Run("remote_more", "허용\n세부", "항상 허용 목록·접근성·안 되는 것 등 자세한 설정") { h.openCards("remote") })
+                if (h.a11yMissing()) add(DialAction.Run("a11y", "접근성\n설정", "폰 조작에 필요한 접근성 서비스(LinkBridge)를 켜러 가기") { h.openA11y() })
+            }
+        }
+        val settings = DialAction.Group("g_settings", "보기\n·설정", "화면 돌리기·버튼 위치·도움말") {
+            buildList {
+                if (pad) {
+                    add(DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, h::rotate, keepOpen = false))
+                    add(DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", h::leftyOn, h::toggleLefty, keepOpen = false))
+                    add(DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { h.showHint() })
+                }
+                add(DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { h.showLegend() })
+            }
+        }
+        return listOf(
+            mouse, keys, window,
+            DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", CLS_WEB),
+            DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", CLS_CMD),
+            future, sound, remote, settings,
+            DialAction.Run("quit", "연결\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { h.quit() },
+        )
+    }
+
+    private fun audioToggle(h: RingHost): DialAction {
+        val why = h.audioReason()
+        if (why != null) return DialAction.Disabled("audio", "소리\n받기", "노트북 소리를 폰으로 받기", why)
+        return DialAction.Toggle("audio", { if (h.audioRunning()) "소리\n끄기" else "소리\n받기" }, "노트북 소리를 폰 이어폰·스피커로 받기(다시 누르면 끔)", h::audioRunning, h::toggleAudio)
+    }
+
+    /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */
+    fun futureItems(h: RingHost): List<DialAction> = buildList {
+        add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = false))
+        if (h.futureOn()) {
+            add(DialAction.Toggle("ft_sens", { "민감도\n" + h.sensLabel() }, "미래 터치 민감도 바꾸기 (1~5)", { false }, h::cycleSens))
+            if (h.hasAccel()) {
+                add(DialAction.Toggle("ft_tilt", { "기울기\n" + h.tiltLabel() }, "기울기로 스크롤 또는 커서 (끔·스크롤·커서 순서로 바뀜)", h::tiltOn, h::cycleTilt))
+                if (h.tiltOn()) add(DialAction.Run("ft_cal", "기울기\n맞추기", "지금 폰 자세를 기울기의 기준으로 맞추기") { h.calibrate() })
+                add(DialAction.Toggle("ft_shake", { "흔들기\n" + h.shakeLabel() }, "폰 흔들기 동작 바꾸기", { false }, h::cycleShake))
+            }
+            add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
+            add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
+            add(DialAction.Run("ft_more", "세부\n설정", "민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기") { h.openCards("future") })
+            if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "카메라 손 움직임(간이, 손가락 인식 아님): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = false))
+        }
+    }
+}
+
+/**
+ * 조종 기능 목록(링에 있어야 하는 것). 새 조종 기능을 만들면 여기와 [RingCatalog] 둘 다에 넣어야 하고, 시험이 어긋남을 잡는다.
+ * [modes] 는 그 기능이 있어야 하는 링.
+ */
+object ControlFeatures {
+    class Feature(val id: String, val title: String, val modes: Set<RingMode> = setOf(RingMode.PAD, RingMode.VIEWER))
+
+    private val PAD = setOf(RingMode.PAD)
+
+    val ALL: List<Feature> = listOf(
+        Feature("scroll", "스크롤 모드"),
+        Feature("kb", "키보드"),
+        Feature("copy", "복사"), Feature("paste", "붙여넣기"), Feature("cut", "잘라내기"),
+        Feature("undo", "실행 취소"), Feature("all", "전체 선택"), Feature("esc", "Esc"),
+        Feature("layout", "화면 나누기"),
+        Feature("windows", "창 목록(앞으로·최소화)"),
+        Feature("web", "웹 조작"),
+        Feature("cmd", "글과 명령"),
+        Feature("audio", "소리 넘겨받기 시작/끄기"),
+        Feature("audio_vol_up", "소리 음량 올리기"), Feature("audio_vol_down", "소리 음량 내리기"),
+        Feature("audio_latency", "소리 지연 한도"), Feature("audio_night", "소리 밤 음량 제한"),
+        Feature("uni_allow", "통합 입력 허용"), Feature("uni_stop", "통합 입력 조작 중단"),
+        Feature("share_allow", "내 폰 보여 주기 허용"), Feature("share_stop", "내 폰 보여 주기 끝내기"),
+        Feature("audio_more", "소리 세부 설정(슬라이더)"), Feature("remote_more", "폰 이동·내 폰 보여 주기 세부 설정"),
+        Feature("legend", "링 안내"),
+        Feature("quit", "연결 끝내기"),
+        Feature("future", "미래 터치(핸드폰 마우스로 이동 포함)"),
+        Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
+        Feature("view", "노트북 화면 보기", PAD),
+        Feature(DialModel.ID_AIR, "공중 마우스", PAD), Feature("speed", "커서·공중 마우스 속도", PAD), Feature("haptic", "클릭 진동", PAD),
+        Feature("ft_sens", "미래 터치 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
+        Feature("ft_shake", "미래 터치 흔들기", PAD), Feature("ft_swipe", "미래 터치 세 손가락", PAD),
+        Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "카메라 손짓", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
+        Feature("rotate", "화면 돌리기", PAD), Feature("lefty", "버튼 위치(왼손)", PAD), Feature("help", "사용법", PAD),
+    )
+}

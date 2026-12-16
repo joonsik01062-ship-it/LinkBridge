@@ -100,25 +100,52 @@
 
   const isOn = (el) => !!(el && el.checked && !el.disabled);
   const chip = (text, cls) => { const s = document.createElement("span"); s.className = "chip " + (cls || ""); s.textContent = text; return s; };
+  // 요약 칩은 스위치 모양의 버튼이다: 누르면 아래 진짜 스위치를 사람이 누른 것과 똑같이 누른다(확인창·저장·명령 호출은 기존 처리 그대로).
+  // 켤 수 없는 상태(연결 안 됨 등)면 그 카드로 이동만 한다.
   function chipFor(el) {
     const k = isOn(el);
-    return chip((k ? "● " : "○ ") + labelOf(el), k ? (isRisk(el, "danger") ? "danger" : "ok") : "");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip sw " + (k ? (isRisk(el, "danger") ? "danger" : "ok") : "");
+    b.setAttribute("role", "switch");
+    b.setAttribute("aria-checked", k ? "true" : "false");
+    b.textContent = (k ? "● " : "○ ") + labelOf(el);
+    b.title = el.disabled ? "지금은 켤 수 없어요. 누르면 이 스위치가 있는 카드로 가요." : (k ? "누르면 꺼요" : "누르면 켜요");
+    b.addEventListener("click", () => {
+      if (el.disabled) { const c = el.closest(".card") || el; c.scrollIntoView({ block: "center" }); return; }
+      el.click();
+      setTimeout(update, 300);
+    });
+    return b;
+  }
+  // 칩 줄은 내용이 바뀔 때만 다시 만든다(1초마다 만들면 키보드 포커스가 사라진다).
+  const sigOf = (inputs) => inputs.map((i) => (isOn(i) ? "1" : "0") + (i.disabled ? "d" : "") + labelOf(i)).join("|");
+  function fillChips(row, inputs) {
+    const sig = sigOf(inputs);
+    if (row.dataset.sig === sig) return;
+    const had = row.contains(document.activeElement) ? Array.prototype.indexOf.call(row.children, document.activeElement) : -1;
+    row.dataset.sig = sig;
+    row.textContent = "";
+    inputs.forEach((el) => row.appendChild(chipFor(el)));
+    if (had >= 0 && row.children[had]) row.children[had].focus();
   }
 
   function summaryInto(box, inputs, title) {
     if (!box) return;
-    box.textContent = "";
-    const h = document.createElement("h3");
-    h.textContent = title + " " + inputs.filter(isOn).length + "개 켜짐";
-    box.appendChild(h);
-    const row = document.createElement("div");
-    row.className = "chips";
-    inputs.forEach((el) => row.appendChild(chipFor(el)));
-    box.appendChild(row);
-    const p = document.createElement("p");
-    p.className = "note";
-    p.textContent = "● 켜짐 · ○ 꺼짐. 빨간 칸은 주의 항목이에요. 쓰지 않을 때는 꺼 두세요.";
-    box.appendChild(p);
+    let row = box.querySelector(".chips");
+    if (!row) {
+      box.textContent = "";
+      const h = document.createElement("h3"); h.className = "sum-t";
+      box.appendChild(h);
+      row = document.createElement("div"); row.className = "chips";
+      box.appendChild(row);
+      const p = document.createElement("p");
+      p.className = "note";
+      p.textContent = "칸을 누르면 켜고 꺼요. 빨간 칸은 주의 항목이에요. 쓰지 않을 때는 꺼 두세요.";
+      box.appendChild(p);
+    }
+    box.querySelector(".sum-t").textContent = title + " " + inputs.filter(isOn).length + "개 켜짐";
+    fillChips(row, inputs);
   }
 
   // [도구 허용] 맨 위 카드: 폰 도구 허용 스위치를 한눈에 보는 칩 줄(스위치 자체는 바로 아래에 그대로 있다).
@@ -128,8 +155,7 @@
 
   function update() {
     if (tbChips) {
-      tbChips.textContent = "";
-      document.querySelectorAll("#toolsb-card .switch-row input[type=checkbox]").forEach((el) => tbChips.appendChild(chipFor(el)));
+      fillChips(tbChips, Array.from(document.querySelectorAll("#toolsb-card .switch-row input[type=checkbox]")));
     }
     const sm = $("summary");
     const conn = $("tb-conn");

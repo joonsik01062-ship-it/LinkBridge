@@ -135,7 +135,6 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Text(stringResource(R.string.devices_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp)) }
-        item { Text("노트북을 등록하고, 연결 상태를 확인해요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 
         if (vm.storeWasReset) item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -169,7 +168,7 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
             }
         }
 
-        item { SectionTitle("노트북 등록", "처음 한 번, 노트북 앱의 QR이나 코드로 등록해요.") }
+        item { SectionTitle("노트북 등록") }
         // 눈에 띄는 '기기 등록' 카드
         item {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
