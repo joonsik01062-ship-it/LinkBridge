@@ -2,6 +2,10 @@
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use lb_net::link::FrameHandler;
+#[cfg(windows)]
+use lb_net::screen_perf::CursorSample;
+#[cfg(windows)]
+use lb_net::screen_source::GrabResult;
 use lb_net::screen_source::{
     Backend, Grabber, ScreenSourceHandler, ScreenSourceService, ScreenView, Sink,
 };
@@ -93,6 +97,19 @@ impl Grabber for WinGrab {
     fn grab(&mut self) -> Option<Vec<u8>> {
         self.0.grab()
     }
+    fn grab_changed(&mut self, timeout_ms: u32) -> GrabResult {
+        match self.0.grab_changed(timeout_ms) {
+            lb_os::Grab::New(v) => GrabResult::New(v),
+            lb_os::Grab::Unchanged => GrabResult::Unchanged,
+            lb_os::Grab::Failed => GrabResult::Failed,
+        }
+    }
+    fn event_driven(&self) -> bool {
+        self.0.event_driven()
+    }
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
 }
 
 #[cfg(windows)]
@@ -109,6 +126,18 @@ impl Backend for OsBackend {
 
     fn can_inject(&self) -> bool {
         true
+    }
+
+    fn cursor(&self) -> Option<CursorSample> {
+        let c = lb_os::cursor_state()?;
+        let mon = self.mon.lock().map(|m| *m).ok()?;
+        let (x, y) = lb_net::screen_perf::normalize_cursor(c.x, c.y, mon)?;
+        Some(CursorSample {
+            x,
+            y,
+            shape: c.shape,
+            visible: c.visible,
+        })
     }
 
     fn release_all(&self) {

@@ -6,3 +6,14 @@ description = "LinkBridge OS-specific probes (mouse/foreground window). The only
 publish = false
 
 [dependencies]
+
+[target.'cfg(windows)'.dependencies]
+# 화면 캡처(DXGI Desktop Duplication). 형이 있는 COM 호출로 vtable 번호 실수를 컴파일러가 잡게 한다.
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+] }
