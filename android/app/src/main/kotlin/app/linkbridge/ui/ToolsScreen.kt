@@ -5,6 +5,8 @@ package app.linkbridge.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
@@ -126,14 +128,18 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
     ),
 )
 
+private const val TOOLS_HELP = "• 도구는 6개 묶음으로 항상 펼쳐져 있어요. 줄의 [열기]를 누르면 그 도구가 화면 가득 열려요(눌러서 펼치는 칸은 없어요).\n" +
+    "• 줄 아래 점은 상태예요: 파란 점은 쓸 수 있음/지원함, 빨간 점은 지금 못 씀(이유와 켜는 곳이 바로 아래 나와요).\n" +
+    "• '지원함'은 노트북이 지원한다는 뜻이고 허용이 켜졌는지는 처음 쓸 때 알려 줘요. 처음에는 허용이 모두 꺼져 있어요(노트북 앱 [도구 허용]·[조종 허용]).\n" +
+    "• 도구를 연 화면 위쪽 ☆로 자주 쓰는 기능에 고정할 수 있어요. 센서·마이크를 쓰는 도구는 화면을 닫아도 계속 돌고, 맨 위 '지금 동작 중' 줄에서 끌 수 있어요."
+
 /**
- * "도구" 탭. 조종이 아닌 연동 기능을 6개 묶음으로 나눠 접어 두고, 한 번에 한 묶음·한 기능만 펼친다.
- * 맨 위: 폰 타이머(돌 때만), 노트북 허용 현황, 찾기 상자, 자주 쓰는 기능. 기능 카드 자체는 기존 것을 그대로 쓴다.
+ * "도구" 탭. 6개 묶음이 머리글로 항상 보이고, 도구 하나는 한 줄(제목·한 줄 설명·[열기]·상태)이다. 열기는 전체 화면 하위 화면이라 안에서 접고 펴는 칸이 없다.
+ * 맨 위: 폰 타이머(돌 때만), 동작 중 띠, 찾기 상자, 자주 쓰는 기능, 노트북 지원 현황(한 줄).
  */
 @Composable
 fun ToolsScreen() {
     val ctx = LocalContext.current
-    var openCat by rememberSaveable { mutableStateOf<String?>(null) }
     var openEntry by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
 
@@ -142,84 +148,87 @@ fun ToolsScreen() {
     val chips = remember(cats) { allowChips(cats) }
     var pins by remember { mutableStateOf(HubPrefs.pinned(ctx)) }
     fun pin(id: String) { HubPrefs.togglePin(ctx, id); pins = HubPrefs.pinned(ctx) }
-    // 센서·마이크 기능은 접거나 묶음을 닫아도 버리지 않고 화면 밖에서 이어 돌린다(movableContentOf로 자리만 옮김).
+    // 센서·마이크 기능은 하위 화면을 닫아도 버리지 않고 화면 밖에서 이어 돌린다(movableContentOf로 자리만 옮김).
     val movers = LIVE_IDS.associateWith { id ->
         val src = all.first { it.first.id == id }.first
         remember(id) { movableContentOf { CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides id) { src.content() } } }
     }
     fun live(e: HubEntry): HubEntry = movers[e.id]?.let { e.withContent(it) } ?: e
+    fun open(id: String) { openEntry = id; HubPrefs.bump(ctx, id) }
 
-    fun focusOn(id: String) {
-        val hit = all.firstOrNull { it.first.id == id } ?: return
-        query = ""; openCat = hit.second.id; openEntry = id
-        HubPrefs.bump(ctx, id)
-    }
-    fun toggleEntry(id: String) {
-        val next = toggled(openEntry, id)
-        openEntry = next
-        if (next != null) HubPrefs.bump(ctx, id)
-    }
-
-    HubPage("도구", "노트북과 연동해 쓰는 기능이에요. 묶음을 눌러 열고, 기능을 눌러 펼치세요.") {
-        PhoneTimerBar()
-        LiveStrip(onOpen = { focusOn(it) })
-        AllowSummaryCard(chips)
-        OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("기능 찾기 (예: 지킴이, 사진, 서명)") },
-            trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }, modifier = Modifier.minTouch()) { Text("지우기") } },
-        )
-        val q = query.trim()
-        if (q.isEmpty()) {
-            val freq = remember(pins, openEntry) { FrequentRank.pick(pins, HubPrefs.counts(ctx), 5, all.map { it.first.id }.toSet()) }
-                .mapNotNull { id -> all.firstOrNull { it.first.id == id }?.first }
-            if (freq.isNotEmpty()) {
-                Text("자주 쓰는 기능", style = MaterialTheme.typography.titleMedium)
-                HubChipRow(freq.map { e -> e.title to { focusOn(e.id) } })
-            }
-            for (c in cats) {
-                HubCategoryCard(c, open = openCat == c.id, onToggle = { openCat = toggled(openCat, c.id); openEntry = null }) {
-                    if (c.id == "guard") ToolsBNotifyNotice()
-                    for (e in c.entries) HubEntryCard(live(e), expanded = openEntry == e.id, onToggle = { toggleEntry(e.id) }, pinned = e.id in pins, onPin = { pin(e.id) })
-                    if (c.id == "guard") ToolsBRecentCard()
-                }
+    val current = openEntry?.let { id -> all.firstOrNull { it.first.id == id }?.first }
+    Box(Modifier.fillMaxSize()) {
+        if (current != null) {
+            val e = live(current)
+            SubScreen(
+                e.title, onBack = { openEntry = null },
+                actions = {
+                    TextButton(onClick = { pin(e.id) }, modifier = Modifier.minTouch()) { Text(if (e.id in pins) "★ 고정됨" else "☆ 고정", maxLines = 1) }
+                },
+            ) {
+                Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                StatusLine(rememberAvailability(e.need))
+                CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides e.id) { e.content() }
             }
         } else {
-            val hits = all.filter { (e, c) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
-            if (hits.isEmpty()) {
-                Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                Text("${hits.size}개 찾았어요", style = MaterialTheme.typography.titleMedium)
-                for ((e, c) in hits) HubEntryCard(live(e), expanded = openEntry == e.id, onToggle = { toggleEntry(e.id) }, categoryLabel = c.title, pinned = e.id in pins, onPin = { pin(e.id) })
+            HubPage("도구", help = TOOLS_HELP) {
+                PhoneTimerBar()
+                LiveStrip(onOpen = { open(it) })
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("기능 찾기 (예: 지킴이, 사진, 서명)") },
+                    trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }, modifier = Modifier.minTouch()) { Text("지우기") } },
+                )
+                val q = query.trim()
+                if (q.isEmpty()) {
+                    val freq = remember(pins, openEntry) { FrequentRank.pick(pins, HubPrefs.counts(ctx), 5, all.map { it.first.id }.toSet()) }
+                        .mapNotNull { id -> all.firstOrNull { it.first.id == id }?.first }
+                    if (freq.isNotEmpty()) {
+                        HubSectionTitle("자주 쓰는 기능")
+                        HubChipRow(freq.map { e -> e.title to { open(e.id) } })
+                    }
+                    AllowSummaryCard(chips)
+                    for (c in cats) {
+                        HubSectionTitle(c.title, c.desc)
+                        if (c.id == "guard") ToolsBNotifyNotice()
+                        for (e in c.entries) ToolRow(e, onOpen = { open(e.id) }, pinned = e.id in pins)
+                        if (c.id == "guard") ToolsBRecentCard()
+                    }
+                } else {
+                    val hits = all.filter { (e, c) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
+                    if (hits.isEmpty()) {
+                        Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        Text("${hits.size}개 찾았어요", style = MaterialTheme.typography.titleMedium)
+                        for ((e, c) in hits) ToolRow(e, onOpen = { open(e.id) }, categoryLabel = c.title, pinned = e.id in pins)
+                    }
+                }
             }
         }
-        // 화면에 펼쳐져 있지 않은 센서·마이크 기능은 크기 0으로 여기서 계속 돈다(표시등은 위쪽 띠에 나온다).
-        val shownId = openEntry?.takeIf { id ->
-            if (q.isEmpty()) cats.firstOrNull { it.id == openCat }?.entries?.any { it.id == id } == true
-            else all.any { (e, c) -> e.id == id && ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
-        }
+        // 지금 하위 화면에 나와 있지 않은 센서·마이크 기능은 크기 0으로 여기서 계속 돈다(표시등은 맨 위 띠에 나온다).
         Box(Modifier.layout { m, c -> m.measure(c); layout(0, 0) {} }) {
-            for (id in LIVE_IDS) if (id != shownId) movers.getValue(id)()
+            for (id in LIVE_IDS) if (id != current?.id) movers.getValue(id)()
         }
     }
 }
 
-/** 노트북이 지원하는 도구를 한눈에(노트북이 알리는 기능 목록 기준이라 허용 스위치 상태는 아니다). 같은 Wi-Fi로 직접 연결돼 있을 때만 알 수 있다. */
+/** 노트북이 지원하는 도구 현황: 한 줄 요약 + [자세히]로 목록을 펼친다(노트북이 알리는 기능 목록 기준이라 허용 스위치 상태는 아니다). */
 @Composable
 private fun AllowSummaryCard(chips: List<Pair<String, List<String>>>) {
     val direct = LinkRuntime.reachable().firstOrNull { !it.viaRelay }
     val feats = direct?.let { LinkRuntime.peerFeatures(it.deviceId) }
+    var more by rememberSaveable { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (feats == null) {
-                Text("노트북이 지원하는 도구", style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "같은 Wi-Fi로 노트북이 직접 연결돼야 어떤 도구를 지원하는지 알 수 있어요. 지원해도 허용은 노트북에서 따로 켜야 하고, 처음에는 모두 꺼져 있어요.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (feats == null) "노트북이 지원하는 도구: 같은 Wi-Fi 연결 필요"
+                    else "노트북이 지원하는 도구 ${chips.count { (_, f) -> f.any { it in feats } }}/${chips.size}",
+                    style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
                 )
-            } else {
-                val on = chips.count { (_, f) -> f.any { it in feats } }
-                Text("노트북이 지원하는 도구 $on/${chips.size}", style = MaterialTheme.typography.titleMedium)
+                if (feats != null) TextButton(onClick = { more = !more }, modifier = Modifier.minTouch()) { Text(if (more) "접기" else "자세히", maxLines = 1, softWrap = false) }
+            }
+            if (feats != null && more) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((label, f) in chips) {
                         val ok = f.any { it in feats }
@@ -232,7 +241,7 @@ private fun AllowSummaryCard(chips: List<Pair<String, List<String>>>) {
                     }
                 }
                 Text(
-                    "●는 노트북이 지원한다는 뜻이고 허용이 켜졌다는 뜻은 아니에요(켜져 있는지는 처음 쓸 때 알려 줘요). ○는 지원하지 않거나, 화면 보기·조작·소리·알림·페이지 받기는 허용이 꺼진 것이에요. 노트북 앱 [도구 허용]·[조종 허용]에서 켜면 연결을 다시 맺을 때 반영돼요.",
+                    "●는 노트북이 지원한다는 뜻이고 허용이 켜졌다는 뜻은 아니에요. ○는 지원하지 않거나 허용이 꺼진 것이에요. 노트북 앱 [도구 허용]·[조종 허용]에서 켜면 연결을 다시 맺을 때 반영돼요.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

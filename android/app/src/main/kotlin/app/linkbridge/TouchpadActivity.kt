@@ -30,6 +30,7 @@ import app.linkbridge.ui.AirMouse
 import app.linkbridge.ui.DialAction
 import app.linkbridge.ui.DialMenuView
 import app.linkbridge.ui.DialModel
+import app.linkbridge.ui.RingCatalog
 import app.linkbridge.ui.KeyboardPanel
 import app.linkbridge.ui.KeySpec
 import kotlin.math.abs
@@ -59,17 +60,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private var futureWasOn = false
     private var device: String? = null
 
-    /** 노트북이 그 기능을 알릴 때만 다이얼에 보인다(지원 안 하는 노트북에서 세션만 끊기는 것 방지). */
-    private fun peerSupports(className: String): Boolean {
-        val need = when {
-            className.endsWith("LayoutActivity") -> "layout"
-            className.endsWith("WebControlActivity") -> "web"
-            className.endsWith("CmdActivity") -> "cmd"
-            else -> return true
-        }
-        val d = device ?: return false
-        return app.linkbridge.link.LinkRuntime.peerFeatures(d)?.contains(need) == true
-    }
     private var ended = false
     private var duplicate = false
     private val speeds = floatArrayOf(0.7f, 1.0f, 1.5f, 2.2f, 3.2f)
@@ -85,7 +75,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         pad = PadView(this).apply { gain = speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]; hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
-            if (::dial.isInitialized) { if (future.enabled != futureWasOn) { futureWasOn = future.enabled; dial.setItems(buildDialItems()) } else dial.refresh() }
+            if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
         }.apply { hapticOn = pad.hapticOn }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.frozen = { future.locked }
@@ -188,31 +178,44 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         if (::dial.isInitialized) dial.refresh()
     }
 
+    /**
+     * 링(2단계): 가운데 [기능] → 묶음 → 항목. 묶음 안은 눌러서 열 때마다 다시 읽는다(미래 터치를 켜면 세부 항목이 생긴다).
+     * 못 쓰는 항목(노트북 미지원·센서 없음)은 빼지 않고 회색으로 남긴다. 키 입력·마우스 처리 코드는 그대로고 여기서는 목록만 짠다.
+     */
     private fun buildDialItems(): List<DialAction> {
-        fun keys(id: String, label: String, desc: String, vararg k: KeySpec) = DialAction.Keys(id, label, desc, k.toList())
-        // 자주 쓰는 순서: 입력·편집 키 → 스크롤·공중 마우스 → 다른 기능 → 설정 → 도움말·연결 끊기.
-        val all = listOf(
-            DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", { kbPanel.visibility == View.VISIBLE }, { KeyboardPanel.toggle(kbPanel) }, keepOpen = false),
-            keys("copy", "복사", "복사 (Ctrl+C)", KeySpec("c", listOf("ctrl"))),
-            keys("paste", "붙여\n넣기", "붙여넣기 (Ctrl+V)", KeySpec("v", listOf("ctrl"))),
-            keys("cut", "잘라\n내기", "잘라내기 (Ctrl+X)", KeySpec("x", listOf("ctrl"))),
-            keys("undo", "실행\n취소", "실행 취소 (Ctrl+Z)", KeySpec("z", listOf("ctrl"))),
-            keys("all", "전체\n선택", "전체 선택 (Ctrl+A)", KeySpec("a", listOf("ctrl"))),
-            keys("esc", "Esc", "뒤로·취소 (Esc 키)", KeySpec("Escape")),
-            DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
-            DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", { airOn }, { setAir(!airOn) }),
-            *futureItems(),
-            DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
+        val rawRoot = listOf(
+            DialAction.Group("g_mouse", "마우스\n·터치", "마우스·터치 설정: 스크롤 모드·공중 마우스·속도·진동") {
+                listOf(
+                    DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", { pad.scrollMode }, { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }),
+                    DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요", { airOn }, { setAir(!airOn) }),
+                    DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { cycleSpeed() }),
+                    DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", { pad.hapticOn }, { pad.hapticOn = !pad.hapticOn; prefs.edit().putBoolean("haptic", pad.hapticOn).apply() }),
+                )
+            },
+            DialAction.Group("g_keys", "키보드\n·단축키", "키보드 패널과 복사·붙여넣기 등 단축키") {
+                listOf<DialAction>(DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", { kbPanel.visibility == View.VISIBLE }, { KeyboardPanel.toggle(kbPanel) }, keepOpen = false)) + RingCatalog.editKeys()
+            },
+            DialAction.Group("g_window", "창·화면", "노트북 창 나누기, 화면 보기") {
+                listOf(
+                    DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", "app.linkbridge.LayoutActivity"),
+                    DialAction.Open("view", "노트북\n화면", "노트북 화면 보기로 이동", "app.linkbridge.ScreenViewerActivity"),
+                )
+            },
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", "app.linkbridge.WebControlActivity"),
             DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", "app.linkbridge.CmdActivity"),
-            DialAction.Toggle("speed", { "속도\n×" + "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]) }, "커서 속도 바꾸기", { false }, { cycleSpeed() }),
-            DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, { rotateScreen() }, keepOpen = false),
-            DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }, keepOpen = false),
-            DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", { pad.hapticOn }, { pad.hapticOn = !pad.hapticOn; prefs.edit().putBoolean("haptic", pad.hapticOn).apply() }),
-            DialAction.Run("help", "도움말", "사용법 안내 다시 보기") { showHint(6000) },
-            DialAction.Run("quit", "조종\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { ScreenViewer.stop() },
+            DialAction.Group("g_future", "미래\n터치", "여러 손가락 제스처·기울기·흔들기·카메라 손짓") { futureItems().toList() },
+            RingCatalog.audio(this, device),
+            DialAction.Group("g_settings", "보기\n·설정", "화면 돌리기·버튼 위치·도움말") {
+                listOf(
+                    DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, { rotateScreen() }, keepOpen = false),
+                    DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", { prefs.getBoolean("lefty", false) }, { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }, keepOpen = false),
+                    DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { showHint(6000) },
+                    DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { dial.showLegend() },
+                )
+            },
+            DialAction.Run("quit", "연결\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { ScreenViewer.stop() },
         )
-        return DialModel.filter(all, { DialMenuView.canOpen(this, it) && peerSupports(it) }, hasGyro = air.available)
+        return DialModel.resolve(rawRoot, RingCatalog.env(this, device, hasGyro = air.available))
     }
 
     /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */

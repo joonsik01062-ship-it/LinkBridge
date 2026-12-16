@@ -49,11 +49,15 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     val isOpen: Boolean get() = open
 
     private var items: List<DialAction> = emptyList()
+    /** 처음(1단계) 목록과, 묶음 안에 들어와 있을 때 그 묶음(2단계). 링은 2단계까지만 있다. */
+    private var rootItems: List<DialAction> = emptyList()
+    private var group: DialAction.Group? = null
+    private val legendPrefs by lazy { context.getSharedPreferences("dial_ui", Context.MODE_PRIVATE) }
     private val itemViews = ArrayList<TextView>()
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
-    private val fabPx = dp(56f).toInt()
-    private val itemPx = dp(52f).toInt()
+    private val fabPx = dp(60f).toInt()
+    private val itemPx = dp(58f).toInt()
     private val margin = dp(8f)
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
 
@@ -70,6 +74,22 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         setPadding(dp(10f).toInt(), dp(6f).toInt(), dp(10f).toInt(), dp(6f).toInt())
         background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(0xE6102030.toInt()); setStroke(dp(1f).toInt(), 0x66FFFFFF) }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    /** 묶음 안에 있을 때 지금 어느 묶음인지(가운데 버튼 위). */
+    private val crumbView = TextView(ctx).apply {
+        setTextColor(Color.WHITE); textSize = 14f; typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; visibility = View.GONE
+        setPadding(dp(12f).toInt(), dp(6f).toInt(), dp(12f).toInt(), dp(6f).toInt())
+        background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(0xE61565C0.toInt()) }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    /** 처음 쓸 때(와 [도움말]) 한 번 보이는 색 설명. 아무 데나 누르면 닫힌다. */
+    private val legendView = TextView(ctx).apply {
+        text = LEGEND; setTextColor(Color.WHITE); textSize = 14f; visibility = View.GONE
+        setPadding(dp(16f).toInt(), dp(12f).toInt(), dp(16f).toInt(), dp(12f).toInt())
+        background = GradientDrawable().apply { cornerRadius = dp(16f); setColor(0xF2102030.toInt()); setStroke(dp(1f).toInt(), 0x88FFFFFF.toInt()) }
+        isClickable = true
+        setOnClickListener { hideLegend() }
+        contentDescription = "링 사용 안내. 누르면 닫혀요."
     }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0xB3101820.toInt() }
     private val ringEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0x66FFFFFF }
@@ -99,6 +119,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         clipChildren = false
         addView(fab, LayoutParams(fabPx, fabPx))
         addView(hintView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(crumbView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(legendView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
@@ -113,17 +135,22 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     private fun circle(fill: Int, stroke: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(1.5f).toInt(), stroke) }
 
-    /** 항목 목록을 바꾼다(거르기는 부르는 쪽이 [DialModel.filter] 로 미리 한다). */
+    /** 처음(1단계) 항목 목록을 바꾼다(거르기는 부르는 쪽이 [DialModel.resolve] 로 미리 한다). 묶음 안에 있었다면 처음으로 돌아온다. */
     fun setItems(list: List<DialAction>) {
+        rootItems = list; group = null
+        showLevel(list)
+    }
+
+    private fun showLevel(list: List<DialAction>, keepOffset: Boolean = false) {
         itemViews.forEach { removeView(it) }
         itemViews.clear()
         items = list
         for (a in list) {
             val tv = TextView(context).apply {
                 setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 2
+                gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 3
                 // 글자가 길면 칸에 맞게 줄여 잘리지 않게 한다.
-                setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, TypedValue.COMPLEX_UNIT_SP)
+                setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP)
                 isClickable = true; isFocusable = true; contentDescription = a.desc; visibility = View.GONE
                 elevation = dp(3f)
                 setOnClickListener { click(a) }
@@ -131,24 +158,72 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             itemViews.add(tv)
             addView(tv, LayoutParams(itemPx, itemPx))
         }
-        offset = 0f
+        if (!keepOffset) offset = 0f
+        crumbView.text = group?.let { "‹ " + it.label().replace("\n", " ") } ?: ""
+        crumbView.visibility = if (group != null && open) View.VISIBLE else View.GONE
         refresh()
         relayoutGeometry()
     }
 
-    /** 항목 글자·켜짐 표시를 다시 그린다. */
+    /** 묶음 안으로 들어간다: 링이 그 묶음의 항목(맨 앞에 [위로])으로 바뀐다. */
+    private fun enter(g: DialAction.Group) {
+        group = g
+        offset = 0f
+        showLevel(listOf<DialAction>(DialAction.Back()) + g.children())
+        hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
+    }
+
+    private fun leaveGroup() {
+        group = null
+        offset = 0f
+        showLevel(rootItems)
+    }
+
+    /** 항목 글자·켜짐 표시를 다시 그린다. 묶음 안이면 그 묶음의 항목이 바뀌었는지(예: 미래 터치를 켜면 세부 항목이 생김)도 다시 읽는다. */
     fun refresh() {
+        val g = group
+        if (g != null && itemViews.isNotEmpty()) {
+            val fresh = listOf<DialAction>(DialAction.Back()) + g.children()
+            if (fresh.map { it.id } != items.map { it.id }) { showLevel(fresh, keepOffset = true); return }
+            items = fresh
+        }
         for (i in items.indices) {
             val a = items[i]; val tv = itemViews[i]
-            tv.text = a.label()
             val on = (a as? DialAction.Toggle)?.checked?.invoke() == true
-            tv.background = circle(if (on) 0xF02E7D32.toInt() else 0xE0263238.toInt(), if (on) 0xFFA5D6A7.toInt() else 0x66FFFFFF)
-            tv.contentDescription = if (a is DialAction.Toggle) a.desc + if (on) ", 켜짐" else ", 꺼짐" else a.desc
+            val off = a is DialAction.Disabled
+            tv.text = when (a) {
+                is DialAction.Group -> a.label() + " ›"
+                is DialAction.Disabled -> a.label().replace("\n", "") + "\n" + a.reason
+                else -> a.label()
+            }
+            tv.background = when {
+                off -> circle(0xB0424242.toInt(), 0x55FFFFFF)
+                a is DialAction.Group -> circle(0xF01565C0.toInt(), 0xFF90CAF9.toInt())
+                a is DialAction.Back -> circle(0xE0455A64.toInt(), 0xFFFFFFFF.toInt())
+                on -> circle(0xF02E7D32.toInt(), 0xFFA5D6A7.toInt())
+                else -> circle(0xE0263238.toInt(), 0x66FFFFFF)
+            }
+            tv.setTextColor(if (off) 0xFFBDBDBD.toInt() else Color.WHITE)
+            tv.contentDescription = when (a) {
+                is DialAction.Toggle -> a.desc + if (on) ", 켜짐" else ", 꺼짐"
+                is DialAction.Disabled -> a.desc + ", 지금은 쓸 수 없어요: " + a.reason
+                is DialAction.Group -> a.desc + ", 묶음. 누르면 안쪽 항목이 나와요"
+                else -> a.desc
+            }
         }
     }
 
+    /** 처음 한 번(또는 [도움말]에서) 링 사용 안내를 보인다. */
+    fun showLegend() { legendView.visibility = View.VISIBLE; legendView.bringToFront(); relayoutGeometry() }
+    private fun hideLegend() { legendView.visibility = View.GONE; legendPrefs.edit().putBoolean("legend_seen", true).apply() }
+
     /** 뒤로 가기: 열려 있으면 닫고 true(화면은 그대로), 닫혀 있으면 false. */
-    fun handleBack(): Boolean { if (!open) return false; close(); return true }
+    fun handleBack(): Boolean {
+        if (legendView.visibility == View.VISIBLE) { hideLegend(); return true }
+        if (!open) return false
+        if (group != null) { leaveGroup(); return true }
+        close(); return true
+    }
 
     fun toggle() { if (open) close() else openMenu() }
 
@@ -159,6 +234,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         animateProgress(1f)
+        if (!legendPrefs.getBoolean("legend_seen", false)) showLegend()
     }
 
     fun close() {
@@ -166,7 +242,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         open = false; dragging = false
         spin?.cancel()
         fab.contentDescription = "기능 메뉴 열기"; fab.text = LABEL_CLOSED; fab.alpha = 0.78f
-        hintView.visibility = View.GONE
+        hintView.visibility = View.GONE; crumbView.visibility = View.GONE; legendView.visibility = View.GONE
+        if (group != null) { group = null; offset = 0f; showLevel(rootItems) }
         animateProgress(0f)
     }
 
@@ -185,12 +262,23 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun click(a: DialAction) {
         if (!open) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (!a.keepOpen) { open = false; dragging = false; spin?.cancel(); fab.text = LABEL_CLOSED; fab.alpha = 0.78f; fab.contentDescription = "기능 메뉴 열기"; hintView.visibility = View.GONE; animateProgress(0f) }
+        when (a) {
+            is DialAction.Group -> { enter(a); return }
+            is DialAction.Back -> { leaveGroup(); return }
+            is DialAction.Disabled -> {
+                // 못 쓰는 항목: 이유를 말해 준다(조용히 무시하지 않는다).
+                android.widget.Toast.makeText(context, a.label().replace("\n", " ") + " — 지금은 쓸 수 없어요 (" + a.reason + "). " + a.desc, android.widget.Toast.LENGTH_LONG).show()
+                return
+            }
+            else -> {}
+        }
+        if (!a.keepOpen) close()
         when (a) {
             is DialAction.Keys -> host?.onKeys(a.keys)
             is DialAction.Toggle -> a.onToggle()
             is DialAction.Run -> a.run()
             is DialAction.Open -> host?.onOpen(a.className)
+            else -> {}
         }
         refresh()
     }
@@ -213,6 +301,15 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         val hw = hintView.measuredWidth.toFloat()
         hintView.translationX = (cx - hw / 2f).coerceIn(margin, (w - hw - margin).coerceAtLeast(margin)); hintView.translationY = cy + fabPx / 2f + dp(8f)
         if (open) hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
+        val unspec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        crumbView.measure(unspec, unspec)
+        val cw = crumbView.measuredWidth.toFloat()
+        crumbView.translationX = (cx - cw / 2f).coerceIn(margin, (w - cw - margin).coerceAtLeast(margin))
+        crumbView.translationY = (cy - fabPx / 2f - dp(10f) - crumbView.measuredHeight).coerceAtLeast(margin)
+        crumbView.visibility = if (open && group != null) View.VISIBLE else View.GONE
+        legendView.measure(MeasureSpec.makeMeasureSpec((w - 2 * margin.toInt() - dp(32f).toInt()).coerceAtLeast(dp(160f).toInt()), MeasureSpec.AT_MOST), unspec)
+        legendView.translationX = ((w - legendView.measuredWidth) / 2f).coerceAtLeast(margin)
+        legendView.translationY = (h - legendView.measuredHeight) / 2f
         updatePositions()
         invalidate()
     }
@@ -335,6 +432,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     companion object {
         private const val LABEL_CLOSED = "기능"
         private const val LABEL_OPEN = "접기"
+        private const val LEGEND = "링 사용법\n" +
+            "• 파란 원(›) = 묶음. 누르면 안쪽 항목이 나와요. [위로]로 돌아와요.\n" +
+            "• 초록 원 = 켜져 있음. 회색 원 = 지금은 못 써요(누르면 이유가 나와요).\n" +
+            "• 항목이 더 있으면 링 위에서 원을 그리듯 끌어 돌려 보세요.\n" +
+            "• 링 밖을 누르거나 [접기]를 누르면 닫혀요.\n(눌러서 닫기)"
 
         /** [className] 화면의 `companion` 에 `intent(Context, String)` 이 있고 매니페스트에 등록돼 있는지(없으면 항목을 숨긴다). */
         fun canOpen(ctx: Context, className: String): Boolean = runCatching { build(ctx, className, "x") != null }.getOrDefault(false)

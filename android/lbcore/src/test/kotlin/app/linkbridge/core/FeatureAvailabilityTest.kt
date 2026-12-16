@@ -43,7 +43,7 @@ class FeatureAvailabilityTest {
         // 스위치가 꺼져도 알리는 기능: 알림 = 지원함일 뿐이라 '허용 꺼짐/쓸 수 있음'으로 말하지 않는다.
         val r = FeatureAvailability.evaluate(true, true, true, false, advertised = true, needsDirect = true, laptopSwitch = "폰이 보낸 명령 실행 허용", laptopWhere = "조종 허용", hidesWhenOff = false)
         assertEquals(Kind.SUPPORTED_NEEDS_ALLOW, r.kind); assertTrue(r.ready)
-        assertEquals("지원함 · 노트북에서 허용 필요", FeatureAvailability.badge(r))
+        assertEquals("지원함", FeatureAvailability.badge(r))
         assertTrue("[조종 허용]" in r.text && "처음 쓸 때" in r.text)
         // 스위치를 꺼도 알리는 기능인데 알리지 않으면 스위치 문제가 아니라 미지원이다.
         val u = FeatureAvailability.evaluate(true, true, true, false, advertised = false, needsDirect = true, laptopSwitch = "스위치", laptopWhere = "도구 허용", hidesWhenOff = false, laptopOs = "맥")

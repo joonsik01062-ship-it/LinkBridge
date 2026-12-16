@@ -155,4 +155,54 @@ class DialModelTest {
         assertEquals(0f to 0f, AirMouseMath.delta(0f, 0f, -5f, 0, 0f, 1f))
         assertEquals(0f to 0f, AirMouseMath.delta(0f, 0f, -5f, 0, 0.6f, 1f))
     }
+
+    private fun env(unsupported: Set<String> = emptySet(), gyro: Boolean = true) =
+        DialModel.Env({ if (it in unsupported) DialModel.WHY_NOT_ALLOWED else null }, gyro)
+
+    private fun tree() = listOf(
+        DialAction.Group("g_keys", "키", "키 묶음") {
+            listOf(
+                DialAction.Keys("copy", "복사", "복사", listOf(KeySpec("c", listOf("ctrl")))),
+                DialAction.Keys("win", "창", "금지", listOf(KeySpec("r", listOf("meta")))),
+            )
+        },
+        DialAction.Group("g_blocked", "전부 금지", "비어야 사라진다") {
+            listOf(DialAction.Keys("cad", "cad", "금지", listOf(KeySpec("Delete", listOf("ctrl", "alt")))))
+        },
+        DialAction.Group("g_win", "창", "창 묶음") {
+            listOf(DialAction.Open("layout", "화면 나누기", "x", "app.linkbridge.LayoutActivity"))
+        },
+        DialAction.Open("web", "웹", "x", "app.linkbridge.WebControlActivity"),
+        DialAction.Toggle(DialModel.ID_AIR, { "공중" }, "x", { false }, {}),
+        DialAction.Run("quit", "끝내기", "x") {},
+    )
+
+    @Test
+    fun `링은 막힌 키 조합을 빼고 안쪽이 빈 묶음은 없앤다`() {
+        val r = DialModel.resolve(tree(), env())
+        assertEquals(listOf("g_keys", "g_win", "web", "air", "quit"), r.map { it.id })
+        val keys = (r[0] as DialAction.Group).children()
+        assertEquals(listOf("copy"), keys.map { it.id })
+    }
+
+    @Test
+    fun `못 쓰는 이동 항목과 센서 항목은 빠지지 않고 한 단어 이유가 붙은 회색 항목이 된다`() {
+        val r = DialModel.resolve(tree(), env(unsupported = setOf("app.linkbridge.WebControlActivity", "app.linkbridge.LayoutActivity"), gyro = false))
+        val web = r.first { it.id == "web" } as DialAction.Disabled
+        assertEquals(DialModel.WHY_NOT_ALLOWED, web.reason)
+        val air = r.first { it.id == "air" } as DialAction.Disabled
+        assertEquals(DialModel.WHY_NO_SENSOR, air.reason)
+        val inner = (r.first { it.id == "g_win" } as DialAction.Group).children()
+        assertTrue(inner.single() is DialAction.Disabled) // 묶음 안도 조용히 사라지지 않는다
+        assertTrue(r.all { (it as? DialAction.Disabled)?.reason?.let { w -> w.isNotBlank() && !w.contains(' ') } != false })
+    }
+
+    @Test
+    fun `링은 두 단계까지이고 항목 아이디는 겹치지 않는다`() {
+        val r = DialModel.resolve(tree(), env())
+        val ids = DialModel.allIds(r)
+        assertEquals(ids.size, ids.toSet().size)
+        for (g in r.filterIsInstance<DialAction.Group>()) assertTrue(g.children().none { it is DialAction.Group }, "묶음 안에 묶음 금지")
+        assertEquals(3, DialModel.leafCount(r) - 2) // copy + layout(회색 아님) + web + air + quit = 5
+    }
 }

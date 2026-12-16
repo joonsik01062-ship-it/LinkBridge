@@ -1,6 +1,18 @@
 package app.linkbridge.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import app.linkbridge.core.FeatureAvailability
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,77 +40,147 @@ import app.linkbridge.link.LinkRuntime
 
 private const val SCREEN_SWITCH = "폰이 화면 보기·조작 허용"
 
+private const val CONTROL_HELP = "• [화면 열기]를 누르면 노트북 화면(또는 터치패드)이 열리고, 화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요.\n" +
+    "• 링 안: 마우스·터치 / 키보드·단축키 / 창·화면(화면 나누기·노트북 화면) / 웹 조작 / 글·명령 / 미래 터치(기울기·흔들기·카메라 손짓) / 소리 받기 / 보기·설정 / 연결 끝내기.\n" +
+    "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
+    "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
+
 /**
- * "조종" 탭: 조종과 관련된 기능을 전부 여기에 모은다(핸드폰 마우스·미래 터치·화면 보기·화면 나누기·웹 조작·글과 명령·통합 입력·소리 넘겨받기).
- * 기능마다 접힌 한 줄(이름·한 줄 설명·상태)이고, 누르면 기존 카드가 펼쳐진다. 한 번에 하나만 펼친다.
+ * "조종" 탭: 연결 상태 한 줄 + 큰 [화면 열기] 버튼 하나. 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리는 모두 화면 안의 링에 있다.
+ * 링으로 못 옮기는 것(노트북이 폰을 조종하는 허용, 소리 설정, 미래 터치 설정)만 아래 작은 줄 세 개로 둔다.
  */
 @Composable
 fun ControlScreen() {
-    var open by rememberSaveable { mutableStateOf<String?>("mouse") }
+    var sub by rememberSaveable { mutableStateOf<String?>(null) }
+    when (sub) {
+        "pc" -> SubScreen("노트북으로 폰 조종", onBack = { sub = null }) {
+            ScreenShareCard()
+            app.linkbridge.ui.tools.UniInputCard()
+        }
+        "audio" -> SubScreen("소리 넘겨받기", onBack = { sub = null }) { app.linkbridge.ui.tools.AudioCastCard() }
+        "future" -> SubScreen("미래 터치 설정", onBack = { sub = null }) { FutureTouchGuideCard() }
+        else -> ControlMain(open = { sub = it })
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ControlMain(open: (String) -> Unit) {
+    val ctx = LocalContext.current
     val reach = LinkRuntime.reachable()
     val direct = reach.firstOrNull { !it.viaRelay }
+    // 화면 열기 대상: 화면 보기를 지원하는 직접 연결 노트북 → 없으면 조작만 되는(터치패드) 노트북.
+    val viewer = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
+    val pad = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).second }
+    val target = viewer ?: pad
+    val others = if (target == null && direct != null) {
+        val f = LinkRuntime.peerFeatures(direct.deviceId).orEmpty()
+        listOf(
+            Triple("화면 나누기", LayoutMessages.FEATURE, "app.linkbridge.LayoutActivity"),
+            Triple("웹 조작", WebMessages.FEATURE, "app.linkbridge.WebControlActivity"),
+            Triple("글과 명령", CmdMessages.FEATURE, "app.linkbridge.CmdActivity"),
+        ).filter { it.second in f }
+    } else emptyList()
 
-    val mouse = HubEntry(
-        "mouse", "핸드폰 마우스", "폰 화면을 터치패드처럼 써서 노트북 마우스를 움직여요.", "터치패드 커서 클릭 스크롤 다이얼",
-        Need(listOf("remote_control"), SCREEN_SWITCH, "조종 허용"),
-    ) { PhoneMouseCard() }
-    val future = HubEntry(
-        "future", "미래 터치", "핸드폰 마우스 안에서 여러 손가락·기울기·흔들기로 조종해요.", "제스처 기울기 흔들기 카메라 손짓",
-        Need(listOf("remote_control"), SCREEN_SWITCH, "조종 허용"),
-    ) { FutureTouchGuideCard() }
-    val view = HubEntry(
-        "view", "노트북 화면 보기", "노트북 화면을 폰 가로 화면으로 보면서 터치로 조작해요.", "화면 미러 원격 보기",
-        Need(listOf("screen_view"), SCREEN_SWITCH, "조종 허용"),
-    ) { ScreenViewCard() }
-    val layout = HubEntry(
-        "layout", "화면 나누기", "손가락으로 그려서 노트북 창을 나눠 배치해요.", "창 배치 분할 레이아웃",
-        Need(listOf(LayoutMessages.FEATURE), SCREEN_SWITCH, "조종 허용"),
-    ) { LayoutCard() }
-    val web = HubEntry(
-        "web", "웹 조작", "노트북 브라우저 페이지 안쪽의 버튼·링크를 폰에서 눌러요.", "브라우저 크롬 엣지 탭 스크롤",
-        Need(listOf(WebMessages.FEATURE), "폰이 웹 페이지 조작 허용", "조종 허용"),
-    ) { WebControlCard() }
-    val cmd = HubEntry(
-        "cmd", "글과 명령", "폰에서 친 명령을 노트북이 대신 실행해요(승인 필요).", "명령어 실행 터미널 잠금 소리",
-        Need(listOf(CmdMessages.FEATURE), "폰이 보낸 명령 실행 허용", "조종 허용"),
-    ) { app.linkbridge.ui.tools.CmdCard() }
-    val uni = HubEntry(
-        "uni", "통합 입력", "노트북 키보드·마우스로 이 폰을 조작하게 허용해요(시작은 노트북에서).", "키보드 마우스 폰 조작 가상 커서",
-    ) { app.linkbridge.ui.tools.UniInputCard() }
-    val share = HubEntry(
-        "share", "내 폰 보여 주기 허용", "노트북이 내 폰 화면을 보고 조작해도 되는지 정해요.", "폰 화면 공유 허용 접근성",
-    ) { ScreenShareCard() }
-    val audio = HubEntry(
-        "audio", "소리 넘겨받기", "노트북에서 나는 소리를 폰 이어폰·스피커로 들어요.", "오디오 이어폰 스피커 음량",
-        Need(listOf(AudioCastMessages.FEATURE), "폰의 소리 넘겨받기 허용", "조종 허용"),
-    ) { app.linkbridge.ui.tools.AudioCastCard() }
+    val status = when {
+        direct != null -> "연결됨 · ${direct.name} (같은 Wi-Fi)"
+        reach.isNotEmpty() -> "인터넷으로만 연결됨 · ${reach.first().name}"
+        else -> "연결된 노트북이 없어요"
+    }
+    val reason: String? = when {
+        target != null -> null
+        direct != null && others.isEmpty() -> FeatureAvailability.offText(SCREEN_SWITCH, "조종 허용", LinkRuntime.peerPlatform(direct.deviceId)?.let { if (it == app.linkbridge.core.Platform.MACOS) "맥" else if (it == app.linkbridge.core.Platform.WINDOWS) "윈도" else "" }.orEmpty())
+        direct != null -> "화면 보기·조작은 꺼져 있어요. 노트북 앱 [조종 허용] 탭에서 '$SCREEN_SWITCH'을 켜 주세요."
+        reach.isNotEmpty() -> "조종은 같은 Wi-Fi에서만 돼요. 노트북과 같은 Wi-Fi에 연결해 주세요."
+        else -> "먼저 [연결] 탭에서 노트북을 연결해 주세요."
+    }
 
-    HubPage(stringResource(R.string.transfer_title), stringResource(R.string.transfer_empty)) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    when {
-                        direct != null -> "연결된 노트북: ${direct.name} (같은 Wi-Fi)"
-                        reach.isNotEmpty() -> "연결된 노트북: ${reach.first().name} (인터넷으로만 — 조종은 같은 Wi-Fi에서만 돼요)"
-                        else -> "연결된 노트북이 없어요"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    "'허용 꺼짐'이면 노트북 앱의 [조종 허용] 탭에서 해당 스위치를 켜 주세요. '지원함 · 노트북에서 허용 필요'는 노트북이 지원한다는 뜻이고, 허용이 켜졌는지는 처음 쓸 때 알려 줘요. 처음에는 모두 꺼져 있어요.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    HubPage("조종", help = CONTROL_HELP) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(10.dp).background(if (direct != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape))
+            Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        }
+        Button(
+            onClick = {
+                val t = target
+                if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
+                else if (viewer != null) ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, viewer.deviceId, true))
+                else if (t != null) ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, t.deviceId))
+            },
+            enabled = target != null,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
+        ) { Text("화면 열기", style = MaterialTheme.typography.titleLarge, maxLines = 1) }
+        if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (target != null && viewer != null && pad != null) {
+            TextButton(onClick = { if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show() else ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, pad.deviceId)) }, modifier = Modifier.minTouch()) {
+                Text("화면 없이 터치패드만 열기")
+            }
+        }
+        if (others.isNotEmpty()) {
+            Text("지금 쓸 수 있는 조종", style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((label, _, cls) in others) {
+                    OutlinedButton(onClick = {
+                        val i = direct?.let { app.linkbridge.ui.DialMenuView.build(ctx, cls, it.deviceId) }
+                        if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
+                        else if (i != null) ctx.startActivity(i)
+                    }, modifier = Modifier.minTouch()) { Text(label, maxLines = 1) }
+                }
             }
         }
         RunningBanner()
-        val groups = listOf(
-            Triple("폰으로 노트북 조종", "폰을 마우스·화면·명령 창구로 써요.", listOf(mouse, future, view, layout, web, cmd)),
-            Triple("노트북으로 폰 조종", "노트북 키보드·마우스로 폰을 움직이게 허용해요.", listOf(uni, share)),
-            Triple("소리", "노트북 소리를 폰으로 가져와요.", listOf(audio)),
-        )
-        for ((title, desc, list) in groups) {
-            HubSectionTitle(title, desc)
-            for (e in list) HubEntryCard(e, expanded = open == e.id, onToggle = { open = toggled(open, e.id) })
+        HubSectionTitle("더 보기")
+        SmallRow("노트북으로 폰 조종", "통합 입력 · 내 폰 보여 주기 허용", "열기") { open("pc") }
+        AudioRow(direct != null, onSettings = { open("audio") })
+        SmallRow("미래 터치 설정", "민감도·기울기·세 손가락·흔들기", "열기") { open("future") }
+    }
+}
+
+/** 작은 줄 하나: 제목·설명(가로 전체) + 오른쪽 버튼. */
+@Composable
+private fun SmallRow(title: String, desc: String, action: String, onClick: () -> Unit) {
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.FilledTonalButton(onClick = onClick, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text(action, maxLines = 1, softWrap = false) }
+        }
+    }
+}
+
+/** 소리 넘겨받기: 시작·끄기를 줄에서 바로, 음량·지연 같은 세부는 [설정]. 링에서도 같은 시작·끄기가 있다. */
+@Composable
+private fun AudioRow(linked: Boolean, onSettings: () -> Unit) {
+    val ctx = LocalContext.current
+    val ui = app.linkbridge.link.AudioCastPlayer.ui
+    val idle = ui.phase == app.linkbridge.link.AudioCastPlayer.Phase.IDLE
+    val d = LinkRuntime.directPeer(AudioCastMessages.FEATURE)
+    val ok = d != null && app.linkbridge.link.AudioCastPlayer.supported(d.deviceId)
+    androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("소리 넘겨받기", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        when {
+                            !idle -> "노트북 소리를 받는 중"
+                            ok -> "노트북 소리를 폰으로 들어요"
+                            !linked -> "연결된 노트북이 없어요"
+                            else -> "허용 필요: 노트북 앱 [조종 허용]에서 '폰의 소리 넘겨받기 허용'"
+                        },
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { if (idle) d?.let { app.linkbridge.link.AudioCastPlayer.start(ctx.applicationContext, it.deviceId) } else app.linkbridge.link.AudioCastPlayer.stop() },
+                    enabled = ok || !idle,
+                    modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp),
+                ) { Text(if (idle) "시작" else "끄기", maxLines = 1, softWrap = false) }
+            }
+            TextButton(onClick = onSettings, modifier = Modifier.minTouch()) { Text("음량·지연 설정") }
         }
     }
 }
@@ -147,7 +229,7 @@ fun FutureTouchGuideCard() {
     val shakes = app.linkbridge.core.FtShakeMap.values()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("여러 손가락 제스처·기울기·흔들기로 조종하는 모드예요. 켜는 곳은 핸드폰 마우스 화면의 다이얼 메뉴 [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
+            Text("여러 손가락 제스처·기울기·흔들기로 조종하는 모드예요. 켜는 곳은 핸드폰 마우스 화면의 링(둥근 [기능] 버튼) > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
             Text("민감도 (1 낮음 ~ 5 높음)", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (v in 1..5) androidx.compose.material3.FilterChip(selected = sens == v, onClick = { sens = v; prefs.edit().putInt("ft_sens", v).apply() }, label = { Text("$v") }, modifier = Modifier.minTouch())
