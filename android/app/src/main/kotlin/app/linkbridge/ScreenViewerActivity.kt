@@ -25,7 +25,10 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import app.linkbridge.core.ScreenMessages
+import app.linkbridge.core.ScreenPerf
+import app.linkbridge.link.ScreenPerfPrefs
 import app.linkbridge.link.ScreenViewer
+import app.linkbridge.ui.CursorArt
 import app.linkbridge.ui.DialAction
 import app.linkbridge.ui.DialMenuView
 import app.linkbridge.ui.DialModel
@@ -44,6 +47,15 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var view: FrameView
     private lateinit var status: TextView
+    /** 지연 상태 표시줄(설정에서 켠 경우만 보인다). */
+    private lateinit var perfText: TextView
+    private val perfTick = object : Runnable {
+        override fun run() {
+            if (ended) return
+            perfText.text = ScreenViewer.overlayText()
+            main.postDelayed(this, 500)
+        }
+    }
     private lateinit var kbPanel: LinearLayout
     private lateinit var dial: DialMenuView
     private var device: String? = null
@@ -83,6 +95,11 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         val control = intent.getBooleanExtra(EXTRA_CONTROL, true)
         view = FrameView(this)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.screen_connecting) }
+        perfText = TextView(this).apply {
+            setTextColor(Color.WHITE); setBackgroundColor(0x99000000.toInt()); textSize = 11f
+            typeface = android.graphics.Typeface.MONOSPACE; setPadding(dp(6f).toInt(), dp(2f).toInt(), dp(6f).toInt(), dp(2f).toInt())
+            visibility = if (ScreenPerfPrefs.overlay(this@ScreenViewerActivity)) View.VISIBLE else View.GONE
+        }
         val close = Button(this).apply {
             text = getString(R.string.screen_close); setOnClickListener { ScreenViewer.stop() }
             minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt(); alpha = 0.85f
@@ -101,6 +118,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             setBackgroundColor(Color.BLACK)
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
             addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8f).toInt(), dp(8f).toInt(), 0) })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -123,8 +141,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }, 1_500)
         if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
-        ScreenViewer.start(device, control, this)
+        val perf = ScreenPerfPrefs.overlay(this)
+        ScreenViewer.start(device, control, this, perf = perf)
         main.postDelayed(watchdog, 1_000)
+        if (perf) main.post(perfTick)
     }
 
     private fun hideBars() {
@@ -148,6 +168,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         lastFrameAt = SystemClock.elapsedRealtime()
         view.setFrame(bmp)
     }
+
+    override fun onCursor() { view.postInvalidateOnAnimation() }
 
     override fun onEnded(reason: String) {
         if (ended) return
@@ -174,7 +196,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(watchdog)
+        main.removeCallbacks(watchdog); main.removeCallbacks(perfTick)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
         if (!duplicate) {
             ScreenViewer.detach(this)
@@ -232,14 +254,50 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             }
         }
 
-        fun setFrame(b: Bitmap) { bmp = b; invalidate() }
+        private var shownSeq = -1L; private var shownNs = 0L; private var firstDrawPending = false
 
-        override fun onDraw(c: Canvas) {
-            val b = bmp ?: return
+        fun setFrame(b: Bitmap) {
+            bmp = b
+            shownSeq = ScreenViewer.lastSeq; shownNs = ScreenViewer.lastDecodedNs; firstDrawPending = true
+            postInvalidateOnAnimation()
+        }
+
+        private fun fit(b: Bitmap) {
             val s = min(width.toFloat() / b.width, height.toFloat() / b.height)
             val w = b.width * s; val h = b.height * s
             dst.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f)
+        }
+
+        override fun onDraw(c: Canvas) {
+            val b = bmp ?: return
+            fit(b)
             c.drawBitmap(b, null, dst, paint)
+            if (firstDrawPending) { firstDrawPending = false; ScreenViewer.frameShown(shownSeq, shownNs) }
+            // 노트북 커서는 영상과 따로 받아 폰이 직접 그린다(영상이 늦어도 커서는 바로 움직인다). 손가락이 닿은 동안은 손가락 위치를 바로 보인다(예측).
+            if (ScreenViewer.cursorOn) {
+                val p = ScreenViewer.cursor.position(SystemClock.elapsedRealtime())
+                if (p != null && p.visible) {
+                    val d = resources.displayMetrics.density
+                    CursorArt.draw(c, p.shape, dst.left + dst.width() * p.x / 65535f, dst.top + dst.height() * p.y / 65535f, d * 0.9f)
+                    // 손가락을 뗀 뒤 예측을 놓는 때에 한 번 더 그린다.
+                    if (p.local) postInvalidateDelayed(ScreenPerf.CursorPredictor.HOLD_MS + 20)
+                }
+            }
+        }
+
+        /** 손가락 위치를 0~65535 정규화 좌표로(영상 영역 밖이면 가장자리로 자른다). */
+        private fun n65535(x: Float, y: Float): Pair<Int, Int>? {
+            val b = bmp ?: return null
+            fit(b)
+            if (dst.width() <= 0f || dst.height() <= 0f) return null
+            val nx = ((x - dst.left) / dst.width()).coerceIn(0f, 1f); val ny = ((y - dst.top) / dst.height()).coerceIn(0f, 1f)
+            return (nx * 65535f).toInt() to (ny * 65535f).toInt()
+        }
+
+        private fun localCursor(e: MotionEvent) {
+            if (!ScreenViewer.cursorOn) return
+            n65535(e.x, e.y)?.let { (x, y) -> ScreenViewer.cursor.onLocal(x, y, SystemClock.elapsedRealtime()) }
+            postInvalidateOnAnimation()
         }
 
         private fun norm(x: Float, y: Float): Pair<Int, Int>? {
@@ -248,6 +306,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (e.pointerCount == 1 && (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE)) localCursor(e)
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() }
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y; mode = 0

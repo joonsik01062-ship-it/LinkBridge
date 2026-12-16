@@ -6,6 +6,7 @@
 use crate::link::FrameHandler;
 use crate::screen_ack::{self, hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
+use crate::screen_perf::{self, CursorSample, CursorThrottle, MotionScale};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use lb_core::util::{uuid_to_bytes, uuid_to_string};
@@ -34,6 +35,25 @@ pub trait Grabber: Send {
     fn size(&self) -> (u32, u32);
     /// BGRA(한 줄 = 너비 x 4바이트) 한 장.
     fn grab(&mut self) -> Option<Vec<u8>>;
+    /// 새 화면을 최대 `timeout_ms` 기다려 읽는다(DXGI처럼 화면이 안 바뀌면 `Unchanged`). 기본은 [`Grabber::grab`] 그대로(항상 새 장).
+    fn grab_changed(&mut self, _timeout_ms: u32) -> GrabResult {
+        self.grab().map_or(GrabResult::Failed, GrabResult::New)
+    }
+    /// 화면이 바뀔 때까지 기다리는 방식인가(그러면 박자 잠을 줄이고 바뀌는 즉시 읽는다).
+    fn event_driven(&self) -> bool {
+        false
+    }
+    /// 캡처 방식 이름(`dxgi`·`gdi`; 폰 지연 표시줄에 보인다).
+    fn kind(&self) -> &'static str {
+        "gdi"
+    }
+}
+
+/// [`Grabber::grab_changed`]의 결과.
+pub enum GrabResult {
+    New(Vec<u8>),
+    Unchanged,
+    Failed,
 }
 
 /// 입력 주입과 캡처 열기. 시험에서는 가짜.
@@ -46,6 +66,10 @@ pub trait Backend: Send + Sync {
     fn can_inject(&self) -> bool;
     /// 세션이 끝날 때 눌려 있던 마우스 버튼을 놓는다(끌기 도중 연결이 끊겨도 버튼이 눌린 채 남지 않게).
     fn release_all(&self) {}
+    /// 지금 커서(캡처 중인 모니터 안의 정규화 위치·모양). 모르면 `None`(그러면 커서 메시지를 보내지 않는다).
+    fn cursor(&self) -> Option<CursorSample> {
+        None
+    }
 }
 
 /// 폰으로 메시지·영상을 보내는 길(연결 엔진).
@@ -82,6 +106,27 @@ struct Session {
     t0: Instant,
     /// 마지막으로 조작 입력을 받은 시각(세션 시작 후 ms + 1, 0이면 없음). 입력 직후에는 정지 화면 생략을 하지 않는다(커서·작은 변화가 줄인 화면에서 묻히지 않게).
     touched: Arc<AtomicU64>,
+}
+
+/// 협상된 지연 줄이기 기능(규격 2.40).
+#[derive(Clone, Copy, Default)]
+struct PerfOpts {
+    /// 커서를 따로 보낸다.
+    cursor: bool,
+    /// 영상 한 장마다 단계별 시간(SCREEN_FRAME_TIMING)을 보낸다.
+    timing: bool,
+}
+
+/// 캡처 스레드 → 압축 스레드로 넘기는 한 장.
+struct Staged {
+    rgb: Vec<u8>,
+    dims: (u32, u32),
+    /// 화면을 읽고 줄이는 데 걸린 시간(마이크로초).
+    cap_us: u64,
+    /// 직전과 다른 화면임이 이미 확인됐는가(DXGI) / 모름(None: 해시로 판단) / 안 바뀐 되보내기(Some(false)).
+    changed: Option<bool>,
+    /// 움직임이 멎은 뒤의 선명한 한 장이거나 1초 되보내기라 정지 화면 생략을 건너뛴다.
+    force: bool,
 }
 
 pub struct ScreenSourceService {
@@ -197,6 +242,13 @@ impl ScreenSourceService {
                 .clamp(1, 60) as u32,
         );
         let want_control = v.get("control").and_then(Value::as_bool).unwrap_or(false);
+        // 커서 따로 보내기·장별 시간(규격 2.40): 폰이 요청에 싣고, 노트북이 이 기능을 켜 둔 경우에만.
+        let cursor_ok = v.get("cursor").and_then(Value::as_bool) == Some(true)
+            && self.backend.cursor().is_some();
+        let perf = PerfOpts {
+            cursor: cursor_ok,
+            timing: cursor_ok && v.get("perf").and_then(Value::as_bool) == Some(true),
+        };
         let mut g = lock(&self.cur);
         if g.is_some() {
             drop(g);
@@ -217,6 +269,7 @@ impl ScreenSourceService {
         };
         let (sw, sh) = opened.as_ref().map_or((0, 0), |(gr, _)| gr.size());
         let monitor = opened.as_ref().map_or(0, |(_, m)| *m);
+        let capture_kind = opened.as_ref().map_or("none", |(gr, _)| gr.kind());
         let grabber = opened.map(|(gr, _)| gr);
         // 시작은 1080p·20fps(글자가 읽히게): 요청 한도와 시작값 중 작은 쪽.
         let (w, h) = if grabber.is_some() {
@@ -224,7 +277,12 @@ impl ScreenSourceService {
         } else {
             (0, 0)
         };
-        let fps = max_fps.min(START_FPS);
+        // 요청한 박자까지(60 한도). 화면이 안 바뀌면 박자를 낮춰 쉰다([`screen_perf::pace_fps`]).
+        let fps = max_fps.min(if v.get("max_fps").is_some() {
+            60
+        } else {
+            START_FPS
+        });
         let control = want_control && self.backend.can_inject();
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(0u64));
@@ -251,13 +309,22 @@ impl ScreenSourceService {
             Message::Other(
                 MsgType::ScreenStartAccept,
                 json!({"session_id": sid_s, "accept": true, "codec": "mjpeg", "width": w, "height": h, "fps": fps,
-                       "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor, "screen_ack": ack}),
+                       "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor, "screen_ack": ack,
+                       "cursor": perf.cursor, "perf": perf.timing, "capture": capture_kind}),
             ),
         );
         let Some(grabber) = grabber else {
             return; // 영상 없는 세션: 캡처 스레드를 만들지 않는다.
         };
         self.sink.set_fast(true);
+        if perf.cursor {
+            let me = self.clone();
+            let (dev, stop, sid) = (device.to_string(), stop.clone(), sid_s.clone());
+            std::thread::Builder::new()
+                .name("lb-cursor".into())
+                .spawn(move || me.cursor_loop(&dev, &sid, &stop))
+                .ok();
+        }
         let me = self.clone();
         let dev = device.to_string();
         std::thread::Builder::new()
@@ -273,9 +340,28 @@ impl ScreenSourceService {
                     stop,
                     frames,
                     (flow, t0, touched),
+                    perf,
                 )
             })
             .ok();
+    }
+
+    /// 커서 위치·모양을 영상과 따로 초당 최대 120번 보낸다(바뀔 때만). 영상 압축·전송에 막히지 않는 별도 스레드다.
+    fn cursor_loop(&self, device: &str, sid: &str, stop: &AtomicBool) {
+        let mut th = CursorThrottle::new();
+        while !stop.load(Ordering::Relaxed) {
+            if let Some(cur) = self.backend.cursor() {
+                let now = screen_perf::now_us();
+                if let Some((n, c)) = th.poll(cur, now) {
+                    let body = screen_perf::cursor_json(sid, n, &c, now);
+                    let m = Message::Other(MsgType::ScreenCursor, body);
+                    if !self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
+                        return;
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -286,39 +372,55 @@ impl ScreenSourceService {
         device: String,
         src: (u32, u32),
         dst: (u32, u32),
-        fps: u32,
+        max_fps: u32,
         stop: Arc<AtomicBool>,
         frames: Arc<Mutex<u64>>,
         (flow, t0, touched): (Option<Arc<Mutex<FlowLimiter>>>, Instant, Arc<AtomicU64>),
+        perf: PerfOpts,
     ) {
-        let interval = Duration::from_micros(1_000_000 / fps.max(1) as u64);
+        let sid = uuid_to_string(&id);
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
         // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(0);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Staged>(0);
+        // 압축 단계가 정한 해상도(%): 계속 움직여 한 장이 커지면 낮추고, 멎으면 100으로 되돌린다.
+        let scale_pct = AtomicU64::new(100);
         std::thread::scope(|sc| {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
+            let (scale_pct, sid) = (&scale_pct, &sid);
+            let touched2 = touched.clone();
             sc.spawn(move || {
+                let touched = touched2;
                 // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
                 let mut q = QUALITY;
                 let mut calm = 0u32;
                 let mut seq = 0u32;
                 let mut still = StaticFilter::new();
-                while let Ok(rgb) = rx.recv() {
+                let mut motion = MotionScale::new();
+                while let Ok(st) = rx.recv() {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
+                    let rgb = st.rgb;
+                    let mut changed = st.changed;
                     if let Some(fl) = &flow {
                         let now = t0.elapsed().as_millis() as u64;
                         // 받는 쪽이 아직 확인하지 않은 장이 한도면 이번 장은 버린다(다음 박자의 최신 장을 쓴다).
                         if !lock(fl).can_send(now) {
                             continue;
                         }
-                        // 줄인 화면이 직전과 같으면 보내지 않는다(1초마다 한 장은 보낸다).
-                        let last_in = touched.load(Ordering::Relaxed);
-                        let active = last_in != 0
-                            && now.saturating_sub(last_in - 1) < screen_ack::INPUT_ACTIVE_MS;
-                        if !still.should_send_with(hash_frame(&rgb), now, active) {
-                            continue;
+                        if !st.force && changed.is_none() {
+                            // 줄인 화면이 직전과 같으면 보내지 않는다(1초마다 한 장은 보낸다).
+                            let last_in = touched.load(Ordering::Relaxed);
+                            let active = last_in != 0
+                                && now.saturating_sub(last_in - 1) < screen_ack::INPUT_ACTIVE_MS;
+                            let send = still.should_send_with(hash_frame(&rgb), now, active);
+                            changed = Some(send);
+                            if !send {
+                                motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
+                                motion.observe(false, 0, FRAME_TARGET);
+                                scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
+                                continue;
+                            }
                         }
                     }
                     if self.sink.backlog() >= 1 {
@@ -331,15 +433,23 @@ impl ScreenSourceService {
                             calm = 0;
                         }
                     }
-                    let Ok(jpeg) = codec::encode_within(&rgb, dst.0, dst.1, q, BODY_LIMIT) else {
+                    let enc_t = Instant::now();
+                    let Ok(jpeg) = codec::encode_within(&rgb, st.dims.0, st.dims.1, q, BODY_LIMIT)
+                    else {
                         continue;
                     };
+                    let enc_us = enc_t.elapsed().as_micros() as u64;
                     // 크기 기준 조절: 목표보다 크면 바로 낮추고, 많이 작으면 천천히 올린다.
                     if jpeg.len() > FRAME_TARGET + FRAME_TARGET / 4 {
                         q = q.saturating_sub(8).max(30);
                         calm = 0;
                     } else if jpeg.len() < FRAME_TARGET / 2 && q < QUALITY {
                         q = (q + 2).min(QUALITY);
+                    }
+                    if !st.force {
+                        motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
+                        motion.observe(changed != Some(false), jpeg.len(), FRAME_TARGET);
+                        scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
                     }
                     let Some(body) = codec::pack(
                         id,
@@ -350,10 +460,24 @@ impl ScreenSourceService {
                     ) else {
                         continue;
                     };
+                    // 앞 장이 아직 소켓에 못 나갔으면 이 장은 버린다(최신 장만 보낸다; 보내기 대기열에 쌓지 않는다).
+                    if self.sink.backlog() >= 1 {
+                        continue;
+                    }
+                    let tx_us = screen_perf::now_us();
                     if !self.sink.send_data(device, body) {
                         // 연결이 끊겼다: 세션을 정리한다.
                         self.device_gone(device);
                         return;
+                    }
+                    if perf.timing {
+                        let j = json!({"session_id": sid, "seq": seq, "cap_us": st.cap_us, "enc_us": enc_us,
+                                       "tx_us": tx_us, "bytes": jpeg.len(), "w": st.dims.0, "h": st.dims.1, "q": q});
+                        self.sink.send_ctl(
+                            device,
+                            MsgType::ScreenFrameTiming,
+                            Message::Other(MsgType::ScreenFrameTiming, j),
+                        );
                     }
                     if let Some(fl) = &flow {
                         lock(fl).on_sent(seq, t0.elapsed().as_millis() as u64);
@@ -362,32 +486,93 @@ impl ScreenSourceService {
                     *lock(frames) += 1;
                 }
             });
+            let event = grabber.event_driven();
             let mut next = Instant::now();
+            let mut last_change = Instant::now();
+            let mut last_sent = Instant::now();
+            // 선명한 한 장·1초 되보내기를 위해 마지막 화면(BGRA)과, 마지막으로 보낸 해상도(%)를 들고 있는다.
+            let mut last_bgra: Option<Vec<u8>> = None;
+            let mut last_pct = 100u32;
             while !stop.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 if now < next {
                     std::thread::sleep((next - now).min(Duration::from_millis(20)));
                     continue;
                 }
-                // 박자는 이전 박자에 더해 맞추고(밀리면 한 박자 안으로만 따라잡는다), 보내는 길이 꽉 찼으면 캡처를 건너뛴다.
-                next += interval;
-                if next + interval < now {
-                    next = now + interval;
-                }
                 if self.sink.backlog() >= 1 {
+                    // 보내는 길이 꽉 찼다: 이번 박자는 건너뛴다.
+                    next = now + Duration::from_millis(2);
                     continue;
                 }
-                let Some(bgra) = grabber.grab() else {
-                    // 일시적인 실패(화면 전환 등)는 건너뛴다.
-                    std::thread::sleep(Duration::from_millis(50));
-                    continue;
+                let cap_t = Instant::now();
+                // 화면이 바뀔 때까지 기다리는 방식이면 바뀌는 즉시(최대 100ms) 읽고, 아니면 바로 읽는다.
+                let (bgra, changed) = match grabber.grab_changed(if event { 100 } else { 0 }) {
+                    GrabResult::New(b) => (Some(b), if event { Some(true) } else { None }),
+                    GrabResult::Unchanged => (None, None),
+                    GrabResult::Failed => {
+                        // 일시적인 실패(화면 전환 등)는 건너뛴다.
+                        std::thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
                 };
-                let rgb =
-                    codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dst.0, dst.1);
-                match tx.try_send(rgb) {
+                let pct = scale_pct.load(Ordering::Relaxed) as u32;
+                let (bgra, changed, force) = match bgra {
+                    Some(b) => {
+                        last_change = Instant::now();
+                        (b, changed, false)
+                    }
+                    None => {
+                        // 안 바뀜: 줄여 보낸 장이 마지막이었다면 멎은 뒤 선명한 한 장, 아니면 1초마다 되보내기만 한다.
+                        let Some(prev) = last_bgra.take() else {
+                            continue;
+                        };
+                        let sharp_due =
+                            last_pct < 100 && last_change.elapsed() >= Duration::from_millis(120);
+                        if !(sharp_due || last_sent.elapsed() >= Duration::from_millis(1000)) {
+                            last_bgra = Some(prev);
+                            continue;
+                        }
+                        if sharp_due {
+                            scale_pct.store(100, Ordering::Relaxed);
+                        }
+                        (prev, Some(false), true)
+                    }
+                };
+                // 새로 읽은 장은 줄일 해상도(%)로, 되보내기·선명한 장은 100%로 만든다.
+                let use_pct = if force { 100 } else { pct };
+                let (dw, dh) = if use_pct >= 100 {
+                    dst
+                } else {
+                    screen_perf::scaled_size(dst.0, dst.1, use_pct)
+                };
+                let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh);
+                last_bgra = Some(bgra);
+                last_pct = use_pct;
+                let cap_us = cap_t.elapsed().as_micros() as u64;
+                let st = Staged {
+                    rgb,
+                    dims: (dw, dh),
+                    cap_us,
+                    changed,
+                    force,
+                };
+                last_sent = Instant::now();
+                match tx.try_send(st) {
                     Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
                     Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
                 }
+                // 다음 박자: 방금 읽은 때부터 한 박자 뒤. 최근에 바뀌었거나 조작 중이면 최대 박자, 한동안 안 바뀌면 5fps로 쉰다.
+                let last_in = touched.load(Ordering::Relaxed);
+                let input_recent = last_in != 0
+                    && (t0.elapsed().as_millis() as u64).saturating_sub(last_in - 1)
+                        < screen_ack::INPUT_ACTIVE_MS;
+                let since = if input_recent {
+                    0
+                } else {
+                    last_change.elapsed().as_millis() as u64
+                };
+                let fps = screen_perf::pace_fps(max_fps, since);
+                next = cap_t + Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
             }
             drop(tx);
         });
@@ -496,6 +681,28 @@ impl FrameHandler for ScreenSourceService {
                 }
                 true
             }
+            MsgType::ScreenClockPing => {
+                // 시계 맞춤(규격 2.40): 받은 때(s1)와 답하는 때(s2)를 노트북 시계로 돌려준다. 폰이 NTP 방식으로 차이를 구한다.
+                let s1 = screen_perf::now_us();
+                if let (Some(c0), Some(sid)) = (
+                    v.get("c0").and_then(Value::as_u64),
+                    v.get("session_id").and_then(Value::as_str),
+                ) {
+                    let ok = lock(&self.cur).as_ref().is_some_and(|s| {
+                        s.device_id.eq_ignore_ascii_case(device_id)
+                            && uuid_to_bytes(sid) == Some(s.id)
+                    });
+                    if ok {
+                        let body = json!({"session_id": sid, "c0": c0, "s1": s1, "s2": screen_perf::now_us()});
+                        self.sink.send_ctl(
+                            device_id,
+                            MsgType::ScreenClockPong,
+                            Message::Other(MsgType::ScreenClockPong, body),
+                        );
+                    }
+                }
+                true
+            }
             MsgType::ScreenStatus => true, // 수신 상태(화질 조절)는 다음 버전
             _ => false,
         }
@@ -510,6 +717,9 @@ impl FrameHandler for ScreenSourceService {
             f.push("remote_control".to_string());
         }
         f.push(crate::screen_ack::FEATURE.to_string());
+        if self.backend.cursor().is_some() {
+            f.push(screen_perf::FEATURE.to_string());
+        }
         f
     }
 }
@@ -829,5 +1039,139 @@ mod tests {
         assert!(h.features().is_empty());
         let (h2, _, _) = rig(false, true);
         assert_eq!(h2.features(), vec!["screen_view", "screen_ack"]);
+    }
+
+    /// 커서를 보낼 수 있는 가짜 백엔드(규격 2.40).
+    struct SmallGrab;
+    impl Grabber for SmallGrab {
+        fn size(&self) -> (u32, u32) {
+            (320, 180)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            Some(vec![60u8; 320 * 180 * 4])
+        }
+    }
+    struct CurBackend(Arc<FakeBackend>);
+    impl Backend for CurBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(SmallGrab), 1))
+        }
+        fn inject(&self, ev: &Value) {
+            self.0.inject(ev)
+        }
+        fn can_inject(&self) -> bool {
+            true
+        }
+        fn cursor(&self) -> Option<CursorSample> {
+            let t = screen_perf::now_us() / 20_000; // 20ms마다 움직인다
+            Some(CursorSample {
+                x: (t % 60_000) as u16,
+                y: 100,
+                shape: 1,
+                visible: true,
+            })
+        }
+    }
+
+    fn cur_rig() -> (ScreenSourceHandler, Arc<FakeSink>) {
+        let b = Arc::new(FakeBackend {
+            grabs: Arc::new(Mutex::new(0)),
+            injected: Mutex::new(vec![]),
+            inject_ok: true,
+            open_ok: true,
+        });
+        let s = Arc::new(FakeSink::default());
+        (
+            ScreenSourceHandler(ScreenSourceService::new(
+                Arc::new(CurBackend(b)),
+                s.clone(),
+                true,
+            )),
+            s,
+        )
+    }
+
+    #[test]
+    fn cursor_and_timing_are_sent_only_when_negotiated() {
+        let (h, s) = cur_rig();
+        assert!(h.features().contains(&"screen_cursor".to_string()));
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        req["perf"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        let (_, a) = lock(&s.ctl)[0].clone();
+        assert_eq!(
+            (a["cursor"].as_bool(), a["perf"].as_bool()),
+            (Some(true), Some(true))
+        );
+        assert!(a["capture"].is_string());
+        wait(|| {
+            let c = lock(&s.ctl);
+            c.iter()
+                .filter(|(t, _)| *t == MsgType::ScreenCursor)
+                .count()
+                >= 3
+                && c.iter().any(|(t, _)| *t == MsgType::ScreenFrameTiming)
+        });
+        let c = lock(&s.ctl).clone();
+        let cur = c.iter().find(|(t, _)| *t == MsgType::ScreenCursor).unwrap();
+        assert_eq!(cur.1["session_id"], SID);
+        assert_eq!(cur.1["sh"], 1);
+        let tm = c
+            .iter()
+            .find(|(t, _)| *t == MsgType::ScreenFrameTiming)
+            .unwrap();
+        assert!(tm.1["bytes"].as_u64().unwrap() > 100);
+        assert!(tm.1["enc_us"].is_u64() && tm.1["cap_us"].is_u64());
+        drop(c);
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn no_cursor_without_request_or_backend_support() {
+        let (h, s) = cur_rig();
+        send(&h, MsgType::ScreenStartRequest, start_req(false)); // cursor 요청 없음
+        let (_, a) = lock(&s.ctl)[0].clone();
+        assert_eq!(a["cursor"], false);
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(!lock(&s.ctl)
+            .iter()
+            .any(|(t, _)| *t == MsgType::ScreenCursor));
+        h.0.stop_current("user");
+        // 커서를 못 읽는 백엔드는 요청해도 켜지 않고 기능도 알리지 않는다
+        let (h2, _b, s2) = rig(true, true);
+        assert!(!h2.features().contains(&"screen_cursor".to_string()));
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        send(&h2, MsgType::ScreenStartRequest, req);
+        assert_eq!(lock(&s2.ctl)[0].1["cursor"], false);
+        h2.0.stop_current("user");
+    }
+
+    #[test]
+    fn clock_ping_is_answered_with_both_timestamps_only_for_the_session() {
+        let (h, _b, s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        send(
+            &h,
+            MsgType::ScreenClockPing,
+            json!({"session_id": SID, "c0": 12345}),
+        );
+        send(
+            &h,
+            MsgType::ScreenClockPing,
+            json!({"session_id": "ffffffff-2222-4333-8444-555555555555", "c0": 9}),
+        );
+        let c = lock(&s.ctl).clone();
+        let pongs: Vec<_> = c
+            .iter()
+            .filter(|(t, _)| *t == MsgType::ScreenClockPong)
+            .collect();
+        assert_eq!(pongs.len(), 1);
+        let p = &pongs[0].1;
+        assert_eq!(p["c0"], 12345);
+        assert!(p["s2"].as_u64().unwrap() >= p["s1"].as_u64().unwrap());
+        drop(c);
+        h.0.stop_current("user");
     }
 }

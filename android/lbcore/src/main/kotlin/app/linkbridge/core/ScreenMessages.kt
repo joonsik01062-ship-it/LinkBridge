@@ -17,16 +17,18 @@ object ScreenMessages {
     fun newSessionId(): String = UUID.randomUUID().toString()
 
     /** 시작 요청: 가로 모드 폰이 노트북 화면을 본다(`control`이면 조작도 한다). 코덱은 mjpeg만(첫 버전). */
-    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean, video: Boolean = true, screenAck: Boolean = false): ByteArray = obj(
+    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean, video: Boolean = true, screenAck: Boolean = false, cursor: Boolean = false, perf: Boolean = false): ByteArray = obj(
         "session_id" to Json.Str(sessionId), "max_width" to n(maxW), "max_height" to n(maxH), "max_fps" to n(maxFps),
         "codecs" to Json.Arr(listOf(Json.Str("mjpeg"))), "control" to Json.Bool(control), "orientation" to Json.Str("landscape"),
         "video" to Json.Bool(video),
         *(if (screenAck) arrayOf("screen_ack" to Json.Bool(true)) else emptyArray()), // 수신확인 협상(옛 상대는 모르는 필드를 무시한다)
+        *(if (cursor) arrayOf("cursor" to Json.Bool(true)) else emptyArray()), // 커서 따로 받기(규격 2.40)
+        *(if (perf) arrayOf("perf" to Json.Bool(true)) else emptyArray()), // 장별 시간 받기(지연 표시줄)
     ).toBytes()
 
     fun stop(sessionId: String, reason: String): ByteArray = obj("session_id" to Json.Str(sessionId), "reason" to Json.Str(reason)).toBytes()
 
-    class Accept(val sessionId: String, val accept: Boolean, val reason: String?, val codec: String?, val width: Int, val height: Int, val fps: Int, val controlGranted: Boolean, val screenAck: Boolean = false)
+    class Accept(val sessionId: String, val accept: Boolean, val reason: String?, val codec: String?, val width: Int, val height: Int, val fps: Int, val controlGranted: Boolean, val screenAck: Boolean = false, val cursor: Boolean = false, val perf: Boolean = false, val capture: String? = null)
 
     /** 수락/거절 읽기. 모르는 필드는 무시하고, 모양이 틀리면 null. */
     fun parseAccept(body: ByteArray): Accept? = runCatching {
@@ -34,7 +36,8 @@ object ScreenMessages {
         val sid = (o["session_id"] as? Json.Str)?.v ?: return null
         val ok = (o["accept"] as? Json.Bool)?.v ?: return null
         fun int(k: String) = (o[k] as? Json.Num)?.text?.toDoubleOrNull()?.toInt() ?: 0
-        Accept(sid.lowercase(), ok, (o["reason"] as? Json.Str)?.v, (o["codec"] as? Json.Str)?.v, int("width"), int("height"), int("fps"), (o["control_granted"] as? Json.Bool)?.v ?: false, (o["screen_ack"] as? Json.Bool)?.v ?: false)
+        Accept(sid.lowercase(), ok, (o["reason"] as? Json.Str)?.v, (o["codec"] as? Json.Str)?.v, int("width"), int("height"), int("fps"), (o["control_granted"] as? Json.Bool)?.v ?: false, (o["screen_ack"] as? Json.Bool)?.v ?: false,
+            (o["cursor"] as? Json.Bool)?.v ?: false, (o["perf"] as? Json.Bool)?.v ?: false, (o["capture"] as? Json.Str)?.v)
     }.getOrNull()
 
     class Stop(val sessionId: String, val reason: String?)

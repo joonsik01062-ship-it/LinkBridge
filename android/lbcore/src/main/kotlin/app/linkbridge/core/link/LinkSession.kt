@@ -50,6 +50,7 @@ object LinkFrames {
     val SCREEN: Set<MsgType> = setOf(
         MsgType.SCREEN_START_REQUEST, MsgType.SCREEN_START_ACCEPT, MsgType.SCREEN_STOP, MsgType.SCREEN_STATUS,
         MsgType.SCREEN_DATA, MsgType.INPUT_EVENT,
+        MsgType.SCREEN_CURSOR, MsgType.SCREEN_CLOCK_PING, MsgType.SCREEN_CLOCK_PONG, MsgType.SCREEN_FRAME_TIMING, // 규격 2.40
     )
 
     /** 화면 나누기(창 배치, 규격 2.9): 직접 연결에서만. */

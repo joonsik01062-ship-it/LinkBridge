@@ -75,12 +75,14 @@ pub use wins::{
 };
 
 #[cfg(windows)]
+mod dxgi;
+#[cfg(windows)]
 mod win;
 #[cfg(windows)]
 pub use win::{
-    capture_window, clipboard_is_protected, clipboard_text, key_down, key_vk, mouse_button,
-    mouse_move_abs, mouse_move_rel, mouse_wheel, probe, set_clipboard_png, set_clipboard_text,
-    type_text, virtual_desktop, Capturer,
+    capture_window, clipboard_is_protected, clipboard_text, cursor_state, key_down, key_vk,
+    mouse_button, mouse_move_abs, mouse_move_rel, mouse_wheel, probe, set_clipboard_png,
+    set_clipboard_text, type_text, virtual_desktop, Capturer, CursorState, Grab,
 };
 
 #[cfg(not(windows))]

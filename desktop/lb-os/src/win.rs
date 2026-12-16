@@ -130,6 +130,87 @@ pub fn probe() -> Option<Probe> {
     }
 }
 
+// ───────────────────────── 커서 모양·위치(화면 지연 줄이기, 규격 2.40) ─────────────────────────
+
+#[repr(C)]
+struct CursorInfoRaw {
+    cb_size: u32,
+    flags: u32,
+    cursor: *mut c_void,
+    pt: Point,
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetCursorInfo(info: *mut CursorInfoRaw) -> i32;
+    fn LoadCursorW(inst: *mut c_void, name: usize) -> *mut c_void;
+}
+
+/// 지금 커서의 화면 위치·모양 번호(규격 2.40 표)·보이는지.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorState {
+    pub x: i32,
+    pub y: i32,
+    pub shape: u8,
+    pub visible: bool,
+}
+
+/// 표준 커서(IDC_*) 핸들 → 모양 번호. 처음 부를 때 한 번 만든다(공유 커서라 핸들이 같다).
+fn standard_cursors() -> &'static [(usize, u8)] {
+    use std::sync::OnceLock;
+    static TABLE: OnceLock<Vec<(usize, u8)>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        // (IDC 번호, 모양 번호): 화살표0 I빔1 기다림3 십자4 위화살표0 NWSE7 NESW8 WE6 NS5 ALL9 NO10 손2 앱시작11
+        const IDC: [(usize, u8); 13] = [
+            (32512, 0),
+            (32513, 1),
+            (32514, 3),
+            (32515, 4),
+            (32516, 0),
+            (32642, 7),
+            (32643, 8),
+            (32644, 6),
+            (32645, 5),
+            (32646, 9),
+            (32648, 10),
+            (32649, 2),
+            (32650, 11),
+        ];
+        IDC.iter()
+            .filter_map(|(id, shape)| {
+                // SAFETY: 표준 커서 번호를 MAKEINTRESOURCE 형태로 넘기는 조회이고, 돌려받은 공유 핸들은 해제하지 않는다.
+                let h = unsafe { LoadCursorW(std::ptr::null_mut(), *id) };
+                (!h.is_null()).then_some((h as usize, *shape))
+            })
+            .collect()
+    })
+}
+
+/// 지금 커서 상태. 읽지 못하면 `None`.
+pub fn cursor_state() -> Option<CursorState> {
+    let mut ci = CursorInfoRaw {
+        cb_size: std::mem::size_of::<CursorInfoRaw>() as u32,
+        flags: 0,
+        cursor: std::ptr::null_mut(),
+        pt: Point::default(),
+    };
+    // SAFETY: cb_size를 채운 지역 구조체의 포인터만 넘긴다.
+    if unsafe { GetCursorInfo(&mut ci) } == 0 {
+        return None;
+    }
+    let h = ci.cursor as usize;
+    let shape = standard_cursors()
+        .iter()
+        .find(|(k, _)| *k == h)
+        .map_or(255, |(_, s)| *s);
+    Some(CursorState {
+        x: ci.pt.x,
+        y: ci.pt.y,
+        shape,
+        visible: ci.flags & 1 != 0,
+    })
+}
+
 // ───────────────────────── 화면 캡처(GDI) ─────────────────────────
 
 #[repr(C)]
@@ -197,8 +278,8 @@ const SRCCOPY: u32 = 0x00CC_0020;
 const CAPTUREBLT: u32 = 0x4000_0000;
 const DIB_RGB_COLORS: u32 = 0;
 
-/// 한 모니터 영역 캡처기. 만들 때 DC·비트맵을 잡아 두고 매 프레임 재사용한다(Drop에서 해제).
-pub struct Capturer {
+/// GDI 캡처기(`BitBlt`). 만들 때 DC·비트맵을 잡아 두고 매 프레임 재사용한다(Drop에서 해제). DXGI가 안 될 때의 안전판이다.
+struct GdiCapturer {
     screen: Hdc,
     mem: Hdc,
     bmp: Hbitmap,
@@ -207,10 +288,10 @@ pub struct Capturer {
 }
 
 // SAFETY: 이 핸들들은 만든 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
-unsafe impl Send for Capturer {}
+unsafe impl Send for GdiCapturer {}
 
-impl Capturer {
-    pub fn new(area: Rect) -> Option<Capturer> {
+impl GdiCapturer {
+    fn new(area: Rect) -> Option<GdiCapturer> {
         let (w, h) = (area.right - area.left, area.bottom - area.top);
         if w <= 0 || h <= 0 {
             return None;
@@ -233,7 +314,7 @@ impl Capturer {
                 return None;
             }
             let old = SelectObject(mem, bmp);
-            Some(Capturer {
+            Some(GdiCapturer {
                 screen,
                 mem,
                 bmp,
@@ -243,7 +324,7 @@ impl Capturer {
         }
     }
 
-    pub fn size(&self) -> (u32, u32) {
+    fn size(&self) -> (u32, u32) {
         (
             (self.area.right - self.area.left) as u32,
             (self.area.bottom - self.area.top) as u32,
@@ -251,7 +332,7 @@ impl Capturer {
     }
 
     /// 지금 화면을 BGRA(위에서 아래, 한 줄 = 너비 x 4바이트)로 돌려준다. 실패하면 `None`.
-    pub fn grab(&mut self) -> Option<Vec<u8>> {
+    fn grab(&mut self) -> Option<Vec<u8>> {
         let (w, h) = self.size();
         // SAFETY: 버퍼는 w*h*4바이트로 확보하고 GetDIBits가 그 크기만 채운다.
         unsafe {
@@ -306,7 +387,7 @@ impl Capturer {
     }
 }
 
-impl Drop for Capturer {
+impl Drop for GdiCapturer {
     fn drop(&mut self) {
         // SAFETY: new()에서 만든 핸들을 한 번만 해제한다.
         unsafe {
@@ -314,6 +395,111 @@ impl Drop for Capturer {
             DeleteObject(self.bmp);
             DeleteDC(self.mem);
             ReleaseDC(std::ptr::null_mut(), self.screen);
+        }
+    }
+}
+
+/// 한 모니터 영역 캡처기: 가능하면 DXGI Desktop Duplication, 안 되면(또는 환경 변수 `LB_CAPTURE=gdi`) GDI.
+/// DXGI가 연달아 실패하면 복제 객체를 다시 만들어 보고, 그것도 안 되면 GDI로 영구히 물러난다.
+pub struct Capturer {
+    area: Rect,
+    gdi: GdiCapturer,
+    dxgi: Option<crate::dxgi::DxgiCapturer>,
+    /// DXGI로 새 화면을 한 번이라도 받았는가(못 받았는데 계속 `Unchanged`면 GDI로 첫 장을 채운다).
+    got_first: bool,
+    failures: u32,
+    waited_ms: u32,
+}
+
+// SAFETY: 캡처 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
+unsafe impl Send for Capturer {}
+
+pub use crate::dxgi::Grab;
+
+impl Capturer {
+    pub fn new(area: Rect) -> Option<Capturer> {
+        let gdi = GdiCapturer::new(area)?;
+        let want_dxgi =
+            std::env::var("LB_CAPTURE").map_or(true, |v| !v.eq_ignore_ascii_case("gdi"));
+        let dxgi = if want_dxgi {
+            crate::dxgi::DxgiCapturer::new(area)
+        } else {
+            None
+        };
+        Some(Capturer {
+            area,
+            gdi,
+            dxgi,
+            got_first: false,
+            failures: 0,
+            waited_ms: 0,
+        })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.gdi.size()
+    }
+
+    /// 지금 쓰는 방식 이름(`dxgi` 또는 `gdi`; 지연 표시줄에 보인다).
+    pub fn kind(&self) -> &'static str {
+        if self.dxgi.is_some() {
+            "dxgi"
+        } else {
+            "gdi"
+        }
+    }
+
+    /// 화면이 바뀔 때까지 기다리는 방식인가(DXGI). GDI는 부를 때마다 그 순간의 화면이다.
+    pub fn event_driven(&self) -> bool {
+        self.dxgi.is_some()
+    }
+
+    /// 지금 화면 한 장(BGRA). DXGI면 새 화면이 없을 때 `None`이 아니라 최근 화면을 다시 읽지 않고 GDI로 대신한다(호환용).
+    pub fn grab(&mut self) -> Option<Vec<u8>> {
+        match self.grab_changed(0) {
+            Grab::New(v) => Some(v),
+            Grab::Unchanged => self.gdi.grab(),
+            Grab::Failed => None,
+        }
+    }
+
+    /// 새 화면을 최대 `timeout_ms` 기다려 읽는다. GDI 방식은 기다리지 않고 바로 그 순간의 화면을 `New`로 돌려준다.
+    pub fn grab_changed(&mut self, timeout_ms: u32) -> Grab {
+        let Some(d) = self.dxgi.as_mut() else {
+            return self.gdi.grab().map_or(Grab::Failed, Grab::New);
+        };
+        match d.grab(timeout_ms) {
+            Grab::New(v) => {
+                self.got_first = true;
+                self.failures = 0;
+                self.waited_ms = 0;
+                Grab::New(v)
+            }
+            Grab::Unchanged => {
+                // 첫 장이 한참 안 오면(정지 화면에서 복제가 시작된 경우) GDI로 첫 장을 채워 폰 화면이 까맣게 남지 않게 한다.
+                if !self.got_first {
+                    self.waited_ms = self.waited_ms.saturating_add(timeout_ms.max(1));
+                    if self.waited_ms >= 300 {
+                        self.got_first = true;
+                        return self.gdi.grab().map_or(Grab::Failed, Grab::New);
+                    }
+                }
+                Grab::Unchanged
+            }
+            Grab::Failed => {
+                self.failures += 1;
+                // 화면 전환·잠금 등으로 복제가 끊겼다: 다시 만들어 보고, 안 되면 GDI로 물러난다.
+                if self.failures >= 2 {
+                    self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
+                    self.got_first = false;
+                    self.waited_ms = 0;
+                    if self.dxgi.is_none() {
+                        return self.gdi.grab().map_or(Grab::Failed, Grab::New);
+                    }
+                    self.failures = 0;
+                }
+                Grab::Failed
+            }
         }
     }
 }

@@ -90,4 +90,16 @@ class ScreenMessagesTest {
         assertEquals(886 to 1920, ScreenMessages.fitSize(1080, 2340, 1920, 1080))
         assertEquals(720 to 1280, ScreenMessages.fitSize(720, 1280, 1920, 1080))
     }
+
+    @Test fun cursorAndPerfNegotiationFields() {
+        val sid = ScreenMessages.newSessionId()
+        val plain = Json.parseObject(ScreenMessages.startRequest(sid, 1920, 1080, 60, true))
+        assertEquals(null, plain["cursor"]); assertEquals(null, plain["perf"])
+        val o = Json.parseObject(ScreenMessages.startRequest(sid, 1920, 1080, 60, true, cursor = true, perf = true))
+        assertEquals(Json.Bool(true), o["cursor"]); assertEquals(Json.Bool(true), o["perf"])
+        val a = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true,"cursor":true,"perf":false,"capture":"dxgi"}""".toByteArray())!!
+        assertEquals(true, a.cursor); assertEquals(false, a.perf); assertEquals("dxgi", a.capture)
+        val old = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true}""".toByteArray())!!
+        assertEquals(false, old.cursor); assertEquals(null, old.capture)
+    }
 }

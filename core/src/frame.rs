@@ -142,6 +142,11 @@ pub enum MsgType {
     SnapRes = 0x1304,
     BlobReq = 0x1305,
     BlobRes = 0x1306,
+    /// 화면 지연 줄이기(0x1501~0x1504, 직접 연결 전용, features `screen_cursor`): 커서 위치·시계 맞춤·장별 시간.
+    ScreenCursor = 0x1501,
+    ScreenClockPing = 0x1502,
+    ScreenClockPong = 0x1503,
+    ScreenFrameTiming = 0x1504,
     ExtMessage = 0x0F01,
 }
 
@@ -254,6 +259,10 @@ impl MsgType {
             0x1304 => SnapRes,
             0x1305 => BlobReq,
             0x1306 => BlobRes,
+            0x1501 => ScreenCursor,
+            0x1502 => ScreenClockPing,
+            0x1503 => ScreenClockPong,
+            0x1504 => ScreenFrameTiming,
             0x0F01 => ExtMessage,
             _ => return None,
         })
