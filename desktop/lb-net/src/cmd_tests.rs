@@ -280,6 +280,28 @@ fn registered_validation() {
 }
 
 #[test]
+fn redirect_target_rules() {
+    // 지금 폴더의 평범한 파일 이름만 허용. 경로·설정·실행 파일·점 파일은 위험.
+    for ok in ["echo a > memo.txt", "echo a>out", "dir > list.csv", "echo a > a.log"] {
+        assert!(danger_reason(ok).is_none(), "{ok}");
+    }
+    for bad in [
+        "echo a > run.bat",
+        "echo a > x.ps1",
+        "echo a > ..\\x.txt",
+        "echo a > c:\\x.txt",
+        "echo a > %userprofile%\\x.txt",
+        "echo a > $HOME/x",
+        "echo a > .bashrc",
+        "echo a > ~/x",
+        "echo a > setup.exe",
+        "echo a > hosts.ini",
+    ] {
+        assert!(danger_reason(bad).is_some(), "{bad}");
+    }
+}
+
+#[test]
 fn danger_patterns_are_flagged_and_plain_commands_are_not() {
     for c in [
         "format c:",
@@ -313,8 +335,16 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "git clean -fdx",
         "git reset --hard HEAD~3",
         "git push --force origin main",
-        "mv a.txt b.txt",
+        "mv -f a.txt b.txt",
+        "mv * backup",
         "move /y a b",
+        "robocopy a b /mir",
+        "cmd /c shutdown /s /t 0",
+        "for %i in (1) do del /q x",
+        "powershell -Command \"Get-ChildItem | ForEach-Object { Remove-Item -Recurse $_ }\"",
+        "echo ok & rd /s /q C:\\x",
+        "net user bob pw /add",
+        "net stop spooler",
         "schtasks /create /tn x /tr calc",
         "echo hi > C:\\Users\\a\\notes.txt",
         "echo pwn>~/.bashrc",
@@ -337,6 +367,35 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "ping x 2>&1",
         "git log --oneline",
         "echo a > /dev/null",
+        // 오탐이던 것들(평범한 파일 이름으로의 리디렉션, 이름 바꾸기·옮기기, 글자만 다루는 명령의 인자)
+        "echo hello > file",
+        "echo hello > file.txt",
+        "dir > out.txt",
+        "ipconfig /all > net.log",
+        "echo \"1 > 2\"",
+        "mv a.txt b.txt",
+        "move a.txt b.txt",
+        "ren a.txt b.txt",
+        "rename a.txt b.txt",
+        "Move-Item a.txt b.txt",
+        "new-item notes.txt -ItemType File",
+        "add-content log.txt hello",
+        "echo format c:",
+        "echo rm -rf /",
+        "git commit -m \"fix format of shutdown message\"",
+        "man shutdown",
+        "help format",
+        "where shutdown",
+        "type shutdown.txt",
+        "findstr reboot log.txt",
+        "grep -r shutdown .",
+        "net user",
+        "net localgroup",
+        "start notepad",
+        "start \"\" https://example.com",
+        "cmd /c dir",
+        "explorer .",
+        "calc",
     ] {
         assert!(danger_reason(c).is_none(), "평범한 명령: {c}");
     }

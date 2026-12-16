@@ -230,7 +230,29 @@ pub fn normalize_cmd(text: &str) -> String {
         .join(" ")
 }
 
-/// `>`로 파일을 덮어쓰는 모양인가(`>>`·`2>&1`·`>nul`·`>/dev/null`은 제외).
+/// `>` 뒤 대상이 "지금 폴더의 평범한 파일 이름"인가(`echo hi > memo.txt`). 경로(`\\`·`/`·`~`·`..`)·환경 변수·점으로 시작하는 설정 파일·
+/// 실행·설정 확장자(.bat .ps1 .sh .exe .ini .reg …)는 평범하지 않다.
+fn plain_local_name(t: &str) -> bool {
+    if t.is_empty()
+        || t.starts_with('.')
+        || t.chars()
+            .any(|c| matches!(c, '/' | '\\' | '~' | '$' | '%' | ':' | '*' | '?' | '@'))
+    {
+        return false;
+    }
+    const RISKY_EXT: &[&str] = &[
+        "bat", "cmd", "ps1", "psm1", "sh", "bash", "exe", "com", "dll", "sys", "scr", "msi", "lnk",
+        "vbs", "vbe", "js", "jse", "wsf", "hta", "jar", "reg", "ini", "cfg", "conf", "inf", "py",
+        "pl", "rb", "php", "profile", "rc",
+    ];
+    match t.rsplit_once('.') {
+        Some((_, ext)) => !RISKY_EXT.contains(&ext),
+        None => true,
+    }
+}
+
+/// `>`로 파일을 덮어쓰는 모양인가(`>>`·`2>&1`·`>nul`·`>/dev/null`은 제외). 지금 폴더의 평범한 파일 이름(`> memo.txt`)은 위험으로 보지 않는다
+/// (폴더는 사용자 홈이고, 이것까지 막으면 `echo hi > file` 같은 흔한 명령이 매번 위험 표시가 된다). 다른 경로·설정·실행 파일로의 덮어쓰기는 잡는다.
 fn overwrites_file(low: &str) -> bool {
     let b: Vec<char> = low.chars().collect();
     for (i, &c) in b.iter().enumerate() {
@@ -253,6 +275,7 @@ fn overwrites_file(low: &str) -> bool {
                 target.as_str(),
                 "nul" | "$null" | "/dev/null" | "/dev/stderr" | "/dev/stdout"
             )
+            || plain_local_name(&target)
         {
             continue;
         }
@@ -261,14 +284,151 @@ fn overwrites_file(low: &str) -> bool {
     false
 }
 
+/// 인자를 "글자"로만 다루는 명령: 이 명령 뒤의 같은 줄 조각(`echo format c:`, `git commit -m "fix format"`, `man shutdown`)은 위험 단어를 검사하지 않는다.
+/// (`git`은 자기 규칙을 먼저 본다.) 파이프·`&&`·`;` 뒤는 새 명령이라 다시 검사한다.
+const DATA_ARG_CMDS: &[&str] = &[
+    "echo", "type", "cat", "more", "less", "head", "tail", "ls", "dir", "man", "help", "where",
+    "which", "whereis", "grep", "egrep", "fgrep", "rg", "findstr", "write-output", "write-host",
+    "rem", "git", "title", "printf", "ping", "tracert", "nslookup", "get-help", "get-command",
+];
+
+/// 명령 하나(`t`는 경로·확장자를 뗀 소문자 이름)와 같은 줄의 뒤 조각(`rest`)이 위험한가.
+fn danger_token(t: &str, rest: &[&str]) -> Option<&'static str> {
+    let flags = |f: &dyn Fn(&str) -> bool| rest.iter().take(8).any(|a| f(a));
+    match t {
+        "format" | "format-volume" | "diskpart" | "clear-disk" | "cipher" | "bcdedit" | "vssadmin"
+        | "fdisk" | "parted" | "wipefs" | "shred" => {
+            if t == "cipher" && !flags(&|a| a.starts_with("/w")) {
+                return None;
+            }
+            if t == "vssadmin" && !rest.contains(&"delete") {
+                return None;
+            }
+            Some("디스크·복구 지점을 지우거나 포맷할 수 있어요")
+        }
+        t2 if t2.starts_with("mkfs") => Some("디스크를 포맷할 수 있어요"),
+        "del" | "erase" | "rm" | "remove-item" | "ri" | "unlink" | "rmdir" | "rd"
+            if flags(&|a| a.contains('*') || a == "." || a == "/" || a == "~") =>
+        {
+            Some("여러 파일을 한꺼번에 지울 수 있어요(와일드카드)")
+        }
+        "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
+            Some("파일을 통째로 지울 수 있어요(del /s 등)")
+        }
+        "find"
+            if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") =>
+        {
+            Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)")
+        }
+        "git"
+            if (rest.first() == Some(&"clean"))
+                || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
+                || (rest.first() == Some(&"push")
+                    && flags(&|a| a == "--force" || a == "-f" || a.starts_with("--force-"))) =>
+        {
+            Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)")
+        }
+        // 이름만 바꾸거나 옮기는 것은 윈도에서 이미 있는 파일을 덮어쓰지 않는다(move는 묻고, ren·Move-Item은 실패). 덮어쓰기를 강제하거나 와일드카드일 때만.
+        "mv" | "move" | "move-item" | "mi" | "robocopy"
+            if flags(&|a| {
+                matches!(
+                    a,
+                    "/y" | "-f" | "--force" | "-force" | "/mir" | "/purge" | "/move" | "/mov"
+                ) || a.contains('*')
+            }) =>
+        {
+            Some("파일을 강제로 덮어쓰며 옮길 수 있어요(mv -f·move /y·robocopy /mir)")
+        }
+        "schtasks" | "crontab"
+            if flags(&|a| {
+                matches!(
+                    a,
+                    "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e"
+                )
+            }) =>
+        {
+            Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)")
+        }
+        // 파일 내용을 통째로 바꾸는 cmdlet. (New-Item·Add-Content는 새로 만들거나 덧붙이기라 위험으로 보지 않는다.)
+        "set-content" | "out-file" | "clear-content" | "tee"
+            if t != "tee" || !flags(&|a| a == "-a" || a == "--append") =>
+        {
+            Some("파일을 덮어쓰거나 비울 수 있어요")
+        }
+        "rd" | "rmdir" if flags(&|a| a == "/s" || a.starts_with("/s")) => {
+            Some("폴더를 통째로 지울 수 있어요(rd /s)")
+        }
+        "rm" if flags(&|a| {
+            a == "--recursive"
+                || a == "--force"
+                || (a.starts_with('-') && !a.starts_with("--") && (a.contains('r') || a.contains('f')))
+        }) =>
+        {
+            Some("파일·폴더를 강제로/통째로 지울 수 있어요(rm -r/-f)")
+        }
+        "remove-item" | "ri" if flags(&|a| a.starts_with("-r")) => {
+            Some("폴더를 통째로 지울 수 있어요(Remove-Item -Recurse)")
+        }
+        "shutdown" | "reboot" | "halt" | "poweroff" | "stop-computer" | "restart-computer" => {
+            Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
+        }
+        "init" if rest.first().is_some_and(|a| matches!(*a, "0" | "6")) => {
+            Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
+        }
+        "reg"
+            if rest
+                .first()
+                .is_some_and(|a| matches!(*a, "delete" | "import" | "load")) =>
+        {
+            Some("레지스트리를 지우거나 바꿀 수 있어요")
+        }
+        "remove-itemproperty" | "remove-item-property" => Some("레지스트리를 지울 수 있어요"),
+        "dd" if flags(&|a| a.starts_with("of=")) => Some("디스크에 직접 쓸 수 있어요(dd)"),
+        "sudo" | "su" | "doas" | "runas" | "pkexec" => Some("관리자 권한을 얻으려는 시도예요"),
+        "takeown" | "icacls" | "chmod" | "chown" | "attrib"
+            if flags(&|a| matches!(a, "/r" | "-r" | "/t" | "-recurse" | "/grant" | "777")) =>
+        {
+            Some("파일 권한·소유자를 대량으로 바꿀 수 있어요")
+        }
+        // `net user`·`net localgroup`만 쓰면 목록 보기다. 이름·옵션이 붙으면 계정을 바꾼다. `net stop`은 서비스를 멈춘다.
+        "net"
+            if (rest.first() == Some(&"stop"))
+                || (rest
+                    .first()
+                    .is_some_and(|a| matches!(*a, "user" | "localgroup"))
+                    && rest.len() >= 2) =>
+        {
+            Some("계정을 바꾸거나 서비스를 멈출 수 있어요")
+        }
+        "sc" if rest
+            .first()
+            .is_some_and(|a| matches!(*a, "delete" | "stop" | "config")) =>
+        {
+            Some("서비스를 지우거나 멈출 수 있어요")
+        }
+        "taskkill" | "pkill" | "killall"
+            if flags(&|a| matches!(a, "/f" | "-9" | "-kill" | "-f")) =>
+        {
+            Some("프로그램을 강제로 끝낼 수 있어요")
+        }
+        "wmic" if rest.iter().any(|a| matches!(*a, "delete" | "call")) => {
+            Some("시스템 개체를 지우거나 호출할 수 있어요")
+        }
+        "invoke-expression" | "iex" => Some("글을 그대로 실행해요(Invoke-Expression)"),
+        "powershell" | "pwsh" if flags(&|a| matches!(a, "-enc" | "-encodedcommand" | "-e")) => {
+            Some("인코딩된 명령은 내용을 알 수 없어요")
+        }
+        _ => None,
+    }
+}
+
 /// 위험해 보이는 명령인가. **과속방지턱일 뿐 샌드박스가 아니다**: 변형·간접 실행(스크립트 파일, 환경 변수, 인코딩된 명령)은 못 막는다.
 /// 걸리면 이유를 돌려주고, 승인 창에서 한 번 더 명시적으로 확인해야 한다.
+///
+/// 줄을 `; & | ( ) { }`로 조각(명령)으로 나눠 조각마다 앞에서부터 본다. `echo`·`git`·`man` 같은 "글자만 다루는" 명령([`DATA_ARG_CMDS`])을 만나면
+/// 그 조각의 나머지는 검사하지 않는다(`echo format`, `git commit -m "fix format"` 같은 오탐 방지).
 pub fn danger_reason(text: &str) -> Option<&'static str> {
     let low = normalize_cmd(text);
-    let toks: Vec<&str> = low
-        .split(|c: char| c.is_whitespace() || ";&|()<>`\"'".contains(c))
-        .filter(|t| !t.is_empty())
-        .collect();
     let base = |t: &str| -> String {
         let name = t.rsplit(['/', '\\']).next().unwrap_or(t);
         name.strip_suffix(".exe")
@@ -277,135 +437,19 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
             .unwrap_or(name)
             .to_string()
     };
-    for (i, raw) in toks.iter().enumerate() {
-        let t = base(raw);
-        let rest = &toks[i + 1..];
-        let flags = |f: &dyn Fn(&str) -> bool| rest.iter().take(8).any(|a| f(a));
-        match t.as_str() {
-            "format" | "format-volume" | "diskpart" | "clear-disk" | "cipher" | "bcdedit"
-            | "vssadmin" | "fdisk" | "parted" | "wipefs" | "shred" => {
-                if t == "cipher" && !flags(&|a| a.starts_with("/w")) {
-                    continue;
-                }
-                if t == "vssadmin" && !rest.contains(&"delete") {
-                    continue;
-                }
-                return Some("디스크·복구 지점을 지우거나 포맷할 수 있어요");
+    for seg in low.split(|c: char| ";&|(){}".contains(c)) {
+        let toks: Vec<&str> = seg
+            .split(|c: char| c.is_whitespace() || "<>`\"'".contains(c))
+            .filter(|t| !t.is_empty())
+            .collect();
+        for (i, raw) in toks.iter().enumerate() {
+            let t = base(raw);
+            if let Some(r) = danger_token(&t, &toks[i + 1..]) {
+                return Some(r);
             }
-            t2 if t2.starts_with("mkfs") => return Some("디스크를 포맷할 수 있어요"),
-            "del" | "erase" | "rm" | "remove-item" | "ri" | "unlink" | "rmdir" | "rd"
-                if flags(&|a| a.contains('*') || a == "." || a == "/" || a == "~") =>
-            {
-                return Some("여러 파일을 한꺼번에 지울 수 있어요(와일드카드)");
+            if DATA_ARG_CMDS.contains(&t.as_str()) {
+                break;
             }
-            "del" | "erase" if flags(&|a| matches!(a, "/s" | "/q" | "/f" | "/a")) => {
-                return Some("파일을 통째로 지울 수 있어요(del /s 등)");
-            }
-            "find"
-                if flags(&|a| a == "-delete" || a == "-exec" || a == "-execdir" || a == "-ok") =>
-            {
-                return Some("찾은 파일을 지우거나 실행할 수 있어요(find -delete/-exec)");
-            }
-            "git"
-                if (rest.first() == Some(&"clean"))
-                    || (rest.first() == Some(&"reset") && rest.contains(&"--hard"))
-                    || (rest.first() == Some(&"push")
-                        && flags(&|a| {
-                            a == "--force" || a == "-f" || a.starts_with("--force-")
-                        })) =>
-            {
-                return Some("작업 내용을 지우거나 되돌릴 수 없게 바꿀 수 있어요(git clean/reset --hard/push -f)");
-            }
-            "mv" | "move" | "ren" | "rename" | "robocopy"
-                if t != "robocopy"
-                    || flags(&|a| matches!(a, "/mir" | "/purge" | "/move" | "/mov")) =>
-            {
-                return Some("파일을 옮기거나 덮어쓸 수 있어요(mv/move/copy)");
-            }
-            "schtasks" | "crontab"
-                if flags(&|a| {
-                    matches!(
-                        a,
-                        "/create" | "/delete" | "/change" | "/run" | "-r" | "-" | "-e"
-                    )
-                }) =>
-            {
-                return Some("예약 작업을 만들거나 지울 수 있어요(schtasks/crontab)");
-            }
-            "set-content" | "out-file" | "clear-content" | "add-content" | "new-item" | "tee"
-                if t != "tee" || !flags(&|a| a == "-a" || a == "--append") =>
-            {
-                return Some("파일을 덮어쓰거나 만들 수 있어요");
-            }
-            "rd" | "rmdir" if flags(&|a| a == "/s" || a.starts_with("/s")) => {
-                return Some("폴더를 통째로 지울 수 있어요(rd /s)");
-            }
-            "rm" if flags(&|a| {
-                a == "--recursive"
-                    || a == "--force"
-                    || (a.starts_with('-')
-                        && !a.starts_with("--")
-                        && (a.contains('r') || a.contains('f')))
-            }) =>
-            {
-                return Some("파일·폴더를 강제로/통째로 지울 수 있어요(rm -r/-f)");
-            }
-            "remove-item" | "ri" if flags(&|a| a.starts_with("-r")) => {
-                return Some("폴더를 통째로 지울 수 있어요(Remove-Item -Recurse)")
-            }
-            "shutdown" | "reboot" | "halt" | "poweroff" | "stop-computer" | "restart-computer" => {
-                return Some("컴퓨터를 끄거나 다시 시작할 수 있어요");
-            }
-            "init" if rest.first().is_some_and(|a| matches!(*a, "0" | "6")) => {
-                return Some("컴퓨터를 끄거나 다시 시작할 수 있어요")
-            }
-            "reg"
-                if rest
-                    .first()
-                    .is_some_and(|a| matches!(*a, "delete" | "import" | "load")) =>
-            {
-                return Some("레지스트리를 지우거나 바꿀 수 있어요");
-            }
-            "remove-itemproperty" | "remove-item-property" => {
-                return Some("레지스트리를 지울 수 있어요")
-            }
-            "dd" if flags(&|a| a.starts_with("of=")) => {
-                return Some("디스크에 직접 쓸 수 있어요(dd)")
-            }
-            "sudo" | "su" | "doas" | "runas" | "pkexec" => {
-                return Some("관리자 권한을 얻으려는 시도예요")
-            }
-            "takeown" | "icacls" | "chmod" | "chown" | "attrib"
-                if flags(&|a| matches!(a, "/r" | "-r" | "/t" | "-recurse" | "/grant" | "777")) =>
-            {
-                return Some("파일 권한·소유자를 대량으로 바꿀 수 있어요");
-            }
-            "net"
-                if rest
-                    .first()
-                    .is_some_and(|a| matches!(*a, "user" | "localgroup" | "stop")) =>
-            {
-                return Some("계정을 바꾸거나 서비스를 멈출 수 있어요");
-            }
-            "sc" if rest
-                .first()
-                .is_some_and(|a| matches!(*a, "delete" | "stop" | "config")) =>
-            {
-                return Some("서비스를 지우거나 멈출 수 있어요")
-            }
-            "taskkill" | "pkill" | "killall"
-                if flags(&|a| matches!(a, "/f" | "-9" | "-kill" | "-f")) =>
-            {
-                return Some("프로그램을 강제로 끝낼 수 있어요");
-            }
-            "wmic" if rest.iter().any(|a| matches!(*a, "delete" | "call")) => {
-                return Some("시스템 개체를 지우거나 호출할 수 있어요")
-            }
-            "invoke-expression" | "iex" => return Some("글을 그대로 실행해요(Invoke-Expression)"),
-            "powershell" | "pwsh" if flags(&|a| matches!(a, "-enc" | "-encodedcommand" | "-e")) => {
-                return Some("인코딩된 명령은 내용을 알 수 없어요");
-            }
-            _ => {}
         }
     }
     // 내려받아 바로 실행하는 모양: `curl ... | sh`, `iwr ... | iex`
