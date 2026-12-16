@@ -2478,10 +2478,13 @@ const XFER_APPROVAL_TTL: Duration = Duration::from_secs(15 * 60);
 const XFER_APPROVAL_MAX: usize = 16;
 
 fn is_xfer_begin(k: &str) -> bool {
-    matches!(k, "image_begin" | "file_begin")
+    matches!(k, "image_begin" | "file_begin" | "big_begin")
 }
 fn is_xfer_follow(k: &str) -> bool {
-    matches!(k, "image_chunk" | "file_chunk" | "image_end" | "file_end")
+    matches!(
+        k,
+        "image_chunk" | "file_chunk" | "image_end" | "file_end" | "big_chunk" | "big_end"
+    )
 }
 
 impl GatedHandler {
@@ -2535,11 +2538,17 @@ impl GatedHandler {
             (ApprovalAction::QuickReceive, Some("file_begin")) => {
                 "폰이 보낸 파일을 받아 저장(여러 조각으로 나눠 전송)"
             }
+            (ApprovalAction::QuickReceive, Some("big_begin")) => {
+                "폰이 보낸 큰 파일을 받아 저장(최대 2 GB, 여러 조각으로 나눠 전송)"
+            }
             (ApprovalAction::QuickReceive, Some("image_clip")) => {
                 "폰이 보낸 그림(서명)을 클립보드에 넣기"
             }
             (ApprovalAction::QuickReceive, Some("image_file")) => {
                 "폰이 보낸 그림(서명)을 파일로 저장"
+            }
+            (ApprovalAction::VaultRestore, _) if v.get("op").is_some() => {
+                "폰이 노트북에 보관된 이전 버전(또는 폴더의 버전들)을 지우기"
             }
             (ApprovalAction::VaultRestore, _) => {
                 "폰에 보관한 이전 버전을 복원본 폴더에 새 파일로 저장"
@@ -2576,11 +2585,31 @@ impl FrameHandler for GatedHandler {
         }
         let reply = match t {
             MsgType::QuickSend => Some(MsgType::QuickResult),
+            MsgType::BigReq => Some(MsgType::BigRes),
+            MsgType::VaultAdmin => Some(MsgType::VaultAdminRes),
             MsgType::VaultRestore => Some(MsgType::VaultRestoreResult),
             _ => None,
         };
         let req = req_of(v);
-        if t == MsgType::QuickSend {
+        if t == MsgType::VaultAdmin
+            && !matches!(
+                v.get("op").and_then(Value::as_str).unwrap_or(""),
+                "delete_version" | "delete_rel"
+            )
+        {
+            // 현황 보기·무결성 검사는 읽기뿐이라 승인 없이 지나간다(삭제만 승인).
+            return self.inner.on_frame(d, t, f, rid, m);
+        }
+        if t == MsgType::BigReq
+            && matches!(
+                v.get("kind").and_then(Value::as_str).unwrap_or(""),
+                "big_cancel" | "pull" | "push_reply"
+            )
+        {
+            // 취소와 노트북이 먼저 제안한 파일 받기(제안 번호를 아는 폰만)는 승인 문을 거치지 않는다.
+            return self.inner.on_frame(d, t, f, rid, m);
+        }
+        if t == MsgType::QuickSend || t == MsgType::BigReq {
             let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
             // 청크·끝 조각은 승인된 전송(같은 기기·같은 id)에만 지나간다. 조각마다 승인을 묻지 않는다.
             if is_xfer_follow(kind) {
@@ -2590,14 +2619,14 @@ impl FrameHandler for GatedHandler {
                 }
                 self.svc.send(
                     d,
-                    MsgType::QuickResult,
+                    reply.unwrap_or(MsgType::QuickResult),
                     json!({"req": req, "status": "denied",
                            "message": "승인되지 않은 전송이에요."}),
                 );
                 return true;
             }
         }
-        let begin_id = (t == MsgType::QuickSend
+        let begin_id = (matches!(t, MsgType::QuickSend | MsgType::BigReq)
             && is_xfer_begin(v.get("kind").and_then(Value::as_str).unwrap_or("")))
         .then(|| Self::xfer_id(v));
         let approved_xfers = self.approved_xfers.clone();

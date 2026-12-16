@@ -18,9 +18,22 @@ pub fn new_service(
         Some(root),
     );
     // 노트북 로컬 버전 보관소: 지킬 폴더가 아니라 앱 데이터 폴더 안 `vault`.
+    // 내용은 AES-256-GCM으로 암호화해 보관한다. 열쇠는 OS 보안 저장소에 있다. 열쇠를 얻을 때까지(맥 키체인 팝업을 기다릴 수 있다)
+    // 보관소는 닫혀 있고, 얻지 못하면 평문으로 보관하지 않고 계속 닫아 둔다(화면에 이유가 나온다).
+    svc.set_crypt(None, true);
     if let Some(b) = store_base {
         svc.set_store_base(&b);
     }
+    let s3 = svc.clone();
+    let _ = std::thread::Builder::new()
+        .name("lb-vault-key".into())
+        .spawn(move || {
+            if let Ok(c) =
+                lb_net::vault_crypt::VaultCrypt::load_or_create(&lb_net::appstore::OsSecrets)
+            {
+                s3.set_crypt(Some(Arc::new(c)), true);
+            }
+        });
     let s2 = svc.clone();
     let _ = std::thread::Builder::new()
         .name("lb-vault".into())

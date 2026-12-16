@@ -281,6 +281,9 @@ pub fn relay_route_allowed(t: MsgType) -> bool {
             | ExtMessage
             | PageHandoff
             | PageHandoffAck
+            // 잊은 파일 소환(2.35): 지문 서명 + 작은 자료만. 큰 파일·폴더 전송 경로는 아니다.
+            | SummonReq
+            | SummonRes
     )
 }
 

@@ -170,4 +170,20 @@ object VaultClient {
             if (!ok) main.post { pending.remove(req)?.let { q -> q.timer?.let(main::removeCallbacks); q.done(fail("send_failed")) } }
         }
     }
+
+    /** 폰에 내용이 없는(큰 파일 등) 버전을 노트북 보관소에서 직접 복원하도록 요청한다. */
+    fun restoreFromLaptop(deviceId: String, rel: String, sha: String, mtimeMs: Long, done: (VaultMessages.RestoreResult) -> Unit) {
+        val req = VaultMessages.newReq()
+        val body = VaultMessages.restoreFromStore(req, rel.substringAfterLast('/'), rel, sha, mtimeMs)
+        if (body == null) { main.post { done(VaultMessages.RestoreResult(req, "invalid", null, null)) }; return }
+        val p = Pending(deviceId, done)
+        pending[req] = p
+        val t = Runnable { pending.remove(req)?.let { it.done(VaultMessages.RestoreResult(req, "no_answer", null, null)) } }
+        p.timer = t
+        main.postDelayed(t, 60_000L)
+        io.execute {
+            val ok = runCatching { LinkRuntime.sendScreenFrame(deviceId, MsgType.VAULT_RESTORE, body) }.getOrDefault(false)
+            if (!ok) main.post { pending.remove(req)?.let { q -> q.timer?.let(main::removeCallbacks); q.done(VaultMessages.RestoreResult(req, "send_failed", null, null)) } }
+        }
+    }
 }

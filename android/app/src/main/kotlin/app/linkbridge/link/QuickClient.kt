@@ -20,18 +20,21 @@ object QuickClient {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-quick-io").apply { isDaemon = true } }
 
-    private class Pending(val deviceId: String, val done: (QuickMessages.Result) -> Unit) { @Volatile var timer: Runnable? = null }
+    /** 놓을 곳 고르기 한 곳을 기다리는 시간(클릭 60초 + 카운트다운 여유). */
+    const val PLACE_WAIT_MS = 75_000L
+
+    private class Pending(val deviceId: String, val done: (QuickMessages.Result) -> Unit, val onProgress: ((QuickMessages.Result) -> Unit)? = null) { @Volatile var timer: Runnable? = null }
 
     private val pending = ConcurrentHashMap<String, Pending>()
 
     fun direct(deviceId: String): Boolean = LinkRuntime.reachable().any { it.deviceId.equals(deviceId, ignoreCase = true) && !it.viaRelay }
 
     /** [body]는 [QuickMessages]가 만든 본문(`req`가 [req]와 같아야 한다). null이면 `invalid`로 끝낸다. */
-    fun send(deviceId: String, req: String, body: ByteArray?, timeoutMs: Long = TIMEOUT_MS, done: (QuickMessages.Result) -> Unit) {
+    fun send(deviceId: String, req: String, body: ByteArray?, timeoutMs: Long = TIMEOUT_MS, onProgress: ((QuickMessages.Result) -> Unit)? = null, done: (QuickMessages.Result) -> Unit) {
         fun fail(status: String) = QuickMessages.Result(req, status, null)
         if (body == null) { main.post { done(fail("invalid")) }; return }
         if (!direct(deviceId)) { main.post { done(fail("no_link")) }; return }
-        val p = Pending(deviceId, done)
+        val p = Pending(deviceId, done, onProgress)
         pending[req] = p
         val t = Runnable { pending.remove(req)?.let { it.done(fail("no_answer")) } }
         p.timer = t
@@ -65,6 +68,15 @@ object QuickClient {
             val t = Runnable { pending.remove(r.req)?.let { it.done(QuickMessages.Result(r.req, "no_answer", null)) } }
             p.timer = t
             main.postDelayed(t, APPROVAL_WAIT_MS)
+            return
+        }
+        if (QuickMessages.isPlaceProgress(r.status)) {
+            // 서명 자동 위치: 한 곳이 끝날 때마다 알림이 오고, 그때마다 기다리는 시간을 다시 잡는다.
+            p.timer?.let(main::removeCallbacks)
+            val t = Runnable { pending.remove(r.req)?.let { it.done(QuickMessages.Result(r.req, "no_answer", null)) } }
+            p.timer = t
+            main.postDelayed(t, PLACE_WAIT_MS)
+            p.onProgress?.let { cb -> main.post { cb(r) } }
             return
         }
         if (pending.remove(r.req, p)) { p.timer?.let(main::removeCallbacks); main.post { p.done(r) } }

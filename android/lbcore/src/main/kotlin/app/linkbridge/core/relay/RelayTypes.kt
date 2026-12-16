@@ -151,6 +151,8 @@ object RelayRoutes {
         MsgType.STANDBY_STATE, MsgType.STANDBY_CMD, MsgType.SCREEN_ACK, // 대기 모드(MAC 주소 포함)·화면 수신확인: 직접 연결만
         MsgType.FIND_REQ, MsgType.FIND_RES, MsgType.SNAP_REQ, MsgType.SNAP_RES, MsgType.BLOB_REQ, MsgType.BLOB_RES, // 내 자료 찾기·화면 조준(규격 2.21): 직접 연결만
         MsgType.SCREEN_CURSOR, MsgType.SCREEN_CLOCK_PING, MsgType.SCREEN_CLOCK_PONG, MsgType.SCREEN_FRAME_TIMING, // 화면 지연 줄이기(규격 2.40): 직접 연결만
+        // 완성 라운드(규격 2.30~2.34): 큰 파일·금고 관리·동작 묶음은 직접 연결만. SUMMON_REQ/RES(2.35)만 중계 허용(종단 암호화·작은 자료·지문 서명).
+        MsgType.BIG_REQ, MsgType.BIG_RES, MsgType.BIG_PUSH, MsgType.VAULT_ADMIN, MsgType.VAULT_ADMIN_RES, MsgType.MACRO_CMD, MsgType.MACRO_STATE,
         MsgType.PAIR_REQUEST, MsgType.PAIR_ACCEPT, MsgType.PAIR_REJECT, MsgType.PAIR_CONFIRM, MsgType.PAIR_REVEAL, MsgType.RELAY_KEY,
         MsgType.PING, MsgType.PONG, // 6.9 방침: 중계에서는 PING 금지
     )

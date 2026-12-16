@@ -88,6 +88,9 @@ object LinkFrames {
     /** 내 자료 찾기·질문·화면 조준(규격 2.25): 폰이 보내는 요청과 노트북이 돌려주는 결과·덩어리. 직접 연결에서만. */
     val FIND_OUT: Set<MsgType> = setOf(MsgType.FIND_REQ, MsgType.SNAP_REQ, MsgType.BLOB_REQ)
     val FIND_IN: Set<MsgType> = setOf(MsgType.FIND_RES, MsgType.SNAP_RES, MsgType.BLOB_RES)
+    /** 완성 라운드(규격 2.30~2.35). BIG_PUSH는 노트북이 먼저 보내는 받기 제안이다. */
+    val FIN_OUT: Set<MsgType> = setOf(MsgType.BIG_REQ, MsgType.VAULT_ADMIN, MsgType.MACRO_CMD, MsgType.SUMMON_REQ)
+    val FIN_IN: Set<MsgType> = setOf(MsgType.BIG_RES, MsgType.BIG_PUSH, MsgType.VAULT_ADMIN_RES, MsgType.MACRO_STATE, MsgType.SUMMON_RES)
     /** 통합 입력(규격 2.11): 폰이 보내는 것과 받는 것. 직접 연결에서만. 입력 자체는 INPUT_EVENT(SCREEN)로 온다. */
     val UNI_OUT: Set<MsgType> = setOf(MsgType.UNI_ACCEPT, MsgType.UNI_FOCUS, MsgType.UNI_STATE, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
     val UNI_IN: Set<MsgType> = setOf(MsgType.UNI_START, MsgType.UNI_FOCUS, MsgType.UNI_BEAT, MsgType.UNI_STOP, MsgType.UNI_CLIP)
@@ -100,10 +103,10 @@ object LinkFrames {
     val NOTIF_SYNC_IN: Set<MsgType> = setOf(MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY)
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + CMD_OUT + CAPSULE_OUT + UNI_OUT + FIND_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + CMD_OUT + CAPSULE_OUT + UNI_OUT + FIND_OUT + FIN_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + CMD_IN + CAPSULE_IN + UNI_IN + FIND_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + CMD_IN + CAPSULE_IN + UNI_IN + FIND_IN + FIN_IN
 
 }
 

@@ -1,6 +1,8 @@
 //! 폰이 보낸 글·서명 그림 받기(빠른 전달)의 노트북 쪽 연결부. 로직은 `lb-net::quick`, OS 일은 `lb-os`(Windows만).
 //! Windows가 아니면 클립보드·커서 입력은 광고하지 않고(파일 저장만 광고), 해당 요청에는 `unsupported`로 답한다.
 use lb_net::link::FrameHandler;
+#[cfg(windows)]
+use lb_net::quick::Pick;
 use lb_net::quick::{QuickBackend, QuickHandler, QuickService, QuickView};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -68,6 +70,38 @@ impl QuickBackend for OsQuick {
     }
     fn paste_supported(&self) -> bool {
         cfg!(windows)
+    }
+    fn pick_supported(&self) -> bool {
+        cfg!(windows)
+    }
+    #[cfg(windows)]
+    fn pick_click(&self, _label: &str, cancel: &AtomicBool, timeout: Duration) -> Pick {
+        // 십자 커서로 바꾸고, 눌려 있던 버튼이 떼어진 뒤 처음 눌리는 왼쪽 버튼을 클릭으로 본다. ESC는 취소.
+        // 클릭 자체는 가로채지 않는다(대상 프로그램에 그대로 전달되어 그 자리에 커서가 놓인다).
+        let _cur = lb_os::fin::crosshair_begin();
+        let end = Instant::now() + timeout;
+        let mut was_down = lb_os::key_down(0x01);
+        let res = loop {
+            if cancel.load(Ordering::SeqCst) {
+                break Pick::Cancelled;
+            }
+            if lb_os::key_down(0x1B) {
+                break Pick::Esc;
+            }
+            let down = lb_os::key_down(0x01);
+            if down && !was_down {
+                // 클릭이 대상 창에 닿고 캐럿이 자리 잡을 시간을 준다.
+                std::thread::sleep(Duration::from_millis(250));
+                break Pick::Clicked;
+            }
+            was_down = down;
+            if Instant::now() >= end {
+                break Pick::Timeout;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        };
+        lb_os::fin::crosshair_end();
+        res
     }
     #[cfg(windows)]
     fn countdown_paste(&self, secs: u32, label: &str, cancel: &AtomicBool) -> bool {

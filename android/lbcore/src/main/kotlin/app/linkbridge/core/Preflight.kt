@@ -53,6 +53,20 @@ object Preflight {
         }
     }
 
+    /**
+     * 큰 파일용: 전체를 메모리에 올리지 않고 스트림으로 읽는다(20 MiB 한도 없음). 글 파일은 5 MB까지만 내용을 보고,
+     * docx·hwpx는 압축을 풀며 본문 XML만 모은다(풀린 크기 8 MB 상한으로 압축 폭탄 방지).
+     */
+    fun readTextStream(name: String, size: Long, open: () -> java.io.InputStream): Readable {
+        val ext = extOf(name)
+        return when {
+            ext in TEXT_EXT -> if (size > 5_000_000) Readable.Unreadable("파일이 너무 커서 내용은 검사하지 않았어요.")
+                else runCatching { readText(name, open().use { it.readNBytes(5_000_001) }) }.getOrElse { Readable.Unreadable("파일을 읽지 못했어요.") }
+            ext in ZIP_DOC_EXT -> runCatching { Readable.Text(zipDocTextStream(ext, open())) }.getOrElse { Readable.Unreadable("문서 안의 글을 꺼내지 못했어요(파일이 손상됐거나 암호가 걸려 있을 수 있어요).") }
+            else -> Readable.Unreadable("이 형식(.$ext)은 앱이 내용을 읽지 못해요.")
+        }
+    }
+
     private fun decodeText(bytes: ByteArray): Readable {
         if (bytes.size > 5_000_000) return Readable.Unreadable("파일이 너무 커서 내용은 검사하지 않았어요.")
         val dec = Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
@@ -64,11 +78,15 @@ object Preflight {
 
     private fun zipDocText(ext: String, bytes: ByteArray): String {
         if (bytes.size > 20_000_000) error("big")
+        return zipDocTextStream(ext, ByteArrayInputStream(bytes))
+    }
+
+    private fun zipDocTextStream(ext: String, input: java.io.InputStream): String {
         val wanted: (String) -> Boolean = if (ext == "docx") { n -> n == "word/document.xml" || n.startsWith("word/header") || n.startsWith("word/footer") }
         else { n -> n.startsWith("Contents/section") || n.startsWith("Contents/header") || n.startsWith("Contents/footer") }
         val sb = StringBuilder()
         var total = 0L
-        ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
+        ZipInputStream(input.buffered()).use { z ->
             var e = z.nextEntry
             while (e != null) {
                 if (!e.isDirectory && e.name.endsWith(".xml") && wanted(e.name)) {

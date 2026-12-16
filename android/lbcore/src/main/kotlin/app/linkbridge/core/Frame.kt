@@ -59,6 +59,9 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     FIND_REQ(0x1301), FIND_RES(0x1302), SNAP_REQ(0x1303), SNAP_RES(0x1304), BLOB_REQ(0x1305), BLOB_RES(0x1306),
     // 규격 2.40: 화면 지연 줄이기(커서·시계 맞춤·장별 시간). 직접 연결에서만, `features`에 `screen_cursor`.
     SCREEN_CURSOR(0x1501), SCREEN_CLOCK_PING(0x1502), SCREEN_CLOCK_PONG(0x1503), SCREEN_FRAME_TIMING(0x1504),
+    // 완성 라운드(규격 2.30~2.35): 큰 파일·금고 관리·동작 묶음·잊은 파일 소환. 소환만 중계 허용.
+    BIG_REQ(0x1401), BIG_RES(0x1402), BIG_PUSH(0x1403), VAULT_ADMIN(0x1411), VAULT_ADMIN_RES(0x1412),
+    MACRO_CMD(0x1421), MACRO_STATE(0x1422), SUMMON_REQ(0x1431), SUMMON_RES(0x1432),
     EXT_MESSAGE(0x0F01);
 
     companion object {

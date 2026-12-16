@@ -676,7 +676,40 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - **열기·받기 안전**: 열기는 문서·표·발표·그림·글만(코드·실행 형식·기타는 `blocked`), 폰으로 받기는 16 MiB 이하·실행 파일 확장자(이중 확장자 포함)와 실행 파일 머리말(`MZ`·ELF·Mach-O·`#!`)이 아닐 때만. 링크·폴더 밖·사라진 파일은 `gone`.
 - **화면 조준**: 창을 고르면 그 창만 그려 담고(Windows `PrintWindow`), 전체 화면·영역은 화면에 보이는 그대로(겹친 창 포함). 원본 픽셀을 PNG(무손실)로 보내며 16 MiB 넘으면 `failed`(영역을 줄이라고 안내). macOS·Linux 노트북은 `snap`을 광고하지 않고 요청에는 `unsupported`.
 - **임시 웹 서버(우편함·모둠판)는 이 규격의 메시지를 쓰지 않는다.** 노트북 앱 화면에서만 열고 관리하며 친구 브라우저는 HTTP로 접속한다(암호화 없음, 같은 Wi-Fi, 8글자 방 코드, 10분 만료, 방장 승인 후 저장). 자세한 한계는 `docs/제작-배치C.md`.
-- **18(잊은 파일 소환)은 규격에 넣지 않았다**(보안상 미구현, `docs/제작-배치C.md`). 0x1311~0x13FF는 예약.
+- **18(잊은 파일 소환)은 규격에 넣지 않았다**(보안상 미구현, `docs/제작-배치C.md`). 0x1311~0x13FF는 예약. (뒤늦게 2.35에서 지문 서명을 붙여 안전한 부분만 구현했다.)
+
+### 2.30~2.35 완성 라운드 (제작팀 R; 번호 대역 **0x1401~0x14FF**)
+미완성이던 기능을 채운 묶음. 이 대역의 번호는 모두 `kind`·`op` 필드로 갈리는 JSON 제어 프레임(`Message::Other`)이고, 요청 번호 `req`(영문·숫자·`-`·`_` 64자까지)로 답을 맞춘다. **2.35(SUMMON)만 인터넷 중계 허용 유형**(`relay_route_allowed`에 SUMMON_REQ/RES 두 개만 추가, 폰 쪽 `RelayRoutes.LAN_ONLY`에서도 이 둘만 뺌)이고 나머지는 모두 같은 Wi-Fi 직접 연결만이다. 폰이 `features`로 노트북이 광고하는 기능을 확인하고, 광고하지 않으면(옛 앱) 옛 한도·동작을 그대로 쓴다.
+
+| 번호 | 이름 | 방향 | 절 |
+|---|---|---|---|
+| 0x1401 | BIG_REQ | 폰 -> 노트북 | 2.30 |
+| 0x1402 | BIG_RES | 노트북 -> 폰 | 2.30 |
+| 0x1403 | BIG_PUSH | 노트북 -> 폰 | 2.30 |
+| 0x1411 | VAULT_ADMIN | 폰 -> 노트북 | 2.31 |
+| 0x1412 | VAULT_ADMIN_RES | 노트북 -> 폰 | 2.31 |
+| 0x1421 | MACRO_CMD | 폰 -> 노트북 | 2.33 |
+| 0x1422 | MACRO_STATE | 노트북 -> 폰 | 2.33 |
+| 0x1431 | SUMMON_REQ | 폰 -> 노트북 (직접·중계) | 2.35 |
+| 0x1432 | SUMMON_RES | 노트북 -> 폰 (직접·중계) | 2.35 |
+
+**2.30 큰 파일 전송과 노트북 -> 폰 밀어 보내기** (`features`: `quick_big`). 빠른 전달(2.11)의 20 MiB 한도를 넘는 파일을 **2 GiB까지** 청크로 보낸다. 폰이 `quick_big`을 못 보면 폰은 옛 한도(20 MiB)를 지킨다. 노트북 스위치(‘폰이 보낸 글·그림 받기’)와 지문 승인(도구 허용) 규칙은 그대로다: **`big_begin`에서 한 번 승인**하고 이어지는 청크는 승인된 `xfer`만 통과, `big_cancel`·`pull`·`push_reply`는 승인 없이 통과(받는 쪽이 아니라 주는 쪽을 돕는 동작).
+- 폰 -> 노트북 `BIG_REQ.kind`: `big_begin`{`xfer`(폰이 이름·크기·표식으로 정한 번호, 같은 번호면 이어받기), `name`, `size`≤2 GiB} · `big_chunk`{`xfer`, `off`(바이트 위치, 32768의 배수), `data`(base64, 32 KiB 이하; 조각 자체 해시 불일치는 `bad_hash`)} · `big_end`{`xfer`, `sha`(전체 SHA-256)} · `big_cancel`{`xfer`}. `BIG_RES`: `status`와 `next`(노트북이 지금까지 받은 **바이트 수**). `big_begin`의 `ok`는 `next`·`chunk`(32768)·`name`을 준다. `status`: `ok` · `offset`(위치가 어긋남: `next`부터 다시 보냄) · `bad_hash` · `no_space` · `too_large` · `blocked` · `rate` · `busy` · `gone`(끝났거나 취소됨) · `missing` · `invalid` · `failed` · `disabled`. 노트북은 `.partial/<해시>.part`에 쓰고 **끝에 전체 해시를 확인한 뒤에만 이름을 바꿔 확정**(원자적 rename; 같은 이름이 있으면 번호를 붙임). 시작할 때 **남은 디스크 + 256 MiB 여유**를 확인하고, 전송은 **한 번에 하나**(60초 무응답이면 만료), 분당 시작 10회, 실행 파일·스크립트 확장자·머리말 거절, 임시 파일은 24시간 보관.
+- 노트북 -> 폰: 노트북이 화면에서 끌어다 놓은 파일의 해시를 구해 `BIG_PUSH`{`push`(번호), `name`, `size`, `sha256`, `chunk`}로 **제안**만 한다(최대 4개, 30분 유효). 폰 사용자가 [받기]를 눌러야 시작하고 `BIG_REQ.kind=pull`{`push`, `off`}로 조각을 가져오며(`BIG_RES`: `push`, `off`, `data`, `done`, `size`, `sha256`) `push_reply`{`push`, `accept`}로 수락·거절을 알린다. 폰은 다운로드\LinkBridge에 MediaStore로 저장(받는 폰의 빈 공간 2배+64 MiB 확인)하고 해시를 확인한다. **마우스를 올려 보내기(hover)는 터치 화면에서 불가능**하므로 만들지 않았고, 대신 끌어다 놓기와 파일 경로 입력을 쓴다.
+
+**2.31 금고 관리** (`features`: `vault_admin`, 2.12의 확장). 노트북 보관소는 파일 내용을 **AES-256-GCM(1 MiB 조각마다 별도 nonce, 평문 해시를 AAD로 묶음)** 으로 암호화해 저장하고 키는 OS 보안 저장소(`vault-store-key`)에 둔다. 키를 못 얻으면 보관소를 열지 않는다(암호화 없이 쓰지 않음). `VAULT_ADMIN.op`: `list`(파일별 버전·고정·catch-up 수와 용량, `limits`{`per_file`·`versions`·`bytes`·`pinned`·`one`}) · `versions`{`rel`} · `delete_version`{`rel`,`sha`,`mtime_ms`}(고정한 버전은 `pinned`로 거절) · `delete_rel`{`rel`}(끝이 `/`면 폴더) · `verify`(보관한 모든 버전을 복호화해 해시 확인; 끝나면 따로 답). 삭제는 지문 승인 문(GatedHandler)을 거치고 분당 30회 제한, `..`·역슬래시 경로는 거절. 시작할 때 **catch-up 훑기**: 앱이 꺼져 있던 동안 바뀐 파일은 크기·수정 시각이 최신 버전과 다르면 현재 내용을 `origin:"catchup"`(새 파일이면 `baseline`)으로 보관한다. **앱이 꺼진 동안 만들어진 중간 버전은 존재할 수 없다**(그 사이 내용을 본 프로그램이 없다). 20 MiB를 넘는 파일은 노트북 보관소에만 두고(폰에 제안하지 않음) 복원은 노트북에서 폰으로 스트리밍한다. 한 파일 최대 2 GiB, 보관소 전체 4 GiB.
+
+**2.32 서명 자동 위치** (`features`: `quick_place`, Windows 노트북만; 빠른 전달 2.11의 확장이라 새 번호 없이 `QUICK_SEND`/`QUICK_RESULT` 안의 새 `kind`). `image_place`{`req`, `png`(2.11과 같은 한도), `of`(1~20)} · `place_cancel`{`req`}. 노트북은 **기존 ‘붙여넣기 허용’ 스위치(기본 꺼짐)** 가 켜져 있을 때만 동작한다: 그림을 클립보드에 넣고 마우스 커서를 십자로 바꿔 **사용자의 다음 클릭**(ESC 취소, 60초 대기)을 기다리고, 클릭이 대상 창에 닿은 뒤 **기존 3초 카운트다운(화면 표시·취소 가능)** 을 거쳐 Ctrl+V를 보내며, 이를 `of`번 되풀이한다. 진행은 `QUICK_RESULT`의 `status:"place_click"`·`"place_count"`(`next`=지금 몇 번째, `of`)로 알리고 끝은 `ok`·`cancelled`(`message`에 붙인 개수). 상태 기계는 `lb-net/src/place.rs`(순수, 시험 있음).
+
+**2.33 안전한 동작 묶음** (`features`: `macro_safe`, Windows 노트북만). 키 입력 기록이 아니다. 묶음 = 최대 30개의 정해진 단계: `url`(http/https) · `program`{`name`}(**노트북 화면에서 미리 등록한 이름**만, 경로는 폰이 정할 수 없음) · `layout`{`exe`,`title`,`rect`} · `hotkey`{`keys`}(허용 목록 20개: Ctrl+C/V/X/Z/Y/A/F/S/T/N, Ctrl+Tab, Ctrl+Shift+Tab, Win+D/←/→/↑/↓, Alt+Tab, F5, Esc; 엔터·Delete·Alt+F4·Win+R·Ctrl+W 등은 없음) · `wait`{`secs` 1~60}. `MACRO_CMD.op`: `list` · `put`{`macro`} · `delete`{`id`} · `run`{`id`,`ask`(단계마다 폰 확인)} · `answer`{`go`} · `stop`(**스위치와 상관없이 항상 먹는 비상 정지**). 노트북 스위치 **기본 꺼짐**(저장하지 않아 앱을 다시 켜면 꺼짐), 동시 실행 1개, 분당 6회, 한 번 최대 5분. `MACRO_STATE`: 목록 답, 실행 진행 `{op:"state", state: started·asking·running·done·stopped·failed, idx, total, message, final}`. 열려 있던 문서의 파일 위치를 묶음에 저장하는 기능은 만들지 않았다(창 제목에는 파일 이름만 있고 전체 경로는 프로그램마다 달라 안전하게 읽을 방법이 없다).
+
+**2.34 발표 코치**: 폰 안에서만 동작하는 기능이라 새 메시지가 없다(슬라이드 넘김은 기존 발표 리모컨 메시지를 쓴다).
+
+**2.35 잊은 파일 소환** (`features`: `summon`, 노트북 스위치 **기본 꺼짐**). `SUMMON_REQ.op`: `status` · `enroll`{`pub`(Keystore 공개 키 X.509 SPKI, base64), `name`} · `begin`{`action`: `search`|`fetch`, `target`(검색어 또는 검색 결과 `id`), 300자까지} · `finish`{`sig`(base64 DER)} · `chunk`{`xfer`,`i`}. `SUMMON_RES.status`: `challenge`(`nonce` 32바이트 base64, `ttl_s` 60) · `ok` · `disabled` · `not_enrolled` · `enroll_closed` · `denied` · `expired` · `locked` · `rate` · `too_big` · `blocked` · `invalid` 등.
+- **서명 대상**(폰·노트북이 한 글자도 다르면 안 됨): `"LB-SUMMON-v1" 0x00 req 0x00 action 0x00 SHA-256(target) 0x00 nonce`. 알고리즘은 ECDSA P-256 / SHA-256, 서명은 DER(안드로이드 `SHA256withECDSA` 출력 = ring `ECDSA_P256_SHA256_ASN1`). 노트북이 도전값·동작·대상을 **자기 쪽 기억**에서 꺼내 검증하므로 서명 요청에 실린 값은 쓰지 않는다. 도전값은 한 번 쓰면(성공·실패 무관) 사라지고 60초 뒤 만료된다.
+- **등록**: 노트북 화면의 [폰 등록 시작]을 누르면 **2분** 동안만 `enroll`을 받고, 한 번 등록하면 창이 닫힌다. 키는 `setUserAuthenticationRequired(true)`·`BIOMETRIC_STRONG`·`setInvalidatedByBiometricEnrollment(true)`로 만들어 서명마다 BiometricPrompt(CryptoObject)가 필요하다. 지문 등록이 바뀌면 키가 무효가 되어 다시 등록해야 한다.
+- **범위**: 노트북 화면에서 정한 **허용 폴더**(드라이브 뿌리·시스템·`.ssh`·AppData 등 거절, 최대 8개) 안에서만 파일 이름으로 찾는다(깊이 6, 2만 항목, 2초; 숨김·바로가기(심볼릭 링크)·실행/스크립트 종류 제외). `fetch`는 검색 결과 `id`(`루트번호:상대경로`)만 받고 `..`·절대 경로·역슬래시·링크·허용 폴더 밖은 거절한다. **2 MiB 초과는 `too_big`**(‘같은 Wi-Fi에서’), 이하면 24 KiB 조각 base64로 보낸다(중계 구간은 기기 쌍 키로 종단 암호화되고, 폰이 크기·SHA-256을 확인한 뒤에만 저장).
+- **제한**: 기기별 `begin` 분당 6회·시간당 30회(전체 시간당 60회), 서명 실패 10분 안에 3회면 15분 잠금, 감사 기록(시각·기기·동작·결과·파일 이름; 내용은 기록하지 않음, 256 KB 순환). 스위치를 끄면 대기 중인 도전값·전송을 모두 버린다.
 
 ### 2.40 화면 지연 줄이기: 커서 따로 보내기·지연 측정 (최적화팀; 0x1501~0x1504, 직접 연결만, `features`에 `screen_cursor`)
 번호 대역 **0x1501~0x15FF**(최적화팀). 제어 채널, 인증된 `lb/1`에서만이며 **중계 금지**(폰 `RelayRoutes.LAN_ONLY`·`LinkFrames` SCREEN 집합에 등록, 노트북 중계 허용 목록에는 넣지 않음). 모르는 필드는 무시(1.6). 영상(SCREEN_DATA)의 25바이트 앞머리는 바뀌지 않는다.
