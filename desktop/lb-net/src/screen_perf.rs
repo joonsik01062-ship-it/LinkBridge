@@ -90,6 +90,19 @@ impl CursorThrottle {
     }
 }
 
+impl CursorThrottle {
+    /// 커서가 안 바뀌었어도 새 번호로 한 번 보낸다(조작 확인용). 120Hz 상한은 지킨다(너무 이르면 `None`: 다음 박자에 다시 시도).
+    pub fn force(&mut self, cur: CursorSample, now_us: u64) -> Option<(u32, CursorSample)> {
+        if self.last.is_some() && now_us.saturating_sub(self.last_at_us) < CURSOR_MIN_INTERVAL_US {
+            return None;
+        }
+        self.last = Some(cur);
+        self.last_at_us = now_us;
+        self.seq = self.seq.wrapping_add(1);
+        Some((self.seq, cur))
+    }
+}
+
 /// SCREEN_CURSOR 본문(규격 2.40).
 pub fn cursor_json(session_id: &str, n: u32, s: &CursorSample, t_us: u64) -> Value {
     json!({"session_id": session_id, "n": n, "x": s.x, "y": s.y, "sh": s.shape, "v": u8::from(s.visible), "t": t_us})
@@ -341,6 +354,19 @@ mod tests {
         // 변화가 없으면 1초 전에는 안 보낸다
         assert!(t.poll(cs(3, 3), 500_000).is_none());
         assert!(t.poll(cs(3, 3), 1_100_000).is_some());
+    }
+
+    #[test]
+    fn force_sends_unchanged_cursor_with_new_number_but_obeys_120hz() {
+        let mut t = CursorThrottle::new();
+        let c = cs(5, 5);
+        let (n1, _) = t.poll(c, 1_000_000).unwrap();
+        assert!(t.poll(c, 1_001_000).is_none());
+        assert!(t.force(c, 1_001_000).is_none(), "너무 이르다");
+        let (n2, _) = t.force(c, 1_000_000 + CURSOR_MIN_INTERVAL_US).unwrap();
+        assert_eq!(n2, n1 + 1);
+        // 방금 보냈으니 일반 갱신은 다시 기다린다.
+        assert!(t.poll(c, 1_000_000 + CURSOR_MIN_INTERVAL_US + 10).is_none());
     }
 
     #[test]

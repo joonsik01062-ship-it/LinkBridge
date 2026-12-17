@@ -134,7 +134,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         val perf = ScreenPerfPrefs.overlay(this)
-        ScreenViewer.start(device, control, this, perf = perf)
+        ScreenViewer.start(device, control, this, perf = perf, quality = ScreenPerfPrefs.quality(this))
         main.postDelayed(watchdog, 1_000)
         if (perf) main.post(perfTick)
     }
@@ -336,7 +336,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                         }
                     } else if (mode == 1) {
                         val now = SystemClock.uptimeMillis()
-                        if (now - lastMoveSent >= 16) {
+                        if (now - lastMoveSent >= 8) { // 보내는 쪽이 최신 위치만 남기므로(합치기) 더 자주 읽어도 쌓이지 않는다
                             lastMoveSent = now
                             norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("move", x, y))) }
                         }

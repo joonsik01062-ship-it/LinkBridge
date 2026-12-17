@@ -1,6 +1,13 @@
 //! 화면 영상 만들기·조립(5단계, 규격 2.7): 캡처한 BGRA 화면을 줄여 JPEG 한 장으로 압축하고, `SCREEN_DATA` 본문(앞머리 25바이트)을 만들고 읽는다.
 //! OS와 무관한 순수 로직이라 Linux에서도 시험한다. 첫 버전의 코덱은 `mjpeg`(JPEG 연속)다.
-use jpeg_encoder::{ColorType, Encoder};
+use jpeg_encoder::{ColorType, Encoder, SamplingFactor};
+
+/// 색 정보(크로마) 표본 방식. 움직이는 장은 4:2:0(절반 크기·약 2배 빠름), 멎은 선명한 장은 4:4:4(글자 가장자리 색 번짐 없음).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chroma {
+    C444,
+    C420,
+}
 
 /// `SCREEN_DATA` 앞머리: session_id(16) + frame_seq(4) + pts_ms(4) + flags(1).
 pub const HEADER_LEN: usize = 25;
@@ -53,14 +60,73 @@ pub fn scale_to_rgb(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
     out
 }
 
-/// RGB 이미지를 JPEG 한 장으로 압축한다. `quality` 1~100.
+/// [`scale_to_rgb`]의 부드러운 판(멎은 선명한 한 장용): 줄일 때 가까운 네 픽셀을 섞어(쌍선형) 글자 가장자리가 들쭉날쭉하지 않게 한다.
+/// 같은 크기(`dw == w`)이면 [`scale_to_rgb`]와 같다. 한 장에 수십 ms 걸릴 수 있어 움직이는 장에는 쓰지 않는다.
+pub fn scale_to_rgb_smooth(
+    bgra: &[u8],
+    w: u32,
+    h: u32,
+    stride: usize,
+    dw: u32,
+    dh: u32,
+) -> Vec<u8> {
+    if dw >= w && dh >= h {
+        return scale_to_rgb(bgra, w, h, stride, dw, dh);
+    }
+    let (dwu, dhu) = (dw as usize, dh as usize);
+    let (wu, hu) = (w as usize, h as usize);
+    let mut out = vec![0u8; dwu * dhu * 3];
+    // 8비트 소수 위치(픽셀 중심 기준)의 가로 표: (왼쪽 픽셀 바이트 위치, 오른쪽 픽셀 바이트 위치, 오른쪽 가중치 0..=256).
+    let xs: Vec<(usize, usize, u32)> = (0..dwu)
+        .map(|x| {
+            let f = (((x as u64 * 2 + 1) * w as u64 * 128) / dw as u64).saturating_sub(128);
+            let x0 = ((f >> 8) as usize).min(wu - 1);
+            let x1 = (x0 + 1).min(wu - 1);
+            (x0 * 4, x1 * 4, (f & 255) as u32)
+        })
+        .collect();
+    for y in 0..dhu {
+        let f = (((y as u64 * 2 + 1) * h as u64 * 128) / dh as u64).saturating_sub(128);
+        let y0 = ((f >> 8) as usize).min(hu - 1);
+        let y1 = (y0 + 1).min(hu - 1);
+        let wy = (f & 255) as u32;
+        let (r0, r1) = (&bgra[y0 * stride..], &bgra[y1 * stride..]);
+        let orow = &mut out[y * dwu * 3..(y + 1) * dwu * 3];
+        for (x, &(a, b, wx)) in xs.iter().enumerate() {
+            let o = x * 3;
+            for (c, oc) in [(2usize, 0usize), (1, 1), (0, 2)] {
+                let top = r0[a + c] as u32 * (256 - wx) + r0[b + c] as u32 * wx;
+                let bot = r1[a + c] as u32 * (256 - wx) + r1[b + c] as u32 * wx;
+                orow[o + oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// RGB 이미지를 JPEG 한 장으로 압축한다(4:4:4). `quality` 1~100.
 pub fn encode_jpeg(rgb: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>, String> {
+    encode_jpeg_c(rgb, w, h, quality, Chroma::C444)
+}
+
+/// [`encode_jpeg`] + 색 표본 방식 선택.
+pub fn encode_jpeg_c(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    quality: u8,
+    chroma: Chroma,
+) -> Result<Vec<u8>, String> {
     if w == 0 || h == 0 || w > 65535 || h > 65535 || rgb.len() != w as usize * h as usize * 3 {
         return Err("이미지 크기가 맞지 않아요.".into());
     }
     let mut out = Vec::with_capacity(rgb.len() / 8);
-    Encoder::new(&mut out, quality.clamp(1, 100))
-        .encode(rgb, w as u16, h as u16, ColorType::Rgb)
+    let mut enc = Encoder::new(&mut out, quality.clamp(1, 100));
+    enc.set_sampling_factor(match chroma {
+        Chroma::C444 => SamplingFactor::F_1_1,
+        Chroma::C420 => SamplingFactor::F_2_2,
+    });
+    enc.encode(rgb, w as u16, h as u16, ColorType::Rgb)
         .map_err(|e| format!("JPEG 압축 실패: {e}"))?;
     Ok(out)
 }
@@ -108,11 +174,23 @@ pub fn encode_within(
     rgb: &[u8],
     w: u32,
     h: u32,
-    mut quality: u8,
+    quality: u8,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
+    encode_within_c(rgb, w, h, quality, limit, Chroma::C444)
+}
+
+/// [`encode_within`] + 색 표본 방식 선택.
+pub fn encode_within_c(
+    rgb: &[u8],
+    w: u32,
+    h: u32,
+    mut quality: u8,
+    limit: usize,
+    chroma: Chroma,
+) -> Result<Vec<u8>, String> {
     loop {
-        let j = encode_jpeg(rgb, w, h, quality)?;
+        let j = encode_jpeg_c(rgb, w, h, quality, chroma)?;
         if HEADER_LEN + j.len() <= limit || quality <= 20 {
             return Ok(j);
         }
@@ -155,6 +233,40 @@ mod tests {
         assert_eq!(&j[..2], &[0xFF, 0xD8], "JPEG 시작 표시");
         assert_eq!(&j[j.len() - 2..], &[0xFF, 0xD9], "JPEG 끝 표시");
         assert!(j.len() < rgb.len() / 4, "압축이 됐다: {}", j.len());
+    }
+
+    #[test]
+    fn smooth_scale_matches_size_and_averages_edges() {
+        // 흑백 줄무늬(1픽셀마다 번갈아)를 절반으로 줄이면 부드러운 판은 중간 회색 근처, 가까운 표본은 극단값이 된다.
+        let (w, h) = (64u32, 8u32);
+        let mut src = Vec::new();
+        for _y in 0..h {
+            for x in 0..w {
+                let v = if x % 2 == 0 { 0u8 } else { 255 };
+                src.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let smooth = scale_to_rgb_smooth(&src, w, h, w as usize * 4, 32, 4);
+        assert_eq!(smooth.len(), 32 * 4 * 3);
+        assert!(
+            smooth[3..90].iter().all(|v| (90..=165).contains(v)),
+            "{smooth:?}"
+        );
+        let near = scale_to_rgb(&src, w, h, w as usize * 4, 32, 4);
+        assert!(near.iter().all(|v| *v == 0 || *v == 255));
+        // 같은 크기는 그대로.
+        let same = scale_to_rgb_smooth(&src, w, h, w as usize * 4, w, h);
+        assert_eq!(same, scale_to_rgb(&src, w, h, w as usize * 4, w, h));
+    }
+
+    #[test]
+    fn chroma_420_is_smaller_and_valid() {
+        let src = gradient(320, 180);
+        let rgb = scale_to_rgb(&src, 320, 180, 320 * 4, 320, 180);
+        let a = encode_jpeg_c(&rgb, 320, 180, 85, Chroma::C444).unwrap();
+        let b = encode_jpeg_c(&rgb, 320, 180, 85, Chroma::C420).unwrap();
+        assert_eq!(&b[..2], &[0xFF, 0xD8]);
+        assert!(b.len() < a.len(), "{} < {}", b.len(), a.len());
     }
 
     #[test]

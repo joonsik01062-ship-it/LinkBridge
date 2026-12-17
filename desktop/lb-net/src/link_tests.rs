@@ -949,6 +949,56 @@ fn screen_data_frames_flow_both_ways_over_the_link() {
         .is_err());
 }
 
+struct InputCollect(Mutex<Vec<Instant>>);
+impl FrameHandler for InputCollect {
+    fn on_frame(&self, _d: &str, t: MsgType, _f: Flags, _r: u64, _m: &Message) -> bool {
+        if t == MsgType::InputEvent {
+            lock(&self.0).push(Instant::now());
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// 2차 지연 줄이기: 큰 영상 한 장을 쓰는 동안(받는 쪽이 아직 읽지 않아 쓰기가 막힌 상태)에도 폰이 보낸 조작은 그 장이 끝나기를 기다리지 않고 처리된다.
+/// 그리고 영상 장은 조각으로 나눠 써도 온전히 도착한다.
+#[test]
+fn input_is_served_while_a_big_video_frame_is_being_written() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let h = Arc::new(InputCollect(Mutex::new(vec![])));
+    env.engine.set_handler(Some(h.clone()));
+    env.engine.set_fast_poll(true);
+    let mut w = connected(&env, &phone);
+    let big: Vec<u8> = (0..1_000_000usize).map(|i| (i % 253) as u8).collect();
+    env.engine
+        .send_data(&phone.id_str, MsgType::ScreenData, big.clone())
+        .unwrap();
+    // 이 시험은 받는 쪽이 읽기 전까지 쓰기가 막히므로, 막힌 동안 조작이 먼저 처리되는지 본다.
+    std::thread::sleep(Duration::from_millis(300));
+    w.send(
+        MsgType::InputEvent,
+        &Message::Other(
+            MsgType::InputEvent,
+            serde_json::json!({"session_id": "x", "events": []}),
+        ),
+    );
+    let end = Instant::now() + Duration::from_secs(8);
+    while lock(&h.0).is_empty() {
+        assert!(
+            Instant::now() < end,
+            "영상을 쓰는 동안 조작이 처리되지 않았다"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // 이제 읽는다: 조각으로 나눠 쓴 장이 그대로 도착한다.
+    let (hd, p) = w.recv_data(15).unwrap();
+    assert_eq!(hd.msg_type, MsgType::ScreenData as u16);
+    assert_eq!(p, big);
+}
+
 /// 페이지 넘기기: 직접 연결로 도착한 PAGE_HANDOFF가 서비스까지 가고, 신뢰 사이트는 열리고(가짜 브라우저),
 /// ACK는 같은 연결로 폰에 돌아간다. 쓰레기 본문은 연결을 끊지 않는다.
 #[test]

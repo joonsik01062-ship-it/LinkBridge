@@ -102,4 +102,34 @@ class ScreenPerfTest {
         cp.onRemote(6, 100, 100, 0, false, 100)
         assertFalse(cp.position(100)!!.visible)
     }
+
+    @Test fun inputRttMeasuresFromSentToAckAndSmooths() {
+        val r = ScreenPerf.InputRtt()
+        assertNull(r.avgMs())
+        r.sent(10, 1_000_000_000)
+        r.sent(11, 1_010_000_000)
+        r.onAck(0, 1_100_000_000) // 번호 없음: 무시
+        assertNull(r.avgMs())
+        r.onAck(12, 1_030_000_000) // 묶음 11까지 넣었다: 11이 20ms
+        assertEquals(20.0, r.avgMs()!!, 0.001)
+        r.onAck(11, 1_090_000_000) // 이미 지운 번호(10): 무시
+        assertEquals(20.0, r.avgMs()!!, 0.001)
+        r.sent(20, 2_000_000_000)
+        r.onAck(21, 2_100_000_000) // 100ms -> 이동 평균 20 + 80/8 = 30
+        assertEquals(30.0, r.avgMs()!!, 0.001)
+        r.clear(); assertNull(r.avgMs())
+    }
+
+    @Test fun overlayShowsInputRoundTripOnlyWhenKnown() {
+        val a = ScreenPerf.StageMs(1.0, 2.0, 3.0, 2.0, 2.0)
+        assertTrue(!ScreenPerf.overlayLine(a, 30, 1024, "JPEG", "DXGI", true).contains("입력 왕복"))
+        assertTrue(ScreenPerf.overlayLine(a, 30, 1024, "JPEG", "DXGI", true, inputRttMs = 17.4).contains("합계 10 ms · 입력 왕복 17 ms, 프레임 30 fps"))
+    }
+
+    @Test fun cursorMessageCarriesInputAckWhenPresent() {
+        val sid = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11"
+        val c = ScreenPerf.parseCursor("""{"session_id":"$sid","n":5,"x":1,"y":2,"sh":0,"v":1,"t":9,"ia":42}""".toByteArray())!!
+        assertEquals(42L, c.ia)
+        assertEquals(0L, ScreenPerf.parseCursor("""{"session_id":"$sid","n":5,"x":1,"y":2}""".toByteArray())!!.ia)
+    }
 }

@@ -49,6 +49,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
         item { ScreenPerfCard() }
+        item { ScreenQualityCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
         // 아직 못 쓰는 기능(준비 중)은 숨겨 화면을 깔끔하게 둔다.
         items(Features.all.filter { it.available }, key = { it.id }) { FeatureRow(it) }
