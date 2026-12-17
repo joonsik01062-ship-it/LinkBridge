@@ -1323,4 +1323,99 @@ mod tests {
         drop(c);
         h.0.stop_current("user");
     }
+
+    /// 화면이 안 바뀌는 캡처기(바탕화면만 보이는 정지 화면): 첫 장 뒤로 계속 `Unchanged`(DXGI의 시간 초과와 같다).
+    struct StaticGrab {
+        first: bool,
+        send_first: bool,
+    }
+    impl Grabber for StaticGrab {
+        fn size(&self) -> (u32, u32) {
+            (1920, 1080)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            Some(vec![60u8; 1920 * 1080 * 4])
+        }
+        fn grab_changed(&mut self, timeout_ms: u32) -> GrabResult {
+            if self.first && self.send_first {
+                self.first = false;
+                return GrabResult::New(vec![60u8; 1920 * 1080 * 4]);
+            }
+            self.first = false;
+            std::thread::sleep(Duration::from_millis(u64::from(timeout_ms.min(20))));
+            GrabResult::Unchanged
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn kind(&self) -> &'static str {
+            "dxgi"
+        }
+    }
+    struct StaticBackend {
+        send_first: bool,
+        injected: Mutex<Vec<Value>>,
+    }
+    impl Backend for StaticBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((
+                Box::new(StaticGrab {
+                    first: true,
+                    send_first: self.send_first,
+                }),
+                1,
+            ))
+        }
+        fn inject(&self, ev: &Value) {
+            lock(&self.injected).push(ev.clone());
+        }
+        fn can_inject(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_static_desktop_keeps_sending_frames_every_second_and_input_still_works() {
+        let b = Arc::new(StaticBackend {
+            send_first: true,
+            injected: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true));
+        assert!(send(&h, MsgType::ScreenStartRequest, start_req(true)));
+        // 바뀐 게 없어도 첫 장 뒤 1초마다 같은 화면을 다시 보낸다(폰 화면이 '멈춘 빈 화면'으로 남지 않게). 느린 CI를 위해 넉넉히 기다린다.
+        wait(|| lock(&s.data).len() >= 2);
+        // 영상이 정지 상태여도 조작은 그대로 들어간다
+        assert!(send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "events": [{"k":"click","x":5000,"y":5000,"b":"l"}]})
+        ));
+        wait(|| !lock(&b.injected).is_empty());
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn input_does_not_depend_on_the_capture_ever_producing_a_frame() {
+        // 캡처가 한 장도 못 줘도(계속 `Unchanged`) 조작 세션은 열려 있고 입력은 주입된다.
+        let b = Arc::new(StaticBackend {
+            send_first: false,
+            injected: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true));
+        assert!(send(&h, MsgType::ScreenStartRequest, start_req(true)));
+        assert_eq!(lock(&s.ctl)[0].1["accept"], true);
+        assert_eq!(lock(&s.ctl)[0].1["control_granted"], true);
+        for _ in 0..3 {
+            send(
+                &h,
+                MsgType::InputEvent,
+                json!({"session_id": SID, "events": [{"k":"btn","a":"click","b":"l"}]}),
+            );
+        }
+        wait(|| lock(&b.injected).len() >= 3);
+        assert!(h.0.view().active);
+        h.0.stop_current("user");
+    }
 }

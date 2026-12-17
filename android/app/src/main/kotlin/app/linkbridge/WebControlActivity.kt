@@ -115,9 +115,13 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
                 if (selected == null || tabs.none { it.id == selected }) selected = (tabs.firstOrNull { it.active && !it.minimized } ?: tabs.firstOrNull { it.active } ?: tabs.firstOrNull())?.id
                 if (!quiet) outcome = null
             } else {
-                val txt = WebMessages.statusText(r.status, r.message, r.why)
-                outcome = Outcome(txt, false) { refreshTabs() }
-                if (!quiet) toast(txt)
+                // 탭 응답 실패의 이유는 아래 오류 카드 한 곳에만 보인다(위·카드·아래·토스트에 같은 문장이 겹치지 않게). 연결 끊김 계열만 아래 상태 줄.
+                if (WebMessages.errorShownInCard(r.status)) outcome = null
+                else {
+                    val txt = WebMessages.statusText(r.status, r.message, r.why)
+                    outcome = Outcome(txt, false) { refreshTabs() }
+                    if (!quiet) toast(txt)
+                }
             }
         }
     }
@@ -150,6 +154,10 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { refreshTabs() }
+    // 노트북이 전용 창을 자동으로 여는 중이면 몇 초 뒤 조용히 다시 확인한다(사용자가 다시 누르지 않아도 된다).
+    LaunchedEffect(reply) {
+        if (reply?.why == "cdp_starting" && resumed) { delay(2_500); if (!busy) refreshTabs(quiet = true) }
+    }
     // 화면이 보이는 동안 8초마다 탭 목록·연결 상태를 조용히 새로 고친다(명령이 없을 때만).
     LaunchedEffect(resumed, mode) {
         while (resumed && mode == Mode.TABS) {
@@ -172,7 +180,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
                 when {
                     notSupported -> stringResource(R.string.web_not_supported)
                     !WebControlClient.direct(device) -> stringResource(R.string.web_noway)
-                    else -> WebMessages.connectionText(okReply)
+                    else -> WebMessages.headline(okReply)
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
@@ -270,11 +278,13 @@ private fun TabsPane(
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(WebMessages.statusText(bad.status, bad.message, bad.why), style = MaterialTheme.typography.bodyMedium)
+                    // 노트북이 이미 전용 창을 여는 중이면 [전용 창에서 열기]는 숨긴다(자동으로 이어진다). 진짜로 못 여는 이유(브라우저 없음)에도 숨긴다.
+                    val canDedicated = bad.enabled && WebMessages.canOpenDedicated(bad) && bad.why !in setOf("cdp_starting", "cdp_no_browser")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onRefresh(false) }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_retry)) }
-                        if (WebMessages.canOpenDedicated(bad) && bad.enabled) OutlinedButton(onClick = { onDedicated("") }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_open_dedicated)) }
+                        if (WebMessages.retryable(bad.status) || bad.status == "disabled" || bad.status == "cdp_off") Button(onClick = { onRefresh(false) }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_retry)) }
+                        if (canDedicated) OutlinedButton(onClick = { onDedicated("") }, enabled = !busy, modifier = Modifier.height(48.dp)) { Text(s(R.string.web_open_dedicated)) }
                     }
-                    if (bad.enabled && WebMessages.canOpenDedicated(bad)) Text(s(R.string.web_dedicated_hint), style = MaterialTheme.typography.bodySmall)
+                    if (canDedicated) Text(s(R.string.web_dedicated_hint), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

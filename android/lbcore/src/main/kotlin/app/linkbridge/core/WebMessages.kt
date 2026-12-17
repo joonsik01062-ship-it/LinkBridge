@@ -207,7 +207,7 @@ object WebMessages {
     fun whyText(why: String): String = when (why) {
         "switch_off" -> "노트북 앱의 웹 조작 카드에서 ‘폰이 웹 페이지 조작 허용’ 스위치가 꺼져 있어요. 켜 주세요."
         "browser_closed" -> "노트북의 브라우저(크롬·엣지)가 꺼져 있어요. 브라우저를 켜 주세요. 창은 최소화해 둬도 돼요."
-        "ext_never" -> "브라우저는 켜져 있는데 웹 조작 확장이 한 번도 연결되지 않았어요. 노트북 앱 웹 조작 카드의 [확장 설치 도우미]로 설치하세요. 이미 설치했다면 브라우저 확장 관리 페이지에서 켜져 있는지 확인하세요."
+        "ext_never" -> "웹 조작 확장이 연결돼 있지 않고 전용 창도 꺼져 있어요. 아래 [전용 창에서 열기]를 누르면 확장 없이 바로 쓸 수 있어요. 평소 로그인을 쓰고 싶으면 노트북 앱 웹 조작 카드의 [확장 설치 도우미]로 확장을 설치하세요(선택)."
         "ext_lost" -> "확장 연결이 잠시 끊겼어요. 브라우저가 켜져 있는지 보고 몇 초 뒤 다시 해 보세요."
         "ext_no_token" -> "확장에 연결 암호가 없어요. 노트북 앱에서 [연결 암호 복사]를 누르고 확장 옵션에 붙여 넣거나, 설치 도우미로 다시 설치하세요."
         "ext_bad_token" -> "확장의 연결 암호가 노트북 앱과 달라요. 노트북 앱의 설치 도우미를 다시 누르거나 [연결 암호 복사] 후 확장 옵션에 붙여 넣으세요."
@@ -217,9 +217,10 @@ object WebMessages {
         "page_loading" -> "페이지가 아직 로딩 중이에요. 잠시 뒤에 다시 해 보세요."
         "protected_page" -> "이 페이지는 보호돼 조작할 수 없어요."
         "no_site_permission" -> "확장에 이 사이트를 조작할 권한이 없어요. 확장 세부 정보에서 ‘모든 사이트’를 허용해 주세요."
-        "cdp_off" -> "전용 창이 꺼져 있어요. 노트북 앱 웹 조작 카드에서 ‘전용 창 허용’을 켜 주세요."
+        "cdp_off" -> "노트북 앱 웹 조작 카드에서 ‘폰이 웹 페이지 조작 허용’ 스위치를 켜 주세요. 켜면 확장이 없어도 전용 창으로 쓸 수 있어요."
+        "cdp_starting" -> "노트북이 전용 창을 여는 중이에요. 몇 초 뒤 자동으로 다시 확인해요."
         "cdp_no_browser" -> "노트북에서 크롬이나 엣지를 찾지 못했어요. 둘 중 하나를 설치해 주세요."
-        "cdp_failed" -> "전용 창을 열지 못했어요. 노트북 앱 웹 조작 카드의 상태를 확인하고 [전용 창 열기]를 눌러 보세요."
+        "cdp_failed" -> "전용 창을 열지 못했어요. [전용 창에서 열기]를 다시 눌러 보세요. 안 되면 노트북 앱 웹 조작 카드의 상태를 확인하세요(같은 전용 창이 이미 떠 있으면 닫고 다시)."
         else -> ""
     }
 
@@ -263,7 +264,7 @@ object WebMessages {
     private val DETAIL_STATUSES = setOf("error", "unsupported", "invalid")
 
     /** 다시 해 보면 될 만한 실패인가(재시도 버튼을 보인다). */
-    fun retryable(status: String): Boolean = status in setOf("timeout", "busy", "loading", "rate_limited", "no_answer", "send_failed", "stale", "no_extension", "tab_not_found", "cdp_failed")
+    fun retryable(status: String): Boolean = status in setOf("timeout", "busy", "loading", "rate_limited", "no_answer", "send_failed", "stale", "no_extension", "tab_not_found", "cdp_failed", "cdp_starting")
 
     /** 명령이 이미 실행됐을 수 있는 실패(응답이 없었음). 누르기·글자 입력·탭 열기/닫기·이동은 자동 재시도하면 두 번 실행될 수 있다. */
     fun maybeExecuted(status: String): Boolean = status == "timeout" || status == "no_answer"
@@ -276,9 +277,23 @@ object WebMessages {
         else -> whyText(r.why).ifEmpty { whyText("ext_never") }
     }
 
+    /**
+     * 화면 맨 위에 보일 짧은 상태(자세한 이유는 오류 카드에 한 번만 보인다 — 같은 문장이 위·카드·아래에 겹치지 않게).
+     * 연결돼 있으면 [connectedText], 아니면 "연결 안 됨".
+     */
+    fun headline(r: TabsReply?): String = when {
+        r == null -> "확인하는 중…"
+        r.enabled && (r.dedicated || r.extension) -> connectedText(r)
+        else -> "연결 안 됨"
+    }
+
+    /** 이 응답의 오류 안내를 폰 화면 어디에 보여야 하나: 탭 응답이 실패일 때 카드 한 곳에만. 연결 끊김 계열은 아래 상태 줄. */
+    fun errorShownInCard(status: String): Boolean = status != "ok" && status != "no_link" && status != "no_answer" && status != "send_failed"
+
     /** 연결돼 있을 때의 한 줄: "연결됨 · 확장: Edge 1개 · 전용 창 켜짐". */
     fun connectedText(r: TabsReply): String {
         val b = r.backends
+        if (r.dedicated && !r.extension && (b == null || b.extConnected == 0)) return "전용 창으로 연결됨 (로그인이 필요한 사이트는 그 창에서 한 번 로그인해요)"
         val parts = mutableListOf<String>()
         if (b != null && b.extConnected > 0) {
             parts += "확장 연결됨(" + b.ext.filter { it.connected }.joinToString(", ") { it.name } + ")"

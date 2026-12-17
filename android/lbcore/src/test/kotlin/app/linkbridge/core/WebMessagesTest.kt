@@ -126,7 +126,7 @@ class WebMessagesTest {
     @Test fun `이유 코드마다 다음 행동이 담긴 쉬운 말이 있다`() {
         val codes = listOf(
             "switch_off", "browser_closed", "ext_never", "ext_lost", "ext_no_token", "ext_bad_token", "browser_slow", "no_tab",
-            "page_changed", "page_loading", "protected_page", "no_site_permission", "cdp_off", "cdp_no_browser", "cdp_failed",
+            "page_changed", "page_loading", "protected_page", "no_site_permission", "cdp_off", "cdp_no_browser", "cdp_failed", "cdp_starting",
         )
         for (c in codes) assertTrue(WebMessages.whyText(c).isNotEmpty(), c)
         assertEquals("", WebMessages.whyText("something_new"))
@@ -155,7 +155,8 @@ class WebMessagesTest {
         assertTrue(WebMessages.connectionText(r(true, false, "")).contains("확장"))
         // 확장 없이 전용 창만 열려 있어도 연결됨
         val b = WebMessages.Backends(emptyList(), "running", true)
-        assertEquals("전용 창 열림", WebMessages.connectionText(r(true, false, "", "ok", true, b)))
+        assertTrue(WebMessages.connectionText(r(true, false, "", "ok", true, b)).startsWith("전용 창으로 연결됨"))
+        assertTrue(WebMessages.connectionText(r(true, false, "", "ok", true, b)).contains("로그인"))
         val b2 = WebMessages.Backends(listOf(WebMessages.ExtBrowser("edge", "Edge", true), WebMessages.ExtBrowser("chrome", "Chrome", false)), "stopped", true)
         assertEquals("확장 연결됨(Edge)", WebMessages.connectionText(r(true, true, "", "ok", false, b2)))
     }
@@ -191,5 +192,21 @@ class WebMessagesTest {
         assertEquals(Json.Bool(true), (o(WebMessages.click("r", 1, 2, 3, trusted = true))["args"] as Json.Obj)["trusted"])
         val res = WebMessages.parseResult("""{"req":"a","cmd":"open_dedicated","status":"cdp_off","enabled":true,"extension":false,"why":"cdp_off"}""".toByteArray())!!
         assertEquals("cdp_off", res.why); assertEquals(WebMessages.whyText("cdp_off"), WebMessages.statusText(res.status, res.message, res.why))
+    }
+
+    @Test fun `맨 위 한 줄은 짧게 하고 이유는 카드 한 곳에만 보인다`() {
+        fun r(en: Boolean, ex: Boolean, why: String, status: String = "no_extension", ded: Boolean = false) =
+            WebMessages.TabsReply("r", status, null, en, ex, emptyList(), why, ded, null)
+        assertEquals("확인하는 중…", WebMessages.headline(null))
+        assertEquals("연결 안 됨", WebMessages.headline(r(true, false, "ext_never")))
+        assertEquals("연결 안 됨", WebMessages.headline(r(false, false, "switch_off", "disabled")))
+        // 이유 문장은 머리줄에 들어가지 않는다(카드와 겹치지 않게)
+        assertFalse(WebMessages.headline(r(true, false, "ext_never")).contains(WebMessages.whyText("ext_never")))
+        assertTrue(WebMessages.headline(r(true, false, "", "ok", true)).startsWith("전용 창으로 연결됨"))
+        // 탭 응답 실패는 카드, 연결 자체가 없는 실패는 아래 상태 줄
+        assertTrue(WebMessages.errorShownInCard("no_extension")); assertTrue(WebMessages.errorShownInCard("cdp_failed"))
+        assertFalse(WebMessages.errorShownInCard("ok")); assertFalse(WebMessages.errorShownInCard("no_answer")); assertFalse(WebMessages.errorShownInCard("no_link"))
+        // 전용 창을 여는 중이면 다시 시도할 수 있는 실패다
+        assertTrue(WebMessages.retryable("loading")); assertTrue(WebMessages.statusText("loading", null, "cdp_starting").contains("여는 중"))
     }
 }

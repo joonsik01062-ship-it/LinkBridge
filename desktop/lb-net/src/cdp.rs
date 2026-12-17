@@ -20,7 +20,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
@@ -474,7 +474,7 @@ pub enum CdpError {
 /// 화면·폰에 알릴 상태.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CdpView {
-    /// `off`(허용 안 함) · `stopped` · `running` · `no_browser` · `failed`
+    /// `off`(허용 안 함) · `starting`(띄우는 중) · `stopped` · `running` · `no_browser` · `failed`
     pub state: &'static str,
     pub allowed: bool,
     /// 띄운 브라우저 종류(`edge`·`chrome`·`chromium`), 없으면 빈 문자열.
@@ -486,6 +486,10 @@ pub struct CdpView {
 pub struct CdpBackend {
     profile_dir: PathBuf,
     allowed: AtomicBool,
+    /// 지금 브라우저를 띄우는 중(시작에 최대 20초: 이 동안 `st`는 잠겨 있으니 상태 확인은 잠그지 않고 이 표시만 본다).
+    starting: AtomicBool,
+    /// 사용자가 노트북에서 [전용 창 닫기]를 눌렀다: 다시 열라는 요청이 올 때까지 자동 폴백이 창을 다시 띄우지 않는다.
+    auto_off: AtomicBool,
     st: Mutex<State>,
     /// 시험용: 브라우저 경로를 정해 주고 인자를 더한다(제품은 쓰지 않는다).
     exe_override: Option<PathBuf>,
@@ -497,6 +501,8 @@ impl CdpBackend {
         CdpBackend {
             profile_dir,
             allowed: AtomicBool::new(false),
+            starting: AtomicBool::new(false),
+            auto_off: AtomicBool::new(false),
             st: Mutex::new(State::default()),
             exe_override: None,
             extra_args: Vec::new(),
@@ -517,12 +523,49 @@ impl CdpBackend {
     /// 허용 스위치. 끄면 띄운 브라우저도 닫는다.
     pub fn set_allowed(&self, on: bool) {
         self.allowed.store(on, Ordering::Relaxed);
+        self.auto_off.store(false, Ordering::Relaxed);
         if !on {
             self.stop();
         }
     }
 
+    /// 확장이 없을 때 앱이 알아서 전용 창을 띄워도 되는가(허용이 켜져 있고 사용자가 직접 닫지 않았다).
+    pub fn auto_allowed(&self) -> bool {
+        self.allowed() && !self.auto_off.load(Ordering::Relaxed)
+    }
+
+    /// 사용자가 노트북에서 직접 닫았다: 창을 닫고, 다시 열라는 요청이 있을 때까지 자동으로 열지 않는다.
+    pub fn stop_by_user(&self) {
+        self.auto_off.store(true, Ordering::Relaxed);
+        self.stop();
+    }
+
+    /// 지금 띄우는 중인가.
+    pub fn starting(&self) -> bool {
+        self.starting.load(Ordering::Relaxed)
+    }
+
+    /// 다른 스레드에서 띄우기 시작한다(이미 띄우는 중이거나 떠 있으면 아무것도 안 한다).
+    pub fn start_async(self: &Arc<Self>) {
+        if self.starting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let _ = me.start_inner();
+            me.starting.store(false, Ordering::SeqCst);
+        });
+    }
+
     pub fn view(&self) -> CdpView {
+        if self.starting() {
+            return CdpView {
+                state: "starting",
+                allowed: self.allowed(),
+                browser: String::new(),
+                error: String::new(),
+            };
+        }
         let mut g = lock(&self.st);
         reap(&mut g);
         let allowed = self.allowed();
@@ -547,9 +590,19 @@ impl CdpBackend {
 
     /// 브라우저를 띄운다(이미 떠 있으면 그대로). 시간이 걸리므로(최대 20초) 연결 스레드를 막지 않는 곳에서 부른다.
     pub fn start(&self) -> Result<(), CdpError> {
+        let owner = !self.starting.swap(true, Ordering::SeqCst);
+        let r = self.start_inner();
+        if owner {
+            self.starting.store(false, Ordering::SeqCst);
+        }
+        r
+    }
+
+    fn start_inner(&self) -> Result<(), CdpError> {
         if !self.allowed() {
             return Err(CdpError::NotAllowed);
         }
+        self.auto_off.store(false, Ordering::Relaxed);
         let mut g = lock(&self.st);
         reap(&mut g);
         if g.run.is_some() {

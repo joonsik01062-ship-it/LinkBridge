@@ -182,7 +182,7 @@
       </div>
       <div class="card" id="web-card">
         <h3>폰이 브라우저 페이지를 조작하게 허용</h3>
-        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. 이 기능을 쓰려면 브라우저에 <b>확장(웹 조작·탭 알리미)</b>을 한 번 설치해야 해요.</p>
+        <p class="note">폰에서 버튼을 눌러 노트북 브라우저(크롬·엣지)의 <b>페이지 안쪽</b>을 직접 조작해요: 링크·버튼 누르기, 글자 입력, 스크롤, 주소 이동, 새로고침, 탭 바꾸기. 화면 좌표를 클릭하지 않아서 <b>브라우저를 최소화해 두고 다른 프로그램을 써도</b> 돼요. <b>스위치만 켜면 돼요</b>: 브라우저에 확장이 연결돼 있으면 그 확장으로, 없으면 앱이 <b>전용 창</b>(크롬·엣지를 따로 띄운 창)을 자동으로 열어 그 창을 조작해요. 확장 설치는 선택이에요(설치하면 내가 평소 로그인해 둔 사이트를 그대로 쓸 수 있어요).</p>
         <p class="note warn"><b>주의:</b> 켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</p>
         <label class="switch-row">
           <input type="checkbox" id="web-switch" role="switch" disabled>
@@ -191,16 +191,10 @@
         <p class="note" id="web-ext" role="status"><b id="web-live">확인하는 중…</b></p>
         <p class="note" id="web-why" role="status"></p>
         <p class="note" id="web-last" role="status"></p>
-        <p class="note"><b>한 번에 설치:</b> <button id="web-install-edge" class="secondary">엣지에 확장 설치 도우미</button> <button id="web-install-chrome" class="secondary">크롬에 확장 설치 도우미</button> <button id="web-token-copy2" class="secondary">연결 암호 복사</button></p>
+        <p class="note" id="web-fb" role="status" hidden></p>
+        <p class="note"><button id="web-cdp-start" class="secondary">전용 창 열기</button> <button id="web-cdp-stop" class="secondary">전용 창 닫기</button> <span class="note">전용 창은 평소 브라우저와 로그인이 분리돼 있어요(로그인이 필요한 사이트는 그 창에서 한 번 로그인). 127.0.0.1 로만 연결하고 스위치를 끄거나 앱을 끝내면 닫혀요. [전용 창 닫기]로 닫으면 폰에서 [전용 창에서 열기]를 누르기 전에는 다시 열지 않아요.</span></p>
+        <p class="note"><b>확장 설치(선택):</b> <button id="web-install-edge" class="secondary">엣지에 확장 설치 도우미</button> <button id="web-install-chrome" class="secondary">크롬에 확장 설치 도우미</button> <button id="web-token-copy2" class="secondary">연결 암호 복사</button></p>
         <p class="note" id="web-install-msg" role="status"></p>
-        <div class="card-sub">
-          <label class="switch-row">
-            <input type="checkbox" id="web-cdp-switch" role="switch">
-            <span class="switch-label"><b>전용 창 허용</b> <span id="web-cdp-state" class="note"></span></span>
-          </label>
-          <p class="note">확장을 설치하지 않아도 되는 두 번째 방법이에요. 앱이 <b>크롬·엣지를 따로(전용 프로필, 로그인 없음)</b> 띄우고 화면 밖에 두어 폰이 그 창의 페이지를 조작해요. 내 평소 브라우저의 로그인·탭은 건드리지 않아요. 폰의 [전용 창에서 열기]를 누르거나 아래 버튼으로 띄워요.</p>
-          <button id="web-cdp-start" class="secondary">전용 창 열기</button> <button id="web-cdp-stop" class="secondary">전용 창 닫기</button>
-        </div>
         <details class="more"><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
           <ol class="help-list">
             <li>위의 <b>[엣지에 확장 설치 도우미]</b>(또는 크롬)를 눌러요. 확장 폴더와 브라우저의 확장 관리 페이지가 열려요. 연결 암호는 폴더에 함께 들어 있어서 <b>붙여 넣지 않아도</b> 돼요.</li>

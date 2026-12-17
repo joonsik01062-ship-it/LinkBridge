@@ -7,7 +7,6 @@ use crate::cdp::{CdpBackend, CDP_SLOT};
 use crate::tab_bridge::{BridgeError, ExtDiag, TabBridge};
 use crate::web_control::{BridgeStatus, BrowserEntry, WebBridge};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -48,7 +47,6 @@ pub fn browser_name(id: &str) -> String {
 pub struct Router {
     ext: Option<TabBridge>,
     cdp: Arc<CdpBackend>,
-    starting: Arc<AtomicBool>,
     procs: Mutex<Option<(Instant, Option<Vec<String>>)>>,
 }
 
@@ -57,7 +55,6 @@ impl Router {
         Router {
             ext,
             cdp,
-            starting: Arc::new(AtomicBool::new(false)),
             procs: Mutex::new(None),
         }
     }
@@ -118,7 +115,55 @@ impl Router {
         }
     }
 
+    fn ext_connected(&self) -> bool {
+        self.entries().iter().any(|e| e.connected)
+    }
+
+    /// 자동 폴백: 확장이 하나도 연결돼 있지 않고 전용 창이 허용(웹 조작 허용을 켜면 함께 허용)돼 있으면 전용 창을 띄운다.
+    /// 최대 `wait`까지 기다린다. 돌려주는 값: `Ok(())` = 전용 창이 떠 있다. `Err(Some(응답))` = 아직 여는 중(`loading`) 또는 열지 못함.
+    /// `Err(None)` = 폴백할 수 없다(허용 안 함·사용자가 직접 닫음) → 호출한 쪽이 `NoExtension`으로 답한다.
+    fn ensure_cdp(&self, wait: Duration, explicit: bool) -> Result<(), Option<Value>> {
+        if self.cdp.running() {
+            return Ok(());
+        }
+        if explicit && !self.cdp.allowed() {
+            return Err(Some(
+                json!({"status":"cdp_off","message":"노트북 앱에서 웹 조작을 허용해 주세요."}),
+            ));
+        }
+        if !explicit && !self.cdp.auto_allowed() {
+            return Err(None);
+        }
+        self.cdp.start_async();
+        let end = Instant::now() + wait;
+        while self.cdp.starting() {
+            if Instant::now() >= end {
+                return Err(Some(
+                    json!({"status":"loading","message":"전용 창을 여는 중이에요. 잠시 뒤 다시 확인해 주세요."}),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if self.cdp.running() {
+            return Ok(());
+        }
+        let v = self.cdp.view();
+        Err(Some(match v.state {
+            "no_browser" => {
+                json!({"status":"cdp_no_browser","message":"노트북에서 크롬이나 엣지를 찾지 못했어요."})
+            }
+            _ => json!({"status":"cdp_failed","message":v.error}),
+        }))
+    }
+
     fn tabs(&self, timeout: Duration) -> Result<Value, BridgeError> {
+        if !self.ext_connected() {
+            match self.ensure_cdp(Duration::from_secs(8), false) {
+                Ok(()) => {}
+                Err(Some(v)) => return Ok(v),
+                Err(None) => {}
+            }
+        }
         let entries: Vec<BrowserEntry> =
             self.entries().into_iter().filter(|e| e.connected).collect();
         let cdp_on = self.cdp.running();
@@ -211,40 +256,12 @@ impl Router {
         Ok(json!({"status":"ok","data":{"tabs":all}}))
     }
 
-    /// 전용 창을 띄우고 주소를 연다. 최대 8초 기다리고, 아직이면 `loading`.
+    /// 전용 창을 띄우고 주소를 연다(폰이 직접 요청: 사용자가 노트북에서 닫아 둔 상태도 풀린다). 최대 8초 기다리고, 아직이면 `loading`.
     fn open_dedicated(&self, args: &Value) -> Result<Value, BridgeError> {
-        if !self.cdp.allowed() {
-            return Ok(
-                json!({"status":"cdp_off","message":"노트북 앱에서 '전용 창 허용'을 켜 주세요."}),
-            );
-        }
-        if !self.cdp.running() && !self.starting.swap(true, Ordering::SeqCst) {
-            let cdp = self.cdp.clone();
-            let flag = self.starting.clone();
-            std::thread::spawn(move || {
-                let _ = cdp.start();
-                flag.store(false, Ordering::SeqCst);
-            });
-        }
-        let end = Instant::now() + Duration::from_secs(8);
-        while !self.cdp.running() {
-            if !self.starting.load(Ordering::SeqCst) {
-                break;
-            }
-            if Instant::now() >= end {
-                return Ok(
-                    json!({"status":"loading","message":"전용 창을 여는 중이에요. 잠시 뒤 다시 확인해 주세요."}),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if !self.cdp.running() {
-            return Ok(match self.cdp.view().state {
-                "no_browser" => {
-                    json!({"status":"cdp_no_browser","message":"노트북에서 크롬이나 엣지를 찾지 못했어요."})
-                }
-                _ => json!({"status":"cdp_failed","message":self.cdp.view().error}),
-            });
+        match self.ensure_cdp(Duration::from_secs(8), true) {
+            Ok(()) => {}
+            Err(Some(v)) => return Ok(v),
+            Err(None) => return Err(BridgeError::NoExtension),
         }
         let mut a = serde_json::Map::new();
         if let Some(u) = args.get("url").filter(|u| u.is_string()) {
@@ -305,7 +322,11 @@ impl WebBridge for Router {
                 match first {
                     Some(s) => (Some(s), false),
                     None if self.cdp.running() => (None, true),
-                    None => return Err(BridgeError::NoExtension),
+                    None => match self.ensure_cdp(Duration::from_secs(8), false) {
+                        Ok(()) => (None, true),
+                        Err(Some(v)) => return Ok(v),
+                        Err(None) => return Err(BridgeError::NoExtension),
+                    },
                 }
             }
         };
@@ -413,5 +434,120 @@ mod tests {
             ),
             Err(BridgeError::NoExtension)
         );
+    }
+
+    fn broken_browser_router() -> Router {
+        let cdp = Arc::new(
+            CdpBackend::new(
+                std::env::temp_dir().join(format!("lb-router-fb-{}", std::process::id())),
+            )
+            .with_test_browser(std::env::temp_dir().join("lb-no-such-browser-exe"), vec![]),
+        );
+        Router::new(None, cdp)
+    }
+
+    #[test]
+    fn fallback_tries_the_dedicated_window_when_no_extension_and_reports_why_it_failed() {
+        let r = broken_browser_router();
+        // 허용 전에는 띄우지 않는다
+        assert_eq!(
+            r.request(json!({"cmd":"tabs"}), Duration::from_millis(50)),
+            Err(BridgeError::NoExtension)
+        );
+        assert_eq!(r.cdp().view().state, "off");
+        // 허용(= 웹 조작 허용을 켬)하면 확장이 없을 때 자동으로 띄우려 한다. 실행 파일이 없어 실패 → 실패 이유가 응답으로 간다
+        r.cdp().set_allowed(true);
+        let v = r
+            .request(json!({"cmd":"tabs"}), Duration::from_millis(50))
+            .unwrap();
+        assert_eq!(v["status"], "cdp_failed", "{v}");
+        assert_eq!(r.cdp().view().state, "failed");
+        // 탭 번호 없는 새 탭 명령도 같은 길
+        let v = r
+            .request(
+                json!({"cmd":"new_tab","args":{}}),
+                Duration::from_millis(50),
+            )
+            .unwrap();
+        assert_eq!(v["status"], "cdp_failed", "{v}");
+    }
+
+    #[test]
+    fn fallback_does_not_reopen_a_window_the_user_closed_until_asked() {
+        let r = broken_browser_router();
+        r.cdp().set_allowed(true);
+        r.cdp().stop_by_user();
+        assert!(!r.cdp().auto_allowed());
+        // 사용자가 닫아 둔 동안은 자동으로 시도하지 않는다(실패 기록도 안 생긴다)
+        assert_eq!(
+            r.request(json!({"cmd":"tabs"}), Duration::from_millis(50)),
+            Err(BridgeError::NoExtension)
+        );
+        assert_eq!(r.cdp().view().state, "stopped");
+        // 폰의 [전용 창에서 열기](명시적 요청)는 다시 시도하고 닫아 둔 표시를 푼다
+        let v = r
+            .request(
+                json!({"cmd":"open_dedicated","args":{}}),
+                Duration::from_millis(50),
+            )
+            .unwrap();
+        assert_eq!(v["status"], "cdp_failed", "{v}");
+        assert!(r.cdp().auto_allowed());
+    }
+
+    /// 진짜 크롬이 있는 컴퓨터에서만(`cargo test -p lb-net --lib real_chromium -- --ignored`): 확장 없이 폰의 탭 요청만으로 전용 창이 자동으로 떠서 조작되는지.
+    #[test]
+    #[ignore]
+    fn real_chromium_auto_fallback_without_extension() {
+        let Some(exe) = crate::cdp::find_browser("") else {
+            eprintln!("브라우저 없음: 건너뜀");
+            return;
+        };
+        let prof = std::env::temp_dir().join(format!("lb-router-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&prof);
+        let cdp = Arc::new(CdpBackend::new(prof.clone()).with_test_browser(
+            exe,
+            vec![
+                "--headless=new".into(),
+                "--no-sandbox".into(),
+                "--disable-gpu".into(),
+            ],
+        ));
+        let r = Router::new(None, cdp.clone());
+        cdp.set_allowed(true); // 웹 조작 허용 스위치를 켠 것과 같다
+        assert_eq!(cdp.view().state, "stopped");
+        // 폰의 첫 탭 요청 하나가 전용 창을 띄우고 탭 목록을 돌려준다(느린 컴퓨터를 위해 몇 번 다시 묻는다)
+        let mut v = json!({});
+        for _ in 0..6 {
+            v = r
+                .request(json!({"cmd":"tabs"}), Duration::from_secs(5))
+                .unwrap();
+            if v["status"] == "ok" {
+                break;
+            }
+            assert_eq!(v["status"], "loading", "{v}");
+        }
+        assert_eq!(v["status"], "ok", "{v}");
+        let tabs = v["data"]["tabs"].as_array().unwrap();
+        assert!(!tabs.is_empty(), "{v}");
+        assert!(tabs.iter().all(|t| t["backend"] == "cdp"), "{v}");
+        let id = tabs[0]["id"].as_i64().unwrap();
+        assert_eq!(split(id).unwrap().0, CDP_SLOT);
+        // 그 탭을 이동해 본다(전용 창 길로 간다)
+        let nav = r
+            .request(
+                json!({"cmd":"navigate","tab_id":id,"args":{"url":"about:blank"}}),
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        assert_ne!(nav["status"], "tab_not_found", "{nav}");
+        // 사용자가 닫으면 자동으로 다시 열지 않는다
+        cdp.stop_by_user();
+        assert_eq!(
+            r.request(json!({"cmd":"tabs"}), Duration::from_secs(1)),
+            Err(BridgeError::NoExtension)
+        );
+        cdp.stop();
+        let _ = std::fs::remove_dir_all(prof);
     }
 }
