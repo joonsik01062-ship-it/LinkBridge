@@ -180,6 +180,8 @@ pub struct RecentView {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct HandoffState {
     pub enabled: bool,
+    /// 처음 보는 사이트도 확인 없이 바로 연다(https 기본 포트·영문 호스트만. 기본 꺼짐).
+    pub open_all: bool,
     pub trusted: Vec<String>,
     pub pending: Vec<PendingView>,
     pub recent: Vec<RecentView>,
@@ -203,6 +205,8 @@ struct Persist {
     enabled: bool,
     #[serde(default)]
     trusted: Vec<String>,
+    #[serde(default)]
+    open_all: bool,
 }
 
 fn yes() -> bool {
@@ -246,6 +250,7 @@ struct Item {
 
 struct State {
     enabled: bool,
+    open_all: bool,
     trusted: Vec<String>,
     /// 번호 -> 마지막으로 보낸 ACK(아직 없으면 None). 같은 번호가 다시 오면 이것을 되풀이한다.
     seen: HashMap<String, Option<AckVal>>,
@@ -277,7 +282,12 @@ pub struct PageHandoffService {
     st: Mutex<State>,
     /// 확인 대기가 새로 생겼을 때 부른다(트레이에 숨은 창을 보여 주는 용도).
     notify: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// 내가 보낸 PAGE_HANDOFF의 결과(상대가 돌려준 PAGE_HANDOFF_ACK 본문)를 받는 곳: (보낸 기기 번호, 본문).
+    ack_observer: Mutex<Option<AckObserver>>,
 }
+
+/// 상대가 돌려준 PAGE_HANDOFF_ACK를 받아 보는 함수(노트북 -> 폰 넘기기가 끝났는지 알려는 용도).
+pub type AckObserver = Arc<dyn Fn(&str, &Value) + Send + Sync>;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -307,6 +317,7 @@ impl PageHandoffService {
             .unwrap_or(Persist {
                 enabled: true,
                 trusted: Vec::new(),
+                open_all: false,
             });
         let mut trusted: Vec<String> = Vec::new();
         for t in p.trusted {
@@ -321,8 +332,10 @@ impl PageHandoffService {
             sink,
             now,
             notify: Mutex::new(None),
+            ack_observer: Mutex::new(None),
             st: Mutex::new(State {
                 enabled: p.enabled,
+                open_all: p.open_all,
                 trusted,
                 seen: HashMap::new(),
                 seen_order: VecDeque::new(),
@@ -333,6 +346,10 @@ impl PageHandoffService {
                 save_error: false,
             }),
         }
+    }
+
+    pub fn set_ack_observer(&self, f: Option<AckObserver>) {
+        *lock(&self.ack_observer) = f;
     }
 
     pub fn set_notifier(&self, f: Option<Arc<dyn Fn() + Send + Sync>>) {
@@ -346,6 +363,7 @@ impl PageHandoffService {
         let body = serde_json::to_vec_pretty(&Persist {
             enabled: st.enabled,
             trusted: st.trusted.clone(),
+            open_all: st.open_all,
         });
         let ok = body.is_ok_and(|b| {
             let tmp = p.with_extension("json.tmp");
@@ -371,6 +389,7 @@ impl PageHandoffService {
         recent.truncate(RECENT_MAX);
         HandoffState {
             enabled: st.enabled,
+            open_all: st.open_all,
             trusted: st.trusted.clone(),
             pending: st
                 .items
@@ -415,6 +434,13 @@ impl PageHandoffService {
             self.save(&mut st);
         }
         self.run(acks);
+    }
+
+    /// "처음 보는 사이트도 바로 열기"를 켜거나 끈다(기본 꺼짐). 켜도 http·다른 포트·영문이 아닌 호스트는 계속 묻는다.
+    pub fn set_open_all(&self, on: bool) {
+        let mut st = lock(&self.st);
+        st.open_all = on;
+        self.save(&mut st);
     }
 
     /// 신뢰 목록에 넣는다(시험·명령줄 도구용. 화면은 [이 사이트는 항상 열기]를 쓴다). 새로 넣었으면 true.
@@ -647,7 +673,10 @@ impl PageHandoffService {
             }
             let local_id = st.next_id;
             st.next_id += 1;
-            let trusted = !v.host_non_ascii && is_trusted(&v, &st.trusted);
+            let secure = v.scheme == lb_core::page_handoff::Scheme::Https
+                && matches!(v.port, None | Some(443));
+            let trusted =
+                !v.host_non_ascii && (is_trusted(&v, &st.trusted) || (st.open_all && secure));
             st.urls.insert(v.url.clone(), (now, local_id));
             let title = obj
                 .get("title")
@@ -741,8 +770,16 @@ impl FrameHandler for PageHandoffService {
                 }
                 true
             }
-            // 폰이 보내는 ACK는 노트북 -> 폰 방향(다음 조각)에서 쓴다. 지금은 받아도 무시한다.
-            MsgType::PageHandoffAck => true,
+            // 폰이 돌려주는 ACK: 노트북 -> 폰으로 넘긴 결과(열렸는지). 관찰자가 있으면 넘겨 준다.
+            MsgType::PageHandoffAck => {
+                if let Message::Other(_, v) = message {
+                    let f = lock(&self.ack_observer).clone();
+                    if let Some(f) = f {
+                        f(device_id, v);
+                    }
+                }
+                true
+            }
             _ => false,
         }
     }

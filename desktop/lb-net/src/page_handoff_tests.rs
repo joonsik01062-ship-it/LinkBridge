@@ -676,3 +676,79 @@ fn pending_card_carries_the_sender_device_id() {
     send(&r, H1, "https://example.com/a");
     assert_eq!(r.svc.state().pending[0].device_id, DEV);
 }
+
+// ───────────────────────── 바로 열기·ACK 관찰자 ─────────────────────────
+
+#[test]
+fn open_all_is_off_by_default_and_opens_only_safe_unknown_sites() {
+    let r = rig();
+    assert!(!r.svc.state().open_all);
+    send(&r, H1, "https://new.example.com/");
+    assert!(r.opened().is_empty(), "기본은 처음 보는 사이트를 묻는다");
+    r.svc.set_open_all(true);
+    assert!(r.svc.state().open_all);
+    send(&r, &uid(2), "https://other.example.org/x");
+    assert_eq!(r.opened(), vec!["https://other.example.org/x".to_string()]);
+    assert_eq!(r.acked("opened"), vec![uid(2)]);
+    // http·다른 포트·영문이 아닌 호스트는 켜 둬도 계속 묻는다(보안 규칙 유지).
+    for (i, u) in [
+        "http://plain.example.net/",
+        "https://port.example.net:8443/",
+        "https://exаmple.com/",
+        "javascript:alert(1)",
+    ]
+    .iter()
+    .enumerate()
+    {
+        send(&r, &uid(10 + i as u32), u);
+    }
+    assert_eq!(r.opened().len(), 1);
+    assert_eq!(r.svc.state().pending.len(), 1 + 3);
+    r.svc.set_open_all(false);
+    send(&r, &uid(30), "https://again.example.org/");
+    assert_eq!(r.opened().len(), 1);
+}
+
+#[test]
+fn open_all_is_saved_and_reloaded_and_old_files_default_to_off() {
+    let p = tmp("openall");
+    let a = rig_at(Some(p.clone()));
+    a.svc.set_open_all(true);
+    let b = rig_at(Some(p.clone()));
+    assert!(b.svc.state().open_all);
+    std::fs::write(&p, br#"{"enabled":true,"trusted":["a.com"]}"#).unwrap();
+    let c = rig_at(Some(p));
+    assert!(!c.svc.state().open_all);
+    assert_eq!(c.svc.state().trusted, vec!["a.com".to_string()]);
+}
+
+#[test]
+fn phone_ack_reaches_the_observer_with_device_and_body() {
+    let r = rig();
+    let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let s2 = seen.clone();
+    r.svc.set_ack_observer(Some(Arc::new(move |dev, body| {
+        lock(&s2).push((
+            dev.to_string(),
+            body["state"].as_str().unwrap_or("").to_string(),
+        ));
+    })));
+    assert!(r.svc.on_frame(
+        DEV,
+        MsgType::PageHandoffAck,
+        Flags::control(),
+        9,
+        &ack_message(H1, true, "opened")
+    ));
+    assert_eq!(*lock(&seen), vec![(DEV.to_string(), "opened".to_string())]);
+    // 관찰자를 빼면 받아도 아무 일 없다.
+    r.svc.set_ack_observer(None);
+    assert!(r.svc.on_frame(
+        DEV,
+        MsgType::PageHandoffAck,
+        Flags::control(),
+        10,
+        &ack_message(H1, true, "opened")
+    ));
+    assert_eq!(lock(&seen).len(), 1);
+}

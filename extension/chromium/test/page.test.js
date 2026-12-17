@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint, pageFocusField } from "../page.js";
+import { pageDirty, pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint, pageFocusField } from "../page.js";
 
 // ── 아주 작은 가짜 DOM ──
 class El {
@@ -213,4 +213,28 @@ test("focusField: 입력칸만 통과하고 값은 읽지 않는다", () => {
   assert.equal(pageFocusField(3, 3, false).status, "error");
   assert.equal(pageFocusField(3, 4, false).status, "error");
   assert.equal(pageFocusField(2, 1, false).status, "stale");
+});
+
+test("pageDirty: 처음 값과 다른 입력·체크가 있을 때만 true(값은 보내지 않는다)", () => {
+  const withDefault = (tag, attrs, v, d, extra = {}) => Object.assign(new El(tag, { attrs, value: v }), { defaultValue: d }, extra);
+  const run = (els, active) => {
+    const doc = setup([]);
+    doc.querySelectorAll = () => els;
+    doc.activeElement = active || null;
+    return pageDirty();
+  };
+  // 서버가 미리 채운 칸은 그대로면 깨끗하다
+  assert.deepEqual(run([withDefault("input", { type: "text" }, "검색어", "검색어"), withDefault("textarea", {}, "", "")]).data, { dirty: false });
+  // 입력창을 고치면 더럽다
+  assert.deepEqual(run([withDefault("input", { type: "text" }, "고침", "")]).data, { dirty: true });
+  assert.deepEqual(run([withDefault("input", { type: "password" }, "pw", "")]).data, { dirty: true });
+  assert.deepEqual(run([withDefault("textarea", {}, "쓰는 중", "")]).data, { dirty: true });
+  assert.deepEqual(run([withDefault("input", { type: "checkbox" }, "on", "on", { checked: true, defaultChecked: false })]).data, { dirty: true });
+  // 숨은 칸·버튼·파일 칸은 보지 않는다
+  assert.deepEqual(run([withDefault("input", { type: "hidden" }, "x", ""), withDefault("input", { type: "submit" }, "보내기", "")]).data, { dirty: false });
+  // 편집 가능한 영역은 포커스가 있고 글이 있을 때만
+  const ce = new El("div", { attrs: { contenteditable: "true" }, text: "쓰던 글" });
+  assert.deepEqual(run([ce], ce).data, { dirty: true });
+  assert.deepEqual(run([ce], null).data, { dirty: false });
+  assert.deepEqual(run([]).data, { dirty: false });
 });

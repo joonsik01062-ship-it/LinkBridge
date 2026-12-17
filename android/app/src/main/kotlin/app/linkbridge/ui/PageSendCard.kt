@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 import app.linkbridge.core.PageHandoff
+import app.linkbridge.core.link.HandoffOutcome
 import app.linkbridge.link.HandoffMessages
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
@@ -84,12 +85,20 @@ fun PageSendCard() {
                             result = ctx.getString(noTargetRes(ctx))
                         } else {
                             sending = true; result = null
+                            val sent = input
+                            // 노트북이 열었으면 이 카드의 입력칸(원본 사본)을 비운다. 그사이 사용자가 고쳐 썼으면 건드리지 않는다.
+                            fun settle(r: app.linkbridge.core.link.HandoffResult) {
+                                if (r.outcome == HandoffOutcome.OPENED) {
+                                    if (input == sent) input = ""
+                                    result = ctx.getString(R.string.handoff_moved_card)
+                                } else result = HandoffMessages.text(ctx, r)
+                            }
                             LinkRuntime.sendPageHandoffAsync(
                                 t.deviceId, url,
                                 // 노트북 사용자가 확인 창에서 고른 뒤 도착하는 두 번째 ACK: 카드를 최종 상태로 바꾼다.
-                                onUpdate = { r -> mainHandler.post { result = HandoffMessages.text(ctx, r) } },
+                                onUpdate = { r -> mainHandler.post { settle(r) } },
                             ) { r ->
-                                mainHandler.post { sending = false; result = HandoffMessages.text(ctx, r) }
+                                mainHandler.post { sending = false; settle(r) }
                             }
                         }
                     },

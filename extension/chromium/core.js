@@ -137,6 +137,8 @@ export function validateCommand(c) {
     case "screenshot":
     case "activate_tab":
       return null;
+    case "handoff_close":
+      return isHttpUrl(a.url) ? null : bad("http나 https로 시작하는 올바른 주소가 필요해요.");
     case "click":
       return int(a.snap, 0, 4294967295) && int(a.el, 1, MAX_ELEMENTS) ? null : bad("요소 번호가 올바르지 않아요.");
     case "type":
@@ -193,3 +195,20 @@ export const SHOT_STEPS = Object.freeze([
 ]);
 /** base64 글자 수 한도(앱의 제한 52000보다 작게). */
 export const SHOT_B64_MAX = 48000;
+
+/** 주소 비교용: `#조각`은 떼고 본다(같은 페이지 안 이동은 다른 곳으로 간 것이 아니다). */
+function stripHash(u) {
+  return String(u || "").split("#")[0];
+}
+
+/**
+ * 폰으로 넘긴 뒤 원래 탭을 닫아도 되는지(쓰다 만 입력 검사 전의 단계). 닫으면 안 되는 이유 이름을 돌려주고, 괜찮으면 null.
+ * `tab`: chrome.tabs.get 결과, `siblings`: 같은 창의 탭 목록, `wantedUrl`: 넘길 때의 주소.
+ * 이유: changed(주소가 바뀜) · last_tab(창의 마지막 탭: 닫으면 창이 사라진다) · pinned(고정 탭).
+ */
+export function handoffCloseVerdict(tab, siblings, wantedUrl) {
+  if (!tab || stripHash(tab.url || tab.pendingUrl) !== stripHash(wantedUrl)) return "changed";
+  if (!Array.isArray(siblings) || siblings.length <= 1) return "last_tab";
+  if (tab.pinned) return "pinned";
+  return null;
+}

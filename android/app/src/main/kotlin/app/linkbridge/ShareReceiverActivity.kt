@@ -105,7 +105,12 @@ class ShareReceiverActivity : Activity() {
     }
 
     private companion object {
-        private fun resultText(c: Context, r: HandoffResult) = HandoffMessages.text(c, r)
+        /**
+         * 공유 메뉴·손잡이로 보낸 주소는 폰 브라우저 탭에서 온 것이다. 노트북이 열었으면 "넘어갔어요" + 폰 탭은 직접 닫으라고 알린다
+         * (다른 앱의 탭은 이 앱이 닫을 수 없다: 접근성으로 남의 화면을 눌러 닫는 일은 하지 않는다).
+         */
+        private fun resultText(c: Context, r: HandoffResult) =
+            if (r.outcome == HandoffOutcome.OPENED) c.getString(R.string.handoff_moved) else HandoffMessages.text(c, r)
 
         /** 어느 스레드에서 불려도 메인 스레드에서 토스트를 띄운다. */
         private fun toast(c: Context, msg: String, length: Int = Toast.LENGTH_LONG) {

@@ -288,6 +288,8 @@ struct Settings {
     quit_on_close: bool,
     /// 브라우저 창을 화면 끝으로 밀어 폰으로 넘기기. 기본 켜짐.
     edge_enabled: bool,
+    /// 폰이 열었다고 알리면 노트북의 원래 탭을 닫기(확장 연결 시). 기본 켜짐.
+    edge_close_src: bool,
     /// 폰이 노트북 화면을 보고 조작하도록 허용(등록된 내 기기만). 기본 켜짐.
     screen_enabled: bool,
     /// 폰 알림을 노트북에 띄우기. 기본 켜짐.
@@ -333,6 +335,7 @@ impl Default for Settings {
             autostart_initialized: false,
             quit_on_close: true,
             edge_enabled: true,
+            edge_close_src: true,
             screen_enabled: false,
             notify_enabled: true,
             web_enabled: false,
@@ -712,6 +715,11 @@ fn handoff_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
 #[tauri::command]
 fn handoff_decide(app: tauri::State<PairApp>, id: u64, decision: Decision) -> Result<(), String> {
     app.handoff.decide(id, decision)
+}
+
+#[tauri::command]
+fn handoff_set_open_all(app: tauri::State<PairApp>, enabled: bool) {
+    app.handoff.set_open_all(enabled);
 }
 
 #[tauri::command]
@@ -1113,7 +1121,15 @@ pub fn run() {
             }
             let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
             init_autostart(app, &link);
-            let edge = edge::EdgeState::new(link.settings().edge_enabled);
+            let edge =
+                edge::EdgeState::new(link.settings().edge_enabled, link.settings().edge_close_src);
+            {
+                // 폰이 "열었다"고 돌려준 ACK(직접·중계 공통)를 받아 원래 탭 닫기를 진행한다.
+                let e = edge.clone();
+                handoff.set_ack_observer(Some(Arc::new(move |dev, body| {
+                    edge::on_handoff_ack(&e, dev, body)
+                })));
+            }
             edge::start(app.handle().clone(), edge.clone());
             let screen = screen::new_service(app.handle().clone(), link.settings().screen_enabled);
             let viewer = viewer::new(app.handle().clone());
@@ -1318,8 +1334,10 @@ pub fn run() {
         handoff_set_enabled,
         handoff_decide,
         handoff_untrust,
+        handoff_set_open_all,
         edge::edge_state,
         edge::edge_set_enabled,
+        edge::edge_set_close_src,
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,
@@ -1440,8 +1458,10 @@ pub fn run() {
         handoff_set_enabled,
         handoff_decide,
         handoff_untrust,
+        handoff_set_open_all,
         edge::edge_state,
         edge::edge_set_enabled,
+        edge::edge_set_close_src,
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,

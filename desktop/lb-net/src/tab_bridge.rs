@@ -46,6 +46,12 @@ const MAX_CONNS: usize = 16;
 pub struct TabInfo {
     pub url: String,
     pub title: Option<String>,
+    /// 확장이 알려 준 탭 번호(옛 확장은 없음). 넘기기 뒤 원래 탭을 닫을 때 쓴다.
+    pub tab_id: Option<u32>,
+    /// 그 탭이 있는 창의 탭 개수(옛 확장은 없음).
+    pub win_tabs: Option<u32>,
+    /// 알려 준 확장 인스턴스(브라우저 프로필) 번호표: `/cmd`의 `i=`와 같은 값(옛 확장은 없음).
+    pub iid: Option<String>,
 }
 
 /// [`TabBridge::request`]가 실패한 이유.
@@ -208,6 +214,15 @@ impl TabBridge {
             .as_ref()
             .filter(|(t, _)| t.elapsed() <= FRESH)
             .map(|(_, i)| i.clone())
+    }
+
+    /// 확장 인스턴스 번호표(`iid`)에 해당하는 명령 대상 번호(`slot`). 처음 보는 번호표면 `None`.
+    pub fn slot_of(&self, iid: &str) -> Option<u32> {
+        lock(&self.shared.inner)
+            .instances
+            .iter()
+            .find(|i| i.iid == iid)
+            .map(|i| i.slot)
     }
 
     /// 확장이 `/cmd`·`/result`를 쓸 때 보여야 하는 설치 토큰. 비어 있으면 웹 조작이 꺼진다(모든 요청 거절).
@@ -527,7 +542,29 @@ fn parse_tab(body: &[u8]) -> Option<TabInfo> {
                 .collect::<String>()
         })
         .filter(|t| !t.is_empty());
-    Some(TabInfo { url, title })
+    let num = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= 2_147_483_647)
+    };
+    let iid = v
+        .get("iid")
+        .and_then(Value::as_str)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
+        .map(str::to_string);
+    Some(TabInfo {
+        url,
+        title,
+        tab_id: num("tab_id"),
+        win_tabs: num("win_tabs"),
+        iid,
+    })
 }
 
 struct Request {
@@ -652,7 +689,10 @@ mod tests {
             b.current(),
             Some(TabInfo {
                 url: "https://example.com/a?b=1".into(),
-                title: Some("제목".into())
+                title: Some("제목".into()),
+                tab_id: None,
+                win_tabs: None,
+                iid: None,
             })
         );
         req(
@@ -665,6 +705,25 @@ mod tests {
         );
         assert_eq!(b.current().unwrap().url, "https://example.org/");
     }
+    #[test]
+    fn tab_report_carries_optional_ids_and_slot_lookup() {
+        let b = TabBridge::start_ephemeral().unwrap();
+        b.set_token("tok");
+        reqx(&b, "GET", "/cmd?wait=0&b=edge&i=abc12345", Some("tok"), "");
+        let body = r#"{"url":"https://example.com/","tab_id":7,"win_tabs":3,"iid":"abc12345"}"#;
+        assert!(req(&b, "POST", "/tab", None, EXT, body).contains("204"));
+        let t = b.current().unwrap();
+        assert_eq!((t.tab_id, t.win_tabs), (Some(7), Some(3)));
+        assert_eq!(b.slot_of("abc12345"), b.instances().first().map(|i| i.slot));
+        assert_eq!(b.slot_of("zzz"), None);
+        // 이상한 값은 버리고(주소는 받는다) 옛 확장처럼 취급한다.
+        let bad =
+            r#"{"url":"https://example.com/","tab_id":-1,"win_tabs":99999999999,"iid":"BAD id!"}"#;
+        assert!(req(&b, "POST", "/tab", None, EXT, bad).contains("204"));
+        let t = b.current().unwrap();
+        assert_eq!((t.tab_id, t.win_tabs, t.iid), (None, None, None));
+    }
+
     #[test]
     fn web_pages_and_wrong_hosts_are_rejected() {
         let b = TabBridge::start_ephemeral().unwrap();

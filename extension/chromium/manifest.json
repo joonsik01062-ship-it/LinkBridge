@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LinkBridge 웹 조작·탭 알리미",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "지금 보는 탭의 주소를 내 PC의 LinkBridge 앱에게만(127.0.0.1) 알리고, 켜 두면 폰에서 보낸 명령(클릭·글자 입력·스크롤 등)을 페이지 안쪽에서 실행합니다. 방문 기록은 모으지 않습니다.",
   "minimum_chrome_version": "116",
   "permissions": ["tabs", "alarms", "scripting", "storage"],

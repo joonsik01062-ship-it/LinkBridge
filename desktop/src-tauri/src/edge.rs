@@ -5,7 +5,9 @@ use lb_core::frame::MsgType;
 use lb_core::message::Message;
 use lb_net::appstore::random_uuid;
 use lb_net::edge_drag::{Config, Detector, Event, Rect, Sample};
-use lb_net::tab_bridge::TabBridge;
+use lb_net::handoff_move::{self, AckAction, Outbox};
+use lb_net::page_handoff::{NowMs, SystemNow};
+use lb_net::tab_bridge::{TabBridge, TabInfo};
 use serde::Serialize;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +21,10 @@ pub struct EdgeState {
     pub enabled: AtomicBool,
     pub bridge: Option<TabBridge>,
     pub last: Mutex<String>,
+    /// 폰이 열었다고 알린 뒤 원래 탭을 닫는다(확장이 연결돼 있을 때만 실제로 닫는다). 기본 켜짐.
+    pub close_src: AtomicBool,
+    /// 폰으로 보낸 건(어느 탭에서 보냈는지)을 ACK가 올 때까지 적어 둔다.
+    pub outbox: Outbox,
 }
 
 #[derive(Serialize)]
@@ -30,10 +36,12 @@ pub struct EdgeView {
     /// 확장이 최근(90초 안) 알려 준 탭의 사이트 이름(주소 전체는 화면에 내지 않는다).
     pub tab_host: Option<String>,
     pub last: String,
+    /// 넘기면 원래 탭 닫기 스위치.
+    pub close_src: bool,
 }
 
 impl EdgeState {
-    pub fn new(enabled: bool) -> Arc<Self> {
+    pub fn new(enabled: bool, close_src: bool) -> Arc<Self> {
         let bridge = if lb_os::SUPPORTED {
             TabBridge::start()
         } else {
@@ -43,6 +51,8 @@ impl EdgeState {
             enabled: AtomicBool::new(enabled),
             bridge,
             last: Mutex::new(String::new()),
+            close_src: AtomicBool::new(close_src),
+            outbox: Outbox::new(),
         })
     }
 
@@ -59,6 +69,7 @@ impl EdgeState {
             bridge_ok: self.bridge.is_some(),
             tab_host,
             last: self.last.lock().map(|g| g.clone()).unwrap_or_default(),
+            close_src: self.close_src.load(Ordering::Relaxed),
         }
     }
 
@@ -193,7 +204,8 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
 /// 확장이 알려 준 앞 탭을 폰으로 보내고 결과 문장을 돌려준다.
 fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
     // 확장이 알려 준 탭이 있으면 그것을, 없으면 주소창을 직접 복사해서 읽는다(확장 없이도 동작).
-    let (tab_url, tab_title) = match st.bridge.as_ref().and_then(|b| b.current()) {
+    let tab: Option<TabInfo> = st.bridge.as_ref().and_then(|b| b.current());
+    let (tab_url, tab_title) = match &tab {
         Some(t) => (t.url.clone(), t.title.clone()),
         None => match read_url_by_keys() {
             Some(u) => (u, None),
@@ -226,20 +238,72 @@ fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
     }
     let msg = Message::Other(MsgType::PageHandoff, body);
     let name = target.name.clone();
+    // 폰이 "열었다"고 답하면 원래 탭을 닫으려고, 어느 탭에서 보냈는지 미리 적어 둔다(ACK가 먼저 올 수 있어서 보내기 전에).
+    // 닫기 스위치가 꺼져 있으면 계획 없이 적는다(열렸다는 알림만 받는다).
+    let plan = match (&tab, &st.bridge) {
+        (Some(t), Some(b)) if st.close_src.load(Ordering::Relaxed) => handoff_move::plan_for(b, t),
+        _ => None,
+    };
+    st.outbox
+        .register(&id, &target.device_id, plan, SystemNow.now_ms());
     if let Some(e) = engine.filter(|e| e.is_connected(&target.device_id)) {
         if e.send(&target.device_id, MsgType::PageHandoff, msg.clone())
             .is_ok()
         {
-            return format!("{name}(으)로 보냈어요(같은 Wi-Fi).");
+            return format!("{name}(으)로 보냈어요(같은 Wi-Fi). 폰이 열면 알려 드려요.");
         }
     }
     match app.relay() {
         Some(r) => match r.send_frame(&target.device_id, MsgType::PageHandoff, &msg) {
             Ok(()) => format!("{name}(으)로 보냈어요(인터넷). 폰 앱이 켜져 있어야 받아요."),
-            Err(_) => format!("{name}에게 보내지 못했어요. 연결을 확인하세요."),
+            Err(_) => {
+                st.outbox.forget(&id);
+                format!("{name}에게 보내지 못했어요. 연결을 확인하세요.")
+            }
         },
-        None => format!("{name}에게 보내지 못했어요. 연결되어 있지 않아요."),
+        None => {
+            st.outbox.forget(&id);
+            format!("{name}에게 보내지 못했어요. 연결되어 있지 않아요.")
+        }
     }
+}
+
+/// 폰이 돌려준 PAGE_HANDOFF_ACK를 받았을 때(직접·중계 공통). 열렸을 때만 원래 탭 닫기를 진행한다.
+/// 프레임 처리 스레드를 막지 않으려고 기다림이 있는 부분은 따로 돌린다.
+pub fn on_handoff_ack(st: &Arc<EdgeState>, device_id: &str, body: &serde_json::Value) {
+    match st.outbox.on_ack(device_id, body, SystemNow.now_ms()) {
+        AckAction::Ignore => {}
+        AckAction::Wait => {
+            st.say("폰이 아직 열지 않았어요(화면이 꺼져 있거나 확인 중). 원래 탭은 그대로 뒀어요.")
+        }
+        AckAction::NotOpened(state) => st.say(&handoff_move::not_opened_text(&state)),
+        AckAction::Opened(plan) => {
+            let st = st.clone();
+            std::thread::Builder::new()
+                .name("lb-handoff-close".into())
+                .spawn(move || finish_move(&st, plan))
+                .ok();
+        }
+    }
+}
+
+fn finish_move(st: &EdgeState, plan: Option<handoff_move::ClosePlan>) {
+    if !st.close_src.load(Ordering::Relaxed) {
+        st.say("폰에서 열렸어요. (넘기면 원래 탭 닫기가 꺼져 있어서 그대로 뒀어요.)");
+        return;
+    }
+    let (Some(plan), Some(bridge)) = (plan, st.bridge.as_ref()) else {
+        st.say("폰에서 열렸어요. 원래 탭은 직접 닫아 주세요(탭 알리미 확장을 최신으로 연결하면 자동으로 닫혀요).");
+        return;
+    };
+    st.say("폰에서 열렸어요. 잠시 뒤 이 노트북의 원래 탭을 닫아요(되돌리기: 브라우저에서 Ctrl+Shift+T).");
+    std::thread::sleep(handoff_move::CLOSE_DELAY);
+    if !st.close_src.load(Ordering::Relaxed) {
+        st.say("폰에서 열렸어요. 닫기를 껐으므로 원래 탭은 그대로 뒀어요.");
+        return;
+    }
+    let (_, msg) = handoff_move::close_original(bridge, &plan);
+    st.say(&msg);
 }
 
 /// 앞 브라우저의 주소창을 Ctrl+L → Ctrl+C로 복사해 읽고, 클립보드는 원래대로 돌려 놓는다. 주소(http/https)가 아니면 None.
@@ -321,6 +385,12 @@ fn set_strip(handle: &AppHandle, screen: Option<lb_os::Rect>, hot: bool) {
 #[tauri::command]
 pub fn edge_state(app: tauri::State<PairApp>) -> EdgeView {
     app.edge.view()
+}
+
+#[tauri::command]
+pub fn edge_set_close_src(app: tauri::State<PairApp>, enabled: bool) {
+    app.edge.close_src.store(enabled, Ordering::Relaxed);
+    app.link.update_settings(|s| s.edge_close_src = enabled);
 }
 
 #[tauri::command]

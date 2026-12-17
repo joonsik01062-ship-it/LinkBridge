@@ -292,3 +292,35 @@ export function pageFocusField(snap, n, append) {
   } catch (e) { /* 무시: 선택이 안 돼도 글자는 들어간다 */ }
   return { status: "ok", data: { form: !!(tag === "input" && el.form) } };
 }
+
+/**
+ * 쓰다 만 입력이 있는가(넘긴 뒤 원래 탭을 닫아도 글이 사라지지 않는지 보는 용도). 값을 읽어 보내지 않고 "처음 값과 다른가"만 본다.
+ * 글자 칸·여러 줄 칸·체크 칸·편집 가능한 영역(포커스가 있고 글이 있는 것)을 최대 400개까지 검사한다.
+ */
+export function pageDirty() {
+  const g = globalThis;
+  const doc = g.document;
+  const MAX = 400;
+  const els = doc.querySelectorAll("input,textarea,[contenteditable]");
+  for (let i = 0; i < els.length && i < MAX; i++) {
+    const el = els[i];
+    const tag = String(el.tagName).toLowerCase();
+    if (tag === "textarea") {
+      if (el.value !== el.defaultValue) return { status: "ok", data: { dirty: true } };
+    } else if (tag === "input") {
+      const t = String((el.getAttribute && el.getAttribute("type")) || "text").toLowerCase();
+      if (t === "checkbox" || t === "radio") {
+        if (el.checked !== el.defaultChecked) return { status: "ok", data: { dirty: true } };
+      } else if (t !== "hidden" && t !== "button" && t !== "submit" && t !== "reset" && t !== "image" && t !== "file") {
+        if (el.value !== el.defaultValue) return { status: "ok", data: { dirty: true } };
+      }
+    } else {
+      const ce = el.getAttribute ? el.getAttribute("contenteditable") : null;
+      const editable = ce === "" || ce === "true";
+      if (editable && doc.activeElement === el && String(el.textContent || "").trim() !== "") {
+        return { status: "ok", data: { dirty: true } };
+      }
+    }
+  }
+  return { status: "ok", data: { dirty: false } };
+}
