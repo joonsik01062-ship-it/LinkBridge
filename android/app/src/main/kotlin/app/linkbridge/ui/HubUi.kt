@@ -80,7 +80,11 @@ class HubEntry(
 }
 
 /** 도구 탭의 묶음 한 개. */
-class HubCategory(val id: String, val title: String, val desc: String, val entries: List<HubEntry>)
+class HubCategory(
+    val id: String, val title: String, val desc: String, val entries: List<HubEntry>,
+    /** 평소에는 [더 보기] 뒤에 접어 두는 기능 아이디(비슷한 기능의 둘째 것·관리용·시험용). 찾기·최근·자주 쓰는 칩으로는 그대로 열린다. */
+    val advancedIds: Set<String> = emptySet(),
+)
 
 /** 지금 연결 상태로 [need]를 쓸 수 있는지(화면 상태를 읽으므로 연결이 바뀌면 다시 그려진다). */
 @Composable
@@ -117,6 +121,12 @@ object HubPrefs {
         val l = pinned(c).toMutableList()
         if (!l.remove(id)) l += id
         pins(c).edit().putString("ids", l.joinToString(",")).apply()
+    }
+    private fun recentP(c: Context) = c.applicationContext.getSharedPreferences("hub_recent", Context.MODE_PRIVATE)
+    /** 최근 쓴 기능(맨 앞이 가장 최근, 최대 3개). */
+    fun recent(c: Context): List<String> = app.linkbridge.core.RecentUse.decode(recentP(c).getString("ids", ""))
+    fun pushRecent(c: Context, id: String) {
+        recentP(c).edit().putString("ids", app.linkbridge.core.RecentUse.encode(app.linkbridge.core.RecentUse.push(recent(c), id))).apply()
     }
     fun counts(c: Context): Map<String, Int> = p(c).all.mapNotNull { (k, v) -> (v as? Int)?.takeIf { it > 0 }?.let { k to it } }.toMap()
     /** 고정한 것 먼저, 그다음 많이 편 순서. */

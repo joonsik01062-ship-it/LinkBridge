@@ -10,6 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -37,6 +42,8 @@ import app.linkbridge.core.CapsuleMessages
 import app.linkbridge.core.PageHandoff
 import app.linkbridge.core.QuickMessages
 import app.linkbridge.core.ToolFilter
+import app.linkbridge.core.RecentUse
+import app.linkbridge.core.NavTargets
 import app.linkbridge.core.ToolsBMessages
 import app.linkbridge.core.VaultMessages
 import app.linkbridge.core.FeatureAvailability
@@ -62,7 +69,7 @@ private fun allowChips(cats: List<HubCategory>): List<Pair<String, List<String>>
     return out
 }
 
-private fun buildToolCategories(): List<HubCategory> = listOf(
+internal fun buildToolCategories(): List<HubCategory> = listOf(
     HubCategory(
         "send", "노트북에 보내기", "글·주소·그림·파일을 노트북으로 보내요.",
         listOf(
@@ -77,9 +84,10 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("bigsend", "큰 파일 보내기", "큰 파일(최대 2GB)을 이어받기로 노트북에 보내요.", "대용량 파일 전송 이어받기", Need(listOf(BigTransfer.FEATURE), LaptopLabels.QUICK, TOOL_WHERE)) { BigSendCard() },
             HubEntry("pushinbox", "노트북에서 받은 파일", "노트북이 폰으로 보낸 파일을 받고 다운로드 폴더에 저장해요.", "받기 수락 푸시 파일", Need(listOf(BigTransfer.FEATURE), LaptopLabels.QUICK, TOOL_WHERE)) { PushInboxCard() },
         ),
+        advancedIds = setOf("signature", "throw", "preflight"),
     ),
     HubCategory(
-        "guard", "노트북 지키기·상태", "노트북을 지키고, 상태를 폰에서 확인해요.",
+        "guard", "노트북 지키기·상태·예약", "노트북을 지키고, 상태를 보고, 조건이 맞으면 알려 줘요.",
         listOf(
             HubEntry("guard", "노트북 지킴이", "노트북이 건드려지면 폰으로 경보를 보내요.", "도난 경보 잠금 마우스 충전선", toolB(ToolsBMessages.F_GUARD, LaptopLabels.GUARD)) { GuardCard() },
             HubEntry("watch", "끝나면 알림", "프로그램이나 다운로드가 끝나면 폰이 알려 줘요.", "완료 다운로드 감시", toolB(ToolsBMessages.F_WATCH, LaptopLabels.WATCH)) { WatchCard() },
@@ -88,7 +96,11 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("focus", "뒤집기 집중 모드", "폰을 엎어 두면 알림을 줄이고 집중해요.", "집중 방해금지 엎기", toolB(ToolsBMessages.F_FOCUS, LaptopLabels.FOCUS)) { FocusCard() },
             HubEntry("approve", "지문 열쇠", "위험한 동작을 폰 지문으로 승인해요.", "지문 승인 보안 잠금", toolB(ToolsBMessages.F_APPROVE, LaptopLabels.APPROVE)) { ApprovalCard() },
             HubEntry("doctor", "연결 주치의", "연결이 안 될 때 원인을 찾아 알려 줘요.", "진단 와이파이 권한 배터리 절약") { DoctorTool() },
+            HubEntry("sched", "조건 예약", "배터리·CPU·시각 조건이 맞으면 폰이 알려 줘요.", "배터리 상태 예약 조건 알림", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { PowerCard() },
+            HubEntry("voicerule", "말로 규칙 만들기", "말로 '이럴 땐 알려 줘'라고 규칙을 만들어요.", "음성 규칙 자동화", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { VoiceRuleCard() },
+            HubEntry("situation", "상황 알아채기", "시간·연결·폰 엎음을 보고 집중 모드를 켤지 물어봐요.", "자동 추천 집중 공부 시간") { SituationCard() },
         ),
+        advancedIds = setOf("perf", "approve", "voicerule", "situation"),
     ),
     HubCategory(
         "files", "내 파일·검색·보호", "노트북 파일을 찾고, 과제를 안전하게 지켜요.",
@@ -99,6 +111,7 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("vaultadmin", "금고 관리", "금고의 버전·파일·폴더를 폰 지문으로 지워요.", "백업 삭제 정리", Need(listOf(VaultAdmin.FEATURE), LaptopLabels.VAULT, TOOL_WHERE)) { VaultAdminCard() },
             HubEntry("summon", "잊은 파일 소환", "폰 지문으로 노트북의 허용 폴더 파일을 찾아 가져와요.", "파일 찾기 지문 가져오기", Need(listOf(Summon.FEATURE), LaptopLabels.SUMMON, TOOL_WHERE)) { SummonCard() },
         ),
+        advancedIds = setOf("vaultadmin", "summon"),
     ),
     HubCategory(
         "study", "공부·발표·정리", "공부하고 발표하고 작업을 정리해요.",
@@ -112,6 +125,7 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("capsule", "작업 타임캡슐·동작 녹화", "열어 둔 사이트와 창 배치를 저장했다 한 번에 복원해요.", "복원 창 배치 매크로 녹화", CAPSULE) { CapsuleCard() },
             HubEntry("errorhelper", "오류 해결사", "오류 메시지를 쉬운 말로 풀어 해결 방법을 알려 줘요.", "에러 문제 해결") { ErrorHelperCard() },
         ),
+        advancedIds = setOf("coach", "baton", "errorhelper"),
     ),
     HubCategory(
         "camera", "카메라·센서", "카메라·마이크·움직임 센서로 현실과 노트북을 이어요.",
@@ -128,18 +142,12 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("posture", "자세 지킴이", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭") { app.linkbridge.ui.tools.cam.PostureCard() },
             HubEntry("handremote", "손짓 리모컨", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 → 미래 터치 → 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
         ),
-    ),
-    HubCategory(
-        "auto", "자동화·예약", "조건이나 말로 정해 두면 알아서 해 줘요.",
-        listOf(
-            HubEntry("sched", "조건 예약", "배터리·CPU·시각 조건이 맞으면 폰이 알려 줘요.", "배터리 상태 예약 조건 알림", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { PowerCard() },
-            HubEntry("voicerule", "말로 규칙 만들기", "말로 '이럴 땐 알려 줘'라고 규칙을 만들어요.", "음성 규칙 자동화", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { VoiceRuleCard() },
-            HubEntry("situation", "상황 알아채기", "시간·연결·폰 엎음을 보고 집중 모드를 켤지 물어봐요.", "자동 추천 집중 공부 시간") { SituationCard() },
-        ),
+        advancedIds = setOf("livecolor", "objimg", "handremote"),
     ),
 )
 
-private const val TOOLS_HELP = "• 도구는 6개 묶음으로 항상 펼쳐져 있어요. 줄의 [열기]를 누르면 그 도구가 화면 가득 열려요(눌러서 펼치는 칸은 없어요).\n" +
+private const val TOOLS_HELP = "• 도구는 5개 묶음으로 나뉘어 있어요. 줄의 [열기]를 누르면 그 도구가 화면 가득 열려요. 자주 안 쓰거나 비슷한 도구는 묶음 끝의 [더 보기] 안에 있어요(찾기 상자로는 바로 찾아져요).\n" +
+    "• 맨 위 찾기 상자: 기능 이름·비슷한 말·초성(ㅈㅋㅇ)으로 찾아요. 다른 탭(화면 열기·설정 등)에 있는 것은 [이동]으로 가요. 바로 아래 '최근 쓴 기능'은 마지막에 연 3개예요.\n" +
     "• 줄 아래 점은 상태예요: 파란 점은 쓸 수 있음/지원함, 빨간 점은 지금 못 씀(이유와 켜는 곳이 바로 아래 나와요).\n" +
     "• '지원함'은 노트북이 지원한다는 뜻이고 허용이 켜졌는지는 처음 쓸 때 알려 줘요. 처음에는 허용이 모두 꺼져 있어요(노트북 앱 [도구 허용]·[조종 허용]).\n" +
     "• 도구를 연 화면 위쪽 ☆로 자주 쓰는 기능에 고정할 수 있어요. 센서·마이크를 쓰는 도구는 화면을 닫아도 계속 돌고, 맨 위 '지금 동작 중' 줄에서 끌 수 있어요."
@@ -158,6 +166,8 @@ fun ToolsScreen() {
     val all = cats.flatMap { c -> c.entries.map { it to c } }
     val chips = remember(cats) { allowChips(cats) }
     var pins by remember { mutableStateOf(HubPrefs.pinned(ctx)) }
+    var recents by remember { mutableStateOf(HubPrefs.recent(ctx)) }
+    var expanded by rememberSaveable { mutableStateOf("") } // 더 보기를 편 묶음 아이디(쉼표로 구분)
     fun pin(id: String) { HubPrefs.togglePin(ctx, id); pins = HubPrefs.pinned(ctx) }
     // 센서·마이크 기능은 하위 화면을 닫아도 버리지 않고 화면 밖에서 이어 돌린다(movableContentOf로 자리만 옮김).
     val movers = LIVE_IDS.associateWith { id ->
@@ -165,7 +175,7 @@ fun ToolsScreen() {
         remember(id) { movableContentOf { CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides id) { src.content() } } }
     }
     fun live(e: HubEntry): HubEntry = movers[e.id]?.let { e.withContent(it) } ?: e
-    fun open(id: String) { openEntry = id; HubPrefs.bump(ctx, id) }
+    fun open(id: String) { openEntry = id; HubPrefs.bump(ctx, id); HubPrefs.pushRecent(ctx, id); recents = HubPrefs.recent(ctx) }
 
     val current = openEntry?.let { id -> all.firstOrNull { it.first.id == id }?.first }
     Box(Modifier.fillMaxSize()) {
@@ -193,28 +203,53 @@ fun ToolsScreen() {
                 )
                 val q = query.trim()
                 if (q.isEmpty()) {
+                    // 최근 쓴 기능 3개(도구 카드와 조종 도구 모두). 지워진 기능은 걸러낸다.
+                    val knownIds = all.map { it.first.id }.toSet() + ControlTools.ALL.map { "ctl:" + it.id }
+                    val recentIds = RecentUse.known(recents, knownIds)
+                    if (recentIds.isNotEmpty()) {
+                        HubSectionTitle("최근 쓴 기능")
+                        HubChipRow(recentIds.mapNotNull { id ->
+                            if (id.startsWith("ctl:")) ControlTools.ALL.firstOrNull { "ctl:" + it.id == id }?.let { t -> t.title to { openControlTool(ctx, t) } }
+                            else all.firstOrNull { it.first.id == id }?.first?.let { e -> e.title to { open(e.id) } }
+                        })
+                    }
                     HubSectionTitle("조종 도구", "조종과 관련된 기능이에요. 줄을 누르면 바로 그 화면으로 가요. 화면 열기가 켜져 있으면 줄마다 바로 갈 수 있는지 표시돼요.")
                     ControlToolsSection()
                     val freq = remember(pins, openEntry) { FrequentRank.pick(pins, HubPrefs.counts(ctx), 5, all.map { it.first.id }.toSet()) }
+                        .filter { "ctl:" + it !in recentIds && it !in recentIds }
                         .mapNotNull { id -> all.firstOrNull { it.first.id == id }?.first }
                     if (freq.isNotEmpty()) {
-                        HubSectionTitle("자주 쓰는 기능")
+                        HubSectionTitle("고정·자주 쓰는 기능")
                         HubChipRow(freq.map { e -> e.title to { open(e.id) } })
                     }
                     AllowSummaryCard(chips)
                     for (c in cats) {
                         HubSectionTitle(c.title, c.desc)
                         if (c.id == "guard") ToolsBNotifyNotice()
-                        for (e in c.entries) ToolRow(e, onOpen = { open(e.id) }, pinned = e.id in pins)
+                        val (main, more) = c.entries.partition { it.id !in c.advancedIds }
+                        for (e in main) ToolRow(e, onOpen = { open(e.id) }, pinned = e.id in pins)
+                        if (more.isNotEmpty()) {
+                            val on = c.id in expanded.split(',')
+                            TextButton(
+                                onClick = { expanded = if (on) expanded.split(',').filter { it != c.id }.joinToString(",") else (expanded.split(',').filter { it.isNotEmpty() } + c.id).joinToString(",") },
+                                modifier = Modifier.fillMaxWidth().minTouch(),
+                            ) { Text(if (on) "더 보기 접기" else "더 보기 (${more.size}개)", maxLines = 1, softWrap = false) }
+                            if (on) for (e in more) ToolRow(e, onOpen = { open(e.id) }, pinned = e.id in pins)
+                        }
                         if (c.id == "guard") ToolsBRecentCard()
                     }
                 } else {
                     val hits = all.filter { (e, c) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
                     val ctlHit: (ControlTools.Tool) -> Boolean = { ToolFilter.matches(q, it.title, it.purpose, "조종", "조종 도구") }
                     val ctlHits = ControlTools.ALL.count(ctlHit)
+                    val navHits = NavTargets.search(q)
                     if (ctlHits > 0) ControlToolsSection(ctlHit)
+                    if (navHits.isNotEmpty()) {
+                        HubSectionTitle("다른 탭에 있어요")
+                        for (n in navHits) NavRow(n)
+                    }
                     if (hits.isEmpty()) {
-                        if (ctlHits == 0) Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
+                        if (ctlHits == 0 && navHits.isEmpty()) Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text("${hits.size}개 찾았어요", style = MaterialTheme.typography.titleMedium)
                         for ((e, c) in hits) ToolRow(e, onOpen = { open(e.id) }, categoryLabel = c.title, pinned = e.id in pins)
@@ -262,6 +297,20 @@ private fun AllowSummaryCard(chips: List<Pair<String, List<String>>>) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+/** 찾기 결과 중 다른 하단 탭에 있는 것: 이름 · 어느 탭 · [이동] 버튼(누르면 그 탭으로 바뀐다). */
+@Composable
+private fun NavRow(n: NavTargets.Target) {
+    OutlinedCard(Modifier.fillMaxWidth().clickable(role = Role.Button) { AppNav.requestTab = n.tab }) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(n.title, style = MaterialTheme.typography.titleMedium)
+                Text(n.where, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            androidx.compose.material3.FilledTonalButton(onClick = { AppNav.requestTab = n.tab }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text("이동", maxLines = 1, softWrap = false) }
         }
     }
 }

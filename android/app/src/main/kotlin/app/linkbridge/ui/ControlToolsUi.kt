@@ -71,6 +71,12 @@ private fun startScreen(ctx: Context) {
     }
 }
 
+/** 조종 도구 한 줄을 연다. 최근 쓴 기능에도 남긴다(아이디는 "ctl:" + 도구 아이디). */
+internal fun openControlTool(ctx: Context, t: ControlTools.Tool) {
+    HubPrefs.pushRecent(ctx, "ctl:" + t.id)
+    open(ctx, t)
+}
+
 private fun open(ctx: Context, t: ControlTools.Tool) {
     when (t.via) {
         // 세션 상태는 누른 시점에 다시 읽는다(화면에 그려진 값은 최대 1초 낡을 수 있다).
@@ -106,7 +112,7 @@ private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
     val conflict = st as? ControlTools.Status.Conflict
     OutlinedCard(
         Modifier.fillMaxWidth().alpha(if (conflict != null) 0.55f else 1f)
-            .then(if (conflict == null) Modifier.clickable(role = Role.Button) { open(ctx, t) } else Modifier),
+            .then(if (conflict == null) Modifier.clickable(role = Role.Button) { openControlTool(ctx, t) } else Modifier),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -114,7 +120,7 @@ private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
                     Text(t.title, style = MaterialTheme.typography.titleMedium)
                     Text(t.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (conflict == null) FilledTonalButton(onClick = { open(ctx, t) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
+                if (conflict == null) FilledTonalButton(onClick = { openControlTool(ctx, t) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
                     Text(if (t.via == ControlTools.Via.RING) (if (viewerActive) "돌아가기" else "화면 열기") else "열기", maxLines = 1, softWrap = false)
                 }
             }
