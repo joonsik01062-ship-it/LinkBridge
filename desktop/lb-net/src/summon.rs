@@ -250,9 +250,13 @@ pub fn root_ok(p: &str) -> Result<PathBuf, String> {
     const SYSTEM_TOP: [&str; 10] = [
         "etc", "usr", "bin", "sbin", "proc", "sys", "dev", "boot", "lib", "system",
     ];
-    if names
-        .first()
-        .is_some_and(|n| SYSTEM_TOP.contains(&n.as_str()) || (n == "library" && names.len() < 3))
+    // macOS: /etc, /var, /tmp 는 실제로 /private/etc … 로 풀린다. 앞의 private 을 벗기고 본다.
+    let top = if names.first().is_some_and(|n| n == "private") {
+        names.get(1)
+    } else {
+        names.first()
+    };
+    if top.is_some_and(|n| SYSTEM_TOP.contains(&n.as_str()) || (n == "library" && names.len() < 3))
     {
         return Err("이 폴더는 허용할 수 없어요(시스템 폴더).".into());
     }
