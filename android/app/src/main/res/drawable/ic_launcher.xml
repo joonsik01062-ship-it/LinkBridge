@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 단색 사각 아이콘(알림·구형 용도). 적응형은 mipmap-anydpi-v26/ic_launcher.xml. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp"
     android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#2F5BEA" android:pathData="M0,0h48v48h-48z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M10,22h12v4h-12z M26,22h12v4h-12z M20,18h8v12h-8z" />
+    <path android:fillColor="#0B1220" android:pathData="M0,0h48v48h-48z" />
+    <group android:translateX="6" android:translateY="6" android:scaleX="0.75" android:scaleY="0.75">
+        <path android:strokeColor="#4FC3B0" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M15,12 L15,35 M33,12 L33,35 M5,35 L43,35 M15,12 Q24,34 33,12 M15,12 L7,33 M33,12 L41,33" />
+    </group>
 </vector>

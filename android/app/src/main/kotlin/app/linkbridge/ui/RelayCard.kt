@@ -157,16 +157,6 @@ fun RelayCard() {
                 Text(stringResource(R.string.relay_usage_note), style = MaterialTheme.typography.bodyMedium)
             }
 
-            // 큰 데이터(파일): 아직 없는 기능이므로 켤 수 없다(동작하는 척 하지 않는다).
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.relay_file_switch), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.not_ready), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Switch(checked = false, enabled = false, onCheckedChange = {})
-            }
-            Text(stringResource(R.string.relay_file_desc), style = MaterialTheme.typography.bodyMedium)
-
             Text(stringResource(R.string.relay_security_note), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.relay_battery_note), style = MaterialTheme.typography.bodyMedium)
             if (sum?.configured == true) {

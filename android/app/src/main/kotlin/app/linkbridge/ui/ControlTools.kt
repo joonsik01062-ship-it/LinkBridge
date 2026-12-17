@@ -26,22 +26,22 @@ object ControlTools {
         /** 노트북이 알려야 하는 기능 이름(없으면 연결만 본다). */
         val features: List<String> = emptyList(),
         val laptopSwitch: String = "",
-        val laptopWhere: String = "조종 허용",
+        val laptopWhere: String = LaptopLabels.TAB_CONTROL,
     )
 
     const val CONFLICT_PAD = "함께 쓸 수 없음: 화면 열기와 핸드폰 마우스는 한 번에 하나만 열려요. 화면 열기를 끝내면 쓸 수 있어요."
     const val CONFLICT_REMOTE = "함께 쓸 수 없음: 화면 열기 중에는 노트북이 이 폰을 조작하거나 폰 화면을 볼 수 없어요(화면 세션은 한 번에 하나)."
 
     val ALL: List<Tool> = listOf(
-        Tool("web", "웹 조작", "폰에서 노트북 브라우저 탭을 조작해요.", Via.ACTIVITY, RingCatalog.CLS_WEB, listOf("web"), features = listOf("web"), laptopSwitch = "웹 조작 허용"),
-        Tool("cmd", "글과 명령", "노트북에 글을 입력하거나 명령을 실행해요.", Via.ACTIVITY, RingCatalog.CLS_CMD, listOf("cmd"), features = listOf("cmd"), laptopSwitch = "글과 명령 허용"),
-        Tool("layout", "화면 나누기", "노트북 창을 나눠서 배치해요.", Via.ACTIVITY, RingCatalog.CLS_LAYOUT, listOf("layout"), features = listOf("layout"), laptopSwitch = "폰이 화면 보기·조작 허용"),
-        Tool("windows", "창 목록", "열린 창을 앞으로 가져오거나 최소화해요.", Via.ACTIVITY, RingCatalog.CLS_WINDOWS, listOf("windows"), features = listOf("layout"), laptopSwitch = "폰이 화면 보기·조작 허용"),
-        Tool("audio", "소리 받기", "노트북 소리를 폰으로 받고 음량·지연을 정해요.", Via.CARDS, "audio", listOf("audio", "audio_vol_up", "audio_vol_down", "audio_latency", "audio_night", "audio_more"), features = listOf("audio_cast")),
+        Tool("web", "웹 조작", "폰에서 노트북 브라우저 탭을 조작해요.", Via.ACTIVITY, RingCatalog.CLS_WEB, listOf("web"), features = listOf("web"), laptopSwitch = LaptopLabels.WEB),
+        Tool("cmd", "글과 명령", "노트북에 글을 입력하거나 명령을 실행해요.", Via.ACTIVITY, RingCatalog.CLS_CMD, listOf("cmd"), features = listOf("cmd"), laptopSwitch = LaptopLabels.CMD),
+        Tool("layout", "화면 나누기", "노트북 창을 나눠서 배치해요.", Via.ACTIVITY, RingCatalog.CLS_LAYOUT, listOf("layout"), features = listOf("layout"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("windows", "창 목록", "열린 창을 앞으로 가져오거나 최소화해요.", Via.ACTIVITY, RingCatalog.CLS_WINDOWS, listOf("windows"), features = listOf("layout"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("audio", "소리 받기", "노트북 소리를 폰으로 받고 음량·지연을 정해요.", Via.CARDS, "audio", listOf("audio", "audio_vol_up", "audio_vol_down", "audio_latency", "audio_night", "audio_more"), features = listOf("audio_cast"), laptopSwitch = LaptopLabels.AUDIO),
         Tool("remote", "폰 이동 · 내 폰 보여 주기", "노트북 키보드·마우스로 이 폰을 조종하고 폰 화면을 노트북에 보여 줘요.", Via.CARDS, "remote", listOf("uni_allow", "uni_stop", "share_allow", "share_stop", "remote_more"), conflictWithViewer = CONFLICT_REMOTE),
-        Tool("future", "미래 터치", "여러 손가락·기울기·흔들기로 조종하는 값을 정해요(쓰는 곳은 핸드폰 마우스).", Via.CARDS, "future", listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_cam", "ft_more"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = "폰이 화면 보기·조작 허용"),
-        Tool("touchpad", "핸드폰 마우스", "폰을 터치패드·공중 마우스로 써요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("touchpad", DialModel.ID_AIR, "speed", "haptic", "center", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = "폰이 화면 보기·조작 허용"),
-        Tool("keys", "키보드·단축키", "화면을 보면서 글자·복사·붙여넣기 등을 보내요(화면 열기 안의 링에서 써요).", Via.RING, "", listOf("kb", "copy", "paste", "cut", "undo", "all", "esc"), features = listOf("screen_view", "remote_control"), laptopSwitch = "폰이 화면 보기·조작 허용"),
+        Tool("future", "미래 터치", "여러 손가락·기울기·흔들기로 조종하는 값을 정해요(쓰는 곳은 핸드폰 마우스).", Via.CARDS, "future", listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_cam", "ft_more"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("touchpad", "핸드폰 마우스", "폰을 터치패드·공중 마우스로 써요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("touchpad", DialModel.ID_AIR, "speed", "haptic", "center", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("keys", "키보드·단축키", "화면을 보면서 글자·복사·붙여넣기 등을 보내요(화면 열기 안의 링에서 써요).", Via.RING, "", listOf("kb", "copy", "paste", "cut", "undo", "all", "esc"), features = listOf("screen_view", "remote_control"), laptopSwitch = LaptopLabels.SCREEN),
     )
 
     /** 줄로 만들지 않은 링 항목: 화면 안에서만 의미가 있는 것(보기 설정·종료·이동). */
@@ -55,6 +55,22 @@ object ControlTools {
         /** 화면 열기 중이라 같이 못 쓴다. */
         class Conflict(val reason: String) : Status()
     }
+
+    /** [화면 열기] 버튼을 '누른 시점'의 세션 상태로 정하는 동작. 합성 때 읽은 낡은 값으로 정하면 세션이 이미 끝났는데 돌아가기를 보내 첫 클릭이 먹통이 된다. */
+    enum class ScreenAction { RESUME, START_VIEWER, START_PAD, NONE }
+
+    fun screenAction(activeNow: Boolean, hasViewer: Boolean, hasPad: Boolean): ScreenAction = when {
+        activeNow -> ScreenAction.RESUME
+        hasViewer -> ScreenAction.START_VIEWER
+        hasPad -> ScreenAction.START_PAD
+        else -> ScreenAction.NONE
+    }
+
+    /** 버튼 글자: 세션이 켜져 있으면 돌아가기, 아니면 화면 열기. */
+    fun screenButtonLabel(active: Boolean) = if (active) "화면 열기로 돌아가기" else "화면 열기"
+
+    /** 버튼을 누를 수 있는가: 열 수 있는 노트북이 있거나 이미 켜진 세션이 있다. */
+    fun screenButtonEnabled(active: Boolean, hasTarget: Boolean) = active || hasTarget
 
     fun status(t: Tool, viewerActive: Boolean): Status {
         if (!viewerActive) return Status.Normal

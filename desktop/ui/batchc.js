@@ -186,7 +186,7 @@
   }
   wsw.box.addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜면 방을 열 수 있어요. 방을 열어 두는 동안 같은 Wi-Fi의 누구나(주소와 코드를 알면) 이 노트북의 임시 웹 화면에 접속해 파일을 올리거나 의견을 낼 수 있어요. 연결은 암호화되지 않아요. 파일은 내가 저장을 누르기 전에는 저장되지 않아요.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("share_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("share_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     lastKey = ""; refreshShare();
   });
 

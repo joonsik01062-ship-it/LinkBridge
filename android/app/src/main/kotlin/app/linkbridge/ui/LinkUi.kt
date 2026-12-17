@@ -263,6 +263,9 @@ fun DeviceStatusCard(
                     if (state != LinkState.CONNECTED && !relayUp) {
                         val ctx = LocalContext.current
                         Button(onClick = { WakeRuntime.wake(ctx, d.deviceId) }, modifier = Modifier.minTouch()) { Text("연결") }
+                    } else if (state == LinkState.CONNECTED) {
+                        // 노트북에서 허용 스위치를 바꾼 뒤 새 허용 상태를 다시 받고 싶을 때: 연결을 끊고 바로 다시 연결한다.
+                        androidx.compose.material3.OutlinedButton(onClick = { LinkRuntime.reconnect(d.deviceId) }, modifier = Modifier.minTouch()) { Text("다시 연결", maxLines = 1, softWrap = false) }
                     }
                     TextButton(onClick = onDelete, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_delete)) }
                 }

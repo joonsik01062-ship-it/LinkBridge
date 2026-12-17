@@ -96,7 +96,7 @@
     sw[r.k] = { input, st, r };
     input.addEventListener("change", async () => {
       if (input.checked && r.confirm && !confirm(r.confirm)) { input.checked = false; return; }
-      try { await invoke("tools_b_set", { name: r.k, on: input.checked }); } catch (_) {}
+      try { await invoke("tools_b_set", { name: r.k, on: input.checked }); } catch (err) { lbSwitchFail(input, err); }
       refresh();
     });
   }
@@ -128,7 +128,7 @@
     nsw[r.k] = { input, r };
     input.addEventListener("change", async () => {
       if (input.checked && !confirm(NEED_CONFIRM)) { input.checked = false; return; }
-      try { await invoke("tools_b_set", { name: r.k, on: input.checked }); } catch (_) {}
+      try { await invoke("tools_b_set", { name: r.k, on: input.checked }); } catch (err) { lbSwitchFail(input, err); }
       refresh();
     });
   }

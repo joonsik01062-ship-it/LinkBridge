@@ -169,7 +169,7 @@ object RingCatalog {
             DialAction.Open("web", "웹\n조작", "웹 조작으로 이동", CLS_WEB),
             DialAction.Open("cmd", "글·명령", "글과 명령 실행으로 이동", CLS_CMD),
             future, sound, remote, settings,
-            DialAction.Run("quit", "연결\n끝내기", "조종 화면 끝내기 (노트북과의 연결은 그대로예요)") { h.quit() },
+            DialAction.Run("quit", "화면\n닫기", "조종 화면 닫기 (노트북과의 연결은 그대로예요)") { h.quit() },
         )
     }
 
@@ -222,7 +222,7 @@ object ControlFeatures {
         Feature("share_allow", "내 폰 보여 주기 허용"), Feature("share_stop", "내 폰 보여 주기 끝내기"),
         Feature("audio_more", "소리 세부 설정(슬라이더)"), Feature("remote_more", "폰 이동·내 폰 보여 주기 세부 설정"),
         Feature("legend", "링 안내"),
-        Feature("quit", "연결 끝내기"),
+        Feature("quit", "화면 닫기"),
         Feature("future", "미래 터치(핸드폰 마우스로 이동 포함)"),
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
         Feature("view", "노트북 화면 보기", PAD),

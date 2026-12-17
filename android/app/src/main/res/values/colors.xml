@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 디자인 토큰(ui/Theme.kt 의 LB 와 같은 값) -->
+    <color name="lb_bg">#0B1220</color>
+    <color name="lb_surface">#121B2D</color>
+    <color name="lb_accent">#4FC3B0</color>
+</resources>

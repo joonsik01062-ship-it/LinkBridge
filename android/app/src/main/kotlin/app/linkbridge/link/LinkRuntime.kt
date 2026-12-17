@@ -105,7 +105,17 @@ object LinkRuntime {
     var stopOnTaskRemoved by mutableStateOf(LinkPrefs.STOP_ON_TASK_REMOVED_DEFAULT)
         private set
 
-    fun init(ctx: Context) { alwaysOn = LinkPrefs.alwaysOn(ctx); stopOnTaskRemoved = LinkPrefs.stopOnTaskRemoved(ctx) }
+    fun init(ctx: Context) { alwaysOn = LinkPrefs.alwaysOn(ctx); stopOnTaskRemoved = LinkPrefs.stopOnTaskRemoved(ctx); selectedDevice = LinkPrefs.selectedDevice(ctx) }
+
+    /** 사용자가 [기기 변경]으로 고른 노트북 id(저장됨). null이면 자동(연결된 첫 기기). 목록에 없는 값은 [resolvedDevice]가 무시한다. */
+    var selectedDevice by mutableStateOf<String?>(null)
+        private set
+
+    /** 폰이 보내는 대상으로 고른 기기를 저장하고 바로 반영한다(조종·도구·화면 보기·웹 조작 등이 [reachable] 을 통해 이 기기를 향한다). */
+    fun selectDevice(ctx: Context, deviceId: String?) { LinkPrefs.setSelectedDevice(ctx, deviceId); selectedDevice = deviceId }
+
+    /** 저장된 선택이 지금 등록된 기기 중 유효하면 그 id, 아니면 null(자동). 서비스가 아직 안 떠 목록이 비었으면 null(저장값은 지우지 않는다). */
+    fun resolvedDevice(): String? = app.linkbridge.core.DeviceChoice.resolve(selectedDevice, snapshot.peers.map { it.deviceId })
 
     fun setStopOnTaskRemoved(ctx: Context, on: Boolean) { LinkPrefs.setStopOnTaskRemoved(ctx, on); stopOnTaskRemoved = on }
 
@@ -240,6 +250,9 @@ object LinkRuntime {
     }
 
     /** [연결] 버튼(깨우기): 이 노트북의 재시도 간격을 건너뛰고 지금 한 번 건다. 엔진이 없으면 아무것도 하지 않는다. */
+    /** [다시 연결]: 연결을 끊고 바로 다시 건다(백오프 없음). */
+    fun reconnect(deviceId: String) { ops.execute { engine?.manager?.reconnectNow(deviceId) } }
+
     fun retryNow(deviceId: String) { ops.execute { engine?.manager?.retryNow(deviceId) } }
 
     /** 등록(페어링) 직후 알게 된 상대 주소(host:port)를 연결 후보로 넣는다. mDNS를 기다리지 않고 바로 걸어 본다. */
@@ -254,6 +267,7 @@ object LinkRuntime {
      * 엔진이 꺼져 있으면 보류로만 남긴다(이 경우 서비스는 [onPeersChanged]가 켠다).
      */
     fun unpair(app: Application, deviceId: String): UnpairOutcome {
+        if (selectedDevice?.equals(deviceId, ignoreCase = true) == true) selectDevice(app, null) // 지운 기기를 '현재 기기'로 남기지 않는다
         val e = engine
         if (e != null) return e.manager.unpair(deviceId)
         return try {
@@ -339,7 +353,11 @@ object LinkRuntime {
         return direct.firstOrNull { r -> peerFeatures(r.deviceId)?.any { it in features } == true } ?: direct.firstOrNull()
     }
 
-    fun reachable(): List<Reach> {
+    /** 지금 보낼 수 있는 노트북. [기기 변경]으로 고른 기기가 있으면 그 기기만이다(꺼져 있어도 다른 노트북으로 새지 않는다). 없으면 연결된 전부(첫 번째가 기본 대상). */
+    fun reachable(): List<Reach> = app.linkbridge.core.DeviceChoice.filter(reachableAll(), resolvedDevice()) { it.deviceId }
+
+    /** 고른 기기와 상관없이, 연결된 모든 등록 노트북(기기 고르는 목록용). */
+    fun reachableAll(): List<Reach> {
         val relayPeers = RelayRuntime.status.peers
         return snapshot.peers.mapNotNull { p ->
             when {

@@ -73,7 +73,7 @@ fun VaultCard() {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
-                "20MB를 넘는 파일은 보관하지 않아요. 큰 파일이 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 버전은 보관되지 않아요. 보관본은 암호화하지 않아요. 노트북 앱에서 폴더를 고르고 스위치를 켜야 해요.",
+                "20MB를 넘는 파일은 보관하지 않아요. 큰 파일이 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 버전은 보관되지 않아요. 노트북 쪽 보관소는 암호화(AES-256-GCM)해 저장하고, 이 폰에 쌓는 보관본은 이 앱 전용 저장 공간에 있어요(별도 암호화는 하지 않아요). 노트북 앱에서 폴더를 고르고 스위치를 켜야 해요.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
