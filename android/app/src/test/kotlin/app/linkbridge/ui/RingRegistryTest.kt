@@ -73,3 +73,47 @@ class RingRegistryTest {
         }
     }
 }
+
+/** 도구 탭 '조종 도구' 줄([ControlTools])과 조종 기능 목록([ControlFeatures])이 양방향으로 맞는지, 화면 열기 중 상태 판정이 맞는지 본다. */
+class ControlToolsTest {
+    @Test
+    fun `조종 기능 목록의 모든 항목은 조종 도구 줄이 맡거나 화면 안 전용으로 적혀 있다`() {
+        val covered = ControlTools.ALL.flatMap { it.ringIds }.toSet() + ControlTools.RING_ONLY
+        val all = ControlFeatures.ALL.map { it.id }.toSet()
+        assertEquals(emptySet(), all - covered, "줄도 화면 전용 표시도 없는 조종 기능")
+        assertEquals(emptySet(), covered - all, "ControlFeatures 에 없는 아이디를 줄이 맡고 있어요")
+    }
+
+    @Test
+    fun `한 기능을 두 줄이 맡지 않고 줄 아이디도 겹치지 않는다`() {
+        val ring = ControlTools.ALL.flatMap { it.ringIds }
+        assertEquals(ring.size, ring.toSet().size)
+        assertTrue(ring.none { it in ControlTools.RING_ONLY })
+        val ids = ControlTools.ALL.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+    }
+
+    @Test
+    fun `화면 열기가 꺼져 있으면 모두 평소 상태`() {
+        for (t in ControlTools.ALL) assertTrue(ControlTools.status(t, false) is ControlTools.Status.Normal, t.id)
+    }
+
+    @Test
+    fun `화면 열기 중에는 같은 화면 세션을 쓰는 것만 함께 쓸 수 없음으로 표시한다`() {
+        val conflict = ControlTools.ALL.filter { ControlTools.status(it, true) is ControlTools.Status.Conflict }.map { it.id }.toSet()
+        assertEquals(setOf("remote", "future", "touchpad"), conflict)
+        for (t in ControlTools.ALL) {
+            val s = ControlTools.status(t, true)
+            if (s is ControlTools.Status.Conflict) assertTrue(s.reason.startsWith("함께 쓸 수 없음"), t.id)
+            else assertTrue(s is ControlTools.Status.GoHere, t.id)
+        }
+    }
+
+    @Test
+    fun `화면 열기와 함께 쓸 수 없다고 한 줄은 링의 보기 쪽에서도 그 기능이 이동 항목이거나 없는 것과 맞는다`() {
+        // 핸드폰 마우스·미래 터치는 화면 보기 링에서 '핸드폰 마우스로 이동' 항목(세션을 끝내고 옮김)이므로 같이 쓰는 기능이 아니다.
+        val viewer = DialModel.allIds(DialModel.resolve(RingCatalog.build(RingMode.VIEWER, object : RingHost {}), DialModel.Env({ null }, true))).toSet()
+        assertTrue("touchpad" in viewer && "future" in viewer)
+        assertTrue(DialModel.ID_AIR !in viewer)
+    }
+}

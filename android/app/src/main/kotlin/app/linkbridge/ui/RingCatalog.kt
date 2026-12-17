@@ -69,6 +69,8 @@ interface RingHost {
     /** 세부 설정 화면(슬라이더·허용 카드)을 연다: "audio" / "remote" / "future". */
     fun openCards(page: String) {}
     fun openA11y() {}
+    /** 도구 탭을 연다(화면 보기 세션은 그대로 둔다). 화면 보기 링에서만 쓴다. */
+    fun openTools() {}
 }
 
 /** 링을 어느 화면에서 그리는가. */
@@ -158,6 +160,7 @@ object RingCatalog {
                     add(DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", h::leftyOn, h::toggleLefty, keepOpen = false))
                     add(DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { h.showHint() })
                 }
+                if (!pad) add(DialAction.Run("tools", "도구\n탭", "도구 탭 열기: 화면 보기는 그대로 두고, 도구 탭 맨 위 배너로 돌아와요") { h.openTools() })
                 add(DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { h.showLegend() })
             }
         }
@@ -223,6 +226,7 @@ object ControlFeatures {
         Feature("future", "미래 터치(핸드폰 마우스로 이동 포함)"),
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
         Feature("view", "노트북 화면 보기", PAD),
+        Feature("tools", "도구 탭 열기(화면 보기 유지)", setOf(RingMode.VIEWER)),
         Feature(DialModel.ID_AIR, "공중 마우스", PAD), Feature("speed", "커서·공중 마우스 속도", PAD), Feature("haptic", "클릭 진동", PAD),
         Feature("center", "커서 가운데로", PAD), Feature("air_inv", "공중 상하 반전", PAD),
         Feature("ft_sens", "미래 터치 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),

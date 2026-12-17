@@ -49,6 +49,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
         item { ScreenPerfCard() }
+        item { ScreenLockCard() }
         item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
         // 아직 못 쓰는 기능(준비 중)은 숨겨 화면을 깔끔하게 둔다.
         items(Features.all.filter { it.available }, key = { it.id }) { FeatureRow(it) }
@@ -203,6 +204,24 @@ private fun ScreenPerfCard() {
                     Text("켜면 노트북 화면을 볼 때 위쪽에 캡처·인코딩·전송·표시 시간(ms)과 프레임·크기가 한 줄로 보여요.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenPerfPrefs.setOverlay(ctx, it) })
+            }
+        }
+    }
+}
+
+/** 조종 중 화면 고정(앱 고정) 선택 항목. 기본 꺼짐. */
+@Composable
+private fun ScreenLockCard() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(app.linkbridge.link.ScreenLockPrefs.enabled(ctx)) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("조종 중 화면 고정", style = MaterialTheme.typography.titleMedium)
+                    Text("켜면 노트북 화면을 보는 동안 앱 고정으로 알림창·뒤로가기를 막아요. 주의: 다른 앱이나 [도구] 탭으로 나갈 수 없고, 폰이 잠긴 것처럼 보여요. 평소에는 꺼 두세요.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenLockPrefs.setEnabled(ctx, it) })
             }
         }
     }

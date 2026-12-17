@@ -89,13 +89,14 @@ fun ControlScreen() {
         Button(
             onClick = {
                 val t = target
-                if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
+                if (app.linkbridge.link.ScreenViewer.active) ctx.startActivity(app.linkbridge.ScreenViewerActivity.resumeIntent(ctx))
+                else if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
                 else if (viewer != null) ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, viewer.deviceId, true))
                 else if (t != null) ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, t.deviceId))
             },
-            enabled = target != null,
+            enabled = target != null || app.linkbridge.link.ScreenViewer.active,
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-        ) { Text("화면 열기", style = MaterialTheme.typography.titleLarge, maxLines = 1) }
+        ) { Text(if (app.linkbridge.link.ScreenViewer.active) "화면 열기로 돌아가기" else "화면 열기", style = MaterialTheme.typography.titleLarge, maxLines = 1) }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (others.isNotEmpty()) {

@@ -45,7 +45,9 @@ import kotlin.math.min
 /**
  * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 우측 상단 [✕ 종료] 버튼이 세션을 끝낸다.
  * 조작: 한 번 탭 = 클릭, 길게 누름 = 우클릭, 한 손가락 끌기 = 드래그, 두 손가락 위아래 = 스크롤, ⌨ 버튼 = 글자·단축키.
- * 화면을 떠나면(홈·다른 앱) 세션을 끝낸다(영상 전송이 계속 돌지 않게).
+ * 앱 고정(화면 고정)은 설정에서 켠 사람에게만 건다(기본 꺼짐, [ScreenLockPrefs]).
+ * 화면을 떠나면: 링에서 다른 조종 화면(화면 나누기·웹·명령·창 목록·세부 설정·도구 탭)으로 갈 때는 세션을 유지하고(최대 [KEEP_MS]),
+ * 홈·최근 앱 등으로 나가면 [GRACE_MS] 안에 돌아오지 않을 때 세션을 끝낸다(영상 전송이 계속 돌지 않게). 돌아오면 [도구] 탭 배너로 다시 열 수 있다.
  */
 class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private val main = Handler(Looper.getMainLooper())
@@ -63,6 +65,14 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private lateinit var kbPanel: LinearLayout
     private lateinit var dial: DialMenuView
     private var device: String? = null
+    /** 링에서 다른 화면으로 가는 중이라 onStop 에서 세션을 유지할지. */
+    private var keepOnStop = false
+    private var hintShown = false
+    private val graceEnd = Runnable {
+        if (!ended) { Toast.makeText(applicationContext, R.string.screen_bg_ended, Toast.LENGTH_LONG).show(); ScreenViewer.stop() }
+    }
+    private fun lockOn() = app.linkbridge.link.ScreenLockPrefs.enabled(this)
+    private fun releaseLock() { if (lockOn()) runCatching { stopLockTask() } }
 
     private var lastFrameAt = 0L
     private var ended = false
@@ -85,6 +95,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         val device = intent.getStringExtra(EXTRA_DEVICE)
         this.device = device
         val control = intent.getBooleanExtra(EXTRA_CONTROL, true)
+        // 돌아오기용 인텐트(세션이 이미 없어졌을 때)이거나 이미 세션이 있으면 이 화면은 곧바로 닫는다(세션은 건드리지 않는다).
+        if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         view = FrameView(this)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.screen_connecting) }
         perfText = TextView(this).apply {
@@ -101,7 +113,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             host = object : DialMenuView.Host {
                 override fun onKeys(keys: List<KeySpec>) { ScreenViewer.sendInput(keys.map { it.event() }) }
                 override fun onOpen(className: String) {
-                    app.linkbridge.ui.DialNav.go(this@ScreenViewerActivity, main, className, this@ScreenViewerActivity.device) { runCatching { stopLockTask() } }
+                    openClass(className)
                 }
             }
             setItems(buildDialItems())
@@ -124,14 +136,6 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 v.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, r - l, b - t))
             }
         }
-        // 화면 고정(앱 고정)을 켜 두면 알림창·뒤로가기/최근 앱 제스처가 막힌다. 꺼져 있으면 안내만 한다.
-        runCatching { startLockTask() }
-        main.postDelayed({
-            val am = getSystemService(android.app.ActivityManager::class.java)
-            if (!ended && am.lockTaskModeState == android.app.ActivityManager.LOCK_TASK_MODE_NONE)
-                Toast.makeText(this, R.string.screen_pin_hint, Toast.LENGTH_LONG).show()
-        }, 1_500)
-        if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         val perf = ScreenPerfPrefs.overlay(this)
         ScreenViewer.start(device, control, this, perf = perf)
@@ -145,6 +149,25 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         } else {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        main.removeCallbacks(graceEnd); keepOnStop = false
+        applyLock()
+    }
+
+    /** 설정에서 켠 사람만: 앱 고정으로 알림창·뒤로가기를 막는다. 아직 고정이 안 됐으면 한 번 안내한다. 꺼져 있으면 아무것도 하지 않는다. */
+    private fun applyLock() {
+        if (ended || duplicate || !lockOn()) return
+        runCatching { startLockTask() }
+        if (!hintShown) {
+            hintShown = true
+            main.postDelayed({
+                val am = getSystemService(android.app.ActivityManager::class.java)
+                if (!ended && am.lockTaskModeState == android.app.ActivityManager.LOCK_TASK_MODE_NONE) Toast.makeText(this, R.string.screen_pin_hint, Toast.LENGTH_LONG).show()
+            }, 1_500)
         }
     }
 
@@ -183,16 +206,18 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStop() {
         super.onStop()
-        // 앱을 떠나면 세션을 끝낸다(영상이 계속 오지 않게).
-        if (!ended) ScreenViewer.stop()
+        // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
+        if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, if (keepOnStop) KEEP_MS else GRACE_MS) }
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(watchdog); main.removeCallbacks(perfTick)
+        main.removeCallbacks(watchdog); main.removeCallbacks(perfTick); main.removeCallbacks(graceEnd)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
         if (!duplicate) {
+            // 화면이 사라졌는데 세션이 남아 있으면(화면이 시스템에 의해 닫힘 등) 끝낸다.
+            if (!ended) ScreenViewer.stop()
             ScreenViewer.detach(this)
-            runCatching { stopLockTask() }
+            releaseLock()
             // 다른 화면으로 이동 중이면(새 세션이 이미 시작됐으면) 손잡이를 다시 띄우지 않는다.
             if (!ScreenViewer.active) app.linkbridge.link.HandleOverlay.sync(this)
         }
@@ -215,10 +240,38 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             override fun toggleScroll() { view.scrollMode = !view.scrollMode }
             override fun showLegend() = dial.showLegend()
             override fun quit() = ScreenViewer.stop()
-            override fun openCards(page: String) = app.linkbridge.ui.DialNav.goIntent(this@ScreenViewerActivity, main, ControlCardsActivity.intent(this@ScreenViewerActivity, page)) { runCatching { stopLockTask() } }
+            override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
+            override fun openTools() = openKeeping(
+                Intent(this@ScreenViewerActivity, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TOOLS),
+            )
         }
         // 노트북이 받지 않는 키 조합은 뺀다. 아직 없는 화면·노트북이 안 받는 기능으로 가는 항목은 회색으로 남긴다.
         return DialModel.resolve(RingCatalog.build(RingMode.VIEWER, host), RingEnvs.env(this, device, hasGyro = false))
+    }
+
+    /**
+     * 링에서 다른 화면으로 간다. 핸드폰 마우스·화면 보기는 같은 화면 세션을 써서 한 번에 하나만 되므로 세션을 끝내고 옮기고,
+     * 그 밖의 화면(화면 나누기·창 목록·웹 조작·글과 명령)은 별도 통로를 써서 화면 보기 세션을 그대로 둔 채 그 위에 연다(돌아오면 이어짐).
+     */
+    private fun openClass(className: String) {
+        if (className == RingCatalog.CLS_PAD || className == RingCatalog.CLS_VIEW) {
+            app.linkbridge.ui.DialNav.go(this, main, className, device) { releaseLock() }
+            return
+        }
+        val dev = device
+        val intent = if (dev == null) null else DialMenuView.build(this, className, dev)
+        if (intent == null) { Toast.makeText(this, R.string.dial_open_failed, Toast.LENGTH_LONG).show(); return }
+        openKeeping(intent)
+    }
+
+    /** 화면 보기 세션을 유지한 채 [intent] 화면을 위에 연다(뒤로 가면 이 화면으로 돌아온다). */
+    private fun openKeeping(intent: Intent) {
+        releaseLock()
+        runCatching { startActivity(intent) }
+            .onSuccess { keepOnStop = true }
+            .onFailure { Toast.makeText(this, R.string.dial_open_failed, Toast.LENGTH_LONG).show(); applyLock() }
     }
 
     // ───────── 화면과 터치 ─────────
@@ -374,6 +427,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     companion object {
         const val EXTRA_DEVICE = "device"
         const val EXTRA_CONTROL = "control"
+        /** 홈·최근 앱으로 나간 뒤 이만큼 안 돌아오면 세션을 끝낸다. */
+        const val GRACE_MS = 60_000L
+        /** 링에서 도구·다른 조종 화면으로 간 뒤 이만큼 안 돌아오면 세션을 끝낸다. */
+        const val KEEP_MS = 10 * 60_000L
+        /** 이미 열려 있는 화면 보기로 돌아가는 인텐트(세션이 없으면 아무것도 하지 않고 닫힌다). */
+        fun resumeIntent(c: Context) = Intent(c, ScreenViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         @JvmOverloads fun intent(c: Context, deviceId: String, control: Boolean = true) =
             Intent(c, ScreenViewerActivity::class.java).putExtra(EXTRA_DEVICE, deviceId).putExtra(EXTRA_CONTROL, control)
     }

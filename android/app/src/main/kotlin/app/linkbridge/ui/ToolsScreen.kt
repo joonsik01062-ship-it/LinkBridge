@@ -185,6 +185,7 @@ fun ToolsScreen() {
             HubPage("도구", help = TOOLS_HELP) {
                 PhoneTimerBar()
                 LiveStrip(onOpen = { open(it) })
+                ScreenOpenBanner()
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     label = { Text("기능 찾기 (예: 지킴이, 사진, 서명)") },
@@ -192,6 +193,8 @@ fun ToolsScreen() {
                 )
                 val q = query.trim()
                 if (q.isEmpty()) {
+                    HubSectionTitle("조종 도구", "조종과 관련된 기능이에요. 줄을 누르면 바로 그 화면으로 가요. 화면 열기가 켜져 있으면 줄마다 바로 갈 수 있는지 표시돼요.")
+                    ControlToolsSection()
                     val freq = remember(pins, openEntry) { FrequentRank.pick(pins, HubPrefs.counts(ctx), 5, all.map { it.first.id }.toSet()) }
                         .mapNotNull { id -> all.firstOrNull { it.first.id == id }?.first }
                     if (freq.isNotEmpty()) {
@@ -207,8 +210,11 @@ fun ToolsScreen() {
                     }
                 } else {
                     val hits = all.filter { (e, c) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, c.title) }
+                    val ctlHit: (ControlTools.Tool) -> Boolean = { ToolFilter.matches(q, it.title, it.purpose, "조종", "조종 도구") }
+                    val ctlHits = ControlTools.ALL.count(ctlHit)
+                    if (ctlHits > 0) ControlToolsSection(ctlHit)
                     if (hits.isEmpty()) {
-                        Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
+                        if (ctlHits == 0) Text("'$q'에 맞는 기능이 없어요. 다른 낱말로 찾아 보세요.", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text("${hits.size}개 찾았어요", style = MaterialTheme.typography.titleMedium)
                         for ((e, c) in hits) ToolRow(e, onOpen = { open(e.id) }, categoryLabel = c.title, pinned = e.id in pins)
