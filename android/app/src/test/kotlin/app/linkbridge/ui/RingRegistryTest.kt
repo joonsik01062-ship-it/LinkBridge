@@ -77,6 +77,25 @@ class RingRegistryTest {
 /** 도구 탭 '조종 도구' 줄([ControlTools])과 조종 기능 목록([ControlFeatures])이 양방향으로 맞는지, 화면 열기 중 상태 판정이 맞는지 본다. */
 class ControlToolsTest {
     @Test
+    fun `화면 열기 버튼은 누른 시점의 세션 상태로 동작을 정한다`() {
+        // 세션이 켜져 있으면 돌아가기, 이미 끝났으면(낡은 값이 true였더라도) 새로 시작: 첫 클릭 먹통 방지
+        assertEquals(ControlTools.ScreenAction.RESUME, ControlTools.screenAction(true, hasViewer = true, hasPad = true))
+        assertEquals(ControlTools.ScreenAction.START_VIEWER, ControlTools.screenAction(false, hasViewer = true, hasPad = true))
+        assertEquals(ControlTools.ScreenAction.START_PAD, ControlTools.screenAction(false, hasViewer = false, hasPad = true))
+        assertEquals(ControlTools.ScreenAction.NONE, ControlTools.screenAction(false, hasViewer = false, hasPad = false))
+        assertEquals(ControlTools.ScreenAction.RESUME, ControlTools.screenAction(true, hasViewer = false, hasPad = false))
+    }
+
+    @Test
+    fun `화면 열기 버튼 글자와 활성은 세션 상태를 그대로 따른다`() {
+        assertEquals("화면 열기", ControlTools.screenButtonLabel(false))
+        assertEquals("화면 열기로 돌아가기", ControlTools.screenButtonLabel(true))
+        assertTrue(ControlTools.screenButtonEnabled(true, false))
+        assertTrue(ControlTools.screenButtonEnabled(false, true))
+        assertTrue(!ControlTools.screenButtonEnabled(false, false))
+    }
+
+    @Test
     fun `조종 기능 목록의 모든 항목은 조종 도구 줄이 맡거나 화면 안 전용으로 적혀 있다`() {
         val covered = ControlTools.ALL.flatMap { it.ringIds }.toSet() + ControlTools.RING_ONLY
         val all = ControlFeatures.ALL.map { it.id }.toSet()

@@ -1022,7 +1022,7 @@
   invoke("dev_tools_enabled").then((on) => { $("exp").hidden = !on; }).catch(() => {});
 
   const root = document.documentElement;
-  const saved = localStorage.getItem("lb-theme") || "auto";
+  const saved = localStorage.getItem("lb-theme") || "dark";
   const apply = (t) => root.setAttribute("data-theme", t);
   $("theme").value = saved;
   apply(saved);

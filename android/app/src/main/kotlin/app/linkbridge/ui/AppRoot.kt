@@ -11,6 +11,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,14 +57,21 @@ fun AppRoot() {
     }
 
     Scaffold(
+        containerColor = LB.Bg,
+        // 조종·도구 탭 공통 머리줄: 현재 노트북 · 연결 상태 · [기기 변경](1대면 [기기 추가/관리] → 연결 탭)
+        topBar = { if (tab == Tab.CONTROL || tab == Tab.TOOLS) DeviceHeader(onManage = { tab = Tab.DEVICES; inExperiment = false }) },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = LB.Surface, contentColor = LB.Text, tonalElevation = 0.dp) {
                 for (t in Tab.entries) {
                     NavigationBarItem(
                         selected = tab == t,
                         onClick = { tab = t; if (t != Tab.SETTINGS) inExperiment = false },
                         icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(stringResource(t.label)) },
+                        label = { Text(stringResource(t.label), maxLines = 1) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = LB.Accent, selectedTextColor = LB.Accent, indicatorColor = LB.AccentSoft,
+                            unselectedIconColor = LB.TextMuted, unselectedTextColor = LB.TextMuted,
+                        ),
                     )
                 }
             }

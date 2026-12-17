@@ -56,6 +56,22 @@ object ControlTools {
         class Conflict(val reason: String) : Status()
     }
 
+    /** [화면 열기] 버튼을 '누른 시점'의 세션 상태로 정하는 동작. 합성 때 읽은 낡은 값으로 정하면 세션이 이미 끝났는데 돌아가기를 보내 첫 클릭이 먹통이 된다. */
+    enum class ScreenAction { RESUME, START_VIEWER, START_PAD, NONE }
+
+    fun screenAction(activeNow: Boolean, hasViewer: Boolean, hasPad: Boolean): ScreenAction = when {
+        activeNow -> ScreenAction.RESUME
+        hasViewer -> ScreenAction.START_VIEWER
+        hasPad -> ScreenAction.START_PAD
+        else -> ScreenAction.NONE
+    }
+
+    /** 버튼 글자: 세션이 켜져 있으면 돌아가기, 아니면 화면 열기. */
+    fun screenButtonLabel(active: Boolean) = if (active) "화면 열기로 돌아가기" else "화면 열기"
+
+    /** 버튼을 누를 수 있는가: 열 수 있는 노트북이 있거나 이미 켜진 세션이 있다. */
+    fun screenButtonEnabled(active: Boolean, hasTarget: Boolean) = active || hasTarget
+
     fun status(t: Tool, viewerActive: Boolean): Status {
         if (!viewerActive) return Status.Normal
         t.conflictWithViewer?.let { return Status.Conflict(it) }

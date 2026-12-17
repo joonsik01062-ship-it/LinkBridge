@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LinkBridge 로고(다리): 두 기둥 + 늘어진 케이블 + 바닥판. 앱 안 머리줄·스플래시 공용. 색은 토큰 Accent(#4FC3B0) 하나. 소스: docs/로고.md -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="48" android:viewportHeight="48">
+    <path android:strokeColor="#4FC3B0" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M15,12 L15,35 M33,12 L33,35 M5,35 L43,35 M15,12 Q24,34 33,12 M15,12 L7,33 M33,12 L41,33" />
+</vector>

@@ -46,13 +46,13 @@ fun rememberViewerActive(): Boolean {
 fun ScreenOpenBanner() {
     val ctx = LocalContext.current
     if (!rememberViewerActive()) return
-    Card(Modifier.fillMaxWidth().clickable(role = Role.Button) { ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) }) {
+    Card(Modifier.fillMaxWidth().clickable(role = Role.Button) { if (ScreenViewer.active) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) }) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("화면 열기가 켜져 있어요", style = MaterialTheme.typography.titleMedium)
                 Text("눌러서 노트북 화면 보기로 돌아가요. 아래 '조종 도구'는 화면을 켜 둔 채 쓸 수 있는지 줄마다 표시돼요.", style = MaterialTheme.typography.bodySmall)
             }
-            FilledTonalButton(onClick = { ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text("돌아가기", maxLines = 1, softWrap = false) }
+            FilledTonalButton(onClick = { if (ScreenViewer.active) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text("돌아가기", maxLines = 1, softWrap = false) }
         }
     }
 }
@@ -71,9 +71,10 @@ private fun startScreen(ctx: Context) {
     }
 }
 
-private fun open(ctx: Context, t: ControlTools.Tool, viewerActive: Boolean) {
+private fun open(ctx: Context, t: ControlTools.Tool) {
     when (t.via) {
-        ControlTools.Via.RING -> if (viewerActive) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) else startScreen(ctx)
+        // 세션 상태는 누른 시점에 다시 읽는다(화면에 그려진 값은 최대 1초 낡을 수 있다).
+        ControlTools.Via.RING -> if (ScreenViewer.active) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) else startScreen(ctx)
         ControlTools.Via.CARDS -> ctx.startActivity(ControlCardsActivity.intent(ctx, t.target))
         ControlTools.Via.ACTIVITY -> {
             val d = directDevice()
@@ -105,7 +106,7 @@ private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
     val conflict = st as? ControlTools.Status.Conflict
     OutlinedCard(
         Modifier.fillMaxWidth().alpha(if (conflict != null) 0.55f else 1f)
-            .then(if (conflict == null) Modifier.clickable(role = Role.Button) { open(ctx, t, viewerActive) } else Modifier),
+            .then(if (conflict == null) Modifier.clickable(role = Role.Button) { open(ctx, t) } else Modifier),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -113,7 +114,7 @@ private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
                     Text(t.title, style = MaterialTheme.typography.titleMedium)
                     Text(t.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (conflict == null) FilledTonalButton(onClick = { open(ctx, t, viewerActive) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
+                if (conflict == null) FilledTonalButton(onClick = { open(ctx, t) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
                     Text(if (t.via == ControlTools.Via.RING) (if (viewerActive) "돌아가기" else "화면 열기") else "열기", maxLines = 1, softWrap = false)
                 }
             }

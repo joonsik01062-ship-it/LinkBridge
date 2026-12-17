@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 시스템 다크/라이트를 따르는 기본 테마(의존성 없이). 액션바는 Compose 화면이 직접 그리므로 끈다. -->
-    <style name="Theme.LinkBridge" parent="android:Theme.DeviceDefault.DayNight">
+    <!-- 다크 고정 테마(토큰: values/colors.xml). 액션바는 Compose 화면이 직접 그리므로 끈다. 창 배경이 네이비라 켜질 때 흰 화면이 번쩍이지 않는다. -->
+    <style name="Theme.LinkBridge" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/lb_bg</item>
+        <item name="android:colorBackground">@color/lb_bg</item>
+        <item name="android:statusBarColor">@color/lb_bg</item>
+        <item name="android:navigationBarColor">@color/lb_bg</item>
+        <item name="android:colorAccent">@color/lb_accent</item>
+        <item name="android:textColorPrimary">#E6ECF5</item>
     </style>
 
     <!-- 공유 메뉴에서 열리는 투명 창(화면이 없고 곧 끝난다. 노트북이 2대 이상일 때만 고르는 목록이 뜬다). -->

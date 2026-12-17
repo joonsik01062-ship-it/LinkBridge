@@ -19,6 +19,10 @@ object LinkPrefs {
     fun stopOnTaskRemoved(c: Context): Boolean = sp(c).getBoolean("stop_on_task_removed", STOP_ON_TASK_REMOVED_DEFAULT)
     fun setStopOnTaskRemoved(c: Context, on: Boolean) = sp(c).edit().putBoolean("stop_on_task_removed", on).apply()
 
+    /** 폰이 조종·도구를 보낼 노트북으로 고른 기기 id(비밀 아님). 없으면 자동. */
+    fun selectedDevice(c: Context): String? = sp(c).getString("selected_device", null)?.takeIf { it.isNotBlank() }
+    fun setSelectedDevice(c: Context, id: String?) = sp(c).edit().apply { if (id.isNullOrBlank()) remove("selected_device") else putString("selected_device", id) }.apply()
+
     /** 서비스가 할 일이 있는지: 등록 기기 또는 보류 UNPAIR가 있다. (키 이름은 이전 버전과 같게 둔다.) */
     fun hasPeers(c: Context): Boolean = sp(c).getBoolean("has_peers", false)
     fun setHasPeers(c: Context, v: Boolean) = sp(c).edit().putBoolean("has_peers", v).apply()

@@ -59,24 +59,14 @@ fun ControlScreen() {
     val viewer = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
     val pad = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).second }
     val target = viewer ?: pad
-    val others = if (target == null && direct != null) {
-        val f = LinkRuntime.peerFeatures(direct.deviceId).orEmpty()
-        listOf(
-            Triple("화면 나누기", LayoutMessages.FEATURE, "app.linkbridge.LayoutActivity"),
-            Triple("웹 조작", WebMessages.FEATURE, "app.linkbridge.WebControlActivity"),
-            Triple("글과 명령", CmdMessages.FEATURE, "app.linkbridge.CmdActivity"),
-        ).filter { it.second in f }
-    } else emptyList()
-
     val status = when {
-        direct != null -> "연결됨 · ${direct.name} (같은 Wi-Fi)"
-        reach.isNotEmpty() -> "인터넷으로만 연결됨 · ${reach.first().name}"
+        direct != null -> "같은 Wi-Fi로 직접 연결됨" // 노트북 이름은 위쪽 머리줄(DeviceHeader)에 있다
+        reach.isNotEmpty() -> "인터넷으로만 연결됨"
         else -> "연결된 노트북이 없어요"
     }
     val reason: String? = when {
         target != null -> null
-        direct != null && others.isEmpty() -> FeatureAvailability.offText(SCREEN_SWITCH, "조종 허용", LinkRuntime.peerPlatform(direct.deviceId)?.let { if (it == app.linkbridge.core.Platform.MACOS) "맥" else if (it == app.linkbridge.core.Platform.WINDOWS) "윈도" else "" }.orEmpty())
-        direct != null -> "화면 보기·조작은 꺼져 있어요. 노트북 앱 [조종 허용] 탭에서 '$SCREEN_SWITCH'을 켜 주세요."
+        direct != null -> FeatureAvailability.offText(SCREEN_SWITCH, "조종 허용", LinkRuntime.peerPlatform(direct.deviceId)?.let { if (it == app.linkbridge.core.Platform.MACOS) "맥" else if (it == app.linkbridge.core.Platform.WINDOWS) "윈도" else "" }.orEmpty())
         reach.isNotEmpty() -> "조종은 같은 Wi-Fi에서만 돼요. 노트북과 같은 Wi-Fi에 연결해 주세요."
         else -> "먼저 [연결] 탭에서 노트북을 연결해 주세요."
     }
@@ -86,31 +76,24 @@ fun ControlScreen() {
             Box(Modifier.size(10.dp).background(if (direct != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, CircleShape))
             Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         }
+        val viewerOn = rememberViewerActive() // 상태로 읽어 세션이 끝나면 글자·활성이 바로 돌아온다
         Button(
             onClick = {
-                val t = target
-                if (app.linkbridge.link.ScreenViewer.active) ctx.startActivity(app.linkbridge.ScreenViewerActivity.resumeIntent(ctx))
-                else if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
-                else if (viewer != null) ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, viewer.deviceId, true))
-                else if (t != null) ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, t.deviceId))
+                // 눌린 순간의 세션 상태로 정한다(낡은 값으로 돌아가기를 보내 첫 클릭이 먹통이 되지 않게).
+                when (ControlTools.screenAction(app.linkbridge.link.ScreenViewer.active, viewer != null, target != null)) {
+                    ControlTools.ScreenAction.RESUME -> ctx.startActivity(app.linkbridge.ScreenViewerActivity.resumeIntent(ctx))
+                    else -> if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
+                    else if (viewer != null) ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, viewer.deviceId, true))
+                    else target?.let { ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, it.deviceId)) }
+                }
             },
-            enabled = target != null || app.linkbridge.link.ScreenViewer.active,
+            enabled = ControlTools.screenButtonEnabled(viewerOn, target != null),
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-        ) { Text(if (app.linkbridge.link.ScreenViewer.active) "화면 열기로 돌아가기" else "화면 열기", style = MaterialTheme.typography.titleLarge, maxLines = 1) }
+        ) { Text(ControlTools.screenButtonLabel(viewerOn), style = MaterialTheme.typography.titleLarge, maxLines = 1) }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (others.isNotEmpty()) {
-            Text("지금 쓸 수 있는 조종", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((label, _, cls) in others) {
-                    OutlinedButton(onClick = {
-                        val i = direct?.let { app.linkbridge.ui.DialMenuView.build(ctx, cls, it.deviceId) }
-                        if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
-                        else if (i != null) ctx.startActivity(i)
-                    }, modifier = Modifier.minTouch()) { Text(label, maxLines = 1) }
-                }
-            }
-        }
+        // 화면 열기가 안 되는 노트북이어도 바로가기 칩은 두지 않는다. 쓸 수 있는 조종 기능은 도구 탭 '조종 도구'에 있다.
+        if (target == null && direct != null) TextButton(onClick = { AppNav.requestTools = true }, modifier = Modifier.minTouch()) { Text("도구 탭에서 쓸 수 있는 조종 기능 보기", maxLines = 2) }
         RunningBanner()
     }
 }
@@ -124,16 +107,16 @@ private fun RunningBanner() {
     val uniOn = uni.phase == app.linkbridge.link.UniInput.Phase.ACTIVE
     val audioOn = audio.phase != app.linkbridge.link.AudioCastPlayer.Phase.IDLE
     if (!uniOn && !audioOn) return
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("지금 동작 중", style = MaterialTheme.typography.titleMedium)
-            if (uniOn) {
-                Text("노트북 키보드·마우스가 이 폰을 조작하고 있어요.", style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.link.UniInput.userStop(ctx) }, modifier = Modifier.minTouch()) { Text("조작 중단") }
+    // 위험 동작을 바로 끄는 안전 기능: 한 줄 상태 배너(● 문구 + 끄기 버튼 하나)로만 둔다.
+    Card(Modifier.fillMaxWidth(), colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            if (uniOn) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("● 노트북이 이 폰을 조작 중", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                TextButton(onClick = { app.linkbridge.link.UniInput.userStop(ctx) }, modifier = Modifier.minTouch()) { Text("중단", maxLines = 1, softWrap = false) }
             }
-            if (audioOn) {
-                Text("노트북 소리를 폰으로 받는 중이에요.", style = MaterialTheme.typography.bodyMedium)
-                androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.link.AudioCastPlayer.stop() }, modifier = Modifier.minTouch()) { Text("소리 끄기") }
+            if (audioOn) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("● 노트북 소리 받는 중", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+                TextButton(onClick = { app.linkbridge.link.AudioCastPlayer.stop() }, modifier = Modifier.minTouch()) { Text("끄기", maxLines = 1, softWrap = false) }
             }
         }
     }
