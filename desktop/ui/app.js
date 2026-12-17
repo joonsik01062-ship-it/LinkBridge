@@ -371,7 +371,7 @@
     $("link-state").textContent = !info.enabled ? "꺼짐" : info.starting ? "시작하는 중…" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
     const where = os === "mac" ? "화면 위쪽 메뉴 막대" : os === "windows" ? "트레이(작업 표시줄 구석)" : "알림 영역";
     $("link-text").textContent = info.enabled
-      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. " + (info.quit_on_close !== false ? "창을 닫으면 앱도 끝나요(연결도 끊겨요). 창을 닫아도 켜 두려면 [설정]에서 바꾸세요." : "창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요.")
+      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. " + (info.quit_on_close !== false ? "창을 닫으면 앱도 끝나요(연결도 끊겨요). 창을 닫아도 켜 두려면 [설정]에서 바꾸세요." : "창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요.")
       : "꺼져 있어요. 폰을 찾지도, 이 노트북을 알리지도 않아요. 다시 켜면 자동으로 연결돼요.";
     $("link-error").hidden = !info.error || info.starting;
     $("link-error").textContent = info.error || "";

@@ -55,6 +55,7 @@ struct Fake {
     placed: Mutex<Vec<(u64, R)>>,
     supported: bool,
     open_fails: AtomicBool,
+    attention: std::sync::atomic::AtomicU32,
 }
 impl Fake {
     fn new() -> Arc<Fake> {
@@ -73,6 +74,7 @@ impl Fake {
             placed: Mutex::new(Vec::new()),
             supported: true,
             open_fails: AtomicBool::new(false),
+            attention: std::sync::atomic::AtomicU32::new(0),
         })
     }
 }
@@ -99,6 +101,9 @@ impl CapsuleOs for Fake {
     fn place(&self, id: u64, r: R) -> bool {
         lock(&self.placed).push((id, r));
         true
+    }
+    fn attention(&self) {
+        self.attention.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -531,6 +536,8 @@ fn restore_needs_one_laptop_confirmation_listing_the_urls() {
     send(&s, json!({"req": "r", "cmd": "restore", "id": id}));
     // 확인 전에는 아무것도 열리지 않고, 화면용 보기에 열 주소가 들어 있다
     assert!(lock(&f.opened).is_empty() && lock(&f.placed).is_empty());
+    // 창이 트레이에 숨어 있어도 확인 상자가 보이도록 앱 창을 꺼내 달라고 한 번 알린다
+    assert_eq!(f.attention.load(Ordering::SeqCst), 1);
     let v = s.view();
     assert_eq!(v["confirm"]["urls"].as_array().unwrap().len(), 2, "{v}");
     assert!(lock(&f.opened).is_empty());
