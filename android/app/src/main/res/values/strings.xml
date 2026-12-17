@@ -212,6 +212,8 @@
     <string name="share_pick_title">어느 노트북으로 보낼까요?</string>
     <string name="share_via_internet">%1$s (인터넷으로)</string>
     <string name="handoff_opened">노트북에서 열었어요</string>
+    <string name="handoff_moved_card">노트북으로 넘어갔어요. 이 칸은 비웠어요.</string>
+    <string name="handoff_moved">노트북으로 넘어갔어요. 폰에 남은 웹 페이지 탭은 직접 닫아 주세요.</string>
     <string name="handoff_confirm_pending">노트북에서 확인하면 열려요</string>
     <string name="handoff_dismissed">노트북에서 열지 않았어요</string>
     <string name="handoff_rejected">노트북에서 열지 못했어요</string>

@@ -14,6 +14,7 @@ pub mod docsearch;
 pub mod edge_drag;
 pub mod ext_files;
 pub mod find;
+pub mod handoff_move;
 pub mod input_gate;
 pub mod layout;
 pub mod link;

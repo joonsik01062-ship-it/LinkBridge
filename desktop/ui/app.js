@@ -600,6 +600,10 @@
     sw.disabled = false;
     sw.checked = st.enabled;
     $("handoff-state").textContent = st.enabled ? "켜짐" : "꺼짐";
+    const oa = $("handoff-openall-switch");
+    oa.disabled = false;
+    oa.checked = !!st.open_all;
+    $("handoff-openall-state").textContent = st.open_all ? "켜짐(주의)" : "꺼짐";
     $("handoff-saveerr").hidden = !st.save_error;
     // 확인 카드(모든 화면 위쪽에 보인다)
     const box = $("handoff-pending");
@@ -984,11 +988,24 @@
       $("edge-tab").textContent = !st.supported ? "" : !st.bridge_ok ? "확장과 연결할 포트를 열지 못했어요(다른 프로그램이 쓰는 중일 수 있어요)."
         : st.tab_host ? `확장 연결됨 · 지금 탭: ${st.tab_host}` : "확장 신호 없음: 확장을 설치하고 Chrome·Edge를 켜 주세요.";
       $("edge-last").textContent = st.last || "";
+      const cs = $("edge-close-switch");
+      cs.disabled = !st.supported;
+      cs.checked = !!st.close_src && st.supported;
+      $("edge-close-state").textContent = !st.supported ? "" : st.close_src ? "켜짐" : "꺼짐";
     } catch (_) { $("edge-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("edge-switch").addEventListener("change", async (e) => {
     try { await invoke("edge_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
     refreshEdge();
+  });
+  $("edge-close-switch").addEventListener("change", async (e) => {
+    try { await invoke("edge_set_close_src", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    refreshEdge();
+  });
+  $("handoff-openall-switch").addEventListener("change", async (e) => {
+    e.target.disabled = true;
+    try { await invoke("handoff_set_open_all", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    await refreshHandoff(true);
   });
   refreshEdge();
   setInterval(refreshEdge, 2000);

@@ -4,9 +4,9 @@
 //    화면 좌표를 쓰지 않으므로 창이 최소화돼 있어도 된다. chrome.debugger는 쓰지 않는다(경고 띠가 뜨기 때문).
 import {
   STATUS, res, clip, buildTabList, isProtectedUrl, mapScriptError, validateCommand, SHOT_STEPS, SHOT_B64_MAX,
-  detectBrowser, backoffMs, tokenFromFile,
+  detectBrowser, backoffMs, tokenFromFile, handoffCloseVerdict,
 } from "./core.js";
-import { pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint } from "./page.js";
+import { pageSnapshot, pageClick, pageType, pageScroll, pageClickPoint, pageDirty } from "./page.js";
 
 const PORTS = [47615, 47616, 47617];
 let port = PORTS[0];
@@ -19,7 +19,12 @@ async function report() {
   try { tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); } catch { return; }
   const t = tabs && tabs[0];
   if (!t || !t.url || !/^https?:\/\//i.test(t.url)) return;
-  const body = JSON.stringify({ url: t.url, title: t.title || "" });
+  // 탭 번호·창의 탭 수·이 확장의 번호표는 "넘기면 원래 탭 닫기"가 어느 탭인지 가리키는 데 쓴다(앱 안에서만 쓰고 저장·전송하지 않는다).
+  const o = { url: t.url, title: t.title || "" };
+  if (Number.isInteger(t.id) && t.id >= 0) o.tab_id = t.id;
+  try { o.win_tabs = (await chrome.tabs.query({ windowId: t.windowId })).length; } catch { /* 없으면 생략 */ }
+  try { o.iid = (await getIdentity()).iid; } catch { /* 없으면 생략 */ }
+  const body = JSON.stringify(o);
   for (const p of [port, ...PORTS.filter((x) => x !== port)]) {
     try {
       const r = await fetch(`http://127.0.0.1:${p}/tab`, { method: "POST", headers: { "content-type": "application/json" }, body });
@@ -229,6 +234,20 @@ async function execute(c) {
         try { await chrome.tabs.get(c.tab_id); } catch { return res(STATUS.TAB_NOT_FOUND, "탭을 찾지 못했어요."); }
         await chrome.tabs.remove(c.tab_id);
         return res(STATUS.OK);
+      }
+      case "handoff_close": {
+        // 폰이 열었다고 알린 뒤 앱이 시킨다. 닫으면 안 되는 사정이 하나라도 있으면 닫지 않고 이유만 돌려준다.
+        let t;
+        try { t = await chrome.tabs.get(c.tab_id); } catch { return res(STATUS.TAB_NOT_FOUND, "탭을 찾지 못했어요."); }
+        let sib = [];
+        try { sib = await chrome.tabs.query({ windowId: t.windowId }); } catch { sib = []; }
+        const why = handoffCloseVerdict(t, sib, a.url);
+        if (why) return res(STATUS.OK, "", { closed: false, reason: why });
+        const d = await inPage(c.tab_id, pageDirty, []);
+        if (d.status !== STATUS.OK || !d.data) return res(STATUS.OK, "", { closed: false, reason: "unchecked" });
+        if (d.data.dirty) return res(STATUS.OK, "", { closed: false, reason: "form" });
+        await chrome.tabs.remove(c.tab_id);
+        return res(STATUS.OK, "", { closed: true });
       }
       case "activate_tab": {
         let t;

@@ -281,6 +281,11 @@
           <span class="switch-label"><b>밀어서 폰으로 넘기기</b> <span id="edge-state" class="note"></span></span>
         </label>
         <details><summary>확장(웹 조작·탭 알리미) 설치 (웹 조작을 쓰려면 필수 · 끌어서 보내기만 쓰면 선택)</summary><p class="note">탭 주소는 <b>확장(웹 조작·탭 알리미)</b>(Chrome·Edge)이 알려줘요. 확장 없이도 단축키와 끌기는 돼요. 설치(한 번): 아래 [폰이 브라우저 페이지를 조작하게 허용] 카드의 <b>확장 설치하는 방법</b>을 따라 하세요(설치한 LinkBridge 폴더 안 extension/chromium 폴더).</p></details>
+        <label class="switch-row">
+          <input type="checkbox" id="edge-close-switch" role="switch" disabled>
+          <span class="switch-label"><b>넘기면 이 노트북의 원래 탭 닫기</b> <span id="edge-close-state" class="note"></span></span>
+        </label>
+        <details class="more"><summary>어떻게 닫아요?</summary><p class="note">폰이 페이지를 <b>열었다고 알려 온 뒤에만</b> 닫아요(폰이 안 열면 그대로 둬요). 탭 알리미 확장이 연결돼 있어야 하고, 그 창의 마지막 탭·고정 탭·쓰다 만 입력이 있는 탭·그사이 주소가 바뀐 탭은 닫지 않고 직접 닫으라고 알려요. 닫기 전 2~3초 틈이 있고, 닫힌 탭은 브라우저에서 Ctrl+Shift+T로 되살릴 수 있어요.</p></details>
         <p class="note"><b>단축키 Ctrl+Alt+P</b>: 브라우저를 앞에 두고 누르면 지금 보는 탭을 바로 폰으로 보내요(끌기가 안 될 때도 돼요).</p>
         <p class="note" id="edge-tab">확장 상태: 확인 중</p>
         <p class="note" id="edge-last" role="status"></p>
@@ -292,7 +297,11 @@
           <input type="checkbox" id="handoff-switch" role="switch" disabled>
           <span class="switch-label"><b>폰에서 넘긴 페이지 받기</b> <span id="handoff-state" class="note"></span></span>
         </label>
-        <details class="more"><summary>사이트 확인 규칙</summary><p class="note">처음 보는 사이트는 열기 전에 꼭 물어봐요. [이 사이트는 항상 열기]를 누른 사이트만 다음부터 바로 열려요.</p></details>
+        <details class="more"><summary>사이트 확인 규칙</summary><p class="note">처음 보는 사이트는 열기 전에 꼭 물어봐요. [이 사이트는 항상 열기]를 누른 사이트만 다음부터 바로 열려요. 아래 스위치를 켜면 처음 보는 사이트도 묻지 않고 바로 열어요(보안 연결 https의 영문 주소만. 그 밖은 계속 물어요).</p></details>
+        <label class="switch-row">
+          <input type="checkbox" id="handoff-openall-switch" role="switch" disabled>
+          <span class="switch-label"><b>처음 보는 사이트도 묻지 않고 바로 열기</b> <span id="handoff-openall-state" class="note"></span></span>
+        </label>
         <p class="note warn" id="handoff-saveerr" role="status" hidden>신뢰 사이트 목록을 파일에 저장하지 못했어요. 앱을 끄면 이번에 바꾼 내용이 사라질 수 있어요.</p>
         <h3>항상 열기로 정한 사이트</h3>
         <ul id="handoff-trusted" class="dev-list"></ul>

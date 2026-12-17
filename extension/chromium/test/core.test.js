@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isHttpUrl, isProtectedUrl, describeUrl, buildTabList, mapScriptError, validateCommand, clip, STATUS } from "../core.js";
+import { handoffCloseVerdict, isHttpUrl, isProtectedUrl, describeUrl, buildTabList, mapScriptError, validateCommand, clip, STATUS } from "../core.js";
 
 test("isHttpUrl: http/https만, 2000자 이하", () => {
   assert.ok(isHttpUrl("https://example.com/a?b=1"));
@@ -63,6 +63,10 @@ test("validateCommand: 경계값", () => {
   ok({ cmd: "type", tab_id: 1, args: { snap: 3, el: 1, text: "가".repeat(500) } });
   ok({ cmd: "scroll", tab_id: 1, args: { dir: "down", px: 10000 } });
   ok({ cmd: "navigate", tab_id: 0, args: { url: "https://a.com/" } });
+  ok({ cmd: "handoff_close", tab_id: 4, args: { url: "https://a.com/x" } });
+  no({ cmd: "handoff_close", tab_id: 4, args: { url: "javascript:1" } });
+  no({ cmd: "handoff_close", args: { url: "https://a.com/x" } });
+  no({ cmd: "handoff_close", tab_id: 4 });
   no(null);
   no({ cmd: "click", args: { snap: 3, el: 1 } }); // 탭 없음
   no({ cmd: "click", tab_id: 1, args: { snap: 3, el: 81 } });
@@ -108,4 +112,17 @@ test("tokenFromFile: 짧거나 공백이 든 암호는 버린다", () => {
   assert.equal(tokenFromFile({ token: "abcdefghjkmn pqrstuvwxyz2345" }), "");
   assert.equal(tokenFromFile(null), "");
   assert.equal(tokenFromFile({ token: 5 }), "");
+});
+
+test("handoffCloseVerdict: 주소가 같고 다른 탭이 남을 때만 닫아도 된다", () => {
+  const tab = { id: 4, url: "https://a.com/x?y=1", pinned: false };
+  const two = [tab, { id: 5 }];
+  assert.equal(handoffCloseVerdict(tab, two, "https://a.com/x?y=1"), null);
+  assert.equal(handoffCloseVerdict(tab, two, "https://a.com/x?y=1#frag"), null); // 같은 페이지 안 이동
+  assert.equal(handoffCloseVerdict(tab, two, "https://a.com/other"), "changed");
+  assert.equal(handoffCloseVerdict({ ...tab, url: "", pendingUrl: "https://a.com/x?y=1" }, two, "https://a.com/x?y=1"), null);
+  assert.equal(handoffCloseVerdict(tab, [tab], "https://a.com/x?y=1"), "last_tab");
+  assert.equal(handoffCloseVerdict(tab, [], "https://a.com/x?y=1"), "last_tab");
+  assert.equal(handoffCloseVerdict({ ...tab, pinned: true }, two, "https://a.com/x?y=1"), "pinned");
+  assert.equal(handoffCloseVerdict(null, two, "https://a.com/"), "changed");
 });
