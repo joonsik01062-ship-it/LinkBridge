@@ -109,7 +109,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setBackgroundColor(0x553949AB); contentDescription = "공중 마우스: 누르고 있는 동안 폰을 기울이면 커서가 움직여요"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                    MotionEvent.ACTION_DOWN -> { if (future.locked) toast("미래 터치가 잠겨 있어요. 위쪽 빨간 줄을 길게 눌러 풀어 주세요."); if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { air.stop(); v.setBackgroundColor(0x553949AB) }
                 }
                 true
@@ -117,13 +117,21 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
         dial = DialMenuView(this).apply {
             host = object : DialMenuView.Host {
-                override fun onKeys(keys: List<KeySpec>) { if (pad.ready) ScreenViewer.sendInput(keys.map { it.event() }) }
+                override fun onKeys(keys: List<KeySpec>) {
+                    // 연결 전·조작 권한 없음이면 보내지지 않는다: 아무 반응 없이 넘기지 말고 이유를 알린다.
+                    if (!pad.ready || !ScreenViewer.controlGranted) { toast("아직 연결 중이거나 조작이 허용되지 않아 키를 보내지 못했어요."); return }
+                    ScreenViewer.sendInput(keys.map { it.event() })
+                    Toast.makeText(this@TouchpadActivity, "보냄: " + keys.joinToString(" ") { k -> (k.mods + k.key).joinToString("+") }, Toast.LENGTH_SHORT).show()
+                }
                 override fun onOpen(className: String) {
                     setAir(false)
                     app.linkbridge.ui.DialNav.go(this@TouchpadActivity, main, className, this@TouchpadActivity.device)
                 }
             }
             rightSide = prefs.getBoolean("lefty", false)
+            // 링을 열 때 눌려 있던 끌기(마우스 버튼)·공중 마우스를 놓는다: 링이 열려 있는 동안 커서·클릭이 새지 않게.
+            onOpenChanged = { opened -> if (opened) { pad.cancelDrag(); air.stop() } }
+            onActivity = { future.keepAlive() }
             setItems(buildDialItems())
         }
         val root = FrameLayout(this).apply {
@@ -178,7 +186,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     /** 커서를 가운데로 + 폰 쪽 포인터 상태 초기화. */
     private fun centerCursor() {
         pad.resetPointer(); air.resetRemainder()
-        if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.center()))
+        if (pad.ready && ScreenViewer.controlGranted) ScreenViewer.sendInput(listOf(ScreenMessages.center())) else toast("아직 연결 중이라 커서를 옮기지 못했어요.")
     }
 
     private fun cycleSpeed() {

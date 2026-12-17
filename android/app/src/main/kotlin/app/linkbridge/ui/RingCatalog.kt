@@ -160,7 +160,7 @@ object RingCatalog {
             buildList {
                 if (pad) {
                     add(DialAction.Toggle("rotate", { "화면\n돌리기" }, "화면 가로·세로 바꾸기", { false }, h::rotate, keepOpen = false))
-                    add(DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", h::leftyOn, h::toggleLefty, keepOpen = false))
+                    add(DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", h::leftyOn, h::toggleLefty, keepOpen = true))
                     add(DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { h.showHint() })
                 }
                 if (!pad) add(DialAction.Toggle("quality", { "화질\n" + h.qualityLabel() }, "화면 보기 화질 바꾸기(빠르게→균형→선명하게). 다음에 화면 보기를 시작할 때부터 적용돼요", { false }, h::cycleQuality))
@@ -185,7 +185,7 @@ object RingCatalog {
 
     /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */
     fun futureItems(h: RingHost): List<DialAction> = buildList {
-        add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = false))
+        add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = true))
         if (h.futureOn()) {
             add(DialAction.Toggle("ft_sens", { "민감도\n" + h.sensLabel() }, "미래 터치 민감도 바꾸기 (1~5)", { false }, h::cycleSens))
             if (h.hasAccel()) {
@@ -196,7 +196,7 @@ object RingCatalog {
             add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
             add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
             add(DialAction.Run("ft_more", "세부\n설정", "민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기") { h.openCards("future") })
-            if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "카메라 손 움직임(간이, 손가락 인식 아님): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = false))
+            if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "카메라 손 움직임(간이, 손가락 인식 아님): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = true))
         }
     }
 }

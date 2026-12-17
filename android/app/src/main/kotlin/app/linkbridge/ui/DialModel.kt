@@ -190,6 +190,37 @@ object DialModel {
     /** 묶음 안의 말단(실제로 실행되는) 항목 수. */
     fun leafCount(list: List<DialAction>): Int = list.sumOf { a -> if (a is DialAction.Group) leafCount(a.children()) else 1 }
 
+
+    /** 눌러도 링 안에서 끝나는 일회성 동작(키 보내기·커서 가운데·기울기 맞추기·넘기기 허용/거절): '동작 후 링 유지'를 켜면 닫지 않는다. 화면을 가리는 안내·이동·종료는 해당 없음. */
+    fun keepableByPref(a: DialAction): Boolean = a is DialAction.Keys || a.id in KEEPABLE_RUN
+
+    private val KEEPABLE_RUN = setOf("center", "ft_cal", "uni_yes", "uni_no")
+
+    /** 즐겨찾기를 앞으로 보낸다(안 겹치는 순서는 그대로). 묶음 안의 [위로] 는 늘 맨 앞. */
+    fun orderFavorites(list: List<DialAction>, favs: Set<String>): List<DialAction> {
+        if (favs.isEmpty()) return list
+        val back = list.filter { it is DialAction.Back }
+        val rest = list.filter { it !is DialAction.Back }
+        return back + rest.filter { it.id in favs } + rest.filter { it.id !in favs }
+    }
+
+    /** 즐겨찾기 켜고 끄기. */
+    fun toggleFav(favs: Set<String>, id: String): Set<String> = if (id in favs) favs - id else favs + id
+
+    /** 점 (x, y) 가 링 띠(항목이 늘어선 호) 위인가. [slackPx] 는 띠 두께 여유. 오른쪽 배치는 거울이다. */
+    fun onRingBand(x: Float, y: Float, cx: Float, cy: Float, radius: Float, itemPx: Float, slackPx: Float, stepDeg: Float, rightSide: Boolean): Boolean {
+        val r = kotlin.math.hypot(x - cx, y - cy)
+        if (kotlin.math.abs(r - radius) > itemPx / 2f + slackPx) return false
+        val ringAngle = screenAngle(angleDeg(x, y, cx, cy), rightSide) // 거울 변환은 자기 자신의 역변환이다
+        return kotlin.math.abs(ringAngle) <= SPAN_DEG / 2f + stepDeg
+    }
+
+    /**
+     * 손가락을 뗐을 때 "링 밖을 눌렀다"로 보고 닫을지: 거의 안 움직인 탭([movedPx] ≤ 2×[slopPx])이고 링 띠 위가 아닐 때만.
+     * (돌릴 수 없는 짧은 목록에서 끌었다 떼거나, 띠의 빈틈을 눌렀다고 닫히지 않는다.)
+     */
+    fun tapOutsideCloses(movedPx: Float, slopPx: Float, onBand: Boolean): Boolean = movedPx <= slopPx * 2f && !onBand
+
     /** 올림 나눗셈(링 총 각도 계산 등에 쓴다). */
     fun ceilDiv(a: Int, b: Int): Int = ceil(a.toFloat() / b).toInt()
 }

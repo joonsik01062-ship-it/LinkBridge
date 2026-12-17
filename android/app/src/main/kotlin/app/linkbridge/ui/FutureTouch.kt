@@ -181,6 +181,9 @@ class FutureTouch(
 
     fun calibrate() = apply(engine.calibrate())
 
+    /** 링을 쓰는 동안은 1분 무조작 자동 잠김을 늦춘다(링이 열려 있으면 터치패드가 터치를 못 받아 잠겨 버리던 것). */
+    fun keepAlive() = engine.keepAlive(SystemClock.uptimeMillis())
+
     fun showLegend() { updateLegend(); legend.visibility = View.VISIBLE }
 
     /** 터치패드가 받은 모든 터치를 먼저 여기로 넘긴다(소비하지 않는다). */

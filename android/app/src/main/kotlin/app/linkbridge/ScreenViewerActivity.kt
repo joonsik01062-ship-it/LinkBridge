@@ -116,7 +116,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         kbPanel = KeyboardPanel.build(this)
         dial = DialMenuView(this).apply {
             host = object : DialMenuView.Host {
-                override fun onKeys(keys: List<KeySpec>) { ScreenViewer.sendInput(keys.map { it.event() }) }
+                override fun onKeys(keys: List<KeySpec>) {
+                    // 연결 전·보기 전용(조작 거절)이면 보내지지 않는다: 이유를 알린다.
+                    if (!ScreenViewer.controlGranted) { Toast.makeText(this@ScreenViewerActivity, "아직 연결 중이거나 보기 전용이라 키를 보내지 못했어요.", Toast.LENGTH_SHORT).show(); return }
+                    ScreenViewer.sendInput(keys.map { it.event() })
+                    Toast.makeText(this@ScreenViewerActivity, "보냄: " + keys.joinToString(" ") { k -> (k.mods + k.key).joinToString("+") }, Toast.LENGTH_SHORT).show()
+                }
                 override fun onOpen(className: String) {
                     openClass(className)
                 }
