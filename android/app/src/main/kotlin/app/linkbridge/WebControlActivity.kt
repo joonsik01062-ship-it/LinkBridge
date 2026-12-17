@@ -118,7 +118,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
                 // 탭 응답 실패의 이유는 아래 오류 카드 한 곳에만 보인다(위·카드·아래·토스트에 같은 문장이 겹치지 않게). 연결 끊김 계열만 아래 상태 줄.
                 if (WebMessages.errorShownInCard(r.status)) outcome = null
                 else {
-                    val txt = WebMessages.statusText(r.status, r.message, r.why)
+                    val txt = WebMessages.statusText(r.status, r.message, r.why, r.whyDetail)
                     outcome = Outcome(txt, false) { refreshTabs() }
                     if (!quiet) toast(txt)
                 }
@@ -135,7 +135,7 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
         val req = WebMessages.newReq()
         WebControlClient.command(device, req, cmd, body(req)) { r ->
             busy = false
-            val txt = WebMessages.statusText(r.status, r.message, r.why)
+            val txt = WebMessages.statusText(r.status, r.message, r.why, r.whyDetail)
             val extra = if (r.ok && r.message != null && cmd == "scroll") " ${r.message}" else ""
             val shown = "$label: $txt$extra" + if (!r.ok && WebMessages.maybeExecuted(r.status) && cmd in changing) " 이미 실행됐을 수 있어요. 목록을 새로 불러와 확인해 주세요." else ""
             outcome = Outcome(shown, r.ok, if (!r.ok && WebMessages.retryable(r.status) && !(WebMessages.maybeExecuted(r.status) && cmd in changing)) ({ run(label, body, cmd, after) }) else null)
@@ -277,7 +277,7 @@ private fun TabsPane(
         if (bad != null) item(key = "err") {
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(WebMessages.statusText(bad.status, bad.message, bad.why), style = MaterialTheme.typography.bodyMedium)
+                    Text(WebMessages.statusText(bad.status, bad.message, bad.why, bad.whyDetail), style = MaterialTheme.typography.bodyMedium)
                     // 노트북이 이미 전용 창을 여는 중이면 [전용 창에서 열기]는 숨긴다(자동으로 이어진다). 진짜로 못 여는 이유(브라우저 없음)에도 숨긴다.
                     val canDedicated = bad.enabled && WebMessages.canOpenDedicated(bad) && bad.why !in setOf("cdp_starting", "cdp_no_browser")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

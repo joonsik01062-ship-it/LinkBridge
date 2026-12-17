@@ -129,6 +129,10 @@ object WebMessages {
     data class TabsReply(
         val req: String, val status: String, val message: String?, val enabled: Boolean, val extension: Boolean, val tabs: List<Tab>,
         val why: String = "", val dedicated: Boolean = false, val backends: Backends? = null,
+        /** 전용 창을 못 열었거나 여는 중일 때 노트북이 알려 주는 구체적 이유·진행 안내(옛 노트북은 빈 문자열). */
+        val whyDetail: String = "",
+        /** 전용 창이 떠 있을 때의 방식: `normal`(창 있음)·`headless`(창 없는 모드), 모르면 빈 문자열. */
+        val dedicatedMode: String = "",
     )
 
     /** WEB_RESULT. 명령에 따라 [snapshot]·[newTabId]·[shot] 중 하나가 채워질 수 있다. */
@@ -136,6 +140,7 @@ object WebMessages {
         val req: String, val cmd: String, val status: String, val message: String?, val enabled: Boolean, val extension: Boolean,
         val snapshot: Snapshot?, val newTabId: Long?, val shot: Shot?,
         val why: String = "", val dedicated: Boolean = false,
+        val whyDetail: String = "", val dedicatedMode: String = "",
     ) {
         val ok get() = status == "ok"
     }
@@ -157,6 +162,7 @@ object WebMessages {
         TabsReply(
             str(o, "req") ?: return null, str(o, "status") ?: return null, str(o, "message"), bool(o, "enabled"), bool(o, "extension"), tabs,
             str(o, "why").orEmpty(), bool(o, "dedicated"), parseBackends(o["backends"] as? Json.Obj),
+            cleanDetail(str(o, "why_detail")), str(o, "dedicated_mode").orEmpty().take(16),
         )
     }.getOrNull()
 
@@ -179,8 +185,12 @@ object WebMessages {
         Result(
             str(o, "req") ?: return null, cmd, str(o, "status") ?: return null, str(o, "message"), bool(o, "enabled"), bool(o, "extension"),
             snap, newTab, shot, str(o, "why").orEmpty(), bool(o, "dedicated"),
+            cleanDetail(str(o, "why_detail")), str(o, "dedicated_mode").orEmpty().take(16),
         )
     }.getOrNull()
+
+    /** 노트북이 보낸 이유 문장을 화면용으로: 줄바꿈·제어문자를 없애고 200자까지. */
+    fun cleanDetail(d: String?): String = d.orEmpty().filter { !it.isISOControl() }.trim().take(200)
 
     private fun parseSnapshot(d: Json.Obj): Snapshot {
         val els = (d["elements"] as? Json.Arr)?.items.orEmpty().mapNotNull { j ->
@@ -224,9 +234,25 @@ object WebMessages {
         else -> ""
     }
 
+    /**
+     * 이유 코드 안내에 노트북이 알려 준 구체적 이유([detail])를 붙인다.
+     * 전용 창을 못 연 경우(`cdp_failed`)는 "이유: …" 한 줄과, 노트북이 이미 여러 방법을 자동으로 시도했다는 안내(같은 [다시 시도]만 반복하지 않게)를 준다.
+     * 여는 중(`cdp_starting`)이면 "(새 프로필로 다시 여는 중이에요.)" 같은 진행 안내를 덧붙인다. 이유가 없으면(옛 노트북) 기본 안내.
+     */
+    fun whyTextWith(why: String, detail: String): String {
+        val base = whyText(why)
+        val d = cleanDetail(detail)
+        if (base.isEmpty() || d.isEmpty()) return base
+        return when (why) {
+            "cdp_failed" -> "전용 창을 열지 못했어요.\n이유: $d\n노트북이 새 프로필·다른 브라우저·창 없는 모드까지 자동으로 시도했어요. 노트북의 크롬·엣지 창을 모두 닫고 [다시 시도]를 눌러 보세요. 그래도 안 되면 위 ‘이유’ 문장을 알려 주세요."
+            "cdp_starting" -> "$base ($d)"
+            else -> base
+        }
+    }
+
     /** 결과 상태 + 이유 코드 -> 폰 화면에 보일 한 줄. 이유 코드가 있으면 그 안내를 우선한다(실패일 때만). */
-    fun statusText(status: String, message: String?, why: String): String {
-        if (status != "ok" && why.isNotEmpty()) whyText(why).takeIf { it.isNotEmpty() }?.let { return it }
+    fun statusText(status: String, message: String?, why: String, whyDetail: String = ""): String {
+        if (status != "ok" && why.isNotEmpty()) whyTextWith(why, whyDetail).takeIf { it.isNotEmpty() }?.let { return it }
         return statusText(status, message)
     }
 
@@ -274,7 +300,7 @@ object WebMessages {
         r == null -> "확인하는 중…"
         !r.enabled -> whyText("switch_off")
         r.dedicated || r.extension -> connectedText(r)
-        else -> whyText(r.why).ifEmpty { whyText("ext_never") }
+        else -> whyTextWith(r.why, r.whyDetail).ifEmpty { whyText("ext_never") }
     }
 
     /**
@@ -293,7 +319,10 @@ object WebMessages {
     /** 연결돼 있을 때의 한 줄: "연결됨 · 확장: Edge 1개 · 전용 창 켜짐". */
     fun connectedText(r: TabsReply): String {
         val b = r.backends
-        if (r.dedicated && !r.extension && (b == null || b.extConnected == 0)) return "전용 창으로 연결됨 (로그인이 필요한 사이트는 그 창에서 한 번 로그인해요)"
+        if (r.dedicated && !r.extension && (b == null || b.extConnected == 0)) {
+            if (r.dedicatedMode == "headless") return "전용 창으로 연결됨 (창 없는 모드: 일반 창이 안 떠서 자동으로 바꿨어요. 화면 사진은 볼 수 있어요)"
+            return "전용 창으로 연결됨 (로그인이 필요한 사이트는 그 창에서 한 번 로그인해요)"
+        }
         val parts = mutableListOf<String>()
         if (b != null && b.extConnected > 0) {
             parts += "확장 연결됨(" + b.ext.filter { it.connected }.joinToString(", ") { it.name } + ")"

@@ -252,6 +252,10 @@ pub struct WebView {
     pub status_line: String,
     /// 연결이 안 될 때의 이유 코드(`why_code`), 연결돼 있으면 빈 문자열.
     pub why: String,
+    /// 전용 창을 못 열었거나 여는 중일 때의 구체적 이유·진행 안내(한 문장, 없으면 빈 문자열).
+    pub dedicated_detail: String,
+    /// 전용 창이 떠 있을 때 `normal`(창 있음)·`headless`(창 없는 모드), 아니면 빈 문자열.
+    pub dedicated_mode: String,
 }
 
 pub struct WebControlService {
@@ -571,6 +575,8 @@ impl WebControlService {
                 .as_ref()
                 .map(|c| c.browser.clone())
                 .unwrap_or_default(),
+            dedicated_detail: cdp_detail(&st),
+            dedicated_mode: st.cdp.as_ref().map_or("", |c| c.mode).to_string(),
             browsers: st.browsers,
             why: why.to_string(),
         }
@@ -725,10 +731,36 @@ impl WebControlService {
     }
 }
 
+/// 전용 창의 구체적 이유(실패 사유) 또는 진행 안내(재시도 중). 한 문장, 200자까지.
+fn cdp_detail(st: &BridgeStatus) -> String {
+    let Some(c) = st.cdp.as_ref() else {
+        return String::new();
+    };
+    let t = match c.state {
+        "failed" => &c.error,
+        "starting" => &c.note,
+        _ => return String::new(),
+    };
+    clip(
+        &t.chars().filter(|ch| !ch.is_control()).collect::<String>(),
+        200,
+    )
+}
+
 /// 응답에 이유 코드(`why`)·길별 상태(`dedicated`, `backends`)를 덧붙인다(모두 추가 필드: 모르는 폰은 무시한다).
 fn decorate(m: &mut Value, why: &str, st: &BridgeStatus) {
     if !why.is_empty() {
         m["why"] = why.into();
+    }
+    // 전용 창을 못 열었거나 여는 중이면 구체적 이유(선택 필드: 옛 폰은 무시한다)
+    if matches!(why, "cdp_failed" | "cdp_starting") {
+        let d = cdp_detail(st);
+        if !d.is_empty() {
+            m["why_detail"] = d.into();
+        }
+    }
+    if let Some(c) = st.cdp.as_ref().filter(|c| !c.mode.is_empty()) {
+        m["dedicated_mode"] = c.mode.into();
     }
     m["dedicated"] = st.cdp_running().into();
     m["backends"] = json!({
@@ -1276,6 +1308,8 @@ mod tests {
                 allowed: true,
                 browser: String::new(),
                 error: String::new(),
+                note: String::new(),
+                mode: "",
             });
             st
         };
@@ -1346,6 +1380,62 @@ mod tests {
         assert_eq!(r["status"], "ok");
         assert!(r.get("why").is_none());
         assert_eq!(r["backends"]["ext"][0]["browser"], "chrome");
+    }
+
+    /// 전용 창을 못 열면 그 구체적 이유 문장이, 재시도 중이면 진행 안내가, 창 없는 모드면 방식이 추가 필드로 간다(없던 값은 안 붙는다).
+    #[test]
+    fn dedicated_failure_reason_and_mode_ride_along_as_optional_fields() {
+        let with = |state: &'static str, error: &str, note: &str, mode: &'static str| {
+            let mut st = status(ExtDiag::NeverSeen, Some(vec!["edge"]), 0);
+            st.cdp = Some(CdpView {
+                state,
+                allowed: true,
+                browser: String::new(),
+                error: error.into(),
+                note: note.into(),
+                mode,
+            });
+            st
+        };
+        let st = with(
+            "failed",
+            "Edge: 바로 꺼짐(코드 0) · Edge 새 프로필: 준비 시간 초과",
+            "",
+            "",
+        );
+        let mut m = json!({});
+        decorate(&mut m, "cdp_failed", &st);
+        assert_eq!(
+            m["why_detail"],
+            "Edge: 바로 꺼짐(코드 0) · Edge 새 프로필: 준비 시간 초과"
+        );
+        assert!(m.get("dedicated_mode").is_none());
+        // 재시도 중
+        let st = with("starting", "", "새 프로필로 다시 여는 중이에요.", "");
+        let mut m = json!({});
+        decorate(&mut m, "cdp_starting", &st);
+        assert_eq!(m["why_detail"], "새 프로필로 다시 여는 중이에요.");
+        // 다른 이유에는 붙이지 않는다
+        let mut m = json!({});
+        decorate(&mut m, "no_tab", &with("failed", "x", "", ""));
+        assert!(m.get("why_detail").is_none());
+        // 창 없는 모드로 떠 있음
+        let st = with("running", "", "", "headless");
+        let mut m = json!({});
+        decorate(&mut m, "", &st);
+        assert_eq!(m["dedicated_mode"], "headless");
+        assert!(m.get("why_detail").is_none());
+        // 아주 긴 이유는 잘린다
+        let long = "가".repeat(500);
+        let st = with("failed", &long, "", "");
+        assert!(cdp_detail(&st).chars().count() <= 200);
+        // 노트북 화면용 상태에도 같은 문장
+        let (s, _, _) = svc(true, false, Err(BridgeError::NoExtension));
+        let v = s.view();
+        assert_eq!(
+            (v.dedicated_detail.as_str(), v.dedicated_mode.as_str()),
+            ("", "")
+        );
     }
 
     #[test]

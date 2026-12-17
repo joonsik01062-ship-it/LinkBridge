@@ -81,6 +81,10 @@ pub struct WebState {
     /// 전용 창(CDP): off · stopped · running · no_browser · failed.
     pub dedicated: String,
     pub dedicated_browser: String,
+    /// 전용 창을 못 열었거나 여는 중일 때의 구체적 이유·진행 안내(한 문장).
+    pub dedicated_detail: String,
+    /// 떠 있을 때 `normal`(창 있음) · `headless`(창 없는 모드).
+    pub dedicated_mode: String,
     pub cdp_enabled: bool,
     /// 연결 안 될 때의 이유 코드(규격 2.10 `why`), 연결돼 있으면 빈 문자열.
     pub why: String,
@@ -101,6 +105,8 @@ pub fn web_state(app: tauri::State<PairApp>) -> WebState {
         browsers: v.browsers,
         dedicated: v.dedicated,
         dedicated_browser: v.dedicated_browser,
+        dedicated_detail: v.dedicated_detail,
+        dedicated_mode: v.dedicated_mode,
         cdp_enabled: app.web_cdp.allowed(),
         why: v.why,
         ext_folder: ext_dir_of(&app).display().to_string(),
@@ -136,6 +142,11 @@ pub fn web_cdp_show(app: tauri::State<PairApp>, visible: bool) -> Result<(), Str
     let r = app.web_cdp.set_window_visible(visible);
     if r.get("status").and_then(|s| s.as_str()) == Some("ok") {
         Ok(())
+    } else if r.get("status").and_then(|s| s.as_str()) == Some("unsupported") {
+        Err(
+            "창 없는 모드로 열려 있어서 창을 보일 수 없어요. 화면 사진은 폰에서 볼 수 있어요."
+                .into(),
+        )
     } else {
         Err("전용 창이 떠 있지 않아요. 먼저 [전용 창 열기]를 눌러 주세요.".into())
     }
