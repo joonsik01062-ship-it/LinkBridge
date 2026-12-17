@@ -420,6 +420,7 @@
     <string name="screenview_not_allowed">노트북은 연결돼 있어요. 노트북 앱에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요. 켠 뒤에도 안 되면 노트북·폰 앱을 다시 열어 연결을 새로 맺어 주세요.</string>
     <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
+    <string name="screen_bg_ended">화면 보기를 떠나 있어서 연결을 끝냈어요.</string>
     <string name="screen_request_channel">화면 공유 요청</string>
     <string name="screen_request_title">노트북이 폰 화면 보기를 요청했어요</string>
     <string name="screen_request_text">눌러서 화면 공유를 허용하거나 거절하세요</string>

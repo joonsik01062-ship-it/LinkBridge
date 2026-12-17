@@ -30,6 +30,11 @@ private enum class Tab(val label: Int, val icon: ImageVector) {
     SETTINGS(R.string.tab_settings, Icons.Filled.Settings),
 }
 
+/** 다른 화면(화면 보기 링 등)이 앱의 탭을 바꿔 달라고 요청하는 곳. */
+object AppNav {
+    var requestTools by mutableStateOf(false)
+}
+
 /** 하단 탭 4개(연결 / 조종 / 도구 / 설정). 실험 화면은 설정 탭 안에서 연다. */
 @Composable
 fun AppRoot() {
@@ -39,6 +44,9 @@ fun AppRoot() {
     // 입력 칸과 결과 로그는 탭을 옮겨도 남도록 여기서 들고 있는다(서버·광고는 화면을 나가면 꺼진다).
     val exp = rememberSaveable(saver = ExperimentState.Saver) { ExperimentState() }
 
+    androidx.compose.runtime.LaunchedEffect(AppNav.requestTools) {
+        if (AppNav.requestTools) { tab = Tab.TOOLS; inExperiment = false; inBattery = false; AppNav.requestTools = false }
+    }
     BackHandler(enabled = inExperiment) { inExperiment = false }
 
     if (inBattery) {
