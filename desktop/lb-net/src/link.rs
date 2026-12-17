@@ -2236,11 +2236,25 @@ fn session_main(
     let mut pings = PingLimiter::default();
     // 상대가 "요청 번호가 이미 쓰였다"(1007)로 우리 프레임을 거절한 횟수(이 연결).
     let mut rid_rejected = 0u32;
+    // 차례를 미룬 영상·소리 데이터 명령(들어온 순서).
+    let mut held_data: std::collections::VecDeque<Cmd> = std::collections::VecDeque::new();
     loop {
         if sh.stop.load(Ordering::Relaxed) {
             return End::Stopped;
         }
-        while let Ok(cmd) = rx.try_recv() {
+        // 영상 장은 같은 차례에 온 커서·제어 메시지보다 뒤로 미룬다(큰 장을 쓰는 동안 그 메시지가 기다리지 않게). 차례마다 영상 장은 하나만 쓴다.
+        let mut batch: Vec<Cmd> = Vec::new();
+        while let Ok(c) = rx.try_recv() {
+            if matches!(c, Cmd::SendData(..)) {
+                held_data.push_back(c);
+            } else {
+                batch.push(c);
+            }
+        }
+        if let Some(d) = held_data.pop_front() {
+            batch.push(d);
+        }
+        for cmd in batch {
             match cmd {
                 Cmd::Close(e) => return e,
                 Cmd::Send(mt, m) => {

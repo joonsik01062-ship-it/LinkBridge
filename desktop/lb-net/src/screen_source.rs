@@ -411,6 +411,7 @@ impl ScreenSourceService {
 
     /// 커서 위치·모양을 영상과 따로 초당 최대 120번 보낸다(바뀔 때만). 영상 압축·전송에 막히지 않는 별도 스레드다.
     fn cursor_loop(&self, device: &str, sid: &str, stop: &AtomicBool, in_ack: &AtomicU64) {
+        let _timer = lb_os::TimerRes::begin();
         let mut th = CursorThrottle::new();
         let mut sent_ack = 0u64;
         while !stop.load(Ordering::Relaxed) {
@@ -457,6 +458,8 @@ impl ScreenSourceService {
         params: Params,
     ) {
         let sid = uuid_to_string(&id);
+        // 윈도 타이머 해상도를 1ms로(기본 15.6ms면 캡처 박자가 계단처럼 끊긴다). 이 함수가 끝나면 원래대로.
+        let _timer = lb_os::TimerRes::begin();
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
         // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
         let (tx, rx) = std::sync::mpsc::sync_channel::<Staged>(0);
@@ -464,9 +467,11 @@ impl ScreenSourceService {
         let scale_pct = AtomicU64::new(100);
         // 멎은 뒤 선명한 장을 마지막으로 보낸 때의 화면 번호(캡처 스레드가 최신 화면과 비교한다). 없으면 u64::MAX.
         let sharp_gen = AtomicU64::new(u64::MAX);
+        // 캡처 쪽이 가장 최근에 읽은 화면의 번호: 선명한 한 장을 압축하는 사이 화면이 또 바뀌었으면 그 장은 보내지 않는다(큰 장이 커서 메시지를 막는 것 방지).
+        let cur_gen = AtomicU64::new(0);
         std::thread::scope(|sc| {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
-            let (scale_pct, sid, sharp_gen) = (&scale_pct, &sid, &sharp_gen);
+            let (scale_pct, sid, sharp_gen, cur_gen) = (&scale_pct, &sid, &sharp_gen, &cur_gen);
             let touched2 = touched.clone();
             sc.spawn(move || {
                 let touched = touched2;
@@ -581,7 +586,7 @@ impl ScreenSourceService {
                                     calm = 0;
                                 }
                             }
-                            let Ok(j) = codec::encode_within_c(
+                            let Ok(mut j) = codec::encode_within_c(
                                 &rgb,
                                 st.dims.0,
                                 st.dims.1,
@@ -591,13 +596,26 @@ impl ScreenSourceService {
                             ) else {
                                 continue;
                             };
-                            // 크기 기준 조절: 목표보다 크면 바로 낮추고, 많이 작으면 천천히 올린다.
-                            if j.len() > target + target / 4 {
-                                q = q.saturating_sub(8).max(30);
-                                calm = 0;
-                            } else if j.len() < target / 2 && q < params.q_move {
-                                q = (q + 2).min(params.q_move);
+                            // 목표의 3배를 넘는 장은 그대로 쓰면 그 뒤의 커서·조작 응답이 수십 ms 막힌다: 한 번만 낮춰 다시 압축한다(압축은 1080p에서 ~15ms).
+                            if j.len() >= target * 3 {
+                                q = screen_quality::adapt_quality(q, j.len(), target, params.q_move);
+                                if let Ok(j2) = codec::encode_within_c(
+                                    &rgb,
+                                    st.dims.0,
+                                    st.dims.1,
+                                    q,
+                                    BODY_LIMIT,
+                                    params.move_chroma,
+                                ) {
+                                    j = j2;
+                                }
                             }
+                            // 크기 기준 조절: 목표보다 크면 크기 비율만큼 바로 낮추고, 많이 작으면 천천히 올린다.
+                            let nq = screen_quality::adapt_quality(q, j.len(), target, params.q_move);
+                            if nq < q {
+                                calm = 0;
+                            }
+                            q = nq;
                             (j, q)
                         }
                     };
@@ -610,6 +628,9 @@ impl ScreenSourceService {
                         motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
                         motion.observe(changed != Some(false), jpeg.len(), target);
                         scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
+                    }
+                    if mode == Mode::Sharp && cur_gen.load(Ordering::Acquire) != st.gen {
+                        continue;
                     }
                     let Some(body) = codec::pack(
                         id,
@@ -693,6 +714,7 @@ impl ScreenSourceService {
                         let gap = last_change.elapsed().as_millis() as u64;
                         last_change = Instant::now();
                         gen += 1;
+                        cur_gen.store(gen, Ordering::Release);
                         (b, changed, screen_quality::classify_new(gap))
                     }
                     None => {

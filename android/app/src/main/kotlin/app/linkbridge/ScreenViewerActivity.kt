@@ -346,6 +346,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                     // 손가락을 뗀 뒤 예측을 놓는 때에 한 번 더 그린다.
                     if (p.local) postInvalidateDelayed(ScreenPerf.CursorPredictor.HOLD_MS + 20)
                 }
+                // 보간 중이면(표본 사이를 따라가는 동안) 다음 화면 갱신에도 다시 그린다: 표본 도착 때만 그리면 120Hz 표본도 60Hz·끊김으로 보인다.
+                if (ScreenViewer.cursor.animating(SystemClock.elapsedRealtime())) postInvalidateOnAnimation()
             }
         }
 

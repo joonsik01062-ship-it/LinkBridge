@@ -65,7 +65,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     private var ended = false
     private var duplicate = false
-    private val speeds = floatArrayOf(0.7f, 1.0f, 1.5f, 2.2f, 3.2f)
+    /** 감도 단계(0.5~4.0, 정밀~빠름): 느린 손놀림은 이 값 그대로 1:1에 가깝고, 빠른 손놀림만 [app.linkbridge.core.PadMotion] 곡선으로 더 간다. */
+    private val speeds = app.linkbridge.core.PadMotion.SPEEDS
+    /** 저장된 감도 단계(새 단계표라 키를 새로 쓴다; 옛 `speed` 값은 읽지 않는다). */
+    private fun speedIdx() = prefs.getInt("speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED).coerceIn(0, speeds.size - 1)
     private val prefs by lazy { getSharedPreferences("touchpad", Context.MODE_PRIVATE) }
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -76,7 +79,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         val device = intent.getStringExtra(EXTRA_DEVICE)
         this.device = device
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-        pad = PadView(this).apply { gain = speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)]; hapticOn = prefs.getBoolean("haptic", true) }
+        pad = PadView(this).apply { gain = speeds[speedIdx()]; hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
             if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
         }.apply { hapticOn = pad.hapticOn }
@@ -182,8 +185,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
 
     private fun cycleSpeed() {
-        val i = (prefs.getInt("speed", 2) + 1) % speeds.size
-        prefs.edit().putInt("speed", i).apply(); pad.gain = speeds[i]; air.gain = speeds[i]
+        val i = (speedIdx() + 1) % speeds.size
+        prefs.edit().putInt("speed2", i).apply(); pad.gain = speeds[i]; air.gain = speeds[i]
     }
 
     /** 공중 마우스를 켜고 끈다. 끄면 센서도 반드시 푼다. */
@@ -206,7 +209,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleScroll() { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }
             override fun airOn() = this@TouchpadActivity.airOn
             override fun toggleAir() = setAir(!this@TouchpadActivity.airOn)
-            override fun speedLabel() = "%.1f".format(speeds[prefs.getInt("speed", 2).coerceIn(0, speeds.size - 1)])
+            override fun speedLabel() = "%.1f".format(speeds[speedIdx()])
             override fun cycleSpeed() = this@TouchpadActivity.cycleSpeed()
             override fun centerCursor() = this@TouchpadActivity.centerCursor()
             override fun airInvertOn() = air.invertY
@@ -343,8 +346,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         private var mode = M.IDLE
         private var lastX = 0f; private var lastY = 0f
         private var downX = 0f; private var downY = 0f; private var downAt = 0L
-        private var pendX = 0f; private var pendY = 0f; private var remX = 0f; private var remY = 0f
+        private val motion = app.linkbridge.core.PadMotion.Pointer(ctx.resources.displayMetrics.xdpi.toDouble())
+        /** 이 거리(px) 넘게 움직이면 커서가 따라가기 시작한다(탭 판정 [slop]보다 훨씬 작다: 작은 손 움직임도 사라지지 않게). */
+        private val followStart = max(3f, slop * 0.35f)
         private var lastSend = 0L
+        private val trailing = Runnable { flushMove(true) }
         private var twoAt = 0L; private var twoMoved = false; private var avgY = 0f; private var scrollAcc = 0f; private var twoStartAvgY = 0f
         private var dragging = false
         private val longPress = Runnable {
@@ -359,7 +365,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
         /** 스크롤 모드면 위아래 움직임을 휠로, 아니면 커서 이동. */
         private fun moveOrScroll(x: Float, y: Float) {
-            if (!scrollMode) { move(x, y); return }
             oneAcc += y - lastY; lastX = x; lastY = y
             val n = (oneAcc / scrollStep).toInt()
             if (n != 0) { oneAcc -= n * scrollStep; send(ScreenMessages.wheel(n)) }
@@ -370,28 +375,41 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         /** 화면에 돌아오거나 [가운데]를 누를 때: 모인 이동·남은 소수·진행 중이던 제스처를 모두 버린다. */
         fun resetPointer() {
             cancelDrag()
-            pendX = 0f; pendY = 0f; remX = 0f; remY = 0f; oneAcc = 0f; scrollAcc = 0f; mode = M.IDLE
+            motion.reset(); main.removeCallbacks(trailing); oneAcc = 0f; scrollAcc = 0f; mode = M.IDLE
         }
 
         fun cancelDrag() { main.removeCallbacks(longPress); if (dragging) { send(ScreenMessages.btn('l', "up")); dragging = false }; mode = M.IDLE }
 
         private fun flushMove(force: Boolean) {
             val now = SystemClock.uptimeMillis()
-            if (!force && now - lastSend < 8) return
-            val fx = pendX + remX; val fy = pendY + remY
-            val ix = fx.roundToInt(); val iy = fy.roundToInt()
-            remX = fx - ix; remY = fy - iy; pendX = 0f; pendY = 0f
-            if (ix != 0 || iy != 0) { lastSend = now; send(ScreenMessages.rel(ix, iy)) }
+            if (!force && now - lastSend < 8) {
+                // 8ms 간격으로 묶어 보내되, 손가락이 멈춰 더 이벤트가 없어도 남은 이동은 곧 나가게 한 번 더 예약한다(끝에 모자라게 멈추지 않게).
+                main.removeCallbacks(trailing); main.postDelayed(trailing, 8 - (now - lastSend))
+                return
+            }
+            main.removeCallbacks(trailing)
+            val d = motion.carry.take() ?: return
+            lastSend = now
+            send(ScreenMessages.rel(d.first, d.second))
         }
 
-        private fun move(x: Float, y: Float) {
+        /** 손가락 한 지점([t]ms)을 받아 커서 이동으로 바꾼다. 속도가 빠를수록 더 멀리(곡선은 [app.linkbridge.core.PadMotion]), 소수점은 이월한다. */
+        private fun move(x: Float, y: Float, t: Long) {
             val dx = x - lastX; val dy = y - lastY
             lastX = x; lastY = y
-            // 빠르게 밀수록 더 멀리: 한 번의 움직임이 클수록 배율을 키운다(정밀 조작은 느리게, 큰 이동은 빠르게).
-            val dist = hypot(dx, dy)
-            val f = gain * (1f + 0.045f * min(dist, 40f))
-            pendX += dx * f; pendY += dy * f
-            flushMove(false)
+            motion.move(dx, dy, t, gain)
+        }
+
+        /** 이번 MOVE 이벤트에 묶여 온 중간 지점(history)과 마지막 지점을 시각 순서대로 처리한다(120Hz 이상 터치 보고를 버리지 않는다). */
+        private fun moveEvent(e: MotionEvent, scroll: Boolean) {
+            for (h in 0 until e.historySize) track(e.getHistoricalX(h), e.getHistoricalY(h), e.getHistoricalEventTime(h), scroll)
+            track(e.x, e.y, e.eventTime, scroll)
+            if (!scroll) flushMove(false)
+        }
+
+        private fun track(x: Float, y: Float, t: Long, scroll: Boolean) {
+            if (scroll) { moveOrScroll(x, y); return }
+            move(x, y, t)
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -401,7 +419,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.getTouchMajor(0) > palm) { mode = M.IGNORE; return true }
                     mode = M.ONE; downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; downAt = e.eventTime
-                    pendX = 0f; pendY = 0f; remX = 0f; remY = 0f
+                    motion.reset(); main.removeCallbacks(trailing)
                     oneAcc = 0f
                     if (!scrollMode) main.postDelayed(longPress, 380)
                 }
@@ -417,15 +435,20 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                 MotionEvent.ACTION_MOVE -> when (mode) {
                     M.ONE -> {
                         if (downAt != 0L) {
-                            // 아직 탭 후보: 일정 거리 이상 움직이면 이동으로 바꾼다(그때부터 클릭이 아니다).
-                            if (hypot(e.x - downX, e.y - downY) > slop) {
-                                // 탭 판정 거리(slop)만큼 움직인 지점부터 따라간다: 그 거리를 한꺼번에 곱해 보내면 움직임을 시작할 때 커서가 튄다.
+                            val dist = hypot(e.x - downX, e.y - downY)
+                            if (dist > slop) {
+                                // 탭이 아니다: 길게 누름 예약을 끄고 지금부터 따라간다(탭 후보였던 동안 쌓인 이동은 이미 보냈거나 아래에서 이어 보낸다).
                                 main.removeCallbacks(longPress); downAt = 0L
-                                lastX = e.x; lastY = e.y
+                                if (scrollMode) { lastX = e.x; lastY = e.y } else moveEvent(e, false)
+                            } else if (!scrollMode && dist > followStart) {
+                                // 탭 판정 안이지만 이미 손가락이 움직였다: 커서는 바로 따라간다(데드존 없음). 클릭은 손을 뗄 때 거리가 [slop] 안이면 그대로 나간다.
+                                moveEvent(e, false)
+                            } else if (!scrollMode) {
+                                lastX = downX; lastY = downY // 아직 움직이지 않은 것으로 본다(다음에 넘으면 출발점부터 이어 간다)
                             }
-                        } else moveOrScroll(e.x, e.y)
+                        } else if (scrollMode) moveOrScroll(e.x, e.y) else moveEvent(e, false)
                     }
-                    M.DRAG -> move(e.x, e.y)
+                    M.DRAG -> moveEvent(e, false)
                     M.TWO -> if (e.pointerCount >= 2) {
                         val a = (e.getY(0) + e.getY(1)) / 2f
                         scrollAcc += a - avgY; avgY = a

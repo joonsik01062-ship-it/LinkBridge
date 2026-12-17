@@ -69,8 +69,9 @@ pub fn abs_from_norm(
     if mw <= 0 || mh <= 0 || vw <= 0 || vh <= 0 {
         return None;
     }
-    let px = ml as i64 + (nx as i64 * (mw as i64 - 1)) / 10_000;
-    let py = mt as i64 + (ny as i64 * (mh as i64 - 1)) / 10_000;
+    // 반올림: 내림이면 평균 반 픽셀씩 왼쪽·위로 치우쳐 작은 단추를 놓친다.
+    let px = ml as i64 + (nx as i64 * (mw as i64 - 1) + 5_000) / 10_000;
+    let py = mt as i64 + (ny as i64 * (mh as i64 - 1) + 5_000) / 10_000;
     let ax = ((px - vl as i64) * 65_535) / (vw as i64 - 1).max(1);
     let ay = ((py - vt as i64) * 65_535) / (vh as i64 - 1).max(1);
     Some((ax.clamp(0, 65_535) as i32, ay.clamp(0, 65_535) as i32))
@@ -107,6 +108,18 @@ mod tests {
         assert_eq!(offset_clamped((-1900, 10), (-100, 0), v), (-1920, 10));
         // 크기를 모르면 자르지 않는다.
         assert_eq!(offset_clamped((10, 10), (5, 5), (0, 0, 0, 0)), (15, 15));
+    }
+
+    #[test]
+    fn norm_to_pixel_rounds_instead_of_truncating() {
+        // 1920 폭: 5000/10000은 959.5 → 960(내림이면 959).
+        let m = (0, 0, 1920, 1080);
+        let (ax, _) = abs_from_norm(5_000, 0, m, m).unwrap();
+        let px = (ax as i64 * 1920) / 65_536;
+        assert_eq!(px, 960);
+        // 끝은 그대로 끝 화소(1919)를 가리킨다.
+        let (ax, _) = abs_from_norm(10_000, 0, m, m).unwrap();
+        assert_eq!(ax, 65_535);
     }
 
     #[test]
