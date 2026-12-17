@@ -24,8 +24,8 @@ import app.linkbridge.core.AirAction
 import app.linkbridge.core.AirAxis
 import app.linkbridge.core.AirDir
 import app.linkbridge.core.AirMath
-import app.linkbridge.core.AirMode
-import app.linkbridge.core.AirOut
+import app.linkbridge.core.WandMode
+import app.linkbridge.core.WandOut
 import app.linkbridge.core.AirPos
 import app.linkbridge.core.AirWandEngine
 import app.linkbridge.core.Cell
@@ -101,7 +101,7 @@ class AirWand(
     val voiceSupported: Boolean get() = voice.supported
 
     init {
-        engine.mode = AirMode.values()[prefs.getInt("wand_mode", 0).coerceIn(0, 1)]
+        engine.mode = WandMode.values()[prefs.getInt("wand_mode", 0).coerceIn(0, 1)]
         engine.aim.axis = AirAxis.values()[prefs.getInt("wand_axis", 0).coerceIn(0, 1)]
         engine.sensitivity = prefs.getInt("ft_sens", 3)
     }
@@ -173,7 +173,7 @@ class AirWand(
         overlay.flash(engine.aim.axis.label); recenter(); onChanged()
     }
 
-    private fun legendLine() = if (engine.mode == AirMode.PRESENT) " (오른쪽=다음 · 왼쪽=이전 · 위=레이저 · 아래=화면 검게)" else " (위=앞으로 · 아래=최소화 · 좌우=모니터로)"
+    private fun legendLine() = if (engine.mode == WandMode.PRESENT) " (오른쪽=다음 · 왼쪽=이전 · 위=레이저 · 아래=화면 검게)" else " (위=앞으로 · 아래=최소화 · 좌우=모니터로)"
 
     fun setJarvis(on: Boolean) {
         if (on == jarvisOn) return
@@ -270,16 +270,16 @@ class AirWand(
 
     override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
 
-    private fun handle(outs: List<AirOut>) {
+    private fun handle(outs: List<WandOut>) {
         for (o in outs) when (o) {
-            is AirOut.Move -> {
+            is WandOut.Move -> {
                 lastPos = o.pos
                 send(listOf(ScreenMessages.pointer("move", o.pos.nx, o.pos.ny)))
                 overlay.setPointer(o.pos.nx, o.pos.ny)
                 updateTarget()
             }
-            is AirOut.Swing -> onSwing(o.dir, o.action, o.pos)
-            AirOut.Recentered -> {}
+            is WandOut.Swing -> onSwing(o.dir, o.action, o.pos)
+            WandOut.Recentered -> {}
         }
     }
 

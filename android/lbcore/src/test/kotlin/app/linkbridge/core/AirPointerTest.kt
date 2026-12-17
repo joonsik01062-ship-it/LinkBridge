@@ -165,7 +165,7 @@ class AirPointerTest {
     @Test fun `엔진은 회전에 따라 이동을 내고 첫 회전은 가운데`() {
         val e = AirWandEngine()
         val first = e.onRotation(0, 1f, 0f, 0f, 0f)
-        assertEquals(listOf<AirOut>(AirOut.Move(AirPos(5000, 5000))), first)
+        assertEquals(listOf<WandOut>(WandOut.Move(AirPos(5000, 5000))), first)
     }
 
     @Test fun `휘두르는 동안 점은 팔과 함께 튀지 않고 휘두르기 직전 위치를 대상으로 삼는다`() {
@@ -174,12 +174,12 @@ class AirPointerTest {
         var t = 20L
         repeat(20) { e.onRotation(t, 1f, 0f, 0f, 0f); t += 20 }
         val startT = t
-        var swing: AirOut.Swing? = null
-        val moves = ArrayList<AirOut.Move>()
+        var swing: WandOut.Swing? = null
+        val moves = ArrayList<WandOut.Move>()
         for (i in spike.indices) {
             val q = yawLeft(-3f * i) // 휘두르는 중 팔이 따라 돌아감
-            e.onRotation(t, q[0], q[1], q[2], q[3]).filterIsInstance<AirOut.Move>().let { moves += it }
-            for (o in e.onAccel(t, 0f, 0f, spike[i])) { if (o is AirOut.Swing) swing = o; if (o is AirOut.Move) moves += o }
+            e.onRotation(t, q[0], q[1], q[2], q[3]).filterIsInstance<WandOut.Move>().let { moves += it }
+            for (o in e.onAccel(t, 0f, 0f, spike[i])) { if (o is WandOut.Swing) swing = o; if (o is WandOut.Move) moves += o }
             t += 20
         }
         val s = assertNotNull(swing)
@@ -198,14 +198,14 @@ class AirPointerTest {
     }
 
     @Test fun `모드별 동작 표는 모든 방향이 채워지고 키는 노트북이 막지 않는 것뿐`() {
-        for (m in AirMode.values()) for (d in AirDir.values()) {
+        for (m in WandMode.values()) for (d in AirDir.values()) {
             val a = AirActions.forSwing(m, d)
             assertTrue(a.label.isNotBlank())
             if (a is AirAction.Key) assertTrue(!FtKeyRule.blocked(a.key), "${m} ${d}")
         }
-        assertEquals(AirAction.WinFront, AirActions.forSwing(AirMode.POINT, AirDir.UP))
-        assertTrue(AirActions.forSwing(AirMode.PRESENT, AirDir.RIGHT).let { it is AirAction.Key && it.key.key == "ArrowRight" })
-        assertEquals(4, AirActions.legend(AirMode.PRESENT).size)
+        assertEquals(AirAction.WinFront, AirActions.forSwing(WandMode.POINT, AirDir.UP))
+        assertTrue(AirActions.forSwing(WandMode.PRESENT, AirDir.RIGHT).let { it is AirAction.Key && it.key.key == "ArrowRight" })
+        assertEquals(4, AirActions.legend(WandMode.PRESENT).size)
     }
 
     @Test fun `민감도 설정은 각도 범위와 휘두르기 문턱에 반대로 작용한다`() {

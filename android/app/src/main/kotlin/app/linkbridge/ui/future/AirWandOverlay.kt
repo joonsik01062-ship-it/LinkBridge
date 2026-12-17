@@ -8,7 +8,7 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import app.linkbridge.core.AirDir
-import app.linkbridge.core.AirMode
+import app.linkbridge.core.WandMode
 import app.linkbridge.core.HoloModel
 import app.linkbridge.core.WinBox
 
@@ -20,7 +20,7 @@ import app.linkbridge.core.WinBox
 class AirWandOverlay(ctx: Context) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
 
-    var mode = AirMode.POINT
+    var mode = WandMode.POINT
     /** 노트북 화면 영역(창 위치와 같은 좌표계). 모르면 null → 창 상자는 안 그리고 점만 그린다. */
     var screen: List<Int>? = null
     var boxes: List<WinBox> = emptyList()
@@ -77,7 +77,7 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
         val now = SystemClock.uptimeMillis()
         var alive = false
         layoutMap()
-        val accent = if (mode == AirMode.PRESENT) 0xFFFF4081.toInt() else 0xFF00E5FF.toInt()
+        val accent = if (mode == WandMode.PRESENT) 0xFFFF4081.toInt() else 0xFF00E5FF.toInt()
 
         // 지도 바탕 + 네온 테두리
         fill.color = if (locked) 0x55300000 else 0x66001018
@@ -112,7 +112,7 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
         }
         // 가리키는 점(빛 번짐 + 중심)
         val cx = map.left + px * map.width(); val cy = map.top + py * map.height()
-        val big = mode == AirMode.PRESENT
+        val big = mode == WandMode.PRESENT
         fill.color = (accent and 0x00FFFFFF) or 0x55000000; c.drawCircle(cx, cy, (if (big) 16f else 11f) * d, fill)
         fill.color = 0xFFFFFFFF.toInt(); c.drawCircle(cx, cy, (if (big) 6f else 4f) * d, fill)
         line.color = accent; line.strokeWidth = 1.5f * d; c.drawCircle(cx, cy, (if (big) 11f else 8f) * d, line)
@@ -132,7 +132,7 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
 
         // 위쪽 상태 줄
         text.textSize = 14f * d; text.color = if (locked) 0xFFFF8A80.toInt() else 0xFFE0F7FF.toInt(); text.alpha = 255
-        val head = (if (mode == AirMode.PRESENT) "발표 모드" else "지휘봉") + (if (locked) " · 잠김" else "")
+        val head = (if (mode == WandMode.PRESENT) "발표 모드" else "지휘봉") + (if (locked) " · 잠김" else "")
         c.drawText(head, width / 2f, map.top - 14f * d, text)
         if (status.isNotEmpty()) { text.textSize = 13f * d; text.color = 0xFFFFE082.toInt(); c.drawText(status, width / 2f, map.bottom + 24f * d, text) }
         targetId?.let { id -> boxes.firstOrNull { it.id == id }?.let { b ->

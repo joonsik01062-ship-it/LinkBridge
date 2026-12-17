@@ -32,7 +32,7 @@ enum class AirAxis(val label: String) {
 }
 
 /** 지휘봉 모드. */
-enum class AirMode(val label: String) {
+enum class WandMode(val label: String) {
     POINT("지휘봉"), PRESENT("발표");
     fun next() = values()[(ordinal + 1) % values().size]
 }
@@ -232,14 +232,14 @@ sealed class AirAction(val label: String) {
 }
 
 object AirActions {
-    fun forSwing(mode: AirMode, dir: AirDir): AirAction = when (mode) {
-        AirMode.POINT -> when (dir) {
+    fun forSwing(mode: WandMode, dir: AirDir): AirAction = when (mode) {
+        WandMode.POINT -> when (dir) {
             AirDir.UP -> AirAction.WinFront
             AirDir.DOWN -> AirAction.WinMinimize
             AirDir.LEFT -> AirAction.WinMonitor(AirSide.LEFT)
             AirDir.RIGHT -> AirAction.WinMonitor(AirSide.RIGHT)
         }
-        AirMode.PRESENT -> when (dir) {
+        WandMode.PRESENT -> when (dir) {
             AirDir.RIGHT -> AirAction.Key(FtKey("ArrowRight"), "다음 슬라이드")
             AirDir.LEFT -> AirAction.Key(FtKey("ArrowLeft"), "이전 슬라이드")
             AirDir.UP -> AirAction.LaserPulse
@@ -248,19 +248,19 @@ object AirActions {
     }
 
     /** 도움말에 보이는 표(방향 → 동작 이름). */
-    fun legend(mode: AirMode): List<Pair<AirDir, String>> = AirDir.values().map { it to forSwing(mode, it).label }
+    fun legend(mode: WandMode): List<Pair<AirDir, String>> = AirDir.values().map { it to forSwing(mode, it).label }
 }
 
-sealed class AirOut {
+sealed class WandOut {
     /** 노트북 커서를 이 위치로(`ptr move`). */
-    data class Move(val pos: AirPos) : AirOut()
+    data class Move(val pos: AirPos) : WandOut()
     /** 휘두르기 확정. [pos] 는 휘두르기 직전에 가리키던 위치(팔이 움직인 뒤가 아니다). */
-    data class Swing(val dir: AirDir, val action: AirAction, val pos: AirPos) : AirOut()
-    object Recentered : AirOut()
+    data class Swing(val dir: AirDir, val action: AirAction, val pos: AirPos) : WandOut()
+    object Recentered : WandOut()
 }
 
 /**
- * 합친 엔진: 회전(가리키기)과 선형 가속(휘두르기)을 받아 [AirOut] 을 낸다. 잠금 처리는 부르는 쪽(미래 터치 잠금 규칙)이 한다:
+ * 합친 엔진: 회전(가리키기)과 선형 가속(휘두르기)을 받아 [WandOut] 을 낸다. 잠금 처리는 부르는 쪽(미래 터치 잠금 규칙)이 한다:
  * 잠겨 있을 때는 [onRotation]·[onAccel] 을 아예 부르지 않는다.
  * 휘두르는 동안(가속이 문턱을 넘는 순간부터 끝난 뒤 0.6초) 점이 팔과 함께 튀지 않도록 위치 갱신을 멈추고,
  * 확정되면 휘두르기 **직전**(시작 0.1초 전) 위치를 대상으로 삼는다.
@@ -268,7 +268,7 @@ sealed class AirOut {
 class AirWandEngine {
     val aim = AirAim()
     val swing = AirSwing()
-    var mode = AirMode.POINT
+    var mode = WandMode.POINT
     var sensitivity: Int = 3
         set(v) { field = v.coerceIn(1, 5); val f = FtSens.factor(field); aim.tf = 1f / f; swing.tf = f }
 
@@ -279,12 +279,12 @@ class AirWandEngine {
 
     init { sensitivity = 3 }
 
-    fun calibrate(): List<AirOut> { aim.calibrate(); return listOf(AirOut.Recentered) }
+    fun calibrate(): List<WandOut> { aim.calibrate(); return listOf(WandOut.Recentered) }
     fun reset() { aim.reset(); swing.reset(); history.clear(); holdUntil = 0L; q = null; resync = false }
 
     private fun frozen(tMs: Long) = swing.active || tMs < holdUntil
 
-    fun onRotation(tMs: Long, w: Float, x: Float, y: Float, z: Float): List<AirOut> {
+    fun onRotation(tMs: Long, w: Float, x: Float, y: Float, z: Float): List<WandOut> {
         val qq = AirMath.normalize(w, x, y, z)
         q = qq
         val pos = aim.feed(tMs, qq)
@@ -293,12 +293,12 @@ class AirWandEngine {
             while (history.isNotEmpty() && tMs - history.first().first > 600) history.removeFirst()
         }
         if (frozen(tMs)) { if (pos != null) resync = true; return emptyList() }
-        if (resync) { resync = false; return aim.current?.let { listOf(AirOut.Move(it)) } ?: emptyList() }
-        return if (pos != null) listOf(AirOut.Move(pos)) else emptyList()
+        if (resync) { resync = false; return aim.current?.let { listOf(WandOut.Move(it)) } ?: emptyList() }
+        return if (pos != null) listOf(WandOut.Move(pos)) else emptyList()
     }
 
     /** 장치 좌표 선형 가속(중력 제외). */
-    fun onAccel(tMs: Long, ax: Float, ay: Float, az: Float): List<AirOut> {
+    fun onAccel(tMs: Long, ax: Float, ay: Float, az: Float): List<WandOut> {
         val qq = q ?: return emptyList()
         if (!aim.calibrated) return emptyList()
         val wv = AirMath.toWorld(qq, ax, ay, az)
@@ -311,6 +311,6 @@ class AirWandEngine {
         val before = history.lastOrNull { it.first <= swing.startT - 100 } ?: history.firstOrNull()
         val pos = before?.let { AirPos(it.second, it.third) } ?: aim.current ?: AirPos(5000, 5000)
         resync = true
-        return listOf(AirOut.Move(pos), AirOut.Swing(dir, AirActions.forSwing(mode, dir), pos))
+        return listOf(WandOut.Move(pos), WandOut.Swing(dir, AirActions.forSwing(mode, dir), pos))
     }
 }
