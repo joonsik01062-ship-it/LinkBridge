@@ -89,6 +89,65 @@ pub struct VersionStore {
     max_bytes: u64,
 }
 
+/// 보관소 잠금 없이 돌리는 무결성 검사 작업표.
+pub struct VerifyJob {
+    dir: PathBuf,
+    crypt: Option<Arc<VaultCrypt>>,
+    entries: Vec<(String, String, u64)>,
+}
+
+impl VerifyJob {
+    /// (확인한 내용 수, 깨진 버전의 (rel, sha) 목록). 같은 내용은 한 번만 확인한다.
+    pub fn run(&self) -> (usize, Vec<(String, String)>) {
+        let mut seen: BTreeMap<&str, bool> = BTreeMap::new();
+        let mut bad = Vec::new();
+        for (rel, sha, size) in &self.entries {
+            let ok = *seen.entry(sha.as_str()).or_insert_with(|| {
+                valid_sha(sha)
+                    && read_blob(&self.dir, &self.crypt, sha, *size, &mut std::io::sink())
+            });
+            if !ok {
+                bad.push((rel.clone(), sha.clone()));
+            }
+        }
+        (seen.len(), bad)
+    }
+}
+
+fn read_blob(
+    dir: &Path,
+    crypt: &Option<Arc<VaultCrypt>>,
+    sha: &str,
+    size: u64,
+    w: &mut dyn Write,
+) -> bool {
+    let blob = dir.join("blobs").join(sha);
+    let Ok(mut f) = fs::File::open(&blob) else {
+        return false;
+    };
+    let mut hw = HashWrite {
+        w,
+        h: Sha256::new(),
+        n: 0,
+    };
+    let ok = match crypt {
+        Some(c) => {
+            let mut head = [0u8; 4];
+            let is_enc = f.read_exact(&mut head).is_ok() && vault_crypt::is_encrypted(&head);
+            if !is_enc {
+                return false; // 열 때 바뀌었어야 하는 평문 파일 → 신뢰하지 않는다
+            }
+            drop(f);
+            let Ok(mut f2) = fs::File::open(&blob) else {
+                return false;
+            };
+            c.decrypt_stream(sha, size, &mut f2, &mut hw).is_ok()
+        }
+        None => std::io::copy(&mut f, &mut hw).is_ok(),
+    };
+    ok && hw.n == size && hex(hw.h.finalize()) == sha
+}
+
 pub fn valid_sha(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -391,30 +450,25 @@ impl VersionStore {
         let (true, Some(size)) = (valid_sha(sha), self.size_of(sha)) else {
             return false;
         };
-        let Ok(mut f) = fs::File::open(self.blob(sha)) else {
-            return false;
-        };
-        let mut hw = HashWrite {
-            w,
-            h: Sha256::new(),
-            n: 0,
-        };
-        let ok = match &self.crypt {
-            Some(c) => {
-                let mut head = [0u8; 4];
-                let is_enc = f.read_exact(&mut head).is_ok() && vault_crypt::is_encrypted(&head);
-                if !is_enc {
-                    return false; // 열 때 바뀌었어야 하는 평문 파일 → 신뢰하지 않는다
-                }
-                drop(f);
-                let Ok(mut f2) = fs::File::open(self.blob(sha)) else {
-                    return false;
-                };
-                c.decrypt_stream(sha, size, &mut f2, &mut hw).is_ok()
-            }
-            None => std::io::copy(&mut f, &mut hw).is_ok(),
-        };
-        ok && hw.n == size && hex(hw.h.finalize()) == sha
+        read_blob(&self.dir, &self.crypt, sha, size, w)
+    }
+
+    /// 무결성 검사에 쓸 작업표(보관소와 떨어진 복사본). 이것으로 검사하는 동안 보관소 잠금을 잡을 필요가 없다.
+    pub fn verify_job(&self) -> VerifyJob {
+        VerifyJob {
+            dir: self.dir.clone(),
+            crypt: self.crypt.clone(),
+            entries: self
+                .vers
+                .iter()
+                .map(|v| (v.rel.clone(), v.sha.clone(), v.size))
+                .collect(),
+        }
+    }
+
+    /// 이 내용(sha)을 쓰는 버전이 아직 있는가(검사 도중 정리된 것을 깨진 것으로 잘못 보지 않기 위해).
+    pub fn has_version(&self, rel: &str, sha: &str) -> bool {
+        self.vers.iter().any(|v| v.rel == rel && v.sha == sha)
     }
 
     /// 내용을 읽는다(복호화·해시 확인: 깨졌거나 [`MAX_READ`]보다 크면 None).
@@ -433,17 +487,7 @@ impl VersionStore {
 
     /// 깨진 버전의 (rel, sha) 목록. 같은 내용은 한 번만 확인한다.
     pub fn verify_all(&self) -> (usize, Vec<(String, String)>) {
-        let mut seen: BTreeMap<String, bool> = BTreeMap::new();
-        let mut bad = Vec::new();
-        for v in &self.vers {
-            let ok = *seen
-                .entry(v.sha.clone())
-                .or_insert_with(|| self.verify(&v.sha));
-            if !ok {
-                bad.push((v.rel.clone(), v.sha.clone()));
-            }
-        }
-        (seen.len(), bad)
+        self.verify_job().run()
     }
 
     /// 고정을 켜거나 끈다. 고정은 [`MAX_PINNED`]개까지. 없는 버전이면 false.
@@ -767,6 +811,11 @@ mod tests {
         put(&mut s, "a.txt", "aaaa aaaa", 1);
         put(&mut s, "b.txt", "bbbb bbbb", 2);
         assert_eq!(s.verify_all().1.len(), 0);
+        // 작업표는 보관소와 떨어져 있어, 검사 도중에도 보관소를 쓸 수 있다(잠금을 잡고 있지 않다)
+        let job = s.verify_job();
+        put(&mut s, "c.txt", "cccc cccc", 3);
+        assert_eq!(job.run().0, 2);
+        assert!(s.has_version("c.txt", &sha_hex(b"cccc cccc")));
         let pa = d.join("blobs").join(sha_hex(b"aaaa aaaa"));
         let mut raw = fs::read(&pa).unwrap();
         let k = raw.len() - 3;
@@ -776,7 +825,7 @@ mod tests {
         let pb = d.join("blobs").join(sha_hex(b"bbbb bbbb"));
         let s2 = VersionStore::open_with(&d, crypt()).unwrap();
         let (n, bad) = s2.verify_all();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3); // a, b, c
         assert_eq!(bad, vec![("a.txt".to_string(), sha_hex(b"aaaa aaaa"))]);
         assert!(s2.read(&sha_hex(b"aaaa aaaa")).is_none());
         fs::copy(&pb, &pa).unwrap();

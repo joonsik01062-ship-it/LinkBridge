@@ -422,7 +422,7 @@
     <string name="screenview_not_allowed">노트북은 연결돼 있어요. 노트북 앱에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요. 켠 뒤에도 안 되면 노트북·폰 앱을 다시 열어 연결을 새로 맺어 주세요.</string>
     <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
-    <string name="screen_bg_ended">화면 보기를 떠나 있어서 연결을 끝냈어요.</string>
+    <string name="screen_bg_ended">화면 보기를 끝냈어요(노트북 연결은 그대로).</string>
     <string name="screen_request_channel">화면 공유 요청</string>
     <string name="screen_request_title">노트북이 폰 화면 보기를 요청했어요</string>
     <string name="screen_request_text">눌러서 화면 공유를 허용하거나 거절하세요</string>
@@ -441,13 +441,13 @@
     <string name="screen_connecting">노트북에 연결하는 중…</string>
     <string name="screen_close">✕ 종료</string>
     <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>
-    <string name="screen_lost">노트북 화면이 오지 않아 끝냈어요.</string>
+    <string name="screen_lost">노트북 화면이 15초 넘게 오지 않아 화면 보기를 끝냈어요. 와이파이가 끊겼거나, 노트북이 잠금 화면·UAC(관리자 권한 창) 같은 보안 화면이라 잠시 캡처가 막혔을 수 있어요.</string>
     <string name="screen_end_busy">노트북이 이미 다른 화면 공유 중이에요.</string>
     <string name="screen_end_disabled">노트북에서 "폰이 화면 보기·조작 허용"이 꺼져 있어요.</string>
     <string name="screen_end_unsupported">이 노트북은 화면 공유를 지원하지 않아요(맥은 아직 준비 중이에요).</string>
     <string name="screen_end_timeout">노트북이 응답하지 않아요. 노트북 앱이 켜져 있는지 확인하세요.</string>
     <string name="screen_end_send">요청을 보내지 못했어요. 같은 Wi-Fi로 연결돼 있는지 확인하세요.</string>
-    <string name="screen_end_other">화면 공유가 끝났어요.</string>
+    <string name="screen_end_other">화면 공유가 끝났어요. 노트북의 잠금 화면·UAC·관리자 권한 창은 보이지 않거나 조작이 안 될 수 있어요.</string>
     <string name="screen_type_hint">노트북에 입력할 글자</string>
     <string name="screen_type_send">보내기</string>
     <string name="a11y_label">LinkBridge 주소 읽기</string>
@@ -639,8 +639,8 @@
     <string name="web_recheck">다시 확인</string>
     <string name="web_open_dedicated">전용 창에서 열기</string>
     <string name="web_open_dedicated_this">이 페이지를 전용 창에서 열기 (주소 확인 후)</string>
-    <string name="web_dedicated_hint">확장 없이도 바로 쓸 수 있어요. 노트북이 크롬·엣지를 따로 띄워(내 평소 로그인과 분리된 창) 거기서 열어요. 로그인이 필요한 사이트는 그 창에서 한 번 로그인해야 해요.</string>
-    <string name="web_dedicated_explain">노트북 앱이 따로 띄우는 브라우저 창에서 열어요. 평소 쓰는 브라우저의 로그인·탭과는 분리돼 있어서, 로그인이 필요한 사이트는 이 창에서 따로 로그인해야 해요. 주소를 비우면 빈 탭을 열어요.</string>
+    <string name="web_dedicated_hint">확장 없이도 바로 쓸 수 있어요. 노트북이 크롬·엣지를 따로 띄워(내 평소 로그인과 분리된 창) 거기서 열어요. 이 창은 노트북 화면에 보이지 않아요. 로그인이 필요하면 폰의 [화면 사진 보기]와 글자 입력으로 로그인하거나, 확장을 설치하면 지금 쓰는 내 탭을 그대로 조작할 수 있어요.</string>
+    <string name="web_dedicated_explain">노트북 앱이 따로 띄우는 브라우저 창에서 열어요. 평소 쓰는 브라우저의 로그인·탭과는 분리돼 있고, 이 창은 노트북 화면에 보이지 않아요. 로그인이 필요하면 폰의 [화면 사진 보기]와 글자 입력으로 로그인하거나, 확장을 설치하면 지금 쓰는 내 탭을 그대로 조작할 수 있어요. 주소를 비우면 빈 탭을 열어요.</string>
     <string name="web_backend_ext">확장</string>
     <string name="web_backend_dedicated">전용 창</string>
     <string name="web_browser_generic">브라우저</string>

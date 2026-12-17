@@ -485,3 +485,51 @@ fn handler_takes_only_summon_req_and_advertises_feature() {
     let m = Message::Other(MsgType::QuickSend, json!({}));
     assert!(!h.on_frame("d", MsgType::QuickSend, Flags::default(), 0, &m));
 }
+
+#[test]
+fn whole_user_folder_and_system_folders_are_refused_as_roots() {
+    for var in ["USERPROFILE", "HOME"] {
+        if let Some(h) = std::env::var_os(var).filter(|h| !h.is_empty()) {
+            assert!(
+                root_ok(&h.to_string_lossy()).is_err(),
+                "{var}={h:?} 전체는 거절해야 한다"
+            );
+            if let Some(up) = Path::new(&h).parent() {
+                assert!(
+                    root_ok(&up.to_string_lossy()).is_err(),
+                    "홈의 위 폴더도 거절"
+                );
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        assert!(root_ok("/etc").is_err());
+        assert!(root_ok("/usr/share").is_err());
+    }
+}
+
+#[test]
+fn sensitive_subfolders_and_files_are_never_found_or_sent() {
+    let e = env(true, false);
+    let appdata = e.root.join("AppData").join("Local");
+    std::fs::create_dir_all(&appdata).unwrap();
+    std::fs::write(appdata.join("report-secret.pdf"), b"s").unwrap();
+    std::fs::write(e.root.join("Login Data"), b"s").unwrap();
+    std::fs::write(e.root.join("report-key.pem"), b"s").unwrap();
+    std::fs::write(e.root.join("NTUSER.DAT"), b"s").unwrap();
+    std::fs::write(e.root.join("report-ok.pdf"), b"ok").unwrap();
+    let roots = vec![e.root.clone()];
+    let names: Vec<String> = search(&roots, "report")
+        .iter()
+        .map(|v| v["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, vec!["report-ok.pdf".to_string()], "{names:?}");
+    assert!(search(&roots, "login").is_empty());
+    assert!(search(&roots, "ntuser").is_empty());
+    assert!(resolve(&roots, "0:AppData/Local/report-secret.pdf").is_err());
+    assert!(resolve(&roots, "0:appdata/Local/report-secret.pdf").is_err());
+    assert!(resolve(&roots, "0:Login Data").is_err());
+    assert!(resolve(&roots, "0:report-key.pem").is_err());
+    assert!(resolve(&roots, "0:report-ok.pdf").is_ok());
+}

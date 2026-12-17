@@ -1196,11 +1196,15 @@ impl Shared {
         i_dial_first(&self.my_id, peer)
     }
 
+    /// 처리기가 지금 받을 수 있는 기능 이름. 처리기 안에서 다른 잠금을 잡을 수 있으니 잠금을 풀고 부른다.
+    fn current_features(&self) -> Vec<String> {
+        let handler = lock(&self.handler).clone();
+        handler.map(|h| h.features()).unwrap_or_default()
+    }
+
     fn my_device_info(&self) -> DeviceInfo {
         // 처리기(웹 페이지 넘기기 등)가 지금 받을 수 있는 기능만 싣는다. 처리기가 없으면 빈 목록.
-        // 처리기 안에서 다른 잠금을 잡을 수 있으니 잠금을 풀고 부른다.
-        let handler = lock(&self.handler).clone();
-        let features = handler.map(|h| h.features()).unwrap_or_default();
+        let features = self.current_features();
         DeviceInfo {
             device_id: self.my_id_str.clone(),
             name: self.my_name.clone(),
@@ -1998,6 +2002,9 @@ fn wait_first(
     }
 }
 
+/// 연결 중 기능 목록이 바뀌었는지 보는 간격과 재전송 최소 간격(ms).
+const FEATURE_RECHECK_MS: u64 = 1_000;
+
 #[allow(clippy::too_many_arguments)]
 fn session_normal(
     sh: &Arc<Shared>,
@@ -2014,11 +2021,12 @@ fn session_normal(
         return End::Proto(ErrorCode::AuthFailed);
     };
     let dev = rec.device_id.clone();
+    let my_info = sh.my_device_info();
     if let Err(e) = io.send(
         sh,
         MsgType::DeviceInfo,
         Flags::control(),
-        &Message::DeviceInfo(sh.my_device_info()),
+        &Message::DeviceInfo(my_info.clone()),
     ) {
         return e;
     }
@@ -2150,7 +2158,7 @@ fn session_normal(
         device_id: dev.clone(),
         summary,
     });
-    session_main(sh, io, rec, peer_id, rx, up)
+    session_main(sh, io, rec, peer_id, rx, up, my_info)
 }
 
 fn version_notice(sh: &Shared, rec: &DeviceRecord) {
@@ -2214,8 +2222,12 @@ fn session_main(
     peer_id: [u8; 16],
     rx: &mpsc::Receiver<Cmd>,
     _up: &Option<(String, u64)>,
+    my_info: DeviceInfo,
 ) -> End {
     let t = sh.opts.timing;
+    // 연결 중 허용 스위치가 바뀌면 `features`를 고쳐 DEVICE_INFO를 다시 보낸다(규격 2.2 "연결 중 재전송"). 기기 번호·이름·nonce는 그대로.
+    let mut last_features = my_info.features.clone();
+    let mut next_feat_check = sh.now().saturating_add(FEATURE_RECHECK_MS);
     let dev = rec.device_id.clone();
     let mut hb = Heartbeat::new(sh.now(), t.ping_interval, t.dead_after);
     // (보낸 UNPAIR의 unpair_id, request_id, 기다리는 마감 시각 ms)
@@ -2300,6 +2312,24 @@ fn session_main(
         if let Some((_, _, deadline)) = &awaiting {
             if now >= *deadline {
                 return End::UnpairNoAck;
+            }
+        }
+        if now >= next_feat_check {
+            next_feat_check = now.saturating_add(FEATURE_RECHECK_MS);
+            let f = sh.current_features();
+            if f != last_features {
+                let mut di = my_info.clone();
+                di.features = f.clone();
+                di.ts = Some(sh.wall_now());
+                if let Err(e) = io.send(
+                    sh,
+                    MsgType::DeviceInfo,
+                    Flags::control(),
+                    &Message::DeviceInfo(di),
+                ) {
+                    return e;
+                }
+                last_features = f;
             }
         }
         if hb.ping_due(now) {

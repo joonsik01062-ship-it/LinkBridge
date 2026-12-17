@@ -395,6 +395,34 @@ fn ask_each_step_waits_for_answers_skip_or_stop() {
 }
 
 #[test]
+fn only_the_device_that_started_the_run_can_answer() {
+    let (s, os, rec) = svc(FakeOs::default());
+    s.set_enabled(true);
+    put(
+        &s,
+        &mac(vec![MStep::Url {
+            url: "https://a.example.com".into(),
+        }]),
+    );
+    s.handle("d", &json!({"req":"go","op":"run","id":"m1","ask":true}));
+    for _ in 0..2000 {
+        if lock(&rec.0).iter().any(|v| v["state"] == "asking") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // 다른 기기의 승인은 거절되고 단계는 실행되지 않는다
+    s.handle("e", &json!({"req":"x","op":"answer","go":true}));
+    assert_eq!(last(&rec)["status"], "invalid");
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(lock(&os.log).is_empty(), "다른 기기가 승인하면 안 된다");
+    // 대소문자만 다른 같은 기기는 된다
+    s.handle("D", &json!({"req":"y","op":"answer","go":true}));
+    wait_idle(&s);
+    assert_eq!(lock(&os.log).len(), 1);
+}
+
+#[test]
 fn unsupported_busy_missing_and_rate_limit() {
     let (s, _, rec) = svc(FakeOs {
         unsupported: true,

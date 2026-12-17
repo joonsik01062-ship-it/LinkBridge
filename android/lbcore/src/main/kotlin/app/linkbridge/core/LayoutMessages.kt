@@ -7,6 +7,19 @@ import java.util.UUID
  * 좌표는 모니터 작업 영역 기준 0~10000 정규화, 창 번호(`id`)는 10진수 문자열이다.
  */
 object LayoutMessages {
+    /** 노트북이 돌려준 오류 코드를 쉬운 한국어로(창 목록 화면용). 알 수 없는 코드도 영어 코드를 그대로 보이지 않는다. */
+    fun easyError(code: String?): String = when (code) {
+        "disabled" -> "노트북 앱 [조종 허용]에서 '폰이 화면 보기·조작 허용'을 켜 주세요."
+        "unsupported" -> "이 노트북은 창 목록·창 조작을 지원하지 않아요(Windows 노트북만 돼요)."
+        "list_first" -> "목록이 오래됐어요. 새로고침 후 다시 눌러 주세요."
+        "rate_limited" -> "요청이 너무 잦아요. 잠시 뒤 다시 해 주세요."
+        "busy" -> "노트북이 다른 창 작업을 하는 중이에요. 잠시 뒤 다시 해 주세요."
+        "invalid", "out_of_range" -> "요청이 올바르지 않아요. 목록을 새로고침해 주세요."
+        "bad_monitor" -> "그 모니터를 찾지 못했어요. 목록을 새로고침해 주세요."
+        null, "" -> "노트북이 요청을 처리하지 못했어요."
+        else -> "노트북이 요청을 처리하지 못했어요. 잠시 뒤 다시 해 주세요."
+    }
+
     const val FEATURE = "layout"
     const val MAX_SLOTS = 12
 

@@ -1061,7 +1061,13 @@ impl VaultService {
                 // 큰 파일이 있으면 오래 걸리므로 따로 돌리고 끝나면 답한다.
                 let (me, dev, rq) = (self.clone(), device.to_string(), req.to_string());
                 let _ = std::thread::Builder::new().name("lb-vault-verify".into()).spawn(move || {
-                    let (checked, bad) = lock(&store).verify_all();
+                    // 보관소 잠금은 목록을 복사할 때와 결과를 거를 때만 잠깐 잡는다(큰 파일을 읽는 동안 다른 요청이 멎지 않게).
+                    let job = lock(&store).verify_job();
+                    let (checked, bad) = job.run();
+                    let bad: Vec<(String, String)> = {
+                        let g = lock(&store);
+                        bad.into_iter().filter(|(r, s)| g.has_version(r, s)).collect()
+                    };
                     let items: Vec<Value> = bad.iter().take(50).map(|(r, s)| json!({"rel":r,"sha":s})).collect();
                     me.reply(&dev, MsgType::VaultAdminRes, json!({"req":rq,"status":"ok","checked":checked,"bad":items.len(),"items":items}));
                 });

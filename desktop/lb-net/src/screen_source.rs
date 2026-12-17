@@ -217,6 +217,22 @@ impl ScreenSourceService {
         }
     }
 
+    /// 화면을 보내던 스레드가 연결 끊김을 만났다: **자기 세션이 아직 현재 세션일 때만** 정리한다
+    /// (같은 기기가 이어받아 새 세션을 시작한 직후에 옛 세션 스레드의 실패가 새 세션을 지우지 않게).
+    fn session_gone(&self, device_id: &str, id: &[u8; 16]) {
+        let mut g = lock(&self.cur);
+        if g.as_ref()
+            .is_some_and(|s| s.id == *id && s.device_id.eq_ignore_ascii_case(device_id))
+        {
+            if let Some(s) = g.take() {
+                s.stop.store(true, Ordering::Relaxed);
+            }
+            drop(g);
+            self.backend.release_all();
+            self.sink.set_fast(false);
+        }
+    }
+
     fn reject(&self, device: &str, sid: &str, reason: &str) {
         self.sink.send_ctl(
             device,
@@ -273,11 +289,18 @@ impl ScreenSourceService {
         // 화질 단계(규격 2.40.3): 없거나 모르는 값이면 균형.
         let quality = Quality::parse(v.get("quality").and_then(Value::as_str));
         let params = quality.params();
+        // 연결 상태는 `cur` 잠금 밖에서 묻는다(연결 엔진의 잠금과 `cur` 잠금이 서로 기다리지 않게).
+        let old_seen = lock(&self.cur).as_ref().map(|s| s.device_id.clone());
+        let old_gone = old_seen
+            .as_deref()
+            .is_some_and(|d| !d.eq_ignore_ascii_case(device) && !self.sink.connected(d));
         let mut g = lock(&self.cur);
         // 같은 폰이 다시 시작을 요청했거나 앞 세션의 폰과 연결이 끊겼으면 앞 세션을 정리하고 이어받는다
         // (연결이 끊겼다 이어진 뒤 '이미 사용 중'에 갇혀 조작이 안 되는 것 방지).
         if let Some(old_dev) = g.as_ref().map(|s| s.device_id.clone()) {
-            if old_dev.eq_ignore_ascii_case(device) || !self.sink.connected(&old_dev) {
+            if old_dev.eq_ignore_ascii_case(device)
+                || (old_gone && old_seen.as_deref() == Some(old_dev.as_str()))
+            {
                 if let Some(old) = g.take() {
                     old.stop.store(true, Ordering::Relaxed);
                 }
@@ -604,7 +627,7 @@ impl ScreenSourceService {
                     let tx_us = screen_perf::now_us();
                     if !self.sink.send_data(device, body) {
                         // 연결이 끊겼다: 세션을 정리한다.
-                        self.device_gone(device);
+                        self.session_gone(device, id);
                         return;
                     }
                     last_sent_at = Instant::now();
@@ -748,7 +771,7 @@ impl ScreenSourceService {
         });
     }
 
-    fn input(&self, v: &Value) {
+    fn input(&self, device_id: &str, v: &Value) {
         let Some(id) = v
             .get("session_id")
             .and_then(Value::as_str)
@@ -761,8 +784,8 @@ impl ScreenSourceService {
         };
         let mut g = lock(&self.cur);
         let Some(s) = g.as_mut() else { return };
-        if s.id != id || !s.control {
-            return; // 조작을 허용하지 않은 세션: 오류도 보내지 않고 무시
+        if s.id != id || !s.control || !s.device_id.eq_ignore_ascii_case(device_id) {
+            return; // 조작을 허용하지 않은 세션이거나 세션을 연 기기가 아닌 다른 기기의 입력: 오류도 보내지 않고 무시
         }
         let now = Instant::now();
         let arrival = s.t0.elapsed().as_millis() as u64;
@@ -850,7 +873,7 @@ impl FrameHandler for ScreenSourceService {
                 true
             }
             MsgType::InputEvent => {
-                self.input(v);
+                self.input(device_id, v);
                 true
             }
             MsgType::ScreenAck => {
@@ -1377,6 +1400,43 @@ mod tests {
             json!({"session_id": SID, "seq": 1, "events": [ev]}),
         );
         assert!(lock(&b3.injected).is_empty());
+    }
+
+    #[test]
+    fn input_from_another_device_is_refused_but_case_differences_are_fine() {
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(true));
+        let ev = json!({"k": "click", "x": 5, "y": 5});
+        let body = json!({"session_id": SID, "seq": 1, "events": [ev]});
+        let other = "99999999-2222-4333-8444-555555555555";
+        let m = msg(MsgType::InputEvent, body.clone());
+        h.on_frame(other, MsgType::InputEvent, Flags::control(), 1, &m);
+        assert!(lock(&b.injected).is_empty(), "다른 기기의 입력은 거절");
+        let up = DEV.to_uppercase();
+        h.on_frame(&up, MsgType::InputEvent, Flags::control(), 2, &m);
+        assert_eq!(
+            lock(&b.injected).len(),
+            1,
+            "대소문자만 다른 같은 기기는 허용"
+        );
+    }
+
+    #[test]
+    fn a_stale_session_thread_cannot_end_the_new_session_of_the_same_device() {
+        let (h, _b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        let old_id = uuid_to_bytes(SID).unwrap();
+        // 같은 기기가 새 세션(다른 번호)으로 이어받는다
+        let new_sid = "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22";
+        let mut req = start_req(false);
+        req["session_id"] = json!(new_sid);
+        send(&h, MsgType::ScreenStartRequest, req);
+        assert!(h.0.view().active);
+        // 옛 세션 스레드가 뒤늦게 연결 실패를 만났다
+        h.0.session_gone(DEV, &old_id);
+        assert!(h.0.view().active, "새 세션은 살아 있어야 한다");
+        h.0.session_gone(DEV, &uuid_to_bytes(new_sid).unwrap());
+        assert!(!h.0.view().active);
     }
 
     #[test]

@@ -8,5 +8,6 @@ class LinkBridgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         LbConscrypt.install()
+        AppVisibility.install(this)
     }
 }

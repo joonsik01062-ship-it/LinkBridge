@@ -6,7 +6,7 @@
 //! 같은 `xfer`로 다시 `begin`하면 받은 만큼(`next`)부터 이어 받는다(앱을 다시 켜도 임시 파일이 남아 있으면 이어진다, 24시간).
 //! 안전: 노트북 허용 스위치(`BigBackend::enabled`)가 꺼져 있으면 아무것도 하지 않는다. 한 번에 하나(`busy`), 분당 10번, 남은 저장 공간 확인,
 //! 실행 파일 확장자(이중 확장자 포함)·실행 파일 머리말 거절, 이름 평탄화.
-use crate::blobs::{blocked_ext, looks_executable, safe_name, sha_hex};
+use crate::blobs::{blocked_ext_message, looks_executable, safe_name, sha_hex};
 use crate::link::FrameHandler;
 use crate::screen_source::Sink;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -222,8 +222,8 @@ impl BigService {
             return res(req, "too_large", "파일이 너무 커요(2 GB까지).");
         }
         let name = safe_name(raw, "받은파일");
-        if blocked_ext(&name) {
-            return res(req, "blocked", "실행 파일이나 스크립트는 받지 않아요.");
+        if let Some(m) = blocked_ext_message(&name, true) {
+            return res(req, "blocked", &m);
         }
         let Some(dest) = self.backend.dest_dir() else {
             return res(req, "failed", "받을 폴더를 찾지 못했어요.");
@@ -461,8 +461,8 @@ impl BigService {
             path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
             "파일",
         );
-        if blocked_ext(&name) {
-            return Err("실행 파일이나 스크립트는 폰으로 보내지 않아요.".into());
+        if let Some(m) = blocked_ext_message(&name, false) {
+            return Err(m);
         }
         let mut f = fs::File::open(path).map_err(|_| "파일을 열지 못했어요.".to_string())?;
         let mut head = [0u8; 1024];

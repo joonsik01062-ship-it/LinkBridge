@@ -212,3 +212,14 @@ class LayoutTest {
         assertEquals(SavedLayouts.MAX_NAME, SavedLayouts.cleanName("가".repeat(50))!!.length)
     }
 }
+
+class LayoutEasyErrorTest {
+    @kotlin.test.Test
+    fun noRawEnglishCodeReachesTheUser() {
+        for (c in listOf("disabled", "list_first", "unsupported", "rate_limited", "busy", "invalid", "bad_monitor", "weird_code", null, "")) {
+            val t = LayoutMessages.easyError(c)
+            kotlin.test.assertTrue(t.isNotBlank())
+            if (c != null && c.isNotEmpty()) kotlin.test.assertFalse(t.contains(c), "$c -> $t")
+        }
+    }
+}

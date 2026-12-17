@@ -44,6 +44,7 @@ private fun ProgressBlock(p: BigFiles.Progress) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("${p.title} — ${mb(p.done)} / ${mb(p.total)}", style = MaterialTheme.typography.bodyMedium)
         if (p.running || p.done > 0) LinearProgressIndicator(progress = { if (p.total > 0) (p.done.toFloat() / p.total).coerceIn(0f, 1f) else 0f }, modifier = Modifier.fillMaxWidth())
+        if (p.running) p.rate?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         p.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

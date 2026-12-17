@@ -82,10 +82,32 @@ mod dxgi;
 mod win;
 #[cfg(windows)]
 pub use win::{
-    capture_window, center_cursor, clipboard_is_protected, clipboard_text, cursor_state, key_down,
-    key_vk, mouse_button, mouse_move_abs, mouse_move_by, mouse_move_rel, mouse_wheel, probe,
-    set_clipboard_png, set_clipboard_text, type_text, virtual_desktop, Capturer, CursorState, Grab,
+    capture_window, center_cursor, clipboard_has_non_text, clipboard_is_protected, clipboard_text,
+    cursor_state, key_down, key_vk, mouse_button, mouse_move_abs, mouse_move_by, mouse_move_rel,
+    mouse_wheel, probe, set_clipboard_png, set_clipboard_text, type_text, virtual_desktop,
+    Capturer, CursorState, Grab,
 };
+
+/// 클립보드에 글자 말고 그림·파일·도형 같은 내용이 들어 있는가(Windows만; 그 밖에는 읽을 수 없어 `false`).
+/// 글자만 백업하고 비우는 일을 하기 전에 확인해, 그림·파일을 잃지 않게 한다.
+#[cfg(not(windows))]
+pub fn clipboard_has_non_text() -> bool {
+    false
+}
+
+/// 표준 클립보드 형식 번호 중 "글자가 아닌 내용"(그림·파일·도형·소유자 그리기)인가. 글자 형식(1·7·13)과 로케일(16)은 아니다.
+pub fn is_non_text_clipboard_format(id: u32) -> bool {
+    matches!(
+        id,
+        2    // CF_BITMAP
+        | 3  // CF_METAFILEPICT
+        | 8  // CF_DIB
+        | 14 // CF_ENHMETAFILE
+        | 15 // CF_HDROP(파일 목록)
+        | 17 // CF_DIBV5
+        | 0x0080..=0x00BF // CF_OWNERDISPLAY·DSP*·GDIOBJ 범위(앱 소유 그리기·개체)
+    )
+}
 
 #[cfg(not(windows))]
 pub fn probe() -> Option<Probe> {
@@ -155,6 +177,18 @@ pub fn is_browser_exe(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn clipboard_formats_that_would_be_lost_are_recognised() {
+        for id in [2u32, 8, 15, 17, 14, 3] {
+            assert!(is_non_text_clipboard_format(id), "{id}");
+        }
+        for id in [1u32, 7, 13, 16] {
+            assert!(!is_non_text_clipboard_format(id), "{id}는 글자 형식");
+        }
+        #[cfg(not(windows))]
+        assert!(!clipboard_has_non_text());
+    }
+
     #[test]
     fn browser_names() {
         assert!(is_browser_exe("Chrome.exe") && is_browser_exe("msedge.exe"));

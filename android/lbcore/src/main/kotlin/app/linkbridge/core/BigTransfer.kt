@@ -22,7 +22,9 @@ object BigTransfer {
     fun sha256(b: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(b))
 
     /** 같은 파일이면 같은 번호(이어받기를 위해). 이름·크기·수정 시각으로 만든다. */
-    fun xferId(name: String, size: Long, stamp: Long): String = "b" + sha256("$name|$size|$stamp".toByteArray()).take(24)
+    fun xferId(name: String, size: Long, stamp: Long, sourceKey: String = ""): String =
+        // 수정 시각을 모르면(0 이하) 같은 이름·크기의 서로 다른 파일이 번호가 겹치지 않게 파일 위치(URI)를 섞는다. 같은 파일을 다시 고르면 위치도 같아 이어 보내진다.
+        "b" + sha256((if (stamp > 0) "$name|$size|$stamp" else "$name|$size|0|$sourceKey").toByteArray()).take(24)
 
     /** 보낼 수 없는 파일이면 이유(쉬운 말). */
     fun problem(name: String, size: Long): String? {
@@ -30,7 +32,7 @@ object BigTransfer {
         return when {
             size <= 0 -> "빈 파일은 보낼 수 없어요."
             size > MAX -> "파일이 너무 커요(2 GB까지)."
-            parts.any { it in BAD_EXT } -> "실행 파일이나 스크립트는 보내지 않아요."
+            parts.any { it in BAD_EXT } -> "'.${parts.first { it in BAD_EXT }}' 파일은 실행되거나 위험할 수 있어 보내지 않아요. 꼭 필요하면 zip으로 압축해서 보내 주세요."
             else -> null
         }
     }

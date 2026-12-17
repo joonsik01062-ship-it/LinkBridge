@@ -834,6 +834,31 @@ extern "system" {
     fn IsClipboardFormatAvailable(fmt: u32) -> i32;
 }
 
+/// 클립보드에 그림·파일·도형이 있는가(글자만 백업해 비우면 잃는 내용). 표준 형식과 등록 형식("PNG"·파일 그룹·셸 목록)을 본다.
+pub fn clipboard_has_non_text() -> bool {
+    // SAFETY: 형식 번호만 조회한다.
+    unsafe {
+        for id in (0u32..=0xBF).filter(|i| crate::is_non_text_clipboard_format(*i)) {
+            if IsClipboardFormatAvailable(id) != 0 {
+                return true;
+            }
+        }
+        for name in [
+            "PNG",
+            "FileGroupDescriptorW",
+            "FileGroupDescriptor",
+            "Shell IDList Array",
+        ] {
+            let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            let f = RegisterClipboardFormatW(w.as_ptr());
+            if f != 0 && IsClipboardFormatAvailable(f) != 0 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// 비밀번호 관리자 등이 "복사한 내용을 감시·기록·동기화하지 마세요"라고 표시한 클립보드인가.
 /// 표시 형식이 하나라도 있으면 보호된 것으로 본다(값은 읽지 않는다 = 안전한 쪽).
 pub fn clipboard_is_protected() -> bool {

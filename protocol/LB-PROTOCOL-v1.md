@@ -198,6 +198,11 @@
 | 0x0B06 | VAULT_RESTORE | 제어 | 폰 -> 노트북 | 복원 요청: 이름과 내용을 보내 '복원본' 폴더에 새 파일로(2.12) |
 | 0x0B07 | VAULT_RESTORE_RESULT | 제어 | 노트북 -> 폰 | 복원 결과(2.12) |
 | 0x0B08 | VAULT_PIN | 제어 | 폰 -> 노트북 | 버전 고정·해제를 노트북 보관소에도 알림(2.12) |
+| 0x0C01 | AUDIO_START_REQUEST | 제어 | 폰 -> 노트북 | 소리 넘겨받기 시작 요청: 노트북 소리를 폰으로(`audio_cast`, 직접 연결만) |
+| 0x0C02 | AUDIO_START_ACCEPT | 제어 | 노트북 -> 폰 | 위 요청의 수락·거절과 형식(48 kHz·16비트·스테레오 PCM) |
+| 0x0C03 | AUDIO_STOP | 제어 | 양방향 | 소리 넘겨받기 끝내기 |
+| 0x0C04 | AUDIO_DATA | 데이터 | 노트북 -> 폰 | 소리 조각(PCM 10~20 ms) |
+| 0x0C05 | AUDIO_STATE | 제어 | 폰 -> 노트북 | 소리 받는 쪽의 상태(밀림 등, 노트북이 조각 크기를 맞춘다) |
 | 0x0D01 | CMD_REQ | 제어 | 폰 -> 노트북 | 글과 명령 실행 요청: 목록·실행·안전 동작·취소(2.21, 직접 연결만) |
 | 0x0D02 | CMD_STATE | 제어 | 노트북 -> 폰 | 위 요청의 진행·결과(승인 대기·실행 중·출력, 2.21, 직접 연결만) |
 | 0x1301 | FIND_REQ | 제어 | 폰 -> 노트북 | 내 자료 찾기·질문·열기·폰으로 받기 요청(2.25) |
@@ -258,6 +263,8 @@
 - 중계 경로: PING 대신 RTDB의 접속 표시(`presence`, 6.3)를 쓰므로 PING은 필요할 때만.
 
 **DEVICE_INFO** (`lb/1` 연결·TLS 인증 직후 양쪽이 1회씩 보냄)
+
+**연결 중 재전송(하위 호환 추가)**: 노트북은 연결이 유지되는 동안 허용 스위치가 바뀌어 `features`가 달라지면(예: 화면 보기·조종·소리 넘겨받기·알림·페이지 넘기기 허용을 켜거나 끔) **같은 연결로 DEVICE_INFO를 다시 보낼 수 있다**(확인 간격 1초 이상). 재전송은 `device_id`·`name`·`session_nonce` 등은 그대로이고 `features`(와 `ts`)만 바뀐다. 받는 쪽은 인증 뒤에 도착한 DEVICE_INFO가 **요청 모양(응답 비트 없음)이고 같은 기기의 정상 본문일 때** 상대의 기능 목록을 새 값으로 바꾸고 화면을 갱신한다. 그 밖의 인증 뒤 DEVICE_INFO(응답 비트·다른 기기·깨진 본문)는 예전처럼 비치명 `ERR_MALFORMED`로 거절하고 연결은 유지한다. **옛 앱**은 재전송을 받으면 비치명 `ERR_MALFORMED`로 답하고(연결 유지) 기능 목록을 그대로 둔다(다음 연결 때 반영). 보내는 쪽은 이 오류를 연결 오류로 취급하지 않는다(비치명 ERROR는 건너뛴다).
 | 필드 | 형식 | 설명 |
 |---|---|---|
 | device_id | 문자열(UUID) | 기기 ID. 헤더 sender_id와 같아야 함 |
@@ -273,10 +280,7 @@
 | relay_enabled | 불리언 | 중계 경로 사용 가능 여부 |
 | mode | `mac_only` / `all_devices` | 앱 모드 이름(16장). **표시용**이며 동작은 `features`로만 판단. 모르는 값은 `all_devices`로 취급 |
 
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `quick_file`·`quick_clip`·`quick_image`·`quick_paste`(2.11), `vault`·`vault_big`(2.12), `find`·`ask_docs`·`snap`(2.21)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `vault`(2.11)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `guard`·`watch`·`perf`·`power`·`focus`·`approve`(2.20)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
-`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.13)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다.
+`features` 값: `file`, `file_resume`, `clipboard`, `page_handoff`, `notification`, `notification_reply`, `call`, `sms`, `screen_view`, `remote_control`(2.7), `photo_sync`, `ext`, **`folder`(5.8), `settings_sync`(13장), `device_status`(14.2), `mac_browser_url`(16.2, `mac_only` = 화면 이름 "맥 기능도 쓰기"일 때만), `layout`(2.9, Windows 노트북만), `web`(2.10), `unified_input`(2.13), `quick_file`·`quick_clip`·`quick_image`·`quick_paste`(2.11), `quick_big`(2.30), `quick_place`(2.32), `vault`·`vault_big`(2.12), `vault_admin`(2.31), `guard`·`watch`·`perf`·`power`·`focus`·`approve`·`sched`(2.20), `cmd`(2.21), `standby`(2.22), `screen_ack`(2.23), `capsule`(2.24), `find`·`ask_docs`·`snap`(2.25), `macro_safe`(2.33), `summon`(2.35), `screen_cursor`(2.40), `audio_cast`(2.1 표 0x0C01~0x0C05, 소리 넘겨받기)**. 초안 4에서 추가한 이름은 8장 4~5항(추가 허용, 교집합으로만 사용)을 따른다. 코드가 광고하는 이름과 이 목록은 같아야 한다(새 기능을 광고하면 여기에도 적는다).
 상대와 겹치는 기능만 사용한다. 경로(직접/중계)에 따라 쓸 수 없는 기능은 6.6 표를 따른다.
 
 ```json
@@ -1938,7 +1942,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12 | 6.9 수정 4차(수정 부서, 교차 결정): 요청 번호 카운터 소실 시 `max(저장값+1, 시각 ms)`로 시작(6.9.7), 중계에서 PING/PONG 송수신 폐지·응답 비트 소형 프레임 허용(6.9.9, 6.9.7-6), DEVICE_INFO 세션 넘는 기억(5분)·재전송 30초/60초/2분/5분·`info_rx_at` 보존(6.9.9), API 키 `^AIza[0-9A-Za-z_-]{35}$`·비밀번호 글자 수 128(6.9.2), 로그인 고착 방지·백오프 공통(6.9.2·6.9.4), 월 키 확정 규칙(6.9.8), SSE 백오프 유지·cancel 횟수·줄 읽기·첫 스냅샷이 클 때 `shallow=true` 절차(6.9.5), 공통 문구(6.9.15) |
 | 2026-12-09 | 4단계-1 수정: `PAGE_HANDOFF_ACK`에 선택 필드 `state`(`opened`·`asked`·`dismissed`·`rejected`·`duplicate`·`disabled`, 2.5 표), 중계 TTL PAGE_HANDOFF 5분·ACK 2분(6.3), 거부 문자 목록 확정(제로폭·방향 제어·역슬래시), DEVICE_INFO `features`에 `page_handoff`(8장) |
 | 2026-12-09 | 4단계-1(10차 결정 2): `PAGE_HANDOFF`·`PAGE_HANDOFF_ACK`를 **중계로도 허용**(6.6 경로표, 2.5, 6.9.12; 소형 메시지로 `small` 사용량에 포함, `ERR_ROUTE_NOT_ALLOWED` 대상에서 뺌). 도착한 URL 처리 확정(2.5, 10.1 5번 "미확정" 해소): http/https만, 4 KiB 초과·제어문자·공백·사용자정보 거부(ACK `shown=false`), 신뢰 목록 도메인은 바로 열고 처음 보는 도메인은 사용자 확인 후 열기(신뢰 목록은 받는 기기 로컬 전용·동기화 없음), 같은 `handoff_id` 한 번만·60초 안 같은 URL 한 번으로. 공용 규칙 `core/src/page_handoff.rs` |
-| 2026-12-15 | 배치 C 추가: 2.21, 0x1301~0x1306(직접 연결만), `features`에 `find`·`ask_docs`·`snap`. 우편함·모둠판은 폰 연결 메시지 없이 노트북 임시 웹 서버(HTTP)로 동작 |
+| 2026-12-15 | 배치 C 추가: 2.21, 0x1301~0x1306(직접 연결만), `features`에 `find`·`ask_docs`·`snap`(절 번호는 2.25). 우편함·모둠판은 폰 연결 메시지 없이 노트북 임시 웹 서버(HTTP)로 동작 |
 | 2026-12-15 | 완성 Y: 빠른 전달에 청크 전송(`image_*`/`file_*`, `quick_image`)·붙여넣기(`image_paste`, `quick_paste`) 추가, 안전 금고에 노트북 로컬 보관소·큰 파일 청크·`VAULT_PIN`(0x0B08, `vault_big`) 추가 |
 | 2026-12-14 | 과제 안전 금고 추가(제작 C): 2.11, 0x0B01~0x0B07(직접 연결만), `features`에 `vault` |
 | 2026-12-17 | 웹 조작 2.10: 전용 창이 '웹 조작 허용'을 따름 + 확장이 없으면 자동 폴백(`cdp_starting` 이유 코드 추가; 새 필드·메시지 번호 없음, 하위 호환) |
@@ -1948,7 +1952,8 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 | 2026-12-14 | 빠른 전달 추가(제작팀 A): 2.11, 0x0901~0x0902(직접 연결만), `features`에 `quick_file`·`quick_clip` |
 | 2026-12-14 | 노트북 지킴이·상태 추가(제작팀 B): 2.20, 0x0A01~0x0A53(직접 연결만), `features`에 `guard`·`watch`·`perf`·`power`·`focus`·`approve` |
 | 2026-12-15 | 지킴이·상태 완성(제작팀 Z): 0x0A61~0x0A62(직접 연결만) 조건 예약, `features`에 `sched`, 지문 열쇠를 위험 동작에 연결(APPROVAL_REQUEST에 `action`·`at_ms`), 집중 중 운영체제 알림 끄기 |
-| 2026-12-15 | 필요할 때만 켜기(제작팀 N): 2.21 대기 모드·깨우기(0x0E01~0x0E02, `standby`), 2.22 화면 수신확인(0x0E11, `screen_ack`), 알림 닫기·답장 실제 구현(0x0402·0x0403: 폰 `can_reply`, 답장 결과 응답) |
+| 2026-12-15 | 필요할 때만 켜기(제작팀 N): 2.22 대기 모드·깨우기(0x0E01~0x0E02, `standby`), 2.23 화면 수신확인(0x0E11, `screen_ack`), 알림 닫기·답장 실제 구현(0x0402·0x0403: 폰 `can_reply`, 답장 결과 응답) |
+| 2026-12-17 | DEVICE_INFO 연결 중 재전송(2.2): 허용 스위치가 바뀌면 `features`만 고쳐 같은 연결로 다시 보낸다(새 필드·MsgType 없음, 옛 앱은 비치명 오류로 무시하며 하위 호환) |
 | 2026-12-17 | 화면 보기 2차(최적화팀): 2.40.3 화질 단계(`quality`)·2.40.4 입력 왕복(`ia`)·2.40.5 영상 쓰기 중 조작 읽기(새 메시지 없음, 선택 필드만) |
 | 2026-12-16 | 화면 지연 줄이기(최적화팀): 2.40, 0x1501~0x1504(직접 연결만), `features`에 `screen_cursor`(`screen_h264`·`screen_tiles`는 이름만 예약) |
 | 2026-12-14 | 통합 입력 추가(제작 부서): 2.11, 0x0801~0x0807(직접 연결만), `features`에 `unified_input`, `INPUT_EVENT`에 `key` 종류 |
