@@ -209,4 +209,34 @@ class WebMessagesTest {
         // 전용 창을 여는 중이면 다시 시도할 수 있는 실패다
         assertTrue(WebMessages.retryable("loading")); assertTrue(WebMessages.statusText("loading", null, "cdp_starting").contains("여는 중"))
     }
+
+    @Test fun `전용 창을 못 연 구체적 이유와 방식을 읽어 화면 문구에 넣는다`() {
+        val body = """{"req":"a","cmd":"open_dedicated","status":"cdp_failed","message":"x","enabled":true,"extension":false,"why":"cdp_failed",
+            "why_detail":"Edge: 바로 꺼짐(코드 0) · Edge 새 프로필: 준비 시간 초과","dedicated":false}"""
+        val r = WebMessages.parseResult(body.toByteArray())!!
+        assertEquals("Edge: 바로 꺼짐(코드 0) · Edge 새 프로필: 준비 시간 초과", r.whyDetail)
+        val txt = WebMessages.statusText(r.status, r.message, r.why, r.whyDetail)
+        assertTrue(txt.contains("이유: Edge: 바로 꺼짐(코드 0)"), txt)
+        assertTrue(txt.contains("자동으로 시도"), txt) // 같은 [다시 시도]만 반복하게 두지 않고 이미 한 일과 다음 행동을 알린다
+        assertTrue(WebMessages.retryable(r.status))
+        // 옛 노트북(why_detail 없음)은 기존 문구 그대로
+        val old = WebMessages.parseResult("""{"req":"a","cmd":"open_dedicated","status":"cdp_failed","enabled":true,"extension":false,"why":"cdp_failed"}""".toByteArray())!!
+        assertEquals("", old.whyDetail); assertEquals("", old.dedicatedMode)
+        assertEquals(WebMessages.whyText("cdp_failed"), WebMessages.statusText(old.status, old.message, old.why, old.whyDetail))
+        // 여는 중 + 재시도 진행 안내
+        val tabs = WebMessages.parseTabs("""{"req":"a","status":"loading","enabled":true,"extension":false,"why":"cdp_starting","why_detail":"새 프로필로 다시 여는 중이에요.","tabs":[]}""".toByteArray())!!
+        val s = WebMessages.statusText(tabs.status, tabs.message, tabs.why, tabs.whyDetail)
+        assertTrue(s.contains("여는 중") && s.contains("(새 프로필로 다시 여는 중이에요.)"), s)
+        // 다른 이유 코드에는 상세를 붙이지 않는다
+        assertEquals(WebMessages.whyText("no_tab"), WebMessages.whyTextWith("no_tab", "아무 말"))
+        // 제어문자·긴 문장은 정리한다
+        val messy = WebMessages.parseResult("""{"req":"a","cmd":"x","status":"cdp_failed","why":"cdp_failed","why_detail":"가\n나\u0007다${"z".repeat(400)}"}""".toByteArray())!!
+        assertFalse(messy.whyDetail.contains('\n') || messy.whyDetail.contains('\u0007')); assertTrue(messy.whyDetail.length <= 200)
+        // 창 없는 모드로 열린 경우
+        val hl = WebMessages.parseTabs("""{"req":"a","status":"ok","enabled":true,"extension":false,"dedicated":true,"dedicated_mode":"headless","backends":{"ext":[],"cdp":"running","cdp_allowed":true},"tabs":[]}""".toByteArray())!!
+        assertEquals("headless", hl.dedicatedMode)
+        assertTrue(WebMessages.connectionText(hl).contains("창 없는 모드"))
+        val normal = WebMessages.parseTabs("""{"req":"a","status":"ok","enabled":true,"extension":false,"dedicated":true,"dedicated_mode":"normal","backends":{"ext":[],"cdp":"running","cdp_allowed":true},"tabs":[]}""".toByteArray())!!
+        assertFalse(WebMessages.connectionText(normal).contains("창 없는 모드"))
+    }
 }

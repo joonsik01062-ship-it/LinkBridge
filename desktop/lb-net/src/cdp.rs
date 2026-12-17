@@ -29,7 +29,10 @@ use tungstenite::{Message, WebSocket};
 pub const CDP_SLOT: u32 = 255;
 /// 한 번 부르는 시간 상한.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-const LAUNCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// 브라우저 한 번 띄우는 데 기다리는 시간(느린 PC·백신 검사로 첫 실행이 오래 걸릴 수 있다).
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// 여러 방법을 차례로 시도할 때 새 시도를 시작하는 마지막 시각(처음부터의 경과).
+const LAUNCH_BUDGET: Duration = Duration::from_secs(75);
 const MAX_WS_MESSAGE: usize = 4 << 20;
 const SHOT_B64_MAX: usize = 48_000;
 /// 사진 줄이기 계획: (폭, JPEG 품질).
@@ -283,7 +286,12 @@ pub fn open_in_browser(kind: &str, url: &str) -> bool {
 
 /// 브라우저를 띄울 때 넘길 인자. 시작 주소는 마지막(표식 포함).
 pub fn launch_args(profile: &Path, nonce: &str) -> Vec<String> {
-    vec![
+    launch_args_for(profile, nonce, false)
+}
+
+/// [`launch_args`]의 일반형. `headless`면 창이 없는 모드(`--headless=new`)로 띄운다(창 위치 인자는 뺀다).
+pub fn launch_args_for(profile: &Path, nonce: &str, headless: bool) -> Vec<String> {
+    let mut v = vec![
         format!("--user-data-dir={}", profile.display()),
         "--remote-debugging-port=0".into(),
         "--remote-debugging-address=127.0.0.1".into(),
@@ -293,10 +301,125 @@ pub fn launch_args(profile: &Path, nonce: &str) -> Vec<String> {
         "--disable-renderer-backgrounding".into(),
         "--disable-backgrounding-occluded-windows".into(),
         "--disable-features=CalculateNativeWinOcclusion".into(),
-        "--window-position=-32000,-32000".into(),
-        "--window-size=1280,800".into(),
-        format!("about:blank#lb-{nonce}"),
-    ]
+    ];
+    if headless {
+        v.push("--headless=new".into());
+    } else {
+        v.push("--window-position=-32000,-32000".into());
+    }
+    v.push("--window-size=1280,800".into());
+    v.push(format!("about:blank#lb-{nonce}"));
+    v
+}
+
+/// 띄우기 시도 한 번의 계획.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Step {
+    /// 쓸 브라우저(후보 목록의 번호).
+    pub exe: usize,
+    /// 새 프로필 폴더를 쓰나(`false`면 지금 쓰던 폴더).
+    pub new_profile: bool,
+    /// 창이 없는 모드인가.
+    pub headless: bool,
+}
+
+/// 순서: 같은 브라우저(지금 프로필) → 같은 브라우저(새 프로필) → 다른 브라우저(새 프로필) → 창 없는 모드(브라우저마다).
+/// `n`은 쓸 수 있는 브라우저 종류 수(1 이상).
+pub fn launch_plan(n: usize) -> Vec<Step> {
+    let n = n.clamp(1, 2);
+    let mut v = vec![
+        Step {
+            exe: 0,
+            new_profile: false,
+            headless: false,
+        },
+        Step {
+            exe: 0,
+            new_profile: true,
+            headless: false,
+        },
+    ];
+    for exe in 1..n {
+        v.push(Step {
+            exe,
+            new_profile: true,
+            headless: false,
+        });
+    }
+    for exe in 0..n {
+        v.push(Step {
+            exe,
+            new_profile: true,
+            headless: true,
+        });
+    }
+    v
+}
+
+/// 폴더 이름 `<기본>-<번호>`의 번호(기본 이름이 다르거나 번호가 숫자가 아니면 `None`).
+pub fn profile_suffix(base_name: &str, entry: &str) -> Option<u32> {
+    let rest = entry.strip_prefix(base_name)?.strip_prefix('-')?;
+    if rest.is_empty() || rest.len() > 9 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
+}
+
+/// 기본 프로필 옆의 번호 붙은 폴더들(번호 큰 것부터).
+fn numbered_profiles(base: &Path) -> Vec<(u32, PathBuf)> {
+    let (Some(parent), Some(name)) = (base.parent(), base.file_name().and_then(|s| s.to_str()))
+    else {
+        return Vec::new();
+    };
+    let mut v: Vec<(u32, PathBuf)> = std::fs::read_dir(parent)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = profile_suffix(name, e.file_name().to_str()?)?;
+            e.path().is_dir().then(|| (n, e.path()))
+        })
+        .collect();
+    v.sort_by_key(|b| std::cmp::Reverse(b.0));
+    v
+}
+
+/// 새 프로필 폴더 경로: 가장 큰 번호 + 1.
+fn next_profile(base: &Path) -> PathBuf {
+    let n = numbered_profiles(base).first().map_or(1, |(n, _)| n + 1);
+    let name = base
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("cdp-profile");
+    base.with_file_name(format!("{name}-{n}"))
+}
+
+/// 시도 이름표(실패 이유 문장에 쓴다): "Edge", "Edge 새 프로필", "Chrome 창 없는 모드".
+pub fn attempt_label(kind: &str, new_profile: bool, headless: bool) -> String {
+    let k = match kind {
+        "edge" => "Edge",
+        "chromium" => "Chromium",
+        _ => "Chrome",
+    };
+    let mut s = k.to_string();
+    if headless {
+        s.push_str(" 창 없는 모드");
+    } else if new_profile {
+        s.push_str(" 새 프로필");
+    }
+    s
+}
+
+/// 실패한 시도들을 한 문장으로(개인 경로 없음, 길면 자른다).
+pub fn summarize_failures(log: &[String]) -> String {
+    let s = log.join(" · ");
+    if s.chars().count() > 200 {
+        let mut t: String = s.chars().take(199).collect();
+        t.push('…');
+        t
+    } else {
+        s
+    }
 }
 
 /// 전용 창을 화면에 보이게(`true`) 하거나 화면 밖으로 숨길(`false`) 때 `Browser.setWindowBounds`에 넘길 `bounds`.
@@ -405,8 +528,12 @@ struct Conn {
 
 impl Conn {
     fn connect(port: u16, path: &str) -> Result<Conn, String> {
+        Conn::connect_within(port, path, Duration::from_secs(3))
+    }
+
+    fn connect_within(port: u16, path: &str, wait: Duration) -> Result<Conn, String> {
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-        let s = TcpStream::connect_timeout(&addr.into(), Duration::from_secs(3))
+        let s = TcpStream::connect_timeout(&addr.into(), wait)
             .map_err(|e| format!("연결 실패: {e}"))?;
         let _ = s.set_read_timeout(Some(CALL_TIMEOUT));
         let _ = s.set_write_timeout(Some(CALL_TIMEOUT));
@@ -459,11 +586,20 @@ impl Conn {
 }
 
 struct Running {
-    child: Child,
+    /// 우리가 띄운 자식. `None`이면 이전에 띄워 남아 있던 브라우저를 다시 이어 쓰는 것(프로세스를 우리가 들고 있지 않다).
+    child: Option<Child>,
     port: u16,
     path: String,
     kind: &'static str,
+    /// `normal`(창 있음) · `headless`(창 없는 모드).
+    mode: &'static str,
     conn: Option<Conn>,
+}
+
+/// 127.0.0.1 의 그 포트가 아직 열려 있는가(이어 쓰는 브라우저가 살아 있는지).
+fn port_alive(port: u16) -> bool {
+    let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    TcpStream::connect_timeout(&addr.into(), Duration::from_millis(500)).is_ok()
 }
 
 #[derive(Default)]
@@ -490,6 +626,10 @@ pub struct CdpView {
     /// 띄운 브라우저 종류(`edge`·`chrome`·`chromium`), 없으면 빈 문자열.
     pub browser: String,
     pub error: String,
+    /// 띄우는 중일 때의 진행 안내(예: "새 프로필로 다시 여는 중"), 아니면 빈 문자열.
+    pub note: String,
+    /// 떠 있을 때 `normal`(창 있음) · `headless`(창 없는 모드), 아니면 빈 문자열.
+    pub mode: &'static str,
 }
 
 /// 전용 창 하나를 관리한다(한 번에 한 개).
@@ -503,6 +643,8 @@ pub struct CdpBackend {
     /// 전용 창을 화면에 보이게 해 둔 상태(띄우면 항상 화면 밖에서 시작한다).
     visible: AtomicBool,
     st: Mutex<State>,
+    /// 띄우는 동안의 진행 안내(`st`는 그동안 잠겨 있으니 따로 둔다).
+    note: Mutex<String>,
     /// 시험용: 브라우저 경로를 정해 주고 인자를 더한다(제품은 쓰지 않는다).
     exe_override: Option<PathBuf>,
     extra_args: Vec<String>,
@@ -517,6 +659,7 @@ impl CdpBackend {
             auto_off: AtomicBool::new(false),
             visible: AtomicBool::new(false),
             st: Mutex::new(State::default()),
+            note: Mutex::new(String::new()),
             exe_override: None,
             extra_args: Vec::new(),
         }
@@ -584,6 +727,8 @@ impl CdpBackend {
                 allowed: self.allowed(),
                 browser: String::new(),
                 error: String::new(),
+                note: lock(&self.note).clone(),
+                mode: "",
             };
         }
         let mut g = lock(&self.st);
@@ -601,6 +746,8 @@ impl CdpBackend {
             allowed,
             browser,
             error,
+            note: String::new(),
+            mode: g.run.as_ref().map_or("", |r| r.mode),
         }
     }
 
@@ -645,6 +792,17 @@ impl CdpBackend {
 
     /// 전용 창을 화면에 보이게/숨기게 한다. 떠 있지 않으면 `tab_not_found` 응답. 성공하면 [`window_visible`](Self::window_visible)이 따라간다.
     pub fn set_window_visible(&self, visible: bool) -> Value {
+        if lock(&self.st)
+            .run
+            .as_ref()
+            .is_some_and(|r| r.mode == "headless")
+        {
+            return res(
+                "unsupported",
+                "창 없는 모드로 열려 있어서 창을 보일 수 없어요. 화면 사진은 폰에서 볼 수 있어요.",
+                None,
+            );
+        }
         let r = self.run(&json!({"cmd": if visible {"window_show"} else {"window_hide"}}));
         if r.get("status").and_then(Value::as_str) == Some("ok") {
             self.visible.store(visible, Ordering::Relaxed);
@@ -665,22 +823,170 @@ impl CdpBackend {
         }
     }
 
+    fn set_note(&self, t: &str) {
+        *lock(&self.note) = t.to_string();
+    }
+
+    /// 쓸 수 있는 브라우저 파일(종류마다 하나, 앞 순위부터: 윈도는 엣지 → 크롬).
+    fn browsers(&self) -> Result<Vec<PathBuf>, CdpError> {
+        if let Some(p) = &self.exe_override {
+            return Ok(vec![p.clone()]);
+        }
+        let env = |k: &str| std::env::var(k).ok();
+        let mut kinds: Vec<&'static str> = Vec::new();
+        let mut v = Vec::new();
+        for p in browser_candidates(std::env::consts::OS, &env) {
+            let k = kind_of_path(&p);
+            if p.is_file() && !kinds.contains(&k) {
+                kinds.push(k);
+                v.push(p);
+            }
+        }
+        if v.is_empty() {
+            Err(CdpError::NoBrowser)
+        } else {
+            Ok(v)
+        }
+    }
+
+    /// 앱이 강제 종료됐거나 창만 닫혀 프로세스가 남은 전용 브라우저를 다시 이어 쓴다.
+    /// 우리 프로필 폴더(기본·번호 붙은 것)의 `DevToolsActivePort` 가 가리키는 127.0.0.1 포트에 실제로 CDP 가 답하면 그 브라우저를 쓴다
+    /// (그 폴더는 우리가 만든 것이라, 표식 확인 대신 그 사실을 믿는다).
+    fn try_reuse(&self) -> Option<Running> {
+        let mut dirs: Vec<PathBuf> = numbered_profiles(&self.profile_dir)
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect();
+        dirs.push(self.profile_dir.clone());
+        for d in dirs {
+            let Some((port, path)) = std::fs::read_to_string(d.join("DevToolsActivePort"))
+                .ok()
+                .and_then(|c| parse_devtools_active_port(&c))
+            else {
+                continue;
+            };
+            let Ok(mut c) = Conn::connect_within(port, &path, Duration::from_secs(1)) else {
+                continue;
+            };
+            let Ok(v) = c.call(
+                "Browser.getVersion",
+                json!({}),
+                None,
+                Duration::from_secs(3),
+            ) else {
+                continue;
+            };
+            if c.call("Target.getTargets", json!({}), None, Duration::from_secs(3))
+                .is_err()
+            {
+                continue;
+            }
+            let product = v.get("product").and_then(Value::as_str).unwrap_or("");
+            let kind = if product.starts_with("Edg/") {
+                "edge"
+            } else if product.contains("Chromium") {
+                "chromium"
+            } else {
+                "chrome"
+            };
+            let mode = if product.contains("Headless") {
+                "headless"
+            } else {
+                "normal"
+            };
+            return Some(Running {
+                child: None,
+                port,
+                path,
+                kind,
+                mode,
+                conn: Some(c),
+            });
+        }
+        None
+    }
+
+    /// 지금 쓰는 프로필 외의 번호 붙은 오래된 폴더를 지운다(잠겨 있으면 못 지우고 넘어간다).
+    fn clean_profiles(&self, keep: &Path) {
+        for (_, p) in numbered_profiles(&self.profile_dir) {
+            if p != keep {
+                let _ = std::fs::remove_dir_all(&p);
+            }
+        }
+    }
+
+    /// 전용 브라우저를 띄운다. 이전에 남은 브라우저가 있으면 이어 쓰고, 안 되면 차례로 다른 방법을 시도한다:
+    /// 같은 브라우저(지금 프로필) → 새 프로필 → 다른 브라우저 → 창 없는 모드. 모두 실패하면 시도마다의 이유를 한 문장으로 돌려준다.
     fn launch(&self) -> Result<Running, CdpError> {
-        let exe = match &self.exe_override {
-            Some(p) => p.clone(),
-            None => find_browser("").ok_or(CdpError::NoBrowser)?,
-        };
-        let fail = |m: &str| CdpError::Failed(m.to_string());
-        std::fs::create_dir_all(&self.profile_dir)
-            .map_err(|_| fail("프로필 폴더를 만들지 못했어요."))?;
-        let port_file = self.profile_dir.join("DevToolsActivePort");
+        self.set_note("");
+        let exes = self.browsers()?;
+        if let Some(r) = self.try_reuse() {
+            return Ok(r);
+        }
+        // 지난번에 잘 됐던(가장 큰 번호의) 프로필이 있으면 그것부터, 없으면 기본 프로필.
+        let preferred = numbered_profiles(&self.profile_dir)
+            .into_iter()
+            .next()
+            .map_or_else(|| self.profile_dir.clone(), |(_, p)| p);
+        let t0 = Instant::now();
+        let mut log: Vec<String> = Vec::new();
+        for (i, s) in launch_plan(exes.len()).into_iter().enumerate() {
+            if i > 0 && t0.elapsed() > LAUNCH_BUDGET {
+                log.push("시간이 너무 걸려 그만 시도".into());
+                break;
+            }
+            let exe = &exes[s.exe.min(exes.len() - 1)];
+            let kind = kind_of_path(exe);
+            let profile = if s.new_profile {
+                next_profile(&self.profile_dir)
+            } else {
+                preferred.clone()
+            };
+            if i > 0 {
+                let what = if s.headless {
+                    "창 없는 모드로 다시 여는 중이에요.".to_string()
+                } else if s.exe > 0 {
+                    format!(
+                        "{}(으)로 다시 여는 중이에요.",
+                        attempt_label(kind, false, false)
+                    )
+                } else {
+                    "프로필이 잠긴 듯해 새 프로필로 다시 여는 중이에요.".to_string()
+                };
+                self.set_note(&what);
+            }
+            match self.attempt(exe, &profile, s.headless) {
+                Ok(r) => {
+                    self.set_note("");
+                    self.clean_profiles(&profile);
+                    return Ok(r);
+                }
+                Err(why) => {
+                    log.push(format!(
+                        "{}: {why}",
+                        attempt_label(kind, s.new_profile, s.headless)
+                    ));
+                    if s.new_profile {
+                        let _ = std::fs::remove_dir_all(&profile);
+                    }
+                }
+            }
+        }
+        self.set_note("");
+        Err(CdpError::Failed(summarize_failures(&log)))
+    }
+
+    /// 브라우저를 한 번 띄워 본다. 실패하면 이유(짧은 문장, 경로 없음).
+    fn attempt(&self, exe: &Path, profile: &Path, headless: bool) -> Result<Running, String> {
+        std::fs::create_dir_all(profile).map_err(|_| "프로필 폴더를 못 만듦".to_string())?;
+        let port_file = profile.join("DevToolsActivePort");
         let _ = std::fs::remove_file(&port_file);
         let mut nb = [0u8; 12];
-        getrandom::getrandom(&mut nb).map_err(|_| fail("무작위 값을 만들지 못했어요."))?;
+        getrandom::getrandom(&mut nb).map_err(|_| "무작위 값을 못 만듦".to_string())?;
         let nonce: String = nb.iter().map(|b| format!("{b:02x}")).collect();
-        let mut child = Command::new(&exe)
+        let mut child = Command::new(exe)
             .args(
-                launch_args(&self.profile_dir, &nonce)
+                launch_args_for(profile, &nonce, headless)
                     .into_iter()
                     .chain(self.extra_args.iter().cloned()),
             )
@@ -688,14 +994,19 @@ impl CdpBackend {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|_| fail("브라우저를 실행하지 못했어요."))?;
-        let kind = kind_of_path(&exe);
+            .map_err(|e| match e.raw_os_error() {
+                Some(c) => format!("실행 안 됨(오류 {c})"),
+                None => "실행 안 됨".to_string(),
+            })?;
+        let kind = kind_of_path(exe);
         let end = Instant::now() + LAUNCH_TIMEOUT;
         let (port, path) = loop {
-            if let Ok(Some(_)) = child.try_wait() {
-                return Err(fail(
-                    "브라우저가 바로 꺼졌어요. 전용 창 프로필을 쓰는 브라우저가 이미 떠 있는지 확인해 주세요.",
-                ));
+            if let Ok(Some(st)) = child.try_wait() {
+                // 같은 프로필을 쓰는 브라우저가 이미 떠 있으면 새 프로세스는 그쪽에 일을 넘기고 바로 끝난다.
+                return Err(match st.code() {
+                    Some(c) => format!("바로 꺼짐(코드 {c})"),
+                    None => "바로 꺼짐".to_string(),
+                });
             }
             if let Some(p) = std::fs::read_to_string(&port_file)
                 .ok()
@@ -706,64 +1017,26 @@ impl CdpBackend {
             if Instant::now() >= end {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(fail("브라우저가 제때 준비되지 않았어요."));
+                return Err("준비 시간 초과".to_string());
             }
             std::thread::sleep(Duration::from_millis(100));
         };
         let mut r = Running {
-            child,
+            child: Some(child),
             port,
             path,
             kind,
+            mode: if headless { "headless" } else { "normal" },
             conn: None,
         };
-        // 우리가 띄운 브라우저가 맞는지: 시작 표식이 탭에 보여야 한다.
-        let verified = (|| {
-            let mut c = Conn::connect(r.port, &r.path).ok()?;
-            for i in 0..25 {
-                let t = c
-                    .call("Target.getTargets", json!({}), None, CALL_TIMEOUT)
-                    .ok()?;
-                if nonce_present(&page_targets(&t), &nonce) {
-                    return Some(c);
-                }
-                // 시작 주소가 열리지 않는 모드(헤드리스 등)도 있으니, 표식 주소의 탭을 우리가 직접 만들어 보이는지 본다.
-                if i == 3 {
-                    let made = c
-                        .call(
-                            "Target.createTarget",
-                            json!({"url": format!("about:blank#lb-{nonce}")}),
-                            None,
-                            CALL_TIMEOUT,
-                        )
-                        .ok()?;
-                    let tid = made.get("targetId").and_then(Value::as_str)?.to_string();
-                    let t2 = c
-                        .call("Target.getTargets", json!({}), None, CALL_TIMEOUT)
-                        .ok()?;
-                    let seen = page_targets(&t2).iter().any(|x| x.id == tid);
-                    let _ = c.call(
-                        "Target.closeTarget",
-                        json!({"targetId": tid}),
-                        None,
-                        CALL_TIMEOUT,
-                    );
-                    if seen {
-                        return Some(c);
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            None
-        })();
-        match verified {
+        match verify_browser(r.port, &r.path, &nonce) {
             Some(c) => {
                 r.conn = Some(c);
                 Ok(r)
             }
             None => {
                 shutdown(r);
-                Err(fail("전용 창 브라우저를 확인하지 못했어요."))
+                Err("브라우저 확인 못 함".to_string())
             }
         }
     }
@@ -805,11 +1078,65 @@ impl Drop for CdpBackend {
     }
 }
 
+/// 띄운 브라우저가 실제로 CDP 에 답하는지 표식으로 확인한다(연결이 늦게 열려도 몇 번 다시 해 본다).
+fn verify_browser(port: u16, path: &str, nonce: &str) -> Option<Conn> {
+    let mut conn: Option<Conn> = None;
+    for i in 0..30 {
+        if conn.is_none() {
+            conn = Conn::connect(port, path).ok();
+        }
+        if let Some(c) = conn.as_mut() {
+            match c.call("Target.getTargets", json!({}), None, CALL_TIMEOUT) {
+                Ok(t) => {
+                    if nonce_present(&page_targets(&t), nonce) {
+                        return conn;
+                    }
+                    // 시작 주소가 열리지 않는 모드(헤드리스 등)도 있으니, 표식 주소의 탭을 우리가 직접 만들어 보이는지 본다.
+                    if i % 8 == 3 {
+                        let made = c.call(
+                            "Target.createTarget",
+                            json!({"url": format!("about:blank#lb-{nonce}")}),
+                            None,
+                            CALL_TIMEOUT,
+                        );
+                        if let Some(tid) = made.ok().and_then(|m| {
+                            m.get("targetId")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        }) {
+                            let seen = c
+                                .call("Target.getTargets", json!({}), None, CALL_TIMEOUT)
+                                .map(|t2| page_targets(&t2).iter().any(|x| x.id == tid))
+                                .unwrap_or(false);
+                            let _ = c.call(
+                                "Target.closeTarget",
+                                json!({"targetId": tid}),
+                                None,
+                                CALL_TIMEOUT,
+                            );
+                            if seen {
+                                return conn;
+                            }
+                        }
+                    }
+                }
+                Err(_) => conn = None,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    None
+}
+
 /// 브라우저가 이미 끝났으면 정리한다.
 /// 스스로 끝난 것을 찾았으면 `true`(사용자가 창을 X로 닫은 경우 등: 부른 쪽이 자동 재오픈을 막는다).
 fn reap(g: &mut State) -> bool {
     if let Some(r) = g.run.as_mut() {
-        if let Ok(Some(_)) = r.child.try_wait() {
+        let gone = match r.child.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(Some(_))),
+            None => !port_alive(r.port),
+        };
+        if gone {
             g.run = None;
             return true;
         }
@@ -826,13 +1153,24 @@ fn shutdown(mut r: Running) {
     }
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
-        if let Ok(Some(_)) = r.child.try_wait() {
-            return;
+        match r.child.as_mut() {
+            Some(c) => {
+                if let Ok(Some(_)) = c.try_wait() {
+                    return;
+                }
+            }
+            None => {
+                if !port_alive(r.port) {
+                    return;
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let _ = r.child.kill();
-    let _ = r.child.wait();
+    if let Some(c) = r.child.as_mut() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
 }
 
 // ───────────── 명령 실행 ─────────────
@@ -1238,10 +1576,11 @@ mod tests {
         let mut child = short_lived_child();
         let _ = child.wait();
         lock(&b.st).run = Some(Running {
-            child,
+            child: Some(child),
             port: 1,
             path: String::new(),
             kind: "chrome",
+            mode: "normal",
             conn: None,
         });
         assert!(b.auto_allowed(), "닫히기 전에는 자동 허용");
@@ -1268,10 +1607,11 @@ mod tests {
         let mut child = short_lived_child();
         let _ = child.wait();
         lock(&b.st).run = Some(Running {
-            child,
+            child: Some(child),
             port: 1,
             path: String::new(),
             kind: "chrome",
+            mode: "normal",
             conn: None,
         });
         let _ = b.view();
@@ -1526,6 +1866,386 @@ mod tests {
             Err("nope".to_string())
         );
         h.join().unwrap();
+    }
+
+    // ───────────── 띄우기 재시도·재사용 시험(가짜 브라우저) ─────────────
+
+    #[test]
+    fn launch_plan_goes_same_profile_then_new_then_other_browser_then_headless() {
+        let one = launch_plan(1);
+        assert_eq!(
+            one.iter()
+                .map(|s| (s.exe, s.new_profile, s.headless))
+                .collect::<Vec<_>>(),
+            vec![(0, false, false), (0, true, false), (0, true, true)]
+        );
+        let two = launch_plan(2);
+        assert_eq!(
+            two.iter()
+                .map(|s| (s.exe, s.new_profile, s.headless))
+                .collect::<Vec<_>>(),
+            vec![
+                (0, false, false),
+                (0, true, false),
+                (1, true, false),
+                (0, true, true),
+                (1, true, true)
+            ]
+        );
+        assert_eq!(launch_plan(0).len(), 3, "0개여도 한 개로 본다");
+    }
+
+    #[test]
+    fn profile_names_and_failure_sentence_are_plain() {
+        assert_eq!(profile_suffix("cdp-profile", "cdp-profile-3"), Some(3));
+        assert_eq!(profile_suffix("cdp-profile", "cdp-profile"), None);
+        assert_eq!(profile_suffix("cdp-profile", "cdp-profile-x"), None);
+        assert_eq!(profile_suffix("cdp-profile", "cdp-profile-"), None);
+        assert_eq!(profile_suffix("cdp-profile", "other-3"), None);
+        assert_eq!(attempt_label("edge", false, false), "Edge");
+        assert_eq!(attempt_label("chrome", true, false), "Chrome 새 프로필");
+        assert_eq!(attempt_label("edge", true, true), "Edge 창 없는 모드");
+        let long: Vec<String> = (0..30)
+            .map(|i| format!("Edge: 바로 꺼짐(코드 {i})"))
+            .collect();
+        let s = summarize_failures(&long);
+        assert!(s.chars().count() <= 200 && s.ends_with('…'));
+        assert_eq!(summarize_failures(&["a".into(), "b".into()]), "a · b");
+        let h = launch_args_for(Path::new("p"), "n", true);
+        assert!(h.iter().any(|a| a == "--headless=new"));
+        assert!(!h.iter().any(|a| a.starts_with("--window-position")));
+        assert_eq!(h.last().unwrap(), "about:blank#lb-n");
+        assert!(!launch_args(Path::new("p"), "n")
+            .iter()
+            .any(|a| a == "--headless=new"));
+    }
+
+    #[cfg(unix)]
+    mod fake {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::AtomicBool;
+        use std::sync::OnceLock;
+
+        /// 가짜 브라우저(셸 스크립트): 인자에 따라 바로 끝나거나, 가짜 DevToolsActivePort 를 쓰고 멈춤 파일이 생길 때까지 떠 있는다.
+        pub fn script() -> PathBuf {
+            static P: OnceLock<PathBuf> = OnceLock::new();
+            P.get_or_init(|| {
+                let p =
+                    std::env::temp_dir().join(format!("lb-fake-browser-{}.sh", std::process::id()));
+                let body = r#"#!/bin/sh
+dir=""; port=""; stop=""; log=""; need=""; failbase=""; failall=""; headless=""
+for a in "$@"; do
+  case "$a" in
+    --user-data-dir=*) dir="${a#--user-data-dir=}";;
+    --fake-port=*) port="${a#--fake-port=}";;
+    --fake-stop=*) stop="${a#--fake-stop=}";;
+    --fake-log=*) log="${a#--fake-log=}";;
+    --fake-need-headless) need=1;;
+    --fake-fail-all) failall=1;;
+    --fake-fail-basename=*) failbase="${a#--fake-fail-basename=}";;
+    --headless=new) headless=1;;
+  esac
+done
+[ -n "$log" ] && echo "$(basename "$dir") h=${headless:-0}" >> "$log"
+[ -n "$failall" ] && exit 7
+[ -n "$need" ] && [ -z "$headless" ] && exit 3
+[ -n "$failbase" ] && [ "$(basename "$dir")" = "$failbase" ] && exit 0
+printf '%s\n/devtools/browser/fake\n' "$port" > "$dir/DevToolsActivePort"
+while [ ! -f "$stop" ]; do sleep 0.1; done
+"#;
+                std::fs::write(&p, body).unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+                p
+            })
+            .clone()
+        }
+
+        /// 가짜 DevTools 서버: `Browser.getVersion`·`Target.getTargets/createTarget/closeTarget`·`Browser.close` 에 답한다.
+        /// `Browser.close` 를 받으면 멈춤 파일을 만들고 문을 닫는다.
+        pub struct Server {
+            pub port: u16,
+        }
+
+        pub fn serve(stop_file: PathBuf) -> Server {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            l.set_nonblocking(true).unwrap();
+            let done = Arc::new(AtomicBool::new(false));
+            let pages: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let Ok((s, _)) = l.accept() else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    let _ = s.set_nonblocking(false);
+                    let (done, pages, stop_file) = (done.clone(), pages.clone(), stop_file.clone());
+                    std::thread::spawn(move || {
+                        let Ok(mut ws) = tungstenite::accept(s) else {
+                            return;
+                        };
+                        while let Ok(m) = ws.read() {
+                            let Ok(t) = m.to_text() else { continue };
+                            let Ok(v) = serde_json::from_str::<Value>(t) else {
+                                continue;
+                            };
+                            let id = v["id"].as_u64().unwrap_or(0);
+                            let result = match v["method"].as_str().unwrap_or("") {
+                                "Browser.getVersion" => json!({"product": "Chrome/1.0"}),
+                                "Target.getTargets" => json!({"targetInfos": lock(&pages)
+                                    .iter()
+                                    .map(|(i, u)| json!({"targetId": i, "type": "page", "title": "", "url": u}))
+                                    .collect::<Vec<_>>()}),
+                                "Target.createTarget" => {
+                                    let mut g = lock(&pages);
+                                    let tid = format!("T{}", g.len() + 1);
+                                    g.push((
+                                        tid.clone(),
+                                        v["params"]["url"].as_str().unwrap_or("").to_string(),
+                                    ));
+                                    json!({"targetId": tid})
+                                }
+                                "Target.closeTarget" => {
+                                    let tid = v["params"]["targetId"].as_str().unwrap_or("");
+                                    lock(&pages).retain(|(i, _)| i != tid);
+                                    json!({"success": true})
+                                }
+                                "Browser.close" => {
+                                    let _ = std::fs::write(&stop_file, "x");
+                                    done.store(true, Ordering::Relaxed);
+                                    json!({})
+                                }
+                                _ => json!({}),
+                            };
+                            let _ = ws.send(Message::text(
+                                json!({"id": id, "result": result}).to_string(),
+                            ));
+                        }
+                    });
+                }
+            });
+            Server { port }
+        }
+
+        pub struct Env {
+            pub dir: PathBuf,
+            pub base: PathBuf,
+            pub stop: PathBuf,
+            pub log: PathBuf,
+        }
+
+        pub fn env(name: &str) -> Env {
+            let dir = std::env::temp_dir().join(format!("lb-cdp-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Env {
+                base: dir.join("cdp-profile"),
+                stop: dir.join("stop"),
+                log: dir.join("log"),
+                dir,
+            }
+        }
+
+        impl Env {
+            pub fn backend(&self, port: u16, extra: &[&str]) -> CdpBackend {
+                let mut a: Vec<String> = vec![
+                    format!("--fake-port={port}"),
+                    format!("--fake-stop={}", self.stop.display()),
+                    format!("--fake-log={}", self.log.display()),
+                ];
+                a.extend(extra.iter().map(|s| s.to_string()));
+                let b = CdpBackend::new(self.base.clone()).with_test_browser(script(), a);
+                b.set_allowed(true);
+                b
+            }
+            pub fn log(&self) -> Vec<String> {
+                std::fs::read_to_string(&self.log)
+                    .unwrap_or_default()
+                    .lines()
+                    .map(str::to_string)
+                    .collect()
+            }
+        }
+
+        /// 새로 쓴 실행 파일을 곧바로 실행할 때 드물게 나는 "Text file busy"(오류 26)는 한 번 더 해 본다.
+        pub fn start_retrying(b: &CdpBackend, e: &Env) -> Result<(), CdpError> {
+            let mut r = b.start();
+            for _ in 0..5 {
+                match &r {
+                    Err(CdpError::Failed(m)) if m.contains("오류 26") => {
+                        let _ = std::fs::remove_file(&e.log);
+                        std::thread::sleep(Duration::from_millis(200));
+                        r = b.start();
+                    }
+                    _ => break,
+                }
+            }
+            r
+        }
+    }
+
+    /// 첫 시도(기본 프로필)가 바로 꺼져도 새 프로필로 다시 시도해 연다. 다음에 다시 열 때는 잘 됐던 프로필부터 쓴다. 죽은 포트의 낡은 파일은 건너뛴다.
+    #[cfg(unix)]
+    #[test]
+    fn locked_profile_falls_back_to_a_new_profile_and_remembers_it() {
+        let e = fake::env("newprof");
+        let srv = fake::serve(e.stop.clone());
+        // 낡은 포트 파일(이미 닫힌 포트): 이어 쓰기가 건너뛰어야 한다
+        let dead = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        std::fs::create_dir_all(&e.base).unwrap();
+        std::fs::write(
+            e.base.join("DevToolsActivePort"),
+            format!("{dead}\n/devtools/browser/old\n"),
+        )
+        .unwrap();
+        let b = e.backend(srv.port, &["--fake-fail-basename=cdp-profile"]);
+        fake::start_retrying(&b, &e).expect("두 번째 시도(새 프로필)에서 열려야 해요");
+        let v = b.view();
+        assert_eq!(v.state, "running");
+        assert_eq!(v.mode, "normal");
+        assert_eq!(e.log(), vec!["cdp-profile h=0", "cdp-profile-1 h=0"]);
+        b.stop();
+        assert!(
+            e.dir.join("cdp-profile-1").is_dir(),
+            "잘 된 프로필은 남긴다"
+        );
+        // 다시 열면 잘 됐던 프로필(번호 붙은 것)부터
+        let _ = std::fs::remove_file(&e.stop);
+        let _ = std::fs::remove_file(&e.log);
+        let srv2 = fake::serve(e.stop.clone());
+        let b2 = e.backend(srv2.port, &["--fake-fail-basename=cdp-profile"]);
+        fake::start_retrying(&b2, &e).expect("start 2");
+        assert_eq!(e.log(), vec!["cdp-profile-1 h=0"]);
+        b2.stop();
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 일반 모드가 모두 실패하면 창 없는 모드로 마지막 시도: 상태에 방식을 기록하고, 창 보이기는 알아듣게 거절한다.
+    #[cfg(unix)]
+    #[test]
+    fn headless_is_the_last_resort_and_is_recorded() {
+        let e = fake::env("headless");
+        let srv = fake::serve(e.stop.clone());
+        let b = e.backend(srv.port, &["--fake-need-headless"]);
+        fake::start_retrying(&b, &e).expect("창 없는 모드로 열려야 해요");
+        assert_eq!(
+            e.log(),
+            vec!["cdp-profile h=0", "cdp-profile-1 h=0", "cdp-profile-1 h=1"]
+        );
+        let v = b.view();
+        assert_eq!((v.state, v.mode), ("running", "headless"));
+        assert!(v.note.is_empty());
+        let r = b.set_window_visible(true);
+        assert_eq!(r["status"], "unsupported");
+        assert!(!b.window_visible());
+        b.stop();
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 모든 길이 실패하면 시도마다의 이유가 한 문장으로 남는다(개인 경로 없음). 만들었던 새 프로필 폴더는 정리된다.
+    #[cfg(unix)]
+    #[test]
+    fn all_attempts_failing_leaves_one_plain_reason_sentence() {
+        let e = fake::env("allfail");
+        let b = e.backend(1, &["--fake-fail-all"]);
+        let r = fake::start_retrying(&b, &e);
+        let Err(CdpError::Failed(m)) = r else {
+            panic!("실패해야 해요: {r:?}");
+        };
+        assert!(m.contains("Chrome: 바로 꺼짐(코드 7)"), "{m}");
+        assert!(m.contains("Chrome 새 프로필: 바로 꺼짐(코드 7)"), "{m}");
+        assert!(m.contains("Chrome 창 없는 모드: 바로 꺼짐(코드 7)"), "{m}");
+        assert!(
+            !m.contains(&e.dir.display().to_string()),
+            "경로가 들어가면 안 돼요: {m}"
+        );
+        assert!(m.chars().count() <= 200);
+        let v = b.view();
+        assert_eq!((v.state, v.error.as_str()), ("failed", m.as_str()));
+        assert!(v.note.is_empty());
+        assert!(
+            !e.dir.join("cdp-profile-1").exists(),
+            "실패한 새 프로필은 지운다"
+        );
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 앱이 강제 종료돼 남은 브라우저(포트 파일이 살아 있음)는 새로 띄우지 않고 이어 쓴다. 닫으면 그 브라우저도 닫힌다.
+    #[cfg(unix)]
+    #[test]
+    fn leftover_browser_is_reused_instead_of_launching_a_second_one() {
+        let e = fake::env("reuse");
+        let srv = fake::serve(e.stop.clone());
+        std::fs::create_dir_all(&e.base).unwrap();
+        std::fs::write(
+            e.base.join("DevToolsActivePort"),
+            format!("{}\n/devtools/browser/left\n", srv.port),
+        )
+        .unwrap();
+        // 실행하면 로그가 남으니, 로그가 없으면 새 프로세스를 띄우지 않았다는 뜻이다
+        let b = e.backend(1, &["--fake-fail-all"]);
+        b.start().expect("이어 써야 해요");
+        assert!(
+            e.log().is_empty(),
+            "새 브라우저를 띄우면 안 돼요: {:?}",
+            e.log()
+        );
+        let v = b.view();
+        assert_eq!(
+            (v.state, v.browser.as_str(), v.mode),
+            ("running", "chrome", "normal")
+        );
+        let t = b.run(&json!({"cmd":"tabs"}));
+        assert_eq!(t["status"], "ok", "{t}");
+        b.stop();
+        assert_eq!(b.view().state, "stopped");
+        assert!(e.stop.exists(), "Browser.close 가 전달돼야 해요");
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 진짜 크롬이 있고 화면(DISPLAY)이 없는 리눅스에서만(`-- --ignored real_chromium_falls_back`): 일반 모드는 못 뜨니 저절로 창 없는 모드로 열리고,
+    /// 앱이 강제 종료돼 브라우저만 남은 상황(새 백엔드가 같은 폴더로 시작)에서는 그 브라우저를 이어 쓴다.
+    #[test]
+    #[ignore]
+    fn real_chromium_falls_back_to_headless_and_reuses_leftover() {
+        let Some(exe) = find_browser("") else {
+            eprintln!("브라우저 없음: 건너뜀");
+            return;
+        };
+        let prof = std::env::temp_dir()
+            .join(format!("lb-cdp-fb-{}", std::process::id()))
+            .join("cdp-profile");
+        let _ = std::fs::remove_dir_all(prof.parent().unwrap());
+        let extra = vec!["--no-sandbox".to_string(), "--disable-gpu".to_string()];
+        let b = CdpBackend::new(prof.clone()).with_test_browser(exe.clone(), extra.clone());
+        b.set_allowed(true);
+        b.start().expect("start");
+        let v = b.view();
+        assert_eq!(v.state, "running");
+        eprintln!("방식: {}", v.mode);
+        assert!(b.run(&json!({"cmd":"tabs"}))["status"] == "ok");
+        // 앱 강제 종료 흉내: 백엔드를 닫지 않고 버린다(Drop 이 브라우저를 닫지 못하게 잊어 버린다)
+        let leftover_port = lock(&b.st).run.as_ref().map(|r| r.port).unwrap();
+        std::mem::forget(b);
+        let b2 = CdpBackend::new(prof.clone()).with_test_browser(exe, extra);
+        b2.set_allowed(true);
+        b2.start().expect("reuse");
+        let again = lock(&b2.st)
+            .run
+            .as_ref()
+            .map(|r| (r.port, r.child.is_none()));
+        assert_eq!(
+            again,
+            Some((leftover_port, true)),
+            "남은 브라우저를 이어 써야 해요"
+        );
+        assert!(b2.run(&json!({"cmd":"tabs"}))["status"] == "ok");
+        b2.stop();
+        let _ = std::fs::remove_dir_all(prof.parent().unwrap());
     }
 
     /// 진짜 크롬/엣지가 있는 컴퓨터에서만(`cargo test -p lb-net --lib real_chromium -- --ignored`): 전용 창을 헤드리스로 띄워 끝까지 돌려 본다.
