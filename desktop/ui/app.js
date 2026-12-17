@@ -473,7 +473,6 @@
     $("relay-usage").textContent = t;
     $("relay-usage").style.whiteSpace = "pre-line";
     $("relay-usage").className = "note" + (st.quota_stopped ? " warn" : "");
-    $("relay-big").checked = false; $("relay-big").disabled = true;
     renderDeviceStates();
   }
   async function refreshRelay() {
@@ -730,7 +729,7 @@
   }
   $("web-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshWeb();
   });
   $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); } catch (err) { $("web-install-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
@@ -785,12 +784,12 @@
   }
   $("quick-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 노트북에서 지금 선택된 창에 글자를 입력할 수 있고, 클립보드를 바꿀 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("quick_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("quick_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshQuick();
   });
   $("quick-paste-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 3초 카운트다운(취소 가능) 뒤에 노트북에서 선택된 창에 붙여넣기(Ctrl+V)를 누를 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("quick_set_paste_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("quick_set_paste_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshQuick();
   });
   refreshQuick();
@@ -808,7 +807,7 @@
     } catch (_) { $("standby-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("standby-switch").addEventListener("change", async (e) => {
-    try { await invoke("standby_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("standby_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshStandby();
   });
   refreshStandby();
@@ -829,7 +828,7 @@
   }
   $("audio-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두면, 폰에서 시작할 때 이 노트북에서 나는 소리(열려 있는 영상·음악·알림음)가 폰으로 전송돼요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("audio_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("audio_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshAudio();
   });
   $("audio-stop").addEventListener("click", async () => { try { await invoke("audio_stop"); } catch (_) {} refreshAudio(); });
@@ -897,7 +896,7 @@
   }
   $("uni-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜면, 폰에서 허용한 뒤 노트북 키보드·마우스로 폰을 조작할 수 있어요.\n넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 긴급 복귀: Ctrl+Alt+Shift+F12.\n\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("uni_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("uni_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshUni();
   });
   $("uni-start").addEventListener("click", async () => {
@@ -918,7 +917,7 @@
     } catch (_) { $("notify-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("notify-switch").addEventListener("change", async (e) => {
-    try { await invoke("notify_set_enabled", { enabled: e.target.checked }); } catch (_) {}
+    try { await invoke("notify_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshNotify();
   });
   refreshNotify();
@@ -984,14 +983,14 @@
       const sw = $("edge-switch");
       sw.disabled = !st.supported;
       sw.checked = st.enabled && st.supported;
-      $("edge-state").textContent = !st.supported ? "이 컴퓨터(맥)에서는 준비 중" : st.enabled ? "켜짐" : "꺼짐";
+      $("edge-state").textContent = !st.supported ? "이 기능은 Windows에서만 돼요" : st.enabled ? "켜짐" : "꺼짐";
       $("edge-tab").textContent = !st.supported ? "" : !st.bridge_ok ? "확장과 연결할 포트를 열지 못했어요(다른 프로그램이 쓰는 중일 수 있어요)."
         : st.tab_host ? `확장 연결됨 · 지금 탭: ${st.tab_host}` : "확장 신호 없음: 확장을 설치하고 Chrome·Edge를 켜 주세요.";
       $("edge-last").textContent = st.last || "";
       const cs = $("edge-close-switch");
       cs.disabled = !st.supported;
       cs.checked = !!st.close_src && st.supported;
-      $("edge-close-state").textContent = !st.supported ? "" : st.close_src ? "켜짐" : "꺼짐";
+      $("edge-close-state").textContent = !st.supported ? "" : st.close_src ? (st.tab_host ? "켜짐" : "켜짐(확장이 연결돼야 닫혀요)") : "꺼짐";
     } catch (_) { $("edge-state").textContent = "앱에서만 볼 수 있어요"; }
   }
   $("edge-switch").addEventListener("change", async (e) => {

@@ -44,10 +44,10 @@ import app.linkbridge.link.LinkRuntime
 import app.linkbridge.ui.tools.*
 
 private val LIVE_IDS = listOf("dictation", "throw", "speech", "sticker", "knock", "noise", "situation")
-private const val TOOL_WHERE = "도구 허용"
-private val QUICK = Need(listOf(QuickMessages.FEATURE_FILE, QuickMessages.FEATURE_CLIP), "폰이 보낸 글·그림 받기", TOOL_WHERE)
-private val HANDOFF = Need(listOf(PageHandoff.FEATURE), "폰에서 넘긴 페이지 받기", TOOL_WHERE, needsDirect = false)
-private val CAPSULE = Need(listOf(CapsuleMessages.FEATURE), "폰이 창 제목·사이트 주소를 읽고 저장하도록 허용", TOOL_WHERE)
+private const val TOOL_WHERE = LaptopLabels.TAB_TOOLS
+private val QUICK = Need(listOf(QuickMessages.FEATURE_FILE, QuickMessages.FEATURE_CLIP), LaptopLabels.QUICK, TOOL_WHERE)
+private val HANDOFF = Need(listOf(PageHandoff.FEATURE), LaptopLabels.HANDOFF, TOOL_WHERE, needsDirect = false)
+private val CAPSULE = Need(listOf(CapsuleMessages.FEATURE), LaptopLabels.CAPSULE, TOOL_WHERE)
 private fun toolB(feature: String, name: String) = Need(listOf(feature), name, TOOL_WHERE)
 
 /** 도구 묶음에서 뽑은 "노트북 허용 현황" 칩: 노트북이 알리는 기능이 있는 기능마다 하나(같은 기능은 한 번). 새 기능을 목록에 추가하면 자동으로 따라온다. */
@@ -74,38 +74,38 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("signature", "손 서명 배달", "손으로 쓴 서명을 노트북 문서에 붙여넣어요.", "사인 도장 그림", QUICK) { SignatureCard() },
             HubEntry("throw", "휙 던지기", "폰을 던지듯 흔들어 주머니 항목을 보내요.", "흔들기 센서 전송", QUICK) { ThrowTool() },
             HubEntry("preflight", "보내기 전 검사", "파일을 보내기 전에 빠뜨린 것·위험한 것을 검사해요.", "제출 체크 용량 개인정보", QUICK) { PreflightCard() },
-            HubEntry("bigsend", "큰 파일 보내기", "큰 파일(최대 2GB)을 이어받기로 노트북에 보내요.", "대용량 파일 전송 이어받기", Need(listOf(BigTransfer.FEATURE), "큰 파일 받기", TOOL_WHERE)) { BigSendCard() },
-            HubEntry("pushinbox", "노트북에서 받은 파일", "노트북이 폰으로 보낸 파일을 받고 다운로드 폴더에 저장해요.", "받기 수락 푸시 파일", Need(listOf(BigTransfer.FEATURE), "큰 파일 받기", TOOL_WHERE)) { PushInboxCard() },
+            HubEntry("bigsend", "큰 파일 보내기", "큰 파일(최대 2GB)을 이어받기로 노트북에 보내요.", "대용량 파일 전송 이어받기", Need(listOf(BigTransfer.FEATURE), LaptopLabels.QUICK, TOOL_WHERE)) { BigSendCard() },
+            HubEntry("pushinbox", "노트북에서 받은 파일", "노트북이 폰으로 보낸 파일을 받고 다운로드 폴더에 저장해요.", "받기 수락 푸시 파일", Need(listOf(BigTransfer.FEATURE), LaptopLabels.QUICK, TOOL_WHERE)) { PushInboxCard() },
         ),
     ),
     HubCategory(
         "guard", "노트북 지키기·상태", "노트북을 지키고, 상태를 폰에서 확인해요.",
         listOf(
-            HubEntry("guard", "노트북 지킴이", "노트북이 건드려지면 폰으로 경보를 보내요.", "도난 경보 잠금 마우스 충전선", toolB(ToolsBMessages.F_GUARD, "노트북 지킴이")) { GuardCard() },
-            HubEntry("watch", "끝나면 알림", "프로그램이나 다운로드가 끝나면 폰이 알려 줘요.", "완료 다운로드 감시", toolB(ToolsBMessages.F_WATCH, "끝나면 알림")) { WatchCard() },
-            HubEntry("perf", "느린 노트북 진단", "무엇이 노트북을 느리게 하는지 찾아요.", "cpu 메모리 느림 종료 프로그램", toolB(ToolsBMessages.F_PERF, "느린 노트북 진단")) { PerfCard() },
-            HubEntry("rescue", "배터리 구조대", "배터리가 바닥나기 전에 복사한 글·주소를 폰에 지켜 둬요.", "배터리 백업", Need(emptyList(), "배터리 구조대", TOOL_WHERE)) { RescueCard() },
-            HubEntry("focus", "뒤집기 집중 모드", "폰을 엎어 두면 알림을 줄이고 집중해요.", "집중 방해금지 엎기", toolB(ToolsBMessages.F_FOCUS, "집중 모드")) { FocusCard() },
-            HubEntry("approve", "지문 열쇠", "위험한 동작을 폰 지문으로 승인해요.", "지문 승인 보안 잠금", toolB(ToolsBMessages.F_APPROVE, "지문 열쇠")) { ApprovalCard() },
+            HubEntry("guard", "노트북 지킴이", "노트북이 건드려지면 폰으로 경보를 보내요.", "도난 경보 잠금 마우스 충전선", toolB(ToolsBMessages.F_GUARD, LaptopLabels.GUARD)) { GuardCard() },
+            HubEntry("watch", "끝나면 알림", "프로그램이나 다운로드가 끝나면 폰이 알려 줘요.", "완료 다운로드 감시", toolB(ToolsBMessages.F_WATCH, LaptopLabels.WATCH)) { WatchCard() },
+            HubEntry("perf", "느린 노트북 진단", "무엇이 노트북을 느리게 하는지 찾아요.", "cpu 메모리 느림 종료 프로그램", toolB(ToolsBMessages.F_PERF, LaptopLabels.PERF)) { PerfCard() },
+            HubEntry("rescue", "배터리 구조대", "배터리가 바닥나기 전에 복사한 글·주소를 폰에 지켜 둬요.", "배터리 백업", Need(emptyList(), LaptopLabels.RESCUE, TOOL_WHERE)) { RescueCard() },
+            HubEntry("focus", "뒤집기 집중 모드", "폰을 엎어 두면 알림을 줄이고 집중해요.", "집중 방해금지 엎기", toolB(ToolsBMessages.F_FOCUS, LaptopLabels.FOCUS)) { FocusCard() },
+            HubEntry("approve", "지문 열쇠", "위험한 동작을 폰 지문으로 승인해요.", "지문 승인 보안 잠금", toolB(ToolsBMessages.F_APPROVE, LaptopLabels.APPROVE)) { ApprovalCard() },
             HubEntry("doctor", "연결 주치의", "연결이 안 될 때 원인을 찾아 알려 줘요.", "진단 와이파이 권한 배터리 절약") { DoctorTool() },
         ),
     ),
     HubCategory(
         "files", "내 파일·검색·보호", "노트북 파일을 찾고, 과제를 안전하게 지켜요.",
         listOf(
-            HubEntry("find", "내 자료 찾기·질문", "내가 고른 폴더에서 파일을 찾고 내용을 물어봐요.", "검색 문서 질문 파일 찾기", Need(listOf(FindMessages.FEATURE_FIND), "폰이 이 폴더들을 검색·질문하도록 허용", TOOL_WHERE)) { FindCard() },
-            HubEntry("snap", "화면 조준해서 가져오기", "노트북 창·화면 영역을 원본 사진으로 가져와요.", "스크린샷 캡처 사진", Need(listOf(FindMessages.FEATURE_SNAP), "폰이 창·화면 사진을 가져가도록 허용", TOOL_WHERE)) { SnapCard() },
-            HubEntry("vault", "과제 안전 금고", "과제 파일의 이전 버전을 폰에 보관하고 되돌려요.", "백업 복원 버전 실수", Need(listOf(VaultMessages.FEATURE), "폰이 이 폴더의 버전을 보관·복원하도록 허용", TOOL_WHERE)) { VaultCard() },
-            HubEntry("vaultadmin", "금고 관리", "금고의 버전·파일·폴더를 폰 지문으로 지워요.", "백업 삭제 정리", Need(listOf(VaultAdmin.FEATURE), "금고 관리", TOOL_WHERE)) { VaultAdminCard() },
-            HubEntry("summon", "잊은 파일 소환", "폰 지문으로 노트북의 허용 폴더 파일을 찾아 가져와요.", "파일 찾기 지문 가져오기", Need(listOf(Summon.FEATURE), "잊은 파일 소환", TOOL_WHERE)) { SummonCard() },
+            HubEntry("find", "내 자료 찾기·질문", "내가 고른 폴더에서 파일을 찾고 내용을 물어봐요.", "검색 문서 질문 파일 찾기", Need(listOf(FindMessages.FEATURE_FIND), LaptopLabels.FIND, TOOL_WHERE)) { FindCard() },
+            HubEntry("snap", "화면 조준해서 가져오기", "노트북 창·화면 영역을 원본 사진으로 가져와요.", "스크린샷 캡처 사진", Need(listOf(FindMessages.FEATURE_SNAP), LaptopLabels.SNAP, TOOL_WHERE)) { SnapCard() },
+            HubEntry("vault", "과제 안전 금고", "과제 파일의 이전 버전을 폰에 보관하고 되돌려요.", "백업 복원 버전 실수", Need(listOf(VaultMessages.FEATURE), LaptopLabels.VAULT, TOOL_WHERE)) { VaultCard() },
+            HubEntry("vaultadmin", "금고 관리", "금고의 버전·파일·폴더를 폰 지문으로 지워요.", "백업 삭제 정리", Need(listOf(VaultAdmin.FEATURE), LaptopLabels.VAULT, TOOL_WHERE)) { VaultAdminCard() },
+            HubEntry("summon", "잊은 파일 소환", "폰 지문으로 노트북의 허용 폴더 파일을 찾아 가져와요.", "파일 찾기 지문 가져오기", Need(listOf(Summon.FEATURE), LaptopLabels.SUMMON, TOOL_WHERE)) { SummonCard() },
         ),
     ),
     HubCategory(
         "study", "공부·발표·정리", "공부하고 발표하고 작업을 정리해요.",
         listOf(
-            HubEntry("speech", "발표 코치", "발표 시간을 재고 목표 시간에 진동으로 알려 줘요.", "발표 연습 타이머 말속도") { SpeechCoachTool() },
+            HubEntry("speech", "발표 타이머", "발표 시간을 재고 목표 시간에 진동으로 알려 줘요.", "발표 연습 타이머 말속도") { SpeechCoachTool() },
             HubEntry("coach", "발표 코치(슬라이드·대본)", "슬라이드별 시간을 재고 대본을 따라가요.", "발표 대본 슬라이드 연습", Need(emptyList(), "발표 코치", TOOL_WHERE)) { PresentationCoachCard() },
-            HubEntry("macro", "안전한 동작 묶음", "사이트 열기·프로그램 실행 같은 동작을 묶어 노트북에서 실행해요.", "매크로 자동화 단축키", Need(listOf(MacroSafe.FEATURE), "동작 묶음", TOOL_WHERE)) { MacroSafeCard() },
+            HubEntry("macro", "안전한 동작 묶음", "사이트 열기·프로그램 실행 같은 동작을 묶어 노트북에서 실행해요.", "매크로 자동화 단축키", Need(listOf(MacroSafe.FEATURE), LaptopLabels.MACRO, TOOL_WHERE)) { MacroSafeCard() },
             HubEntry("quiz", "복습 퀴즈", "내 글로 퀴즈를 만들어 정해진 때 복습해요.", "공부 문제 알림") { QuizCard() },
             HubEntry("notice", "공지 자동 일정", "공지 글을 붙여 넣으면 일정 후보로 정리해요.", "공지 일정 캘린더 날짜") { NoticeCard() },
             HubEntry("baton", "작업 바통", "자리를 뜨기 전 열려 있던 창·사이트를 목록으로 남겨요.", "인수인계 메모 창 사이트", CAPSULE) { BatonCard() },
@@ -132,8 +132,8 @@ private fun buildToolCategories(): List<HubCategory> = listOf(
     HubCategory(
         "auto", "자동화·예약", "조건이나 말로 정해 두면 알아서 해 줘요.",
         listOf(
-            HubEntry("sched", "조건 예약", "배터리·CPU·시각 조건이 맞으면 폰이 알려 줘요.", "배터리 상태 예약 조건 알림", toolB(ToolsBMessages.F_SCHED, "조건 예약")) { PowerCard() },
-            HubEntry("voicerule", "말로 규칙 만들기", "말로 '이럴 땐 알려 줘'라고 규칙을 만들어요.", "음성 규칙 자동화", toolB(ToolsBMessages.F_SCHED, "조건 예약")) { VoiceRuleCard() },
+            HubEntry("sched", "조건 예약", "배터리·CPU·시각 조건이 맞으면 폰이 알려 줘요.", "배터리 상태 예약 조건 알림", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { PowerCard() },
+            HubEntry("voicerule", "말로 규칙 만들기", "말로 '이럴 땐 알려 줘'라고 규칙을 만들어요.", "음성 규칙 자동화", toolB(ToolsBMessages.F_SCHED, LaptopLabels.SCHED)) { VoiceRuleCard() },
             HubEntry("situation", "상황 알아채기", "시간·연결·폰 엎음을 보고 집중 모드를 켤지 물어봐요.", "자동 추천 집중 공부 시간") { SituationCard() },
         ),
     ),

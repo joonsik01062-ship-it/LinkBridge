@@ -125,7 +125,7 @@
 
   sw.addEventListener("change", async () => {
     if (sw.checked && !confirm("켜면 내 폰이 이 노트북에서 프로그램을 실행하도록 시킬 수 있어요.\n\n- 자유 명령 방식: 폰이 친 명령을 이 노트북이 실행해요(매번 승인을 받지만, 승인하면 무엇이든 실행돼요).\n- 폰을 잃어버리거나 남이 쓰면 이 노트북이 위험해질 수 있어요.\n- 위험한 명령을 걸러 내는 목록은 실수를 줄이는 장치일 뿐 완전한 방어가 아니에요.\n- 모든 실행은 이 노트북에 기록돼요.\n\n쓰지 않을 때는 꺼 두세요. 켤까요?")) { sw.checked = false; return; }
-    try { await invoke("cmd_set_enabled", { on: sw.checked }); } catch (_) {}
+    try { await invoke("cmd_set_enabled", { on: sw.checked }); } catch (err) { lbSwitchFail(sw, err); }
     refresh();
   });
   mode.addEventListener("change", async () => { try { await invoke("cmd_set_mode", { mode: mode.value }); } catch (_) {} refresh(); });

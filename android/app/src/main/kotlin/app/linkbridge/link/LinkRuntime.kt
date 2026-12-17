@@ -250,6 +250,9 @@ object LinkRuntime {
     }
 
     /** [연결] 버튼(깨우기): 이 노트북의 재시도 간격을 건너뛰고 지금 한 번 건다. 엔진이 없으면 아무것도 하지 않는다. */
+    /** [다시 연결]: 연결을 끊고 바로 다시 건다(백오프 없음). */
+    fun reconnect(deviceId: String) { ops.execute { engine?.manager?.reconnectNow(deviceId) } }
+
     fun retryNow(deviceId: String) { ops.execute { engine?.manager?.retryNow(deviceId) } }
 
     /** 등록(페어링) 직후 알게 된 상대 주소(host:port)를 연결 후보로 넣는다. mDNS를 기다리지 않고 바로 걸어 본다. */

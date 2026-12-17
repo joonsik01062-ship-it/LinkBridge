@@ -105,6 +105,7 @@ class LinkManager(
         var session: LinkSession? = null
         val live = HashSet<LinkSession>() // 핸드셰이크 중이거나 연결된 모든 세션
         var dialing = false
+        var userReconnect = false // [다시 연결]을 눌렀다: 이번 끊김은 백오프 없이 바로 다시 건다
         var failures = 0
         var nextAttemptAt = 0L
         var waitingSince: Long? = null
@@ -230,6 +231,22 @@ class LinkManager(
             if (c.session != null || c.dialing) return
             c.failures = 0; c.nextAttemptAt = clock.nowMs(); c.waitingSince = clock.nowMs()
         }
+        tick()
+    }
+
+    /**
+     * [다시 연결]: 지금 열린 연결을 닫고(BYE) 백오프 없이 바로 다시 건다. 사용자가 눌렀을 때만 부른다. 연결이 없으면 [retryNow]와 같다.
+     * (노트북 쪽 허용 스위치를 켠 뒤 폰이 새 허용 상태를 다시 받아야 할 때 쓴다.)
+     */
+    fun reconnectNow(peerDeviceId: String) {
+        val toClose: List<LinkSession>
+        synchronized(lock) {
+            val c = ctls[peerDeviceId.lowercase()] ?: return
+            toClose = c.live.toList()
+            if (toClose.isNotEmpty()) c.userReconnect = true
+            c.failures = 0; c.nextAttemptAt = clock.nowMs(); c.waitingSince = clock.nowMs()
+        }
+        toClose.forEach { s -> workers.execute { s.close(null) } }
         tick()
     }
 
@@ -507,6 +524,7 @@ class LinkManager(
                     c.session = null
                     runCatching { state.recordConnected(c.device.deviceId, wallClock(), c.peerAppVersion, c.lastGood?.toString()) }
                     if (now - c.establishedAt >= STABLE_MS) c.failures = 0 else c.failures++
+                    if (c.userReconnect) { c.userReconnect = false; c.failures = 0 }
                     c.nextAttemptAt = now + if (c.failures == 0) 0 else backoff.delayMs(c.failures)
                     c.waitingSince = now
                 } else if (!s.isEstablished && ctls[c.device.deviceId.lowercase()] === c && s.outgoing && end.kind != EndKind.LOCAL_CLOSE) {

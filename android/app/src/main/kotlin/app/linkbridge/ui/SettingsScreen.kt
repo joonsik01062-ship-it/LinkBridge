@@ -203,6 +203,8 @@ private fun ScreenPerfCard() {
                 Column(Modifier.weight(1f)) {
                     Text("노트북 화면 지연 상태 표시", style = MaterialTheme.typography.titleMedium)
                     Text("켜면 노트북 화면을 볼 때 위쪽에 캡처·인코딩·전송·표시 시간(ms)과 프레임·크기가 한 줄로 보여요.", style = MaterialTheme.typography.bodySmall)
+                    // 읽는 법(docs/제작-지연.md): 숫자의 뜻을 한 줄로
+                    Text("읽는 법: 합계가 100ms 아래면 빠른 편이에요. 합계에는 터치→노트북 반영 왕복이 들어 있지 않아요. 전송이나 입력 왕복이 길면 와이파이 문제일 가능성이 커요. 캡처·인코딩이 길면 노트북이 바쁜 거예요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenPerfPrefs.setOverlay(ctx, it) })
             }

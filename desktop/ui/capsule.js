@@ -47,7 +47,7 @@
   ex.addEventListener("blur", () => { editing = false; });
   input.addEventListener("change", async () => {
     if (input.checked && !confirm("이 기능을 켜면 폰이 요청할 때 이 노트북에서 열려 있는 창의 제목과 브라우저 사이트 주소(확장 프로그램이 연결된 경우)를 읽어요.\n\n- 창 제목에 문서 이름 같은 개인 정보가 들어 있을 수 있어요.\n- 같은 Wi-Fi로 직접 연결된 내 폰에만 가고, 인터넷으로는 나가지 않아요.\n- 제외한 앱은 읽은 결과에서 빼요.\n- 저장한 묶음은 이 노트북의 앱 데이터 폴더에 남아요(끄면 폰 요청은 막히지만 저장된 묶음은 남아요).\n\n켤까요?")) { input.checked = false; return; }
-    try { await invoke("capsule_set_enabled", { enabled: input.checked }); } catch (_) {}
+    try { await invoke("capsule_set_enabled", { enabled: input.checked }); } catch (err) { lbSwitchFail(input, err); }
     refresh();
   });
   exBtn.addEventListener("click", async () => {

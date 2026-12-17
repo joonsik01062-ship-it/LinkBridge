@@ -107,9 +107,9 @@ object FeatureAvailability {
     private fun offBase(sw: String, where: String): String {
         return when {
             sw.isEmpty() && where.isEmpty() -> "노트북 앱에서 이 기능이 꺼져 있거나 이 노트북이 지원하지 않아요."
-            where.isEmpty() -> "노트북 앱에서 '$sw'을(를) 켜 주세요. 이미 켰다면 연결을 한 번 껐다 켜면 반영돼요."
-            sw.isEmpty() -> "노트북 앱 [$where]에서 켜 주세요. 이미 켰다면 연결을 한 번 껐다 켜면 반영돼요."
-            else -> "노트북 앱 [$where]에서 '$sw'을(를) 켜 주세요. 이미 켰다면 연결을 한 번 껐다 켜면 반영돼요."
+            where.isEmpty() -> "노트북 앱에서 '$sw'을(를) 켜 주세요. 켜면 바로 반영돼요."
+            sw.isEmpty() -> "노트북 앱 [$where]에서 켜 주세요. 켜면 바로 반영돼요."
+            else -> "노트북 앱 [$where]에서 '$sw'을(를) 켜 주세요. 켜면 바로 반영돼요."
         }
     }
 

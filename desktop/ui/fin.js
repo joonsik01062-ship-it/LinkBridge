@@ -62,7 +62,7 @@
     mProgs, mSave, mStop, mMsg,
   ]);
   card.after(mCard);
-  mOn.addEventListener("change", async () => { try { await invoke("fin_macro_set_enabled", { enabled: mOn.checked }); } catch (_) {} });
+  mOn.addEventListener("change", async () => { try { await invoke("fin_macro_set_enabled", { enabled: mOn.checked }); } catch (err) { lbSwitchFail(mOn, err); } });
   mStop.addEventListener("click", async () => { try { await invoke("fin_macro_stop"); mMsg.textContent = "멈췄어요."; } catch (_) {} });
   mSave.addEventListener("click", async () => {
     try { await invoke("fin_macro_set_programs", { text: mProgs.value }); mMsg.textContent = "저장했어요."; }
@@ -102,7 +102,7 @@
     sEnroll, sKeys, el("p", { className: "note" }, ["감사 기록(최근, 파일 내용은 기록하지 않아요):"]), sAudit, sMsg,
   ]);
   mCard.after(sCard);
-  sOn.addEventListener("change", async () => { try { await invoke("fin_summon_set_enabled", { enabled: sOn.checked }); } catch (_) {} });
+  sOn.addEventListener("change", async () => { try { await invoke("fin_summon_set_enabled", { enabled: sOn.checked }); } catch (err) { lbSwitchFail(sOn, err); } });
   sSave.addEventListener("click", async () => {
     try { const r = await invoke("fin_summon_set_roots", { text: sRoots.value }); sMsg.textContent = "허용 폴더 " + r.length + "개를 저장했어요."; }
     catch (e) { sMsg.textContent = typeof e === "string" ? e : "저장하지 못했어요."; }

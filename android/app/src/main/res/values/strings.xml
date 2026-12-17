@@ -119,7 +119,6 @@
     <string name="feature_photo">사진 동기화</string>
     <string name="feature_photo_desc">노트북이 연결되면 사진을 원본 그대로 모아서 보내요.</string>
     <string name="feature_relay">인터넷으로 보내기</string>
-    <string name="feature_relay_desc">카드에서 켠 인터넷 연결 기능 중 파일·알림 전달은 준비 중이에요. 지금은 인터넷 연결이 기기 정보 같은 작은 메시지만 주고받아요.</string>
 
 
     <!-- 상시 연결 -->
@@ -220,7 +219,7 @@
     <string name="handoff_rejected_with_reason">노트북에서 열지 못했어요 (%1$s)</string>
     <string name="handoff_reason_blocked">막아 둔 주소예요</string>
     <string name="handoff_reason_declined">노트북에서 열지 않기를 눌렀어요</string>
-    <string name="handoff_reason_disabled">노트북에서 이 기능을 꺼 두었어요</string>
+    <string name="handoff_reason_disabled">노트북 앱 [도구 허용]에서 \'폰에서 넘긴 페이지 받기\'를 켜 주세요</string>
     <string name="handoff_reason_bad_url">노트북이 주소를 읽지 못했어요</string>
     <string name="handoff_sent_no_ack">보냈어요. 노트북이 열었는지는 확인하지 못했어요. 노트북이 켜지면 열릴 수 있어요</string>
     <string name="handoff_connecting">노트북과 연결하는 중이에요(최대 약 15초). 잠시 뒤 다시 보내 주세요</string>
@@ -255,7 +254,6 @@
     <string name="pagehandoff_desc">폰에서 보던 웹 주소를 노트북에서 열어요. 주소만 보내요. 페이지 내용·쿠키·입력한 글은 보내지 않아요. 같은 Wi-Fi가 아니어도 [인터넷으로 연결]을 켜 두었다면 보낼 수 있어요.</string>
     <string name="pagehandoff_handle">화면 옆 버튼으로 바로 보내기</string>
     <string name="pagehandoff_access">주소 자동으로 읽기(접근성)</string>
-    <string name="pagehandoff_next_step">준비 중</string>
     <string name="pagehandoff_history_title">지난 5번 보낸 기록</string>
     <string name="pagehandoff_history_empty">아직 보낸 기록이 없어요.</string>
     <string name="pagehandoff_history_row">%1$s · %2$s · %3$s</string>
@@ -375,8 +373,6 @@
     <string name="relay_enable_switch">인터넷 연결 사용</string>
     <string name="relay_usage">이번 달 작은 메시지 %1$s / 30,000건 · %2$s / 100MB</string>
     <string name="relay_usage_note">사용량은 한국 시간 기준 매월 1일에 초기화돼요. 노트북과 합친 값이에요.</string>
-    <string name="relay_file_switch">파일 인터넷으로 보내기 허용</string>
-    <string name="relay_file_desc">파일·알림을 인터넷으로 보내는 기능은 준비 중이에요. 지금은 켤 수 없어요.</string>
     <string name="relay_forget">저장된 접속 정보 지우기</string>
     <string name="relay_security_note">비밀번호와 웹 API 키는 이 폰의 보안 저장소에 암호화해서 저장해요.</string>
     <string name="relay_battery_note">인터넷 연결은 상시 연결 서비스가 켜져 있는 동안에만 돌아가고, 돌아가는 동안 배터리와 데이터를 조금 더 써요. \'앱을 닫으면 연결도 끄기\'가 켜져 있으면 앱을 닫을 때 인터넷 연결도 함께 끝나요.</string>
@@ -394,7 +390,6 @@
     <string name="pagehandoff_access_on">켜져 있어요. 손잡이를 당기면 브라우저의 주소를 읽어요(주소창 글 한 줄만, 저장하지 않아요).</string>
     <string name="pagehandoff_access_off">꺼져 있어요. [접근성 설정 열기]에서 "LinkBridge 주소 읽기"를 켜 주세요. 켜기 전엔 공유 메뉴로 보낼 수 있어요.</string>
     <string name="pagehandoff_access_open">접근성 설정 열기</string>
-    <string name="handle_no_url">주소가 없어요. 이 화면은 주소를 읽을 수 없어요(화면 영상으로 넘기기는 준비 중이에요).</string>
     <string name="handle_need_accessibility">주소를 읽으려면 설정의 "접근성 설정 열기"에서 LinkBridge 주소 읽기를 켜 주세요.</string>
     <string name="handle_desc">화면 가장자리에 얇은 투명 막대를 두고, 안쪽으로 당기면 지금 보는 웹 페이지를 노트북으로 보내요. 연결 서비스가 켜져 있는 동안만 떠 있어요.</string>
     <string name="handle_need_overlay">"다른 앱 위에 표시" 허용이 필요해요. 허용하고 돌아오면 손잡이가 나타나요.</string>
@@ -416,11 +411,6 @@
     <string name="onb_done">확인</string>
     <string name="incoming_channel">노트북에서 넘어온 페이지</string>
     <string name="incoming_title">노트북에서 넘어온 페이지 · 탭하면 열기</string>
-    <string name="screenview_title">노트북 화면 보기</string>
-    <string name="screenview_desc">같은 Wi-Fi로 연결된 노트북의 화면을 폰을 가로로 돌려 보고, 터치로 마우스처럼 조작해요. 오른쪽 위 ✕로 끝내요.</string>
-    <string name="screenview_start">노트북 화면 열기</string>
-    <string name="screenview_not_allowed">노트북은 연결돼 있어요. 노트북 앱에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요. 켠 뒤에도 안 되면 노트북·폰 앱을 다시 열어 연결을 새로 맺어 주세요.</string>
-    <string name="screenview_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
     <string name="screen_bg_ended">화면 보기를 떠나 있어서 연결을 끝냈어요.</string>
     <string name="screen_request_channel">화면 공유 요청</string>
