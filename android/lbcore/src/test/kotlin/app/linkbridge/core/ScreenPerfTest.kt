@@ -180,4 +180,91 @@ class ScreenPerfTest {
         assertEquals(42L, c.ia)
         assertEquals(0L, ScreenPerf.parseCursor("""{"session_id":"$sid","n":5,"x":1,"y":2}""".toByteArray())!!.ia)
     }
+
+    // ───── 재현: 노트북 커서가 움직이는데 폰 표시가 박힘(실기기 보고 3번째 단서) ─────
+
+    /** 노트북은 세션마다 번호를 1부터 센다. 앞 세션 번호(3000)가 남아 있으면 새 세션의 커서 소식이 모두 '옛 메시지'로 버려져 옛 자리에 박힌다. */
+    @Test fun newSessionRestartingNumberingIsNotDroppedAsOld() {
+        val cp = ScreenPerf.CursorPredictor()
+        for (i in 1..3000L) cp.onRemote(i, 1000, 1000, 0, true, i * 8, tUs = i * 8_000)
+        // 같은 노트북 프로세스의 새 세션: 시각은 이어지고 번호만 1부터.
+        cp.onRemote(1, 40000, 20000, 0, true, 30_000, tUs = 30_000_000)
+        cp.onRemote(2, 41000, 20000, 0, true, 30_250, tUs = 30_250_000)
+        assertEquals(41000, cp.position(31_000)!!.x)
+    }
+
+    @Test fun laptopRestartTimeAndNumberGoBackwardsStillFollows() {
+        val cp = ScreenPerf.CursorPredictor()
+        for (i in 1..50L) cp.onRemote(i, 1000, 1000, 0, true, 100_000 + i * 8, tUs = 600_000_000 + i * 8_000)
+        cp.onRemote(1, 50000, 100, 0, true, 200_000, tUs = 1_000_000)
+        assertEquals(50000, cp.position(201_000)!!.x)
+    }
+
+    @Test fun reorderedOldMessageWithOlderTimeIsStillDropped() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(10, 100, 100, 0, true, 100, tUs = 100_000)
+        cp.onRemote(9, 9000, 9000, 0, true, 101, tUs = 99_000)
+        assertEquals(100, cp.position(500)!!.x)
+    }
+
+    @Test fun resetForgetsPreviousSessionCompletely() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(500, 100, 100, 0, true, 0)
+        cp.onLocal(7, 7, 10) // 손가락이 닿은 채 화면을 떠났다(UP 못 받음)
+        cp.reset()
+        assertNull(cp.position(20))
+        cp.onRemote(1, 30000, 30000, 0, true, 30)
+        val p = cp.position(40)!!
+        assertEquals(30000, p.x); assertFalse(p.local)
+    }
+
+    /** 손가락 UP 을 놓쳐 touching 이 남아도 영영 로컬 위치에 박히지 않는다. */
+    @Test fun missedFingerUpDoesNotPinTheCursorForever() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 30000, 30000, 0, true, 0)
+        cp.onLocal(100, 100, 10)
+        assertTrue(cp.position(500)!!.local)
+        val p = cp.position(10 + ScreenPerf.CursorPredictor.TOUCH_STALE_MS + 1)!!
+        assertFalse(p.local); assertEquals(30000, p.x)
+        assertFalse(cp.animating(10 + ScreenPerf.CursorPredictor.TOUCH_STALE_MS - 1))
+    }
+
+    /** 기각 기록: 손가락을 뗀 뒤 노트북 커서가 멀리 있어도 HOLD_MS 뒤에는 노트북 쪽으로 넘어간다(영구 고정 아님). */
+    @Test fun afterReleaseFarRemoteCursorTakesOverAfterHold() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 60000, 60000, 0, true, 0)
+        cp.onLocal(100, 100, 10); cp.onLocalEnd(20)
+        assertTrue(cp.position(100)!!.local)
+        assertFalse(cp.position(20 + ScreenPerf.CursorPredictor.HOLD_MS + 1)!!.local)
+    }
+
+    /** 하트비트(같은 위치 반복)만 와도 표시가 계속 최신 위치이며, 한 번 못 받은 뒤 늦게 와도 새 위치로 간다. */
+    @Test fun heartbeatSamplesAfterALongSilenceMoveTheCursor() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 1000, 1000, 0, true, 0, tUs = 0 + 1_000)
+        cp.onRemote(2, 52000, 3000, 0, true, 20_000, tUs = 20_000_000)
+        assertEquals(52000, cp.position(20_100)!!.x)
+        cp.onRemote(3, 52000, 3000, 0, true, 20_250, tUs = 20_250_000)
+        assertEquals(52000, cp.position(21_000)!!.x)
+    }
+
+    @Test fun cursorWatchPokesOnlyAfterSilenceAndRateLimited() {
+        val w = ScreenPerf.CursorWatch
+        val never = Long.MIN_VALUE / 2
+        assertFalse(w.shouldPoke(1_000, 900, 0, never))
+        assertTrue(w.shouldPoke(2_500, 900, 0, never))
+        assertFalse(w.shouldPoke(2_600, 900, 0, 2_000)) // 방금 요청했다
+        assertTrue(w.shouldPoke(3_100, 900, 0, 2_000))
+        // 한 번도 못 받았으면 세션을 받아들인 때부터 센다
+        assertFalse(w.shouldPoke(1_000, 0, 500, never))
+        assertTrue(w.shouldPoke(2_100, 0, 500, never))
+    }
+
+    /** 호스트(Rust screen_perf::cursor_json)가 실제로 만드는 줄과 필드 이름·단위(0..65535)·값이 같은지 교차 확인(Rust 쪽 시험에 같은 줄이 있다). */
+    @Test fun parsesExactlyWhatTheHostEmits() {
+        val line = """{"session_id":"0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11","n":7,"x":65535,"y":0,"sh":2,"v":1,"t":123456,"ia":3}"""
+        val c = ScreenPerf.parseCursor(line.toByteArray())!!
+        assertEquals(7L, c.n); assertEquals(65535, c.x); assertEquals(0, c.y); assertEquals(2, c.shape)
+        assertTrue(c.visible); assertEquals(123456L, c.tUs); assertEquals(3L, c.ia)
+    }
 }

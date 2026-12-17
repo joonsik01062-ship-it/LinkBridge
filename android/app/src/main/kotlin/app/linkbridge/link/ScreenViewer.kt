@@ -79,6 +79,23 @@ object ScreenViewer {
             main.postDelayed(this, if (n < 8) 200L else 5_000L)
         }
     }
+    /** 커서 감시(규격 2.40 필드만 사용): 노트북은 안 움직여도 250ms마다 커서를 보낸다. 1.5초 넘게 안 오면 시계 핑으로 '다시 보내 줘'를 요청한다(옛 노트북은 핑에 퐁만 한다). */
+    @Volatile private var lastPokeAt = Long.MIN_VALUE / 2
+    @Volatile private var acceptedAt = 0L
+    private val cursorWatch = object : Runnable {
+        override fun run() {
+            val sid = sessionId ?: return
+            val dev = deviceId ?: return
+            if (!accepted || !cursorOn) return
+            val now = SystemClock.elapsedRealtime()
+            if (ScreenPerf.CursorWatch.shouldPoke(now, cursor.lastArrivalMs(), acceptedAt, lastPokeAt)) {
+                lastPokeAt = now
+                io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_CLOCK_PING, ScreenPerf.pingBody(sid, nowUs())) }
+            }
+            main.postDelayed(this, 500L)
+        }
+    }
+
     private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1_000
 
     val active: Boolean get() = sessionId != null
@@ -95,10 +112,13 @@ object ScreenViewer {
             if (sessionId != null) return false
             sessionId = sid; deviceId = device
         }
+        main.removeCallbacks(cursorWatch)
         main.removeCallbacks(pingTick) // 앞 세션의 박자가 남아 있으면 두 갈래로 돈다
         lastEndReason = null
         listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
+        // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
+        cursor.reset(); lastPokeAt = Long.MIN_VALUE / 2; acceptedAt = 0L
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
         inputRtt.clear()
@@ -132,7 +152,7 @@ object ScreenViewer {
             sessionId = null; deviceId = null; accepted = false
         }
         lastEndReason = reason; lastEndAtMs = System.currentTimeMillis()
-        main.removeCallbacks(pingTick)
+        main.removeCallbacks(pingTick); main.removeCallbacks(cursorWatch)
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
@@ -155,7 +175,8 @@ object ScreenViewer {
                 if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
                 accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 cursorOn = a.cursor; captureKind = a.capture ?: ""
-                if (a.cursor) { main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 }) }
+                acceptedAt = SystemClock.elapsedRealtime()
+                if (a.cursor) { main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 }); main.removeCallbacks(cursorWatch); main.postDelayed(cursorWatch, 1_000L) }
                 timeout?.let { main.removeCallbacks(it) }
                 val l = listener
                 main.post { l?.onAccepted(a.width, a.height, a.controlGranted) }
@@ -172,7 +193,8 @@ object ScreenViewer {
                 if (c.ia > 0) inputRtt.onAck(c.ia, System.nanoTime())
                 val l = listener
                 // 120Hz로 와도 그리기 요청은 한 번에 하나만 쌓는다.
-                if (l != null && cursorDirty.compareAndSet(false, true)) main.post { cursorDirty.set(false); l.onCursor() }
+                // post 가 거절되면(루퍼 종료 중) 표시를 되돌려 이후 그리기 요청이 영영 막히지 않게 한다.
+                if (l != null && cursorDirty.compareAndSet(false, true) && !main.post { cursorDirty.set(false); l.onCursor() }) cursorDirty.set(false)
             }
             MsgType.SCREEN_CLOCK_PONG -> {
                 val c3 = nowUs()
