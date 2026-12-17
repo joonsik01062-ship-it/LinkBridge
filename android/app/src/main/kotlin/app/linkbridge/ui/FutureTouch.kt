@@ -64,8 +64,15 @@ class FutureTouch(
     private lateinit var shakeBtn: Button
     private var cam: MotionCamera? = null
     /** 손 랜드마크 카메라(CameraX + MediaPipe). 모델을 못 불러오면 [handFailed] 가 켜지고 위의 간이 Camera2 모드로 바꾼다. */
-    private var hand: app.linkbridge.ui.tools.cam.HandCamera? = null
+    private var hand: app.linkbridge.ui.future.HandAirCamera? = null
     private var handFailed = false
+    /** 마지막으로 카메라를 못 켠 이유(도움말 창에도 남겨 둔다). */
+    private var lastCamError: String? = null
+    private var calibAsked = false
+    private val airSetup = app.linkbridge.ui.future.HandAirSetup(act, prefs, { hand }, { engine.sensitivity },
+        { v -> engine.sensitivity = v; prefs.edit().putInt("ft_sens", v).apply() }, { ownDialog = it; if (!it) updateCamera() }, { hand?.let { app.linkbridge.ui.future.AirPrefs.apply(prefs, it, engine.sensitivity) } })
+    /** 허공 포인터 설정창(감도·집게·영역·끌기 고정·자동 일시정지). */
+    fun showAirSettings() = airSetup.showSettings()
     private var camWanted = false
     private var focused = true
     /** 우리 안내창·권한창이 떠 있는 동안은 창 포커스를 잃어도 잠그지 않는다(센서만 잠시 푼다). */
@@ -96,21 +103,43 @@ class FutureTouch(
         camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged()
     }.also { cam = it }
 
-    private fun makeHand(): app.linkbridge.ui.tools.cam.HandCamera = app.linkbridge.ui.tools.cam.HandCamera(act,
-        onOut = { outs -> onHandOuts(outs) },
-        onModelFail = { why -> handFailed = true; Toast.makeText(act, "$why — 대신 간이 손 움직임(손가락 인식 아님)으로 켜요", Toast.LENGTH_LONG).show(); updateCamera() },
-        onError = { msg -> camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged() },
-    ).also { hand = it }
+    private fun makeHand(): app.linkbridge.ui.future.HandAirCamera = app.linkbridge.ui.future.HandAirCamera(act,
+        onOut = { outs -> onAirOuts(outs) },
+        onFail = { why -> onCamFail(why) },
+        onSeen = { engine.noteActivity(SystemClock.uptimeMillis()) }, // 허공 조작은 화면을 안 만지므로 손이 보이는 동안은 자동 잠금 시계를 되돌린다
+    ).also { hand = it; app.linkbridge.ui.future.AirPrefs.apply(prefs, it, engine.sensitivity) }
 
-    /** 손 랜드마크 인식의 결과를 노트북 입력으로 보낸다(잠금이 풀린 동안만). 키는 lbcore 의 막힘 규칙을 이미 통과한 것만 나온다. */
-    private fun onHandOuts(outs: List<app.linkbridge.core.HandOut>) {
-        if (!engine.enabled || engine.locked) return
-        for (o in outs) when (o) {
-            is app.linkbridge.core.HandOut.Swipe -> apply(engine.onHandSwipe(o.dir))
-            is app.linkbridge.core.HandOut.Pause -> overlay.showLabel(if (o.paused) "손짓 일시정지(손바닥 1초로 다시 시작)" else "손짓 다시 시작")
-            is app.linkbridge.core.HandOut.Key -> { val ev = app.linkbridge.core.HandRemoteMap.events(o); if (ev.isNotEmpty()) { send(ev); overlay.showLabel(o.label); if (hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
-            is app.linkbridge.core.HandOut.Click -> { send(app.linkbridge.core.HandRemoteMap.events(o)); overlay.showLabel("클릭") }
-            else -> { val ev = app.linkbridge.core.HandRemoteMap.events(o); if (ev.isNotEmpty()) send(ev) }
+    private fun onCamFail(why: app.linkbridge.ui.future.AirFail) {
+        camWanted = false; lastCamError = why.msg
+        if (why == app.linkbridge.ui.future.AirFail.MODEL) {
+            handFailed = true
+            Toast.makeText(act, why.msg + " 대신 간이 손 움직임(손가락 인식 아님)으로 켜요", Toast.LENGTH_LONG).show()
+            camWanted = true; updateCamera(); return
+        }
+        if (why == app.linkbridge.ui.future.AirFail.PERMISSION) showPermissionDenied()
+        else Toast.makeText(act, why.msg, Toast.LENGTH_LONG).show()
+        updateUi(); onChanged()
+    }
+
+    private fun showPermissionDenied() {
+        ownDialog = true
+        AlertDialog.Builder(act).setTitle("카메라를 켜지 못했어요").setMessage(app.linkbridge.ui.future.AirFail.PERMISSION.msg)
+            .setPositiveButton("설정 열기") { _, _ -> runCatching { act.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", act.packageName, null))) } }
+            .setNegativeButton("닫기", null).setOnDismissListener { ownDialog = false }.show()
+    }
+
+    /** 허공 포인터 결과를 노트북 입력으로 보낸다. 잠금 중에는 **버튼 떼기(Up)만** 통과시킨다(눌린 채 남지 않게). 키는 lbcore 의 막힘 규칙을 이미 통과한 것만 나온다. */
+    private fun onAirOuts(outs: List<app.linkbridge.core.AirOut>) {
+        val live = engine.enabled && !engine.locked
+        for (o in outs) {
+            if (!live && !(o is app.linkbridge.core.AirOut.Button && o.action == "up")) continue
+            when (o) {
+                is app.linkbridge.core.AirOut.Swipe -> apply(engine.onHandSwipe(o.dir))
+                is app.linkbridge.core.AirOut.Paused -> overlay.showLabel(if (o.paused) "허공 포인터 일시정지(손바닥 0.8초로 재개)" else "허공 포인터 재개")
+                is app.linkbridge.core.AirOut.Key -> { val ev = app.linkbridge.core.AirMap.events(o); if (ev.isNotEmpty()) { send(ev); overlay.showLabel(o.label); if (hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                is app.linkbridge.core.AirOut.Button -> { send(app.linkbridge.core.AirMap.events(o)); if (o.action != "up" && hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
+                else -> { val ev = app.linkbridge.core.AirMap.events(o); if (ev.isNotEmpty()) send(ev) }
+            }
         }
     }
 
@@ -145,10 +174,11 @@ class FutureTouch(
         legendText = TextView(act).apply { setTextColor(Color.WHITE); textSize = 13f; setPadding(dp(14f).toInt(), dp(12f).toInt(), dp(14f).toInt(), dp(6f).toInt()) }
         swipeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.swipe3 = engine.swipe3.next(); prefs.edit().putInt("ft_swipe3", engine.swipe3.ordinal).apply(); updateLegend() } }
         shakeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.shakeMap = engine.shakeMap.next(); prefs.edit().putInt("ft_shake", engine.shakeMap.ordinal).apply(); updateLegend() } }
+        val airBtn = Button(act).apply { text = "허공 포인터 설정·보정"; isAllCaps = false; setOnClickListener { legend.visibility = View.GONE; showAirSettings() } }
         val close = Button(act).apply { text = "닫기"; setOnClickListener { legend.visibility = View.GONE } }
         legend = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(0xEE06121F.toInt()); visibility = View.GONE
-            addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(close)
+            addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(airBtn); addView(close)
         }
         root.addView(legend, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(dp(16f).toInt(), 0, dp(16f).toInt(), 0) })
         updateUi()
@@ -162,7 +192,7 @@ class FutureTouch(
         updateUi(); onChanged()
     }
 
-    fun cycleSensitivity() { engine.sensitivity = engine.sensitivity % 5 + 1; prefs.edit().putInt("ft_sens", engine.sensitivity).apply(); overlay.showLabel("민감도 ${engine.sensitivity}/5"); onChanged() }
+    fun cycleSensitivity() { engine.sensitivity = engine.sensitivity % 5 + 1; prefs.edit().putInt("ft_sens", engine.sensitivity).apply(); hand?.let { app.linkbridge.ui.future.AirPrefs.apply(prefs, it, engine.sensitivity) }; overlay.showLabel("민감도 ${engine.sensitivity}/5 (터치·허공 포인터 모두)"); onChanged() }
 
     fun cycleTilt() {
         engine.tilt.mode = engine.tilt.mode.next(); engine.tilt.reset()
@@ -213,7 +243,7 @@ class FutureTouch(
         if (!::lockBtn.isInitialized) return
         lockBtn.visibility = if (locked) View.VISIBLE else View.GONE
         camChip.visibility = if (cameraOn) View.VISIBLE else View.GONE
-        camChip.text = if (cameraIsFallback) "● 카메라 켜짐 (간이 손 움직임, 손가락 인식 아님) · 눌러서 끄기" else "● 카메라 켜짐 (손 랜드마크 인식) · 눌러서 끄기"
+        camChip.text = if (cameraIsFallback) "● 카메라 켜짐 (간이 손 움직임, 손가락 인식 아님) · 눌러서 끄기" else "● 카메라 켜짐 (허공 포인터 · 영상 저장 안 함) · 눌러서 끄기"
         overlay.locked = engine.locked
     }
 
@@ -228,7 +258,7 @@ class FutureTouch(
             "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
             "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
             "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
-            "• 카메라 손짓: " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서, 집기 = 클릭, 손바닥·주먹·엄지 척·브이 1초 유지 = 멈춤·Esc·스페이스·F11, 손바닥 휘두르기 = 뒤로/앞으로") + "\n" +
+            "• 카메라 손짓(허공 포인터): " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서(상대 이동), 엄지-검지 집기 = 클릭 · 집은 채 이동 = 끌기, 엄지-중지 = 오른쪽 클릭, 주먹 + 위아래 = 스크롤, 두 손 벌리기/모으기 = 확대/축소, 손바닥 빠른 좌우 = 뒤로/앞으로, 손바닥 0.8초 = 일시정지/재개") + (lastCamError?.let { "\n  ⚠ 마지막 카메라 문제: $it" } ?: "") + "\n" +
             "• 1분 동안 안 만지면 자동 잠김. 끄기: 다이얼 [미래 터치]"
         swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
         shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
@@ -263,9 +293,10 @@ class FutureTouch(
         if (!cameraSupported) { Toast.makeText(act, "이 폰에서 쓸 수 있는 카메라가 없어요", Toast.LENGTH_LONG).show(); return }
         AlertDialog.Builder(act)
             .setTitle("카메라 손짓 리모컨")
-            .setMessage("앞 카메라로 손가락 21개 관절 위치를 읽어(MediaPipe, 폰 안에서만) 손짓으로 노트북을 조작해요.\n\n• 검지만 펴면 커서 이동, 엄지·검지 집기 = 클릭(1초 유지 = 잡고 끌기)\n• 손바닥/주먹/엄지 척/브이를 1초 유지하면 멈춤·Esc·스페이스·F11. 손바닥을 좌우로 휘두르면 뒤로/앞으로.\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 움직임 방향 모드로 바뀌고 그렇게 표시해요.\n• 영상은 작은 미리보기로만 보이고 저장·전송하지 않아요.\n• 켜 있는 동안 배터리를 더 쓰고 화면 아래에 빨간 표시가 떠요.\n• 이 화면을 나가거나 잠기면 자동으로 꺼져요.")
+            .setMessage("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 허공에서 노트북을 조종해요.\n\n• 검지만 펴고 움직이면 커서가 따라가요(손이 화면 밖이면 멈춰요)\n• 엄지-검지 집기 = 클릭, 집은 채 움직이면 끌기, 엄지-중지 = 오른쪽 클릭\n• 주먹을 쥐고 위아래 = 스크롤, 두 손을 벌리고/모으면 확대/축소, 손바닥을 빠르게 좌우로 = 뒤로/앞으로\n• 손바닥을 0.8초 펴면 일시정지(다시 펴면 재개). 손이 사라지면 눌린 버튼은 자동으로 놓아요\n• 영상은 저장·전송하지 않고 화면에는 손 골격만 그려요. 켜 있는 동안 배터리를 더 쓰고 아래에 빨간 표시가 떠요(손이 안 보이면 분석을 줄여요)\n• [켜기]를 누르면 잠금도 풀려요. 이 화면을 나가거나 잠기면 자동으로 꺼져요\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 방향 모드로 바뀌고 그렇게 표시해요")
             .setPositiveButton("켜기") { _, _ ->
-                camWanted = true
+                camWanted = true; lastCamError = null
+                if (engine.enabled && engine.locked) apply(engine.unlock(SystemClock.uptimeMillis())) // 안내에서 [켜기]를 눌렀으므로 잠금도 푼다(카메라는 잠금 중엔 안 돎)
                 if (act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { ownDialog = false; updateCamera() }
                 else act.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA) // 권한창이 닫힐 때 onPermissionResult 가 ownDialog 를 푼다
                 onChanged()
@@ -276,18 +307,19 @@ class FutureTouch(
     fun onPermissionResult(code: Int, granted: Boolean) {
         if (code != REQ_CAMERA) return
         ownDialog = false
-        if (granted) updateCamera() else { camWanted = false; Toast.makeText(act, "카메라 권한이 없어 켜지 않았어요", Toast.LENGTH_LONG).show() }
+        if (granted) updateCamera() else { camWanted = false; lastCamError = app.linkbridge.ui.future.AirFail.PERMISSION.msg; showPermissionDenied() }
         onChanged()
     }
 
     /** 카메라는 켜기를 원했고, 잠금이 풀렸고, 창이 앞에 있고, 권한이 있을 때만 돈다. */
     private fun updateCamera() {
-        val ok = camWanted && engine.enabled && !engine.locked && focused && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val ok = camWanted && engine.enabled && !engine.locked && (focused || ownDialog) && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         if (!ok) { cam?.stop(); hand?.stop(); updateUi(); return }
         if (!handFailed) {
             cam?.takeIf { it.running }?.stop()
             val h = hand ?: makeHand()
             if (!h.running) h.start()
+            if (!calibAsked && !app.linkbridge.ui.future.AirPrefs.calibrated(prefs)) { calibAsked = true; main.postDelayed({ if (h.running && !ownDialog) airSetup.showCalibration() }, 1500) } // 첫 사용: 3단계 보정
         } else {
             hand?.stop()
             val c = cam ?: makeCam()

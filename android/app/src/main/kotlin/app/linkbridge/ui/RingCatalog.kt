@@ -196,7 +196,7 @@ object RingCatalog {
             add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
             add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
             add(DialAction.Run("ft_more", "세부\n설정", "민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기") { h.openCards("future") })
-            if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "카메라 손 움직임(간이, 손가락 인식 아님): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = false))
+            if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "허공 포인터(손가락으로 노트북 조종, 영상 저장 안 함): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = false))
         }
     }
 }
