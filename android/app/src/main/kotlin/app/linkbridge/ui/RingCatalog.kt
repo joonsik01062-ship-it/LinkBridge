@@ -83,6 +83,8 @@ interface RingHost {
     fun a11yMissing(): Boolean = false
     /** 세부 설정 화면(슬라이더·허용 카드)을 연다: "audio" / "remote" / "future". */
     fun openCards(page: String) {}
+    /** 미래 도구 화면(자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이)을 연다: "hud"·"auto"·"fling"·"pen"·"clap"·"presence"·"hub". */
+    fun openFx(page: String) {}
     fun openA11y() {}
     /** 도구 탭을 연다(화면 보기 세션은 그대로 둔다). 화면 보기 링에서만 쓴다. */
     fun openTools() {}
@@ -144,8 +146,10 @@ object RingCatalog {
                 if (pad) add(DialAction.Open("view", "노트북\n화면", "노트북 화면 보기로 이동", CLS_VIEW))
             }
         }
-        val future: DialAction = if (pad) DialAction.Group("g_future", "미래\n터치", "여러 손가락 제스처·기울기·흔들기·카메라 손짓") { futureItems(h) }
-        else DialAction.Open("future", "미래\n터치", "미래 터치·카메라 손짓은 핸드폰 마우스 화면에서 켜요. 누르면 그리로 가요", CLS_PAD)
+        val future: DialAction = if (pad) DialAction.Group("g_future", "미래", "센서·카메라·마이크·제스처로 조종하는 도구(자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이)와 미래 터치") { fxItems(h) + futureItems(h) }
+        else DialAction.Group("g_future", "미래", "센서·카메라·마이크로 조종하는 미래 도구와, 핸드폰 마우스 화면의 미래 터치로 가기") {
+            listOf<DialAction>(DialAction.Open("future", "미래\n터치", "미래 터치·카메라 손짓은 핸드폰 마우스 화면에서 켜요. 누르면 그리로 가요", CLS_PAD)) + fxItems(h)
+        }
         val sound = DialAction.Group("g_sound", "소리", "노트북 소리를 폰으로 받기·음량·지연") {
             listOf(
                 audioToggle(h),
@@ -196,6 +200,19 @@ object RingCatalog {
         if (why != null) return DialAction.Disabled("audio", "소리\n받기", "노트북 소리를 폰으로 받기", why)
         return DialAction.Toggle("audio", { if (h.audioRunning()) "소리\n끄기" else "소리\n받기" }, "노트북 소리를 폰 이어폰·스피커로 받기(다시 누르면 끔)", h::audioRunning, h::toggleAudio)
     }
+
+    /**
+     * 미래 도구 항목(센서·카메라·마이크 계열; 손가락으로 만지는 마우스 항목이 아니다). 누르면 미래 도구 화면이 열려 해당 기능의 켜기 안내를 보인다.
+     * 센서가 없는 기기·연결 없음은 그 화면 안에서 이유를 알려 준다(링에서는 항상 보인다).
+     */
+    fun fxItems(h: RingHost): List<DialAction> = listOf(
+        DialAction.Run("fx_hud", "자비스\nHUD", "노트북 배터리·CPU·연결을 아이언맨 계기판처럼 보기(가로로 돌리면 전체 화면)") { h.openFx("hud") },
+        DialAction.Run("fx_auto", "자동\n전환", "폰을 놓고·세우고·들고·주머니에 넣는 자세를 알아봐 알아서 바꾸기(주머니면 잠금)") { h.openFx("auto") },
+        DialAction.Run("fx_fling", "휙\n보내기", "폰을 노트북 쪽으로 휙 밀면 클립보드를 보내고, 당기면 노트북 현재 탭을 가져오기") { h.openFx("fling") },
+        DialAction.Run("fx_pen", "허공\n그리기", "허공에 ✓ ✗ ○ 와 선을 그어 단축키 실행(허용된 것만)") { h.openFx("pen") },
+        DialAction.Run("fx_clap", "박수\n두 번", "박수 두 번으로 노트북 음소거 또는 잠금(마이크 크기만 쓰고 저장 안 함)") { h.openFx("clap") },
+        DialAction.Run("fx_presence", "자리\n지킴이", "앞 카메라로 얼굴 있음/없음만 보고 자리를 비우면 노트북 잠금을 제안") { h.openFx("presence") },
+    )
 
     /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */
     fun futureItems(h: RingHost): List<DialAction> = buildList {
@@ -269,6 +286,8 @@ object ControlFeatures {
         Feature("ft_wand", "허공 지휘봉", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
         Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "자비스 말로 명령", PAD),
         Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "카메라 손짓", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
+        Feature("fx_hud", "자비스 HUD"), Feature("fx_auto", "상황 자동 전환"), Feature("fx_fling", "휙 보내기·당기기"),
+        Feature("fx_pen", "허공 그리기"), Feature("fx_clap", "박수 두 번"), Feature("fx_presence", "자리 지킴이"),
         Feature("rotate", "화면 돌리기", PAD), Feature("lefty", "버튼 위치(왼손)", PAD), Feature("help", "사용법", PAD),
     )
 }

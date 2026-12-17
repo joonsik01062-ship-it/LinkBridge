@@ -6,6 +6,7 @@ package app.linkbridge.ui
  * 같이 못 쓰는 것은 코드로 확인한 것만 적는다:
  *  - 화면 열기와 핸드폰 마우스(미래 터치 포함)는 같은 화면 세션(ScreenViewer)을 쓰는데 세션은 한 번에 하나뿐이다.
  *  - 통합 입력(폰 이동)·내 폰 보여 주기는 노트북이 폰을 조작하거나 폰 화면을 가져가는 세션이고, 화면 열기가 켜져 있으면 폰이 'busy'로 거절한다(UniInput·ScreenSource).
+ *  - 미래 도구(센서·카메라·마이크)는 화면 세션과 무관하다. 키를 보내는 기능(허공 그리기)은 이미 열린 세션이 있으면 그것을 쓰고, 없으면 영상 없는 입력 세션을 직접 열었다 닫는다(화면 열기와 함께 쓸 수 있다).
  *  - 화면 나누기·창 목록·웹 조작·글과 명령·소리 받기는 화면 세션과 별도 통로라 같이 쓸 수 있다(카메라·마이크를 쓰지도 않는다. 카메라는 미래 터치의 카메라 손짓뿐이고 그건 핸드폰 마우스 안에서만 켠다).
  */
 object ControlTools {
@@ -41,6 +42,7 @@ object ControlTools {
         Tool("audio", "소리 받기", "노트북 소리를 폰으로 받고 음량·지연을 정해요.", Via.CARDS, "audio", listOf("audio", "audio_vol_up", "audio_vol_down", "audio_latency", "audio_night", "audio_more"), features = listOf("audio_cast"), laptopSwitch = LaptopLabels.AUDIO),
         Tool("remote", "폰 이동 · 내 폰 보여 주기", "노트북 키보드·마우스로 이 폰을 조종하고 폰 화면을 노트북에 보여 줘요.", Via.CARDS, "remote", listOf("uni_allow", "uni_stop", "share_allow", "share_stop", "remote_more"), conflictWithViewer = CONFLICT_REMOTE),
         Tool("future", "미래 터치", "여러 손가락·기울기·흔들기로 조종하는 값을 정해요(쓰는 곳은 핸드폰 마우스).", Via.CARDS, "future", listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_cam", "ft_more", "ft_wand", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("fx", "미래 도구", "센서·카메라·마이크로 조종해요: 자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이.", Via.ACTIVITY, "app.linkbridge.ui.future.FxActivity", listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")),
         Tool("touchpad", "핸드폰 마우스", "폰을 터치패드·공중 마우스로 써요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("touchpad", DialModel.ID_AIR, "speed", "haptic", "center", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("keys", "키보드·단축키", "화면을 보면서 글자·복사·붙여넣기 등을 보내요(화면 열기 안의 링에서 써요).", Via.RING, "", listOf("kb", "copy", "paste", "cut", "undo", "all", "esc"), features = listOf("screen_view", "remote_control"), laptopSwitch = LaptopLabels.SCREEN),
     )
