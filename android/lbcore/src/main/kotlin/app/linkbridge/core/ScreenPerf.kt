@@ -146,6 +146,16 @@ object ScreenPerf {
      * 노트북 시각이 없는 옛 노트북은 도착 시각을 쓴다. 가장 새 표본을 지나서는 [EXTRAP_MS]까지만 속도로 외삽했다가 다음 표본이 없으면 마지막 위치로 돌아와 선다
      * (멎은 커서가 목표를 지나쳐 가 있지 않게). 위치는 0~65535 정규화 좌표.
      */
+    /** 노트북 커서 소식이 한동안 안 오면(노트북은 움직임이 없어도 250ms마다 보낸다) 폰이 시계 핑으로 '커서 다시 보내 줘'를 요청하는 때를 정한다. */
+    object CursorWatch {
+        const val STALE_MS = 1_500L
+        const val POKE_EVERY_MS = 1_000L
+
+        /** [lastArrivalMs] 마지막 소식이 온 때(없으면 0), [sinceMs] 세션을 받아들인 때, [lastPokeMs] 마지막으로 재요청한 때(없으면 Long.MIN_VALUE/2). */
+        fun shouldPoke(nowMs: Long, lastArrivalMs: Long, sinceMs: Long, lastPokeMs: Long): Boolean =
+            nowMs - maxOf(lastArrivalMs, sinceMs) >= STALE_MS && nowMs - lastPokeMs >= POKE_EVERY_MS
+    }
+
     class CursorPredictor {
         companion object {
             const val HOLD_MS = 250L
@@ -156,6 +166,10 @@ object ScreenPerf {
             /** 표본 간격이 이보다 크면 속도를 믿지 않는다. */
             const val STALE_MS = 80.0
             private const val CAP = 64
+            /** 손가락이 닿은 채 이만큼 움직임 소식이 없으면 뗀 것으로 본다(UP 을 놓친 경우 로컬 위치에 영영 박히지 않게). */
+            const val TOUCH_STALE_MS = 3_000L
+            /** 순서 뒤바뀜으로 보는 노트북 시각 차이(이보다 더 옛것이면 노트북이 새로 시작한 것). */
+            private const val REORDER_MS = 1_000.0
         }
 
         class Pos(val x: Int, val y: Int, val shape: Int, val visible: Boolean, val local: Boolean)
@@ -171,10 +185,23 @@ object ScreenPerf {
 
         private fun at(i: Int) = (head - cnt + i + CAP * 2) % CAP // i=0 가장 오래된 것
 
+        /** 새 세션을 시작할 때 비운다: 노트북은 세션마다 번호를 1부터 다시 세므로 앞 세션의 번호·표본·손가락 상태가 남으면 새 커서 소식을 '옛 메시지'로 버리거나 옛 자리에 박힌다. */
+        @Synchronized fun reset() {
+            cnt = 0; head = 0; haveRemote = false; lastN = -1L; lastArrival = 0L
+            lAt = Long.MIN_VALUE; touching = false; shape = 0; visible = false
+        }
+
+        /** 마지막 노트북 커서 소식이 온 때(없으면 0). */
+        @Synchronized fun lastArrivalMs(): Long = lastArrival
+
         @Synchronized fun onRemote(n: Long, x: Int, y: Int, shape: Int, visible: Boolean, nowMs: Long, tUs: Long = 0) {
-            if (haveRemote && n <= lastN && lastN - n < 1_000_000) return // 늦게 온 옛 메시지
-            lastN = n
             var t = if (tUs > 0) tUs / 1000.0 else nowMs.toDouble()
+            // 늦게 온 옛 메시지: 번호가 낮고 노트북 시각도 같거나 앞선(1초 안) 것만 버린다. 번호가 낮아도 시각이 새로우면(새 세션·노트북 재시작) 받아들인다.
+            if (haveRemote && n <= lastN && lastN - n < 1_000_000) {
+                val lastT = if (cnt > 0) ts[at(cnt - 1)] else Double.NEGATIVE_INFINITY
+                if (tUs <= 0 || (t <= lastT && lastT - t < REORDER_MS)) return
+            }
+            lastN = n
             if (cnt > 0) {
                 val last = ts[at(cnt - 1)]
                 // 시간이 크게 거꾸로 가면(노트북 재시작 등) 처음부터 다시 쌓는다. 조금 거꾸로(순서 뒤바뀜)는 마지막 시각에 붙인다.
@@ -203,12 +230,12 @@ object ScreenPerf {
         /** 아직 그릴 움직임이 남았는가(그리기를 한 프레임 더 요청할지 판단). 멎어 있으면 false. */
         @Synchronized fun animating(nowMs: Long): Boolean {
             if (cnt == 0) return false
-            if (touching || (lAt != Long.MIN_VALUE && nowMs - lAt < HOLD_MS)) return false
+            if (lAt != Long.MIN_VALUE && (if (touching) nowMs - lAt < TOUCH_STALE_MS else nowMs - lAt < HOLD_MS)) return false
             return renderT(nowMs) < ts[at(cnt - 1)] + 2 * EXTRAP_MS
         }
 
         @Synchronized fun position(nowMs: Long): Pos? {
-            val localFresh = lAt != Long.MIN_VALUE && (touching || nowMs - lAt < HOLD_MS)
+            val localFresh = lAt != Long.MIN_VALUE && (if (touching) nowMs - lAt < TOUCH_STALE_MS else nowMs - lAt < HOLD_MS)
             if (localFresh) {
                 // 뗀 뒤에는 노트북 커서가 거의 도착했으면(40/65535 이내, 새 소식) 노트북 쪽으로 넘긴다.
                 val nl = at(cnt - 1)

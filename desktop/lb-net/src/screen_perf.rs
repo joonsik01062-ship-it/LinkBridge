@@ -7,8 +7,8 @@ use std::time::Instant;
 pub const FEATURE: &str = "screen_cursor";
 /// 커서 메시지를 보내는 최소 간격(초당 120회).
 pub const CURSOR_MIN_INTERVAL_US: u64 = 8_333;
-/// 위치가 같아도 이 간격마다 한 번은 다시 알린다(놓친 메시지·늦게 붙은 폰 보정).
-pub const CURSOR_REFRESH_US: u64 = 1_000_000;
+/// 위치가 같아도 이 간격마다 한 번은 다시 알린다(놓친 메시지·늦게 붙은 폰 보정; 한 번 어긋나도 이 안에 복구된다).
+pub const CURSOR_REFRESH_US: u64 = 250_000;
 
 /// 이 프로세스가 시작된 뒤의 마이크로초(단조 시계). 폰이 시계 맞춤(NTP 방식)으로 이 시계와의 차이를 구한다.
 pub fn now_us() -> u64 {
@@ -91,6 +91,12 @@ impl CursorThrottle {
 }
 
 impl CursorThrottle {
+    /// 방금 낸 표본이 실제로는 나가지 못했다(보내기 실패): 보낸 적 없는 것으로 되돌려 다음 박자에 같은 위치라도 다시 낸다.
+    /// 번호는 그대로 이어 간다(폰이 '늦게 온 옛 메시지'로 버리지 않게).
+    pub fn unsent(&mut self) {
+        self.last = None;
+    }
+
     /// 커서가 안 바뀌었어도 새 번호로 한 번 보낸다(조작 확인용). 120Hz 상한은 지킨다(너무 이르면 `None`: 다음 박자에 다시 시도).
     pub fn force(&mut self, cur: CursorSample, now_us: u64) -> Option<(u32, CursorSample)> {
         if self.last.is_some() && now_us.saturating_sub(self.last_at_us) < CURSOR_MIN_INTERVAL_US {
@@ -351,9 +357,40 @@ mod tests {
         // 박자가 되면 최신 값으로 보낸다
         let (n, s) = t.poll(cs(3, 3), 8_400).unwrap();
         assert_eq!((n, s.x), (2, 3));
-        // 변화가 없으면 1초 전에는 안 보낸다
-        assert!(t.poll(cs(3, 3), 500_000).is_none());
-        assert!(t.poll(cs(3, 3), 1_100_000).is_some());
+        // 변화가 없으면 하트비트 간격(250ms) 전에는 안 보낸다
+        assert!(t.poll(cs(3, 3), 100_000).is_none());
+        assert!(t.poll(cs(3, 3), 8_400 + CURSOR_REFRESH_US + 1).is_some());
+    }
+
+    /// 폰(Kotlin ScreenPerfTest.parsesExactlyWhatTheHostEmits)이 먹는 줄과 필드 이름·단위(0..65535)·값이 같아야 한다.
+    #[test]
+    fn cursor_json_matches_the_line_the_phone_parser_is_tested_with() {
+        let (x, y) = normalize_cursor(1919, 0, (0, 0, 1920, 1080)).unwrap();
+        assert_eq!((x, y), (65_535, 0));
+        let s = CursorSample {
+            x,
+            y,
+            shape: shape::HAND,
+            visible: true,
+        };
+        let mut v = cursor_json("0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11", 7, &s, 123_456);
+        v["ia"] = json!(3);
+        let expect: Value = serde_json::from_str(
+            r#"{"session_id":"0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11","n":7,"x":65535,"y":0,"sh":2,"v":1,"t":123456,"ia":3}"#,
+        )
+        .unwrap();
+        assert_eq!(v, expect);
+    }
+
+    /// 보내기가 실패했다고 알리면(`unsent`) 같은 위치라도 곧바로 다시 내고, 번호는 이어진다.
+    #[test]
+    fn unsent_makes_the_same_position_go_out_again_with_a_higher_number() {
+        let mut t = CursorThrottle::new();
+        let (n1, _) = t.poll(cs(9, 9), 0).unwrap();
+        assert!(t.poll(cs(9, 9), 20_000).is_none());
+        t.unsent();
+        let (n2, _) = t.poll(cs(9, 9), 20_000).unwrap();
+        assert!(n2 > n1);
     }
 
     #[test]

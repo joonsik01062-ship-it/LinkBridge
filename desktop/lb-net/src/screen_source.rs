@@ -115,6 +115,8 @@ struct Session {
     gate: StaleGate,
     /// 마지막으로 노트북에 넣어 끝낸 조작 묶음 번호 + 1(0이면 없음). 커서 메시지에 실어 폰이 '입력 왕복'을 어림한다(규격 2.40.4).
     in_ack: Arc<AtomicU64>,
+    /// 폰이 시계 핑을 보낸 횟수: 오르면 커서 스레드가 현재 위치를 한 번 강제로 보낸다(커서 재요청).
+    poke: Arc<AtomicU64>,
 }
 
 /// 협상된 지연 줄이기 기능(규격 2.40).
@@ -350,6 +352,7 @@ impl ScreenSourceService {
         let t0 = Instant::now();
         let touched = Arc::new(AtomicU64::new(0));
         let in_ack = Arc::new(AtomicU64::new(0));
+        let poke = Arc::new(AtomicU64::new(0));
         *g = Some(Session {
             id,
             device_id: device.to_string(),
@@ -362,6 +365,7 @@ impl ScreenSourceService {
             touched: touched.clone(),
             gate: StaleGate::new(),
             in_ack: in_ack.clone(),
+            poke: poke.clone(),
         });
         drop(g);
         self.sink.send_ctl(
@@ -382,9 +386,10 @@ impl ScreenSourceService {
             let me = self.clone();
             let (dev, stop, sid) = (device.to_string(), stop.clone(), sid_s.clone());
             let ia = in_ack.clone();
+            let pk = poke.clone();
             std::thread::Builder::new()
                 .name("lb-cursor".into())
-                .spawn(move || me.cursor_loop(&dev, &sid, &stop, &ia))
+                .spawn(move || me.cursor_loop(&dev, &sid, &stop, (&ia, &pk)))
                 .ok();
         }
         let me = self.clone();
@@ -410,17 +415,26 @@ impl ScreenSourceService {
     }
 
     /// 커서 위치·모양을 영상과 따로 초당 최대 120번 보낸다(바뀔 때만). 영상 압축·전송에 막히지 않는 별도 스레드다.
-    fn cursor_loop(&self, device: &str, sid: &str, stop: &AtomicBool, in_ack: &AtomicU64) {
+    fn cursor_loop(
+        &self,
+        device: &str,
+        sid: &str,
+        stop: &AtomicBool,
+        (in_ack, poke): (&AtomicU64, &AtomicU64),
+    ) {
         let _timer = lb_os::TimerRes::begin();
         let mut th = CursorThrottle::new();
         let mut sent_ack = 0u64;
+        let mut seen_poke = 0u64;
         while !stop.load(Ordering::Relaxed) {
             if let Some(cur) = self.backend.cursor() {
                 let now = screen_perf::now_us();
                 // 조작을 넣은 뒤라면(번호가 새로 올랐으면) 커서가 안 변했어도 한 번 알린다(폰의 '입력 왕복' 어림, 규격 2.40.4).
                 let ia = in_ack.load(Ordering::Acquire);
+                // 폰이 시계 핑으로 '커서 다시 보내 줘'를 요청했어도 같다(폰이 한동안 커서를 못 받았을 때의 복구).
+                let pk = poke.load(Ordering::Acquire);
                 let out = th.poll(cur, now).or_else(|| {
-                    if ia != sent_ack {
+                    if ia != sent_ack || pk != seen_poke {
                         th.force(cur, now)
                     } else {
                         None
@@ -430,11 +444,15 @@ impl ScreenSourceService {
                     let mut body = screen_perf::cursor_json(sid, n, &c, now);
                     if ia != sent_ack {
                         body["ia"] = json!(ia);
-                        sent_ack = ia;
                     }
                     let m = Message::Other(MsgType::ScreenCursor, body);
-                    if !self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
-                        return;
+                    if self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
+                        sent_ack = ia;
+                        seen_poke = pk;
+                    } else {
+                        // 순간 끊김·재연결 중이라도 스레드를 끝내지 않는다(끝내면 폰의 노트북 커서가 영영 그 자리에 박힌다).
+                        // 이 표본은 안 나간 것으로 치고, 연결이 돌아오면 같은 위치라도 곧바로 다시 보낸다.
+                        th.unsent();
                     }
                 }
             }
@@ -926,8 +944,12 @@ impl FrameHandler for ScreenSourceService {
                     v.get("session_id").and_then(Value::as_str),
                 ) {
                     let ok = lock(&self.cur).as_ref().is_some_and(|s| {
-                        s.device_id.eq_ignore_ascii_case(device_id)
-                            && uuid_to_bytes(sid) == Some(s.id)
+                        let mine = s.device_id.eq_ignore_ascii_case(device_id)
+                            && uuid_to_bytes(sid) == Some(s.id);
+                        if mine {
+                            s.poke.fetch_add(1, Ordering::Release);
+                        }
+                        mine
                     });
                     if ok {
                         let body = json!({"session_id": sid, "c0": c0, "s1": s1, "s2": screen_perf::now_us()});
@@ -1026,12 +1048,17 @@ mod tests {
         fail_data: AtomicBool,
         /// 참이면 연결이 끊긴 것으로 답한다.
         gone: AtomicBool,
+        /// 참이면 제어 메시지 보내기가 실패한다(순간 끊김·재연결 중).
+        fail_ctl: AtomicBool,
     }
     impl Sink for FakeSink {
         fn connected(&self, _d: &str) -> bool {
             !self.gone.load(Ordering::Relaxed)
         }
         fn send_ctl(&self, _d: &str, t: MsgType, m: Message) -> bool {
+            if self.fail_ctl.load(Ordering::Relaxed) {
+                return false;
+            }
             if let Message::Other(_, v) = m {
                 lock(&self.ctl).push((t, v));
             }
@@ -1641,6 +1668,116 @@ mod tests {
             lock(&s.data).len() <= d0 + 2,
             "영상은 멎어 있어야 이 시험이 뜻이 있다"
         );
+        h.0.stop_current("user");
+    }
+
+    /// 커서가 안 움직이는(멈춘) 가짜 백엔드와, 밖에서 위치를 바꿀 수 있는 가짜 백엔드.
+    struct PosBackend {
+        inner: CurBackend,
+        pos: Arc<AtomicU64>,
+    }
+    impl Backend for PosBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(FrozenGrab(false)), 1))
+        }
+        fn inject(&self, ev: &Value) {
+            self.inner.inject(ev)
+        }
+        fn can_inject(&self) -> bool {
+            true
+        }
+        fn cursor(&self) -> Option<CursorSample> {
+            Some(CursorSample {
+                x: self.pos.load(Ordering::Relaxed) as u16,
+                y: 7,
+                shape: 0,
+                visible: true,
+            })
+        }
+    }
+    fn pos_rig() -> (ScreenSourceHandler, Arc<FakeSink>, Arc<AtomicU64>) {
+        let b = Arc::new(FakeBackend {
+            grabs: Arc::new(Mutex::new(0)),
+            injected: Mutex::new(vec![]),
+            inject_ok: true,
+            open_ok: true,
+            released: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let pos = Arc::new(AtomicU64::new(100));
+        let be = PosBackend {
+            inner: CurBackend(b),
+            pos: pos.clone(),
+        };
+        (
+            ScreenSourceHandler(ScreenSourceService::new(Arc::new(be), s.clone(), true)),
+            s,
+            pos,
+        )
+    }
+    fn cursor_xs(s: &FakeSink) -> Vec<u64> {
+        lock(&s.ctl)
+            .iter()
+            .filter(|(t, _)| *t == MsgType::ScreenCursor)
+            .filter_map(|(_, v)| v["x"].as_u64())
+            .collect()
+    }
+
+    /// 재현(실기기 "폰의 노트북 커서가 원래 자리에 고정"): 연결이 순간 끊겨 커서 메시지 보내기가 한 번 실패해도
+    /// 커서 스레드가 죽지 않고, 연결이 돌아오면 멈춘 영상 위에서도 최신 위치를 다시 보내야 한다.
+    #[test]
+    fn cursor_loop_survives_a_failed_send_and_resumes_with_the_latest_position() {
+        let (h, s, pos) = pos_rig();
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        wait(|| !cursor_xs(&s).is_empty());
+        // 연결이 끊긴 동안 커서가 움직인다.
+        s.fail_ctl.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        pos.store(4000, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(300));
+        s.fail_ctl.store(false, Ordering::Relaxed);
+        wait(|| cursor_xs(&s).last() == Some(&4000));
+        // 그 뒤로도 계속 움직임이 전해진다.
+        pos.store(9000, Ordering::Relaxed);
+        wait(|| cursor_xs(&s).last() == Some(&9000));
+        h.0.stop_current("user");
+    }
+
+    /// 방어: 커서가 안 움직여도 짧은 간격(250ms)마다 최신 위치를 하트비트로 보낸다(한 번 어긋나도 곧 복구).
+    #[test]
+    fn cursor_heartbeat_repeats_even_when_the_cursor_is_still() {
+        let (h, s, _pos) = pos_rig();
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        let t0 = Instant::now();
+        wait(|| cursor_xs(&s).len() >= 4);
+        assert!(
+            t0.elapsed() < Duration::from_millis(2_500),
+            "하트비트가 너무 느리다: {:?}",
+            t0.elapsed()
+        );
+        h.0.stop_current("user");
+    }
+
+    /// 방어: 폰의 시계 핑(커서 재요청)을 받으면 안 움직였어도 현재 위치를 한 번 바로 보낸다.
+    #[test]
+    fn clock_ping_forces_a_fresh_cursor_sample() {
+        let (h, s, _pos) = pos_rig();
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        wait(|| !cursor_xs(&s).is_empty());
+        std::thread::sleep(Duration::from_millis(60)); // 첫 표본 직후의 조용한 구간(하트비트 전)
+        let before = cursor_xs(&s).len();
+        send(
+            &h,
+            MsgType::ScreenClockPing,
+            json!({"session_id": SID, "c0": 1}),
+        );
+        wait(|| cursor_xs(&s).len() > before);
         h.0.stop_current("user");
     }
 
