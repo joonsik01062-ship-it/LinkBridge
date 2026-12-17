@@ -354,6 +354,19 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "echo hi > C:\\Users\\a\\notes.txt",
         "echo pwn>~/.bashrc",
         "set-content x.txt hello",
+        // 백틱 명령 치환·파이프로 셸에 흘려 넣기·민감 파일 덮어쓰기(2차 보강)
+        "echo `rm -rf ~`",
+        "echo hi `shutdown /s`",
+        "Rem`ove-Item -Recurse x",
+        "echo hi | cmd",
+        "type script.txt | powershell",
+        "cat x | bash",
+        "echo y | pwsh -",
+        "type x | C:\\Windows\\System32\\cmd.exe",
+        "echo x > data.db",
+        "echo x > id.key",
+        "echo x > cert.pem",
+        "echo x > ntuser.dat",
     ] {
         assert!(danger_reason(c).is_some(), "위험으로 잡아야 함: {c}");
     }
@@ -401,6 +414,13 @@ fn danger_patterns_are_flagged_and_plain_commands_are_not() {
         "cmd /c dir",
         "explorer .",
         "calc",
+        // 새 규칙의 오탐 방지: 백틱 안이 평범하거나 ||·평범한 파이프는 통과
+        "echo `date`",
+        "echo hello > file.txt",
+        "dir | findstr cmd",
+        "echo a || echo b",
+        "echo hi | more",
+        "ping -n 1 localhost | find \"TTL\"",
     ] {
         assert!(danger_reason(c).is_none(), "평범한 명령: {c}");
     }

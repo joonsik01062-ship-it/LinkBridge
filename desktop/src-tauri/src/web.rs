@@ -130,6 +130,23 @@ pub fn web_cdp_stop(app: tauri::State<PairApp>) {
     app.web_cdp.stop_by_user();
 }
 
+/// 전용 창을 화면에 보이게(`true`) 하거나 화면 밖으로 숨긴다(`false`). 로그인이 필요한 사이트에서 사용자가 직접 로그인하는 길.
+#[tauri::command]
+pub fn web_cdp_show(app: tauri::State<PairApp>, visible: bool) -> Result<(), String> {
+    let r = app.web_cdp.set_window_visible(visible);
+    if r.get("status").and_then(|s| s.as_str()) == Some("ok") {
+        Ok(())
+    } else {
+        Err("전용 창이 떠 있지 않아요. 먼저 [전용 창 열기]를 눌러 주세요.".into())
+    }
+}
+
+/// 전용 창이 지금 화면에 보이게 해 둔 상태인가.
+#[tauri::command]
+pub fn web_cdp_window_visible(app: tauri::State<PairApp>) -> bool {
+    app.web_cdp.window_visible()
+}
+
 /// 확장 설치 도우미: 확장 파일(연결 암호 포함)을 폴더에 풀고, 그 폴더와 브라우저의 확장 관리 페이지를 연다.
 /// `browser`: `edge`·`chrome`(없는 브라우저면 다른 쪽). 폴더 경로를 돌려준다.
 #[tauri::command]

@@ -299,6 +299,16 @@ pub fn launch_args(profile: &Path, nonce: &str) -> Vec<String> {
     ]
 }
 
+/// 전용 창을 화면에 보이게(`true`) 하거나 화면 밖으로 숨길(`false`) 때 `Browser.setWindowBounds`에 넘길 `bounds`.
+/// 숨김은 띄울 때와 같은 좌표(-32000,-32000)로 돌려보내고, 보임은 평범한 데스크톱 위치와 크기다.
+pub fn window_bounds(visible: bool) -> Value {
+    if visible {
+        json!({"left": 80, "top": 60, "width": 1280, "height": 800, "windowState": "normal"})
+    } else {
+        json!({"left": -32000, "top": -32000, "windowState": "normal"})
+    }
+}
+
 /// 페이지 안에서 실행할 식: `page.js`의 함수 전체 + `함수이름(인자…)` 호출. 인자는 JSON으로만 들어가므로 글자가 코드로 해석되지 않는다.
 pub fn page_expression(func: &str, args: &[Value]) -> String {
     let src = PAGE_JS.replace("export function ", "function ");
@@ -490,6 +500,8 @@ pub struct CdpBackend {
     starting: AtomicBool,
     /// 사용자가 노트북에서 [전용 창 닫기]를 눌렀다: 다시 열라는 요청이 올 때까지 자동 폴백이 창을 다시 띄우지 않는다.
     auto_off: AtomicBool,
+    /// 전용 창을 화면에 보이게 해 둔 상태(띄우면 항상 화면 밖에서 시작한다).
+    visible: AtomicBool,
     st: Mutex<State>,
     /// 시험용: 브라우저 경로를 정해 주고 인자를 더한다(제품은 쓰지 않는다).
     exe_override: Option<PathBuf>,
@@ -503,6 +515,7 @@ impl CdpBackend {
             allowed: AtomicBool::new(false),
             starting: AtomicBool::new(false),
             auto_off: AtomicBool::new(false),
+            visible: AtomicBool::new(false),
             st: Mutex::new(State::default()),
             exe_override: None,
             extra_args: Vec::new(),
@@ -540,6 +553,13 @@ impl CdpBackend {
         self.stop();
     }
 
+    /// 자식이 스스로 끝났으면(브라우저 X로 닫음) 자동 폴백이 바로 다시 열지 않도록 표시한다.
+    fn reap_note(&self, g: &mut State) {
+        if reap(g) {
+            self.auto_off.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// 지금 띄우는 중인가.
     pub fn starting(&self) -> bool {
         self.starting.load(Ordering::Relaxed)
@@ -567,7 +587,7 @@ impl CdpBackend {
             };
         }
         let mut g = lock(&self.st);
-        reap(&mut g);
+        self.reap_note(&mut g);
         let allowed = self.allowed();
         let (state, browser, error) = match (&g.run, &g.last_err) {
             (Some(r), _) => ("running", r.kind.to_string(), String::new()),
@@ -602,9 +622,10 @@ impl CdpBackend {
         if !self.allowed() {
             return Err(CdpError::NotAllowed);
         }
-        self.auto_off.store(false, Ordering::Relaxed);
         let mut g = lock(&self.st);
         reap(&mut g);
+        // 여는 요청(폰의 명시 요청·노트북 버튼·허용 재토글)만 여기까지 온다: 자동 재오픈 금지를 푼다.
+        self.auto_off.store(false, Ordering::Relaxed);
         if g.run.is_some() {
             return Ok(());
         }
@@ -612,6 +633,7 @@ impl CdpBackend {
             Ok(r) => {
                 g.run = Some(r);
                 g.last_err = None;
+                self.visible.store(false, Ordering::Relaxed);
                 Ok(())
             }
             Err(e) => {
@@ -619,6 +641,20 @@ impl CdpBackend {
                 Err(e)
             }
         }
+    }
+
+    /// 전용 창을 화면에 보이게/숨기게 한다. 떠 있지 않으면 `tab_not_found` 응답. 성공하면 [`window_visible`](Self::window_visible)이 따라간다.
+    pub fn set_window_visible(&self, visible: bool) -> Value {
+        let r = self.run(&json!({"cmd": if visible {"window_show"} else {"window_hide"}}));
+        if r.get("status").and_then(Value::as_str) == Some("ok") {
+            self.visible.store(visible, Ordering::Relaxed);
+        }
+        r
+    }
+
+    /// 전용 창을 보이게 해 둔 상태인가(띄울 때마다 숨김으로 시작한다).
+    pub fn window_visible(&self) -> bool {
+        self.visible.load(Ordering::Relaxed)
     }
 
     /// 띄운 브라우저를 닫는다. 안 떠 있으면 아무 일도 안 한다.
@@ -735,7 +771,7 @@ impl CdpBackend {
     /// 명령 하나를 실행한다(확장과 같은 결과 모양). 탭 번호는 이 백엔드의 지역 번호.
     pub fn run(&self, cmd: &Value) -> Value {
         let mut g = lock(&self.st);
-        reap(&mut g);
+        self.reap_note(&mut g);
         let State { run, ids, .. } = &mut *g;
         let Some(r) = run.as_mut() else {
             return res(
@@ -770,12 +806,15 @@ impl Drop for CdpBackend {
 }
 
 /// 브라우저가 이미 끝났으면 정리한다.
-fn reap(g: &mut State) {
+/// 스스로 끝난 것을 찾았으면 `true`(사용자가 창을 X로 닫은 경우 등: 부른 쪽이 자동 재오픈을 막는다).
+fn reap(g: &mut State) -> bool {
     if let Some(r) = g.run.as_mut() {
         if let Ok(Some(_)) = r.child.try_wait() {
             g.run = None;
+            return true;
         }
     }
+    false
 }
 
 /// 브라우저를 부드럽게 닫고(`Browser.close`), 안 되면 강제로 끝낸다.
@@ -844,6 +883,35 @@ fn exec_inner(c: &mut Conn, ids: &mut IdMap, cmd: &Value) -> Result<Value, Fail>
                 })
                 .collect();
             return Ok(ok(Some(json!({"tabs": list}))));
+        }
+        // 전용 창을 보이게/숨기게(로그인이 필요한 사이트에서 사용자가 직접 로그인할 수 있도록).
+        "window_show" | "window_hide" => {
+            let visible = name == "window_show";
+            let r = c
+                .call("Target.getTargets", json!({}), None, t)
+                .map_err(|e| lost(&e))?;
+            let Some(tg) = page_targets(&r).into_iter().next() else {
+                return Err(res("tab_not_found", "전용 창에 열린 탭이 없어요.", None));
+            };
+            let w = c
+                .call(
+                    "Browser.getWindowForTarget",
+                    json!({"targetId": tg.id}),
+                    None,
+                    t,
+                )
+                .map_err(|e| lost(&e))?;
+            let Some(wid) = w.get("windowId").and_then(Value::as_i64) else {
+                return Err(res("error", "창을 찾지 못했어요.", None));
+            };
+            c.call(
+                "Browser.setWindowBounds",
+                json!({"windowId": wid, "bounds": window_bounds(visible)}),
+                None,
+                t,
+            )
+            .map_err(|e| lost(&e))?;
+            return Ok(ok(Some(json!({"visible": visible}))));
         }
         "new_tab" => {
             let url = a
@@ -1127,6 +1195,90 @@ fn screenshot(c: &mut Conn, sid: &str) -> Result<Value, Fail> {
 
 #[cfg(test)]
 mod tests {
+    /// 시험용: 곧 스스로 끝나는 자식 프로세스(시험 실행 파일 자신에게 목록만 찍게 한다).
+    #[test]
+    fn window_bounds_show_is_on_screen_and_hide_matches_the_launch_position() {
+        let show = window_bounds(true);
+        assert!(show["left"].as_i64().unwrap() >= 0 && show["top"].as_i64().unwrap() >= 0);
+        assert_eq!(show["windowState"], "normal");
+        let hide = window_bounds(false);
+        assert_eq!(
+            (hide["left"].as_i64(), hide["top"].as_i64()),
+            (Some(-32000), Some(-32000))
+        );
+        // 띄울 때의 창 위치 인자와 같은 좌표여야 한다
+        assert!(launch_args(Path::new("p"), "n")
+            .iter()
+            .any(|a| a == "--window-position=-32000,-32000"));
+    }
+
+    #[test]
+    fn showing_the_window_without_a_running_browser_is_a_clear_answer() {
+        let b = CdpBackend::new(std::env::temp_dir().join("lb-cdp-show-test"));
+        let r = b.set_window_visible(true);
+        assert_eq!(r["status"], "tab_not_found");
+        assert!(!b.window_visible());
+    }
+
+    fn short_lived_child() -> Child {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--list", "--quiet"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// 회귀: 사용자가 전용 창을 브라우저 X로 닫으면(자식이 스스로 끝남) 자동 폴백이 바로 다시 열지 않는다.
+    #[test]
+    fn child_exit_on_its_own_blocks_auto_reopen() {
+        let b = CdpBackend::new(std::env::temp_dir().join("lb-cdp-autooff-test"));
+        b.set_allowed(true);
+        let mut child = short_lived_child();
+        let _ = child.wait();
+        lock(&b.st).run = Some(Running {
+            child,
+            port: 1,
+            path: String::new(),
+            kind: "chrome",
+            conn: None,
+        });
+        assert!(b.auto_allowed(), "닫히기 전에는 자동 허용");
+        assert_ne!(b.view().state, "running");
+        assert!(
+            !b.auto_allowed(),
+            "스스로 끝났으면 자동으로 다시 열지 않는다"
+        );
+        // 폰이 tabs를 다시 물어도(running 확인) 계속 막혀 있다
+        assert!(!b.running());
+        assert!(!b.auto_allowed());
+        // 허용 스위치 재토글로 풀린다
+        b.set_allowed(false);
+        b.set_allowed(true);
+        assert!(b.auto_allowed());
+    }
+
+    /// 앱이 직접 닫은 경우(stop)는 reap가 보지 못하므로 자동 재오픈 금지가 걸리지 않는다.
+    #[test]
+    fn explicit_start_clears_auto_off_after_exit() {
+        let b = CdpBackend::new(std::env::temp_dir().join("lb-cdp-autooff-test2"))
+            .with_test_browser(std::env::temp_dir().join("lb-no-such-browser-exe"), vec![]);
+        b.set_allowed(true);
+        let mut child = short_lived_child();
+        let _ = child.wait();
+        lock(&b.st).run = Some(Running {
+            child,
+            port: 1,
+            path: String::new(),
+            kind: "chrome",
+            conn: None,
+        });
+        let _ = b.view();
+        assert!(!b.auto_allowed());
+        let _ = b.start(); // 명시 요청(브라우저 파일이 없어 실패해도 금지는 풀린다)
+        assert!(b.auto_allowed());
+    }
     use super::*;
 
     #[test]

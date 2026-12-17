@@ -1135,6 +1135,20 @@ pub fn run() {
             let viewer = viewer::new(app.handle().clone());
             let (notify, toasts) =
                 notify::new(app.handle().clone(), link.settings().notify_enabled);
+            {
+                // 넘기기 결과 중 실패·직접 해야 하는 일은 앱 창이 트레이에 있어도 보이게 알림 창(토스트)으로도 띄운다.
+                let t = toasts.clone();
+                edge.set_alert(Arc::new(move |text| {
+                    use lb_net::notify_mirror::NotifyEvents;
+                    t.show(lb_net::notify_mirror::Incoming {
+                        device_id: String::new(),
+                        app_name: "LinkBridge".into(),
+                        title: "폰으로 넘기기".into(),
+                        text: text.to_string(),
+                        app_only: false,
+                    });
+                }));
+            }
             let web_ext_dir = app
                 .path()
                 .app_data_dir()
@@ -1357,6 +1371,8 @@ pub fn run() {
         web::web_new_token,
         web::web_cdp_start,
         web::web_cdp_stop,
+        web::web_cdp_show,
+        web::web_cdp_window_visible,
         web::web_install_helper,
         quick::quick_state,
         quick::quick_set_enabled,
@@ -1480,6 +1496,8 @@ pub fn run() {
         web::web_new_token,
         web::web_cdp_start,
         web::web_cdp_stop,
+        web::web_cdp_show,
+        web::web_cdp_window_visible,
         web::web_install_helper,
         quick::quick_state,
         quick::quick_set_enabled,

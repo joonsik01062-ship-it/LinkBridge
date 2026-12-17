@@ -28,6 +28,9 @@ interface LinkSessionHooks {
     /** DEVICE_INFO 교환이 끝났다(상대 정보 검증 통과). */
     fun onEstablished(session: LinkSession, info: DeviceInfo) {}
 
+    /** 연결 중 상대가 DEVICE_INFO를 다시 보내 기능 목록(허용 스위치)이 바뀌었다(규격 2.2 "연결 중 재전송"). [LinkSession.peerInfo]는 이미 새 값이다. */
+    fun onPeerInfoUpdated(session: LinkSession, info: DeviceInfo) {}
+
     /** 상대의 UNPAIR를 받았다. 저장소 처리(중복 제거·epoch·삭제)를 하고 결과를 돌려준다. ACK는 세션이 보낸다. */
     fun onUnpair(session: LinkSession, msg: UnpairMsg): ReceivedUnpair
 
@@ -464,6 +467,19 @@ class LinkSession(
             }
             MsgType.DEVICE_INFO -> {
                 if (isEstablished) {
+                    // 연결 중 재전송(허용 스위치가 바뀌었을 때): 같은 기기가 보낸 요청 모양의 정상 DEVICE_INFO만 받아 기능 목록을 갱신한다.
+                    // 그 밖의 중복(응답 비트·다른 기기·깨진 본문)은 예전처럼 거절만 하고 연결은 유지한다.
+                    val updated: DeviceInfo? = if (h.isResponse) null else runCatching {
+                        val info = Message.decode(MsgType.DEVICE_INFO, f.payload) as DeviceInfo
+                        checkPeerInfo(info, h)
+                        peerInfo = info
+                        info
+                    }.getOrNull()
+                    if (updated != null) {
+                        heartbeat.onRx(clock.nowMs())
+                        runCatching { hooks.onPeerInfoUpdated(this, updated) }
+                        return null
+                    }
                     trySendError(ErrorCode.ERR_MALFORMED, h.requestId, "duplicate DEVICE_INFO")
                     if (++badFrames >= MAX_BAD_FRAMES) throw FrameException(ErrorCode.ERR_RATE_LIMITED)
                     return null

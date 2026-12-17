@@ -175,6 +175,54 @@ pub struct SummonService {
     rng: SystemRandom,
 }
 
+/// 허용 폴더 안에서도 찾지도 보내지도 않는 폴더 이름(소문자). 사용자 폴더 아래의 앱 데이터·비밀 보관 폴더가 여기에 든다.
+const SENSITIVE_DIRS: [&str; 14] = [
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    "appdata",
+    "application data",
+    "local settings",
+    "windows",
+    "system32",
+    "program files",
+    "program files (x86)",
+    "programdata",
+    ".config",
+    "$recycle.bin",
+    "user data",
+];
+
+/// 찾지도 보내지도 않는 파일 이름(소문자): 브라우저 프로필(Login Data·Cookies 등)·레지스트리 보관·열쇠·비밀번호 보관 파일.
+fn sensitive_file(low: &str) -> bool {
+    const NAMES: [&str; 17] = [
+        "login data",
+        "cookies",
+        "web data",
+        "history",
+        "logins.json",
+        "key3.db",
+        "key4.db",
+        "cert9.db",
+        "ntuser.dat",
+        "usrclass.dat",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "known_hosts",
+        "authorized_keys",
+        "secrets.json",
+        "credentials",
+    ];
+    const EXTS: [&str; 13] = [
+        "key", "pem", "pfx", "p12", "kdbx", "kdb", "ppk", "ovpn", "dat", "db", "sqlite",
+        "keychain", "gpg",
+    ];
+    NAMES.contains(&low)
+        || low.starts_with("ntuser.dat")
+        || low.rsplit_once('.').is_some_and(|(_, e)| EXTS.contains(&e))
+}
+
 /// 허용 폴더로 쓸 수 있는가: 절대 경로, 실제 폴더, 드라이브 뿌리·사용자 폴더 자체처럼 너무 넓지 않음, 비밀이 모이는 폴더 이름 없음.
 pub fn root_ok(p: &str) -> Result<PathBuf, String> {
     let path = Path::new(p.trim());
@@ -195,19 +243,35 @@ pub fn root_ok(p: &str) -> Result<PathBuf, String> {
     if names.len() < 2 {
         return Err("너무 넓은 폴더예요. 문서 폴더처럼 구체적인 폴더를 골라 주세요.".into());
     }
-    const SENSITIVE: [&str; 9] = [
-        ".ssh",
-        ".gnupg",
-        ".aws",
-        "appdata",
-        "windows",
-        "system32",
-        "program files",
-        ".config",
-        "$recycle.bin",
-    ];
-    if names.iter().any(|n| SENSITIVE.contains(&n.as_str())) {
+    if names.iter().any(|n| SENSITIVE_DIRS.contains(&n.as_str())) {
         return Err("이 폴더는 허용할 수 없어요(시스템·비밀 정보 폴더).".into());
+    }
+    // 시스템 폴더(유닉스 계열의 맨 위 폴더).
+    const SYSTEM_TOP: [&str; 10] = [
+        "etc", "usr", "bin", "sbin", "proc", "sys", "dev", "boot", "lib", "system",
+    ];
+    if names
+        .first()
+        .is_some_and(|n| SYSTEM_TOP.contains(&n.as_str()) || (n == "library" && names.len() < 3))
+    {
+        return Err("이 폴더는 허용할 수 없어요(시스템 폴더).".into());
+    }
+    // 사용자 폴더 자체(누구의 것이든)와 그 위 폴더(C:\Users, /home)는 너무 넓다: 문서·바탕 화면처럼 하위 폴더를 골라야 한다.
+    if names.len() == 2 && matches!(names[0].as_str(), "users" | "home") {
+        return Err(
+            "사용자 폴더 전체는 허용할 수 없어요. 문서 폴더처럼 구체적인 폴더를 골라 주세요."
+                .into(),
+        );
+    }
+    for var in ["USERPROFILE", "HOME"] {
+        let Some(h) = std::env::var_os(var).filter(|h| !h.is_empty()) else {
+            continue;
+        };
+        if let Ok(h) = std::fs::canonicalize(h) {
+            if h.starts_with(&canon) {
+                return Err("사용자 폴더 전체는 허용할 수 없어요. 문서 폴더처럼 구체적인 폴더를 골라 주세요.".into());
+            }
+        }
     }
     Ok(canon)
 }
@@ -725,15 +789,18 @@ pub fn search(roots: &[PathBuf], query: &str) -> Vec<Value> {
                     continue;
                 }
                 if ft.is_dir() {
+                    if SENSITIVE_DIRS.contains(&norm_text(&name).as_str()) {
+                        continue;
+                    }
                     if depth < MAX_DEPTH {
                         stack.push((e.path(), depth + 1));
                     }
                     continue;
                 }
-                if !ft.is_file() || blocked_ext(&name) {
+                let low = norm_text(&name);
+                if !ft.is_file() || blocked_ext(&name) || sensitive_file(&low) {
                     continue;
                 }
-                let low = norm_text(&name);
                 let matched = toks.iter().filter(|t| low.contains(t.as_str())).count();
                 if matched < toks.len() {
                     continue;
@@ -790,7 +857,13 @@ pub fn resolve(roots: &[PathBuf], id: &str) -> Result<PathBuf, &'static str> {
         {
             return Err("대상이 올바르지 않아요.");
         }
+        if SENSITIVE_DIRS.contains(&norm_text(part).as_str()) {
+            return Err("보낼 수 없는 폴더 안의 파일이에요.");
+        }
         p.push(part);
+    }
+    if sensitive_file(&norm_text(rel.rsplit('/').next().unwrap_or(""))) {
+        return Err("보낼 수 없는 종류의 파일이에요.");
     }
     let md = std::fs::symlink_metadata(&p).map_err(|_| "파일을 찾지 못했어요.")?;
     if md.file_type().is_symlink() || !md.is_file() {

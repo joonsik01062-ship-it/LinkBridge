@@ -48,6 +48,8 @@ object ScreenViewer {
     @Volatile var controlGranted = false; private set
     private var seq = 0L
     private var timeout: Runnable? = null
+    /** 세션 번호를 가져가며 비우는 일(시작·끝)을 한 번에 하나만: 정지가 두 번 불려도 SCREEN_STOP·onEnded는 한 번만 나간다. */
+    private val endLock = Any()
 
     // ── 지연 측정·커서(규격 2.40, docs/제작-지연.md) ──
     /** 노트북이 커서를 따로 보내기로 했다(`cursor: true`). 그러면 폰이 직접 커서를 그린다. */
@@ -88,9 +90,14 @@ object ScreenViewer {
 
     /** 시작 요청을 보낸다. 이미 세션이 있으면 false. 8초 안에 수락이 없으면 `timeout`으로 끝낸다. */
     fun start(device: String, control: Boolean, l: Listener, video: Boolean = true, perf: Boolean = false, quality: String? = null): Boolean {
-        if (sessionId != null) return false
         val sid = ScreenMessages.newSessionId()
-        sessionId = sid; deviceId = device; listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
+        synchronized(endLock) {
+            if (sessionId != null) return false
+            sessionId = sid; deviceId = device
+        }
+        main.removeCallbacks(pingTick) // 앞 세션의 박자가 남아 있으면 두 갈래로 돈다
+        lastEndReason = null
+        listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
@@ -109,14 +116,27 @@ object ScreenViewer {
     /** 사용자가 종료(우측 상단 버튼·뒤로 가기·앱을 떠남). */
     fun stop() = end("user", notifyPeer = true)
 
-    private fun end(reason: String, notifyPeer: Boolean) {
-        val sid = sessionId ?: return
-        val dev = deviceId
-        sessionId = null; deviceId = null; accepted = false
+    /** 화면 쪽 사정(유예 만료·와이파이 끊김)으로 끝낸다. 노트북에는 평범한 `user` 종료로 알리고, 이 폰의 [lastEndReason]에는 [reason]을 남긴다. */
+    fun stopBecause(reason: String) = end(reason, notifyPeer = true, peerReason = "user")
+
+    /** 마지막으로 끝난 이유 코드([app.linkbridge.core.ScreenGrace.endText]로 한 줄 문장이 된다). 새 세션을 시작하면 비운다. 조종 화면이 보여 줄 수 있다. */
+    @Volatile var lastEndReason: String? = null; private set
+    @Volatile var lastEndAtMs = 0L; private set
+
+    private fun end(reason: String, notifyPeer: Boolean, peerReason: String = reason) {
+        val sid: String
+        val dev: String?
+        synchronized(endLock) {
+            sid = sessionId ?: return
+            dev = deviceId
+            sessionId = null; deviceId = null; accepted = false
+        }
+        lastEndReason = reason; lastEndAtMs = System.currentTimeMillis()
+        main.removeCallbacks(pingTick)
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
-        if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, reason)) }
+        if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, peerReason)) }
         val l = listener
         main.post { l?.onEnded(reason) }
     }
@@ -135,7 +155,7 @@ object ScreenViewer {
                 if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
                 accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 cursorOn = a.cursor; captureKind = a.capture ?: ""
-                if (a.cursor) { main.post(pingTick.also { it.n = 0 }) }
+                if (a.cursor) { main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 }) }
                 timeout?.let { main.removeCallbacks(it) }
                 val l = listener
                 main.post { l?.onAccepted(a.width, a.height, a.controlGranted) }

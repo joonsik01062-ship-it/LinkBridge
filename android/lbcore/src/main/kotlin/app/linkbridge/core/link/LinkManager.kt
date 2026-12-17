@@ -623,6 +623,11 @@ class LinkManager(
     // ───────────────────────── 세션 알림 ─────────────────────────
 
     private val hooks = object : LinkSessionHooks {
+        override fun onPeerInfoUpdated(session: LinkSession, info: DeviceInfo) {
+            // 현재 연결의 기능 목록이 바뀌었다: 스냅샷의 `featuresRev`가 달라져 화면이 다시 그려진다.
+            publish()
+        }
+
         override fun onEstablished(session: LinkSession, info: DeviceInfo) {
             val dev = session.peer ?: return
             var old: LinkSession? = null
@@ -755,6 +760,7 @@ class LinkManager(
             c.peerAppVersion ?: meta?.appVersion, hint,
             connectedSinceMs = if (connected) c.establishedWall else null,
             peerEndReason = if (connected) PeerEndReason.NONE else c.peerEnd,
+            featuresRev = if (connected) (c.session?.peerInfo?.features?.hashCode() ?: 0) else 0,
         )
     }
 

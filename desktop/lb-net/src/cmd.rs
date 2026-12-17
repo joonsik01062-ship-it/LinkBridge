@@ -230,6 +230,50 @@ pub fn normalize_cmd(text: &str) -> String {
         .join(" ")
 }
 
+/// [`normalize_cmd`]와 같되 백틱을 지우지 않고 구분자(`;`)로 바꾼다: 셸의 명령 치환(`` echo `rm -rf ~` ``)을 별도 명령으로 검사하기 위해서다.
+/// (파워셸의 `Rem`ove-Item`처럼 낱말 사이의 백틱은 [`normalize_cmd`] 쪽 검사가 잡는다. 두 형태를 모두 본다.)
+fn normalize_cmd_ticks_split(text: &str) -> String {
+    let t: String = text
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '^'))
+        .map(|c| if c == '`' { ';' } else { c })
+        .collect();
+    t.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 파이프(`|`, `||` 제외) 뒤에 셸·명령 해석기가 바로 오는가(`... | sh`, `... | powershell`): 받은 글을 그대로 실행하는 모양.
+fn pipes_into_interpreter(low: &str) -> bool {
+    let b: Vec<char> = low.chars().collect();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == '|' {
+            if b.get(i + 1) == Some(&'|') {
+                i += 2;
+                continue;
+            }
+            let rest: String = b[i + 1..].iter().collect();
+            let first = rest
+                .trim_start_matches(|c: char| c.is_whitespace() || c == '&' || c == '(')
+                .split(|c: char| c.is_whitespace() || ";&|()<>".contains(c))
+                .next()
+                .unwrap_or("");
+            let name = first.rsplit(['/', '\\']).next().unwrap_or(first);
+            let name = name.strip_suffix(".exe").unwrap_or(name);
+            if matches!(
+                name,
+                "sh" | "bash" | "zsh" | "dash" | "ksh" | "cmd" | "pwsh" | "powershell"
+            ) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// `>` 뒤 대상이 "지금 폴더의 평범한 파일 이름"인가(`echo hi > memo.txt`). 경로(`\\`·`/`·`~`·`..`)·환경 변수·점으로 시작하는 설정 파일·
 /// 실행·설정 확장자(.bat .ps1 .sh .exe .ini .reg …)는 평범하지 않다.
 fn plain_local_name(t: &str) -> bool {
@@ -243,7 +287,8 @@ fn plain_local_name(t: &str) -> bool {
     const RISKY_EXT: &[&str] = &[
         "bat", "cmd", "ps1", "psm1", "sh", "bash", "exe", "com", "dll", "sys", "scr", "msi", "lnk",
         "vbs", "vbe", "js", "jse", "wsf", "hta", "jar", "reg", "ini", "cfg", "conf", "inf", "py",
-        "pl", "rb", "php", "profile", "rc",
+        "pl", "rb", "php", "profile", "rc", "dat", "db", "key", "pem", "pfx", "p12", "kdbx", "ppk",
+        "sqlite",
     ];
     match t.rsplit_once('.') {
         Some((_, ext)) => !RISKY_EXT.contains(&ext),
@@ -464,20 +509,26 @@ pub fn danger_reason(text: &str) -> Option<&'static str> {
             .unwrap_or(name)
             .to_string()
     };
-    for seg in low.split(|c: char| ";&|(){}".contains(c)) {
-        let toks: Vec<&str> = seg
-            .split(|c: char| c.is_whitespace() || "<>`\"'".contains(c))
-            .filter(|t| !t.is_empty())
-            .collect();
-        for (i, raw) in toks.iter().enumerate() {
-            let t = base(raw);
-            if let Some(r) = danger_token(&t, &toks[i + 1..]) {
-                return Some(r);
-            }
-            if DATA_ARG_CMDS.contains(&t.as_str()) {
-                break;
+    let ticks = normalize_cmd_ticks_split(text);
+    for form in [low.as_str(), ticks.as_str()] {
+        for seg in form.split(|c: char| ";&|(){}".contains(c)) {
+            let toks: Vec<&str> = seg
+                .split(|c: char| c.is_whitespace() || "<>`\"'".contains(c))
+                .filter(|t| !t.is_empty())
+                .collect();
+            for (i, raw) in toks.iter().enumerate() {
+                let t = base(raw);
+                if let Some(r) = danger_token(&t, &toks[i + 1..]) {
+                    return Some(r);
+                }
+                if DATA_ARG_CMDS.contains(&t.as_str()) {
+                    break;
+                }
             }
         }
+    }
+    if pipes_into_interpreter(&low) {
+        return Some("받은 글을 셸·명령 창에 그대로 흘려 넣어 실행해요");
     }
     // 내려받아 바로 실행하는 모양: `curl ... | sh`, `iwr ... | iex`
     let compact: String = low.split_whitespace().collect::<Vec<_>>().join(" ");

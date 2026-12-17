@@ -249,6 +249,8 @@ data class PeerView(
     val connectedSinceMs: Long? = null,
     /** 연결이 없을 때, 직전 연결을 상대가 BYE로 끝냈다면 그 이유. */
     val peerEndReason: PeerEndReason = PeerEndReason.NONE,
+    /** 상대가 알린 기능 목록의 지문. 연결 중 허용 스위치가 바뀌어 목록이 달라지면 값이 바뀌어 화면이 다시 그려진다. */
+    val featuresRev: Int = 0,
 )
 
 /** 아직 상대에게 전달하지 못한 UNPAIR(4.7.3). */

@@ -269,6 +269,8 @@ struct Saved {
 
 #[derive(Default)]
 struct RunCtl {
+    /// 실행을 시작한 기기: 확인받기 답은 이 기기만 낼 수 있다(다른 폰이 대신 승인하지 못하게). 정지는 누구나 된다.
+    device: String,
     stop: AtomicBool,
     /// 확인받기 답: None 대기, Some(true) 계속, Some(false) 건너뜀.
     answer: Mutex<Option<bool>>,
@@ -486,9 +488,17 @@ impl MacroService {
             }
             "answer" => {
                 let go = v.get("go").and_then(Value::as_bool).unwrap_or(false);
+                let mut allowed = true;
                 if let Some((_, c)) = lock(&self.run).as_ref() {
-                    *lock(&c.answer) = Some(go);
-                    c.cv.notify_all();
+                    if c.device.eq_ignore_ascii_case(device) {
+                        *lock(&c.answer) = Some(go);
+                        c.cv.notify_all();
+                    } else {
+                        allowed = false;
+                    }
+                }
+                if !allowed {
+                    return self.send(device, fail("이 실행을 시작한 기기만 승인할 수 있어요."));
                 }
                 self.send(device, json!({"req": req, "op": "answer", "ok": true}));
             }
@@ -519,7 +529,10 @@ impl MacroService {
                 deny("rate", "너무 자주 실행했어요. 잠시 뒤에 다시 해 주세요."),
             );
         }
-        let ctl = Arc::new(RunCtl::default());
+        let ctl = Arc::new(RunCtl {
+            device: device.to_string(),
+            ..Default::default()
+        });
         {
             let mut r = lock(&self.run);
             if r.is_some() {

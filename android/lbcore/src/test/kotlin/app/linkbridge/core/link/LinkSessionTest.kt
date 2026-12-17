@@ -33,6 +33,8 @@ class LinkSessionTest {
         override fun onEstablished(session: LinkSession, info: app.linkbridge.core.DeviceInfo) { established += info.name }
         override fun onUnpair(session: LinkSession, msg: UnpairMsg): ReceivedUnpair { unpairs += msg; return verdict }
         override fun onPong(session: LinkSession, rttMs: Long) { pongs += rttMs }
+        val updated = ArrayList<List<String>>()
+        override fun onPeerInfoUpdated(session: LinkSession, info: app.linkbridge.core.DeviceInfo) { updated += info.features }
     }
 
     private class Rig(val session: LinkSession, val raw: Raw, val result: CompletableFuture<LinkEnd>, val hooks: Hooks)
@@ -431,10 +433,25 @@ class LinkSessionTest {
     }
 
     @Test
-    fun duplicateDeviceInfoAfterAuthIsRejectedButConnectionStays() {
+    fun deviceInfoResentOnTheOpenConnectionUpdatesTheFeatures() {
         val r = established()
+        assertTrue(r.session.peerInfo!!.features.isEmpty())
+        r.raw.sendDeviceInfo(defaultInfo(peer.deviceId).copy(features = listOf("screen_view", "remote_control")))
+        waitUntil(what = "기능 목록 갱신") { r.session.peerInfo!!.features.contains("screen_view") }
+        assertEquals(listOf(listOf("screen_view", "remote_control")), r.hooks.updated)
+        // 끄면 다시 사라진다
         r.raw.sendDeviceInfo(defaultInfo(peer.deviceId))
+        waitUntil(what = "기능 목록 비움") { r.session.peerInfo!!.features.isEmpty() }
+        assertFalse(r.result.isDone)
+        r.session.close()
+    }
+
+    @Test
+    fun duplicateDeviceInfoThatIsAResponseOrForAnotherDeviceIsRejectedButConnectionStays() {
+        val r = established()
+        r.raw.send(MsgType.DEVICE_INFO, app.linkbridge.core.Message.encode(defaultInfo(peer.deviceId)), response = true)
         assertEquals(Json.num(1004L), r.raw.readUntil(MsgType.ERROR).json()["code"])
+        assertTrue(r.hooks.updated.isEmpty())
         assertFalse(r.result.isDone)
         r.session.close()
     }

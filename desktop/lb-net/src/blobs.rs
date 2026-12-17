@@ -29,6 +29,11 @@ pub fn sha_hex(data: &[u8]) -> String {
 
 /// 폰으로 보내거나 노트북에서 열면 위험한 실행 파일·스크립트·바로 가기 확장자인가(이름의 마지막 확장자 기준, 대소문자 무시).
 pub fn blocked_ext(name: &str) -> bool {
+    blocked_ext_found(name).is_some()
+}
+
+/// [`blocked_ext`]와 같되 걸린 확장자(점 없이 소문자)를 돌려준다(거절 문구에 실제 확장자를 넣기 위해).
+pub fn blocked_ext_found(name: &str) -> Option<String> {
     const BAD: [&str; 66] = [
         "exe",
         "dll",
@@ -99,7 +104,20 @@ pub fn blocked_ext(name: &str) -> bool {
     ];
     let l = name.to_lowercase();
     // 점으로 이어진 모든 조각을 본다("보고서.pdf.exe", "a.exe.txt"도 걸러낸다: 중간 확장자가 실행 형식이면 거절).
-    l.split('.').skip(1).any(|p| BAD.contains(&p.trim()))
+    l.split('.')
+        .skip(1)
+        .map(str::trim)
+        .find(|p| BAD.contains(p))
+        .map(str::to_string)
+}
+
+/// 차단된 확장자일 때 사용자에게 보일 거절 문구(실제 확장자와 압축 안내 포함). 차단이 아니면 `None`.
+/// 실행 파일뿐 아니라 `.py`·`.js`·`.sh` 같은 스크립트도 막는 이유: 받는 쪽이 더블클릭 한 번으로 실행할 수 있어서다(자동 실행하지 않는다는 보장은 받는 쪽 환경마다 다르다).
+pub fn blocked_ext_message(name: &str, to_laptop: bool) -> Option<String> {
+    blocked_ext_found(name).map(|e| {
+        let who = if to_laptop { "받지" } else { "폰으로 보내지" };
+        format!("'.{e}' 파일은 실행되거나 위험할 수 있어 {who} 않아요. 꼭 필요하면 zip으로 압축해서 보내 주세요.")
+    })
 }
 
 /// 노트북에서 **대신 열면 안 되는** 형식(스크립트·외부 요청을 담을 수 있는 웹 문서·그림). 폰으로 보내거나 저장하는 것은 허용한다.
@@ -352,6 +370,16 @@ impl BlobStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refusal_message_names_the_real_extension_and_suggests_zip() {
+        assert_eq!(blocked_ext_found("보고서.pdf.exe").as_deref(), Some("exe"));
+        assert_eq!(blocked_ext_found("a.PY").as_deref(), Some("py"));
+        assert_eq!(blocked_ext_found("a.pdf"), None);
+        let m = blocked_ext_message("숙제.py", false).unwrap();
+        assert!(m.contains(".py") && m.contains("zip"), "{m}");
+        assert!(blocked_ext_message("숙제.zip", true).is_none());
+    }
 
     #[test]
     fn blocks_executables_and_double_extensions() {

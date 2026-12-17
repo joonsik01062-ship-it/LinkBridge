@@ -69,18 +69,22 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private var keepOnStop = false
     private var hintShown = false
     private val graceEnd = Runnable {
-        if (!ended) { Toast.makeText(applicationContext, R.string.screen_bg_ended, Toast.LENGTH_LONG).show(); ScreenViewer.stop() }
+        if (!ended) ScreenViewer.stopBecause("bg_grace")
     }
     private fun lockOn() = app.linkbridge.link.ScreenLockPrefs.enabled(this)
-    private fun releaseLock() { if (lockOn()) runCatching { stopLockTask() } }
+    /** 우리가 건 앱 고정만 푼다(설정이 고정 중에 꺼져도 풀리고, 사용자가 직접 건 고정은 건드리지 않는다). */
+    private fun releaseLock() {
+        if (!weLocked) return
+        weLocked = false
+        runCatching { stopLockTask() }
+    }
 
     private var lastFrameAt = 0L
     private var ended = false
     private val watchdog = object : Runnable {
         override fun run() {
-            if (!ended && lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > 6_000) {
-                Toast.makeText(this@ScreenViewerActivity, R.string.screen_lost, Toast.LENGTH_LONG).show()
-                ScreenViewer.stop(); return
+            if (!ended && lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > app.linkbridge.core.ScreenGrace.FRAME_SILENCE_MS) {
+                ScreenViewer.stopBecause("wifi_lost"); return
             }
             main.postDelayed(this, 1_000)
         }
@@ -97,6 +101,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         val control = intent.getBooleanExtra(EXTRA_CONTROL, true)
         // 돌아오기용 인텐트(세션이 이미 없어졌을 때)이거나 이미 세션이 있으면 이 화면은 곧바로 닫는다(세션은 건드리지 않는다).
         if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
+        app.linkbridge.AppVisibility.addOnHidden(onAppHidden)
         view = FrameView(this)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.screen_connecting) }
         perfText = TextView(this).apply {
@@ -161,7 +166,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     /** 설정에서 켠 사람만: 앱 고정으로 알림창·뒤로가기를 막는다. 아직 고정이 안 됐으면 한 번 안내한다. 꺼져 있으면 아무것도 하지 않는다. */
     private fun applyLock() {
         if (ended || duplicate || !lockOn()) return
-        runCatching { startLockTask() }
+        // 이미 고정 중(사용자가 직접 걸었거나 우리가 앞서 걸었음)이면 우리가 건 것으로 치지 않는다. 처음 걸 때만 기억한다.
+        val before = getSystemService(android.app.ActivityManager::class.java).lockTaskModeState
+        runCatching { startLockTask() }.onSuccess { if (before == android.app.ActivityManager.LOCK_TASK_MODE_NONE) weLocked = true }
         if (!hintShown) {
             hintShown = true
             main.postDelayed({
@@ -191,6 +198,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         ended = true
         val msg = when (reason) {
             "user" -> null
+            "bg_grace" -> R.string.screen_bg_ended
+            "wifi_lost" -> R.string.screen_lost
             "busy" -> R.string.screen_end_busy
             "disabled" -> R.string.screen_end_disabled
             "unsupported" -> R.string.screen_end_unsupported
@@ -204,13 +213,19 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     private var duplicate = false
 
+    /** 앱 전체가 뒤로 갔다(홈 등): 이 화면이 멈춰 있는 동안이면 유예를 60초로 줄인다(도구 탭에서 홈으로 나간 경우 10분을 기다리지 않게). */
+    private val onAppHidden: () -> Unit = {
+        if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.GRACE_MS) }
+    }
+
     override fun onStop() {
         super.onStop()
         // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
-        if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, if (keepOnStop) KEEP_MS else GRACE_MS) }
+        if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.graceMs(keepOnStop, !app.linkbridge.AppVisibility.visible)) }
     }
 
     override fun onDestroy() {
+        app.linkbridge.AppVisibility.removeOnHidden(onAppHidden)
         main.removeCallbacks(watchdog); main.removeCallbacks(perfTick); main.removeCallbacks(graceEnd)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
         if (!duplicate) {
@@ -425,10 +440,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     companion object {
+        /** 이 앱이 건 앱 고정이 남아 있는가(화면이 다시 만들어져도 이어진다). */
+        @Volatile private var weLocked = false
         const val EXTRA_DEVICE = "device"
         const val EXTRA_CONTROL = "control"
         /** 홈·최근 앱으로 나간 뒤 이만큼 안 돌아오면 세션을 끝낸다. */
-        const val GRACE_MS = 60_000L
+        const val GRACE_MS = app.linkbridge.core.ScreenGrace.GRACE_MS
         /** 링에서 도구·다른 조종 화면으로 간 뒤 이만큼 안 돌아오면 세션을 끝낸다. */
         const val KEEP_MS = 10 * 60_000L
         /** 이미 열려 있는 화면 보기로 돌아가는 인텐트(세션이 없으면 아무것도 하지 않고 닫힌다). */

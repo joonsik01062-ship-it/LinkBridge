@@ -182,6 +182,9 @@ mod imp {
         fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
         fn SetForegroundWindow(h: Hwnd) -> i32;
         fn GetForegroundWindow() -> Hwnd;
+        fn BringWindowToTop(h: Hwnd) -> i32;
+        fn AttachThreadInput(id_attach: u32, id_attach_to: u32, attach: i32) -> i32;
+        fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -189,6 +192,7 @@ mod imp {
         fn QueryFullProcessImageNameW(h: Handle, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
         fn CloseHandle(h: Handle) -> i32;
         fn GetCurrentProcessId() -> u32;
+        fn GetCurrentThreadId() -> u32;
     }
     #[link(name = "dwmapi")]
     extern "system" {
@@ -202,6 +206,8 @@ mod imp {
     const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
     const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
     const DWMWA_CLOAKED: u32 = 14;
+    const VK_MENU: u8 = 0x12;
+    const KEYEVENTF_KEYUP: u32 = 0x0002;
     const SW_MINIMIZE: i32 = 6;
     const SW_RESTORE: i32 = 9;
     const SWP_NOACTIVATE: u32 = 0x0010;
@@ -536,6 +542,28 @@ mod imp {
             if IsIconic(h) != 0 {
                 ShowWindow(h, SW_RESTORE);
             }
+            SetForegroundWindow(h);
+            if GetForegroundWindow() == h {
+                return true;
+            }
+            // 윈도가 앞으로 가져오기를 막았다: 흔한 우회를 순서대로 시도한다(둘 다 실패하면 false, 부른 쪽이 기존 안내를 보인다).
+            // (1) 지금 앞 창의 입력 스레드에 잠깐 붙어서 요청한다.
+            let fg = GetForegroundWindow();
+            if !fg.is_null() {
+                let fg_thread = GetWindowThreadProcessId(fg, std::ptr::null_mut());
+                let me = GetCurrentThreadId();
+                if fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, 1) != 0 {
+                    BringWindowToTop(h);
+                    SetForegroundWindow(h);
+                    AttachThreadInput(me, fg_thread, 0);
+                }
+            }
+            if GetForegroundWindow() == h {
+                return true;
+            }
+            // (2) ALT 키를 한 번 눌렀다 떼면(가짜 입력) 윈도가 "방금 사용자가 입력했다"고 보고 허용하는 경우가 있다.
+            keybd_event(VK_MENU, 0, 0, 0);
+            keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
             SetForegroundWindow(h);
             GetForegroundWindow() == h
         }

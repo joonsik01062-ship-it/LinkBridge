@@ -17,6 +17,9 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, Webv
 
 use crate::PairApp;
 
+/// 알림 창을 띄우는 함수.
+pub type AlertFn = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct EdgeState {
     pub enabled: AtomicBool,
     pub bridge: Option<TabBridge>,
@@ -25,6 +28,9 @@ pub struct EdgeState {
     pub close_src: AtomicBool,
     /// 폰으로 보낸 건(어느 탭에서 보냈는지)을 ACK가 올 때까지 적어 둔다.
     pub outbox: Outbox,
+    /// 중요한 문구(실패·직접 해야 하는 일)를 OS 알림 창(토스트)으로도 띄우는 길. 앱 창이 트레이에 있어도 보이게 한다.
+    alert: Mutex<Option<AlertFn>>,
+    last_alert: Mutex<Option<std::time::Instant>>,
 }
 
 #[derive(Serialize)]
@@ -53,6 +59,8 @@ impl EdgeState {
             last: Mutex::new(String::new()),
             close_src: AtomicBool::new(close_src),
             outbox: Outbox::new(),
+            alert: Mutex::new(None),
+            last_alert: Mutex::new(None),
         })
     }
 
@@ -77,6 +85,78 @@ impl EdgeState {
         if let Ok(mut g) = self.last.lock() {
             *g = s.to_string();
         }
+    }
+
+    /// 알림 길을 연결한다(앱이 시작할 때 한 번).
+    pub fn set_alert(&self, f: AlertFn) {
+        if let Ok(mut g) = self.alert.lock() {
+            *g = Some(f);
+        }
+    }
+
+    /// 화면의 마지막 결과 줄에 적고, 실패·직접 해야 하는 일이면 OS 알림으로도 띄운다(과다하지 않게 3초에 한 번까지).
+    fn say_alert(&self, s: &str) {
+        self.say(s);
+        let f = self.alert.lock().ok().and_then(|g| g.clone());
+        let Some(f) = f else { return };
+        if let Ok(mut t) = self.last_alert.lock() {
+            if t.is_some_and(|x| x.elapsed() < Duration::from_secs(3)) {
+                return;
+            }
+            *t = Some(std::time::Instant::now());
+        }
+        f(s);
+    }
+
+    /// 보내기 결과 문장을 적는다: 성공이면 줄에만, 실패면 알림으로도.
+    fn say_send_result(&self, msg: &str) {
+        if send_succeeded(msg) {
+            self.say(msg);
+        } else {
+            self.say_alert(msg);
+        }
+    }
+}
+
+/// [`send_current_tab`]이 돌려준 문장이 "보냈어요"(성공)인가. 그 밖은 모두 실패·안내라 알림으로도 띄운다.
+fn send_succeeded(msg: &str) -> bool {
+    msg.contains("(으)로 보냈어요")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_real_failures_become_alerts() {
+        assert!(send_succeeded(
+            "내 폰(으)로 보냈어요(같은 Wi-Fi). 폰이 열면 알려 드려요."
+        ));
+        assert!(send_succeeded(
+            "내 폰(으)로 보냈어요(인터넷). 폰 앱이 켜져 있어야 받아요."
+        ));
+        assert!(!send_succeeded("탭 주소를 못 읽었어요. 브라우저 창을 앞에 두고 다시 시도하거나 탭 알리미 확장을 설치하세요."));
+        assert!(!send_succeeded("등록된 폰이 없어요."));
+        assert!(!send_succeeded(
+            "내 폰에게 보내지 못했어요. 연결을 확인하세요."
+        ));
+    }
+
+    #[test]
+    fn alerts_are_throttled_and_also_written_to_the_status_line() {
+        let st = EdgeState::new(false, true);
+        let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n2 = n.clone();
+        st.set_alert(Arc::new(move |_| {
+            n2.fetch_add(1, Ordering::SeqCst);
+        }));
+        st.say_alert("첫 실패");
+        st.say_alert("바로 이어진 실패");
+        assert_eq!(n.load(Ordering::SeqCst), 1, "3초 안에는 한 번만 띄운다");
+        assert_eq!(st.view().last, "바로 이어진 실패");
+        // 성공 문장은 알림 없이 줄에만
+        st.say_send_result("내 폰(으)로 보냈어요(같은 Wi-Fi). 폰이 열면 알려 드려요.");
+        assert_eq!(n.load(Ordering::SeqCst), 1);
     }
 }
 
@@ -120,12 +200,11 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
             let in_browser = lb_os::probe()
                 .and_then(|p| p.window)
                 .is_some_and(|(_, exe)| lb_os::is_browser_exe(&exe));
-            let msg = if in_browser {
-                send_current_tab(&handle, &st)
+            if in_browser {
+                st.say_send_result(&send_current_tab(&handle, &st));
             } else {
-                "브라우저 창을 앞에 두고 눌러 주세요.".to_string()
-            };
-            st.say(&msg);
+                st.say_alert("브라우저 창을 앞에 두고 눌러 주세요.");
+            }
         }
         hot_was = hot;
         if let Some(p) = handle.try_state::<PairApp>() {
@@ -182,8 +261,7 @@ fn run(handle: AppHandle, st: Arc<EdgeState>) {
             Event::Fire(_) => {
                 set_strip(&handle, None, false);
                 strip_shown = false;
-                let msg = send_current_tab(&handle, &st);
-                st.say(&msg);
+                st.say_send_result(&send_current_tab(&handle, &st));
             }
             Event::None => {
                 // 끌기가 시작되면 오른쪽 끝에 "여기에 놓기" 띠를 미리 보여 준다(놓는 곳이 어딘지 알 수 있게).
@@ -209,6 +287,7 @@ fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
         Some(t) => (t.url.clone(), t.title.clone()),
         None => match read_url_by_keys() {
             Some(u) => (u, None),
+            None if lb_os::clipboard_has_non_text() => return "클립보드에 그림이나 파일이 있어 주소창을 복사해 읽지 않았어요(내용을 잃지 않으려고). 탭 알리미 확장을 연결하면 클립보드를 건드리지 않고 보낼 수 있어요.".into(),
             None => return "탭 주소를 못 읽었어요. 브라우저 창을 앞에 두고 다시 시도하거나 탭 알리미 확장을 설치하세요.".into(),
         },
     };
@@ -273,10 +352,10 @@ fn send_current_tab(handle: &AppHandle, st: &EdgeState) -> String {
 pub fn on_handoff_ack(st: &Arc<EdgeState>, device_id: &str, body: &serde_json::Value) {
     match st.outbox.on_ack(device_id, body, SystemNow.now_ms()) {
         AckAction::Ignore => {}
-        AckAction::Wait => {
-            st.say("폰이 아직 열지 않았어요(화면이 꺼져 있거나 확인 중). 원래 탭은 그대로 뒀어요.")
-        }
-        AckAction::NotOpened(state) => st.say(&handoff_move::not_opened_text(&state)),
+        AckAction::Wait => st.say_alert(
+            "폰이 아직 열지 않았어요(화면이 꺼져 있거나 확인 중). 원래 탭은 그대로 뒀어요.",
+        ),
+        AckAction::NotOpened(state) => st.say_alert(&handoff_move::not_opened_text(&state)),
         AckAction::Opened(plan) => {
             let st = st.clone();
             std::thread::Builder::new()
@@ -293,7 +372,7 @@ fn finish_move(st: &EdgeState, plan: Option<handoff_move::ClosePlan>) {
         return;
     }
     let (Some(plan), Some(bridge)) = (plan, st.bridge.as_ref()) else {
-        st.say("폰에서 열렸어요. 원래 탭은 직접 닫아 주세요(탭 알리미 확장을 최신으로 연결하면 자동으로 닫혀요).");
+        st.say_alert("폰에서 열렸어요. 원래 탭은 직접 닫아 주세요(탭 알리미 확장을 최신으로 연결하면 자동으로 닫혀요).");
         return;
     };
     st.say("폰에서 열렸어요. 잠시 뒤 이 노트북의 원래 탭을 닫아요(되돌리기: 브라우저에서 Ctrl+Shift+T).");
@@ -309,6 +388,10 @@ fn finish_move(st: &EdgeState, plan: Option<handoff_move::ClosePlan>) {
 /// 앞 브라우저의 주소창을 Ctrl+L → Ctrl+C로 복사해 읽고, 클립보드는 원래대로 돌려 놓는다. 주소(http/https)가 아니면 None.
 #[cfg(windows)]
 fn read_url_by_keys() -> Option<String> {
+    // 이 방법은 클립보드를 비우고 글자만 되돌린다: 그림·파일이 들어 있으면 잃으므로 쓰지 않는다(확장 연결을 안내한다).
+    if lb_os::clipboard_has_non_text() {
+        return None;
+    }
     let prev = lb_os::clipboard_text();
     lb_os::set_clipboard_text(None);
     let chord = |vk: u16| {

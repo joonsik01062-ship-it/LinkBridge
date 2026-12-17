@@ -68,7 +68,7 @@ class WindowsActivity : Activity(), LayoutClient.Listener {
 
     override fun onList(r: LayoutMessages.ListReply) {
         if (!alive) return
-        if (!r.ok) { status.text = "가져오지 못했어요 (${r.error}). 노트북 앱 [조종 허용]에서 '폰이 화면 보기·조작 허용'을 켜 주세요."; return }
+        if (!r.ok) { status.text = "창 목록을 가져오지 못했어요. " + LayoutMessages.easyError(r.error); return }
         status.text = if (r.windows.isEmpty()) "열린 창이 없어요." else "창 ${r.windows.size}개" + if (r.truncated) " (일부만 보여요)" else ""
         list.removeAllViews()
         for (w in r.windows) {
@@ -92,7 +92,7 @@ class WindowsActivity : Activity(), LayoutClient.Listener {
     override fun onResult(r: LayoutMessages.ResultReply) {
         if (!alive) return
         if (!r.ok) {
-            toast(if (r.error == "list_first") "목록이 오래됐어요. 새로고침 후 다시 눌러 주세요." else "못 했어요 (${r.error})")
+            toast(LayoutMessages.easyError(r.error))
             if (r.error == "list_first") requestList()
             return
         }

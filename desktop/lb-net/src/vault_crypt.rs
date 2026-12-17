@@ -286,6 +286,30 @@ mod tests {
         }
     }
 
+    /// 읽기 오류(일시 오류)를 '키 없음'으로 보고 새 키를 만들어 덮어쓰면 기존 보관본이 열리지 않게 된다: 오류는 오류로 거절하고 아무것도 쓰지 않는다.
+    #[test]
+    fn a_read_error_never_creates_or_overwrites_a_key() {
+        struct FlakyGet(std::sync::atomic::AtomicBool);
+        impl SecretBackend for FlakyGet {
+            fn get(&self, _n: &str) -> Result<Option<String>, String> {
+                Err("locked".into())
+            }
+            fn set(&self, _n: &str, _v: &str) -> Result<(), String> {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            fn delete(&self, _n: &str) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        let b = FlakyGet(Default::default());
+        assert!(VaultCrypt::load_or_create(&b).is_err());
+        assert!(
+            !b.0.load(std::sync::atomic::Ordering::SeqCst),
+            "set을 부르면 안 된다"
+        );
+    }
+
     #[test]
     fn key_is_created_once_stored_in_secrets_and_reused() {
         let m = Mem(Default::default(), false);

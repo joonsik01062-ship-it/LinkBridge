@@ -1,9 +1,12 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package app.linkbridge.ui.tools
 
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -102,7 +105,7 @@ fun VaultAdminCard() {
                 if (o.catchup > 0) Text("꺼진 동안 바뀐 것으로 표시된 버전: ${o.catchup}개", style = MaterialTheme.typography.bodyMedium)
                 for (f in o.files.take(40)) {
                     Text("${f.rel} — ${f.versions}개" + (if (f.pinned > 0) " (고정 ${f.pinned})" else "") + (if (f.catchup > 0) " · 꺼진 동안 바뀜 ${f.catchup}" else ""), style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { if (open == f.rel) open = null else openFile(f.rel) }) { Text(if (open == f.rel) "접기" else "버전 보기") }
                         TextButton(onClick = { confirm = "'${f.rel}'의 보관된 버전을 모두 지울까요? (고정한 버전은 남아요)" to { del({ VaultAdmin.deleteRel(it, f.rel, false) }) { localDelete(f.rel, null, false) } } }) { Text("파일 지우기") }
                         if (f.rel.contains('/')) {

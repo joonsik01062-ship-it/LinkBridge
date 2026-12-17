@@ -732,6 +732,54 @@ fn device_info_features_follow_the_page_handoff_switch() {
     }
 }
 
+/// 연결 중 허용 스위치를 켜거나 끄면 노트북이 같은 연결로 DEVICE_INFO를 다시 보낸다(기기 번호·nonce는 그대로, `features`만 바뀜).
+#[test]
+fn device_info_is_resent_on_the_open_connection_when_a_switch_changes() {
+    use crate::page_handoff::{AckSink, NowMs, Opener, PageHandoffService, SystemNow};
+    struct Nop;
+    impl Opener for Nop {
+        fn open(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    impl AckSink for Nop {
+        fn send_ack(&self, _: &str, _: &str, _: bool, _: &str) {}
+    }
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let now: Arc<dyn NowMs> = Arc::new(SystemNow);
+    let svc = Arc::new(PageHandoffService::new(
+        None,
+        Arc::new(Nop),
+        Arc::new(Nop),
+        now,
+    ));
+    svc.set_enabled(false);
+    env.engine.set_handler(Some(svc.clone()));
+    let mut w = Wire::connect(&env, &phone).unwrap();
+    let first = w.hello(&phone);
+    assert!(first.features.is_empty());
+    for (on, want) in [(true, vec!["page_handoff".to_string()]), (false, vec![])] {
+        svc.set_enabled(on);
+        // 연결 엔진의 시계는 시험용이라 직접 흘려 보낸다(1초 확인 간격). 연결 스레드가 시작하는 시각과 겹칠 수 있어 여러 번 민다.
+        let mut got = None;
+        for _ in 0..40 {
+            env.now.fetch_add(1_100, Ordering::SeqCst);
+            if let Ok((_, Message::DeviceInfo(d))) =
+                w.recv_until(1, |m| matches!(m, Message::DeviceInfo(_)))
+            {
+                got = Some(d);
+                break;
+            }
+        }
+        let d = got.unwrap_or_else(|| panic!("스위치 {on} 뒤에 DEVICE_INFO가 다시 와야 한다"));
+        assert_eq!(d.features, want, "on={on}");
+        assert_eq!(d.device_id, first.device_id);
+        assert_eq!(d.session_nonce, first.session_nonce);
+    }
+}
+
 #[test]
 fn registered_phone_connects_exchanges_info_and_ping_pong() {
     let env = env();

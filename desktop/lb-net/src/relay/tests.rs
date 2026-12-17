@@ -1785,6 +1785,8 @@ fn client_constants_match_firebase_database_rules_json() {
     // 페이지 넘기기: 요청 5분, ACK 2분(규격 6.3).
     assert_eq!(wire::ttl_ms(MsgType::PageHandoff), 300_000);
     assert_eq!(wire::ttl_ms(MsgType::PageHandoffAck), 120_000);
+    assert_eq!(wire::ttl_ms(MsgType::SummonReq), 120_000);
+    assert_eq!(wire::ttl_ms(MsgType::SummonRes), 120_000);
     assert_eq!(
         super::usage::RULE_COUNT_MAX,
         lb_core::usage::SMALL_LIMIT_COUNT * 11 / 10
