@@ -94,6 +94,9 @@ fun ControlScreen() {
         ) { Text(ControlTools.screenButtonLabel(viewerOn), style = MaterialTheme.typography.titleLarge, maxLines = 1) }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // 방금 화면 보기가 왜 끝났는지 한 줄(유예 만료·와이파이 끊김·노트북이 끝냄 등). 사용자가 직접 닫은 경우는 없다.
+        val endNote = if (!viewerOn && System.currentTimeMillis() - app.linkbridge.link.ScreenViewer.lastEndAtMs < 10 * 60_000L) app.linkbridge.core.ScreenGrace.endText(app.linkbridge.link.ScreenViewer.lastEndReason) else null
+        if (endNote != null) Text(endNote, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // 화면 열기가 안 되는 노트북이어도 바로가기 칩은 두지 않는다. 쓸 수 있는 조종 기능은 도구 탭 '조종 도구'에 있다.
         if (target == null && direct != null) TextButton(onClick = { AppNav.requestTools = true }, modifier = Modifier.minTouch()) { Text("도구 탭에서 쓸 수 있는 조종 기능 보기", maxLines = 2) }
         RunningBanner()

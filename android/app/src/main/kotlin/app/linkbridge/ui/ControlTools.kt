@@ -45,7 +45,7 @@ object ControlTools {
     )
 
     /** 줄로 만들지 않은 링 항목: 화면 안에서만 의미가 있는 것(보기 설정·종료·이동). */
-    val RING_ONLY: Set<String> = setOf("scroll", "legend", "quit", "rotate", "lefty", "help", "tools", "view")
+    val RING_ONLY: Set<String> = setOf("scroll", "legend", "quit", "rotate", "lefty", "help", "tools", "view", "quality")
 
     sealed class Status {
         /** 화면 열기가 꺼져 있어 평소처럼 쓴다(연결·허용 상태는 별도 줄). */

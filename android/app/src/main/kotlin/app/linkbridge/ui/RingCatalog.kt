@@ -12,6 +12,9 @@ interface RingHost {
     fun toggleScroll() {}
     fun quit() {}
     fun showLegend() {}
+    /** 화면 보기 화질 단계의 이름(빠르게·균형·선명하게). 다음 화면 보기를 시작할 때부터 적용된다. */
+    fun qualityLabel(): String = ""
+    fun cycleQuality() {}
     // 핸드폰 마우스 전용
     fun airOn(): Boolean = false
     fun toggleAir() {}
@@ -160,6 +163,7 @@ object RingCatalog {
                     add(DialAction.Toggle("lefty", { "버튼\n위치" }, "버튼 위치: 켜면 [기능] 버튼이 오른쪽(왼손용), 끄면 왼쪽", h::leftyOn, h::toggleLefty, keepOpen = false))
                     add(DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { h.showHint() })
                 }
+                if (!pad) add(DialAction.Toggle("quality", { "화질\n" + h.qualityLabel() }, "화면 보기 화질 바꾸기(빠르게→균형→선명하게). 다음에 화면 보기를 시작할 때부터 적용돼요", { false }, h::cycleQuality))
                 if (!pad) add(DialAction.Run("tools", "도구\n탭", "도구 탭 열기: 화면 보기는 그대로 두고, 도구 탭 맨 위 배너로 돌아와요") { h.openTools() })
                 add(DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { h.showLegend() })
             }
@@ -222,6 +226,7 @@ object ControlFeatures {
         Feature("share_allow", "내 폰 보여 주기 허용"), Feature("share_stop", "내 폰 보여 주기 끝내기"),
         Feature("audio_more", "소리 세부 설정(슬라이더)"), Feature("remote_more", "폰 이동·내 폰 보여 주기 세부 설정"),
         Feature("legend", "링 안내"),
+        Feature("quality", "화면 보기 화질 순환", setOf(RingMode.VIEWER)),
         Feature("quit", "화면 닫기"),
         Feature("future", "미래 터치(핸드폰 마우스로 이동 포함)"),
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),

@@ -254,6 +254,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             override fun scrollOn() = view.scrollMode
             override fun toggleScroll() { view.scrollMode = !view.scrollMode }
             override fun showLegend() = dial.showLegend()
+            override fun qualityLabel() = app.linkbridge.core.ScreenQuality.label(ScreenPerfPrefs.quality(this@ScreenViewerActivity))
+            override fun cycleQuality() {
+                val ids = app.linkbridge.core.ScreenQuality.ids
+                val next = ids[(ids.indexOf(ScreenPerfPrefs.quality(this@ScreenViewerActivity)) + 1) % ids.size]
+                ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
+                android.widget.Toast.makeText(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)", android.widget.Toast.LENGTH_LONG).show()
+            }
             override fun quit() = ScreenViewer.stop()
             override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
             override fun openTools() = openKeeping(

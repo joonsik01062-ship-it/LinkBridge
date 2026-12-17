@@ -721,7 +721,7 @@
       const fb = $("web-fb");
       // 전용 창을 쓰는 동안(확장이 없어 자동으로 열었거나 직접 연 경우) 작은 안내를 보인다.
       fb.hidden = !(st.bridge_ok && st.enabled && (st.dedicated === "running" || st.dedicated === "starting" || st.dedicated === "no_browser" || st.dedicated === "failed"));
-      fb.textContent = st.dedicated === "running" ? "🪟 전용 창으로 연결 중이에요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : "") + (st.extension_connected ? "" : " — 확장이 없어서 자동으로 열었어요") + ". 이 창은 화면 밖에 있어요. 로그인이 필요한 사이트는 그 창에서 한 번 로그인해야 해요." : st.dedicated === "starting" ? "전용 창을 여는 중이에요…" : st.dedicated === "no_browser" ? "전용 창을 열 크롬·엣지를 찾지 못했어요. 크롬이나 엣지를 설치해 주세요." : "전용 창을 열지 못했어요. 이미 같은 전용 창이 떠 있다면 닫고 다시 해 보세요.";
+      fb.textContent = st.dedicated === "running" ? "🪟 전용 창으로 연결 중이에요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : "") + (st.extension_connected ? "" : " — 확장이 없어서 자동으로 열었어요") + ". 이 창은 평소 화면 밖에 있어요. 로그인이 필요한 사이트는 [전용 창 보이기]로 창을 가져와 한 번 로그인하세요." : st.dedicated === "starting" ? "전용 창을 여는 중이에요…" : st.dedicated === "no_browser" ? "전용 창을 열 크롬·엣지를 찾지 못했어요. 크롬이나 엣지를 설치해 주세요." : "전용 창을 열지 못했어요. 이미 같은 전용 창이 떠 있다면 닫고 다시 해 보세요.";
       $("web-cdp-start").disabled = !st.enabled || st.dedicated === "running" || st.dedicated === "starting";
       $("web-cdp-stop").disabled = st.dedicated !== "running";
       $("web-line").textContent = !st.bridge_ok ? "" : (st.enabled ? "웹 조작: " : "웹 조작(허용 꺼짐): ") + st.status_line;
@@ -733,6 +733,14 @@
     refreshWeb();
   });
   $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); } catch (err) { $("web-install-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
+  let cdpShown = false;
+  $("web-cdp-show").addEventListener("click", async () => {
+    try {
+      await invoke("web_cdp_show", { visible: !cdpShown });
+      cdpShown = await invoke("web_cdp_window_visible");
+      $("web-cdp-show").textContent = cdpShown ? "전용 창 숨기기" : "전용 창 보이기";
+    } catch (err) { $("web-install-msg").textContent = String(err); }
+  });
   $("web-cdp-stop").addEventListener("click", async () => { try { await invoke("web_cdp_stop"); } catch (_) {} refreshWeb(); });
   async function installHelper(b) {
     const m = $("web-install-msg");
