@@ -25,6 +25,9 @@ pub struct Probe {
 /// 완성 라운드용: 남은 디스크 공간·십자 커서.
 pub mod fin;
 pub mod keys;
+/// 화면 공유 중 타이머 해상도 1ms(윈도만).
+mod timer;
+pub use timer::TimerRes;
 
 /// 노트북 소리 가로채기(WASAPI loopback, Windows만).
 mod audio;

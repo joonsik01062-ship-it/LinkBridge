@@ -57,38 +57,63 @@ impl Quality {
 
     pub fn params(self) -> Params {
         match self {
-            // 이전 값(품질 80·90KB) 근처, 4:2:0이라 더 빠르다.
+            // 한 장 크기는 '와이파이 실효 20Mbps에서 쓰는 데 걸리는 시간'으로 정한다(아래 [`write_ms`]):
+            // 영상 장과 커서·조작 응답이 한 TCP 연결을 쓰므로, 큰 장을 쓰는 동안 커서 메시지는 그 뒤에서 기다린다.
             Quality::Fast => Params {
-                q_move: 80,
-                q_slow: 82,
-                target: 90_000,
+                q_move: 76,
+                q_slow: 80,
+                target: 40_000,
                 q_still: 86,
-                still_limit: 250_000,
+                still_limit: 200_000,
                 max_w: 1920,
                 max_h: 1080,
                 move_chroma: Chroma::C420,
             },
             Quality::Balanced => Params {
-                q_move: 84,
-                q_slow: 88,
-                target: 120_000,
-                q_still: 92,
-                still_limit: 450_000,
+                q_move: 80,
+                q_slow: 86,
+                target: 60_000,
+                q_still: 91,
+                still_limit: 320_000,
                 max_w: 1920,
                 max_h: 1080,
                 move_chroma: Chroma::C420,
             },
             Quality::Sharp => Params {
-                q_move: 88,
-                q_slow: 92,
-                target: 180_000,
+                q_move: 84,
+                q_slow: 90,
+                target: 100_000,
                 q_still: 95,
-                still_limit: 700_000,
+                still_limit: 600_000,
                 max_w: 2560,
                 max_h: 1440,
                 move_chroma: Chroma::C420,
             },
         }
+    }
+}
+
+/// 실효 처리량 `mbps`(Mbit/s)에서 `bytes` 바이트를 한 연결로 쓰는 데 걸리는 시간(ms). 와이파이 실효는 표기 속도의 절반 이하인 일이 흔해 20Mbps를 기준으로 삼는다.
+pub fn write_ms(bytes: usize, mbps: u32) -> f64 {
+    bytes as f64 * 8.0 / (f64::from(mbps.max(1)) * 1000.0)
+}
+
+/// 움직이는 장의 화질 자동 조절 한 걸음: 목표보다 25% 넘게 크면 **크기 비율만큼 한꺼번에** 내리고(8·14·20), 절반 밑이면 조금 올린다.
+/// 한 장이 목표의 몇 배인 순간(창을 끌 때 등)에 몇 장을 더 큰 채로 보내 커서·조작 응답을 막지 않게 한다.
+pub fn adapt_quality(q: u8, len: usize, target: usize, q_max: u8) -> u8 {
+    if len > target + target / 4 {
+        let drop = if len >= target * 3 {
+            20
+        } else if len >= target * 2 {
+            14
+        } else {
+            8
+        };
+        q.saturating_sub(drop).max(30)
+    } else if len < target / 2 && q < q_max {
+        (q + 2).min(q_max)
+    } else {
+        q
     }
 }
 
@@ -140,8 +165,14 @@ mod tests {
         assert!(f.q_move < b.q_move && b.q_move < s.q_move);
         assert!(f.target < b.target && b.target < s.target);
         assert!(f.q_still < b.q_still && b.q_still < s.q_still);
-        // 이전 고정값(품질 80, 90KB)보다 균형이 눈에 띄게 높다.
-        assert!(b.q_move > 80 && b.target > 90_000);
+        // 움직이는 중 한 장은 실효 20Mbps에서 40ms 안에 나가야 한다(커서·조작 응답이 그 뒤에서 기다리는 시간의 상한).
+        for p in [f, b, s] {
+            assert!(write_ms(p.target, 20) <= 40.0, "{} bytes", p.target);
+        }
+        // 균형(기본값)은 더 엄격하게 25ms 안.
+        assert!(write_ms(b.target, 20) <= 25.0);
+        // 멎은 뒤 선명한 한 장도 20Mbps에서 0.2초(균형 기준)를 넘기지 않는다.
+        assert!(write_ms(b.still_limit, 20) <= 200.0);
         for p in [f, b, s] {
             assert!(p.q_move <= p.q_slow && p.q_slow < p.q_still);
             assert!(p.target < p.still_limit);
@@ -152,10 +183,121 @@ mod tests {
     }
 
     #[test]
+    fn adapt_drops_in_proportion_and_recovers_slowly() {
+        let t = 60_000;
+        assert_eq!(adapt_quality(80, 70_000, t, 80), 80); // 25% 이내는 그대로
+        assert_eq!(adapt_quality(80, 80_000, t, 80), 72);
+        assert_eq!(adapt_quality(80, 130_000, t, 80), 66);
+        assert_eq!(adapt_quality(80, 400_000, t, 80), 60);
+        assert_eq!(adapt_quality(35, 400_000, t, 80), 30); // 바닥
+        assert_eq!(adapt_quality(70, 20_000, t, 80), 72);
+        assert_eq!(adapt_quality(79, 20_000, t, 80), 80); // 상한 넘지 않음
+        assert_eq!(adapt_quality(80, 20_000, t, 80), 80);
+    }
+
+    #[test]
     fn classify_by_gap() {
         assert_eq!(classify_new(10), Mode::Moving);
         assert_eq!(classify_new(SPARSE_GAP_MS - 1), Mode::Moving);
         assert_eq!(classify_new(SPARSE_GAP_MS), Mode::Sparse);
         assert_eq!(classify_new(5_000), Mode::Sparse);
+    }
+}
+
+/// 합성 1080p 화면으로 3단계의 장당 압축 시간·크기를 재는 수동 벤치(`cargo test -p lb-net --release bench_quality -- --ignored --nocapture`).
+/// 실제 화면이 아니라 글자 같은 선 + 사진 같은 구역을 섞은 합성 장이라 크기는 어림이고, 시간은 이 기계 기준이다.
+#[cfg(test)]
+mod bench {
+    use super::*;
+    use crate::screen_codec as codec;
+    use std::time::Instant;
+
+    fn synth(w: u32, h: u32, shift: u32, dense: bool) -> Vec<u8> {
+        let mut v = vec![255u8; (w * h * 3) as usize];
+        let mut s = 12345u32 ^ shift;
+        let mut rnd = move || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s
+        };
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 3) as usize;
+                let xs = x + shift;
+                if xs > w * 2 / 3 && y > h / 3 && y < h * 2 / 3 {
+                    // 사진·영상 같은 구역
+                    let n = rnd() & 3;
+                    v[i] = ((xs * 255 / w + n) & 255) as u8;
+                    v[i + 1] = ((y * 255 / h + n) & 255) as u8;
+                    v[i + 2] = (128 + n) as u8;
+                } else if (y % 18) < 9 && (xs % 11) < 6 && (dense || (y / 18) % 6 == 0) {
+                    // 글자 같은 획
+                    v[i] = 20;
+                    v[i + 1] = 20;
+                    v[i + 2] = 30;
+                }
+            }
+        }
+        v
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_quality() {
+        let (w, h) = (1920, 1080);
+        for dense in [false, true] {
+            println!(
+                "== {} 합성 1080p ==",
+                if dense {
+                    "글자 가득(최악 쪽)"
+                } else {
+                    "듬성한 데스크톱"
+                }
+            );
+            let frame = synth(w, h, 0, dense);
+            for q in [Quality::Fast, Quality::Balanced, Quality::Sharp] {
+                let p = q.params();
+                for (name, qual, chroma, lim) in [
+                    ("moving", p.q_move, p.move_chroma, usize::MAX),
+                    ("sharp ", p.q_still, Chroma::C444, p.still_limit),
+                ] {
+                    let n = 8;
+                    let t = Instant::now();
+                    let mut len = 0;
+                    for _ in 0..n {
+                        len = codec::encode_within_c(&frame, w, h, qual, lim, chroma)
+                            .unwrap()
+                            .len();
+                    }
+                    let ms = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+                    println!(
+                        "{:8} {} q{} {:?}: {:6} bytes, {:.1} ms/장 (목표 {} / 한도 {})",
+                        q.name(),
+                        name,
+                        qual,
+                        chroma,
+                        len,
+                        ms,
+                        p.target,
+                        p.still_limit
+                    );
+                }
+            }
+        }
+        let rgb = vec![128u8; 1920 * 1080 * 4];
+        let t = Instant::now();
+        for _ in 0..8 {
+            let _ = codec::scale_to_rgb(&rgb, 1920, 1080, 1920 * 4, 1440, 810);
+        }
+        println!(
+            "scale 1920->1440 {:.1} ms",
+            t.elapsed().as_secs_f64() * 125.0
+        );
+        let t = Instant::now();
+        for _ in 0..8 {
+            let _ = codec::scale_to_rgb_smooth(&rgb, 1920, 1080, 1920 * 4, 1920, 1080);
+        }
+        println!("smooth 1:1 {:.1} ms", t.elapsed().as_secs_f64() * 125.0);
     }
 }

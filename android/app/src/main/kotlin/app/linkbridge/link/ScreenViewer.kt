@@ -168,7 +168,7 @@ object ScreenViewer {
                 if (!accepted || !cursorOn) return
                 val c = ScreenPerf.parseCursor(body) ?: return
                 if (!c.sessionId.equals(sid, true)) return
-                cursor.onRemote(c.n, c.x, c.y, c.shape, c.visible, SystemClock.elapsedRealtime())
+                cursor.onRemote(c.n, c.x, c.y, c.shape, c.visible, SystemClock.elapsedRealtime(), c.tUs)
                 if (c.ia > 0) inputRtt.onAck(c.ia, System.nanoTime())
                 val l = listener
                 // 120Hz로 와도 그리기 요청은 한 번에 하나만 쌓는다.

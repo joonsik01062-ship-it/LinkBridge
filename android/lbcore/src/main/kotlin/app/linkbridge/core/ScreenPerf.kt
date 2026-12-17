@@ -141,31 +141,51 @@ object ScreenPerf {
 
     /**
      * 커서 위치 정하기. 폰 터치가 있으면(손가락이 닿은 동안과 뗀 뒤 [HOLD_MS]) 터치 위치를 바로 보이고(예측: 노트북 소식을 기다리지 않는다),
-     * 그 뒤에는 노트북이 알린 위치를 쓰되 움직이는 중이면 속도로 [LEAD_MS]만큼 앞서 그린다.
-     * 위치는 0~65535 정규화 좌표.
+     * 그 뒤에는 노트북이 알린 위치를 쓴다. 노트북 표본은 **도착 간격 지터를 그대로 그리지 않는다**: 노트북이 적은 시각(`t`)으로 표본을 시간축에 놓고,
+     * 화면에는 [BUFFER_MS]만큼 늦춘 시각의 위치를 표본 사이 선형 보간으로 그린다(표본이 한두 개 늦게 와도 끊기지 않고 순간이동처럼 튀지 않는다).
+     * 노트북 시각이 없는 옛 노트북은 도착 시각을 쓴다. 가장 새 표본을 지나서는 [EXTRAP_MS]까지만 속도로 외삽했다가 다음 표본이 없으면 마지막 위치로 돌아와 선다
+     * (멎은 커서가 목표를 지나쳐 가 있지 않게). 위치는 0~65535 정규화 좌표.
      */
     class CursorPredictor {
         companion object {
             const val HOLD_MS = 250L
-            const val LEAD_MS = 25L
-            const val MAX_AGE_MS = 60L
-            const val STALE_MS = 80L
+            /** 화면에 그리는 시각을 이만큼 늦춰 도착 지터를 흡수한다(60Hz 한 프레임). */
+            const val BUFFER_MS = 14.0
+            /** 가장 새 표본을 지난 뒤 속도로 더 그려도 되는 최대 시간(그 뒤 같은 시간 동안 줄어 0이 된다). */
+            const val EXTRAP_MS = 6.0
+            /** 표본 간격이 이보다 크면 속도를 믿지 않는다. */
+            const val STALE_MS = 80.0
+            private const val CAP = 64
         }
 
         class Pos(val x: Int, val y: Int, val shape: Int, val visible: Boolean, val local: Boolean)
 
-        private var rx = 0.0; private var ry = 0.0; private var rAt = Long.MIN_VALUE
-        private var px = 0.0; private var py = 0.0; private var pAt = Long.MIN_VALUE
+        // 노트북 표본 고리: 시각(노트북 시간축, ms)·위치.
+        private val ts = DoubleArray(CAP); private val xs = DoubleArray(CAP); private val ys = DoubleArray(CAP)
+        private val lag = DoubleArray(CAP) // 도착 시각 - 노트북 시각: 가장 작은 값이 길이 비어 있을 때의 일방향 시간차
+        private var cnt = 0; private var head = 0 // head = 다음에 쓸 칸
         private var shape = 0; private var visible = false; private var haveRemote = false
         private var lx = 0.0; private var ly = 0.0; private var lAt = Long.MIN_VALUE; private var touching = false
         private var lastN = -1L
+        private var lastArrival = 0L
 
-        @Synchronized fun onRemote(n: Long, x: Int, y: Int, shape: Int, visible: Boolean, nowMs: Long) {
+        private fun at(i: Int) = (head - cnt + i + CAP * 2) % CAP // i=0 가장 오래된 것
+
+        @Synchronized fun onRemote(n: Long, x: Int, y: Int, shape: Int, visible: Boolean, nowMs: Long, tUs: Long = 0) {
             if (haveRemote && n <= lastN && lastN - n < 1_000_000) return // 늦게 온 옛 메시지
             lastN = n
-            px = rx; py = ry; pAt = rAt
-            rx = x.toDouble(); ry = y.toDouble(); rAt = nowMs
+            var t = if (tUs > 0) tUs / 1000.0 else nowMs.toDouble()
+            if (cnt > 0) {
+                val last = ts[at(cnt - 1)]
+                // 시간이 크게 거꾸로 가면(노트북 재시작 등) 처음부터 다시 쌓는다. 조금 거꾸로(순서 뒤바뀜)는 마지막 시각에 붙인다.
+                if (t < last - 1000.0) cnt = 0
+                else if (t < last) t = last
+            }
+            ts[head] = t; xs[head] = x.toDouble(); ys[head] = y.toDouble(); lag[head] = nowMs - t
+            head = (head + 1) % CAP
+            if (cnt < CAP) cnt++
             this.shape = shape; this.visible = visible; haveRemote = true
+            lastArrival = nowMs
         }
 
         /** 손가락이 닿거나 움직였다(정규화 좌표). */
@@ -174,20 +194,52 @@ object ScreenPerf {
         /** 손가락을 뗐다. */
         @Synchronized fun onLocalEnd(nowMs: Long) { lAt = nowMs; touching = false }
 
+        /** 도착 시각과 노트북 시각의 차이 중 가장 작은 것(길이 가장 비었을 때의 값). */
+        private fun baseLag(): Double { var m = Double.MAX_VALUE; for (i in 0 until cnt) m = min(m, lag[at(i)]); return m }
+
+        /** 화면에 그릴 시각(노트북 시간축). */
+        private fun renderT(nowMs: Long) = nowMs - baseLag() - BUFFER_MS
+
+        /** 아직 그릴 움직임이 남았는가(그리기를 한 프레임 더 요청할지 판단). 멎어 있으면 false. */
+        @Synchronized fun animating(nowMs: Long): Boolean {
+            if (cnt == 0) return false
+            if (touching || (lAt != Long.MIN_VALUE && nowMs - lAt < HOLD_MS)) return false
+            return renderT(nowMs) < ts[at(cnt - 1)] + 2 * EXTRAP_MS
+        }
+
         @Synchronized fun position(nowMs: Long): Pos? {
             val localFresh = lAt != Long.MIN_VALUE && (touching || nowMs - lAt < HOLD_MS)
             if (localFresh) {
                 // 뗀 뒤에는 노트북 커서가 거의 도착했으면(40/65535 이내, 새 소식) 노트북 쪽으로 넘긴다.
-                val arrived = !touching && haveRemote && rAt >= lAt && kotlin.math.abs(rx - lx) < 400 && kotlin.math.abs(ry - ly) < 400
+                val nl = at(cnt - 1)
+                val arrived = !touching && haveRemote && cnt > 0 && lastArrival >= lAt && kotlin.math.abs(xs[nl] - lx) < 400 && kotlin.math.abs(ys[nl] - ly) < 400
                 if (!arrived) return Pos(lx.roundToInt(), ly.roundToInt(), if (haveRemote) shape else 0, true, true)
             }
-            if (!haveRemote) return null
-            var x = rx; var y = ry
-            val dt = rAt - pAt
-            val age = nowMs - rAt
-            if (pAt != Long.MIN_VALUE && dt in 1..STALE_MS && age <= MAX_AGE_MS) {
-                val reach = min(age + LEAD_MS, MAX_AGE_MS).toDouble()
-                x += (rx - px) / dt * reach; y += (ry - py) / dt * reach
+            if (!haveRemote || cnt == 0) return null
+            val rt = renderT(nowMs)
+            val n1 = at(cnt - 1)
+            var x: Double; var y: Double
+            if (cnt == 1 || rt <= ts[at(0)]) {
+                x = xs[at(0)]; y = ys[at(0)]
+                if (cnt > 1 && rt > ts[at(0)]) { x = xs[n1]; y = ys[n1] }
+            } else if (rt >= ts[n1]) {
+                x = xs[n1]; y = ys[n1]
+                val n0 = at(cnt - 2)
+                val dt = ts[n1] - ts[n0]
+                if (dt > 0.0 && dt <= STALE_MS) {
+                    // 외삽은 EXTRAP_MS 까지 커졌다가 2배 시간에 0으로 돌아온다: 다음 표본이 오지 않으면(멎음) 마지막 위치에 선다.
+                    val gap = rt - ts[n1]
+                    val reach = if (gap <= EXTRAP_MS) gap else max(0.0, 2 * EXTRAP_MS - gap)
+                    x += (xs[n1] - xs[n0]) / dt * reach; y += (ys[n1] - ys[n0]) / dt * reach
+                }
+            } else {
+                // rt 를 둘러싼 두 표본 사이를 보간한다(뒤에서부터 찾는다: 대개 맨 끝 근처).
+                var i = cnt - 2
+                while (i > 0 && ts[at(i)] > rt) i--
+                val a = at(i); val b = at(i + 1)
+                val span = ts[b] - ts[a]
+                val f = if (span > 0.0) ((rt - ts[a]) / span).coerceIn(0.0, 1.0) else 1.0
+                x = xs[a] + (xs[b] - xs[a]) * f; y = ys[a] + (ys[b] - ys[a]) * f
             }
             return Pos(min(65535.0, max(0.0, x)).roundToInt(), min(65535.0, max(0.0, y)).roundToInt(), shape, visible, false)
         }

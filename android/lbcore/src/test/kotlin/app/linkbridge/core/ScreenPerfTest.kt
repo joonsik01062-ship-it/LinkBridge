@@ -80,18 +80,66 @@ class ScreenPerfTest {
         assertFalse(p.local); assertEquals(5000, p.x)
     }
 
-    @Test fun cursorExtrapolatesWhileMovingButNotWhenStale() {
+    @Test fun cursorInterpolatesBetweenSamplesInsteadOfJumping() {
+        val cp = ScreenPerf.CursorPredictor()
+        val buf = ScreenPerf.CursorPredictor.BUFFER_MS.toLong()
+        // 노트북 시각 없이(옛 노트북) 도착 시각으로: 10ms 간격 100씩.
+        cp.onRemote(1, 1000, 500, 0, true, 0)
+        cp.onRemote(2, 1100, 500, 0, true, 10)
+        cp.onRemote(3, 1200, 500, 0, true, 20)
+        // 화면 시각은 BUFFER 만큼 늦다: now=buf+5 이면 표본 시각 5 → 1050.
+        assertEquals(1050, cp.position(buf + 5)!!.x)
+        assertEquals(1100, cp.position(buf + 10)!!.x)
+        assertEquals(1150, cp.position(buf + 15)!!.x)
+        // 매끄럽게 단조 증가(순간이동 없음): 1ms 걸음마다 최대 10(=100/10ms)씩.
+        var prev = cp.position(buf)!!.x
+        for (t in buf + 1..buf + 20) { val x = cp.position(t)!!.x; assertTrue(x >= prev && x - prev <= 11); prev = x }
+    }
+
+    @Test fun cursorDoesNotOvershootWhenItStops() {
         val cp = ScreenPerf.CursorPredictor()
         cp.onRemote(1, 1000, 500, 0, true, 0)
-        cp.onRemote(2, 1100, 500, 0, true, 10) // 10ms에 100: 10/ms
-        // 방금 받음: LEAD(25ms)만큼 앞서 그림
-        assertEquals(1100 + 250, cp.position(10)!!.x)
-        // 오래 지나면(60ms 넘음) 외삽하지 않는다
-        assertEquals(1100, cp.position(100)!!.x)
-        // 가장자리에서 자른다
-        cp.onRemote(3, 65500, 500, 0, true, 120)
-        cp.onRemote(4, 65535, 500, 0, true, 130)
-        assertEquals(65535, cp.position(130)!!.x)
+        cp.onRemote(2, 1100, 500, 0, true, 10)
+        cp.onRemote(3, 1200, 500, 0, true, 20) // 여기서 멎음
+        // 표본이 끊기면 외삽은 한 걸음(6ms = 60)을 넘지 않고, 곧 마지막 위치로 돌아와 선다.
+        var peak = 0
+        for (t in 0L..200L) peak = maxOf(peak, cp.position(t)!!.x)
+        assertTrue(peak <= 1200 + 60)
+        assertEquals(1200, cp.position(200)!!.x)
+        // 멎은 뒤 노트북이 알려 온 같은 위치 표본이 오면(주기 갱신) 그 위치로 수렴한다.
+        cp.onRemote(4, 1200, 500, 0, true, 1000)
+        assertEquals(1200, cp.position(1100)!!.x)
+        assertFalse(cp.animating(1100))
+    }
+
+    @Test fun cursorAbsorbsArrivalJitterUsingLaptopTimestamps() {
+        // 노트북은 8ms 간격으로 보냈는데 도착은 들쭉날쭉(+0, +9, +1, +12, +0): 보간 위치는 지터 없는 도착과 같아야 한다.
+        val smooth = ScreenPerf.CursorPredictor(); val jitter = ScreenPerf.CursorPredictor()
+        val jit = longArrayOf(0, 9, 1, 12, 0, 3, 8, 0)
+        for (i in 0 until 8) {
+            val tUs = (1_000_000L + i * 8_000L)
+            smooth.onRemote(i + 1L, 1000 + i * 80, 0, 0, true, 100 + i * 8L, tUs)
+            jitter.onRemote(i + 1L, 1000 + i * 80, 0, 0, true, 100 + i * 8L + jit[i], tUs)
+        }
+        // 지터 쪽이 모든 표본이 도착한 뒤(충분히 나중) 같은 노트북 시각을 그릴 때 같은 값이 나온다.
+        // 가장 일찍 도착한 표본 기준으로 시간차를 잡으므로 두 쪽 모두 같은 시간축 위에 놓인다.
+        val now = 100 + 7 * 8L + 40
+        assertEquals(smooth.position(now)!!.x, jitter.position(now)!!.x)
+    }
+
+    @Test fun cursorKeepsAnimatingUntilItCatchesUp() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 0, 0, 0, true, 0)
+        cp.onRemote(2, 100, 0, 0, true, 10)
+        assertTrue(cp.animating(10))
+        assertFalse(cp.animating(10 + 14 + 13))
+    }
+
+    @Test fun cursorIsClampedToTheScreen() {
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 65500, 500, 0, true, 0)
+        cp.onRemote(2, 65535, 500, 0, true, 10)
+        for (t in 0L..60L) assertTrue(cp.position(t)!!.x <= 65535)
     }
 
     @Test fun cursorIgnoresOldMessagesAndHidden() {
