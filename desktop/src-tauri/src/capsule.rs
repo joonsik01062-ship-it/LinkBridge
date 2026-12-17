@@ -15,6 +15,7 @@ use crate::PairApp;
 
 struct OsCapsule {
     bridge: Option<TabBridge>,
+    handle: AppHandle,
 }
 
 fn r(x: lb_os::Rect) -> R {
@@ -29,6 +30,10 @@ fn r(x: lb_os::Rect) -> R {
 impl CapsuleOs for OsCapsule {
     fn supported(&self) -> bool {
         lb_os::SUPPORTED
+    }
+    fn attention(&self) {
+        // 사이트 열기 확인은 창에서 받으므로, 트레이에 숨어 있으면 꺼내 보여 준다.
+        crate::show_main(&self.handle);
     }
     fn windows(&self) -> Vec<WinSnap> {
         lb_os::list_windows()
@@ -122,7 +127,10 @@ pub fn new_service(
     data_dir: Option<PathBuf>,
 ) -> Arc<CapsuleService> {
     let svc = CapsuleService::new(
-        Arc::new(OsCapsule { bridge }),
+        Arc::new(OsCapsule {
+            bridge,
+            handle: handle.clone(),
+        }),
         Arc::new(crate::screen::EngineSink(handle)),
         settings,
     );

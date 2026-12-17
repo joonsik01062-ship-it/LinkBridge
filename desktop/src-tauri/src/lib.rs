@@ -282,10 +282,13 @@ struct Settings {
     /// 로그인 때 자동 시작을 처음 한 번 켰는지(처음 실행 때만 기본값을 적용한다). 켜는 데 실패했거나
     /// (맥) 응용 프로그램 폴더 밖에서 실행 중이면 올리지 않는다: 나중에 다시 시도한다.
     autostart_initialized: bool,
-    /// 창을 닫으면(X, 맥 빨간 버튼) 앱도 완전히 종료하는지. 기본 켜짐(연결도 끊긴다).
-    /// 끄면 창만 숨고 앱은 트레이/메뉴 막대에서 계속 켜져 있다. 최소화는 어느 쪽이든 창만 내린다.
-    /// (예전 `close_hint_seen`이 있는 파일은 무시하고 이 기본값을 따른다.)
+    /// 창을 닫으면(X, 맥 빨간 버튼) 앱도 완전히 종료하는지. 기본 꺼짐: 창만 숨고 앱은 트레이/메뉴 막대에서
+    /// 계속 켜져 있어 폰 조종이 이어진다(켜면 닫을 때 연결도 끊긴다). 최소화는 어느 쪽이든 창만 내린다.
     quit_on_close: bool,
+    /// 기본값을 '닫아도 계속 켜 둠'으로 바꾼 일을 옛 설정 파일에 한 번 적용했는지(`LinkApp::new`가 처리).
+    close_default_migrated: bool,
+    /// 창을 처음 트레이로 숨길 때 "계속 켜져 있어요" 알림을 이미 띄웠는지.
+    hide_hint_shown: bool,
     /// 브라우저 창을 화면 끝으로 밀어 폰으로 넘기기. 기본 켜짐.
     edge_enabled: bool,
     /// 폰이 열었다고 알리면 노트북의 원래 탭을 닫기(확장 연결 시). 기본 켜짐.
@@ -333,7 +336,9 @@ impl Default for Settings {
         Settings {
             link_enabled: true,
             autostart_initialized: false,
-            quit_on_close: true,
+            quit_on_close: false,
+            close_default_migrated: false,
+            hide_hint_shown: false,
             edge_enabled: true,
             edge_close_src: true,
             screen_enabled: false,
@@ -379,12 +384,18 @@ struct LinkApp {
 
 impl LinkApp {
     fn new(settings_path: Option<PathBuf>) -> Self {
-        let settings = settings_path
+        let mut settings = settings_path
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
             .unwrap_or_default();
-        LinkApp {
+        // 옛 기본값('닫으면 종료')이 저장돼 있어도 한 번만 새 기본값('계속 켜 둠')으로 옮긴다. 그 뒤의 선택은 존중한다.
+        let migrate = !settings.close_default_migrated;
+        if migrate {
+            settings.quit_on_close = false;
+            settings.close_default_migrated = true;
+        }
+        let app = LinkApp {
             engine: Mutex::new(None),
             settings: Mutex::new(settings),
             settings_path,
@@ -393,7 +404,11 @@ impl LinkApp {
             quitting: AtomicBool::new(false),
             starting: AtomicBool::new(false),
             last_hide_ms: AtomicU64::new(0),
+        };
+        if migrate && app.settings_path.as_ref().is_some_and(|p| p.exists()) {
+            app.update_settings(|_| {});
         }
+        app
     }
 
     fn engine(&self) -> Option<Arc<LinkEngine>> {
@@ -848,6 +863,32 @@ fn hide_main(handle: &AppHandle) {
     }
 }
 
+/// 처음 창을 트레이로 숨길 때 한 번, 앱이 계속 켜져 있다고 알림 창(토스트)으로 알린다(끝난 줄 알고 다시 켜지 않게).
+fn hide_hint_once(handle: &AppHandle) {
+    let Some(p) = handle.try_state::<PairApp>() else {
+        return;
+    };
+    if p.link.settings().hide_hint_shown {
+        return;
+    }
+    p.link.update_settings(|s| s.hide_hint_shown = true);
+    use lb_net::notify_mirror::NotifyEvents;
+    let t = p.toasts.clone();
+    // 창 만들기는 이벤트 루프를 막지 않게 따로 한다.
+    let _ = std::thread::Builder::new()
+        .name("lb-hide-hint".into())
+        .spawn(move || {
+            t.show(lb_net::notify_mirror::Incoming {
+                device_id: String::new(),
+                app_name: "LinkBridge".into(),
+                title: "계속 켜져 있어요".into(),
+                text: "창은 숨었지만 폰 연결은 그대로예요. 다시 열려면 트레이 아이콘을 누르세요."
+                    .into(),
+                app_only: false,
+            });
+        });
+}
+
 #[tauri::command]
 fn link_dismiss_notice(app: tauri::State<PairApp>, id: u64) {
     if let Some(e) = app.link.engine() {
@@ -988,6 +1029,8 @@ enum Action {
     ExitApp,
     /// 창만 숨기고 앱·연결은 유지한다.
     HideWindow,
+    /// 트레이가 없어 숨기면 되찾을 수 없을 때: 숨기지 않고 작업 표시줄로 내린다(앱·연결은 유지).
+    MinimizeWindow,
     /// 아무것도 하지 않는다(창만 내려가고 연결 유지 / 종료 모드의 Reopen).
     Nothing,
     /// 창을 다시 연다.
@@ -995,13 +1038,14 @@ enum Action {
 }
 
 /// 종료 판단(순수 함수). 모드(`quit_on_close`)와 트레이 유무에 따라:
-/// - 창 닫기: 종료 모드이거나 트레이가 없으면 종료(보이지 않는 앱이 남지 않게), 아니면 창 숨김.
+/// - 창 닫기: 종료 모드면 종료, 유지 모드면 창 숨김(트레이가 없으면 되찾을 수 있게 숨기지 않고 최소화).
 /// - Cmd+Q·트레이 끝내기: 항상 종료.
 /// - 최소화: 항상 창만 내리고 연결 유지(OS가 처리하므로 우리는 아무것도 안 함).
 /// - Reopen: 유지 모드에서만 창을 연다.
 fn decide(quit_on_close: bool, tray_ok: bool, ev: UserEvent) -> Action {
     match ev {
-        UserEvent::CloseWindow if quit_on_close || !tray_ok => Action::ExitApp,
+        UserEvent::CloseWindow if quit_on_close => Action::ExitApp,
+        UserEvent::CloseWindow if !tray_ok => Action::MinimizeWindow,
         UserEvent::CloseWindow => Action::HideWindow,
         UserEvent::QuitShortcut | UserEvent::TrayQuit => Action::ExitApp,
         UserEvent::Minimize => Action::Nothing,
@@ -1098,6 +1142,11 @@ pub fn run() {
                     Action::HideWindow => {
                         api.prevent_close();
                         hide_main(handle);
+                        hide_hint_once(handle);
+                    }
+                    Action::MinimizeWindow => {
+                        api.prevent_close();
+                        let _ = window.minimize();
                     }
                     _ => {}
                 }
@@ -1717,28 +1766,34 @@ mod tests {
         assert_eq!(decide(false, true, TrayQuit), ExitApp);
         assert_eq!(decide(false, true, Minimize), Nothing);
         assert_eq!(decide(false, true, Reopen), ShowWindow);
-        // 트레이가 없으면 유지 모드여도 창 닫기는 종료.
-        assert_eq!(decide(false, false, CloseWindow), ExitApp);
+        // 트레이가 없으면 유지 모드의 창 닫기는 숨기지 않고 최소화(되찾을 수 없는 숨은 앱을 만들지 않고, 연결도 끊지 않는다).
+        assert_eq!(decide(false, false, CloseWindow), MinimizeWindow);
+        // 종료 모드는 트레이가 없어도 종료.
+        assert_eq!(decide(true, false, CloseWindow), ExitApp);
         assert_eq!(decide(false, false, Minimize), Nothing);
     }
 
     #[test]
-    fn quit_on_close_defaults_to_true_and_persists() {
+    fn quit_on_close_defaults_to_keep_running_and_persists() {
         let dir = std::env::temp_dir().join(format!("lb-settings-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("settings.json");
         let _ = std::fs::remove_file(&path);
-        // 파일 없음 = 기본값.
-        assert!(LinkApp::new(Some(path.clone())).settings().quit_on_close);
-        assert!(Settings::default().quit_on_close);
-        // 예전 파일(close_hint_seen만 있음)도 새 기본값을 따른다.
-        std::fs::write(&path, br#"{"link_enabled":true,"close_hint_seen":true}"#).unwrap();
-        assert!(LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        // 파일 없음 = 기본값: 창을 닫아도 앱·폰 연결은 계속(트레이).
+        assert!(!LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        assert!(!Settings::default().quit_on_close);
+        // 옛 파일(예전 기본값 true가 저장됨)은 한 번만 새 기본값으로 옮기고 파일에도 적는다.
+        std::fs::write(&path, br#"{"link_enabled":true,"quit_on_close":true}"#).unwrap();
+        assert!(!LinkApp::new(Some(path.clone())).settings().quit_on_close);
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"close_default_migrated\": true"));
         // 쓰기 후 다시 읽으면 유지된다.
         let l = LinkApp::new(Some(path.clone()));
         l.update_settings(|s| s.quit_on_close = false);
         assert!(!LinkApp::new(Some(path.clone())).settings().quit_on_close);
         l.update_settings(|s| s.quit_on_close = true);
+        // 옮김 뒤에 사용자가 고른 '종료'는 그대로 존중한다.
         assert!(LinkApp::new(Some(path)).settings().quit_on_close);
         let _ = std::fs::remove_dir_all(&dir);
     }

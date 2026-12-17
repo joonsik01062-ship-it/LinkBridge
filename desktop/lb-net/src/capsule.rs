@@ -264,6 +264,8 @@ pub trait CapsuleOs: Send + Sync {
     fn tabs(&self) -> Option<Vec<(String, String)>>;
     fn open_url(&self, url: &str) -> Result<(), String>;
     fn place(&self, id: u64, r: R) -> bool;
+    /// 노트북 앞 확인이 필요해졌다(창이 트레이에 숨어 있어도 앱이 창을 꺼내 보여 준다). 기본은 아무것도 안 한다.
+    fn attention(&self) {}
 }
 
 /// 묶음 저장소(앱 데이터 폴더의 JSON 한 파일). 비밀은 넣지 않는다(창 제목·주소는 넣는다: 사용자가 켠 기능).
@@ -1302,6 +1304,8 @@ impl CapsuleService {
                     "msg": format!("노트북에서 사이트 {n}개를 열어도 되는지 확인을 기다려요."), "idx": idx, "total": total});
                 let d = run.device.clone();
                 drop_lock(g);
+                // 숨은 창은 보지 못하므로 먼저 창을 꺼내 확인 상자를 보이게 한다(안 그러면 2분 뒤 저절로 멈춘다).
+                self.os.attention();
                 self.send(&d, e);
             }
             return !self.inline.load(Ordering::SeqCst);
