@@ -316,6 +316,9 @@ class FtEngine(slopPx: Float = 16f) {
         return o
     }
 
+    /** 손 카메라가 손을 보고 있는 동안은 '만지고 있는 것'으로 본다(허공 조작은 화면을 안 만져서 1분 뒤 잠겨 버리던 문제). */
+    fun noteActivity(tMs: Long) { if (enabled && !locked) lastTouchT = tMs }
+
     fun tick(tMs: Long): List<FtOut> =
         if (enabled && !locked && lastTouchT != 0L && tMs - lastTouchT >= IDLE_LOCK_MS) lock("한동안 안 만져서") else emptyList()
 
