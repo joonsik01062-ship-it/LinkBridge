@@ -48,12 +48,16 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { SectionTitle("기능", "페이지 넘기기·알림 보여 주기 등 기능별 설정이에요.") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
+        item { SectionTitle("화면 보기", "노트북 화면을 볼 때의 화질·지연 표시·앱 고정이에요.") }
+        item { ScreenQualityCard() }
         item { ScreenPerfCard() }
         item { ScreenLockCard() }
-        item { ScreenQualityCard() }
-        item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
-        // 아직 못 쓰는 기능(준비 중)은 숨겨 화면을 깔끔하게 둔다.
-        items(Features.all.filter { it.available }, key = { it.id }) { FeatureRow(it) }
+        // 아직 못 쓰는 기능(준비 중)은 숨긴다. 쓸 수 있는 것이 하나도 없으면 제목도 그리지 않는다(빈 제목 방지).
+        val readyFeatures = Features.all.filter { it.available }
+        if (readyFeatures.isNotEmpty()) {
+            item { Text(stringResource(R.string.settings_features), style = MaterialTheme.typography.titleMedium) }
+            items(readyFeatures, key = { it.id }) { FeatureRow(it) }
+        }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         item { Text(stringResource(R.string.settings_dev), style = MaterialTheme.typography.titleMedium) }
         item {

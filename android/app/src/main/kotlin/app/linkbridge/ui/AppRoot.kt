@@ -35,6 +35,8 @@ private enum class Tab(val label: Int, val icon: ImageVector) {
 /** 다른 화면(화면 보기 링 등)이 앱의 탭을 바꿔 달라고 요청하는 곳. */
 object AppNav {
     var requestTools by mutableStateOf(false)
+    /** 찾기 상자 등에서 다른 하단 탭으로 가 달라는 요청([app.linkbridge.core.NavTargets]의 탭 이름). */
+    var requestTab by mutableStateOf<String?>(null)
 }
 
 /** 하단 탭 4개(연결 / 조종 / 도구 / 설정). 실험 화면은 설정 탭 안에서 연다. */
@@ -48,6 +50,17 @@ fun AppRoot() {
 
     androidx.compose.runtime.LaunchedEffect(AppNav.requestTools) {
         if (AppNav.requestTools) { tab = Tab.TOOLS; inExperiment = false; inBattery = false; AppNav.requestTools = false }
+    }
+    androidx.compose.runtime.LaunchedEffect(AppNav.requestTab) {
+        val t = when (AppNav.requestTab) {
+            app.linkbridge.core.NavTargets.DEVICES -> Tab.DEVICES
+            app.linkbridge.core.NavTargets.CONTROL -> Tab.CONTROL
+            app.linkbridge.core.NavTargets.TOOLS -> Tab.TOOLS
+            app.linkbridge.core.NavTargets.SETTINGS -> Tab.SETTINGS
+            else -> null
+        }
+        if (t != null) { tab = t; inExperiment = false; inBattery = false }
+        AppNav.requestTab = null
     }
     BackHandler(enabled = inExperiment) { inExperiment = false }
 
