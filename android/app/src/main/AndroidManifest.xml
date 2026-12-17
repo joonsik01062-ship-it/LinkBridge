@@ -183,6 +183,15 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge.Share" />
 
+        <!-- 홀로그램 창: 창 목록을 3D 카드로 펼쳐 던지기·확대 스캔(layout 기능 + 확대 때만 화면 보기). -->
+        <activity
+            android:name=".HoloActivity"
+            android:exported="false"
+            android:screenOrientation="fullUser"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge.Share" />
+
         <!-- 노트북이 폰 화면을 볼 때: 안드로이드 화면 공유 허용 창(투명)과 캡처 서비스(mediaProjection). -->
         <activity
             android:name=".ScreenConsentActivity"

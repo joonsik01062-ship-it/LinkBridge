@@ -73,8 +73,8 @@ impl Placement {
 
 #[cfg(windows)]
 pub use imp::{
-    focus_window, get_placement, list_windows, minimize_window, monitors, place_window,
-    set_placement, window_rect,
+    close_window, focus_window, get_placement, list_windows, minimize_window, monitors,
+    place_window, set_placement, window_rect,
 };
 
 #[cfg(not(windows))]
@@ -91,6 +91,10 @@ pub fn place_window(_id: u64, _r: Rect) -> bool {
 }
 #[cfg(not(windows))]
 pub fn minimize_window(_id: u64) -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn close_window(_id: u64) -> bool {
     false
 }
 #[cfg(not(windows))]
@@ -180,6 +184,7 @@ mod imp {
         fn SetWindowPlacement(h: Hwnd, p: *const WinPlacement) -> i32;
         fn SetWindowPos(h: Hwnd, after: Hwnd, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
         fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
+        fn PostMessageW(h: Hwnd, msg: u32, wparam: usize, lparam: isize) -> i32;
         fn SetForegroundWindow(h: Hwnd) -> i32;
         fn GetForegroundWindow() -> Hwnd;
         fn BringWindowToTop(h: Hwnd) -> i32;
@@ -208,6 +213,7 @@ mod imp {
     const DWMWA_CLOAKED: u32 = 14;
     const VK_MENU: u8 = 0x12;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
+    const WM_CLOSE: u32 = 0x0010;
     const SW_MINIMIZE: i32 = 6;
     const SW_RESTORE: i32 = 9;
     const SWP_NOACTIVATE: u32 = 0x0010;
@@ -518,6 +524,14 @@ mod imp {
         }
     }
 
+    /// 창에 "닫아 달라"(WM_CLOSE)고 정중히 요청한다. 프로그램이 저장 확인을 띄우거나 거절할 수 있고, 강제 종료는 하지 않는다.
+    /// 요청을 보냈으면 `true`(실제로 닫혔는지는 알 수 없다). 없는 창이면 `false`.
+    pub fn close_window(id: u64) -> bool {
+        let h = hwnd(id);
+        // SAFETY: 창 번호만 넘긴다. 없는 창이면 먼저 걸러 낸다.
+        unsafe { IsWindow(h) != 0 && PostMessageW(h, WM_CLOSE, 0, 0) != 0 }
+    }
+
     /// 창을 최소화한다. 실패하면 `false`.
     pub fn minimize_window(id: u64) -> bool {
         let h = hwnd(id);
@@ -648,6 +662,11 @@ mod tests {
                 bottom: 1
             }
         ));
-        assert!(!minimize_window(1) && window_rect(1).is_none() && get_placement(1).is_none());
+        assert!(
+            !close_window(1)
+                && !minimize_window(1)
+                && window_rect(1).is_none()
+                && get_placement(1).is_none()
+        );
     }
 }

@@ -51,6 +51,7 @@ impl LayoutBackend for OsLayout {
                 title: w.title,
                 exe: w.exe,
                 minimized: w.minimized,
+                rect: Some(px(w.rect)),
             })
             .collect()
     }
@@ -65,6 +66,13 @@ impl LayoutBackend for OsLayout {
     }
     fn focus(&self, id: u64) -> bool {
         lb_os::focus_window(id)
+    }
+    fn close(&self, id: u64) -> bool {
+        lb_os::close_window(id)
+    }
+    fn screen(&self) -> Option<PxRect> {
+        // 폰 화면 보기·마우스가 쓰는 모니터(커서가 있는 모니터)의 전체 영역. 창 위치를 폰이 같은 좌표로 바꾸는 기준이다.
+        lb_os::probe().map(|p| px(p.screen))
     }
     fn restore(&self, id: u64, s: &Saved) -> bool {
         lb_os::Placement::from_slice(&s.0).is_some_and(|p| lb_os::set_placement(id, &p))

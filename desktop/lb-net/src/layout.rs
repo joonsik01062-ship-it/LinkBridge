@@ -61,6 +61,8 @@ pub struct WinEntry {
     pub title: String,
     pub exe: String,
     pub minimized: bool,
+    /// 창의 화면 위치(가상 데스크톱 픽셀). 모르면 `None`(목록에 `rect`를 싣지 않는다).
+    pub rect: Option<PxRect>,
 }
 
 /// 모니터 하나(작업 영역).
@@ -91,6 +93,14 @@ pub trait LayoutBackend: Send + Sync {
     /// 저장해 둔 상태로 되돌린다.
     fn restore(&self, id: u64, s: &Saved) -> bool;
     /// 창을 맨 앞으로 가져온다(최소화돼 있으면 복원). 못 하면 `false`. 기본은 못 한다.
+    /// 폰이 보고 있는(화면 보기·마우스가 쓰는) 모니터의 전체 영역. 창 위치를 폰 화면 좌표로 바꾸는 데 쓴다. 모르면 `None`.
+    fn screen(&self) -> Option<PxRect> {
+        None
+    }
+    /// 창을 "닫아 달라"고 정중히 요청한다(WM_CLOSE: 저장 안 한 내용이 있으면 프로그램이 직접 묻는다). 못 하면 `false`.
+    fn close(&self, _id: u64) -> bool {
+        false
+    }
     fn focus(&self, _id: u64) -> bool {
         false
     }
@@ -373,24 +383,29 @@ impl LayoutService {
             .iter()
             .enumerate()
             .map(|(i, m)| {
-                json!({"index": i, "primary": m.primary, "w": m.work.width(), "h": m.work.height()})
+                json!({"index": i, "primary": m.primary, "w": m.work.width(), "h": m.work.height(),
+                       "x": m.work.left, "y": m.work.top})
             })
             .collect();
         let windows: Vec<Value> = wins
             .iter()
             .map(|w| {
-                json!({"id": w.id.to_string(), "title": w.title, "exe": w.exe, "minimized": w.minimized})
+                let mut o = json!({"id": w.id.to_string(), "title": w.title, "exe": w.exe, "minimized": w.minimized});
+                if let Some(r) = w.rect {
+                    o["rect"] = json!([r.left, r.top, r.right, r.bottom]);
+                }
+                o
             })
             .collect();
-        self.send(
-            device,
-            MsgType::LayoutList,
-            json!({"request_id": rid, "ok": true, "monitors": monitors, "windows": windows, "truncated": truncated}),
-        );
+        let mut reply = json!({"request_id": rid, "ok": true, "monitors": monitors, "windows": windows, "truncated": truncated});
+        if let Some(s) = self.backend.screen() {
+            reply["screen"] = json!([s.left, s.top, s.right, s.bottom]);
+        }
+        self.send(device, MsgType::LayoutList, reply);
     }
 
     fn handle_window_action(&self, device: &str, v: &Value, rid: &str, act: &str) {
-        if act != "focus" && act != "minimize" {
+        if act != "focus" && act != "minimize" && act != "close" {
             return self.fail(device, MsgType::LayoutResult, rid, "invalid");
         }
         let Some(id) = v.get("window_id").and_then(parse_id) else {
@@ -403,10 +418,10 @@ impl LayoutService {
         if !known_ok {
             return self.fail(device, MsgType::LayoutResult, rid, "list_first");
         }
-        let done = if act == "focus" {
-            self.backend.focus(id)
-        } else {
-            self.backend.minimize(id)
+        let done = match act {
+            "focus" => self.backend.focus(id),
+            "close" => self.backend.close(id),
+            _ => self.backend.minimize(id),
         };
         let item_status = if done { "placed" } else { "failed" };
         self.send(
@@ -619,7 +634,12 @@ impl FrameHandler for LayoutHandler {
     fn features(&self) -> Vec<String> {
         // 허용 스위치가 꺼져 있으면 요청마다 `disabled`로 답해 폰이 이유를 알려 줄 수 있게, 기능 자체는 Windows면 알린다.
         if self.0.backend.supported() {
-            vec!["layout".to_string()]
+            // `layout_rect`: 목록에 창 위치(`rect`·`screen`·모니터 x,y)가 실린다. `layout_close`: 창 동작 `close`를 받는다(옛 앱은 둘 다 모른다).
+            vec![
+                "layout".to_string(),
+                "layout_rect".to_string(),
+                "layout_close".to_string(),
+            ]
         } else {
             Vec::new()
         }

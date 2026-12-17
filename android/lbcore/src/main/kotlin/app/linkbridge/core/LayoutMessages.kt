@@ -21,6 +21,10 @@ object LayoutMessages {
     }
 
     const val FEATURE = "layout"
+    /** 창 목록에 창 위치(`rect`)·`screen`·모니터 x,y 가 실린다(홀로그램 창·지휘봉 가리킨 창 찾기). 옛 노트북 앱은 이 이름을 광고하지 않는다. */
+    const val FEATURE_RECT = "layout_rect"
+    /** 창 동작 `close`(정중한 닫기 요청)를 받는다. 옛 노트북 앱은 광고하지 않는다. */
+    const val FEATURE_CLOSE = "layout_close"
     const val MAX_SLOTS = 12
 
     private fun n(v: Number) = Json.Num(v.toString())
@@ -43,24 +47,38 @@ object LayoutMessages {
 
     /** 창 하나를 앞으로 가져오거나(`focus`) 최소화한다(`minimize`). [windowId]는 방금 받은 창 목록의 번호여야 한다. */
     fun windowAction(requestId: String, windowId: String, action: String): ByteArray {
-        require(action == ACTION_FOCUS || action == ACTION_MINIMIZE) { "모르는 동작" }
+        require(action == ACTION_FOCUS || action == ACTION_MINIMIZE || action == ACTION_CLOSE) { "모르는 동작" }
         return obj("request_id" to Json.Str(requestId), "action" to Json.Str(action), "window_id" to Json.Str(windowId)).toBytes()
     }
     const val ACTION_FOCUS = "focus"
     const val ACTION_MINIMIZE = "minimize"
+    /** 창에 닫아 달라고 요청한다(저장 안 한 내용은 그 프로그램이 직접 묻는다). 노트북이 `layout_close` 를 광고할 때만 보낸다. */
+    const val ACTION_CLOSE = "close"
 
     fun undo(requestId: String, undoId: String): ByteArray = obj("request_id" to Json.Str(requestId), "undo_id" to Json.Str(undoId)).toBytes()
 
-    data class Monitor(val index: Int, val primary: Boolean, val w: Int, val h: Int)
-    data class Win(val id: String, val title: String, val exe: String, val minimized: Boolean)
+    /** [x]·[y] 는 작업 영역의 왼쪽·위(가상 데스크톱 픽셀, 옛 노트북은 0). */
+    data class Monitor(val index: Int, val primary: Boolean, val w: Int, val h: Int, val x: Int = 0, val y: Int = 0)
+    /** [rect] = [왼쪽, 위, 오른쪽, 아래](가상 데스크톱 픽셀). 옛 노트북이면 null. */
+    data class Win(val id: String, val title: String, val exe: String, val minimized: Boolean, val rect: List<Int>? = null)
+    /** [screen] = 폰 화면 보기·마우스가 쓰는 모니터의 전체 영역 [왼쪽, 위, 오른쪽, 아래]. 옛 노트북이면 null. */
     data class ListReply(
         val requestId: String, val ok: Boolean, val error: String?,
         val monitors: List<Monitor>, val windows: List<Win>, val truncated: Boolean,
+        val screen: List<Int>? = null,
     )
 
     private fun int(o: Json.Obj, k: String): Int = (o[k] as? Json.Num)?.text?.toDoubleOrNull()?.toInt() ?: 0
     private fun str(o: Json.Obj, k: String): String? = (o[k] as? Json.Str)?.v
     private fun bool(o: Json.Obj, k: String): Boolean = (o[k] as? Json.Bool)?.v ?: false
+
+    /** 숫자 4개짜리 배열만 받는다(아니면 null). 오른쪽·아래가 왼쪽·위보다 커야 한다. */
+    private fun rect4(j: Json?): List<Int>? {
+        val a = (j as? Json.Arr)?.items ?: return null
+        if (a.size != 4) return null
+        val v = a.map { (it as? Json.Num)?.text?.toDoubleOrNull()?.toInt() ?: return null }
+        return if (v[2] > v[0] && v[3] > v[1]) v else null
+    }
 
     /** LAYOUT_LIST 읽기. 모양이 틀리면 null(모르는 필드는 무시). */
     fun parseList(body: ByteArray): ListReply? = runCatching {
@@ -69,12 +87,12 @@ object LayoutMessages {
         val ok = (o["ok"] as? Json.Bool)?.v ?: return null
         if (!ok) return ListReply(rid, false, str(o, "error") ?: "unknown", emptyList(), emptyList(), false)
         val mons = (o["monitors"] as? Json.Arr)?.items?.mapNotNull { m ->
-            (m as? Json.Obj)?.let { Monitor(int(it, "index"), bool(it, "primary"), int(it, "w"), int(it, "h")) }
+            (m as? Json.Obj)?.let { Monitor(int(it, "index"), bool(it, "primary"), int(it, "w"), int(it, "h"), int(it, "x"), int(it, "y")) }
         } ?: return null
         val wins = (o["windows"] as? Json.Arr)?.items?.mapNotNull { w ->
-            (w as? Json.Obj)?.let { x -> str(x, "id")?.let { id -> Win(id, str(x, "title") ?: "", str(x, "exe") ?: "", bool(x, "minimized")) } }
+            (w as? Json.Obj)?.let { x -> str(x, "id")?.let { id -> Win(id, str(x, "title") ?: "", str(x, "exe") ?: "", bool(x, "minimized"), rect4(x["rect"])) } }
         } ?: return null
-        ListReply(rid, true, null, mons, wins, bool(o, "truncated"))
+        ListReply(rid, true, null, mons, wins, bool(o, "truncated"), rect4(o["screen"]))
     }.getOrNull()
 
     data class Item(val slot: Int, val windowId: String?, val status: String, val reason: String?, val adjusted: Boolean)

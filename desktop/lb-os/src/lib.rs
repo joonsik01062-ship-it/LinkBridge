@@ -77,8 +77,8 @@ pub mod grab {
 /// 창 나누기용 창·모니터 조회와 배치(Windows만 동작).
 mod wins;
 pub use wins::{
-    focus_window, get_placement, list_windows, minimize_window, monitors, place_window,
-    set_placement, window_rect, MonitorArea, Placement, WinInfo,
+    close_window, focus_window, get_placement, list_windows, minimize_window, monitors,
+    place_window, set_placement, window_rect, MonitorArea, Placement, WinInfo,
 };
 
 #[cfg(windows)]

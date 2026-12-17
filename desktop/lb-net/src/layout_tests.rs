@@ -27,6 +27,7 @@ struct Fake {
     wins: Mutex<Vec<WinEntry>>,
     placed: Mutex<Vec<(u64, PxRect)>>,
     minimized: Mutex<Vec<u64>>,
+    closed: Mutex<Vec<u64>>,
     restored: Mutex<Vec<u64>>,
     deny: Mutex<HashSet<u64>>,
     supported: bool,
@@ -41,11 +42,18 @@ impl Fake {
                         title: format!("창{i}"),
                         exe: "x.exe".into(),
                         minimized: false,
+                        rect: Some(PxRect {
+                            left: 100 * i as i32,
+                            top: 50,
+                            right: 100 * i as i32 + 400,
+                            bottom: 450,
+                        }),
                     })
                     .collect(),
             ),
             placed: Mutex::new(vec![]),
             minimized: Mutex::new(vec![]),
+            closed: Mutex::new(vec![]),
             restored: Mutex::new(vec![]),
             deny: Mutex::new(HashSet::new()),
             supported: true,
@@ -93,6 +101,18 @@ impl LayoutBackend for Fake {
     }
     fn minimize(&self, id: u64) -> bool {
         lock(&self.minimized).push(id);
+        true
+    }
+    fn screen(&self) -> Option<PxRect> {
+        Some(PxRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        })
+    }
+    fn close(&self, id: u64) -> bool {
+        lock(&self.closed).push(id);
         true
     }
     fn restore(&self, id: u64, _s: &Saved) -> bool {
@@ -327,7 +347,10 @@ fn disabled_switch_and_unsupported_are_refused() {
 #[test]
 fn features_advertise_layout_when_supported() {
     let (svc, ..) = rig(1, false);
-    assert_eq!(LayoutHandler(svc).features(), vec!["layout"]);
+    assert_eq!(
+        LayoutHandler(svc).features(),
+        vec!["layout", "layout_rect", "layout_close"]
+    );
 }
 
 #[test]
@@ -428,6 +451,7 @@ fn unknown_window_is_refused() {
         title: "새".into(),
         exe: "n.exe".into(),
         minimized: false,
+        rect: None,
     });
     let slots = json!([
         {"x":0,"y":0,"w":5000,"h":10000,"window_id":"99"},
@@ -567,7 +591,7 @@ fn window_action_needs_list_first_and_known_id() {
     send(
         &svc,
         MsgType::LayoutApply,
-        json!({"request_id":"c","action":"close","window_id":"2"}),
+        json!({"request_id":"c","action":"kill","window_id":"2"}),
     );
     assert_eq!(cap.last().1["error"], "invalid");
     // 최소화는 성공, 앞으로 가져오기는 기본 백엔드가 못 하므로 failed 로 알린다
@@ -587,4 +611,54 @@ fn window_action_needs_list_first_and_known_id() {
         json!({"request_id":"e","action":"focus","window_id":"2"}),
     );
     assert_eq!(cap.last().1["items"][0]["status"], "failed");
+}
+
+#[test]
+fn list_carries_window_rects_screen_and_monitor_origin() {
+    let (svc, _f, cap, _) = rig(2, true);
+    send(&svc, MsgType::LayoutListRequest, json!({"request_id": "l"}));
+    let v = cap.last().1;
+    assert_eq!(v["screen"], json!([0, 0, 1920, 1080]));
+    assert_eq!(v["windows"][0]["rect"], json!([100, 50, 500, 450]));
+    assert_eq!(v["monitors"][1]["x"], 1920);
+    assert_eq!(v["monitors"][0]["y"], 0);
+}
+
+#[test]
+fn window_close_needs_known_id_and_is_gated() {
+    let (svc, f, cap, flag) = rig(2, true);
+    // 목록 없이는 거절, 목록에 없는 번호도 거절
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"a","action":"close","window_id":"1"}),
+    );
+    assert_eq!(cap.last().1["error"], "list_first");
+    send(&svc, MsgType::LayoutListRequest, json!({"request_id": "l"}));
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"b","action":"close","window_id":"77"}),
+    );
+    assert_eq!(cap.last().1["error"], "list_first");
+    assert!(lock(&f.closed).is_empty());
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"c","action":"close","window_id":"1"}),
+    );
+    let v = cap.last().1;
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["action"], "close");
+    assert_eq!(v["items"][0]["status"], "placed");
+    assert_eq!(*lock(&f.closed), vec![1]);
+    // 허용 스위치가 꺼지면 닫기도 거절
+    flag.store(false, Ordering::SeqCst);
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"d","action":"close","window_id":"1"}),
+    );
+    assert_eq!(cap.last().1["error"], "disabled");
+    assert_eq!(lock(&f.closed).len(), 1);
 }

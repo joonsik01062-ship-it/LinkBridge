@@ -44,6 +44,18 @@ interface RingHost {
     fun shakeLabel(): String = ""
     fun cycleShake() {}
     fun showFutureLegend() {}
+    // 허공 지휘봉·자비스 음성(핸드폰 마우스 전용). 쓸 수 없으면 한 단어 이유, 쓸 수 있으면 null.
+    fun wandReason(): String? = null
+    fun wandOn(): Boolean = false
+    fun toggleWand() {}
+    fun wandModeLabel(): String = "지휘봉"
+    fun cycleWandMode() {}
+    fun wandCalibrate() {}
+    fun wandAxisLabel(): String = "윗변"
+    fun cycleWandAxis() {}
+    fun jarvisReason(): String? = null
+    fun jarvisOn(): Boolean = false
+    fun toggleJarvis() {}
     fun cameraSupported(): Boolean = true
     fun cameraOn(): Boolean = false
     fun toggleCamera() {}
@@ -90,6 +102,7 @@ object RingCatalog {
     const val CLS_PAD = "app.linkbridge.TouchpadActivity"
     const val CLS_VIEW = "app.linkbridge.ScreenViewerActivity"
     const val CLS_WINDOWS = "app.linkbridge.WindowsActivity"
+    const val CLS_HOLO = "app.linkbridge.HoloActivity"
 
     /** 편집 단축키(허용되는 조합만; 막힌 조합은 [DialModel.resolve] 가 다시 거른다). */
     fun editKeys(): List<DialAction> {
@@ -127,6 +140,7 @@ object RingCatalog {
             buildList {
                 add(DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", CLS_LAYOUT))
                 add(DialAction.Open("windows", "창\n목록", "열린 창을 앞으로 가져오기·최소화", CLS_WINDOWS))
+                add(DialAction.Open("holo", "홀로그램\n창", "창을 3D 카드로 펼쳐 위로 던지면 앞으로·아래로 던지면 최소화·두 손가락 벌리면 확대 스캔", CLS_HOLO))
                 if (pad) add(DialAction.Open("view", "노트북\n화면", "노트북 화면 보기로 이동", CLS_VIEW))
             }
         }
@@ -193,12 +207,27 @@ object RingCatalog {
                 if (h.tiltOn()) add(DialAction.Run("ft_cal", "기울기\n맞추기", "지금 폰 자세를 기울기의 기준으로 맞추기") { h.calibrate() })
                 add(DialAction.Toggle("ft_shake", { "흔들기\n" + h.shakeLabel() }, "폰 흔들기 동작 바꾸기", { false }, h::cycleShake))
             }
+            addWandItems(h)
             add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
             add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
             add(DialAction.Run("ft_more", "세부\n설정", "민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기") { h.openCards("future") })
             if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "허공 포인터(손가락으로 노트북 조종, 영상 저장 안 함): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = true))
         }
     }
+}
+
+/** 허공 지휘봉·자비스 항목(미래 터치 묶음 안). 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
+private fun MutableList<DialAction>.addWandItems(h: RingHost) {
+    val wr = h.wandReason()
+    if (wr != null) add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기", wr))
+    else add(DialAction.Toggle("ft_wand", { "허공\n지휘봉" }, "허공 지휘봉: 폰으로 노트북 화면을 가리키면 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요. 미래 터치 잠금이 풀려야 움직여요", h::wandOn, h::toggleWand, keepOpen = false))
+    add(DialAction.Toggle("ft_wand_mode", { "지휘봉\n" + h.wandModeLabel() }, "지휘봉 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
+    if (wr != null || !h.wandOn()) add(DialAction.Disabled("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 맞추기", if (wr != null) wr else "꺼짐"))
+    else add(DialAction.Run("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기(3초 뒤)") { h.wandCalibrate() })
+    add(DialAction.Toggle("ft_wand_axis", { "가리킴\n" + h.wandAxisLabel() }, "가리키는 쪽 바꾸기: 폰 윗변 ↔ 뒷면(카메라 쪽)", { false }, h::cycleWandAxis))
+    val jr = h.jarvisReason()
+    if (jr != null) add(DialAction.Disabled("ft_voice", "말로\n명령", "가리킨 창에 말로 명령하기(이거 닫아·모니터로 보내·확대·복사)", jr))
+    else add(DialAction.Toggle("ft_voice", { "말로\n명령" }, "자비스식 말로 명령: 지휘봉으로 창을 가리키고 마이크를 눌러 말해요. 마이크는 듣는 동안만 켜지고 저장·전송하지 않아요", h::jarvisOn, h::toggleJarvis, keepOpen = false))
 }
 
 /**
@@ -217,6 +246,7 @@ object ControlFeatures {
         Feature("undo", "실행 취소"), Feature("all", "전체 선택"), Feature("esc", "Esc"),
         Feature("layout", "화면 나누기"),
         Feature("windows", "창 목록(앞으로·최소화)"),
+        Feature("holo", "홀로그램 창(던지기·확대 스캔·겹쳐 보기)"),
         Feature("web", "웹 조작"),
         Feature("cmd", "글과 명령"),
         Feature("audio", "소리 넘겨받기 시작/끄기"),
@@ -236,6 +266,8 @@ object ControlFeatures {
         Feature("center", "커서 가운데로", PAD), Feature("air_inv", "공중 상하 반전", PAD),
         Feature("ft_sens", "미래 터치 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
         Feature("ft_shake", "미래 터치 흔들기", PAD), Feature("ft_swipe", "미래 터치 세 손가락", PAD),
+        Feature("ft_wand", "허공 지휘봉", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
+        Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "자비스 말로 명령", PAD),
         Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "카메라 손짓", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
         Feature("rotate", "화면 돌리기", PAD), Feature("lefty", "버튼 위치(왼손)", PAD), Feature("help", "사용법", PAD),
     )

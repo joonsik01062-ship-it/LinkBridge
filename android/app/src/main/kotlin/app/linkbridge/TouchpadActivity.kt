@@ -60,6 +60,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var air: AirMouse
     private var airOn = false
     private lateinit var future: app.linkbridge.ui.FutureTouch
+    /** 허공 지휘봉·자비스 음성(새 파일 ui/future/AirWand.kt). 미래 터치의 잠금 규칙을 그대로 따른다. */
+    private lateinit var wand: app.linkbridge.ui.future.AirWand
     private var futureWasOn = false
     private var device: String? = null
 
@@ -82,7 +84,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         pad = PadView(this).apply { gain = speeds[speedIdx()]; hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
             if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
+            if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
         }.apply { hapticOn = pad.hapticOn }
+        wand = app.linkbridge.ui.future.AirWand(this, prefs, device, { pad.ready && future.enabled && !future.locked },
+            { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }, { if (::dial.isInitialized) dial.refresh() }) { id -> openZoom(id) }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.frozen = { future.locked }
         pad.suppressTwo = { future.suppressTwoFinger }
@@ -146,6 +151,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
             future.attach(this)
+            wand.attach(this)
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         applyBarSide()
@@ -245,6 +251,17 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun shakeLabel() = if (future.hasShakeSensor) future.shakeLabel else "센서없음"
             override fun cycleShake() { if (future.hasShakeSensor) future.cycleShake() else toast("이 폰에는 흔들림 센서가 없어요.") }
             override fun showFutureLegend() = future.showLegend()
+            override fun wandReason() = wand.sensorReason
+            override fun wandOn() = wand.wanted
+            override fun toggleWand() = wand.setWanted(!wand.wanted)
+            override fun wandModeLabel() = wand.modeLabel
+            override fun cycleWandMode() = wand.cycleMode()
+            override fun wandCalibrate() = wand.recenter()
+            override fun wandAxisLabel() = wand.axisShort
+            override fun cycleWandAxis() = wand.cycleAxis()
+            override fun jarvisReason() = if (wand.voiceSupported) null else app.linkbridge.ui.DialModel.WHY_UNSUPPORTED
+            override fun jarvisOn() = wand.jarvisOn
+            override fun toggleJarvis() = wand.setJarvis(!wand.jarvisOn)
             override fun cameraSupported() = future.cameraSupported
             override fun cameraOn() = future.cameraOn
             override fun toggleCamera() = future.setCamera(!future.cameraOn)
@@ -253,6 +270,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    /** 자비스 "확대": 홀로그램 화면의 확대 스캔으로 간다(세션을 끝낸 뒤 이동). */
+    private fun openZoom(windowId: String) {
+        val dev = device ?: return
+        app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId)) { setAir(false) }
+    }
 
     private fun rotateScreen() {
         val toLandscape = resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -268,12 +291,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (::future.isInitialized) future.onFocus(hasFocus)
+        if (::wand.isInitialized) wand.onFocus(hasFocus)
         if (hasFocus) { hideBars(); pad.resetPointer(); air.resetRemainder() } // 돌아올 때 옛 이동 찌꺼기가 한꺼번에 나가지 않게
         else { pad.cancelDrag(); air.stop() } // 전화·알림창이 위에 뜨면 눌린 버튼을 놓고 센서를 푼다.
     }
 
     override fun onPause() {
-        pad.cancelDrag(); air.stop(); future.onFocus(false)
+        pad.cancelDrag(); air.stop(); future.onFocus(false); wand.onFocus(false)
         super.onPause()
     }
 
@@ -285,6 +309,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         status.visibility = View.GONE
         showHint(3000)
         pad.ready = true
+        wand.refresh()
     }
 
     override fun onFrame(bmp: Bitmap) {} // 영상은 오지 않는다.
@@ -293,7 +318,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         if (ended) return
         ended = true
         pad.ready = false
-        air.stop(); future.release()
+        air.stop(); future.release(); wand.release()
         val msg = when (reason) {
             "user" -> null
             "busy" -> R.string.screen_end_busy
@@ -310,13 +335,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onStop() {
         super.onStop()
         // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
-        air.stop(); future.release()
+        air.stop(); future.release(); wand.release()
         if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
     }
 
     override fun onDestroy() {
         hintFade?.let { main.removeCallbacks(it) }
-        future.release()
+        future.release(); wand.release()
         if (!duplicate) {
             air.stop()
             ScreenViewer.detach(this)
@@ -329,6 +354,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         future.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        wand.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
