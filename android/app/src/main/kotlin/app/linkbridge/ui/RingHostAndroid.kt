@@ -63,6 +63,10 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
     override fun shareStop() { ScreenSource.userStop() }
 
     override fun a11yMissing() = (UniInputPrefs.enabled(ctx) || ScreenSourcePrefs.enabled(ctx)) && !UrlReaderService.isEnabled(ctx)
+    override fun openFx(page: String) {
+        val d = device ?: return
+        ctx.startActivity(app.linkbridge.ui.future.FxActivity.intent(ctx, d, page))
+    }
     override fun openA11y() { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 

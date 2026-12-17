@@ -137,6 +137,15 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.LinkBridge" />
 
+        <!-- 미래 도구: 자비스 HUD·상황 자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이(센서·카메라·마이크). 가로·세로 모두, 화면을 떠나면 모두 꺼진다. -->
+        <activity
+            android:name=".ui.future.FxActivity"
+            android:exported="false"
+            android:screenOrientation="sensor"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.LinkBridge" />
+
         <!-- 지문 열쇠: 노트북 앱의 승인 요청을 보여 주고 지문(BiometricPrompt)으로 승인한다. 잠금 화면 위에도 뜬다. -->
         <activity
             android:name=".ToolsApprovalActivity"
