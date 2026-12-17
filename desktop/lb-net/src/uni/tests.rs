@@ -498,14 +498,18 @@ fn phone_password_field_blocks_keys_but_not_mouse() {
         repeat: false,
     });
     r.os.push(GrabEvent::MouseRel { dx: 1, dy: 1 });
-    assert!(wait(|| !r.sink.input_events().is_empty()));
-    std::thread::sleep(Duration::from_millis(40));
+    // 느린 실행기(맥)에서는 마우스 이벤트가 늦게 오므로 도착할 때까지 기다린 뒤 검사한다.
+    assert!(wait(|| r
+        .sink
+        .input_events()
+        .iter()
+        .any(|e| e["k"] == "rel")));
+    std::thread::sleep(Duration::from_millis(100));
     let ev = r.sink.input_events();
     assert!(
         ev.iter().all(|e| e["k"] != "key"),
         "비밀번호 칸에는 키를 보내지 않는다"
     );
-    assert!(ev.iter().any(|e| e["k"] == "rel"));
     beat.store(true, Ordering::SeqCst);
     r.svc.stop("user");
 }
