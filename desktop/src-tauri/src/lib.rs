@@ -294,7 +294,7 @@ struct Settings {
     notify_enabled: bool,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작하도록 허용. 기본 꺼짐.
     web_enabled: bool,
-    /// 전용 창(앱이 따로 띄우는 브라우저)으로 웹 조작 허용. 기본 꺼짐.
+    /// (옛 설정 이름 호환용, 지금은 쓰지 않는다: 전용 창은 `web_enabled`를 따른다.)
     web_cdp_enabled: bool,
     /// 확장과 앱이 맞춰 보는 설치 토큰(처음 실행 때 만든다).
     web_token: String,
@@ -1127,7 +1127,6 @@ pub fn run() {
             let (web, web_cdp) = web::new_service(
                 app.handle().clone(),
                 link.settings().web_enabled,
-                link.settings().web_cdp_enabled,
                 edge.bridge.clone(),
                 &link.settings().web_token,
                 |t| link.update_settings(|s| s.web_token = t.to_string()),
@@ -1338,7 +1337,6 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
-        web::web_set_cdp_enabled,
         web::web_cdp_start,
         web::web_cdp_stop,
         web::web_install_helper,
@@ -1460,7 +1458,6 @@ pub fn run() {
         web::web_set_enabled,
         web::web_token,
         web::web_new_token,
-        web::web_set_cdp_enabled,
         web::web_cdp_start,
         web::web_cdp_stop,
         web::web_install_helper,

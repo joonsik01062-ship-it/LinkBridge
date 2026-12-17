@@ -114,8 +114,9 @@ pub fn why_code(enabled: bool, status: &str, st: &BridgeStatus) -> &'static str 
     }
     match status {
         "ok" => "",
-        "no_extension" => ext_why(st),
-        "timeout" if st.ext_connected() == 0 && !st.cdp_running() => ext_why(st),
+        "no_extension" => none_why(st),
+        "timeout" if st.ext_connected() == 0 && !st.cdp_running() => none_why(st),
+        "loading" if st.cdp.as_ref().is_some_and(|c| c.state == "starting") => "cdp_starting",
         "timeout" => "browser_slow",
         "tab_not_found" => "no_tab",
         "stale" => "page_changed",
@@ -126,6 +127,15 @@ pub fn why_code(enabled: bool, status: &str, st: &BridgeStatus) -> &'static str 
         "cdp_no_browser" => "cdp_no_browser",
         "cdp_failed" => "cdp_failed",
         _ => "",
+    }
+}
+
+/// 확장도 전용 창도 못 쓸 때의 이유: 전용 창을 자동으로 열려다 실패했다면 그 이유가 먼저(그게 진짜 막힌 이유), 아니면 확장 쪽 진단.
+fn none_why(st: &BridgeStatus) -> &'static str {
+    match st.cdp.as_ref().map(|c| c.state) {
+        Some("no_browser") => "cdp_no_browser",
+        Some("failed") => "cdp_failed",
+        _ => ext_why(st),
     }
 }
 
@@ -150,7 +160,7 @@ pub fn why_message(why: &str) -> &'static str {
     match why {
         "switch_off" => "노트북 앱의 웹 조작 카드에서 '폰이 브라우저 페이지를 조작하게 허용' 스위치를 켜 주세요.",
         "browser_closed" => "노트북의 브라우저가 꺼져 있어요. 크롬이나 엣지를 켜 주세요(창은 최소화해도 돼요).",
-        "ext_never" => "브라우저는 켜져 있지만 확장이 연결된 적이 없어요. 확장을 설치하고 연결 암호를 넣었는지 노트북 앱 웹 조작 카드에서 확인해 주세요.",
+        "ext_never" => "확장이 연결돼 있지 않고 전용 창도 꺼져 있어요. 폰의 [전용 창에서 열기]나 노트북 앱 웹 조작 카드의 [전용 창 열기]를 눌러 주세요.",
         "ext_lost" => "확장 연결이 잠시 끊겼어요. 브라우저를 다시 켜거나 잠시 뒤 다시 해 보세요.",
         "ext_no_token" => "확장에 연결 암호가 없어요. 노트북 앱의 [연결 암호 복사]를 눌러 확장 설정에 붙여 넣어 주세요.",
         "ext_bad_token" => "확장의 연결 암호가 앱과 달라요. 노트북 앱의 [연결 암호 복사]를 눌러 확장 설정에 다시 붙여 넣어 주세요.",
@@ -160,7 +170,8 @@ pub fn why_message(why: &str) -> &'static str {
         "page_loading" => "페이지가 아직 로딩 중이에요. 잠시 뒤 다시 해 보세요.",
         "protected_page" => "이 페이지는 보호돼 조작할 수 없어요.",
         "no_site_permission" => "확장에 이 사이트를 조작할 권한이 없어요.",
-        "cdp_off" => "노트북 앱 웹 조작 카드에서 '전용 창 허용'을 켜 주세요.",
+        "cdp_off" => "노트북 앱 웹 조작 카드에서 '폰이 웹 페이지 조작 허용'을 켜 주세요.",
+        "cdp_starting" => "노트북이 전용 창을 여는 중이에요. 몇 초 뒤 자동으로 다시 확인해요.",
         "cdp_no_browser" => "노트북에서 크롬이나 엣지를 찾지 못했어요.",
         "cdp_failed" => "전용 창을 열지 못했어요.",
         _ => "",
@@ -198,7 +209,8 @@ pub fn status_line(st: &BridgeStatus, enabled: bool) -> String {
         format!("확장 연결됨: {}", names.join(", "))
     };
     let cdp = match st.cdp.as_ref().map(|c| c.state) {
-        Some("running") => "전용 창 켜짐",
+        Some("running") => "전용 창 켜짐(확장이 없어 자동으로 열었어요)",
+        Some("starting") => "전용 창 여는 중",
         Some("off") | None => "전용 창 꺼짐",
         Some("no_browser") => "전용 창: 크롬·엣지를 못 찾음",
         Some("failed") => "전용 창: 열지 못함",
@@ -1248,9 +1260,48 @@ mod tests {
             "cdp_off",
             "cdp_no_browser",
             "cdp_failed",
+            "cdp_starting",
         ] {
             assert!(!why_message(c).is_empty(), "{c}");
         }
+    }
+
+    #[test]
+    fn fallback_failure_reasons_win_over_extension_diagnosis() {
+        use ExtDiag::*;
+        let with_cdp = |state: &'static str| {
+            let mut st = status(NeverSeen, Some(vec!["edge"]), 0);
+            st.cdp = Some(CdpView {
+                state,
+                allowed: true,
+                browser: String::new(),
+                error: String::new(),
+            });
+            st
+        };
+        // 자동으로 전용 창을 열려다 크롬·엣지가 없다 / 실패했다 = 진짜 막힌 이유
+        assert_eq!(
+            why_code(true, "no_extension", &with_cdp("no_browser")),
+            "cdp_no_browser"
+        );
+        assert_eq!(
+            why_code(true, "no_extension", &with_cdp("failed")),
+            "cdp_failed"
+        );
+        // 아직 열지 않았으면(꺼 둠·대기) 확장 쪽 진단
+        assert_eq!(
+            why_code(true, "no_extension", &with_cdp("stopped")),
+            "ext_never"
+        );
+        // 여는 중이면 `loading`은 "전용 창 여는 중"
+        assert_eq!(
+            why_code(true, "loading", &with_cdp("starting")),
+            "cdp_starting"
+        );
+        assert_eq!(
+            why_code(true, "loading", &with_cdp("running")),
+            "page_loading"
+        );
     }
 
     #[test]

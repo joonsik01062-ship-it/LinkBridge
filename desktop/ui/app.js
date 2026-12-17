@@ -705,18 +705,21 @@
       const WHY = {
         switch_off: "위의 [폰이 웹 페이지 조작 허용] 스위치를 켜 주세요.",
         browser_closed: "브라우저(크롬·엣지)가 꺼져 있어요. 브라우저를 켜 주세요(창은 최소화해도 돼요).",
-        ext_never: "브라우저는 켜져 있지만 확장이 아직 한 번도 연결되지 않았어요. [엣지/크롬에 확장 설치 도우미]를 눌러 확장을 설치하세요. 이미 설치했다면 확장 관리 페이지에서 켜져 있는지 보세요.",
+        ext_never: "확장이 연결돼 있지 않아요. 폰에서 웹 조작을 열면 앱이 전용 창을 자동으로 열어요(지금 열려면 [전용 창 열기]). 평소 로그인을 쓰고 싶으면 [엣지/크롬에 확장 설치 도우미]로 확장을 설치하세요.",
+        cdp_no_browser: "전용 창으로 쓸 크롬·엣지를 찾지 못했어요. 크롬이나 엣지를 설치해 주세요.",
+        cdp_failed: "전용 창을 열지 못했어요. [전용 창 열기]를 눌러 다시 해 보세요.",
         ext_lost: "확장 연결이 끊겼어요. 브라우저를 켜 두고 잠시 기다려 보세요(확장은 몇 초마다 다시 붙어요).",
         ext_no_token: "확장에 연결 암호가 없어요. [연결 암호 복사]를 눌러 확장 옵션에 붙여 넣거나, 설치 도우미로 다시 설치하세요.",
         ext_bad_token: "확장의 연결 암호가 이 앱과 달라요. 설치 도우미를 다시 눌러 폴더를 갱신하거나 [연결 암호 복사] 후 확장 옵션에 붙여 넣으세요.",
       };
-      $("web-why").textContent = !st.bridge_ok || st.extension_connected || st.dedicated === "running" ? "" : (WHY[st.why] || "");
+      $("web-why").textContent = !st.bridge_ok || st.extension_connected || st.dedicated === "running" || st.dedicated === "starting" ? "" : (WHY[st.why] || "");
       $("web-last").textContent = st.last || "";
       $("web-ext-folder").textContent = st.ext_folder || "";
-      const cs = $("web-cdp-switch"); cs.checked = st.cdp_enabled;
-      const DED = { off: "꺼짐", stopped: "켜짐 (창은 아직 안 열렸어요)", running: "창이 열려 있어요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : ""), no_browser: "크롬·엣지를 찾지 못했어요", failed: "창을 열지 못했어요" };
-      $("web-cdp-state").textContent = st.cdp_enabled ? (DED[st.dedicated === "off" ? "stopped" : st.dedicated] || "") : "꺼짐";
-      $("web-cdp-start").disabled = !st.cdp_enabled || st.dedicated === "running";
+      const fb = $("web-fb");
+      // 전용 창을 쓰는 동안(확장이 없어 자동으로 열었거나 직접 연 경우) 작은 안내를 보인다.
+      fb.hidden = !(st.bridge_ok && st.enabled && (st.dedicated === "running" || st.dedicated === "starting" || st.dedicated === "no_browser" || st.dedicated === "failed"));
+      fb.textContent = st.dedicated === "running" ? "🪟 전용 창으로 연결 중이에요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : "") + (st.extension_connected ? "" : " — 확장이 없어서 자동으로 열었어요") + ". 이 창은 화면 밖에 있어요. 로그인이 필요한 사이트는 그 창에서 한 번 로그인해야 해요." : st.dedicated === "starting" ? "전용 창을 여는 중이에요…" : st.dedicated === "no_browser" ? "전용 창을 열 크롬·엣지를 찾지 못했어요. 크롬이나 엣지를 설치해 주세요." : "전용 창을 열지 못했어요. 이미 같은 전용 창이 떠 있다면 닫고 다시 해 보세요.";
+      $("web-cdp-start").disabled = !st.enabled || st.dedicated === "running" || st.dedicated === "starting";
       $("web-cdp-stop").disabled = st.dedicated !== "running";
       $("web-line").textContent = !st.bridge_ok ? "" : (st.enabled ? "웹 조작: " : "웹 조작(허용 꺼짐): ") + st.status_line;
     } catch (_) { $("web-state").textContent = "앱에서만 볼 수 있어요"; }
@@ -724,11 +727,6 @@
   $("web-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
     try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (_) {}
-    refreshWeb();
-  });
-  $("web-cdp-switch").addEventListener("change", async (e) => {
-    if (e.target.checked && !confirm("전용 창을 허용하면 폰이 앱이 따로 띄운 브라우저 창(내 평소 로그인과 분리됨)의 페이지를 조작할 수 있어요.\n켤까요?")) { e.target.checked = false; return; }
-    try { await invoke("web_set_cdp_enabled", { enabled: e.target.checked }); } catch (_) {}
     refreshWeb();
   });
   $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); } catch (err) { $("web-install-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });

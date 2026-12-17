@@ -580,7 +580,7 @@
     <string name="touchpad_unsupported">이 노트북은 조작을 못 받아요</string>
     <!-- 웹 조작(브라우저 안쪽 조작, 규격 2.9) -->
     <string name="web_title">웹 페이지 조작</string>
-    <string name="web_card_desc">노트북 브라우저(크롬·엣지)의 페이지를 폰에서 직접 조작해요(스크롤·탭 고르기·버튼 누르기·글자 입력). 노트북 앱의 웹 조작 카드에서 확장 설치(또는 전용 창 허용)와 스위치를 켠 뒤 쓰세요. 지금 되는지는 아래에 이유와 함께 보여요.</string>
+    <string name="web_card_desc">노트북 브라우저(크롬·엣지)의 페이지를 폰에서 직접 조작해요(스크롤·탭 고르기·버튼 누르기·글자 입력). 노트북 앱 웹 조작 카드의 스위치만 켜면 돼요. 브라우저 확장이 있으면 확장으로, 없으면 노트북이 전용 창을 자동으로 열어요. 지금 되는지는 아래에 이유와 함께 보여요.</string>
     <string name="web_card_start">웹 페이지 조작 열기</string>
     <string name="web_card_none">같은 Wi-Fi로 연결된 노트북이 없어요</string>
     <string name="web_not_supported">연결된 노트북 앱이 웹 조작을 지원하지 않아요. 노트북 앱을 최신 버전으로 바꿔 주세요.</string>
@@ -636,7 +636,7 @@
     <string name="web_recheck">다시 확인</string>
     <string name="web_open_dedicated">전용 창에서 열기</string>
     <string name="web_open_dedicated_this">이 페이지를 전용 창에서 열기 (주소 확인 후)</string>
-    <string name="web_dedicated_hint">확장 없이도 쓸 수 있어요. 노트북이 크롬·엣지를 따로 띄워(내 로그인과 분리된 창) 거기서 열어요.</string>
+    <string name="web_dedicated_hint">확장 없이도 바로 쓸 수 있어요. 노트북이 크롬·엣지를 따로 띄워(내 평소 로그인과 분리된 창) 거기서 열어요. 로그인이 필요한 사이트는 그 창에서 한 번 로그인해야 해요.</string>
     <string name="web_dedicated_explain">노트북 앱이 따로 띄우는 브라우저 창에서 열어요. 평소 쓰는 브라우저의 로그인·탭과는 분리돼 있어서, 로그인이 필요한 사이트는 이 창에서 따로 로그인해야 해요. 주소를 비우면 빈 탭을 열어요.</string>
     <string name="web_backend_ext">확장</string>
     <string name="web_backend_dedicated">전용 창</string>

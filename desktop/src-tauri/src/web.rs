@@ -15,7 +15,6 @@ use crate::PairApp;
 pub fn new_service(
     handle: AppHandle,
     enabled: bool,
-    cdp_enabled: bool,
     bridge: Option<TabBridge>,
     token: &str,
     save_token: impl FnOnce(&str),
@@ -41,7 +40,8 @@ pub fn new_service(
         .map(|d| d.join("cdp-profile"))
         .unwrap_or_else(|_| std::env::temp_dir().join("linkbridge-cdp-profile"));
     let cdp = Arc::new(CdpBackend::new(profile));
-    cdp.set_allowed(cdp_enabled);
+    // 전용 창은 별도 스위치 없이 '웹 조작 허용'을 따른다: 켜면 확장이 없을 때 자동으로 전용 창을 쓴다.
+    cdp.set_allowed(enabled);
     let svc_bridge: Arc<dyn WebBridge> = Arc::new(Router::new(bridge, cdp.clone()));
     (
         WebControlService::new(
@@ -111,18 +111,11 @@ fn ext_dir_of(app: &PairApp) -> PathBuf {
     app.web_ext_dir.clone()
 }
 
-/// 전용 창 허용 스위치(끄면 띄운 브라우저도 닫는다).
-#[tauri::command]
-pub fn web_set_cdp_enabled(app: tauri::State<PairApp>, enabled: bool) {
-    app.web_cdp.set_allowed(enabled);
-    app.link.update_settings(|s| s.web_cdp_enabled = enabled);
-}
-
 /// 전용 창을 지금 띄운다(최대 20초 걸려서 별도 스레드에서; 결과는 상태 줄이 보여 준다).
 #[tauri::command]
 pub fn web_cdp_start(app: tauri::State<PairApp>) -> Result<(), String> {
     if !app.web_cdp.allowed() {
-        return Err("먼저 '전용 창 허용'을 켜 주세요.".into());
+        return Err("먼저 '폰이 웹 페이지 조작 허용'을 켜 주세요.".into());
     }
     let c = app.web_cdp.clone();
     std::thread::spawn(move || {
@@ -133,7 +126,8 @@ pub fn web_cdp_start(app: tauri::State<PairApp>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn web_cdp_stop(app: tauri::State<PairApp>) {
-    app.web_cdp.stop();
+    // 사용자가 직접 닫았다: 폰이나 [전용 창 열기]가 다시 열라고 하기 전에는 자동 폴백이 다시 열지 않는다.
+    app.web_cdp.stop_by_user();
 }
 
 /// 확장 설치 도우미: 확장 파일(연결 암호 포함)을 폴더에 풀고, 그 폴더와 브라우저의 확장 관리 페이지를 연다.
@@ -182,6 +176,8 @@ fn open_folder(p: &std::path::Path) {
 #[tauri::command]
 pub fn web_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
     app.web.set_enabled(enabled);
+    // 전용 창(자동 폴백)도 같은 스위치: 끄면 띄운 전용 창도 닫는다.
+    app.web_cdp.set_allowed(enabled);
     app.link.update_settings(|s| s.web_enabled = enabled);
 }
 
