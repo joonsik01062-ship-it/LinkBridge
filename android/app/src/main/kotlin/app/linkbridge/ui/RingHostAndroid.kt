@@ -69,7 +69,7 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
 /** 링 항목 중 다른 화면으로 가는 것을 못 쓰는 이유(한 단어)와 판정 환경. */
 object RingEnvs {
     private fun featureOf(className: String): String? = when {
-        className.endsWith("LayoutActivity") || className.endsWith("WindowsActivity") -> "layout"
+        className.endsWith("LayoutActivity") || className.endsWith("WindowsActivity") || className.endsWith("HoloActivity") -> "layout"
         className.endsWith("WebControlActivity") -> "web"
         className.endsWith("CmdActivity") -> "cmd"
         className.endsWith("TouchpadActivity") -> "remote_control"
