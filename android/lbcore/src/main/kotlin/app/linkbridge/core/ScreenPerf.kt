@@ -18,7 +18,7 @@ object ScreenPerf {
         obj("session_id" to Json.Str(sessionId), "c0" to Json.Num(c0Us.toString())).toBytes()
 
     /** 커서: 위치는 캡처 모니터 안 0~65535, 모양 번호는 규격 2.40 표. */
-    class Cursor(val sessionId: String, val n: Long, val x: Int, val y: Int, val shape: Int, val visible: Boolean, val tUs: Long)
+    class Cursor(val sessionId: String, val n: Long, val x: Int, val y: Int, val shape: Int, val visible: Boolean, val tUs: Long, val ia: Long = 0)
 
     fun parseCursor(body: ByteArray): Cursor? = runCatching {
         val o = Json.parseObject(body)
@@ -26,7 +26,7 @@ object ScreenPerf {
         Cursor(
             sid, num(o, "n") ?: return null,
             (num(o, "x") ?: return null).toInt().coerceIn(0, 65535), (num(o, "y") ?: return null).toInt().coerceIn(0, 65535),
-            (num(o, "sh") ?: 0).toInt().coerceIn(0, 255), (num(o, "v") ?: 1) != 0L, num(o, "t") ?: 0,
+            (num(o, "sh") ?: 0).toInt().coerceIn(0, 255), (num(o, "v") ?: 1) != 0L, num(o, "t") ?: 0, num(o, "ia") ?: 0,
         )
     }.getOrNull()
 
@@ -96,11 +96,40 @@ object ScreenPerf {
         @Synchronized fun fps(nowMs: Long): Int { while (frameTimes.isNotEmpty() && nowMs - frameTimes.first() > 1_000) frameTimes.removeFirst(); return frameTimes.size }
     }
 
+    /**
+     * 입력 왕복 어림(규격 2.40.4): 폰이 조작 묶음 번호 n을 보낸 시각을 적어 두고, 노트북이 그 묶음을 넣은 뒤 커서 메시지에 실어 보낸 `ia`(= n+1)가 오면 걸린 시간을 잰다.
+     * 터치 → (와이파이) → 노트북이 입력을 넣음 → 커서 메시지 → 폰까지의 왕복이다. 영상(캡처·압축·전송·해독)은 들어 있지 않다. 이동 평균(1/8).
+     */
+    class InputRtt {
+        private val sent = LinkedHashMap<Long, Long>()
+        private var avg = -1.0
+
+        @Synchronized fun sent(n: Long, nowNs: Long) {
+            sent[n] = nowNs
+            while (sent.size > 64) sent.remove(sent.keys.first())
+        }
+
+        /** 노트북이 번호 [ia]-1 묶음까지 넣었다고 알렸다. 알려진 번호가 아니면 무시한다. */
+        @Synchronized fun onAck(ia: Long, nowNs: Long) {
+            if (ia <= 0) return
+            val t0 = sent[ia - 1] ?: return
+            sent.keys.removeAll { it <= ia - 1 }
+            val ms = ((nowNs - t0) / 1_000_000.0).coerceAtLeast(0.0)
+            avg = if (avg < 0) ms else avg + (ms - avg) / 8
+        }
+
+        @Synchronized fun avgMs(): Double? = if (avg < 0) null else avg
+
+        @Synchronized fun clear() { sent.clear(); avg = -1.0 }
+    }
+
     /** 지연 표시줄 문장: '지연 상태: 캡처 xx · 인코딩 xx · 전송 xx · 표시 xx · 합계 xx ms, 프레임 xx fps, 크기 xx KB'. 시계 맞춤 전에는 전송을 '-'로 둔다. */
-    fun overlayLine(s: StageMs?, fps: Int, bytes: Long, codec: String, capture: String, clockReady: Boolean, timing: Boolean = true): String {
+    fun overlayLine(s: StageMs?, fps: Int, bytes: Long, codec: String, capture: String, clockReady: Boolean, timing: Boolean = true, inputRttMs: Double? = null): String {
         fun ms(v: Double) = v.roundToInt().toString()
         val head = "지연 상태: "
-        val tail = ", 프레임 $fps fps, 크기 ${(bytes + 512) / 1024} KB · $codec/$capture"
+        // 입력 왕복은 조작을 한 번이라도 보낸 뒤부터 보인다(영상 시간은 들어 있지 않다).
+        val input = if (inputRttMs != null) " · 입력 왕복 ${ms(inputRttMs)} ms" else ""
+        val tail = "$input, 프레임 $fps fps, 크기 ${(bytes + 512) / 1024} KB · $codec/$capture"
         if (s == null) return head + "측정 중" + tail
         // 노트북 시간표가 없거나(옛 노트북·표시줄 꺼짐 요청) 시계 맞춤 전이면 모르는 항목은 '-'로 둔다(0으로 속이지 않는다).
         val cap = if (timing) ms(s.capture) else "-"

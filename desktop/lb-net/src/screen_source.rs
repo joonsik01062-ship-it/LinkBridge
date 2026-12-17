@@ -8,6 +8,7 @@ use crate::link::FrameHandler;
 use crate::screen_ack::{self, hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
 use crate::screen_perf::{self, CursorSample, CursorThrottle, MotionScale};
+use crate::screen_quality::{self, Mode, Params, Quality};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 use lb_core::util::{uuid_to_bytes, uuid_to_string};
@@ -21,9 +22,8 @@ pub const MAX_EVENTS_PER_SEC: usize = 240;
 pub const START_W: u32 = 1920;
 pub const START_H: u32 = 1080;
 pub const START_FPS: u32 = 30;
-const QUALITY: u8 = 80;
-/// 한 장의 목표 크기(바이트). 영상처럼 움직임이 많은 화면은 한 장이 수백 KB가 되어 와이파이가 막히므로, 이 크기에 맞춰 화질을 자동으로 낮춘다.
-const FRAME_TARGET: usize = 90_000;
+/// 화질·한 장 목표 크기·해상도는 폰이 고른 화질 단계가 정한다([`screen_quality`], 규격 2.40.3). 영상처럼 움직임이 많은 화면은 한 장이 수백 KB가 되어
+/// 와이파이가 막히므로, 단계의 목표 크기에 맞춰 화질을 자동으로 낮춘다.
 const BODY_LIMIT: usize = codec::MAX_BODY - 4096;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -113,6 +113,8 @@ struct Session {
     touched: Arc<AtomicU64>,
     /// 폰이 보낸 조작 묶음의 늦음·순서 판정.
     gate: StaleGate,
+    /// 마지막으로 노트북에 넣어 끝낸 조작 묶음 번호 + 1(0이면 없음). 커서 메시지에 실어 폰이 '입력 왕복'을 어림한다(규격 2.40.4).
+    in_ack: Arc<AtomicU64>,
 }
 
 /// 협상된 지연 줄이기 기능(규격 2.40).
@@ -124,6 +126,9 @@ struct PerfOpts {
     timing: bool,
 }
 
+/// 마지막으로 보낸 선명한 장: (JPEG, 크기, 화면 번호, 줄인 화면의 해시).
+type SharpCache = (Vec<u8>, (u32, u32), u64, Option<u64>);
+
 /// 캡처 스레드 → 압축 스레드로 넘기는 한 장.
 struct Staged {
     rgb: Vec<u8>,
@@ -132,8 +137,17 @@ struct Staged {
     cap_us: u64,
     /// 직전과 다른 화면임이 이미 확인됐는가(DXGI) / 모름(None: 해시로 판단) / 안 바뀐 되보내기(Some(false)).
     changed: Option<bool>,
-    /// 움직임이 멎은 뒤의 선명한 한 장이거나 1초 되보내기라 정지 화면 생략을 건너뛴다.
-    force: bool,
+    /// 이번 장을 어떻게 만들지(움직이는 중·드문 변화·멎은 뒤 선명한 한 장·되보내기).
+    mode: Mode,
+    /// 화면을 새로 읽을 때마다 늘어나는 번호(선명한 장이 최신 화면인지 가린다).
+    gen: u64,
+}
+
+impl Staged {
+    /// 멎은 뒤 선명한 한 장이거나 1초 되보내기라 정지 화면 생략을 건너뛴다.
+    fn force(&self) -> bool {
+        matches!(self.mode, Mode::Sharp | Mode::Keepalive)
+    }
 }
 
 pub struct ScreenSourceService {
@@ -256,6 +270,9 @@ impl ScreenSourceService {
             cursor: cursor_ok,
             timing: cursor_ok && v.get("perf").and_then(Value::as_bool) == Some(true),
         };
+        // 화질 단계(규격 2.40.3): 없거나 모르는 값이면 균형.
+        let quality = Quality::parse(v.get("quality").and_then(Value::as_str));
+        let params = quality.params();
         let mut g = lock(&self.cur);
         // 같은 폰이 다시 시작을 요청했거나 앞 세션의 폰과 연결이 끊겼으면 앞 세션을 정리하고 이어받는다
         // (연결이 끊겼다 이어진 뒤 '이미 사용 중'에 갇혀 조작이 안 되는 것 방지).
@@ -291,7 +308,7 @@ impl ScreenSourceService {
         let grabber = opened.map(|(gr, _)| gr);
         // 시작은 1080p·20fps(글자가 읽히게): 요청 한도와 시작값 중 작은 쪽.
         let (w, h) = if grabber.is_some() {
-            codec::fit(sw, sh, max_w.min(START_W), max_h.min(START_H))
+            codec::fit(sw, sh, max_w.min(params.max_w), max_h.min(params.max_h))
         } else {
             (0, 0)
         };
@@ -309,6 +326,7 @@ impl ScreenSourceService {
         let flow = ack.then(|| Arc::new(Mutex::new(FlowLimiter::new())));
         let t0 = Instant::now();
         let touched = Arc::new(AtomicU64::new(0));
+        let in_ack = Arc::new(AtomicU64::new(0));
         *g = Some(Session {
             id,
             device_id: device.to_string(),
@@ -320,6 +338,7 @@ impl ScreenSourceService {
             t0,
             touched: touched.clone(),
             gate: StaleGate::new(),
+            in_ack: in_ack.clone(),
         });
         drop(g);
         self.sink.send_ctl(
@@ -329,7 +348,7 @@ impl ScreenSourceService {
                 MsgType::ScreenStartAccept,
                 json!({"session_id": sid_s, "accept": true, "codec": "mjpeg", "width": w, "height": h, "fps": fps,
                        "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor, "screen_ack": ack,
-                       "cursor": perf.cursor, "perf": perf.timing, "capture": capture_kind}),
+                       "cursor": perf.cursor, "perf": perf.timing, "capture": capture_kind, "quality": quality.name()}),
             ),
         );
         let Some(grabber) = grabber else {
@@ -339,9 +358,10 @@ impl ScreenSourceService {
         if perf.cursor {
             let me = self.clone();
             let (dev, stop, sid) = (device.to_string(), stop.clone(), sid_s.clone());
+            let ia = in_ack.clone();
             std::thread::Builder::new()
                 .name("lb-cursor".into())
-                .spawn(move || me.cursor_loop(&dev, &sid, &stop))
+                .spawn(move || me.cursor_loop(&dev, &sid, &stop, &ia))
                 .ok();
         }
         let me = self.clone();
@@ -360,19 +380,34 @@ impl ScreenSourceService {
                     frames,
                     (flow, t0, touched),
                     perf,
+                    params,
                 )
             })
             .ok();
     }
 
     /// 커서 위치·모양을 영상과 따로 초당 최대 120번 보낸다(바뀔 때만). 영상 압축·전송에 막히지 않는 별도 스레드다.
-    fn cursor_loop(&self, device: &str, sid: &str, stop: &AtomicBool) {
+    fn cursor_loop(&self, device: &str, sid: &str, stop: &AtomicBool, in_ack: &AtomicU64) {
         let mut th = CursorThrottle::new();
+        let mut sent_ack = 0u64;
         while !stop.load(Ordering::Relaxed) {
             if let Some(cur) = self.backend.cursor() {
                 let now = screen_perf::now_us();
-                if let Some((n, c)) = th.poll(cur, now) {
-                    let body = screen_perf::cursor_json(sid, n, &c, now);
+                // 조작을 넣은 뒤라면(번호가 새로 올랐으면) 커서가 안 변했어도 한 번 알린다(폰의 '입력 왕복' 어림, 규격 2.40.4).
+                let ia = in_ack.load(Ordering::Acquire);
+                let out = th.poll(cur, now).or_else(|| {
+                    if ia != sent_ack {
+                        th.force(cur, now)
+                    } else {
+                        None
+                    }
+                });
+                if let Some((n, c)) = out {
+                    let mut body = screen_perf::cursor_json(sid, n, &c, now);
+                    if ia != sent_ack {
+                        body["ia"] = json!(ia);
+                        sent_ack = ia;
+                    }
                     let m = Message::Other(MsgType::ScreenCursor, body);
                     if !self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
                         return;
@@ -396,6 +431,7 @@ impl ScreenSourceService {
         frames: Arc<Mutex<u64>>,
         (flow, t0, touched): (Option<Arc<Mutex<FlowLimiter>>>, Instant, Arc<AtomicU64>),
         perf: PerfOpts,
+        params: Params,
     ) {
         let sid = uuid_to_string(&id);
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
@@ -403,71 +439,153 @@ impl ScreenSourceService {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Staged>(0);
         // 압축 단계가 정한 해상도(%): 계속 움직여 한 장이 커지면 낮추고, 멎으면 100으로 되돌린다.
         let scale_pct = AtomicU64::new(100);
+        // 멎은 뒤 선명한 장을 마지막으로 보낸 때의 화면 번호(캡처 스레드가 최신 화면과 비교한다). 없으면 u64::MAX.
+        let sharp_gen = AtomicU64::new(u64::MAX);
         std::thread::scope(|sc| {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
-            let (scale_pct, sid) = (&scale_pct, &sid);
+            let (scale_pct, sid, sharp_gen) = (&scale_pct, &sid, &sharp_gen);
             let touched2 = touched.clone();
             sc.spawn(move || {
                 let touched = touched2;
                 // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
-                let mut q = QUALITY;
+                let mut q = params.q_move;
+                let target = params.target;
                 let mut calm = 0u32;
                 let mut seq = 0u32;
                 let mut still = StaticFilter::new();
                 let mut motion = MotionScale::new();
+                // 마지막으로 보낸 장이 선명한 한 장이었는가 / 그 JPEG(되보내기에 그대로 쓴다) / 마지막으로 보낸 시각.
+                let mut last_was_sharp = false;
+                let mut cache: Option<SharpCache> = None;
+                let mut last_sent_at = Instant::now();
                 while let Ok(st) = rx.recv() {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
+                    let mut mode = st.mode;
+                    let force = st.force();
                     let rgb = st.rgb;
                     let mut changed = st.changed;
+                    // 줄인 화면의 해시(수신확인 방식에서 화면이 바뀌었는지 모를 때만 구한다).
+                    let mut cur_hash: Option<u64> = None;
                     if let Some(fl) = &flow {
                         let now = t0.elapsed().as_millis() as u64;
                         // 받는 쪽이 아직 확인하지 않은 장이 한도면 이번 장은 버린다(다음 박자의 최신 장을 쓴다).
                         if !lock(fl).can_send(now) {
                             continue;
                         }
-                        if !st.force && changed.is_none() {
+                        if !force && changed.is_none() {
                             // 줄인 화면이 직전과 같으면 보내지 않는다(1초마다 한 장은 보낸다).
                             let last_in = touched.load(Ordering::Relaxed);
                             let active = last_in != 0
                                 && now.saturating_sub(last_in - 1) < screen_ack::INPUT_ACTIVE_MS;
-                            let send = still.should_send_with(hash_frame(&rgb), now, active);
+                            let hash = hash_frame(&rgb);
+                            cur_hash = Some(hash);
+                            let send = still.should_send_with(hash, now, active);
                             changed = Some(send);
+                            if send
+                                && last_was_sharp
+                                && cache.as_ref().is_some_and(|c| c.1 == st.dims && c.3 == Some(hash))
+                            {
+                                // 1초 유지 신호: 화면이 그대로이고 마지막으로 보낸 장이 선명한 한 장이면 그 장을 다시 보낸다(선명도가 1초마다 오르내리지 않게).
+                                mode = Mode::Keepalive;
+                            }
                             if !send {
-                                motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
-                                motion.observe(false, 0, FRAME_TARGET);
-                                scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
-                                continue;
+                                // 캡처 방식이 '안 바뀜'을 못 알려 주는 경우(GDI·맥): 같은 화면이 멎었는데 마지막으로 보낸 장이 선명하지 않으면 선명한 한 장으로 다시 보낸다.
+                                if !last_was_sharp
+                                    && st.dims == dst
+                                    && last_sent_at.elapsed()
+                                        >= Duration::from_millis(screen_quality::STILL_MS)
+                                {
+                                    mode = Mode::Sharp;
+                                } else {
+                                    motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
+                                    motion.observe(false, 0, target);
+                                    scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
+                                    continue;
+                                }
                             }
                         }
                     }
-                    if self.sink.backlog() >= 1 {
-                        q = q.saturating_sub(4).max(40);
-                        calm = 0;
-                    } else {
-                        calm += 1;
-                        if calm >= 20 && q < QUALITY {
-                            q = (q + 3).min(QUALITY);
-                            calm = 0;
-                        }
-                    }
                     let enc_t = Instant::now();
-                    let Ok(jpeg) = codec::encode_within(&rgb, st.dims.0, st.dims.1, q, BODY_LIMIT)
-                    else {
-                        continue;
+                    let (jpeg, q_used) = match mode {
+                        Mode::Keepalive => match &cache {
+                            // 앞서 보낸 선명한 장이 아직 최신 화면이면 압축 없이 그대로 다시 보낸다.
+                            Some((j, d, g, h))
+                                if *d == st.dims
+                                    && (*g == st.gen || (h.is_some() && *h == cur_hash)) =>
+                            {
+                                (j.clone(), params.q_still)
+                            }
+                            _ => continue,
+                        },
+                        Mode::Sharp => {
+                            let lim = params.still_limit.min(BODY_LIMIT);
+                            let Ok(j) = codec::encode_within_c(
+                                &rgb,
+                                st.dims.0,
+                                st.dims.1,
+                                params.q_still,
+                                lim,
+                                codec::Chroma::C444,
+                            ) else {
+                                continue;
+                            };
+                            (j, params.q_still)
+                        }
+                        Mode::Sparse => {
+                            let lim = (target * 2).min(BODY_LIMIT);
+                            let Ok(j) = codec::encode_within_c(
+                                &rgb,
+                                st.dims.0,
+                                st.dims.1,
+                                params.q_slow,
+                                lim,
+                                params.move_chroma,
+                            ) else {
+                                continue;
+                            };
+                            (j, params.q_slow)
+                        }
+                        Mode::Moving => {
+                            if self.sink.backlog() >= 1 {
+                                q = q.saturating_sub(4).max(40);
+                                calm = 0;
+                            } else {
+                                calm += 1;
+                                if calm >= 20 && q < params.q_move {
+                                    q = (q + 3).min(params.q_move);
+                                    calm = 0;
+                                }
+                            }
+                            let Ok(j) = codec::encode_within_c(
+                                &rgb,
+                                st.dims.0,
+                                st.dims.1,
+                                q,
+                                BODY_LIMIT,
+                                params.move_chroma,
+                            ) else {
+                                continue;
+                            };
+                            // 크기 기준 조절: 목표보다 크면 바로 낮추고, 많이 작으면 천천히 올린다.
+                            if j.len() > target + target / 4 {
+                                q = q.saturating_sub(8).max(30);
+                                calm = 0;
+                            } else if j.len() < target / 2 && q < params.q_move {
+                                q = (q + 2).min(params.q_move);
+                            }
+                            (j, q)
+                        }
                     };
-                    let enc_us = enc_t.elapsed().as_micros() as u64;
-                    // 크기 기준 조절: 목표보다 크면 바로 낮추고, 많이 작으면 천천히 올린다.
-                    if jpeg.len() > FRAME_TARGET + FRAME_TARGET / 4 {
-                        q = q.saturating_sub(8).max(30);
-                        calm = 0;
-                    } else if jpeg.len() < FRAME_TARGET / 2 && q < QUALITY {
-                        q = (q + 2).min(QUALITY);
-                    }
-                    if !st.force {
+                    let enc_us = if mode == Mode::Keepalive {
+                        0
+                    } else {
+                        enc_t.elapsed().as_micros() as u64
+                    };
+                    if mode == Mode::Moving {
                         motion.set_pct(scale_pct.load(Ordering::Relaxed) as u32);
-                        motion.observe(changed != Some(false), jpeg.len(), FRAME_TARGET);
+                        motion.observe(changed != Some(false), jpeg.len(), target);
                         scale_pct.store(u64::from(motion.pct()), Ordering::Relaxed);
                     }
                     let Some(body) = codec::pack(
@@ -489,9 +607,19 @@ impl ScreenSourceService {
                         self.device_gone(device);
                         return;
                     }
+                    last_sent_at = Instant::now();
+                    last_was_sharp = matches!(mode, Mode::Sharp | Mode::Keepalive);
+                    match mode {
+                        Mode::Sharp => {
+                            sharp_gen.store(st.gen, Ordering::Release);
+                            cache = Some((jpeg.clone(), st.dims, st.gen, cur_hash));
+                        }
+                        Mode::Keepalive => {}
+                        _ => cache = None,
+                    }
                     if perf.timing {
                         let j = json!({"session_id": sid, "seq": seq, "cap_us": st.cap_us, "enc_us": enc_us,
-                                       "tx_us": tx_us, "bytes": jpeg.len(), "w": st.dims.0, "h": st.dims.1, "q": q});
+                                       "tx_us": tx_us, "bytes": jpeg.len(), "w": st.dims.0, "h": st.dims.1, "q": q_used});
                         self.sink.send_ctl(
                             device,
                             MsgType::ScreenFrameTiming,
@@ -509,6 +637,7 @@ impl ScreenSourceService {
             let mut next = Instant::now();
             let mut last_change = Instant::now();
             let mut last_sent = Instant::now();
+            let mut gen = 0u64;
             // 선명한 한 장·1초 되보내기를 위해 마지막 화면(BGRA)과, 마지막으로 보낸 해상도(%)를 들고 있는다.
             let mut last_bgra: Option<Vec<u8>> = None;
             let mut last_pct = 100u32;
@@ -535,18 +664,23 @@ impl ScreenSourceService {
                     }
                 };
                 let pct = scale_pct.load(Ordering::Relaxed) as u32;
-                let (bgra, changed, force) = match bgra {
+                let (bgra, changed, mode) = match bgra {
                     Some(b) => {
+                        // 앞 변화와 떨어져 온 장(타자·클릭 결과)은 조금 더 선명하게.
+                        let gap = last_change.elapsed().as_millis() as u64;
                         last_change = Instant::now();
-                        (b, changed, false)
+                        gen += 1;
+                        (b, changed, screen_quality::classify_new(gap))
                     }
                     None => {
-                        // 안 바뀜: 줄여 보낸 장이 마지막이었다면 멎은 뒤 선명한 한 장, 아니면 1초마다 되보내기만 한다.
+                        // 안 바뀜: 멎은 뒤 최신 화면을 아직 선명하게 못 보냈으면 선명한 한 장, 아니면 1초마다 되보내기만 한다.
                         let Some(prev) = last_bgra.take() else {
                             continue;
                         };
-                        let sharp_due =
-                            last_pct < 100 && last_change.elapsed() >= Duration::from_millis(120);
+                        let sharp_due = (last_pct < 100
+                            || sharp_gen.load(Ordering::Acquire) != gen)
+                            && last_change.elapsed()
+                                >= Duration::from_millis(screen_quality::STILL_MS);
                         if !(sharp_due || last_sent.elapsed() >= Duration::from_millis(1000)) {
                             last_bgra = Some(prev);
                             continue;
@@ -554,9 +688,18 @@ impl ScreenSourceService {
                         if sharp_due {
                             scale_pct.store(100, Ordering::Relaxed);
                         }
-                        (prev, Some(false), true)
+                        (
+                            prev,
+                            Some(false),
+                            if sharp_due {
+                                Mode::Sharp
+                            } else {
+                                Mode::Keepalive
+                            },
+                        )
                     }
                 };
+                let force = matches!(mode, Mode::Sharp | Mode::Keepalive);
                 // 새로 읽은 장은 줄일 해상도(%)로, 되보내기·선명한 장은 100%로 만든다.
                 let use_pct = if force { 100 } else { pct };
                 let (dw, dh) = if use_pct >= 100 {
@@ -564,7 +707,14 @@ impl ScreenSourceService {
                 } else {
                     screen_perf::scaled_size(dst.0, dst.1, use_pct)
                 };
-                let rgb = codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh);
+                let rgb = match mode {
+                    // 앞서 보낸 선명한 JPEG를 그대로 다시 보내므로 변환이 필요 없다(압축 스레드가 없으면 건너뛴다).
+                    Mode::Keepalive => Vec::new(),
+                    Mode::Sharp => {
+                        codec::scale_to_rgb_smooth(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh)
+                    }
+                    _ => codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh),
+                };
                 last_bgra = Some(bgra);
                 last_pct = use_pct;
                 let cap_us = cap_t.elapsed().as_micros() as u64;
@@ -573,7 +723,8 @@ impl ScreenSourceService {
                     dims: (dw, dh),
                     cap_us,
                     changed,
-                    force,
+                    mode,
+                    gen,
                 };
                 last_sent = Instant::now();
                 match tx.try_send(st) {
@@ -639,9 +790,14 @@ impl ScreenSourceService {
             s.touched
                 .store(s.t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
         }
+        let in_ack = s.in_ack.clone();
         drop(g);
         for ev in &pass {
             self.backend.inject(ev);
+        }
+        // 넣기를 마친 묶음 번호를 알린다(커서 메시지가 실어 폰이 '입력 왕복'을 어림한다). 늦은 묶음도 번호는 올린다.
+        if let Some(sq) = seq {
+            in_ack.fetch_max(sq.saturating_add(1), Ordering::Release);
         }
     }
 
@@ -876,7 +1032,8 @@ mod tests {
         h.on_frame(DEV, t, Flags::control(), 1, &msg(t, v))
     }
     fn wait(mut f: impl FnMut() -> bool) {
-        let end = Instant::now() + Duration::from_secs(5);
+        // 느린 CI(맥·윈도, 디버그 빌드 + 시험 병렬)에서도 안 흔들리게 넉넉히.
+        let end = Instant::now() + Duration::from_secs(20);
         while !f() {
             assert!(Instant::now() < end, "시간 초과");
             std::thread::sleep(Duration::from_millis(10));
@@ -932,11 +1089,73 @@ mod tests {
         req["screen_ack"] = json!(true);
         send(&h, MsgType::ScreenStartRequest, req);
         assert_eq!(lock(&s.ctl)[0].1["screen_ack"], true);
-        wait(|| !lock(&s.data).is_empty());
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(lock(&s.data).len(), 1, "같은 장은 건너뛴다");
-        send(&h, MsgType::ScreenAck, json!({"session_id": SID, "seq": 0}));
+        // 첫 장(움직이는 중 화질) 뒤 같은 화면이 멎으면 선명한 한 장이 한 번 더 간다(4:4:4·높은 화질). 그 뒤로는 건너뛴다.
         wait(|| lock(&s.data).len() >= 2);
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(
+            lock(&s.data).len(),
+            2,
+            "멎은 뒤 선명한 한 장 뒤에는 같은 장을 건너뛴다"
+        );
+        let (first, sharp) = {
+            let d = lock(&s.data);
+            (
+                codec::unpack(&d[0]).unwrap().data.to_vec(),
+                codec::unpack(&d[1]).unwrap().data.to_vec(),
+            )
+        };
+        assert_ne!(first, sharp, "선명한 장은 다른 압축 값이다");
+        // 1초 유지 신호: 앞서 보낸 선명한 장을 그대로 다시 보낸다(압축하지 않고, 선명도가 오르내리지 않게).
+        send(&h, MsgType::ScreenAck, json!({"session_id": SID, "seq": 1}));
+        wait(|| lock(&s.data).len() >= 3);
+        let third = lock(&s.data)[2].clone();
+        assert_eq!(codec::unpack(&third).unwrap().data, &sharp[..]);
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn quality_step_is_negotiated_and_defaults_to_balanced() {
+        for (req, want) in [
+            (None, "balanced"),
+            (Some("fast"), "fast"),
+            (Some("sharp"), "sharp"),
+            (Some("balanced"), "balanced"),
+            (Some("???"), "balanced"),
+        ] {
+            let (h, _b, s) = rig(true, true);
+            let mut r = start_req(false);
+            if let Some(q) = req {
+                r["quality"] = json!(q);
+            }
+            send(&h, MsgType::ScreenStartRequest, r);
+            assert_eq!(lock(&s.ctl)[0].1["quality"], want, "{req:?}");
+            assert_eq!(lock(&s.ctl)[0].1["accept"], true);
+            h.0.stop_current("user");
+        }
+    }
+
+    #[test]
+    fn input_ack_number_is_reported_on_the_cursor_message() {
+        // 조작 묶음을 넣고 나면 커서 메시지에 그 묶음 번호(+1)가 `ia`로 실린다(폰의 '입력 왕복' 어림). 커서가 안 변해도 한 번 온다.
+        let (h, s) = cur_rig();
+        let mut req = start_req(true);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        wait(|| {
+            lock(&s.ctl)
+                .iter()
+                .any(|(t, _)| *t == MsgType::ScreenCursor)
+        });
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 41, "events": [{"k": "rel", "dx": 1, "dy": 0}]}),
+        );
+        wait(|| {
+            lock(&s.ctl)
+                .iter()
+                .any(|(t, v)| *t == MsgType::ScreenCursor && v["ia"] == 42)
+        });
         h.0.stop_current("user");
     }
 

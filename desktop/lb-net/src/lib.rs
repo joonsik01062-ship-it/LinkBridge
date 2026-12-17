@@ -32,6 +32,7 @@ pub mod schedule;
 pub mod screen_ack;
 pub mod screen_codec;
 pub mod screen_perf;
+pub mod screen_quality;
 pub mod screen_source;
 pub mod screen_viewer;
 pub mod snap;

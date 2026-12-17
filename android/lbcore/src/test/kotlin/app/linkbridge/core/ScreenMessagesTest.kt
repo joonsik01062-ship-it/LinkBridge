@@ -111,4 +111,24 @@ class ScreenMessagesTest {
         val old = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true}""".toByteArray())!!
         assertEquals(false, old.cursor); assertEquals(null, old.capture)
     }
+
+    @Test fun qualityStepIsOptionalInRequestAndAccept() {
+        val sid = ScreenMessages.newSessionId()
+        assertEquals(null, Json.parseObject(ScreenMessages.startRequest(sid, 1920, 1080, 60, true))["quality"])
+        val o = Json.parseObject(ScreenMessages.startRequest(sid, 2560, 1440, 60, true, quality = ScreenQuality.SHARP))
+        assertEquals(Json.Str("sharp"), o["quality"])
+        val a = ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true,"quality":"balanced"}""".toByteArray())!!
+        assertEquals("balanced", a.quality)
+        assertEquals(null, ScreenMessages.parseAccept("""{"session_id":"$sid","accept":true}""".toByteArray())!!.quality)
+    }
+
+    @Test fun qualityStepsNormalizeAndOrderSizes() {
+        assertEquals("balanced", ScreenQuality.normalize(null))
+        assertEquals("balanced", ScreenQuality.normalize("zzz"))
+        assertEquals("sharp", ScreenQuality.normalize("sharp"))
+        assertEquals(listOf("빠르게", "균형", "선명하게"), ScreenQuality.ids.map { ScreenQuality.label(it) })
+        assertTrue(ScreenQuality.ids.all { ScreenQuality.hint(it).isNotBlank() })
+        assertEquals(1920 to 1080, ScreenQuality.maxSize("balanced"))
+        assertTrue(ScreenQuality.maxSize("sharp").first > ScreenQuality.maxSize("fast").first)
+    }
 }

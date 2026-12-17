@@ -85,6 +85,8 @@ fn limit_send_buffer(tcp: &TcpStream) {
 }
 
 const FAST_SLICE: Duration = Duration::from_millis(2);
+/// 영상 한 장을 이 크기 조각으로 나눠 쓰고, 조각 사이마다 앞에 도착한 조작을 먼저 처리한다(규격 2.40.5).
+const WRITE_CHUNK: usize = 16 * 1024;
 /// 이벤트 기록 상한(오래된 것부터 버림).
 const MAX_EVENTS: usize = 256;
 const MAX_NOTICES: usize = 16;
@@ -928,6 +930,117 @@ impl FrameIo {
             .map_err(|_| End::Io)?;
         self.tls.write_all(&frame).map_err(|_| End::Io)?;
         Ok(rid)
+    }
+
+    /// 영상처럼 큰 데이터 프레임을 [`WRITE_CHUNK`] 조각으로 쓰면서, 조각 사이마다 이미 도착해 있는 **조작(INPUT_EVENT)·수신확인·시계 질문**만 먼저 처리한다
+    /// (큰 장 하나를 쓰는 동안 폰이 보낸 터치가 그 장이 끝날 때까지 읽히지 못하던 것을 줄인다; 규격 2.40.5). 답장이 필요한 프레임(PING 등)은 건드리지 않아
+    /// 프레임이 중간에 끼어들지 않는다. 처리한 프레임이 있으면 두 번째 값이 참(하트비트 갱신용).
+    fn send_raw_serving(
+        &mut self,
+        sh: &Shared,
+        t: MsgType,
+        flags: Flags,
+        body: &[u8],
+        dev: &str,
+        peer_id: [u8; 16],
+    ) -> Result<(u64, bool), End> {
+        let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
+        let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
+        self.tls
+            .sock()
+            .set_write_timeout(Some(self.timing.write))
+            .map_err(|_| End::Io)?;
+        let mut seen = false;
+        let mut chunks = frame.chunks(WRITE_CHUNK).peekable();
+        while let Some(c) = chunks.next() {
+            self.tls.write_all(c).map_err(|_| End::Io)?;
+            if chunks.peek().is_some() && self.serve_early(sh, dev, peer_id)? {
+                seen = true;
+            }
+        }
+        Ok((rid, seen))
+    }
+
+    /// 막히지 않고 읽을 수 있는 만큼 읽어 `rbuf`에 쌓는다. 읽은 것이 있으면 true.
+    fn fill_nonblocking(&mut self) -> Result<bool, End> {
+        self.tls.sock().set_nonblocking(true).map_err(|_| End::Io)?;
+        let mut got = false;
+        let mut res = Ok(());
+        let mut tmp = [0u8; 16 * 1024];
+        for _ in 0..4 {
+            match self.tls.read(&mut tmp) {
+                Ok(0) => {
+                    res = Err(End::Io);
+                    break;
+                }
+                Ok(n) => {
+                    if self.rbuf.len() + n > RBUF_CAP {
+                        res = Err(End::Proto(ErrorCode::FrameTooLarge));
+                        break;
+                    }
+                    if self.rbuf.is_empty() {
+                        self.frame_start = Some(Instant::now());
+                    }
+                    self.rbuf.extend_from_slice(&tmp[..n]);
+                    got = true;
+                    if n < tmp.len() {
+                        break;
+                    }
+                }
+                Err(e) if is_timeout(&e) => break,
+                Err(e) if is_cert_rejection(&e) => {
+                    res = Err(End::PeerRejected);
+                    break;
+                }
+                Err(_) => {
+                    res = Err(End::Io);
+                    break;
+                }
+            }
+        }
+        let back = self.tls.sock().set_nonblocking(false).map_err(|_| End::Io);
+        res?;
+        back?;
+        Ok(got)
+    }
+
+    /// 영상 쓰기 도중: 앞에 도착한 조작·수신확인·시계 질문 프레임을 (맨 앞부터 순서대로) 처리한다. 그 밖의 종류가 맨 앞에 오면 멈추고 본 루프에 맡긴다.
+    fn serve_early(&mut self, sh: &Shared, dev: &str, peer_id: [u8; 16]) -> Result<bool, End> {
+        let mut seen = self.fill_nonblocking()?;
+        for _ in 0..8 {
+            let Ok(h) = Header::decode(&self.rbuf) else {
+                break;
+            };
+            let Some(mt) = MsgType::from_u16(h.msg_type) else {
+                break;
+            };
+            if !matches!(
+                mt,
+                MsgType::InputEvent | MsgType::ScreenAck | MsgType::ScreenClockPing
+            ) || self.rbuf.len() < HEADER_LEN + h.length as usize
+            {
+                break;
+            }
+            let Got::Frame(h, payload) = self.try_extract(ConnState::Authenticated)? else {
+                break;
+            };
+            if h.sender_id != peer_id {
+                return Err(End::Proto(ErrorCode::AuthFailed));
+            }
+            // 이미 쓴 번호는 조용히 버린다(오류 답장은 영상 한가운데에 쓸 수 없다).
+            if !self.rid_accept(h.request_id) {
+                continue;
+            }
+            seen = true;
+            let Ok(msg) = Message::decode_frame(mt, h.flags, &payload) else {
+                continue;
+            };
+            let hd = lock(&sh.handler).clone();
+            if let Some(hd) = hd {
+                hd.on_frame(dev, mt, h.flags, h.request_id, &msg);
+            }
+        }
+        Ok(seen)
     }
 
     /// ERROR는 응답 비트를 켜고 `in_reply_to`를 담는다(대상 요청이 없으면 0, 규격 2.1.1).
@@ -2124,7 +2237,18 @@ fn session_main(
                     }
                 }
                 Cmd::SendData(mt, body) => {
-                    let r = io.send_raw(sh, mt, Flags::data(), &body);
+                    // 큰 영상 장은 조각으로 쓰며 조각 사이에 폰의 조작을 먼저 처리한다(입력이 장 하나가 끝날 때까지 기다리지 않게).
+                    let r = if mt == MsgType::ScreenData && body.len() > WRITE_CHUNK {
+                        io.send_raw_serving(sh, mt, Flags::data(), &body, &dev, peer_id)
+                            .map(|(rid, seen)| {
+                                if seen {
+                                    hb.on_rx(sh.now());
+                                }
+                                rid
+                            })
+                    } else {
+                        io.send_raw(sh, mt, Flags::data(), &body)
+                    };
                     // 0 아래로 내려가 거대한 값이 되지 않게 비교 교체로 줄인다.
                     let counter = if mt == MsgType::AudioData {
                         &sh.audio_pending
