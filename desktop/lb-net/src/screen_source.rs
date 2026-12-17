@@ -1549,6 +1549,79 @@ mod tests {
         h.0.stop_current("user");
     }
 
+    /// 바탕화면만 있을 때처럼 첫 장 뒤로는 계속 '안 바뀜'만 돌려주는 캡처기(DXGI 는 포인터만 움직인 프레임을 이렇게 알린다).
+    struct FrozenGrab(bool);
+    impl Grabber for FrozenGrab {
+        fn size(&self) -> (u32, u32) {
+            (320, 180)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            Some(vec![60u8; 320 * 180 * 4])
+        }
+        fn grab_changed(&mut self, _t: u32) -> GrabResult {
+            if std::mem::replace(&mut self.0, true) {
+                std::thread::sleep(Duration::from_millis(5));
+                GrabResult::Unchanged
+            } else {
+                GrabResult::New(vec![60u8; 320 * 180 * 4])
+            }
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+    }
+    struct FrozenBackend(CurBackend);
+    impl Backend for FrozenBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(FrozenGrab(false)), 1))
+        }
+        fn inject(&self, ev: &Value) {
+            self.0.inject(ev)
+        }
+        fn can_inject(&self) -> bool {
+            true
+        }
+        fn cursor(&self) -> Option<CursorSample> {
+            self.0.cursor()
+        }
+    }
+
+    /// 재발 방지(실기기 보고 "창을 닫으면 마우스가 고정"): 영상이 멎어도(그림이 안 바뀜) 커서 메시지는 영상과 상관없이 계속 가야 한다.
+    #[test]
+    fn cursor_keeps_flowing_while_video_is_frozen() {
+        let b = Arc::new(FakeBackend {
+            grabs: Arc::new(Mutex::new(0)),
+            injected: Mutex::new(vec![]),
+            inject_ok: true,
+            open_ok: true,
+            released: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(
+            Arc::new(FrozenBackend(CurBackend(b))),
+            s.clone(),
+            true,
+        ));
+        let mut req = start_req(false);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        let count = || {
+            lock(&s.ctl)
+                .iter()
+                .filter(|(t, _)| *t == MsgType::ScreenCursor)
+                .count()
+        };
+        wait(|| count() >= 3 && !lock(&s.data).is_empty());
+        std::thread::sleep(Duration::from_millis(300)); // 영상이 멎을 시간
+        let (c0, d0) = (count(), lock(&s.data).len());
+        wait(|| count() >= c0 + 5);
+        assert!(
+            lock(&s.data).len() <= d0 + 2,
+            "영상은 멎어 있어야 이 시험이 뜻이 있다"
+        );
+        h.0.stop_current("user");
+    }
+
     #[test]
     fn no_cursor_without_request_or_backend_support() {
         let (h, s) = cur_rig();

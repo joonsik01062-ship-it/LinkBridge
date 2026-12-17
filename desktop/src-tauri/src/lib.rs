@@ -1057,6 +1057,8 @@ fn shutdown_all(handle: &AppHandle) {
 }
 
 pub fn run() {
+    // 창을 닫아 트레이로 숨겨도 Windows 11 효율 모드(EcoQoS)로 느려지지 않게 한다.
+    lb_os::power::disable_throttle();
     let builder = tauri::Builder::default()
         // 같은 앱을 두 번 켜면 새로 뜨지 않고 기존 창을 보여 준다(포트·광고가 겹치지 않게 가장 먼저 등록).
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {

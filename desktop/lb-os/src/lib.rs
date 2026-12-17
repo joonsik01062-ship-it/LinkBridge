@@ -32,6 +32,8 @@ pub use audio::{
     start_loopback, to_f32, LoopFormat, Loopback, OnEnd, OnSamples, SampleKind, AUDIO_SUPPORTED,
 };
 
+/// 창이 숨겨져도 느려지지 않게: 전원 제한(EcoQoS) 끄기·세션 중 타이머 1ms·우선순위.
+pub mod power;
 /// 지킴이·상태 기능용 전원·잠금·프로세스(Windows만 동작).
 mod sys;
 /// 집중 모드의 운영체제 알림 끄기·되돌리기(HKCU 토스트 설정, Windows만).

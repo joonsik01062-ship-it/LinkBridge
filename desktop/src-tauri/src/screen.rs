@@ -93,7 +93,8 @@ impl OsBackend {
 }
 
 #[cfg(windows)]
-struct WinGrab(lb_os::Capturer);
+/// 캡처기와, 세션 동안 쥐는 속도 손잡이(창이 숨겨져도 느려지지 않게; 세션이 끝나 이 값이 버려지면 되돌린다).
+struct WinGrab(lb_os::Capturer, #[allow(dead_code)] lb_os::power::Boost);
 
 #[cfg(windows)]
 impl Grabber for WinGrab {
@@ -127,7 +128,7 @@ impl Backend for OsBackend {
         if let Ok(mut m) = self.mon.lock() {
             *m = (s.left, s.top, s.right - s.left, s.bottom - s.top);
         }
-        Ok((Box::new(WinGrab(cap)), 1))
+        Ok((Box::new(WinGrab(cap, lb_os::power::boost())), 1))
     }
 
     fn can_inject(&self) -> bool {
