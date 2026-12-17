@@ -234,4 +234,13 @@ class FutureTouchTest {
         assertEquals(FtDir.RIGHT, FtMotion.direction(1f, 0f, 0, 0, false))
         assertEquals(FtDir.UP, FtMotion.direction(0f, -1f, 0, 0, false))
     }
+
+    @Test
+    fun `링을 쓰는 동안 keepAlive 를 부르면 1분 무조작 잠김이 늦춰지고 잠금은 풀리지 않는다`() {
+        val e = engine() // 해제 시각 2ms
+        e.keepAlive(50_000)
+        assertTrue(e.tick(50_000 + 59_000).isEmpty()); assertFalse(e.locked)
+        e.tick(50_000 + 61_000); assertTrue(e.locked)
+        e.keepAlive(200_000); assertTrue(e.locked) // 잠겨 있으면 keepAlive 로 풀리지 않는다
+    }
 }

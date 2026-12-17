@@ -305,6 +305,9 @@ class FtEngine(slopPx: Float = 16f) {
         return listOf(FtOut.LockChanged(false, "해제"), FtOut.Haptic(false))
     }
 
+    /** 터치패드 밖(링 조작 등)에서 폰을 쓰고 있다는 표시: 잠금이 풀린 동안만 '한동안 안 만져서 잠김' 타이머를 늦춘다. 잠금을 풀지는 않는다. */
+    fun keepAlive(tMs: Long) { if (enabled && !locked) lastTouchT = tMs }
+
     fun calibrate(): List<FtOut> { tilt.calibrate(); return listOf(FtOut.ConfigChanged("기울기 기준을 지금 자세로 맞췄어요")) }
 
     /** 화면을 떠날 때 등: 잠그고 진행 중이던 제스처를 버린다. */

@@ -43,6 +43,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     var host: Host? = null
 
+    /** 링이 열리거나 닫힐 때(true=열림). 화면은 열릴 때 눌려 있던 끌기·공중 마우스를 놓아 입력이 새지 않게 한다. */
+    var onOpenChanged: ((Boolean) -> Unit)? = null
+    /** 링을 쓰는 동안(열기·항목 누르기·돌리기) 불린다. 미래 터치의 '한동안 안 만져서 잠김' 타이머를 늦추는 데 쓴다. */
+    var onActivity: (() -> Unit)? = null
+
     /** true 면 기능 버튼을 오른쪽 가운데에 두고 링을 왼쪽으로 펼친다(왼손용). 기본은 왼쪽. */
     var rightSide: Boolean = false
         set(v) { if (field != v) { field = v; edgeInset = 0f; relayoutGeometry(); requestApplyInsets() } }
@@ -52,7 +57,13 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     /** 처음(1단계) 목록과, 묶음 안에 들어와 있을 때 그 묶음(2단계). 링은 2단계까지만 있다. */
     private var rootItems: List<DialAction> = emptyList()
     private var group: DialAction.Group? = null
+    /** 열기·들어가기·뒤로·닫기 상태와 단계별 보던 위치(순수 모델, 시험 대상). */
+    private val nav = RingNav()
     private val legendPrefs by lazy { context.getSharedPreferences("dial_ui", Context.MODE_PRIVATE) }
+    /** 즐겨찾기 아이디(항목을 길게 누르면 켜고 끈다). 각 단계 맨 앞에 놓인다. */
+    private var favs: Set<String> = emptySet()
+    /** 일회성 동작(복사·붙여넣기 등) 뒤에도 링을 닫지 않기(기능 버튼을 길게 눌러 켜고 끈다). */
+    private var keepAfterAction = false
     private val itemViews = ArrayList<TextView>()
     private val d = resources.displayMetrics.density
     private fun dp(v: Float) = v * d
@@ -68,6 +79,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         background = circle(0xE61565C0.toInt(), 0x66FFFFFF)
         elevation = dp(4f)
         setOnClickListener { toggle() }
+        setOnLongClickListener { toggleKeepAfter(); true }
     }
     private val hintView = TextView(ctx).apply {
         text = "손가락으로 링을\n돌려 보세요"; setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; visibility = View.GONE
@@ -137,11 +149,37 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     /** 처음(1단계) 항목 목록을 바꾼다(거르기는 부르는 쪽이 [DialModel.resolve] 로 미리 한다). 묶음 안에 있었다면 처음으로 돌아온다. */
     fun setItems(list: List<DialAction>) {
-        rootItems = list; group = null
-        showLevel(list)
+        favs = legendPrefs.getStringSet("favs", emptySet())?.toSet() ?: emptySet()
+        keepAfterAction = legendPrefs.getBoolean("keep_after_action", false)
+        rootItems = list
+        // 목록을 다시 받아도 보던 묶음은 그대로 둔다(있으면 새 목록의 같은 아이디 묶음으로 바꿔 쥔다).
+        val gid = group?.id
+        val ng = gid?.let { id -> list.firstOrNull { it.id == id } as? DialAction.Group }
+        group = ng
+        if (ng != null) { showLevel(levelOf(ng), offsetTo = offset) } else showLevel(levelOf(null), offsetTo = nav.offsetOf(null))
     }
 
-    private fun showLevel(list: List<DialAction>, keepOffset: Boolean = false) {
+    /** 한 단계에 보일 항목: 묶음 안이면 맨 앞에 [위로], 즐겨찾기는 그 뒤 맨 앞. */
+    private fun levelOf(g: DialAction.Group?): List<DialAction> =
+        DialModel.orderFavorites(if (g == null) rootItems else listOf<DialAction>(DialAction.Back()) + g.children(), favs)
+
+    private fun toggleKeepAfter() {
+        keepAfterAction = !keepAfterAction
+        legendPrefs.edit().putBoolean("keep_after_action", keepAfterAction).apply()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        android.widget.Toast.makeText(context, if (keepAfterAction) "동작 후에도 링을 열어 둬요 (기능 버튼 길게 눌러 끄기)" else "동작 후 링이 닫혀요 (기능 버튼 길게 눌러 열어 두기)", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun toggleFavorite(a: DialAction) {
+        if (a is DialAction.Back) return
+        favs = DialModel.toggleFav(favs, a.id)
+        legendPrefs.edit().putStringSet("favs", favs).apply()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        android.widget.Toast.makeText(context, a.label().replace("\n", " ") + if (a.id in favs) " — 즐겨찾기: 이 단계 맨 앞에 둬요 (길게 누르면 해제)" else " — 즐겨찾기 해제", android.widget.Toast.LENGTH_SHORT).show()
+        showLevel(levelOf(group), offsetTo = 0f)
+    }
+
+    private fun showLevel(list: List<DialAction>, offsetTo: Float = 0f) {
         itemViews.forEach { removeView(it) }
         itemViews.clear()
         items = list
@@ -154,11 +192,12 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
                 isClickable = true; isFocusable = true; contentDescription = a.desc; visibility = View.GONE
                 elevation = dp(3f)
                 setOnClickListener { click(a) }
+                setOnLongClickListener { toggleFavorite(a); true }
             }
             itemViews.add(tv)
             addView(tv, LayoutParams(itemPx, itemPx))
         }
-        if (!keepOffset) offset = 0f
+        offset = DialModel.wrapOffset(offsetTo, list.size)
         crumbView.text = group?.let { "‹ " + it.label().replace("\n", " ") } ?: ""
         crumbView.visibility = if (group != null && open) View.VISIBLE else View.GONE
         refresh()
@@ -167,24 +206,25 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     /** 묶음 안으로 들어간다: 링이 그 묶음의 항목(맨 앞에 [위로])으로 바뀐다. */
     private fun enter(g: DialAction.Group) {
+        val start = nav.enter(g.id, offset) // 1단계의 보던 위치는 기억해 둔다
         group = g
-        offset = 0f
-        showLevel(listOf<DialAction>(DialAction.Back()) + g.children())
+        showLevel(levelOf(g), offsetTo = start)
         hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
     }
 
+    /** 위로 나온다: 1단계는 들어가기 전에 보던 위치 그대로(맨 앞으로 튕기지 않는다). */
     private fun leaveGroup() {
+        val back = nav.back(offset)
         group = null
-        offset = 0f
-        showLevel(rootItems)
+        showLevel(levelOf(null), offsetTo = back)
     }
 
     /** 항목 글자·켜짐 표시를 다시 그린다. 묶음 안이면 그 묶음의 항목이 바뀌었는지(예: 미래 터치를 켜면 세부 항목이 생김)도 다시 읽는다. */
     fun refresh() {
         val g = group
         if (g != null && itemViews.isNotEmpty()) {
-            val fresh = listOf<DialAction>(DialAction.Back()) + g.children()
-            if (fresh.map { it.id } != items.map { it.id }) { showLevel(fresh, keepOffset = true); return }
+            val fresh = levelOf(g)
+            if (fresh.map { it.id } != items.map { it.id }) { showLevel(fresh, offsetTo = offset); return }
             items = fresh
         }
         for (i in items.indices) {
@@ -229,7 +269,13 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     private fun openMenu() {
         if (items.isEmpty()) return
+        // 방금 닫은 것이면 그 묶음·위치로 다시 연다(실수로 닫았을 때 두 번 열면 직전 단계).
+        val again = nav.open(SystemClock.uptimeMillis()) { id -> rootItems.any { it.id == id && it is DialAction.Group } }
+        val g = again?.let { id -> rootItems.firstOrNull { it.id == id } as? DialAction.Group }
+        group = g
         open = true
+        showLevel(levelOf(g), offsetTo = nav.offsetOf(again))
+        onOpenChanged?.invoke(true); onActivity?.invoke()
         fab.contentDescription = "기능 메뉴 접기"; fab.text = LABEL_OPEN; fab.alpha = 1f
         hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -239,12 +285,14 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     fun close() {
         if (!open) return
-        open = false; dragging = false
         spin?.cancel()
+        nav.close(SystemClock.uptimeMillis(), offset)
+        open = false; dragging = false
         fab.contentDescription = "기능 메뉴 열기"; fab.text = LABEL_CLOSED; fab.alpha = 0.78f
         hintView.visibility = View.GONE; crumbView.visibility = View.GONE; legendView.visibility = View.GONE
-        if (group != null) { group = null; offset = 0f; showLevel(rootItems) }
+        if (group != null) { group = null; showLevel(levelOf(null), offsetTo = nav.offsetOf(null)) }
         animateProgress(0f)
+        onOpenChanged?.invoke(false)
     }
 
     private fun animateProgress(to: Float) {
@@ -262,17 +310,20 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun click(a: DialAction) {
         if (!open) return
         performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        when (a) {
-            is DialAction.Group -> { enter(a); return }
-            is DialAction.Back -> { leaveGroup(); return }
-            is DialAction.Disabled -> {
+        onActivity?.invoke()
+        val outcome = RingNav.outcome(a, keepAfterAction)
+        when (outcome) {
+            ClickOutcome.ENTER_GROUP -> { enter(a as DialAction.Group); return }
+            ClickOutcome.BACK -> { leaveGroup(); return }
+            ClickOutcome.EXPLAIN -> {
                 // 못 쓰는 항목: 이유를 말해 준다(조용히 무시하지 않는다).
-                android.widget.Toast.makeText(context, a.label().replace("\n", " ") + " — 지금은 쓸 수 없어요 (" + a.reason + "). " + a.desc, android.widget.Toast.LENGTH_LONG).show()
+                val d = a as DialAction.Disabled
+                android.widget.Toast.makeText(context, d.label().replace("\n", " ") + " — 지금은 쓸 수 없어요 (" + d.reason + "). " + d.desc, android.widget.Toast.LENGTH_LONG).show()
                 return
             }
-            else -> {}
+            ClickOutcome.RUN_CLOSE -> close()
+            ClickOutcome.RUN_STAY -> {}
         }
-        if (!a.keepOpen) close()
         when (a) {
             is DialAction.Keys -> host?.onKeys(a.keys)
             is DialAction.Toggle -> a.onToggle()
@@ -280,7 +331,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             is DialAction.Open -> host?.onOpen(a.className)
             else -> {}
         }
-        refresh()
+        if (outcome == ClickOutcome.RUN_STAY) refresh() // 값이 바뀐 것을 같은 단계에서 바로 보여 준다
     }
 
     // ───────── 배치 ─────────
@@ -382,7 +433,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_MOVE -> if (maybeBeginDrag(e)) rotateTo(e)
             MotionEvent.ACTION_UP -> {
                 if (dragging) endDrag()
-                else close() // 링 밖(빈 곳)을 눌렀다 뗐다.
+                else {
+                    // 링 밖(빈 곳)을 짧게 눌렀다 뗐을 때만 닫는다. 띠의 빈틈을 누르거나, 돌릴 수 없는 목록에서 끌었다 놓은 것은 닫지 않는다.
+                    val onBand = DialModel.onRingBand(e.x, e.y, cx, cy, radius, itemPx.toFloat(), dp(7f), step, rightSide)
+                    if (DialModel.tapOutsideCloses(hypot(e.x - downX, e.y - downY), slop, onBand)) close()
+                }
             }
             MotionEvent.ACTION_CANCEL -> if (dragging) endDrag()
         }
@@ -405,6 +460,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         lastMoveAt = now
         vel = 0.6f * vel + 0.4f * (dOff / dt)
         val tick = floor(offset).toInt()
+        onActivity?.invoke()
         if (tick != lastTickItem) { lastTickItem = tick; performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
         updatePositions()
     }
@@ -418,7 +474,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             duration = 320; interpolator = DecelerateInterpolator()
             addUpdateListener { offset = it.animatedValue as Float; updatePositions() }
             addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: Animator) { offset = DialModel.wrapOffset(offset, items.size); updatePositions() }
+                override fun onAnimationEnd(a: Animator) { offset = DialModel.wrapOffset(offset, items.size); nav.remember(offset); updatePositions() }
             })
             start()
         }
@@ -437,6 +493,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             "• 초록 원 = 켜져 있음. 회색 원 = 지금은 못 써요(누르면 이유가 나와요).\n" +
             "• 항목이 더 있으면 링 위에서 원을 그리듯 끌어 돌려 보세요.\n" +
             "• 노트북 화면 보기에서 손동작: 한 번 탭 = 클릭, 빠르게 두 번 탭 = 더블클릭, 길게 누르기 = 오른쪽 클릭, 한 손가락 끌기 = 드래그, 두 손가락 위아래 = 스크롤.\n" +
+            "• 켜고 끄는 항목·값 바꾸기 항목은 눌러도 링이 그대로 있어요. 복사·붙여넣기처럼 한 번 하는 동작은 누르면 닫히고, 20초 안에 [기능]을 다시 누르면 보던 단계로 돌아와요.\n" +
+            "• 항목을 길게 누르면 즐겨찾기(그 단계 맨 앞). [기능] 버튼을 길게 누르면 동작 후에도 링을 열어 둬요.\n" +
             "• 링 밖을 누르거나 [접기]를 누르면 닫혀요.\n(눌러서 닫기)"
 
         /** [className] 화면의 `companion` 에 `intent(Context, String)` 이 있고 매니페스트에 등록돼 있는지(없으면 항목을 숨긴다). */

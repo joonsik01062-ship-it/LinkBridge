@@ -49,7 +49,10 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         if (!on) UniInput.userStop(ctx)
     }
     override fun uniActive() = UniInput.ui.phase == UniInput.Phase.ACTIVE
-    override fun uniStop() { UniInput.userStop(ctx) }
+    override fun uniStop() {
+        if (UniInput.ui.phase != UniInput.Phase.ACTIVE) { android.widget.Toast.makeText(ctx, "지금은 노트북이 이 폰을 조작하고 있지 않아요.", android.widget.Toast.LENGTH_SHORT).show(); return }
+        UniInput.userStop(ctx)
+    }
     override fun uniConsentPending() = UniInput.ui.phase == UniInput.Phase.CONSENT
     override fun uniConsent(allow: Boolean) { UniInput.consent(ctx, if (allow) UniInput.ACT_ALLOW else UniInput.ACT_DENY) }
 
@@ -60,7 +63,10 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         if (!on) ScreenSource.userStop()
     }
     override fun shareActive() = ScreenSource.active
-    override fun shareStop() { ScreenSource.userStop() }
+    override fun shareStop() {
+        if (!ScreenSource.active) { android.widget.Toast.makeText(ctx, "지금은 내 폰 화면을 보여 주고 있지 않아요.", android.widget.Toast.LENGTH_SHORT).show(); return }
+        ScreenSource.userStop()
+    }
 
     override fun a11yMissing() = (UniInputPrefs.enabled(ctx) || ScreenSourcePrefs.enabled(ctx)) && !UrlReaderService.isEnabled(ctx)
     override fun openA11y() { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
