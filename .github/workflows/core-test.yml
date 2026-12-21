@@ -38,6 +38,23 @@ jobs:
         working-directory: desktop
       - run: cargo test -p lb-net
         working-directory: desktop
+  desktop-windows-clippy:
+    # 윈도 전용 코드(lb-os 의 창·입력·화면 구현, 노트북 앱)는 리눅스 러너가 컴파일하지 않는다.
+    # 윈도 러너에서 clippy 를 -D warnings 로 돌려 경고·타입 오류를 잡는다(docs/CI-윈도-점검.md).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup toolchain install stable --profile minimal -c clippy
+      - uses: actions/cache@v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-winclippy-${{ runner.os }}-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: cargo-winclippy-${{ runner.os }}-
+      - run: cargo clippy -p lb-os -p linkbridge-desktop --all-targets -- -D warnings
+        working-directory: desktop
   firebase-rules:
     # firebase/database.rules.json 에뮬레이터 시험(시험 20개). 에뮬레이터는 Java가 필요하다.
     runs-on: ubuntu-latest

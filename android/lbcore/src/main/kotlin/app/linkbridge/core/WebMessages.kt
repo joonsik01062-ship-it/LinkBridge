@@ -162,7 +162,7 @@ object WebMessages {
         TabsReply(
             str(o, "req") ?: return null, str(o, "status") ?: return null, str(o, "message"), bool(o, "enabled"), bool(o, "extension"), tabs,
             str(o, "why").orEmpty(), bool(o, "dedicated"), parseBackends(o["backends"] as? Json.Obj),
-            cleanDetail(str(o, "why_detail")), str(o, "dedicated_mode").orEmpty().take(16),
+            detailWithStep(str(o, "why"), str(o, "why_detail"), str(o, "why_step")), str(o, "dedicated_mode").orEmpty().take(16),
         )
     }.getOrNull()
 
@@ -185,9 +185,21 @@ object WebMessages {
         Result(
             str(o, "req") ?: return null, cmd, str(o, "status") ?: return null, str(o, "message"), bool(o, "enabled"), bool(o, "extension"),
             snap, newTab, shot, str(o, "why").orEmpty(), bool(o, "dedicated"),
-            cleanDetail(str(o, "why_detail")), str(o, "dedicated_mode").orEmpty().take(16),
+            detailWithStep(str(o, "why"), str(o, "why_detail"), str(o, "why_step")), str(o, "dedicated_mode").orEmpty().take(16),
         )
     }.getOrNull()
+
+    /**
+     * 전용 창을 여는 중(`cdp_starting`)이면 노트북이 보낸 진행 단계(`why_step`, 예 "2/4")를 "2/4단계"로 이유 문장 앞에 붙인다
+     * (옛 노트북은 단계를 보내지 않는다: 그대로). 형식이 `숫자/숫자`가 아니면 무시한다.
+     */
+    fun detailWithStep(why: String?, detail: String?, step: String?): String {
+        val d = cleanDetail(detail)
+        if (why != "cdp_starting") return d
+        val st = step.orEmpty().trim()
+        if (!Regex("""\d{1,2}/\d{1,2}""").matches(st)) return d
+        return if (d.isEmpty()) "${st}단계" else "${st}단계 · $d"
+    }
 
     /** 노트북이 보낸 이유 문장을 화면용으로: 줄바꿈·제어문자를 없애고 200자까지. */
     fun cleanDetail(d: String?): String = d.orEmpty().filter { !it.isISOControl() }.trim().take(200)

@@ -59,6 +59,13 @@ impl Toasts {
 
 impl NotifyEvents for Toasts {
     fn show(&self, n: Incoming) {
+        let _ = self.try_show(n);
+    }
+}
+
+impl Toasts {
+    /// 토스트 창을 띄운다. 창을 만들었으면 `true`, 못 만들었으면 `false`(한 번만 알리는 안내가 실패를 알아채게).
+    pub fn try_show(&self, n: Incoming) -> bool {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let label = format!("toast-{id}");
         let title = if n.app_only {
@@ -107,11 +114,13 @@ impl NotifyEvents for Toasts {
                         p.toasts.place();
                     }
                 });
+                true
             }
             Err(_) => {
                 if let Ok(mut live) = self.live.lock() {
                     live.retain(|l| *l != label);
                 }
+                false
             }
         }
     }

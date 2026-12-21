@@ -52,6 +52,7 @@ impl LayoutBackend for OsLayout {
                 exe: w.exe,
                 minimized: w.minimized,
                 rect: Some(px(w.rect)),
+                elevated: w.elevated_known.then_some(w.elevated),
             })
             .collect()
     }

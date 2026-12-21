@@ -152,6 +152,10 @@ impl Router {
             "no_browser" => {
                 json!({"status":"cdp_no_browser","message":"노트북에서 크롬이나 엣지를 찾지 못했어요."})
             }
+            // 여는 도중 노트북에서 [전용 창 닫기]를 눌러 중단했다.
+            "stopped" | "off" => {
+                json!({"status":"cdp_failed","message":"전용 창 여는 것이 중단됐어요. 다시 열려면 [전용 창에서 열기]를 눌러 주세요."})
+            }
             _ => json!({"status":"cdp_failed","message":v.error}),
         }))
     }

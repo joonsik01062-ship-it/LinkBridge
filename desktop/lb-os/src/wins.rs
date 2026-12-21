@@ -13,8 +13,10 @@ pub struct WinInfo {
     pub exe: String,
     pub rect: Rect,
     pub minimized: bool,
-    /// 관리자 권한으로 도는 창인가. 알 수 없으면 `false`.
+    /// 관리자 권한으로 도는 창인가. 프로세스 토큰을 읽어 **확인된 경우만** `true`(알 수 없으면 `false`: 그때는 `elevated_known` 도 `false`).
     pub elevated: bool,
+    /// `elevated` 를 실제로 읽어 알아냈는가. `false` 면 `elevated` 값은 추측이므로 폰에 알리지 않는다.
+    pub elevated_known: bool,
 }
 
 /// 모니터 하나의 작업 영역(작업 표시줄을 뺀 영역).
@@ -199,6 +201,21 @@ mod imp {
         fn GetCurrentProcessId() -> u32;
         fn GetCurrentThreadId() -> u32;
     }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> i32;
+        fn GetTokenInformation(
+            token: Handle,
+            class: u32,
+            info: *mut c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+    }
+    #[repr(C)]
+    struct TokenElevation {
+        elevated: u32,
+    }
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmGetWindowAttribute(h: Hwnd, attr: u32, out: *mut c_void, size: u32) -> i32;
@@ -218,6 +235,8 @@ mod imp {
     const SW_RESTORE: i32 = 9;
     const SWP_NOACTIVATE: u32 = 0x0010;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const TOKEN_QUERY: u32 = 0x0008;
+    const TOKEN_ELEVATION_CLASS: u32 = 20;
     const MONITORINFOF_PRIMARY: u32 = 1;
     /// 한 번에 모으는 창 수의 안전 상한.
     const MAX_ENUM: usize = 400;
@@ -317,6 +336,37 @@ mod imp {
         }
     }
 
+    /// 그 프로세스의 토큰이 상승(관리자)인가. 프로세스나 토큰을 못 열면 `None`(`grab_win::foreground_is_elevated` 와 같은 방식).
+    fn process_elevated(pid: u32) -> Option<bool> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: 지역 변수 포인터만 넘기고, 연 핸들은 모두 닫는다.
+        unsafe {
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if p.is_null() {
+                return None;
+            }
+            let mut tok: Handle = std::ptr::null_mut();
+            if OpenProcessToken(p, TOKEN_QUERY, &mut tok) == 0 {
+                CloseHandle(p);
+                return None;
+            }
+            let mut e = TokenElevation { elevated: 0 };
+            let mut ret = 0u32;
+            let ok = GetTokenInformation(
+                tok,
+                TOKEN_ELEVATION_CLASS,
+                &mut e as *mut TokenElevation as *mut c_void,
+                std::mem::size_of::<TokenElevation>() as u32,
+                &mut ret,
+            );
+            CloseHandle(tok);
+            CloseHandle(p);
+            (ok != 0).then_some(e.elevated != 0)
+        }
+    }
+
     fn cloaked(h: Hwnd) -> bool {
         let mut v: u32 = 0;
         // SAFETY: 4바이트 지역 변수에 쓴다.
@@ -388,13 +438,15 @@ mod imp {
         } else {
             to_rect(wr)
         };
+        let el = process_elevated(pid);
         c.out.push(WinInfo {
             id: h as usize as u64,
             title,
             exe: exe_of(pid),
             rect,
             minimized,
-            elevated: false,
+            elevated: el == Some(true),
+            elevated_known: el.is_some(),
         });
         1
     }

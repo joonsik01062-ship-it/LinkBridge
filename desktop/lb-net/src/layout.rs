@@ -63,6 +63,45 @@ pub struct WinEntry {
     pub minimized: bool,
     /// 창의 화면 위치(가상 데스크톱 픽셀). 모르면 `None`(목록에 `rect`를 싣지 않는다).
     pub rect: Option<PxRect>,
+    /// 관리자 권한 창인가. 실제로 읽어 알아낸 경우만 `Some`(모르면 `None`: 목록에 `elevated` 를 싣지 않는다 — 거짓으로 알리지 않는다).
+    pub elevated: Option<bool>,
+}
+
+/// 폰이 닫지 못하게 막는 창인가(목록에 `closable:false` 로 표시하고 `close` 도 거절한다).
+/// LinkBridge 자신·바탕화면·작업 표시줄은 목록에서 이미 빠져 있고, 여기서는 작업 관리자·프로세스 도구·보안 도구를 막는다.
+/// 실행 파일 이름(소문자) 또는 창 제목(윈도 보안 앱은 `applicationframehost.exe` 안에서 떠서 제목으로 본다)으로 알아본다.
+pub fn close_protected(exe: &str, title: &str) -> bool {
+    const EXES: &[&str] = &[
+        "taskmgr.exe",
+        "procexp.exe",
+        "procexp64.exe",
+        "procmon.exe",
+        "procmon64.exe",
+        "securityhealthui.exe",
+        "securityhealthsystray.exe",
+        "msascui.exe",
+        "windowsdefender.exe",
+        "mbam.exe",
+        "avastui.exe",
+        "avgui.exe",
+    ];
+    const TITLES: &[&str] = &[
+        "task manager",
+        "작업 관리자",
+        "windows security",
+        "windows 보안",
+    ];
+    let exe = exe.to_ascii_lowercase();
+    if EXES.contains(&exe.as_str()) {
+        return true;
+    }
+    let t = title.trim().to_lowercase();
+    // 제목이 정확히 그 이름이거나 "<이름> - …" 꼴일 때만(제목 일부에 우연히 들어간 글자로 막지 않는다)
+    TITLES.iter().any(|n| {
+        t == *n
+            || t.strip_prefix(n)
+                .is_some_and(|r| r.starts_with(" -") || r.starts_with(" –") || r.starts_with(" ("))
+    })
 }
 
 /// 모니터 하나(작업 영역).
@@ -394,6 +433,13 @@ impl LayoutService {
                 if let Some(r) = w.rect {
                     o["rect"] = json!([r.left, r.top, r.right, r.bottom]);
                 }
+                // 선택 필드(옛 폰은 무시): 읽어 알아낸 경우만 싣는다 / 닫기를 막는 창만 `closable:false`
+                if let Some(e) = w.elevated {
+                    o["elevated"] = e.into();
+                }
+                if close_protected(&w.exe, &w.title) {
+                    o["closable"] = false.into();
+                }
                 o
             })
             .collect();
@@ -418,20 +464,35 @@ impl LayoutService {
         if !known_ok {
             return self.fail(device, MsgType::LayoutResult, rid, "list_first");
         }
-        let done = match act {
-            "focus" => self.backend.focus(id),
-            "close" => self.backend.close(id),
-            _ => self.backend.minimize(id),
-        };
+        // 닫기는 지금 그 창이 보호 대상(작업 관리자·보안 도구)이면 거절한다(목록을 받은 뒤 제목이 바뀌었어도 지금 값으로 본다).
+        let mut blocked = false;
+        if act == "close" {
+            blocked = self
+                .backend
+                .windows()
+                .iter()
+                .any(|w| w.id == id && close_protected(&w.exe, &w.title));
+        }
+        let done = !blocked
+            && match act {
+                "focus" => self.backend.focus(id),
+                "close" => self.backend.close(id),
+                _ => self.backend.minimize(id),
+            };
         let item_status = if done { "placed" } else { "failed" };
-        self.send(
-            device,
-            MsgType::LayoutResult,
-            json!({"request_id": rid, "ok": true, "kind": "window", "action": act,
+        let mut item = json!({"slot": 0, "window_id": id.to_string(), "status": item_status});
+        if blocked {
+            item["reason"] = "protected".into();
+        }
+        let mut reply = json!({"request_id": rid, "ok": true, "kind": "window", "action": act,
                    "placed": if done {1} else {0},
-                   "items": [{"slot": 0, "window_id": id.to_string(), "status": item_status}],
-                   "adjusted": [], "minimized": [], "minimize_failed": 0}),
-        );
+                   "items": [item],
+                   "adjusted": [], "minimized": [], "minimize_failed": 0});
+        if act == "close" && done {
+            // 닫아 달라고 "요청만" 보냈다: 저장 확인 등으로 안 닫힐 수 있으니 폰은 잠시 뒤 목록을 다시 불러 확인한다.
+            reply["requested"] = true.into();
+        }
+        self.send(device, MsgType::LayoutResult, reply);
     }
 
     fn handle_apply(self: &Arc<Self>, device: &str, v: &Value) {

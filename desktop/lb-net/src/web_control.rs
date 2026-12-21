@@ -256,6 +256,10 @@ pub struct WebView {
     pub dedicated_detail: String,
     /// 전용 창이 떠 있을 때 `normal`(창 있음)·`headless`(창 없는 모드), 아니면 빈 문자열.
     pub dedicated_mode: String,
+    /// 전용 창을 여는 중일 때의 진행 단계 `n/4`(모르면 빈 문자열).
+    pub dedicated_step: String,
+    /// 직전 프로필을 못 써서 새 프로필로 바뀌었다(사이트에 다시 로그인해야 한다).
+    pub dedicated_profile_changed: bool,
 }
 
 pub struct WebControlService {
@@ -577,6 +581,8 @@ impl WebControlService {
                 .unwrap_or_default(),
             dedicated_detail: cdp_detail(&st),
             dedicated_mode: st.cdp.as_ref().map_or("", |c| c.mode).to_string(),
+            dedicated_step: st.cdp.as_ref().map(cdp_step).unwrap_or_default(),
+            dedicated_profile_changed: st.cdp.as_ref().is_some_and(|c| c.profile_changed),
             browsers: st.browsers,
             why: why.to_string(),
         }
@@ -731,6 +737,15 @@ impl WebControlService {
     }
 }
 
+/// 여는 중일 때의 진행 단계 문자열 `n/4`(여는 중이 아니거나 모르면 빈 문자열).
+pub fn cdp_step(c: &CdpView) -> String {
+    if c.state == "starting" && c.step > 0 && c.steps >= c.step {
+        format!("{}/{}", c.step, c.steps)
+    } else {
+        String::new()
+    }
+}
+
 /// 전용 창의 구체적 이유(실패 사유) 또는 진행 안내(재시도 중). 한 문장, 200자까지.
 fn cdp_detail(st: &BridgeStatus) -> String {
     let Some(c) = st.cdp.as_ref() else {
@@ -757,6 +772,18 @@ fn decorate(m: &mut Value, why: &str, st: &BridgeStatus) {
         let d = cdp_detail(st);
         if !d.is_empty() {
             m["why_detail"] = d.into();
+        }
+    }
+    // 여는 중이면 진행 단계 `n/4`, 새 프로필로 바뀌었으면 알림(모두 선택 필드: 옛 폰은 무시한다)
+    if let Some(c) = st.cdp.as_ref() {
+        if why == "cdp_starting" {
+            let s = cdp_step(c);
+            if !s.is_empty() {
+                m["why_step"] = s.into();
+            }
+        }
+        if c.profile_changed {
+            m["profile_changed"] = true.into();
         }
     }
     if let Some(c) = st.cdp.as_ref().filter(|c| !c.mode.is_empty()) {
@@ -1310,6 +1337,9 @@ mod tests {
                 error: String::new(),
                 note: String::new(),
                 mode: "",
+                step: 0,
+                steps: 0,
+                profile_changed: false,
             });
             st
         };
@@ -1394,6 +1424,9 @@ mod tests {
                 error: error.into(),
                 note: note.into(),
                 mode,
+                step: if state == "starting" { 2 } else { 0 },
+                steps: if state == "starting" { 4 } else { 0 },
+                profile_changed: state == "running",
             });
             st
         };
@@ -1415,6 +1448,8 @@ mod tests {
         let mut m = json!({});
         decorate(&mut m, "cdp_starting", &st);
         assert_eq!(m["why_detail"], "새 프로필로 다시 여는 중이에요.");
+        assert_eq!(m["why_step"], "2/4");
+        assert!(m.get("profile_changed").is_none());
         // 다른 이유에는 붙이지 않는다
         let mut m = json!({});
         decorate(&mut m, "no_tab", &with("failed", "x", "", ""));
@@ -1425,6 +1460,9 @@ mod tests {
         decorate(&mut m, "", &st);
         assert_eq!(m["dedicated_mode"], "headless");
         assert!(m.get("why_detail").is_none());
+        // 새 프로필로 바뀐 뒤 떠 있으면 알림, 단계는 안 붙는다
+        assert_eq!(m["profile_changed"], true);
+        assert!(m.get("why_step").is_none());
         // 아주 긴 이유는 잘린다
         let long = "가".repeat(500);
         let st = with("failed", &long, "", "");
