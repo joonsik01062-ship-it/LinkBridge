@@ -48,6 +48,7 @@ impl Fake {
                             right: 100 * i as i32 + 400,
                             bottom: 450,
                         }),
+                        elevated: None,
                     })
                     .collect(),
             ),
@@ -452,6 +453,7 @@ fn unknown_window_is_refused() {
         exe: "n.exe".into(),
         minimized: false,
         rect: None,
+        elevated: None,
     });
     let slots = json!([
         {"x":0,"y":0,"w":5000,"h":10000,"window_id":"99"},
@@ -661,4 +663,76 @@ fn window_close_needs_known_id_and_is_gated() {
     );
     assert_eq!(cap.last().1["error"], "disabled");
     assert_eq!(lock(&f.closed).len(), 1);
+}
+
+/// 작업 관리자·보안 도구는 목록에 `closable:false` 로 표시되고 `close` 도 거절된다. `elevated` 는 아는 창에만 싣는다(모르면 생략).
+#[test]
+fn protected_windows_are_marked_unclosable_and_close_is_refused() {
+    let (svc, f, cap, _) = rig(1, true);
+    {
+        let mut w = lock(&f.wins);
+        w.push(WinEntry {
+            id: 50,
+            title: "작업 관리자".into(),
+            exe: "taskmgr.exe".into(),
+            minimized: false,
+            rect: None,
+            elevated: Some(true),
+        });
+        w.push(WinEntry {
+            id: 51,
+            title: "Windows Security".into(),
+            exe: "applicationframehost.exe".into(),
+            minimized: false,
+            rect: None,
+            elevated: Some(false),
+        });
+    }
+    send(&svc, MsgType::LayoutListRequest, json!({"request_id": "l"}));
+    let v = cap.last().1;
+    let wins = v["windows"].as_array().unwrap();
+    let by = |id: &str| wins.iter().find(|w| w["id"] == id).unwrap();
+    // 일반 창: closable·elevated 둘 다 없다(옛 목록과 같은 모양)
+    assert!(by("1").get("closable").is_none() && by("1").get("elevated").is_none());
+    assert_eq!(by("50")["closable"], false);
+    assert_eq!(by("50")["elevated"], true);
+    assert_eq!(by("51")["closable"], false);
+    assert_eq!(by("51")["elevated"], false);
+    // 보호 창 닫기는 거절(OS 에 보내지 않는다), 일반 창은 요청만 보냈다고 알린다
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"c","action":"close","window_id":"50"}),
+    );
+    let v = cap.last().1;
+    assert_eq!(v["items"][0]["status"], "failed");
+    assert_eq!(v["items"][0]["reason"], "protected");
+    assert_eq!(v["placed"], 0);
+    assert!(lock(&f.closed).is_empty());
+    send(
+        &svc,
+        MsgType::LayoutApply,
+        json!({"request_id":"d","action":"close","window_id":"1"}),
+    );
+    let v = cap.last().1;
+    assert_eq!(v["items"][0]["status"], "placed");
+    assert_eq!(v["requested"], true);
+    assert_eq!(*lock(&f.closed), vec![1]);
+}
+
+#[test]
+fn close_protection_matches_exact_names_not_substrings() {
+    use crate::layout::close_protected;
+    assert!(close_protected("TaskMgr.exe", ""));
+    assert!(close_protected("x.exe", "Task Manager"));
+    assert!(close_protected("x.exe", "Windows 보안"));
+    assert!(close_protected(
+        "x.exe",
+        "Windows Security - 바이러스 및 위협 방지"
+    ));
+    assert!(!close_protected(
+        "notepad.exe",
+        "task manager 사용법.txt - 메모장"
+    ));
+    assert!(!close_protected("notepad.exe", "메모"));
 }

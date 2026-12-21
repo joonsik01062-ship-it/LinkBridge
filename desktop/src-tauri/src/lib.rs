@@ -871,14 +871,18 @@ fn hide_hint_once(handle: &AppHandle) {
     if p.link.settings().hide_hint_shown {
         return;
     }
-    p.link.update_settings(|s| s.hide_hint_shown = true);
-    use lb_net::notify_mirror::NotifyEvents;
+    // 안내를 만드는 중이면(토스트가 뜨기 전에 또 숨겼다) 하나 더 띄우지 않는다.
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let t = p.toasts.clone();
-    // 창 만들기는 이벤트 루프를 막지 않게 따로 한다.
+    let handle = handle.clone();
+    // 창 만들기는 이벤트 루프를 막지 않게 따로 한다. "봤다"는 표시는 토스트가 실제로 뜬 뒤에만 저장한다(실패하면 다음에 다시 알린다).
     let _ = std::thread::Builder::new()
         .name("lb-hide-hint".into())
         .spawn(move || {
-            t.show(lb_net::notify_mirror::Incoming {
+            let shown = t.try_show(lb_net::notify_mirror::Incoming {
                 device_id: String::new(),
                 app_name: "LinkBridge".into(),
                 title: "계속 켜져 있어요".into(),
@@ -886,6 +890,12 @@ fn hide_hint_once(handle: &AppHandle) {
                     .into(),
                 app_only: false,
             });
+            if shown {
+                if let Some(p) = handle.try_state::<PairApp>() {
+                    p.link.update_settings(|s| s.hide_hint_shown = true);
+                }
+            }
+            BUSY.store(false, Ordering::SeqCst);
         });
 }
 
@@ -911,6 +921,7 @@ fn tray_text(
     starting: bool,
     error: Option<&str>,
     status: Option<&LinkStatus>,
+    controlling: bool,
 ) -> String {
     if !enabled {
         return "상시 연결이 꺼져 있어요".into();
@@ -937,7 +948,9 @@ fn tray_text(
         .iter()
         .filter(|p| p.state == LinkState::Connected)
         .count();
-    if n > 0 {
+    if n > 0 && controlling {
+        format!("폰 {n}대 연결됨 · 폰 조종 중")
+    } else if n > 0 {
         format!("폰 {n}대 연결됨")
     } else {
         "폰을 찾는 중이에요".into()
@@ -1345,6 +1358,7 @@ pub fn run() {
                                     p.link.starting.load(Ordering::SeqCst),
                                     err.as_deref(),
                                     st.as_ref(),
+                                    p.screen.view().active,
                                 );
                                 if text != last {
                                     let _ = status_item.set_text(&text);
@@ -1801,10 +1815,10 @@ mod tests {
     #[test]
     fn tray_text_explains_waiting_and_failure() {
         assert_eq!(
-            tray_text(false, false, None, None),
+            tray_text(false, false, None, None, false),
             "상시 연결이 꺼져 있어요"
         );
-        assert!(tray_text(true, true, None, None).starts_with("시작하는 중"));
-        assert!(tray_text(true, false, Some("x"), None).contains("다시 시도"));
+        assert!(tray_text(true, true, None, None, false).starts_with("시작하는 중"));
+        assert!(tray_text(true, false, Some("x"), None, false).contains("다시 시도"));
     }
 }

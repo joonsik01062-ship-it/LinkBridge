@@ -227,6 +227,14 @@ class WebMessagesTest {
         val tabs = WebMessages.parseTabs("""{"req":"a","status":"loading","enabled":true,"extension":false,"why":"cdp_starting","why_detail":"새 프로필로 다시 여는 중이에요.","tabs":[]}""".toByteArray())!!
         val s = WebMessages.statusText(tabs.status, tabs.message, tabs.why, tabs.whyDetail)
         assertTrue(s.contains("여는 중") && s.contains("(새 프로필로 다시 여는 중이에요.)"), s)
+        // 진행 단계(why_step)는 "2/4단계"로 앞에 붙는다. 잘못된 형식·옛 노트북(없음)은 그대로
+        val st2 = WebMessages.parseTabs("""{"req":"a","status":"loading","enabled":true,"extension":false,"why":"cdp_starting","why_detail":"새 프로필로 다시 여는 중이에요.","why_step":"2/4","tabs":[]}""".toByteArray())!!
+        val s2 = WebMessages.statusText(st2.status, st2.message, st2.why, st2.whyDetail)
+        assertTrue(s2.contains("(2/4단계 · 새 프로필로 다시 여는 중이에요.)"), s2)
+        val st3 = WebMessages.parseTabs("""{"req":"a","status":"loading","enabled":true,"extension":false,"why":"cdp_starting","why_step":"1/4","tabs":[]}""".toByteArray())!!
+        assertTrue(WebMessages.statusText(st3.status, st3.message, st3.why, st3.whyDetail).contains("(1/4단계)"))
+        assertEquals("", WebMessages.detailWithStep("cdp_starting", null, "<b>x</b>"))
+        assertEquals("", WebMessages.detailWithStep("no_tab", null, "2/4"))
         // 다른 이유 코드에는 상세를 붙이지 않는다
         assertEquals(WebMessages.whyText("no_tab"), WebMessages.whyTextWith("no_tab", "아무 말"))
         // 제어문자·긴 문장은 정리한다

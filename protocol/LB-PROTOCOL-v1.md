@@ -480,6 +480,7 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 - **탭 번호 이름 공간**: `tab_id`·`window_id`는 `(슬롯 << 32) | 지역번호`인 정수(2^53 미만). 슬롯 1~254는 확장 인스턴스, 255는 전용 창. 폰은 번호를 **불투명한 값**으로 다루어 그대로 되돌려 보낸다(그래서 크롬·엣지에 같은 지역 번호가 있어도 섞이지 않고, 명령은 그 탭이 속한 길로만 간다). 슬롯은 노트북 앱이 켜져 있는 동안 바뀌지 않는다.
 - 탭 항목의 `browser`(`edge`·`chrome`·`brave`·`opera`·`vivaldi`·`dedicated`), `browser_name`(화면에 보일 이름: "Edge", 같은 브라우저가 둘이면 "Edge 1"·"Edge 2", 전용 창은 "전용 창 (Edge)"), `backend`(`ext`·`cdp`). 옛 노트북은 보내지 않는다(폰은 `ext`로 본다).
 - **`why`(이유 코드, 실패일 때만)**: `switch_off`(허용 스위치 꺼짐) · `browser_closed`(브라우저가 꺼져 있음) · `ext_never`(브라우저는 켜져 있는데 확장이 한 번도 연결되지 않음 = 설치 안 함·꺼 둠) · `ext_lost`(연결됐다가 끊김) · `ext_no_token`(확장이 암호 없이 옴) · `ext_bad_token`(확장의 암호가 다름) · `browser_slow` · `no_tab` · `page_changed` · `page_loading` · `protected_page` · `no_site_permission` · `cdp_off`(웹 조작 허용 꺼짐으로 전용 창을 못 씀) · `cdp_starting`(전용 창을 자동으로 여는 중) · `cdp_no_browser`(크롬·엣지를 못 찾음) · `cdp_failed`. 모르는 코드는 무시하고 `status`로 안내한다. 연결 진단은 노트북이 한다(최근 5분 안에 틀린 암호로 온 요청이 있으면 `ext_bad_token`, 암호 없이 온 요청이면 `ext_no_token`, 브라우저 프로세스 유무는 윈도에서만 확인).
+- **전용 창 여는 진행·프로필 알림(선택 필드, 하위 호환)**: 노트북은 전용 창을 띄우는 동안 락을 쥐지 않고(최대 약 105초) 진행한다. `why:"cdp_starting"` 응답에 `why_step`(문자열 `"n/m"`, 예 `"2/4"`: 지금 몇 번째 방법을 시도 중인가)이 붙을 수 있고, 폰은 "여는 중이에요 (2/4단계 · …)"처럼 보인다. 노트북에서 [전용 창 닫기]를 누르면 진행 중 시도가 끊긴다. 직전 프로필을 못 써서 새 프로필로 열렸으면 응답에 `profile_changed:true`가 붙는다(사이트에 다시 로그인해야 함; 옛 프로필은 직전 것 하나까지 보존). 모르는 폰은 무시한다.
 - `dedicated`(전용 창이 열려 있음), `backends`: `{ext: [{browser, name, connected}], cdp: "off"|"stopped"|"running"|"no_browser"|"failed", cdp_allowed}`.
 - 추가 명령 `open_dedicated`(`tab_id` 없음, `args.url` 선택, http·https): 전용 창을 (필요하면) 띄워 새 탭을 연다. 결과 `data.tab_id`. 띄우는 데 8초 넘게 걸리면 `loading`으로 답하고, 폰이 다시 보낸다. `click`의 `args.trusted`(불리언, 선택): 브라우저가 만든 진짜 마우스 클릭(확장은 사용자가 확장 설정에서 디버거 권한을 허용한 경우만, 아니면 `no_extension_permission`; 전용 창은 항상 진짜 클릭).
 - 추가 `status`: `cdp_off` · `cdp_no_browser` · `cdp_failed`.
@@ -568,10 +569,12 @@ files 항목: `file_index`(정수, 0부터 순서대로), `name`(문자열, 5.7 
 | 메시지 | 본문 |
 |---|---|
 | LAYOUT_LIST_REQUEST (0x0603) | `request_id` |
-| LAYOUT_LIST (0x0604) | `request_id`, `ok`. 성공이면 `monitors`(`[{index, primary, w, h}]`: 작업 영역 크기 픽셀, 주 모니터가 0번), `windows`(`[{id, title, exe, minimized}]`: `id`는 **10진수 문자열**, `title` 120자까지, `exe` 소문자 파일 이름, 위에 있는 창부터, 최대 60개), `truncated`(60개를 넘어 잘렸는가). 실패면 `error` |
+| LAYOUT_LIST (0x0604) | `request_id`, `ok`. 성공이면 `monitors`(`[{index, primary, w, h}]`: 작업 영역 크기 픽셀, 주 모니터가 0번), `windows`(`[{id, title, exe, minimized}]`: `id`는 **10진수 문자열**, `title` 120자까지, `exe` 소문자 파일 이름, 위에 있는 창부터, 최대 60개), `truncated`(60개를 넘어 잘렸는가). 창 항목의 **선택 필드**(옛 폰은 무시): `elevated`(불리언, 프로세스 토큰을 읽어 알아낸 창에만 싣는다 — 모르면 생략하며 거짓으로 채우지 않는다), `closable:false`(작업 관리자·프로세스 도구·보안 도구는 닫기에서 제외; 일반 창은 생략). 실패면 `error` |
 | LAYOUT_APPLY (0x0605) | `request_id`, `monitor`(모니터 `index`), `slots`(1~12개, `[{x, y, w, h, window_id}]`: `x,y,w,h`는 작업 영역 기준 **0~10000 정규화**, `window_id`는 목록의 `id` 또는 `null` = 칸 비움), `minimize_rest`(불리언: 칸에 넣지 않은 나머지 창을 최소화) |
 | LAYOUT_RESULT (0x0606) | `request_id`, `ok`. `kind`=`apply`면 `placed`(옮긴 창 수), `items`(`[{slot, window_id, status, reason, adjusted}]`: `status` = `ok`·`failed`·`empty`; `reason`은 `unknown_window`(직전 목록에 없던 번호)·`closed`(그사이 닫힘)·`denied`(관리자 권한 창·응답 없는 창 등 OS가 거절)), `adjusted`(최소 크기로 키운 칸 번호들), `minimized`(최소화한 창 id들), `minimize_failed`, `undo_id`(되돌릴 것이 없으면 `null`). `kind`=`undo`면 `restored`, `failed`. 실패면 `error` |
 | LAYOUT_UNDO (0x0607) | `request_id`, `undo_id` |
+
+**창 닫기(`action:"close"`)**: 응답 `placed:1`·`requested:true`는 닫아 달라는 **요청(WM_CLOSE)을 보냈다**는 뜻일 뿐이다(저장 확인 등으로 안 닫힐 수 있다). 폰은 잠시(약 1초) 뒤 `LAYOUT_LIST_REQUEST`로 목록을 다시 받아 그 `id`가 사라졌는지로 닫혔는지 확인한다. 보호 창을 닫으려 하면 `items[0].status:"failed"`, `reason:"protected"`(OS에 보내지 않음).
 
 **오류 코드(`error`)**: `unsupported`(이 OS 미지원), `disabled`(노트북의 "폰이 화면 보기·조작 허용" 스위치가 꺼짐), `rate_limited`(분당 30회 초과), `invalid`(형식 오류), `too_many_slots`(12개 초과), `out_of_range`(좌표가 0~10000 밖·크기 0), `duplicate_window`(같은 창을 두 칸에), `overlap`(칸이 서로 겹침: 0.3% 오차까지 허용), `bad_monitor`, `list_first`(10분 안에 받은 목록이 없음), `busy`(앞선 배치가 진행 중), `no_undo`(되돌릴 정보가 없거나 이미 씀).
 

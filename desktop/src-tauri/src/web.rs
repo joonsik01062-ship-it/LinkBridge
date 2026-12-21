@@ -85,6 +85,10 @@ pub struct WebState {
     pub dedicated_detail: String,
     /// 떠 있을 때 `normal`(창 있음) · `headless`(창 없는 모드).
     pub dedicated_mode: String,
+    /// 여는 중일 때의 진행 단계 `n/4`(없으면 빈 문자열).
+    pub dedicated_step: String,
+    /// 직전 프로필을 못 써서 새 프로필로 바뀌었다(사이트에 다시 로그인해야 한다).
+    pub dedicated_profile_changed: bool,
     pub cdp_enabled: bool,
     /// 연결 안 될 때의 이유 코드(규격 2.10 `why`), 연결돼 있으면 빈 문자열.
     pub why: String,
@@ -107,6 +111,8 @@ pub fn web_state(app: tauri::State<PairApp>) -> WebState {
         dedicated_browser: v.dedicated_browser,
         dedicated_detail: v.dedicated_detail,
         dedicated_mode: v.dedicated_mode,
+        dedicated_step: v.dedicated_step,
+        dedicated_profile_changed: v.dedicated_profile_changed,
         cdp_enabled: app.web_cdp.allowed(),
         why: v.why,
         ext_folder: ext_dir_of(&app).display().to_string(),

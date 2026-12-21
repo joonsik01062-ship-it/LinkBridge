@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tungstenite::protocol::WebSocketConfig;
@@ -596,6 +596,24 @@ struct Running {
     conn: Option<Conn>,
 }
 
+/// 그 프로필 폴더를 지금 브라우저가 쓰고 있는가(쓰고 있으면 지우지 않는다):
+/// 남은 `DevToolsActivePort` 의 포트가 열려 있거나, 유닉스의 `SingletonLock`, 윈도의 잠긴 `lockfile` 이 있을 때.
+fn profile_in_use(dir: &Path) -> bool {
+    if let Some((port, _)) = std::fs::read_to_string(dir.join("DevToolsActivePort"))
+        .ok()
+        .and_then(|c| parse_devtools_active_port(&c))
+    {
+        if port_alive(port) {
+            return true;
+        }
+    }
+    if std::fs::symlink_metadata(dir.join("SingletonLock")).is_ok() {
+        return true;
+    }
+    let lf = dir.join("lockfile");
+    lf.exists() && std::fs::OpenOptions::new().append(true).open(&lf).is_err()
+}
+
 /// 127.0.0.1 의 그 포트가 아직 열려 있는가(이어 쓰는 브라우저가 살아 있는지).
 fn port_alive(port: u16) -> bool {
     let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
@@ -615,6 +633,8 @@ pub enum CdpError {
     NotAllowed,
     NoBrowser,
     Failed(String),
+    /// 여는 도중 [`CdpBackend::stop`] 이 불러 중단했다(실패가 아니다: 이유 문장을 남기지 않는다).
+    Cancelled,
 }
 
 /// 화면·폰에 알릴 상태.
@@ -630,6 +650,12 @@ pub struct CdpView {
     pub note: String,
     /// 떠 있을 때 `normal`(창 있음) · `headless`(창 없는 모드), 아니면 빈 문자열.
     pub mode: &'static str,
+    /// 띄우는 중일 때의 진행 단계(1부터; 0이면 아직 모르거나 띄우는 중이 아님). 선택 필드: 옛 상대는 모른다.
+    pub step: u8,
+    /// 띄우는 중일 때 시도할 수 있는 전체 단계 수(예: 4), 모르면 0.
+    pub steps: u8,
+    /// 직전 프로필을 못 써서 새 프로필로 바뀌었다(사이트에 다시 로그인해야 한다).
+    pub profile_changed: bool,
 }
 
 /// 전용 창 하나를 관리한다(한 번에 한 개).
@@ -643,8 +669,17 @@ pub struct CdpBackend {
     /// 전용 창을 화면에 보이게 해 둔 상태(띄우면 항상 화면 밖에서 시작한다).
     visible: AtomicBool,
     st: Mutex<State>,
-    /// 띄우는 동안의 진행 안내(`st`는 그동안 잠겨 있으니 따로 둔다).
+    /// 띄우는 동안의 진행 안내.
     note: Mutex<String>,
+    /// 띄우기 중단 세대: [`stop`](Self::stop) 이 올린다. 띄우던 쪽은 시작할 때의 값과 다르면 즉시 그만두고 띄운 것을 닫는다.
+    cancel_gen: AtomicU64,
+    /// 띄우기를 한 번에 하나만 하게 하는 문(`st` 는 띄우는 동안 잠그지 않는다: 상태 확인·명령·닫기가 막히지 않게).
+    launch_gate: Mutex<()>,
+    /// 진행 단계(1부터)·전체 단계 수.
+    step: AtomicU8,
+    steps: AtomicU8,
+    /// 직전 프로필 대신 새 프로필로 열렸다.
+    profile_changed: AtomicBool,
     /// 시험용: 브라우저 경로를 정해 주고 인자를 더한다(제품은 쓰지 않는다).
     exe_override: Option<PathBuf>,
     extra_args: Vec<String>,
@@ -660,6 +695,11 @@ impl CdpBackend {
             visible: AtomicBool::new(false),
             st: Mutex::new(State::default()),
             note: Mutex::new(String::new()),
+            cancel_gen: AtomicU64::new(0),
+            launch_gate: Mutex::new(()),
+            step: AtomicU8::new(0),
+            steps: AtomicU8::new(0),
+            profile_changed: AtomicBool::new(false),
             exe_override: None,
             extra_args: Vec::new(),
         }
@@ -729,6 +769,9 @@ impl CdpBackend {
                 error: String::new(),
                 note: lock(&self.note).clone(),
                 mode: "",
+                step: self.step.load(Ordering::Relaxed),
+                steps: self.steps.load(Ordering::Relaxed),
+                profile_changed: self.profile_changed.load(Ordering::Relaxed),
             };
         }
         let mut g = lock(&self.st);
@@ -748,6 +791,9 @@ impl CdpBackend {
             error,
             note: String::new(),
             mode: g.run.as_ref().map_or("", |r| r.mode),
+            step: 0,
+            steps: 0,
+            profile_changed: self.profile_changed.load(Ordering::Relaxed) && g.run.is_some(),
         }
     }
 
@@ -769,25 +815,52 @@ impl CdpBackend {
         if !self.allowed() {
             return Err(CdpError::NotAllowed);
         }
-        let mut g = lock(&self.st);
-        reap(&mut g);
-        // 여는 요청(폰의 명시 요청·노트북 버튼·허용 재토글)만 여기까지 온다: 자동 재오픈 금지를 푼다.
-        self.auto_off.store(false, Ordering::Relaxed);
-        if g.run.is_some() {
-            return Ok(());
+        {
+            let mut g = lock(&self.st);
+            reap(&mut g);
+            // 여는 요청(폰의 명시 요청·노트북 버튼·허용 재토글)만 여기까지 온다: 자동 재오픈 금지를 푼다.
+            self.auto_off.store(false, Ordering::Relaxed);
+            if g.run.is_some() {
+                return Ok(());
+            }
         }
-        match self.launch() {
+        // 오래 걸리는 띄우기는 `st` 락 밖에서 한다(최대 약 105초): 그동안 view·run·stop·창 보이기가 막히지 않는다.
+        // 띄우기끼리만 이 문에서 줄을 선다.
+        let _gate = lock(&self.launch_gate);
+        {
+            let mut g = lock(&self.st);
+            reap(&mut g);
+            if g.run.is_some() {
+                return Ok(());
+            }
+        }
+        let my_gen = self.cancel_gen.load(Ordering::SeqCst);
+        let out = self.launch(my_gen);
+        self.step.store(0, Ordering::Relaxed);
+        self.steps.store(0, Ordering::Relaxed);
+        let mut g = lock(&self.st);
+        match out {
             Ok(r) => {
+                if self.cancelled(my_gen) || g.run.is_some() {
+                    drop(g);
+                    shutdown(r);
+                    return Err(CdpError::Cancelled);
+                }
                 g.run = Some(r);
                 g.last_err = None;
                 self.visible.store(false, Ordering::Relaxed);
                 Ok(())
             }
+            Err(CdpError::Cancelled) => Err(CdpError::Cancelled),
             Err(e) => {
                 g.last_err = Some(e.clone());
                 Err(e)
             }
         }
+    }
+
+    fn cancelled(&self, my_gen: u64) -> bool {
+        self.cancel_gen.load(Ordering::SeqCst) != my_gen
     }
 
     /// 전용 창을 화면에 보이게/숨기게 한다. 떠 있지 않으면 `tab_not_found` 응답. 성공하면 [`window_visible`](Self::window_visible)이 따라간다.
@@ -817,6 +890,8 @@ impl CdpBackend {
 
     /// 띄운 브라우저를 닫는다. 안 떠 있으면 아무 일도 안 한다.
     pub fn stop(&self) {
+        // 띄우는 중이면 그 시도를 끊는다(띄우던 쪽이 곧 알아채고 띄운 것을 닫는다).
+        self.cancel_gen.fetch_add(1, Ordering::SeqCst);
         let mut g = lock(&self.st);
         if let Some(r) = g.run.take() {
             shutdown(r);
@@ -906,35 +981,60 @@ impl CdpBackend {
         None
     }
 
-    /// 지금 쓰는 프로필 외의 번호 붙은 오래된 폴더를 지운다(잠겨 있으면 못 지우고 넘어간다).
-    fn clean_profiles(&self, keep: &Path) {
-        for (_, p) in numbered_profiles(&self.profile_dir) {
-            if p != keep {
-                let _ = std::fs::remove_dir_all(&p);
+    /// 오래된 번호 붙은 프로필 폴더를 지운다. 전용 창에 로그인해 둔 세션이 한꺼번에 사라지지 않게
+    /// 방금 성공한 프로필(`keep`)·직전에 쓰던 프로필(`prev`)과, 번호 순으로 성공한 것 바로 아래 하나는 남기고,
+    /// 지금 브라우저가 쓰고 있어 잠긴 폴더는 건드리지 않는다.
+    fn clean_profiles(&self, keep: &Path, prev: &Path) {
+        let list = numbered_profiles(&self.profile_dir);
+        let pos = list.iter().position(|(_, p)| p == keep);
+        // 번호 큰 것부터: 성공한 것과 그 다음 하나(성공한 것이 번호 없는 기본 프로필이면 가장 큰 둘).
+        let (from, to) = pos.map_or((0, 2), |i| (i, i + 2));
+        for (idx, (_, p)) in list.iter().enumerate() {
+            let protected = (from..to).contains(&idx) || p == keep || p == prev;
+            if !protected && !profile_in_use(p) {
+                let _ = std::fs::remove_dir_all(p);
             }
         }
     }
 
     /// 전용 브라우저를 띄운다. 이전에 남은 브라우저가 있으면 이어 쓰고, 안 되면 차례로 다른 방법을 시도한다:
     /// 같은 브라우저(지금 프로필) → 새 프로필 → 다른 브라우저 → 창 없는 모드. 모두 실패하면 시도마다의 이유를 한 문장으로 돌려준다.
-    fn launch(&self) -> Result<Running, CdpError> {
+    /// `my_gen` 이 바뀌면(stop 이 불렀다) 바로 그만두고 [`CdpError::Cancelled`] 를 돌려준다.
+    fn launch(&self, my_gen: u64) -> Result<Running, CdpError> {
         self.set_note("");
+        self.step.store(0, Ordering::Relaxed);
         let exes = self.browsers()?;
+        let plan = launch_plan(exes.len());
+        self.steps
+            .store(plan.len().min(255) as u8, Ordering::Relaxed);
+        if self.cancelled(my_gen) {
+            return Err(CdpError::Cancelled);
+        }
         if let Some(r) = self.try_reuse() {
             return Ok(r);
+        }
+        if self.cancelled(my_gen) {
+            return Err(CdpError::Cancelled);
         }
         // 지난번에 잘 됐던(가장 큰 번호의) 프로필이 있으면 그것부터, 없으면 기본 프로필.
         let preferred = numbered_profiles(&self.profile_dir)
             .into_iter()
             .next()
             .map_or_else(|| self.profile_dir.clone(), |(_, p)| p);
+        // 로그인해 둔 세션이 있을 만한(이미 있는) 프로필인가: 그것을 못 쓰게 되면 사용자에게 알린다.
+        let preferred_existed = preferred.is_dir();
         let t0 = Instant::now();
         let mut log: Vec<String> = Vec::new();
-        for (i, s) in launch_plan(exes.len()).into_iter().enumerate() {
+        for (i, s) in plan.into_iter().enumerate() {
+            if self.cancelled(my_gen) {
+                self.set_note("");
+                return Err(CdpError::Cancelled);
+            }
             if i > 0 && t0.elapsed() > LAUNCH_BUDGET {
                 log.push("시간이 너무 걸려 그만 시도".into());
                 break;
             }
+            self.step.store((i + 1).min(255) as u8, Ordering::Relaxed);
             let exe = &exes[s.exe.min(exes.len() - 1)];
             let kind = kind_of_path(exe);
             let profile = if s.new_profile {
@@ -955,10 +1055,23 @@ impl CdpBackend {
                 };
                 self.set_note(&what);
             }
-            match self.attempt(exe, &profile, s.headless) {
+            let tried = self.attempt(exe, &profile, s.headless, my_gen);
+            if self.cancelled(my_gen) {
+                if let Ok(r) = tried {
+                    shutdown(r);
+                }
+                if s.new_profile {
+                    let _ = std::fs::remove_dir_all(&profile);
+                }
+                self.set_note("");
+                return Err(CdpError::Cancelled);
+            }
+            match tried {
                 Ok(r) => {
                     self.set_note("");
-                    self.clean_profiles(&profile);
+                    self.profile_changed
+                        .store(preferred_existed && profile != preferred, Ordering::Relaxed);
+                    self.clean_profiles(&profile, &preferred);
                     return Ok(r);
                 }
                 Err(why) => {
@@ -977,7 +1090,13 @@ impl CdpBackend {
     }
 
     /// 브라우저를 한 번 띄워 본다. 실패하면 이유(짧은 문장, 경로 없음).
-    fn attempt(&self, exe: &Path, profile: &Path, headless: bool) -> Result<Running, String> {
+    fn attempt(
+        &self,
+        exe: &Path,
+        profile: &Path,
+        headless: bool,
+        my_gen: u64,
+    ) -> Result<Running, String> {
         std::fs::create_dir_all(profile).map_err(|_| "프로필 폴더를 못 만듦".to_string())?;
         let port_file = profile.join("DevToolsActivePort");
         let _ = std::fs::remove_file(&port_file);
@@ -1013,6 +1132,11 @@ impl CdpBackend {
                 .and_then(|c| parse_devtools_active_port(&c))
             {
                 break p;
+            }
+            if self.cancelled(my_gen) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("취소됨".to_string());
             }
             if Instant::now() >= end {
                 let _ = child.kill();
@@ -1934,7 +2058,7 @@ mod tests {
                 let p =
                     std::env::temp_dir().join(format!("lb-fake-browser-{}.sh", std::process::id()));
                 let body = r#"#!/bin/sh
-dir=""; port=""; stop=""; log=""; need=""; failbase=""; failall=""; headless=""
+dir=""; port=""; stop=""; log=""; need=""; failbase=""; failall=""; headless=""; hang=""
 for a in "$@"; do
   case "$a" in
     --user-data-dir=*) dir="${a#--user-data-dir=}";;
@@ -1943,12 +2067,17 @@ for a in "$@"; do
     --fake-log=*) log="${a#--fake-log=}";;
     --fake-need-headless) need=1;;
     --fake-fail-all) failall=1;;
+    --fake-hang-file=*) hang="${a#--fake-hang-file=}";;
     --fake-fail-basename=*) failbase="${a#--fake-fail-basename=}";;
     --headless=new) headless=1;;
   esac
 done
 [ -n "$log" ] && echo "$(basename "$dir") h=${headless:-0}" >> "$log"
 [ -n "$failall" ] && exit 7
+if [ -n "$hang" ] && [ -f "$hang" ]; then
+  while [ -f "$hang" ]; do sleep 0.1; done
+  exit 0
+fi
 [ -n "$need" ] && [ -z "$headless" ] && exit 3
 [ -n "$failbase" ] && [ "$(basename "$dir")" = "$failbase" ] && exit 0
 printf '%s\n/devtools/browser/fake\n' "$port" > "$dir/DevToolsActivePort"
@@ -2108,6 +2237,7 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
         assert_eq!(v.state, "running");
         assert_eq!(v.mode, "normal");
         assert_eq!(e.log(), vec!["cdp-profile h=0", "cdp-profile-1 h=0"]);
+        assert!(v.profile_changed, "기본 프로필 대신 새 프로필로 열렸다");
         b.stop();
         assert!(
             e.dir.join("cdp-profile-1").is_dir(),
@@ -2120,6 +2250,126 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
         let b2 = e.backend(srv2.port, &["--fake-fail-basename=cdp-profile"]);
         fake::start_retrying(&b2, &e).expect("start 2");
         assert_eq!(e.log(), vec!["cdp-profile-1 h=0"]);
+        b2.stop();
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 띄우기가 느려도(여기서는 브라우저가 준비 신호를 안 줌) 상태 확인·명령·닫기는 즉시 돌아오고, 닫으면 진행 중 시도가 끊긴다. 취소한 뒤 새로 열기는 정상.
+    #[cfg(unix)]
+    #[test]
+    fn slow_launch_never_blocks_view_run_or_stop_and_stop_cancels_it() {
+        let e = fake::env("slow");
+        let hang = e.dir.join("hang");
+        std::fs::write(&hang, "x").unwrap();
+        let srv = fake::serve(e.stop.clone());
+        let b = Arc::new(e.backend(srv.port, &[&format!("--fake-hang-file={}", hang.display())]));
+        b.start_async();
+        assert!(b.starting());
+        // 첫 시도가 시작해 단계가 보일 때까지(느린 CI 에서도 넉넉히)
+        let t0 = Instant::now();
+        while b.view().step == 0 {
+            assert!(t0.elapsed() < Duration::from_secs(20), "단계가 안 보임");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // 띄우는 도중에도 즉시 돌아온다(락을 쥔 채 기다리지 않는다)
+        let t = Instant::now();
+        let v = b.view();
+        assert_eq!(v.state, "starting");
+        assert!(v.step >= 1 && v.steps >= v.step, "{v:?}");
+        let r = b.run(&json!({"cmd": "tabs"}));
+        assert_eq!(r["status"], "tab_not_found");
+        assert!(b.set_window_visible(true)["status"] != "ok");
+        assert!(
+            t.elapsed() < Duration::from_secs(3),
+            "view/run 이 막혔다: {:?}",
+            t.elapsed()
+        );
+        // 닫기: 즉시 돌아오고, 띄우던 쪽이 곧 그만둔다
+        let t = Instant::now();
+        b.stop();
+        assert!(t.elapsed() < Duration::from_secs(3), "stop 이 막혔다");
+        let t = Instant::now();
+        while b.starting() {
+            assert!(t.elapsed() < Duration::from_secs(20), "취소가 안 먹음");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let v = b.view();
+        assert_eq!(
+            v.state, "stopped",
+            "취소는 실패 문장을 남기지 않는다: {v:?}"
+        );
+        assert_eq!(v.step, 0);
+        // 취소한 뒤 새로 열기: 이번에는 멈추지 않게 하고 연다
+        std::fs::remove_file(&hang).unwrap();
+        let _ = std::fs::remove_file(&e.stop);
+        let _ = std::fs::remove_file(&e.log);
+        let srv2 = fake::serve(e.stop.clone());
+        let b2 = e.backend(srv2.port, &[]);
+        fake::start_retrying(&b2, &e).expect("취소 뒤 새로 열기");
+        assert_eq!(b2.view().state, "running");
+        b2.stop();
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 같은 백엔드로 취소 직후 바로 다시 열어도 정상(옛 시도가 새 시도의 결과를 망치지 않는다).
+    #[cfg(unix)]
+    #[test]
+    fn restart_right_after_cancel_works_on_the_same_backend() {
+        let e = fake::env("recancel");
+        let hang = e.dir.join("hang");
+        std::fs::write(&hang, "x").unwrap();
+        let srv = fake::serve(e.stop.clone());
+        let b = Arc::new(e.backend(srv.port, &[&format!("--fake-hang-file={}", hang.display())]));
+        b.start_async();
+        let t0 = Instant::now();
+        while b.view().step == 0 {
+            assert!(t0.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        b.stop();
+        std::fs::remove_file(&hang).unwrap();
+        // 옛 시도가 끝나기를 기다리지 않고 곧바로 새로 연다
+        let mut r = b.start();
+        for _ in 0..5 {
+            if matches!(&r, Err(CdpError::Failed(m)) if m.contains("오류 26")) {
+                std::thread::sleep(Duration::from_millis(200));
+                r = b.start();
+            }
+        }
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(b.view().state, "running");
+        b.stop();
+        let _ = std::fs::remove_dir_all(&e.dir);
+    }
+
+    /// 새 프로필이 성공해도 직전에 쓰던 프로필(로그인 세션)은 남기고 오래된 것만 지운다. 쓰고 있어 잠긴 폴더는 건너뛰고,
+    /// 프로필이 바뀌면 알린다(같은 프로필로 열면 알림이 사라진다).
+    #[cfg(unix)]
+    #[test]
+    fn newest_two_profiles_are_kept_locked_ones_skipped_and_change_is_reported() {
+        let e = fake::env("keep");
+        let srv = fake::serve(e.stop.clone());
+        for n in 1..=4 {
+            std::fs::create_dir_all(e.dir.join(format!("cdp-profile-{n}"))).unwrap();
+        }
+        // 가장 큰 번호(4)가 안 열리면 새 프로필(5)로: 5(성공)·4(직전)는 남고 3·2 는 지워진다. 1 은 잠겨 있어 남는다.
+        std::fs::write(e.dir.join("cdp-profile-1").join("SingletonLock"), "x").unwrap();
+        let b = e.backend(srv.port, &["--fake-fail-basename=cdp-profile-4"]);
+        fake::start_retrying(&b, &e).expect("새 프로필로 열려야 해요");
+        let v = b.view();
+        assert_eq!(v.state, "running");
+        assert!(v.profile_changed, "프로필이 바뀌었다고 알려야 해요");
+        let has = |n: u32| e.dir.join(format!("cdp-profile-{n}")).is_dir();
+        assert!(has(5) && has(4), "성공한 것과 직전 것은 남는다");
+        assert!(!has(3) && !has(2), "그보다 오래된 폴더는 지운다");
+        assert!(has(1), "잠긴 폴더는 건드리지 않는다");
+        b.stop();
+        // 이번에는 잘 됐던 5 로 다시 열린다: 같은 프로필이라 알림이 없다
+        let _ = std::fs::remove_file(&e.stop);
+        let srv2 = fake::serve(e.stop.clone());
+        let b2 = e.backend(srv2.port, &["--fake-fail-basename=cdp-profile-4"]);
+        fake::start_retrying(&b2, &e).expect("start 2");
+        assert!(!b2.view().profile_changed);
         b2.stop();
         let _ = std::fs::remove_dir_all(&e.dir);
     }
