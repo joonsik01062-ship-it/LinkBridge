@@ -13,12 +13,13 @@ class FxRingTest {
         DialModel.resolve(RingCatalog.build(mode, h), env).filterIsInstance<DialAction.Group>().first { it.id == id }
 
     @Test
-    fun `미래 도구는 두 링의 미래 묶음에 있고 마우스 묶음에는 없다`() {
+    fun `미래 도구는 두 링의 미래 도구 묶음에 있고 마우스 묶음에는 없다`() {
         for (mode in RingMode.values()) {
-            val fut = group(mode, "g_future").children().map { it.id }
+            val fut = group(mode, "g_future_tools").children().map { it.id }
             for (i in ids) assertTrue(i in fut, "[$mode] $i")
             val mouse = group(mode, "g_mouse").children().map { it.id }
             for (i in ids) assertTrue(i !in mouse, "[$mode] 마우스 묶음에 $i")
+            assertTrue("holo" in fut && "holo" !in DialModel.allIds(listOf(group(mode, "g_window"))), "[$mode] 홀로그램 창은 미래 도구 묶음에만")
         }
     }
 
@@ -27,7 +28,7 @@ class FxRingTest {
         val got = ArrayList<String>()
         val host = object : RingHost { override fun openFx(page: String) { got += page } }
         val items = RingCatalog.fxItems(host)
-        for (a in items) (a as DialAction.Run).run.invoke()
+        for (a in items.filterIsInstance<DialAction.Run>()) a.run.invoke()
         assertEquals(listOf("hud", "auto", "fling", "pen", "clap", "presence"), got)
     }
 }

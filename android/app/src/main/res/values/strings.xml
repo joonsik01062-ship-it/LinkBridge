@@ -458,7 +458,7 @@
     <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
-    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n[기능] 버튼: 키보드·복사·붙여넣기 등</string>
+    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n[기능] 버튼: 키보드·복사·붙여넣기 등(마우스), 공중 마우스·미래 터치·카메라 손짓은 [미래]</string>
     <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
     <string name="dial_hint_line">[기능] 버튼: 키보드·복사·붙여넣기·다른 기능 이동 (왼손이면 기능 → [버튼 위치])</string>

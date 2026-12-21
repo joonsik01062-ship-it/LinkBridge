@@ -20,7 +20,7 @@ class RingNavTest {
         // 미래 터치 켜기·왼손 위치·카메라 손짓이 예전엔 닫히던 항목이다(RingCatalog 에서 keepOpen 으로 바꿈).
         val future = RingCatalog.futureItems(object : RingHost { override fun tiltOn() = true }).first { it.id == "future" }
         assertEquals(ClickOutcome.RUN_STAY, RingNav.outcome(future, false))
-        val cam = RingCatalog.futureItems(object : RingHost { override fun tiltOn() = true }).first { it.id == "ft_cam" }
+        val cam = RingCatalog.airVoiceItems(object : RingHost { override fun tiltOn() = true }).first { it.id == "ft_cam" }
         assertEquals(ClickOutcome.RUN_STAY, RingNav.outcome(cam, false))
     }
 

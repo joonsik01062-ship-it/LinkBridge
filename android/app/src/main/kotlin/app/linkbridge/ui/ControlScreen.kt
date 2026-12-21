@@ -41,13 +41,15 @@ import app.linkbridge.link.LinkRuntime
 private const val SCREEN_SWITCH = LaptopLabels.SCREEN
 
 private const val CONTROL_HELP = "• [화면 열기]를 누르면 노트북 화면(또는 터치패드)이 열리고, 화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요.\n" +
-    "• 링 안: 마우스·터치 / 키보드·단축키 / 창·화면(화면 나누기·창 목록·노트북 화면) / 웹 조작 / 글·명령 / 미래 터치 / 소리(받기·음량·지연) / 폰 이동(통합 입력·내 폰 보여 주기) / 보기·설정 / 연결 끝내기.\n" +
+    "• 링 안 — 마우스 쪽(손으로 만져 하는 조작): 마우스 / 키보드·단축키 / 창·화면·웹·글(화면 나누기·창 목록·노트북 화면·웹 조작·글과 명령).\n" +
+    "• 링 안 — 미래 쪽(센서·카메라·마이크·제스처): 미래 제스처(미래 터치·공중 마우스) / 미래 허공·음성(허공 지휘봉·카메라 손짓·말로 명령) / 미래 도구(자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이·홀로그램 창).\n" +
+    "• 링 안 — 공통: 소리(받기·음량·지연) / 폰 이동(통합 입력·내 폰 보여 주기) / 보기·설정 / 화면 닫기.\n" +
     "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
 /**
  * "조종" 탭: 연결 상태 한 줄 + 큰 [화면 열기] 버튼 하나(와 동작 중 배너)만 둔다.
- * 마우스·키보드·화면 나누기·창 목록·웹·명령·미래 터치·소리·통합 입력(폰 이동)·내 폰 보여 주기는 모두 화면 안의 링에 있다([ControlFeatures]).
+ * 마우스·키보드·화면 나누기·창 목록·웹·명령, 미래(미래 터치·공중 마우스·허공 지휘봉·카메라 손짓·미래 도구), 소리·통합 입력(폰 이동)·내 폰 보여 주기는 모두 화면 안의 링에 있다([ControlFeatures]).
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -93,7 +95,7 @@ fun ControlScreen() {
             modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
         ) { Text(ControlTools.screenButtonLabel(viewerOn), style = MaterialTheme.typography.titleLarge, maxLines = 1) }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-        else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령·미래 터치·소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text("열리면 [기능] 버튼(링)에서 마우스·키보드·화면 나누기·웹·명령(마우스 쪽), 미래(센서·카메라·제스처), 소리를 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // 방금 화면 보기가 왜 끝났는지 한 줄(유예 만료·와이파이 끊김·노트북이 끝냄 등). 사용자가 직접 닫은 경우는 없다.
         val endNote = if (!viewerOn && System.currentTimeMillis() - app.linkbridge.link.ScreenViewer.lastEndAtMs < 10 * 60_000L) app.linkbridge.core.ScreenGrace.endText(app.linkbridge.link.ScreenViewer.lastEndReason) else null
         if (endNote != null) Text(endNote, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -128,7 +130,7 @@ private fun RunningBanner() {
 }
 
 /**
- * 미래 터치 카드: 핸드폰 마우스 화면 위에서 켜는 모드의 설정(민감도·기울기·세 손가락·흔들기)을 여기서 미리 고르고, 제스처 목록과 카메라 안내를 보고,
+ * 미래 · 제스처·센서 카드: 핸드폰 마우스 화면 위에서 켜는 미래 터치 모드의 설정(미래 민감도·기울기·세 손가락·흔들기)을 여기서 미리 고르고, 제스처 목록과 카메라 안내를 보고,
  * 바로 핸드폰 마우스를 연다. 값은 핸드폰 마우스와 같은 저장소("touchpad")에 써서 다음에 마우스 화면을 열 때 적용된다.
  * 켜고 끄기와 카메라 손짓은 안전을 위해 마우스 화면 안에서 직접 해야 한다(켜면 항상 잠금으로 시작, 카메라는 켤 때마다 확인창).
  */
@@ -147,8 +149,8 @@ fun FutureTouchGuideCard() {
     val shakes = app.linkbridge.core.FtShakeMap.values()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("여러 손가락 제스처·기울기·흔들기로 조종하는 모드예요. 켜는 곳은 핸드폰 마우스 화면의 링(둥근 [기능] 버튼) > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
-            Text("민감도 (1 낮음 ~ 5 높음)", style = MaterialTheme.typography.titleSmall)
+            Text("미래 터치는 여러 손가락 제스처·기울기·흔들기로 조종하는 미래 모드예요(손가락 커서 이동·속도는 마우스 쪽이에요). 켜는 곳은 핸드폰 마우스 화면의 링(둥근 [기능] 버튼) > [미래] > [제스처] > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
+            Text("미래 민감도 (1 낮음 ~ 5 높음, 커서 속도와는 별개)", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (v in 1..5) androidx.compose.material3.FilterChip(selected = sens == v, onClick = { sens = v; prefs.edit().putInt("ft_sens", v).apply() }, label = { Text("$v") }, modifier = Modifier.minTouch())
             }
@@ -166,8 +168,8 @@ fun FutureTouchGuideCard() {
             }
             HubDesc(
                 "• 두 손가락 벌리기/모으기: 확대/축소\n• 세 손가락 좌우 밀기: 위에서 고른 동작\n• 네 손가락 모으기: 원래 크기, 펼치기: 전체 화면\n" +
-                    "• 기울기: 끔·스크롤·커서 (다이얼 [기울기 맞추기]로 기준 자세 설정)\n• 흔들기: 위에서 고른 동작\n• 폰 가리기(근접 센서): 잠금\n• 두 손가락 길게 누르기: 방사형 메뉴\n" +
-                    "• 1분 동안 안 만지면 자동 잠김\n\n[카메라 손짓]은 앞 카메라로 손이 움직이는 방향만 봐요(손가락 인식 아님). 카메라를 쓰므로 마우스 화면의 다이얼에서 켤 때마다 확인창이 떠요.",
+                    "• 기울기: 끔·스크롤·커서 (링 > 미래 > 제스처 > [기울기 맞추기]로 기준 자세 설정)\n• 흔들기: 위에서 고른 동작\n• 폰 가리기(근접 센서): 잠금\n• 두 손가락 길게 누르기: 방사형 메뉴\n" +
+                    "• 1분 동안 안 만지면 자동 잠김\n\n[카메라 손짓]은 앞 카메라로 손이 움직이는 방향만 봐요(손가락 인식 아님). 카메라를 쓰므로 마우스 화면의 링 > 미래 > 허공·음성 > [카메라 손짓]에서 켤 때마다 확인창이 떠요.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(

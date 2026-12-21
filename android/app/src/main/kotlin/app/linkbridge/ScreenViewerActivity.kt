@@ -250,7 +250,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     // ───────── 도넛 다이얼 ─────────
     /**
      * 링(2단계): 구조는 [RingCatalog.build](시험 대상), 여기서는 이 화면의 동작만 연결한다.
-     * 핸드폰 마우스 전용 항목(공중 마우스·속도·진동·미래 터치)은 [핸드폰 마우스]로 가서 쓰도록 이동 항목이 대신한다. 못 쓰는 항목은 회색 + 이유.
+     * 핸드폰 마우스 전용 항목(마우스 쪽: 커서 속도·진동 / 미래 쪽: 공중 마우스·미래 터치·허공 지휘봉·카메라 손짓)은 [핸드폰 마우스]·[미래 터치]로 가서 쓰도록 이동 항목이 대신한다. 못 쓰는 항목은 회색 + 이유.
      */
     private fun buildDialItems(): List<DialAction> {
         val host = object : AndroidRingHost(this, device) {

@@ -71,6 +71,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private val speeds = app.linkbridge.core.PadMotion.SPEEDS
     /** 저장된 감도 단계(새 단계표라 키를 새로 쓴다; 옛 `speed` 값은 읽지 않는다). */
     private fun speedIdx() = prefs.getInt("speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED).coerceIn(0, speeds.size - 1)
+    /**
+     * 공중 마우스(미래 · 센서) 감도 단계. 손가락 커서 속도(`speed2`)와 따로 저장한다(키 `air_speed2`).
+     * 처음 한 번만 옛 값을 가져온다: 이전에는 둘이 같은 값이었으므로 `air_speed2` 가 아직 없으면 `speed2` 를 복사해 쓰던 감도를 그대로 이어 간다.
+     */
+    private fun airSpeedIdx(): Int {
+        if (!prefs.contains("air_speed2")) prefs.edit().putInt("air_speed2", speedIdx()).apply()
+        return prefs.getInt("air_speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED).coerceIn(0, speeds.size - 1)
+    }
     private val prefs by lazy { getSharedPreferences("touchpad", Context.MODE_PRIVATE) }
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -92,7 +100,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         pad.frozen = { future.locked }
         pad.suppressTwo = { future.suppressTwoFinger }
         air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
-        air.gain = pad.gain
+        air.gain = speeds[airSpeedIdx()]
         air.invertY = prefs.getBoolean("air_invert_y", false)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
         hint = TextView(this).apply {
@@ -200,7 +208,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     private fun cycleSpeed() {
         val i = (speedIdx() + 1) % speeds.size
-        prefs.edit().putInt("speed2", i).apply(); pad.gain = speeds[i]; air.gain = speeds[i]
+        prefs.edit().putInt("speed2", i).apply(); pad.gain = speeds[i] // 공중 마우스 감도는 건드리지 않는다([cycleAirSpeed])
+    }
+
+    private fun cycleAirSpeed() {
+        val i = (airSpeedIdx() + 1) % speeds.size
+        prefs.edit().putInt("air_speed2", i).apply(); air.gain = speeds[i]
     }
 
     /** 공중 마우스를 켜고 끈다. 끄면 센서도 반드시 푼다. */
@@ -225,6 +238,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleAir() = setAir(!this@TouchpadActivity.airOn)
             override fun speedLabel() = "%.1f".format(speeds[speedIdx()])
             override fun cycleSpeed() = this@TouchpadActivity.cycleSpeed()
+            override fun airSpeedLabel() = "%.1f".format(speeds[airSpeedIdx()])
+            override fun cycleAirSpeed() = this@TouchpadActivity.cycleAirSpeed()
             override fun centerCursor() = this@TouchpadActivity.centerCursor()
             override fun airInvertOn() = air.invertY
             override fun toggleAirInvert() { air.invertY = !air.invertY; prefs.edit().putBoolean("air_invert_y", air.invertY).apply() }

@@ -120,7 +120,7 @@ class ControlToolsTest {
     @Test
     fun `화면 열기 중에는 같은 화면 세션을 쓰는 것만 함께 쓸 수 없음으로 표시한다`() {
         val conflict = ControlTools.ALL.filter { ControlTools.status(it, true) is ControlTools.Status.Conflict }.map { it.id }.toSet()
-        assertEquals(setOf("remote", "future", "touchpad"), conflict)
+        assertEquals(setOf("remote", "future", "future_air", "touchpad"), conflict)
         for (t in ControlTools.ALL) {
             val s = ControlTools.status(t, true)
             if (s is ControlTools.Status.Conflict) assertTrue(s.reason.startsWith("함께 쓸 수 없음"), t.id)

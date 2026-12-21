@@ -140,7 +140,7 @@ internal fun buildToolCategories(): List<HubCategory> = listOf(
             HubEntry("livecolor", "실시간 색 뽑기", "카메라 십자 표시 자리의 색을 바로 뽑아요.", "색상 스포이트 팔레트 컬러", QUICK) { app.linkbridge.ui.tools.cam.LiveColorCard() },
             HubEntry("objimg", "사진으로 실물 바로가기", "물건 사진을 비추면 찾아서 확인 후 동작을 실행해요.", "사물 인식 단축 사진") { app.linkbridge.ui.tools.cam.ObjectImageCard() },
             HubEntry("posture", "자세 지킴이", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭") { app.linkbridge.ui.tools.cam.PostureCard() },
-            HubEntry("handremote", "손짓 리모컨", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 → 미래 터치 → 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
+            HubEntry("handremote", "손짓 리모컨", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 화면의 링 > 미래 > 허공·음성 > 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
         ),
         advancedIds = setOf("livecolor", "objimg", "handremote"),
     ),
