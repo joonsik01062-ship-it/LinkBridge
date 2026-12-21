@@ -34,6 +34,15 @@
 -keep class app.linkbridge.TouchpadActivity$Companion { *; }
 -keep class app.linkbridge.HoloActivity { *; }
 -keep class app.linkbridge.HoloActivity$Companion { *; }
+# 같은 이유로 링(RingCatalog.CLS_*)·도구 목록(ControlTools)이 이름으로 여는 나머지 화면도 지킨다(ProguardKeepTest 가 누락을 검사한다).
+-keep class app.linkbridge.CmdActivity { *; }
+-keep class app.linkbridge.CmdActivity$Companion { *; }
+-keep class app.linkbridge.WindowsActivity { *; }
+-keep class app.linkbridge.WindowsActivity$Companion { *; }
+-keep class app.linkbridge.ScreenViewerActivity { *; }
+-keep class app.linkbridge.ScreenViewerActivity$Companion { *; }
+-keep class app.linkbridge.ui.future.FxActivity { *; }
+-keep class app.linkbridge.ui.future.FxActivity$Companion { *; }
 
 # 제작-카메라: MediaPipe tasks-vision(JNI·protobuf 리플렉션)·ML Kit·CameraX. 실기기 미검증.
 -keep class com.google.mediapipe.** { *; }

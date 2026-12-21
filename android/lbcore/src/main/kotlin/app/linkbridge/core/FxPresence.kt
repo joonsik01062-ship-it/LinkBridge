@@ -18,11 +18,30 @@ class FxPresenceEngine(
     private var seatedSince = -1L
     private var consecutive = 0
     private var suggested = false
+    private var failures = 0
 
-    fun reset() { state = State.UNKNOWN; lastFaceAt = -1; seatedSince = -1; consecutive = 0; suggested = false }
+    /** 얼굴 검사 자체가 연속 [failLimit] 번 실패하면 '모름'(UNKNOWN)으로 두고 자동 잠금 제안을 하지 않는다. */
+    var failLimit = 3
+
+    /** 검사가 실패하고 있는가(연속 실패 [failLimit] 번 이상). 이 동안은 '얼굴 없음'으로 보지 않는다. */
+    val blind: Boolean get() = failures >= failLimit
+
+    fun reset() { state = State.UNKNOWN; lastFaceAt = -1; seatedSince = -1; consecutive = 0; suggested = false; failures = 0 }
+
+    /**
+     * 얼굴 수를 못 구했다(분석 예외). 한두 번은 무시, 연속 [failLimit] 번이면 상태를 UNKNOWN 으로 돌리고 앉은 기록을 지운다
+     * (복구 뒤 옛 기록으로 곧바로 '자리 비움'이 되지 않게). 처음 한계에 닿을 때 true 를 돌려준다(화면이 '모름' 안내를 띄우도록).
+     */
+    fun feedFailure(@Suppress("UNUSED_PARAMETER") tMs: Long): Boolean {
+        failures++
+        if (failures != failLimit) return false
+        state = State.UNKNOWN; lastFaceAt = -1; seatedSince = -1; consecutive = 0; suggested = false
+        return true
+    }
 
     /** 분석 결과 하나(얼굴 수). 상태가 바뀌어 알려야 할 때만 이벤트. */
     fun feed(tMs: Long, faces: Int): Event? {
+        failures = 0
         if (faces > 0) {
             consecutive++
             lastFaceAt = tMs

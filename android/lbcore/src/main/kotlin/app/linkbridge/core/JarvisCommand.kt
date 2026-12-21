@@ -76,15 +76,84 @@ object JarvisCommand {
         }
     }
 
-    private val YES = Regex("^(응|네|넹|예|그래|맞아|맞아요|확인|실행|좋아|해|해줘|오케이|ok|ㅇㅇ)")
-    private val NO = Regex("^(아니|아냐|아뇨|취소|그만|하지마|안해|싫어|노)")
+    /** 짧은 전체 일치만 YES 로 본다: [긍정어] + (요) + (닫아/해/실행 …) 정도까지. 그 밖의 말은 모두 모호 → 취소. */
+    private val YES = Regex("^(응|네|넹|예|그래|그래요|맞아|맞아요|맞습니다|확인|실행|좋아|좋아요|오케이|ok|okay|ㅇㅇ|해|해줘|해주세요|닫아|닫아줘|닫아주세요|실행해|실행해줘|확인해|확인해줘)$" +
+        "|^(응|네|넹|예|그래|맞아|좋아|오케이|ok)(요)?(닫아|닫아줘|해|해줘|실행|실행해|실행해줘|확인)(요)?$")
+    /** 부정어가 말 어디에든 있으면 무조건 NO(‘그래도 하지마’, ‘그래 취소해’ 같은 말이 YES 로 읽히면 안 된다). */
+    private val NO_ANY = Regex("하지마|지마|지말|말고|말아|마세요|마라|취소|아니|아냐|아뇨|그만|싫|안해|안돼|안할|못해|못하|거부|멈춰|중지|그냥두|놔둬|nope|stop|cancel|\\bno\\b|않")
 
-    /** 확인 질문에 대한 대답: true = 실행, false = 취소, null = 알아듣지 못함(다시 묻는다). */
+    /**
+     * 확인 질문에 대한 대답: true = 실행, false = 취소, null = 알아듣지 못함(다시 묻는다).
+     * 순서: ① 부정어가 어디에든 있으면 false ② 짧은 전체 일치 목록이면 true ③ 나머지는 null(모호하면 실행하지 않는다).
+     */
     fun confirmAnswer(text: String): Boolean? {
+        val raw = text.lowercase().trim()
         val t = norm(text)
         if (t.isEmpty()) return null
-        if (NO.containsMatchIn(t)) return false
-        if (YES.containsMatchIn(t)) return true
+        if (NO_ANY.containsMatchIn(raw) || NO_ANY.containsMatchIn(t)) return false
+        if (raw.split(Regex("\\s+")).any { it == "안" || (it.startsWith("안") && it.length <= 3) || it == "노" }) return false // '안 닫아', '안돼', '노'
+        if (YES.matches(t)) return true
         return null
     }
+}
+
+/**
+ * 자비스 음성 한 번의 흐름(듣기 → 해석 → [위험이면 확인] → 실행)을 화면과 분리한 순수 상태 기계.
+ * 화면(JarvisVoice)은 단계([Step])대로 그리기만 한다. 지켜야 할 규칙:
+ * - 실행 직전마다 [allowed](잠금·지휘봉 꺼짐·기준 맞추는 중이 아님)를 다시 확인한다. 확인 불필요 명령도 마찬가지.
+ * - 확인 대기 중 오류·잠금·취소가 오면 대기를 **지우고** 취소로 끝낸다(확인 버튼이 사라진 채 대기만 남지 않게).
+ */
+class JarvisFlow {
+    sealed class Step {
+        class Execute(val cmd: JarvisCmd, val note: String?) : Step()
+        class Ask(val cmd: JarvisCmd, val note: String?, val heard: String) : Step()
+        class Say(val text: String, val heard: String?) : Step()
+        /** 확인 질문에 못 알아들을 대답 → 같은 질문을 다시 보인다. */
+        class Reask(val heard: String) : Step()
+    }
+
+    var pending: Pair<JarvisCmd, String?>? = null; private set
+    val confirming: Boolean get() = pending != null
+
+    fun cancel() { pending = null }
+
+    /** 마이크 권한 승인 뒤 듣기를 시작해도 되는가. */
+    fun mayListenAfterPermission(allowed: Boolean): Boolean = allowed
+
+    fun heard(text: String, allowed: Boolean): Step {
+        if (!allowed) { pending = null; return Step.Say(LOCKED, text) }
+        val p = pending
+        if (p != null) {
+            return when (JarvisCommand.confirmAnswer(text)) {
+                true -> answer(true, allowed)
+                false -> answer(false, allowed)
+                null -> Step.Reask(text)
+            }
+        }
+        return when (val r = JarvisCommand.parse(text)) {
+            is JarvisParse.Ok -> if (r.needsConfirm) { pending = r.cmd to r.note; Step.Ask(r.cmd, r.note, text) } else Step.Execute(r.cmd, r.note)
+            is JarvisParse.Unknown -> Step.Say(r.hint, text)
+            is JarvisParse.Rejected -> Step.Say(r.why, text)
+        }
+    }
+
+    /** 버튼·말 대답. 대기를 항상 지운다. */
+    fun answer(yes: Boolean, allowed: Boolean): Step {
+        val p = pending ?: return Step.Say("", null)
+        pending = null
+        return when {
+            yes && allowed -> Step.Execute(p.first, p.second)
+            yes -> Step.Say(LOCKED, null)
+            else -> Step.Say("취소했어요.", null)
+        }
+    }
+
+    /** 인식 오류. 확인 대기 중이었다면 안전하게 취소한다. */
+    fun error(message: String): Step {
+        val was = pending != null
+        pending = null
+        return Step.Say(if (was) "$message\n확인을 받지 못해 취소했어요. 닫기는 다시 말해 주세요." else message, null)
+    }
+
+    companion object { const val LOCKED = "지금은 잠겨 있거나 꺼져 있어 실행하지 않았어요. 풀린 뒤 다시 말해 주세요." }
 }

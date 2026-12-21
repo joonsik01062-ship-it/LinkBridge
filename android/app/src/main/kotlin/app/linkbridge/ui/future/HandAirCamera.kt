@@ -20,6 +20,8 @@ import androidx.lifecycle.LifecycleRegistry
 import app.linkbridge.core.AirEngine
 import app.linkbridge.core.AirMode
 import app.linkbridge.core.AirOut
+import app.linkbridge.core.CamLifecycleModel
+import app.linkbridge.core.HandIdleLock
 import app.linkbridge.core.HandPt
 import app.linkbridge.ui.tools.cam.camBg
 import app.linkbridge.ui.tools.cam.uprightBitmap
@@ -65,11 +67,21 @@ class HandAirTracker(ctx: Context) : AutoCloseable {
     override fun close() { runCatching { rec?.close() }; rec = null }
 }
 
+/**
+ * CameraX 에 줄 수명주기. 상태 이동 규칙은 lbcore [CamLifecycleModel] 이 정한다:
+ * androidx lifecycle 2.8.7 의 LifecycleRegistry 는 INITIALIZED 에서 곧바로 DESTROYED 로 가면 IllegalStateException
+ * ("State must be at least CREATED to move to DESTROYED")을 던지므로, 모델 로드 중·모델 실패 뒤 stop() 도 한 단계씩 간다. 메인 스레드에서만 부른다.
+ */
 private class AirLifecycle : LifecycleOwner {
     private val reg = LifecycleRegistry(this)
+    private val model = CamLifecycleModel()
     override val lifecycle: Lifecycle get() = reg
-    fun start() { reg.currentState = Lifecycle.State.STARTED }
-    fun stop() { reg.currentState = Lifecycle.State.DESTROYED }
+    fun start() { if (model.startTarget() != null) reg.currentState = Lifecycle.State.STARTED }
+    fun stop() {
+        for (s in model.stopSteps()) {
+            runCatching { reg.currentState = when (s) { CamLifecycleModel.S.CREATED -> Lifecycle.State.CREATED; else -> Lifecycle.State.DESTROYED } }
+        }
+    }
 }
 
 /**
@@ -97,7 +109,16 @@ class HandAirCamera(
     @Volatile private var lastHandAt = 0L
     private var lastRotCheck = 0L
     var running = false; private set
-    private val tickRun = object : Runnable { override fun run() { if (running) { send(engine.tick(SystemClock.uptimeMillis())); main.postDelayed(this, 250) } } }
+    /** 손이 [HandIdleLock.afterMs] 동안 안 보이면(옵션) 호출 쪽이 미래 터치를 잠그게 알린다. 손이 한 번 보인 뒤부터만 센다. */
+    val idleLock = HandIdleLock(3000L)
+    @Volatile var autoLockOnIdle = true
+    var onIdleLock: () -> Unit = {}
+    private val tickRun = object : Runnable { override fun run() { if (running) {
+        val now = SystemClock.uptimeMillis()
+        send(engine.tick(now))
+        if (idleLock.shouldLock(now, autoLockOnIdle)) { onIdleLock(); if (!running) return }
+        main.postDelayed(this, 250)
+    } } }
 
     fun attach(root: FrameLayout) { root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
 
@@ -112,11 +133,12 @@ class HandAirCamera(
         if (running) return
         if (!act.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)) { onFail(AirFail.UNSUPPORTED); return }
         running = true
+        idleLock.reset()
         val my = ++gen
         val lo = AirLifecycle().also { life = it }
         camBg.execute {
             val t = tracker ?: HandAirTracker(act).also { tracker = it }
-            if (!t.ready) { main.post { if (my == gen) { running = false; onFail(AirFail.MODEL) } }; return@execute }
+            if (!t.ready) { main.post { if (my == gen) { running = false; dropLife(); onFail(AirFail.MODEL) } }; return@execute }
             main.post { if (my == gen) bind(lo, my) }
         }
     }
@@ -127,7 +149,7 @@ class HandAirCamera(
             if (my != gen) return@addListener
             runCatching {
                 val p = fut.get(); provider = p
-                if (!p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) { running = false; onFail(AirFail.UNSUPPORTED); return@addListener }
+                if (!p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) { running = false; dropLife(); onFail(AirFail.UNSUPPORTED); return@addListener }
                 val an = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetRotation(display()).build()
                 an.setAnalyzer(camBg) { img -> try { analyze(img.uprightBitmap(), my) } catch (_: Throwable) { } finally { img.close() } }
@@ -148,7 +170,7 @@ class HandAirCamera(
                     }
                     if (e.code != CameraState.ERROR_OTHER_RECOVERABLE_ERROR) { stop(); onFail(why) } // 복구 가능한 오류는 CameraX 가 스스로 다시 시도
                 }
-            }.onFailure { running = false; onFail(if (it is SecurityException) AirFail.PERMISSION else AirFail.OTHER) }
+            }.onFailure { running = false; dropLife(); onFail(if (it is SecurityException) AirFail.PERMISSION else AirFail.OTHER) }
         }, ContextCompat.getMainExecutor(act))
     }
 
@@ -170,12 +192,15 @@ class HandAirCamera(
                 val outs = engine.feed(now, hs)
                 val mode = engine.mode
                 overlay.set(hs, w, h, mode, engine.progress, (if (hs.isEmpty()) AirMode.IDLE.label else mode.label))
-                if (hs.isNotEmpty()) onSeen()
+                if (hs.isNotEmpty()) { idleLock.seen(SystemClock.uptimeMillis()); onSeen() }
                 if (outs.any { it is AirOut.Button && it.action != "up" || it is AirOut.Key }) overlay.burst()
                 send(outs)
             }
         } finally { bmp.recycle() }
     }
+
+    /** 시작하다 만 수명주기를 안전하게 정리한다(INITIALIZED 상태여도 크래시하지 않는다). */
+    private fun dropLife() { runCatching { life?.stop() }; life = null }
 
     /** 카메라를 끄고 눌린 버튼을 뗀다. 몇 번 불러도 안전하다. */
     fun stop() {
@@ -184,7 +209,7 @@ class HandAirCamera(
         running = false
         main.removeCallbacks(tickRun)
         runCatching { provider?.unbindAll() }
-        life?.stop(); life = null; analysis = null
+        dropLife(); analysis = null
         overlay.clear()
         val rel = engine.release()
         if (was || rel.isNotEmpty()) send(rel)

@@ -18,8 +18,10 @@ object AirPrefs {
     fun area(p: SharedPreferences) = p.getInt("air_area", 3)
     fun latch(p: SharedPreferences) = p.getBoolean("air_latch", true)
     fun rest(p: SharedPreferences) = p.getBoolean("air_rest", true)
+    /** 손이 3초 안 보이면 미래 터치를 잠근다(손이 한 번 보인 뒤부터). 기본 켜짐. */
+    fun autoLock(p: SharedPreferences) = p.getBoolean("air_autolock", true)
     fun calibrated(p: SharedPreferences) = p.getBoolean("air_calib_done", false)
-    fun apply(p: SharedPreferences, cam: HandAirCamera, sens: Int) = cam.engine.configure(sens, pinch(p), area(p), latch(p), rest(p))
+    fun apply(p: SharedPreferences, cam: HandAirCamera, sens: Int) { cam.engine.configure(sens, pinch(p), area(p), latch(p), rest(p)); cam.autoLockOnIdle = autoLock(p) }
 }
 
 /**
@@ -58,6 +60,7 @@ class HandAirSetup(
         slider(box, "인식 영역(화면 가장자리·아래쪽 손)", 3, AirPrefs.area(prefs), { when (it) { 1 -> "$it · 좁게(가운데만)"; 2 -> "$it · 보통"; else -> "$it · 넓게(기본, 팔을 안 들어도 됨)" } }) { prefs.edit().putInt("air_area", it).apply(); reapply() }
         box.addView(CheckBox(act).apply { text = "가만히 집으면 끌기 고정(다시 집으면 놓기)"; isChecked = AirPrefs.latch(prefs); setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("air_latch", c).apply(); reapply() } })
         box.addView(CheckBox(act).apply { text = "손이 2초 가만히 있으면 자동 일시정지(움직이면 재개)"; isChecked = AirPrefs.rest(prefs); setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("air_rest", c).apply(); reapply() } })
+        box.addView(CheckBox(act).apply { text = "손이 3초 동안 안 보이면 자동 잠금(손이 한 번 보인 뒤부터, 풀려면 위쪽 빨간 줄)"; isChecked = AirPrefs.autoLock(prefs); setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("air_autolock", c).apply(); reapply() } })
         setOwnDialog(true)
         AlertDialog.Builder(act).setTitle("허공 포인터 설정").setView(box).setPositiveButton("닫기", null).setNeutralButton("다시 보정") { _, _ -> showCalibration() }
             .setOnDismissListener { setOwnDialog(false) }.show()

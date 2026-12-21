@@ -29,6 +29,8 @@ import app.linkbridge.core.FxHudCell
 import app.linkbridge.core.FxHudIn
 import app.linkbridge.core.FxMode
 import app.linkbridge.core.FxPresenceEngine
+import app.linkbridge.core.FxSensorPlan
+import app.linkbridge.core.UseSummary
 import app.linkbridge.core.FxStrokeCollector
 import app.linkbridge.core.FxStrokePts
 import app.linkbridge.core.FxStrokeRecognizer
@@ -86,7 +88,7 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     private val collector = FxStrokeCollector(800)
     private val clap = FxClapDetector()
     private val presence = FxPresenceEngine()
-    private val mic = FxMic { t, rms -> main.post { onMicLevel(t, rms) } }
+    private val mic = FxMic({ t, rms -> main.post { onMicLevel(t, rms) } }, { why -> main.post { onMicError(why) } })
     private val keys = FxKeys(device) { problem = it }
     private val clock = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -139,7 +141,8 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     /** 켜진 기능에 맞게 센서를 다시 켠다. */
     fun applySensors() {
         if (!running) return
-        sensors.start(needAccel = autoOn || flingOn, needGyro = penOn)
+        val plan = FxSensorPlan.of(hudOn, autoOn, flingOn, penOn, clapOn, presenceOn)
+        sensors.start(needAccel = plan.accel, needGyro = plan.gyro, needProx = plan.prox, needLight = plan.light)
         lastGyroT = 0
     }
 
@@ -157,11 +160,25 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     }
     fun setClap(on: Boolean): Boolean {
         clapOn = on; clap.reset()
-        if (on) { if (!startMic()) { clapOn = false; return false } } else { mic.stop(); clapLevel = 0f }
+        if (on && problem?.startsWith("박수 듣기가") == true) problem = null
+        if (on) { if (!startMic()) { clapOn = false; applySensors(); return false } } else { mic.stop(); clapLevel = 0f }
+        applySensors()
         return true
     }
-    fun setPresence(on: Boolean) { presenceOn = on; presence.reset(); presenceAsk = null; presenceMsg = if (on) "얼굴을 찾는 중…" else "" }
-    fun setHud(on: Boolean) { hudOn = on; lastReq = -100_000L }
+    fun setPresence(on: Boolean) { presenceOn = on; presence.reset(); presenceAsk = null; presenceMsg = if (on) "얼굴을 찾는 중…" else ""; applySensors() }
+    fun setHud(on: Boolean) { hudOn = on; lastReq = -100_000L; applySensors() }
+
+    /** 켜진 기능이 마이크·카메라·센서를 쓰는 동안 화면 맨 위에 보일 한 줄(없으면 null). */
+    val usageLine: String? get() = UseSummary.line(mic = clapOn, camera = presenceOn, motion = autoOn || flingOn || penOn)
+
+    /** 마이크 스레드가 도중에 멈췄다(다른 앱이 마이크를 가져감·읽기 오류). 스위치를 끄고 이유를 보인다. */
+    private fun onMicError(why: String) {
+        if (!clapOn) return
+        clapOn = false; clapLevel = 0f; clap.reset()
+        clapMsg = "박수 듣기가 멈췄어요: $why 다시 켜 주세요."
+        problem = clapMsg
+        applySensors()
+    }
 
     private fun startMic(): Boolean {
         val ok = mic.start()
@@ -319,6 +336,15 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
             FxPresenceEngine.Event.SUGGEST_LOCK -> { presenceAsk = 10; presenceDeadline = t + 10_000; presenceMsg = "자리를 비우신 것 같아요."; buzz(act, 60) }
             FxPresenceEngine.Event.RETURNED -> { presenceAsk = null; presenceMsg = "돌아오셨네요." }
             null -> if (presenceAsk == null) presenceMsg = if (faces > 0) "얼굴이 보여요 (앉아 계심)" else if (presence.state == FxPresenceEngine.State.AWAY) "자리를 비운 상태예요" else "얼굴을 찾는 중…"
+        }
+    }
+
+    /** 얼굴 수를 못 구했다(분석 예외). 연속 실패하면 '모름'으로 두고 자동 잠금·제안을 하지 않는다. */
+    fun onFacesUnknown() {
+        if (!presenceOn) return
+        if (presence.feedFailure(SystemClock.elapsedRealtime())) {
+            presenceAsk = null
+            presenceMsg = "얼굴 확인이 계속 실패해서 '모름' 상태예요. 이 동안은 자동으로 잠그지 않아요. 카메라를 가렸거나 다른 앱이 쓰는지 봐 주세요."
         }
     }
 

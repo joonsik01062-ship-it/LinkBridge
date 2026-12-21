@@ -13,6 +13,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import app.linkbridge.core.FtKey
 import app.linkbridge.core.FxGlyph
+import app.linkbridge.core.FxMicFailure
 import app.linkbridge.link.ScreenViewer
 import kotlin.math.sqrt
 
@@ -58,13 +59,14 @@ class FxSensors(ctx: Context) : SensorEventListener {
     private var on = false
     private var wantGyro = false
 
-    fun start(needAccel: Boolean = true, needGyro: Boolean = false) {
+    /** 켜진 기능이 필요로 하는 센서만 등록한다(근접·조도는 [needProx]·[needLight] 일 때만). 화면만 열었을 때는 아무것도 등록하지 않는다. */
+    fun start(needAccel: Boolean = true, needGyro: Boolean = false, needProx: Boolean = false, needLight: Boolean = false) {
         runCatching { sm?.unregisterListener(this) } // 근접·조도 마지막 값은 지우지 않는다(다시 켤 때 값이 비어 가림 판정이 풀리는 것을 막음)
         wantGyro = needGyro
         if (needAccel) accel?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         if (needGyro) gyro?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        prox?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
-        light?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        if (needProx) prox?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) } else near = null
+        if (needLight) light?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) } else lux = null
         on = true
     }
 
@@ -88,9 +90,10 @@ class FxSensors(ctx: Context) : SensorEventListener {
 
 /**
  * 마이크 크기(RMS)만 읽는다. 소리는 저장·전송하지 않고 버퍼를 계속 덮어쓴다. [stop] 에서 반드시 풀린다.
- * 시작을 못 하면 [fail] 에 한국어 이유.
+ * 시작을 못 하면 [fail] 에 한국어 이유. 돌다가 멈추면(시작·읽기 예외, 읽기 오류 코드, 다른 앱이 마이크를 가져감) [onError] 로 이유를 올린다
+ * (호출 쪽이 스위치를 끄고 표시한다. 사용자가 직접 [stop] 한 경우에는 부르지 않는다. 다른 스레드에서 불리므로 메인으로 옮겨 받을 것).
  */
-class FxMic(private val onLevel: (Long, Float) -> Unit) {
+class FxMic(private val onLevel: (Long, Float) -> Unit, private val onError: (String) -> Unit = {}) {
     @Volatile private var run = false
     @Volatile private var gen = 0
     private var th: Thread? = null
@@ -110,18 +113,25 @@ class FxMic(private val onLevel: (Long, Float) -> Unit) {
         val my = ++gen
         th = Thread({
             val buf = ShortArray(frame)
+            var why: String? = null
             try {
                 rec.startRecording()
-                while (run && gen == my) {
+                if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) why = "마이크를 시작하지 못했어요. 다른 앱이 쓰고 있을 수 있어요."
+                while (why == null && run && gen == my) {
                     val n = rec.read(buf, 0, frame)
-                    if (n <= 0) { if (n < 0) break; continue }
+                    if (n <= 0) { if (n < 0) why = FxMicFailure.text(n); if (n < 0) break; continue }
                     var s = 0.0
                     for (i in 0 until n) { val v = buf[i] / 32768.0; s += v * v }
                     onLevel(android.os.SystemClock.elapsedRealtime(), sqrt(s / n).toFloat())
                     java.util.Arrays.fill(buf, 0) // 소리 내용을 남기지 않는다
                 }
-            } catch (_: Throwable) {
-            } finally { runCatching { rec.stop() }; runCatching { rec.release() }; if (gen == my) run = false }
+            } catch (t: Throwable) { why = FxMicFailure.thrown(t)
+            } finally {
+                runCatching { rec.stop() }; runCatching { rec.release() }
+                val mine = gen == my
+                if (mine) run = false
+                if (mine && why != null) { fail = why; runCatching { onError(why!!) } } // 사용자가 끈 경우(gen 이 바뀜)에는 알리지 않는다
+            }
         }, "lb-fx-mic").apply { isDaemon = true; start() }
         return true
     }

@@ -22,7 +22,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.linkbridge.core.JarvisCmd
 import app.linkbridge.core.JarvisCommand
-import app.linkbridge.core.JarvisParse
+import app.linkbridge.core.JarvisFlow
 import app.linkbridge.core.WinBox
 
 /**
@@ -52,9 +52,11 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     private var rec: SpeechRecognizer? = null
     private var listening = false
     private var snap: WinBox? = null
-    private var pending: Pair<JarvisCmd, String?>? = null
+    /** 듣기→해석→확인→실행 흐름(순수 상태 기계, lbcore). 이 클래스는 화면·마이크만 맡는다. */
+    private val flow = JarvisFlow()
     private var pendingBox: WinBox? = null
-    private val giveUp = Runnable { finishListening(); show("말소리가 들리지 않았어요. 마이크를 다시 눌러 주세요.", heard = null) }
+    private val pending get() = flow.pending
+    private val giveUp = Runnable { finishListening(); show("말소리가 들리지 않았어요. 마이크를 다시 눌러 주세요(또는 아래 버튼).", heard = null, confirm = pending != null) }
 
     private lateinit var card: LinearLayout
     private lateinit var title: TextView
@@ -122,7 +124,8 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
         if (code != REQ_MIC) return
         val want = wantAfterPermission; wantAfterPermission = false
         if (!want) return
-        if (granted) listen() else show("마이크 권한이 없어 음성 명령을 쓸 수 없어요. 설정에서 허용해 주세요.", null, "마이크 권한 필요")
+        // 권한창이 떠 있던 사이 잠금·꺼짐으로 바뀌었을 수 있다: 지금도 써도 될 때만 듣는다
+        if (granted) { if (flow.mayListenAfterPermission(host.allowed())) listen() else show(JarvisFlow.LOCKED, null) } else show("마이크 권한이 없어 음성 명령을 쓸 수 없어요. 설정에서 허용해 주세요.", null, "마이크 권한 필요")
     }
 
     private fun listen() {
@@ -140,14 +143,18 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
             }
             override fun onError(error: Int) {
                 finishListening()
-                show(when (error) {
+                val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "말소리를 못 알아들었어요. 마이크를 다시 눌러 주세요."
                     SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "음성 인식 서비스가 인터넷을 필요로 하는데 연결이 안 돼요."
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 필요해요."
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "음성 인식기가 바빠요. 잠시 뒤에 다시 해 주세요."
                     SpeechRecognizer.ERROR_AUDIO -> "마이크를 쓸 수 없어요."
                     else -> "음성 인식에 실패했어요(코드 $error)."
-                }, null)
+                }
+                // 확인 대기 중이었다면 대기를 지우고(안전하게 취소) 확인 버튼도 함께 감춘다
+                val st = flow.error(msg) as JarvisFlow.Step.Say
+                pendingBox = null
+                show(st.text, null)
             }
             override fun onResults(results: Bundle?) {
                 val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -175,40 +182,34 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     }
 
     private fun handle(heard: String) {
-        val p = pending
-        if (p != null) {
-            when (JarvisCommand.confirmAnswer(heard)) {
-                true -> answer(true)
-                false -> answer(false)
-                null -> show("‘실행’ 또는 ‘취소’로 대답해 주세요(또는 버튼).", heard, confirm = true)
+        val box = snap
+        when (val st = flow.heard(heard, host.allowed())) { // 확인 불필요 명령도 실행 직전에 allowed() 를 다시 본다
+            is JarvisFlow.Step.Execute -> { if (box == null) show("가리킨 창이 없어요.", heard) else show(host.execute(st.cmd, box, st.note), heard) }
+            is JarvisFlow.Step.Ask -> {
+                if (box == null) { flow.cancel(); show("가리킨 창이 없어요.", heard); return }
+                pendingBox = box
+                show("정말 ‘${box.name.take(24)}’ 창을 ${st.cmd.label}할까요?\n(저장 안 한 변경이 있으면 그 프로그램이 직접 물어요)", heard, confirm = true)
             }
-            return
-        }
-        when (val r = JarvisCommand.parse(heard)) {
-            is JarvisParse.Ok -> {
-                val box = snap ?: return
-                if (r.needsConfirm) {
-                    pending = r.cmd to r.note; pendingBox = box
-                    show("정말 ‘${box.name.take(24)}’ 창을 ${r.cmd.label}할까요?", heard, confirm = true)
-                } else show(host.execute(r.cmd, box, r.note), heard)
-            }
-            is JarvisParse.Unknown -> show(r.hint, heard)
-            is JarvisParse.Rejected -> show(r.why, heard)
+            is JarvisFlow.Step.Say -> { pendingBox = null; show(st.text, heard) }
+            is JarvisFlow.Step.Reask -> show("‘실행’ 또는 ‘취소’로 대답해 주세요(또는 버튼).", heard, confirm = true)
         }
     }
 
     private fun answer(yesAnswer: Boolean) {
-        val p = pending ?: return
+        if (flow.pending == null) return
         val box = pendingBox
-        pending = null; pendingBox = null
+        pendingBox = null
         finishListening()
-        if (yesAnswer && box != null && host.allowed()) show(host.execute(p.first, box, p.second), null)
-        else show("취소했어요.", null)
+        when (val st = flow.answer(yesAnswer, host.allowed())) {
+            is JarvisFlow.Step.Execute -> if (box != null) show(host.execute(st.cmd, box, st.note), null) else show("취소했어요.", null)
+            is JarvisFlow.Step.Say -> show(st.text, null)
+            else -> {}
+        }
     }
 
     /** 듣기·확인 대기를 모두 멈춘다(화면 이탈·잠금). */
     fun cancel() {
-        finishListening(); pending = null; pendingBox = null
+        finishListening(); flow.cancel(); pendingBox = null
         if (::card.isInitialized) { card.visibility = View.GONE; main.removeCallbacks(hide) }
     }
 
