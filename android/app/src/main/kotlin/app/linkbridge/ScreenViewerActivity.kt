@@ -183,12 +183,16 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
 
     override fun onAccepted(width: Int, height: Int, controlGranted: Boolean) {
-        status.visibility = View.GONE
+        // 허락은 났지만 첫 화면이 올 때까지는 안내를 유지한다(검은 화면으로 보이지 않게). 첫 장이 오면 onFrame 이 지운다.
+        if (!gotFirstFrame) status.text = getString(R.string.screen_waiting_frame)
         lastFrameAt = SystemClock.elapsedRealtime()
         if (!controlGranted) Toast.makeText(this, R.string.screen_view_only, Toast.LENGTH_LONG).show()
     }
 
+    private var gotFirstFrame = false
+
     override fun onFrame(bmp: Bitmap) {
+        if (!gotFirstFrame) { gotFirstFrame = true; status.visibility = View.GONE }
         lastFrameAt = SystemClock.elapsedRealtime()
         view.setFrame(bmp)
     }
@@ -248,7 +252,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() { if (!dial.handleBack()) ScreenViewer.stop() }
+    override fun onBackPressed() {
+        if (dial.handleBack()) return
+        // 링이 닫혀 있을 때 뒤로가기 한 번에 세션이 끝나지 않게: 첫 번째는 안내, 2초 안에 다시 누르면 종료.
+        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime())) ScreenViewer.stop()
+        else android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    private val backConfirm = app.linkbridge.core.BackConfirm()
 
     // ───────── 도넛 다이얼 ─────────
     /**

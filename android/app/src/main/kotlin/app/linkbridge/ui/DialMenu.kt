@@ -318,7 +318,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             ClickOutcome.EXPLAIN -> {
                 // 못 쓰는 항목: 이유를 말해 준다(조용히 무시하지 않는다).
                 val d = a as DialAction.Disabled
-                android.widget.Toast.makeText(context, d.label().replace("\n", " ") + " — 지금은 쓸 수 없어요 (" + d.reason + "). " + d.desc, android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, RingWhy.explain(d.id, d.label(), d.reason, d.desc), android.widget.Toast.LENGTH_LONG).show()
                 return
             }
             ClickOutcome.RUN_CLOSE -> close()

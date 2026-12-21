@@ -88,7 +88,7 @@
   const sRoots = el("textarea", { id: "fin-summon-roots", rows: 3, placeholder: "C:\\Users\\me\\Documents\\업무" });
   sRoots.style.cssText = "width:100%;box-sizing:border-box;margin:6px 0";
   const sSave = el("button", { className: "secondary", textContent: "허용 폴더 저장" });
-  const sEnroll = el("button", { className: "secondary", textContent: "폰 등록 시작(2분)" });
+  const sEnroll = el("button", { className: "secondary", textContent: "지문 열쇠 폰 등록 시작(2분)" });
   const sKeys = el("div", { className: "note" });
   const sAudit = el("pre", { className: "note" });
   sAudit.style.cssText = "max-height:140px;overflow:auto;white-space:pre-wrap;font-size:12px";
@@ -98,7 +98,7 @@
     el("label", {}, [sOn, " 잊은 파일 소환 허용"]),
     el("p", { className: "note" }, ["허용 폴더(한 줄에 하나, 구체적인 폴더만):"]),
     sRoots, sSave,
-    el("p", { className: "note" }, ["폰 등록: 버튼을 누른 뒤 2분 안에 폰 앱에서 [이 폰 등록]을 눌러요(지문 키를 폰이 만들어 공개 키만 보내요)."]),
+    el("p", { className: "note" }, ["지문 열쇠 폰 등록: 버튼을 누른 뒤 2분 안에 폰 앱에서 [이 폰 등록]을 눌러요(지문 키를 폰이 만들어 공개 키만 보내요)."]),
     sEnroll, sKeys, el("p", { className: "note" }, ["감사 기록(최근, 파일 내용은 기록하지 않아요):"]), sAudit, sMsg,
   ]);
   mCard.after(sCard);
@@ -117,7 +117,7 @@
       const st = await invoke("fin_summon_state");
       if (document.activeElement !== sOn) sOn.checked = !!st.enabled;
       if (!sInit) { sRoots.value = st.roots_text || ""; sInit = true; }
-      sEnroll.textContent = st.enroll_secs_left > 0 ? "폰 등록 받는 중 (" + st.enroll_secs_left + "초)" : "폰 등록 시작(2분)";
+      sEnroll.textContent = st.enroll_secs_left > 0 ? "지문 열쇠 폰 등록 받는 중 (" + st.enroll_secs_left + "초)" : "지문 열쇠 폰 등록 시작(2분)";
       sKeys.textContent = "";
       (st.keys || []).forEach((k) => {
         const b = el("button", { className: "secondary", textContent: "삭제" });

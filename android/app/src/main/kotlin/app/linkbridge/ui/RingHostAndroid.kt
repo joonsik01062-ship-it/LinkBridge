@@ -25,10 +25,33 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         else if (app.linkbridge.core.AudioCastMessages.FEATURE in f) DialModel.WHY_NO_LINK else DialModel.WHY_NOT_ALLOWED
     }
     override fun audioRunning() = AudioCastPlayer.isRunning()
-    override fun toggleAudio() { if (AudioCastPlayer.isRunning()) AudioCastPlayer.stop() else device?.let { AudioCastPlayer.start(ctx.applicationContext, it) } }
+    override fun audioPaused() = AudioCastPlayer.ui.phase == AudioCastPlayer.Phase.PAUSED
+    override fun audioResume() { AudioCastPlayer.userResume(); watchAudio() }
+    override fun toggleAudio() {
+        if (AudioCastPlayer.isRunning()) { AudioCastPlayer.stop(); return }
+        device?.let { AudioCastPlayer.start(ctx.applicationContext, it); watchAudio() }
+    }
+
+    /** 링에서는 소리 카드가 안 보이므로, 시작 실패·끊김 이유를 토스트로 한 번씩 보인다(상태만 관찰; 플레이어 내부는 건드리지 않는다). */
+    private fun watchAudio() {
+        val gate = app.linkbridge.core.AudioToastGate("")
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        var ticks = 0
+        val app = ctx.applicationContext
+        h.post(object : Runnable {
+            override fun run() {
+                val u = AudioCastPlayer.ui
+                val msg = gate.observe(u.phase.name, u.message)
+                if (msg != null) android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show()
+                // 끝났거나(IDLE) 너무 오래(2시간) 지나면 관찰을 멈춘다. 켜기 시작 직후 IDLE(아직 start 가 상태를 못 바꿨을 수 있음)은 한 번 넘긴다.
+                if (!gate.finished && ++ticks < 14_400) h.postDelayed(this, 500)
+            }
+        })
+    }
     override fun volumeStep(delta: Int) {
         val max = AudioCastPlayer.maxVolume(ctx).coerceAtLeast(1)
-        AudioCastPlayer.setVolume(ctx, (AudioCastPlayer.volume(ctx) + delta).coerceIn(0, max))
+        val v = AudioCastPlayer.setVolume(ctx, (AudioCastPlayer.volume(ctx) + delta).coerceIn(0, max))
+        android.widget.Toast.makeText(ctx.applicationContext, "폰 음량 $v / $max", android.widget.Toast.LENGTH_SHORT).show()
     }
     private val limits = intArrayOf(PcmQueue.MIN_LIMIT_MS, 150, 250, 400).distinct().sorted()
     override fun latencyLabel() = AudioCastPrefs.limitMs(ctx).toString() + "ms"

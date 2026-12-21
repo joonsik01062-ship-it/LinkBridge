@@ -16,10 +16,13 @@ class RingHostWiringTest {
     /** 상태 질문(Boolean·String·Int 를 돌려주는 함수)은 '모든 조건이 갖춰진' 값으로 답해 조건부 항목을 전부 링에 올린다. */
     private class Recorder : InvocationHandler {
         val calls = ArrayList<String>()
+        /** 참이면 소리가 켜져 있으나 멈춘 상태로 답한다(그때만 [다시 재생] 이 audioResume 을 부른다). */
+        var audioPausedState = false
         override fun invoke(proxy: Any, m: Method, args: Array<out Any?>?): Any? {
             return when (m.returnType) {
                 java.lang.Boolean.TYPE -> when (m.name) {
-                    "audioRunning", "uniActive", "shareActive", "cameraOn" -> false
+                    "audioRunning", "audioPaused" -> audioPausedState
+                    "uniActive", "shareActive", "cameraOn" -> false
                     else -> true // futureOn·hasAccel·tiltOn·cameraSupported·uniConsentPending·a11yMissing … 모두 참
                 }
                 String::class.java -> if (m.name == "audioReason" || m.name == "wandReason" || m.name == "jarvisReason") null else "1"
@@ -81,6 +84,9 @@ class RingHostWiringTest {
         for (mode in RingMode.values()) {
             val rec = Recorder()
             for (a in leaves(ring(mode, rec))) when (a) { is DialAction.Toggle -> a.onToggle(); is DialAction.Run -> a.run(); else -> {} }
+            used += rec.calls
+            rec.audioPausedState = true // 멈춘 소리 항목([다시 재생])도 한 번 누른다
+            for (a in leaves(ring(mode, rec))) if (a is DialAction.Toggle) a.onToggle()
             used += rec.calls
         }
         // 호스트가 기본 구현만 가진 채 항목이 없는 함수는 링에서 닿지 않는 죽은 코드다.

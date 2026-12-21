@@ -19,6 +19,10 @@ object PermissionChecklist {
         Item(Id.MICROPHONE, "마이크", "음성 받아쓰기·소리 보내기에 필요해요.", false),
     )
 
+    /** 처음에는 필수 항목만 보이고, 선택 항목은 접어 둔다([expanded] 가 참이면 모두). */
+    fun visible(expanded: Boolean): List<Item> = if (expanded) ITEMS else ITEMS.filter { it.required }
+    fun optionalCount(): Int = ITEMS.count { !it.required }
+
     /** 필수 항목 중 아직 허용되지 않은 수. */
     fun missingRequired(granted: Map<Id, Boolean>): Int = ITEMS.count { it.required && granted[it.id] != true }
 

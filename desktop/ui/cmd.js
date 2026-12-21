@@ -17,7 +17,7 @@
   const note = (t, cls) => el("p", { className: "note" + (cls ? " " + cls : ""), textContent: t });
 
   host.append(el("h3", { textContent: "폰이 보낸 글과 명령 실행" }));
-  host.append(note("폰의 [조종] → '글과 명령'에서 친 명령을 이 노트북이 대신 실행해요. 같은 Wi-Fi로 직접 연결된 내 폰만 보낼 수 있어요(인터넷 중계로는 안 돼요)."));
+  host.append(note("폰 링의 [창·화면 웹·글] → [글·명령]에서 친 명령을 이 노트북이 대신 실행해요. 같은 Wi-Fi로 직접 연결된 내 폰만 보낼 수 있어요(인터넷 중계로는 안 돼요)."));
   host.append(note("주의: 이 기능은 폰이 이 노트북의 프로그램을 실행하게 해 줘요. 폰을 잃어버리거나 남이 쓰면 위험해질 수 있어요. 쓰지 않을 때는 꺼 두세요. 위험한 명령을 걸러 내는 목록은 실수를 줄이는 장치일 뿐 완전한 방어가 아니에요.", "warn"));
 
   const sw = el("input", { type: "checkbox", id: "cmd-switch", disabled: true });

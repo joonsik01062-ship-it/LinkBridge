@@ -474,7 +474,7 @@ impl AudioCastService {
                 reject_body(
                     &req,
                     "disabled",
-                    "노트북에서 '폰으로 소리 보내기 허용'이 꺼져 있어요.",
+                    "노트북에서 '폰의 소리 넘겨받기 허용'이 꺼져 있어요(조종 허용 탭).",
                 ),
             );
             return;
