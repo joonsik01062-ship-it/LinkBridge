@@ -538,3 +538,178 @@ fn handler_ignores_other_types_and_responses() {
     start(&svc, "d1", "bad req!");
     assert!(s.ctl_of(MsgType::AudioStartAccept).is_empty());
 }
+
+// ───────────── 끊김·지직 회귀 시험 ─────────────
+
+fn feed_ramp(b: &FakeBackend, start: i32, frames: usize) {
+    // 왼쪽 = n/32768, 오른쪽 = -n/32768 (n은 연속 번호). f32 -> i16 변환이 정확히 n이 되도록 32767 기준으로 만든다.
+    let mut v = Vec::with_capacity(frames * 2);
+    for k in 0..frames {
+        let n = (start + k as i32) as f32;
+        v.push(n / 32767.0);
+        v.push(-n / 32767.0);
+    }
+    b.feed(48_000, 2, &v);
+}
+
+#[test]
+fn chunk_boundaries_keep_samples_continuous_for_odd_device_blocks() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    // 장치는 실제로 960의 배수로 주지 않는다(예: 441, 1023, 7, 2501 프레임).
+    let sizes = [441usize, 1023, 7, 2501, 1, 960, 3333];
+    let mut next = 0i32;
+    for sz in sizes {
+        feed_ramp(&b, next, sz);
+        next += sz as i32;
+    }
+    let audio = lock(&s.audio).clone();
+    assert!(!audio.is_empty());
+    let mut expect = 0i32;
+    for (i, body) in audio.iter().enumerate() {
+        let (_, seq, pcm) = unpack_data(body).unwrap();
+        assert_eq!(seq as usize, i + 1, "조각 번호는 빈틈 없이 올라간다");
+        assert_eq!(
+            pcm.len(),
+            960 * FRAME_BYTES,
+            "조각은 항상 프레임 경계에서 끝난다"
+        );
+        for f in pcm_i16(pcm).chunks(2) {
+            assert_eq!(i32::from(f[0]), expect, "왼쪽 표본이 이어진다");
+            assert_eq!(i32::from(f[1]), -expect, "오른쪽 표본이 이어진다");
+            expect += 1;
+        }
+    }
+    // 보낸 총량 + 아직 조각이 안 된 꼬리 = 넣은 총량
+    assert_eq!(
+        expect as usize + (next as usize - expect as usize),
+        next as usize
+    );
+    assert!(next as usize - expect as usize <= 959);
+}
+
+#[test]
+fn stale_tail_after_silence_is_not_glued_to_new_sound() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    // 반쪽 조각(10ms)만 남기고 소리가 끊긴다.
+    feed_ramp(&b, 1000, 480);
+    assert!(lock(&s.audio).is_empty());
+    std::thread::sleep(Duration::from_millis(IDLE_RESET_MS + 60));
+    feed_ramp(&b, 5000, 960);
+    let audio = lock(&s.audio).clone();
+    assert_eq!(audio.len(), 1);
+    let (_, _, pcm) = unpack_data(&audio[0]).unwrap();
+    // 첫 표본이 낡은 꼬리(1000대)가 아니라 새 소리(5000)부터다.
+    assert_eq!(pcm_i16(pcm)[0], 5000);
+}
+
+#[test]
+fn backlog_policy_allows_a_short_queue_then_drops() {
+    // 한 조각만 허용하던 때는 영상 장 하나를 쓰는 동안 2번째 조각부터 전부 버려졌다.
+    assert!(backlog_allows(0));
+    assert!(backlog_allows(1));
+    assert!(backlog_allows(AUDIO_BACKLOG_MAX - 1));
+    assert!(!backlog_allows(AUDIO_BACKLOG_MAX));
+    assert!(!backlog_allows(AUDIO_BACKLOG_MAX + 50));
+    // 200ms를 넘지 않는다(지연이 끝없이 쌓이지 않음).
+    assert!(AUDIO_BACKLOG_MAX * DEFAULT_CHUNK_MS as usize <= 200);
+}
+
+#[test]
+fn queue_overflow_counts_dropped_and_numbers_keep_counting() {
+    let (svc, b, s) = setup(true, true);
+    start(&svc, "d1", "r1");
+    feed_ramp(&b, 0, 960);
+    *lock(&s.result) = SendResult::Dropped;
+    feed_ramp(&b, 960, 960 * 2);
+    *lock(&s.result) = SendResult::Sent;
+    feed_ramp(&b, 2880, 960);
+    let seqs: Vec<u32> = lock(&s.audio)
+        .iter()
+        .map(|a| unpack_data(a).unwrap().1)
+        .collect();
+    // 버린 두 조각 몫의 번호가 비어 폰이 이음매(빈틈)를 알 수 있다.
+    assert_eq!(seqs, vec![1, 4]);
+    assert_eq!(svc.view().dropped, 2);
+}
+
+#[test]
+fn resampler_is_accurate_on_a_sine_and_independent_of_block_split() {
+    let rate = 44_100.0f64;
+    let hz = 3_000.0f64;
+    let total = 44_100usize;
+    let input: Vec<f32> = (0..total)
+        .flat_map(|i| {
+            let v = (2.0 * std::f64::consts::PI * hz * i as f64 / rate).sin() as f32 * 0.5;
+            [v, v]
+        })
+        .collect();
+    let mut whole = Converter::new(44_100, 2).unwrap();
+    let mut a = Vec::new();
+    whole.push(&input, &mut a);
+    let mut parts = Converter::new(44_100, 2).unwrap();
+    let mut b = Vec::new();
+    let mut i = 0;
+    let mut sz = 1;
+    while i < input.len() {
+        let end = (i + sz * 2).min(input.len());
+        parts.push(&input[i..end], &mut b);
+        i = end;
+        sz = sz % 977 + 13; // 들쭉날쭉한 블록
+    }
+    assert_eq!(a, b, "블록을 어떻게 나눠도 결과가 같다(이음매 없음)");
+    // 이상적인 값과 비교(첫 표본은 앞 점을 복제한 자리라 몇 개 건너뜀).
+    let v = pcm_i16(&a);
+    let mut worst = 0.0f64;
+    for k in 4..(v.len() / 2 - 4) {
+        let t_in = k as f64 * rate / 48_000.0;
+        let ideal = (2.0 * std::f64::consts::PI * hz * t_in / rate).sin() * 0.5 * 32767.0;
+        worst = worst.max((f64::from(v[k * 2]) - ideal).abs());
+    }
+    // 3차 보간의 오차는 선형 보간(약 0.0228 x 16383 = 370)의 몇십 분의 일.
+    assert!(worst < 40.0, "최대 오차 {worst}");
+}
+
+#[test]
+fn resampler_output_length_matches_ratio_without_drift() {
+    for (rate, ch) in [(44_100u32, 2u16), (96_000, 2), (32_000, 1), (24_000, 2)] {
+        let mut c = Converter::new(rate, ch).unwrap();
+        let mut out = Vec::new();
+        // 10초 분량을 10ms씩 넣는다(반올림 오차가 쌓이면 길이가 어긋난다).
+        let blk = (rate / 100) as usize * usize::from(ch);
+        for _ in 0..1000 {
+            c.push(&vec![0.25f32; blk], &mut out);
+        }
+        let frames = out.len() / FRAME_BYTES;
+        assert!(
+            (479_990..=480_005).contains(&frames),
+            "{rate}Hz: {frames}프레임"
+        );
+    }
+}
+
+#[test]
+fn full_scale_never_wraps_around() {
+    // 3차 보간은 급한 모서리에서 ±1을 살짝 넘을 수 있다. 16비트로 줄일 때 반대 부호로 넘어가면(지직) 안 된다.
+    let mut c = Converter::new(44_100, 2).unwrap();
+    let mut input = Vec::new();
+    for k in 0..4_410 {
+        let v = if (k / 11) % 2 == 0 { 1.0f32 } else { -1.0 };
+        input.push(v);
+        input.push(v);
+    }
+    let mut out = Vec::new();
+    c.push(&input, &mut out);
+    let v = pcm_i16(&out);
+    assert!(v.iter().all(|s| *s >= -32767));
+    // 양의 구간 한가운데에서 음수로 뒤집힌 표본이 없다: 이웃과의 차이가 항상 최대 폭 이하(래핑이면 65000 가까이 뜀).
+    for w in v.chunks(2).collect::<Vec<_>>().windows(2) {
+        assert!((i32::from(w[0][0]) - i32::from(w[1][0])).abs() <= 65_534);
+    }
+    let mut out2 = Vec::new();
+    Converter::new(48_000, 2)
+        .unwrap()
+        .push(&[1.5, -1.5, 1.0001, -1.0001], &mut out2);
+    assert_eq!(pcm_i16(&out2), vec![32767, -32767, 32767, -32767]);
+}

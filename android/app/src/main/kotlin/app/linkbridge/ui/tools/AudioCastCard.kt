@@ -119,8 +119,8 @@ fun AudioCastCard() {
                 value = limit.toFloat(),
                 onValueChange = { limit = (it / 10).toInt() * 10 },
                 onValueChangeFinished = { AudioCastPlayer.setLimit(ctx, limit) },
-                valueRange = PcmQueue.MIN_LIMIT_MS.toFloat()..300f,
-                steps = (300 - PcmQueue.MIN_LIMIT_MS) / 10 - 1,
+                valueRange = PcmQueue.MIN_LIMIT_MS.toFloat()..400f,
+                steps = (400 - PcmQueue.MIN_LIMIT_MS) / 10 - 1,
             )
             Text(stringResource(R.string.audio_latency_note), style = MaterialTheme.typography.bodySmall)
 

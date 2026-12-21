@@ -30,7 +30,7 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         val max = AudioCastPlayer.maxVolume(ctx).coerceAtLeast(1)
         AudioCastPlayer.setVolume(ctx, (AudioCastPlayer.volume(ctx) + delta).coerceIn(0, max))
     }
-    private val limits = intArrayOf(PcmQueue.MIN_LIMIT_MS, 80, 120, 200, 300).distinct().sorted()
+    private val limits = intArrayOf(PcmQueue.MIN_LIMIT_MS, 150, 250, 400).distinct().sorted()
     override fun latencyLabel() = AudioCastPrefs.limitMs(ctx).toString() + "ms"
     override fun cycleLatency() {
         val cur = AudioCastPrefs.limitMs(ctx)

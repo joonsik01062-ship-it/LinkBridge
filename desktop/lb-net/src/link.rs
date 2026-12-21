@@ -2215,6 +2215,23 @@ fn handle_peer_unpair(
     Ok(removed)
 }
 
+/// 이번 차례에 쓸 데이터 명령을 고른다: 밀린 소리 조각은 모두(작고 시간이 급하다), 영상 등 큰 데이터는 하나만.
+/// 소리를 영상보다 앞에 두어 큰 영상 장 뒤에 소리가 줄 서지 않게 한다. 각 종류 안의 순서는 들어온 순서를 지킨다.
+fn take_data_turn(held: &mut std::collections::VecDeque<Cmd>, batch: &mut Vec<Cmd>) {
+    let mut rest = std::collections::VecDeque::with_capacity(held.len());
+    while let Some(c) = held.pop_front() {
+        if matches!(c, Cmd::SendData(MsgType::AudioData, _)) {
+            batch.push(c);
+        } else {
+            rest.push_back(c);
+        }
+    }
+    if let Some(d) = rest.pop_front() {
+        batch.push(d);
+    }
+    *held = rest;
+}
+
 fn session_main(
     sh: &Arc<Shared>,
     io: &mut FrameIo,
@@ -2251,9 +2268,7 @@ fn session_main(
                 batch.push(c);
             }
         }
-        if let Some(d) = held_data.pop_front() {
-            batch.push(d);
-        }
+        take_data_turn(&mut held_data, &mut batch);
         for cmd in batch {
             match cmd {
                 Cmd::Close(e) => return e,
@@ -2297,7 +2312,10 @@ fn session_main(
                         return e;
                     }
                     // 영상 한 장을 보낸 뒤에는 바로 받는 쪽(폰이 보낸 조작·핑)을 먼저 살핀다. 영상이 연달아 밀려도 조작이 굶지 않게.
-                    break;
+                    // 소리 조각은 작아서 연달아 보내도 되고, 여기서 끊으면 뒤에 남은 소리 조각이 사라지므로 끊지 않는다.
+                    if mt != MsgType::AudioData {
+                        break;
+                    }
                 }
                 Cmd::Unpair(p) => {
                     let m = Message::Unpair(Unpair {
@@ -3346,13 +3364,19 @@ impl LinkEngine {
             .find(|c| c.device_id == id)
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
         // 앞 장이 아직 안 나갔으면 이 장은 버린다(영상은 최신 장이 중요하고, 한 장이라도 쌓아 두면 그만큼 화면이 늦다).
-        // 소리 조각도 같은 원리로 한 조각 이상 쌓지 않는다(소리는 영상과 따로 센다).
+        // 소리 조각은 영상과 따로 세고, 한 조각만 허용하면 영상 장을 쓰는 동안 오는 조각이 줄줄이 버려져 소리가 끊기므로
+        // 짧은 대기(AUDIO_BACKLOG_MAX 조각)까지 쌓게 한다. 그보다 밀리면 그때 버린다.
         let counter = if t == MsgType::AudioData {
             &self.sh.audio_pending
         } else {
             &self.sh.data_pending
         };
-        if counter.load(Ordering::SeqCst) >= 1 {
+        let limit = if t == MsgType::AudioData {
+            crate::audio_cast::AUDIO_BACKLOG_MAX
+        } else {
+            1
+        };
+        if counter.load(Ordering::SeqCst) >= limit {
             return Ok(());
         }
         counter.fetch_add(1, Ordering::SeqCst);

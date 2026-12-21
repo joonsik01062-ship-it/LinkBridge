@@ -18,19 +18,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.linkbridge.R
 import app.linkbridge.core.AudioCastMessages
+import app.linkbridge.core.Declicker
 import app.linkbridge.core.MsgType
 import app.linkbridge.core.NightLimit
 import app.linkbridge.core.PauseGate
 import app.linkbridge.core.PcmQueue
 import app.linkbridge.core.SeqTracker
+import app.linkbridge.core.TrackSizing
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 소리 넘겨받기(노트북 소리 -> 폰)의 폰 쪽 본체. 같은 Wi-Fi로 직접 연결된 노트북에게만 요청하고(인터넷 중계 없음),
- * 받은 PCM 조각(48kHz·16비트·스테레오, 20ms)을 [PcmQueue]에 쌓아 `AudioTrack`(저지연 모드)으로 재생한다.
+ * 받은 PCM 조각(48kHz·16비트·스테레오, 20ms)을 [PcmQueue](적응형 지터 버퍼)에 쌓아 `AudioTrack`으로 재생한다.
  *
- * - 지연 정책: 재생 대기 소리가 한도(기본 100ms, 슬라이더)를 넘으면 오래된 조각부터 버린다.
+ * - 끊김·지직 방지: 처음과 끊긴 뒤에는 목표(기본 120ms, 흔들리면 자동으로 늘고 안정되면 줄어 100~)만큼 모은 뒤에 틀고,
+ *   AudioTrack 안쪽 버퍼도 최소 크기의 2배 이상으로 잡는다(예전엔 40ms라 Wi-Fi가 조금만 흔들려도 비었다).
+ *   조각이 빠졌거나 끊겼다 이어지는 이음매는 약 2ms 동안 부드럽게 잇고([Declicker]), 소리가 끊기면 꼬리를 0까지 내린다.
+ * - 지연 정책: 재생 대기 소리가 한도(기본 250ms, 슬라이더)를 넘으면 목표 수준까지 오래된 조각을 버리고, 목표보다 오래 많이 쌓여 있으면 1초에 한 조각씩 따라잡는다.
  * - 멈춤: 이어폰이 빠지면(ACTION_AUDIO_BECOMING_NOISY), 전화 등으로 오디오 포커스를 잃으면 재생을 멈추고 노트북에 알린다
  *   (노트북은 그동안 소리를 보내지 않는다). 포커스를 되찾으면 자동 재개하지만, 이어폰이 빠진 경우·포커스를 아예 뺏긴 경우는 사용자가 눌러야 한다.
  * - 밤 음량 제한: 켜 두면 미디어 음량이 상한을 넘지 않게 0.3초마다 눌러 준다.
@@ -135,9 +140,10 @@ object AudioCastPlayer {
                 if (phase != Phase.ACTIVE || !id.equals(deviceId, ignoreCase = true)) return
                 val d = AudioCastMessages.unpackData(body) ?: return
                 if (d.session != session) return
-                seq.onSeq(d.seq)
+                if (seq.isOld(d.seq)) return // 중복·되돌아온 조각을 틀면 소리가 되감긴다
+                val gap = seq.onSeq(d.seq)
                 if (!gate.playing) return // 멈춘 동안 온 조각(멈춤을 알리기 전에 보낸 것)은 버린다
-                queue.offer(d.pcm, d.offset)
+                queue.offer(d.pcm, d.offset, seam = gap > 0) // 번호가 건너뛰었으면 이음매 표시
                 received.incrementAndGet()
             }
             MsgType.AUDIO_START_ACCEPT -> {
@@ -182,9 +188,10 @@ object AudioCastPlayer {
         val t = runCatching {
             val fmt = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(AudioCastMessages.RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build()
             val min = AudioTrack.getMinBufferSize(AudioCastMessages.RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
-            val size = maxOf(min, AudioCastMessages.CHUNK_MS * AudioCastMessages.BYTES_PER_MS * 2)
+            val size = TrackSizing.bufferBytes(min)
+            // 지터 버퍼가 따로 있으므로 초저지연 경로(LOW_LATENCY)는 쓰지 않는다: 그 경로는 버퍼가 작아 조금만 늦어도 끊긴다.
             AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt).setBufferSizeInBytes(size)
-                .setTransferMode(AudioTrack.MODE_STREAM).setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build()
+                .setTransferMode(AudioTrack.MODE_STREAM).setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build()
         }.getOrNull()
         if (t == null || t.state != AudioTrack.STATE_INITIALIZED) {
             runCatching { t?.release() }
@@ -217,23 +224,36 @@ object AudioCastPlayer {
 
     private fun writeLoop(t: AudioTrack) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
+        val soft = Declicker()
         var wasPlaying = true
         runCatching { t.play() }
         while (running) {
             val p = gate.playing
             if (p != wasPlaying) {
-                runCatching { if (p) { queue.clear(); t.play() } else { t.pause(); t.flush(); queue.clear() } }
+                runCatching { if (p) { queue.clear(); soft.reset(); t.play() } else { t.pause(); t.flush(); queue.clear() } }
                 wasPlaying = p
             }
             if (!p) { try { Thread.sleep(50) } catch (_: InterruptedException) {}; continue }
-            val c = queue.poll(40) ?: continue
-            var off = 0
-            while (off < c.size && running && gate.playing) {
-                val n = runCatching { t.write(c, off, c.size - off, AudioTrack.WRITE_BLOCKING) }.getOrDefault(-1)
-                if (n < 0) { main.post { if (phase != Phase.IDLE) end("소리를 틀다가 문제가 생겨 멈췄어요.", notifyLaptop = true) }; return }
-                off += n
+            val chunk = queue.pollChunk(40)
+            if (chunk == null) {
+                // 소리가 끊겼다(채우는 중·소리 없음): 마지막 값을 0까지 내려 "딱" 소리를 막는다. 그 뒤는 AudioTrack이 무음으로 채운다.
+                soft.fadeOut()?.let { tail -> writeAll(t, tail) }
+                continue
             }
+            soft.process(chunk.pcm, chunk.seam)
+            if (!writeAll(t, chunk.pcm)) return
         }
+    }
+
+    /** 끝까지 쓴다. 장치 오류면 소리를 끝내고 false. */
+    private fun writeAll(t: AudioTrack, c: ByteArray): Boolean {
+        var off = 0
+        while (off < c.size && running && gate.playing) {
+            val n = runCatching { t.write(c, off, c.size - off, AudioTrack.WRITE_BLOCKING) }.getOrDefault(-1)
+            if (n < 0) { main.post { if (phase != Phase.IDLE) end("소리를 틀다가 문제가 생겨 멈췄어요.", notifyLaptop = true) }; return false }
+            off += n
+        }
+        return true
     }
 
     // ───────────── 멈춤·재개 ─────────────

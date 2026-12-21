@@ -70,66 +70,224 @@ class AudioCastTest {
         assertTrue(AudioCastMessages.stopText("disabled").contains("허용"))
     }
 
-    // ───────────── 지연 정책 ─────────────
+    // ───────────── 지연 정책(적응형 지터 버퍼) ─────────────
 
-    @Test fun `대기 소리가 한도를 넘으면 오래된 조각부터 버린다`() {
-        val q = PcmQueue(100)
-        // 20ms 조각 5개 = 100ms: 한도 이내
-        for (i in 1..5) assertEquals(0, q.offer(chunk(20, i.toByte())))
-        assertEquals(100, q.bufferedMs)
-        // 6번째가 들어오면 가장 오래된 1번이 버려진다.
-        assertEquals(1, q.offer(chunk(20, 6)))
-        assertEquals(100, q.bufferedMs)
+    private class Clock { var t = 0L; fun now() = t }
+
+    private fun q(limit: Int, c: Clock = Clock()) = PcmQueue(limit, c::now)
+
+    @Test fun `시작 전에는 목표만큼 모일 때까지 내보내지 않는다`() {
+        val c = Clock(); val q = q(250, c)
+        assertEquals(PcmQueue.START_TARGET_MS, q.targetMs)
+        for (i in 1..5) q.offer(chunk(20, i.toByte())) // 100ms < 목표 120ms
+        assertNull(q.poll(0))
+        q.offer(chunk(20, 6)) // 120ms
+        assertEquals(1.toByte(), q.poll(0)!![0])
         assertEquals(2.toByte(), q.poll(0)!![0])
-        assertEquals(1L, q.droppedChunks)
     }
 
-    @Test fun `한 번에 몰려 와도 한도까지만 남기고 최신이 남는다`() {
-        val q = PcmQueue(60)
+    @Test fun `짧은 소리 하나만 오고 끝나도 목표만큼 기다린 뒤에는 나온다`() {
+        val c = Clock(); val q = q(250, c)
+        q.offer(chunk(20, 7))
+        assertNull(q.poll(0))
+        c.t += PcmQueue.START_TARGET_MS.toLong()
+        assertEquals(7.toByte(), q.poll(0)!![0])
+    }
+
+    @Test fun `재생 중 줄이 바닥나면 다시 채우고 곧 이어진 끊김이면 목표를 키운다`() {
+        val c = Clock(); val q = q(250, c)
+        for (i in 1..6) q.offer(chunk(20, i.toByte()))
+        repeat(6) { assertNotNull(q.poll(0)) }
+        assertNull(q.poll(0)) // 바닥남(언더런 시작)
+        c.t += 50 // 0.4초 안에 다시 온다
+        q.offer(chunk(20, 9))
+        assertNull(q.poll(0)) // 다시 채우는 중: 20ms만으로는 시작하지 않는다
+        for (i in 1..5) q.offer(chunk(20, 9))
+        assertNotNull(q.poll(0))
+        assertEquals(1L, q.underruns)
+        assertEquals(PcmQueue.START_TARGET_MS + PcmQueue.STEP_MS, q.targetMs)
+    }
+
+    @Test fun `소리가 없어서 쉰 것은 목표를 키우지 않는다`() {
+        val c = Clock(); val q = q(250, c)
+        for (i in 1..6) q.offer(chunk(20))
+        repeat(6) { q.poll(0) }
+        assertNull(q.poll(0))
+        c.t += 5_000 // 5초 조용했다
+        for (i in 1..6) q.offer(chunk(20))
+        assertNotNull(q.poll(0))
+        assertEquals(0L, q.underruns)
+        assertEquals(PcmQueue.START_TARGET_MS, q.targetMs)
+    }
+
+    @Test fun `한참 안정적이면 목표를 줄이되 바닥 아래로는 안 간다`() {
+        val c = Clock(); val q = q(250, c)
+        for (i in 1..6) q.offer(chunk(20))
+        q.poll(0)
+        repeat(20) { c.t += PcmQueue.CALM_MS; q.offer(chunk(20)); q.poll(0) }
+        assertEquals(PcmQueue.MIN_TARGET_MS, q.targetMs)
+    }
+
+    @Test fun `목표는 한도를 넘지 않는다`() {
+        val c = Clock(); val q = q(PcmQueue.MIN_LIMIT_MS, c)
+        assertEquals(PcmQueue.MIN_TARGET_MS, q.targetMs)
+        repeat(10) {
+            for (i in 1..8) q.offer(chunk(20))
+            repeat(8) { q.poll(0) }
+            q.poll(0); c.t += 10
+        }
+        assertTrue(q.targetMs <= q.limitMs)
+    }
+
+    @Test fun `한도를 넘게 몰려 오면 목표 수준까지만 남기고 최신이 남으며 이음매를 표시한다`() {
+        val c = Clock(); val q = q(200, c)
         var dropped = 0
         for (i in 1..50) dropped += q.offer(chunk(20, i.toByte()))
-        assertEquals(47, dropped)
-        assertEquals(60, q.bufferedMs)
-        val first = q.poll(0)!![0]; val second = q.poll(0)!![0]; val third = q.poll(0)!![0]
-        assertEquals(listOf(48, 49, 50), listOf(first, second, third).map { it.toInt() })
-        assertNull(q.poll(0))
+        assertTrue(dropped > 30)
+        assertTrue(q.bufferedMs <= 200)
+        assertTrue(q.bufferedMs >= q.targetMs) // 한 번에 몽땅 비우지 않는다
+        val first = q.pollChunk(0)!!
+        assertTrue(first.seam, "버린 자리 뒤 첫 조각은 이음매")
+        var last = first
+        while (true) last = q.pollChunk(0) ?: break
+        assertEquals(50.toByte(), last.pcm[0])
+        assertEquals(dropped.toLong(), q.droppedChunks)
     }
 
     @Test fun `한도보다 큰 조각 하나도 버리지 않는다`() {
-        val q = PcmQueue(40)
-        assertEquals(0, q.offer(chunk(100)))
-        assertEquals(100, q.bufferedMs)
+        val q = q(100)
+        assertEquals(0, q.offer(chunk(300)))
+        assertEquals(300, q.bufferedMs)
+    }
+
+    @Test fun `목표보다 오래 많이 쌓여 있으면 1초에 한 조각씩 천천히 따라잡는다`() {
+        val c = Clock(); val q = q(500, c)
+        for (i in 1..10) q.offer(chunk(20, i.toByte())) // 200ms, 목표 120
+        assertNotNull(q.poll(0)) // 시작됨(180ms)
+        for (i in 11..15) q.offer(chunk(20, i.toByte())) // 280ms: 목표+60 넘음, 아직 1초 안 지남
+        assertEquals(280, q.bufferedMs)
+        c.t += 1_000
+        assertEquals(1, q.offer(chunk(20, 16)))
+        assertEquals(280, q.bufferedMs) // 하나 버리고 하나 들어옴
+        c.t += 500
+        assertEquals(0, q.offer(chunk(20, 17))) // 1초 전에는 안 버린다
+        assertTrue(q.droppedChunks == 1L)
+    }
+
+    @Test fun `이미 목표 근처면 따라잡기로 버리지 않는다`() {
+        val c = Clock(); val q = q(500, c)
+        for (i in 1..6) q.offer(chunk(20))
+        repeat(200) { c.t += 20; q.offer(chunk(20)); assertNotNull(q.poll(0)) }
+        assertEquals(0L, q.droppedChunks)
     }
 
     @Test fun `한도를 줄이면 바로 줄어든다`() {
-        val q = PcmQueue(300)
-        for (i in 1..10) q.offer(chunk(20, i.toByte()))
-        assertEquals(200, q.bufferedMs)
-        q.setLimit(60)
-        assertEquals(60, q.bufferedMs)
-        assertEquals(8.toByte(), q.poll(0)!![0])
+        val q = q(500)
+        for (i in 1..20) q.offer(chunk(20, i.toByte()))
+        assertEquals(400, q.bufferedMs)
+        q.setLimit(200)
+        assertTrue(q.bufferedMs <= 200)
         // 범위 밖 값은 안으로 맞춘다
         q.setLimit(1); assertEquals(PcmQueue.MIN_LIMIT_MS, q.limitMs)
         q.setLimit(99999); assertEquals(PcmQueue.MAX_LIMIT_MS, q.limitMs)
     }
 
     @Test fun `offset 앞부분은 복사하지 않는다`() {
-        val q = PcmQueue(100)
+        val c = Clock(); val q = q(250, c)
         q.offer(AudioCastMessages.packData(1, 1, chunk(20, 9)), 8)
         assertEquals(20, q.bufferedMs)
+        c.t += 200
         assertEquals(3840, q.poll(0)!!.size)
         q.offer(ByteArray(8), 8) // 빈 조각은 무시
         assertEquals(0, q.bufferedMs)
     }
 
     @Test fun `기다렸다가 받는다`() {
-        val q = PcmQueue(100)
-        val t = Thread { Thread.sleep(50); q.offer(chunk(20, 3)) }
+        val q = q(250)
+        val t = Thread { Thread.sleep(50); for (i in 1..6) q.offer(chunk(20, 3)) }
         t.start()
         val c = q.poll(2000)
         t.join()
         assertEquals(3.toByte(), c!![0])
-        assertNull(q.poll(20))
+    }
+
+    @Test fun `비우면 다시 채우고 시작한다`() {
+        val c = Clock(); val q = q(250, c)
+        for (i in 1..8) q.offer(chunk(20))
+        assertNotNull(q.poll(0))
+        q.clear()
+        q.offer(chunk(20))
+        assertNull(q.poll(0))
+    }
+
+    @Test fun `AudioTrack 버퍼는 최소의 2배와 60ms 중 큰 값이고 프레임 단위다`() {
+        assertEquals(60 * AudioCastMessages.BYTES_PER_MS, TrackSizing.bufferBytes(3000))
+        assertEquals(20_000, TrackSizing.bufferBytes(10_000))
+        assertEquals(0, TrackSizing.bufferBytes(10_001) % 4)
+        assertTrue(TrackSizing.bufferBytes(-1) >= 60 * AudioCastMessages.BYTES_PER_MS)
+        assertTrue(TrackSizing.bufferBytes(3840) > 20 * AudioCastMessages.BYTES_PER_MS * 2) // 예전 40ms보다 크다
+    }
+
+    // ───────────── 이음매·번호 ─────────────
+
+    private fun frames(vararg lr: Pair<Int, Int>): ByteArray {
+        val b = ByteArray(lr.size * 4)
+        lr.forEachIndexed { i, (l, r) ->
+            b[i * 4] = l.toByte(); b[i * 4 + 1] = (l shr 8).toByte(); b[i * 4 + 2] = r.toByte(); b[i * 4 + 3] = (r shr 8).toByte()
+        }
+        return b
+    }
+
+    private fun left(b: ByteArray, i: Int) = (b[i * 4].toInt() and 0xFF) or (b[i * 4 + 1].toInt() shl 8)
+
+    @Test fun `이음매 표시가 없으면 소리를 건드리지 않는다`() {
+        val d = Declicker()
+        val a = ByteArray(960 * 4) { (it % 100).toByte() }
+        val copy = a.copyOf()
+        d.process(a, seam = false)
+        assertTrue(a.contentEquals(copy))
+    }
+
+    @Test fun `이음매는 직전 값에서 새 값으로 부드럽게 이어진다`() {
+        val d = Declicker()
+        d.process(ByteArray(10 * 4).also { for (i in 0 until 10) { it[i * 4] = 0x10; it[i * 4 + 1] = 0x27 } }, false) // 마지막 L=10000
+        val next = ByteArray(400 * 4)
+        for (i in 0 until 400) { val v = -10000; next[i * 4] = v.toByte(); next[i * 4 + 1] = (v shr 8).toByte() }
+        d.process(next, seam = true)
+        // 10000 -> -10000: 한 표본에 뛰는 폭이 아주 작아야 한다(딱 소리 없음)
+        var prev = 10000
+        var worst = 0
+        for (i in 0 until Declicker.RAMP + 2) { val v = left(next, i); worst = maxOf(worst, kotlin.math.abs(v - prev)); prev = v }
+        assertTrue(worst < 400, "최대 점프 $worst")
+        assertEquals(-10000, left(next, Declicker.RAMP + 5)) // 이음매 뒤는 원래 값
+    }
+
+    @Test fun `소리가 끊기면 꼬리가 0까지 내려가고 다음은 0에서 올라온다`() {
+        val d = Declicker()
+        d.process(frames(5000 to -5000, 8000 to -8000), false)
+        assertFalse(d.silent)
+        val tail = d.fadeOut()!!
+        assertEquals(Declicker.RAMP * 4, tail.size)
+        assertTrue(kotlin.math.abs(left(tail, 0)) < 8000 && left(tail, 0) > 7000)
+        assertEquals(0, left(tail, Declicker.RAMP - 1))
+        assertTrue(d.silent)
+        assertNull(d.fadeOut()) // 두 번 내보내지 않는다
+        val next = ByteArray(300 * 4) { if (it % 4 == 1) 0x13 else 0 } // L = 0x1300 = 4864
+        d.process(next, seam = true)
+        assertTrue(kotlin.math.abs(left(next, 0)) < 200) // 0에서 시작
+        assertEquals(4864, left(next, 250))
+    }
+
+    @Test fun `중복·되돌아온 번호는 오래된 것으로 본다`() {
+        val s = SeqTracker()
+        assertFalse(s.isOld(5))
+        s.onSeq(5); s.onSeq(6)
+        assertTrue(s.isOld(6)); assertTrue(s.isOld(3))
+        assertFalse(s.isOld(7)); assertFalse(s.isOld(10))
+        s.reset(); assertFalse(s.isOld(1))
+        // 번호가 한 바퀴 돌아도(u32) 새 번호는 새 것
+        s.onSeq(0xFFFF_FFFFL)
+        assertFalse(s.isOld(0)); assertEquals(0L, s.onSeq(0))
     }
 
     // ───────────── 멈춤 이유 ─────────────
