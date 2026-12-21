@@ -326,7 +326,7 @@
     <string name="perm_denied_reason">권한이 거부됐어요. 이 기능을 쓰려면 권한이 필요해요. 설정에서 직접 허용할 수 있어요.</string>
     <string name="perm_open_settings">앱 설정 열기</string>
     <string name="perm_special_missing">이 기능은 설정 화면에서 따로 허용해야 켜져요.</string>
-    <string name="about_line">정보 · 빌드 %1$s · 첫 설치 이후에는 새 APK가 덮어써집니다. 처음 한 번만 기존 앱 삭제 후 설치하세요.</string>
+    <string name="about_line">정보 · 빌드 %1$s</string>
 
     <!-- 인터넷으로 연결(Firebase 중계, 3단계 소형 메시지) -->
     <string name="relay_title">인터넷으로 연결 (Firebase)</string>
@@ -374,6 +374,7 @@
     <string name="relay_usage">이번 달 작은 메시지 %1$s / 30,000건 · %2$s / 100MB</string>
     <string name="relay_usage_note">사용량은 한국 시간 기준 매월 1일에 초기화돼요. 노트북과 합친 값이에요.</string>
     <string name="relay_forget">저장된 접속 정보 지우기</string>
+    <string name="relay_forget_confirm">이 폰에 저장된 이메일·비밀번호·Web API Key를 지워요. 인터넷으로 연결하려면 다시 입력해야 해요(Firebase 계정은 그대로예요). 지울까요?</string>
     <string name="relay_security_note">비밀번호와 웹 API 키는 이 폰의 보안 저장소에 암호화해서 저장해요.</string>
     <string name="relay_battery_note">인터넷 연결은 상시 연결 서비스가 켜져 있는 동안에만 돌아가고, 돌아가는 동안 배터리와 데이터를 조금 더 써요. \'앱을 닫으면 연결도 끄기\'가 켜져 있으면 앱을 닫을 때 인터넷 연결도 함께 끝나요.</string>
     <string name="link_state_relay">🟢 연결됨 · 인터넷으로(느릴 수 있어요)</string>
@@ -429,6 +430,7 @@
     <string name="screenshare_stop">지금 끝내기</string>
     <string name="screenview_busy">다른 화면 공유가 진행 중이에요. 먼저 끝내 주세요.</string>
     <string name="screen_connecting">노트북에 연결하는 중…</string>
+    <string name="screen_waiting_frame">화면을 기다리는 중…</string>
     <string name="screen_close">✕ 종료</string>
     <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>
     <string name="screen_lost">노트북 화면이 15초 넘게 오지 않아 화면 보기를 끝냈어요. 와이파이가 끊겼거나, 노트북이 잠금 화면·UAC(관리자 권한 창) 같은 보안 화면이라 잠시 캡처가 막혔을 수 있어요.</string>
@@ -458,7 +460,8 @@
     <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
-    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n[기능] 버튼: 키보드·복사·붙여넣기 등(마우스), 공중 마우스·미래 터치·카메라 손짓은 [미래]</string>
+    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 터치가 꺼졌어요. 다시 쓰려면 링 > 미래 제스처 > 미래 터치를 켜세요.</string>
+    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n링(둥근 단추): 키보드·복사·붙여넣기 등은 [마우스]·[키보드·단축키], 미래 터치·공중 마우스는 [미래 제스처], 지휘봉·카메라 손짓은 [미래 허공·음성]</string>
     <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
     <string name="dial_hint_line">[기능] 버튼: 키보드·복사·붙여넣기·다른 기능 이동 (왼손이면 기능 → [버튼 위치])</string>
@@ -580,7 +583,7 @@
     <string name="web_card_warn">켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</string>
     <string name="web_shot_close">닫기</string>
     <string name="web_close">← 나가기</string>
-    <string name="web_refresh_tabs">탭 목록 새로고침</string>
+    <string name="web_refresh_tabs">탭 목록 다시 확인</string>
     <string name="web_tabs_heading">탭 고르기</string>
     <string name="web_tabs_empty">열려 있는 탭이 없어요.</string>
     <string name="web_tab_active">지금 보는 탭</string>
@@ -621,7 +624,7 @@
     <string name="web_close_confirm_title">이 탭을 닫을까요?</string>
     <string name="web_close_confirm_yes">닫기</string>
     <string name="web_cancel">취소</string>
-    <string name="web_retry">다시 시도</string>
+    <string name="web_retry">다시 확인</string>
     <string name="web_status_idle">명령을 누르면 결과가 여기에 보여요.</string>
     <string name="web_status_working">노트북에 보내는 중…</string>
     <string name="web_shot_title">화면 사진</string>

@@ -55,7 +55,7 @@ fun HandRemoteCard() {
             Text("• 손바닥을 편 채 좌우로 휘두르기: 뒤로 / 앞으로(브라우저 Alt+←/→)", style = MaterialTheme.typography.bodySmall)
             Text("멈춤·Esc·스페이스·F11 같은 한 번짜리 동작은 같은 손 모양을 약 1초 유지해야 실행돼요. 노트북이 막는 키(Win, Ctrl+Alt, Alt+F4 등)는 쓰지 않아요.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("손 인식 시험(아무것도 보내지 않음)") }
-            Text("실제 조작: 핸드폰 마우스 화면 → 링 > 미래 > 제스처 > [미래 터치] 켜기 → 잠금 풀기 → 링 > 미래 > 허공·음성 > [카메라 손짓]. 켜면 안내와 화면 오른쪽 아래 미리보기, 빨간 표시가 항상 보이고 화면을 떠나면 꺼져요.", style = MaterialTheme.typography.bodySmall)
+            Text("실제 조작: 핸드폰 마우스 화면 → 링 > 미래 제스처 > [미래 터치] 켜기 → 잠금 풀기 → 링 > 미래 허공·음성 > [카메라 손짓]. 켜면 안내와 화면 오른쪽 아래 미리보기, 빨간 표시가 항상 보이고 화면을 떠나면 꺼져요.", style = MaterialTheme.typography.bodySmall)
             CameraNotice()
         }
     }

@@ -76,6 +76,7 @@
       // 기기 화면을 벗어나면 등록 모드를 끈다(코드 폐기). 등록 중이었다면 돌아왔을 때 알려 준다.
       if (b.dataset.view !== "devices") {
         if (pairRunning || pairStarting) {
+          if (!confirm("폰 등록을 하는 중이에요. 다른 탭으로 가면 등록이 취소되고 코드가 폐기돼요.\n\n그래도 이동할까요?")) return;
           pairInterrupted = true;
           pairStop(true);
         }
@@ -369,9 +370,9 @@
     const peers = info.status ? info.status.peers : [];
     const n = peers.filter((p) => p.state === "connected").length;
     $("link-state").textContent = !info.enabled ? "꺼짐" : info.starting ? "시작하는 중…" : !info.running ? "켜지 못했어요" : n > 0 ? "켜짐 · 폰 " + n + "대 연결됨" : "켜짐";
-    const where = os === "mac" ? "화면 위쪽 메뉴 막대" : os === "windows" ? "트레이(작업 표시줄 구석)" : "알림 영역";
+    const where = os === "mac" ? "화면 위쪽 메뉴 막대" : os === "windows" ? "트레이(작업 표시줄 오른쪽 ^ 안에 숨어 있을 수 있어요)" : "알림 영역";
     $("link-text").textContent = info.enabled
-      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. " + (info.quit_on_close !== false ? "창을 닫으면 앱도 끝나요(연결도 끊겨요). 창을 닫아도 켜 두려면 [설정]에서 바꾸세요." : "창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요.")
+      ? "등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요. 연결이 끊기면 알아서 다시 연결해요. " + (info.quit_on_close !== false ? "창을 닫으면 앱도 끝나요(연결도 끊겨요). 창을 닫아도 켜 두려면 [설정·고급]에서 바꾸세요." : "창을 닫아도 앱은 " + where + "에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요.")
       : "꺼져 있어요. 폰을 찾지도, 이 노트북을 알리지도 않아요. 다시 켜면 자동으로 연결돼요.";
     $("link-error").hidden = !info.error || info.starting;
     $("link-error").textContent = info.error || "";
@@ -737,6 +738,9 @@
       fb.hidden = !(st.bridge_ok && st.enabled && (st.dedicated === "running" || st.dedicated === "starting" || st.dedicated === "no_browser" || st.dedicated === "failed"));
       fb.textContent = st.dedicated === "running" ? "🪟 전용 창으로 연결 중이에요" + (st.dedicated_browser ? " (" + st.dedicated_browser + ")" : "") + (st.extension_connected ? "" : " — 확장이 없어서 자동으로 열었어요") + (st.dedicated_mode === "headless" ? ". 창 없는 모드로 열렸어요(일반 창이 안 떠서 자동으로 바꿨어요). 화면 사진은 폰에서 볼 수 있지만 창을 보일 수는 없어요." : ". 이 창은 평소 화면 밖에 있어요. 로그인이 필요한 사이트는 [전용 창 보이기]로 창을 가져와 한 번 로그인하세요.") + (st.dedicated_profile_changed ? "\n⚠ 새 프로필로 바뀌어 사이트에 다시 로그인해야 해요." : "") : st.dedicated === "starting" ? "전용 창을 여는 중이에요" + (st.dedicated_step ? " (" + st.dedicated_step + "단계)" : "") + "…" + (st.dedicated_detail ? " " + st.dedicated_detail : "") + " 너무 오래 걸리면 [전용 창 닫기]로 멈출 수 있어요." : st.dedicated === "no_browser" ? "전용 창을 열 크롬·엣지를 찾지 못했어요. 크롬이나 엣지를 설치해 주세요." : "전용 창을 열지 못했어요. 앱이 새 프로필·다른 브라우저·창 없는 모드까지 자동으로 시도했어요. 크롬·엣지를 모두 닫고 [전용 창 열기]를 다시 눌러 보세요." + (st.dedicated_detail ? "\n이유: " + st.dedicated_detail : "");
       $("web-cdp-start").disabled = !st.enabled || st.dedicated === "running" || st.dedicated === "starting";
+      // 스위치가 꺼져서 눌러지지 않는 단추의 이유를 보인다(오류 메시지가 있으면 그것을 우선).
+      if (!st.enabled) { $("web-cdp-start").title = "위의 '폰이 웹 페이지 조작 허용' 스위치를 먼저 켜야 열 수 있어요."; if (!$("web-cdp-msg").dataset.err) $("web-cdp-msg").textContent = "전용 창은 위의 ‘폰이 웹 페이지 조작 허용’ 스위치를 켠 뒤에 열 수 있어요."; }
+      else { $("web-cdp-start").title = ""; if (!$("web-cdp-msg").dataset.err) $("web-cdp-msg").textContent = ""; }
       $("web-cdp-stop").disabled = st.dedicated !== "running" && st.dedicated !== "starting";
       $("web-line").textContent = !st.bridge_ok ? "" : (st.enabled ? "웹 조작: " : "웹 조작(허용 꺼짐): ") + st.status_line;
     } catch (_) { $("web-state").textContent = "앱에서만 볼 수 있어요"; }
@@ -746,14 +750,14 @@
     try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshWeb();
   });
-  $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); } catch (err) { $("web-install-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
+  $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); $("web-cdp-msg").dataset.err = ""; } catch (err) { $("web-cdp-msg").dataset.err = "1"; $("web-cdp-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
   let cdpShown = false;
   $("web-cdp-show").addEventListener("click", async () => {
     try {
       await invoke("web_cdp_show", { visible: !cdpShown });
       cdpShown = await invoke("web_cdp_window_visible");
       $("web-cdp-show").textContent = cdpShown ? "전용 창 숨기기" : "전용 창 보이기";
-    } catch (err) { $("web-install-msg").textContent = String(err); }
+    } catch (err) { $("web-cdp-msg").dataset.err = "1"; $("web-cdp-msg").textContent = String(err); }
   });
   $("web-cdp-stop").addEventListener("click", async () => { try { await invoke("web_cdp_stop"); } catch (_) {} refreshWeb(); });
   async function installHelper(b) {

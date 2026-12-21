@@ -13,6 +13,17 @@ import android.os.Bundle
 object DialReturn {
     const val EXTRA_CLASS = "dial_return_class"
     const val EXTRA_DEVICE = "dial_return_device"
+    /** 링 이동에서 돌아와 새로 열린 화면이라는 표시(미래 터치가 꺼진 것을 한 줄로 알리는 데 쓴다). */
+    const val EXTRA_RETURNED = "dial_returned"
+    /** 떠나기 전 마지막으로 알려진 미래 터치 켜짐(새 화면은 항상 꺼진 채 시작한다). */
+    @Volatile var futureWasOn = false
+
+    /** 돌아와서 연 핸드폰 마우스에서, 떠나기 전에 켜 둔 미래 터치가 꺼졌다고 알릴지. 한 번 쓰면 지운다. */
+    fun futureOffNotice(returned: Boolean, nowOn: Boolean): Boolean {
+        val show = returned && futureWasOn && !nowOn
+        if (returned) futureWasOn = false
+        return show
+    }
 
     /** 화면 보기 세션을 쓰는 화면으로 가는 경우는 돌아오지 않는다(오가기 방지). */
     fun comeBackAfter(destClass: String): Boolean =
@@ -36,7 +47,7 @@ object DialReturn {
                 if (!shouldReturn(activity.isFinishing, cls, dev)) return
                 // 한 번만: 표시를 지운다.
                 i.removeExtra(EXTRA_CLASS); i.removeExtra(EXTRA_DEVICE)
-                val back = DialMenuView.build(activity, cls!!, dev!!) ?: return
+                val back = DialMenuView.build(activity, cls!!, dev!!)?.putExtra(EXTRA_RETURNED, true) ?: return
                 runCatching { activity.startActivity(back) }
             }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}

@@ -168,7 +168,7 @@ class FutureTouch(
             }
         }
         (hand ?: makeHand()).attach(root)
-        root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8f).toInt() })
+        root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(64f).toInt() }) // 우상단(또는 좌상단) [⌖ 가운데][✕ 종료] 줄 아래에 둬서 가리지 않게
         camChip = TextView(act).apply {
             textSize = 13f; setTextColor(Color.WHITE); visibility = View.GONE; gravity = Gravity.CENTER
             setPadding(dp(12f).toInt(), dp(8f).toInt(), dp(12f).toInt(), dp(8f).toInt()); setBackgroundColor(0xDDB71C1C.toInt())
@@ -186,7 +186,12 @@ class FutureTouch(
             orientation = LinearLayout.VERTICAL; setBackgroundColor(0xEE06121F.toInt()); visibility = View.GONE
             addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(airBtn); addView(close)
         }
-        root.addView(legend, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(dp(16f).toInt(), 0, dp(16f).toInt(), 0) })
+        // 글자를 키우거나 가로 화면이면 도움말이 화면보다 길어져 [닫기]가 잘리므로 스크롤되게 한다(최대 높이 = 화면의 85%).
+        val maxH = (act.resources.displayMetrics.heightPixels * 0.85f).toInt()
+        val legendScroll = object : android.widget.ScrollView(act) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST))
+        }.apply { addView(legend) }
+        root.addView(legendScroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER).apply { setMargins(dp(16f).toInt(), 0, dp(16f).toInt(), 0) })
         updateUi()
     }
 
@@ -270,18 +275,18 @@ class FutureTouch(
     }
 
     private fun updateLegend() {
-        val sens = "미래 민감도 ${engine.sensitivity}/5(링 > 미래 > 제스처 > [미래 민감도]에서 바꿈)"
+        val sens = "미래 민감도 ${engine.sensitivity}/5(링 > 미래 제스처 > [미래 민감도]에서 바꿈)"
         legendText.text = "미래 터치 · " + (if (engine.locked) "잠김" else "켜짐") + " · $sens\n\n" +
             "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+= / Ctrl+-)\n" +
             "• 세 손가락 좌우 밀기: " + (if (engine.swipe3 == FtSwipe3Map.HISTORY) "뒤로 / 앞으로 (Alt+←/→)" else "이전 / 다음 탭 (Ctrl+Shift+Tab / Ctrl+Tab)") + "\n" +
             "• 네 손가락 모으기: 원래 크기(Ctrl+0) — 바탕화면 보기(Win+D)는 노트북이 막아서 못 써요\n" +
             "• 네 손가락 펼치기: 전체 화면 (F11)\n" +
-            "• 기울기: " + (if (accel == null) "이 폰에는 가속도 센서가 없어요" else engine.tilt.mode.label + " (링 > 미래 > 제스처 > [기울기]·방사형 메뉴에서 바꿈, [기울기 맞추기]로 기준 자세 설정)") + "\n" +
+            "• 기울기: " + (if (accel == null) "이 폰에는 가속도 센서가 없어요" else engine.tilt.mode.label + " (링 > 미래 제스처 > [기울기]·방사형 메뉴에서 바꿈, [기울기 맞추기]로 기준 자세 설정)") + "\n" +
             "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
             "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
             "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
             "• 카메라 손짓(허공 포인터): " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서(상대 이동), 엄지-검지 집기 = 클릭 · 집은 채 이동 = 끌기, 엄지-중지 = 오른쪽 클릭, 주먹 + 위아래 = 스크롤, 두 손 벌리기/모으기 = 확대/축소, 손바닥 빠른 좌우 = 뒤로/앞으로, 손바닥 0.8초 = 일시정지/재개") + (lastCamError?.let { "\n  ⚠ 마지막 카메라 문제: $it" } ?: "") + "\n" +
-            "• 1분 동안 안 만지면 자동 잠김. 끄기: 링 > 미래 > 제스처 > [미래 터치]"
+            "• 1분 동안 안 만지면 자동 잠김. 끄기: 링 > 미래 제스처 > [미래 터치]"
         swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
         shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
         shakeBtn.isEnabled = accel != null

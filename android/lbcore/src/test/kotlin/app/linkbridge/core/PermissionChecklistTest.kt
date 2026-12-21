@@ -20,4 +20,12 @@ class PermissionChecklistTest {
         assertEquals("모두 허용됐어요", PermissionChecklist.summary(all.associateWith { true }))
         assertTrue(PermissionChecklist.summary(emptyMap()).contains("3개"))
     }
+
+    @Test
+    fun `처음에는 필수 3개만 보이고 펼치면 모두 보인다`() {
+        assertEquals(3, PermissionChecklist.visible(false).size)
+        assertTrue(PermissionChecklist.visible(false).all { it.required })
+        assertEquals(PermissionChecklist.ITEMS.size, PermissionChecklist.visible(true).size)
+        assertEquals(PermissionChecklist.ITEMS.size - 3, PermissionChecklist.optionalCount())
+    }
 }

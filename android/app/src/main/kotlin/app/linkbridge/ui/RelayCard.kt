@@ -54,6 +54,7 @@ fun RelayCard() {
     var touched by remember { mutableStateOf(false) }
     var pasteEmpty by remember { mutableStateOf(false) }
     var showPw by remember { mutableStateOf(false) }
+    var confirmForget by remember { mutableStateOf(false) }
     val verify = RelayRuntime.verify
 
     // 저장된 이메일을 처음 한 번 채운다(비밀번호·키는 채우지 않는다).
@@ -160,8 +161,19 @@ fun RelayCard() {
             Text(stringResource(R.string.relay_security_note), style = MaterialTheme.typography.bodyMedium)
             Text(stringResource(R.string.relay_battery_note), style = MaterialTheme.typography.bodyMedium)
             if (sum?.configured == true) {
-                OutlinedButton(onClick = { RelayRuntime.forget(ctx); email = ""; password = ""; apiKey = "" }, modifier = Modifier.minTouch()) {
+                OutlinedButton(onClick = { confirmForget = true }, modifier = Modifier.minTouch()) {
                     Text(stringResource(R.string.relay_forget))
+                }
+                if (confirmForget) {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { confirmForget = false },
+                        title = { Text(stringResource(R.string.relay_forget)) },
+                        text = { Text(stringResource(R.string.relay_forget_confirm)) },
+                        confirmButton = {
+                            androidx.compose.material3.TextButton(onClick = { confirmForget = false; RelayRuntime.forget(ctx); email = ""; password = ""; apiKey = "" }) { Text(stringResource(R.string.relay_forget)) }
+                        },
+                        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmForget = false }) { Text(stringResource(android.R.string.cancel)) } },
+                    )
                 }
             }
         }

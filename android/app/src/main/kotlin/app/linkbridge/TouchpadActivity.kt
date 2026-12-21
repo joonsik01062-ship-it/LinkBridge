@@ -92,7 +92,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         pad = PadView(this).apply { gain = speeds[speedIdx()]; hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
-            if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
+            if (::dial.isInitialized) { futureWasOn = future.enabled; app.linkbridge.ui.DialReturn.futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
             if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
         }.apply { hapticOn = pad.hapticOn }
         wand = app.linkbridge.ui.future.AirWand(this, prefs, device, { pad.ready && future.enabled && !future.locked },
@@ -135,7 +135,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setBackgroundColor(0x553949AB); contentDescription = "공중 마우스: 누르고 있는 동안 폰을 기울이면 커서가 움직여요"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { if (future.locked) toast("미래 터치가 잠겨 있어요. 위쪽 빨간 줄을 길게 눌러 풀어 주세요."); if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                    MotionEvent.ACTION_DOWN -> { if (future.locked) toast("미래 터치가 잠겨 있어서 손가락 마우스도 멈춰 있어요(주머니 속 오작동 방지). 위쪽 빨간 줄을 길게 눌러 풀어 주세요."); if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { air.stop(); v.setBackgroundColor(0x553949AB) }
                 }
                 true
@@ -339,7 +339,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             ScreenViewer.stop(); return
         }
         status.visibility = View.GONE
-        showHint(3000)
+        showHint(if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
+        prefs.edit().putBoolean("hint_seen", true).apply()
+        if (app.linkbridge.ui.DialReturn.futureOffNotice(intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false), future.enabled)) {
+            Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
+        }
         pad.ready = true
         wand.refresh()
     }
@@ -392,7 +396,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onBackPressed() { if (!dial.handleBack()) ScreenViewer.stop() }
+    override fun onBackPressed() {
+        if (dial.handleBack()) return
+        // 링이 닫혀 있을 때 뒤로가기 한 번에 세션이 끝나지 않게: 첫 번째는 안내, 2초 안에 다시 누르면 종료.
+        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime())) ScreenViewer.stop()
+        else android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).show()
+    }
+    private val backConfirm = app.linkbridge.core.BackConfirm()
 
     /** 터치패드. 손가락 움직임을 상대 이동으로 바꿔 8ms 간격으로 묶어 보낸다. */
     private class PadView(ctx: Context) : View(ctx) {

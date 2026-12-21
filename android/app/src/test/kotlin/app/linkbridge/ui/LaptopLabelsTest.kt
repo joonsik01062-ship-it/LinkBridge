@@ -31,4 +31,26 @@ class LaptopLabelsTest {
         val missing = LaptopLabels.TABS.filter { ">$it</button>" !in html }
         assertTrue(missing.isEmpty(), "노트북 메뉴에 없는 탭 이름: $missing")
     }
+
+    private fun root(): File = uiDir().parentFile.parentFile
+
+    @Test
+    fun `소리 허용 스위치 이름이 폰 문구 노트북 응답 문구에서 모두 같다`() {
+        assertTrue(app.linkbridge.core.AudioCastMessages.LAPTOP_SWITCH == LaptopLabels.AUDIO)
+        assertTrue(LaptopLabels.AUDIO in app.linkbridge.core.AudioCastMessages.statusText("disabled", null))
+        assertTrue(LaptopLabels.AUDIO in app.linkbridge.core.AudioCastMessages.stopText("disabled"))
+        val xml = File(root(), "android/app/src/main/res/values/strings_audio.xml").readText()
+        assertTrue("[${LaptopLabels.AUDIO}]" in xml, "audio_desc 가 실제 스위치 이름을 말해야 해요")
+        val rs = File(root(), "desktop/lb-net/src/audio_cast.rs").readText()
+        assertTrue("'${LaptopLabels.AUDIO}'" in rs, "노트북이 거절할 때 쓰는 문구가 스위치 이름과 달라요")
+        for (old in listOf("폰으로 소리 보내기 허용")) {
+            assertTrue(old !in xml && old !in rs && old !in uiText(), "예전 이름 '$old' 가 남아 있어요")
+        }
+    }
+
+    @Test
+    fun `노트북 안내가 폰의 없는 조종 메뉴를 가리키지 않는다`() {
+        val text = uiText()
+        assertTrue("폰 앱의 <b>[조종]" !in text && "폰의 [조종] →" !in text, "폰에 없는 [조종] 경로 안내가 남아 있어요")
+    }
 }

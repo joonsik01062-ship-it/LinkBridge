@@ -64,6 +64,7 @@ fun PermissionChecklistBody(onDone: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val tick = rememberResumeTick()
     var bump by remember { mutableStateOf(0) }
+    var showOptional by remember { mutableStateOf(false) }
     val st = run { tick; bump; ctx.permissionStatus() }
     val request = rememberPermissionRequester()
 
@@ -86,7 +87,7 @@ fun PermissionChecklistBody(onDone: (() -> Unit)? = null) {
 
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(PermissionChecklist.summary(st), style = MaterialTheme.typography.titleSmall)
-        for (it in PermissionChecklist.ITEMS) {
+        for (it in PermissionChecklist.visible(showOptional)) {
             val ok = st[it.id] == true
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,6 +101,9 @@ fun PermissionChecklistBody(onDone: (() -> Unit)? = null) {
                     else Button(onClick = { open(it.id) }, modifier = Modifier.minTouch()) { Text("열기") }
                 }
             }
+        }
+        TextButton(onClick = { showOptional = !showOptional }, modifier = Modifier.minTouch()) {
+            Text(if (showOptional) "선택 항목 접기" else "선택 항목 ${PermissionChecklist.optionalCount()}개 더 보기(없어도 연결돼요)")
         }
         if (onDone != null) TextButton(onClick = onDone, modifier = Modifier.minTouch()) { Text("닫기") }
     }

@@ -9,6 +9,8 @@ import java.util.concurrent.atomic.AtomicLong
  */
 object AudioCastMessages {
     const val FEATURE = "audio_cast"
+    /** 노트북 앱 [조종 허용] 탭의 실제 스위치 이름(`LaptopLabels.AUDIO` 와 같아야 한다; LaptopLabelsTest 가 대조). */
+    const val LAPTOP_SWITCH = "폰의 소리 넘겨받기 허용"
     const val RATE = 48_000
     const val CHANNELS = 2
     const val BYTES_PER_FRAME = 4
@@ -89,7 +91,7 @@ object AudioCastMessages {
 
     /** 노트북이 거절한 이유(status)를 쉬운 말로. */
     fun statusText(status: String, message: String?): String = when (status) {
-        "disabled" -> "노트북에서 '폰으로 소리 보내기 허용'이 꺼져 있어요. 노트북 앱에서 켜 주세요."
+        "disabled" -> "노트북에서 '$LAPTOP_SWITCH'가 꺼져 있어요. 노트북 앱 [조종 허용] 탭에서 켜 주세요."
         "unsupported" -> "이 노트북은 소리 보내기를 지원하지 않아요(지금은 Windows만 돼요)."
         "busy" -> message?.takeIf { it.isNotBlank() } ?: "노트북이 지금 바빠요. 잠시 뒤에 다시 시도해 주세요."
         "no_device" -> "노트북에서 소리를 가져오지 못했어요. ${message.orEmpty()}".trim()
@@ -102,7 +104,7 @@ object AudioCastMessages {
 
     /** 노트북이 끝낸 이유(AUDIO_STOP.reason)를 쉬운 말로. */
     fun stopText(reason: String): String = when (reason) {
-        "disabled" -> "노트북에서 소리 보내기 허용을 꺼서 멈췄어요."
+        "disabled" -> "노트북에서 '$LAPTOP_SWITCH'를 꺼서 멈췄어요."
         "user" -> "노트북에서 소리 보내기를 멈췄어요."
         "capture_error" -> "노트북에서 소리를 읽다가 문제가 생겨 멈췄어요."
         else -> "노트북이 소리 보내기를 끝냈어요."

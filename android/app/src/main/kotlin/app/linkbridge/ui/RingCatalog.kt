@@ -72,6 +72,9 @@ interface RingHost {
     fun audioReason(): String? = null
     fun audioRunning(): Boolean = false
     fun toggleAudio() {}
+    /** 소리가 켜져 있지만 멈춘 상태(전화·이어폰 빠짐 등). */
+    fun audioPaused(): Boolean = false
+    fun audioResume() {}
     fun volumeStep(delta: Int) {}
     fun latencyLabel(): String = "120ms"
     fun cycleLatency() {}
@@ -134,7 +137,7 @@ object RingCatalog {
             buildList {
                 add(DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", h::scrollOn, h::toggleScroll))
                 if (pad) {
-                    add(DialAction.Toggle("speed", { "커서 속도\n×" + h.speedLabel() }, "손가락으로 움직이는 커서 속도 바꾸기(공중 마우스 감도는 미래 > 제스처에서 따로 정해요)", { false }, h::cycleSpeed))
+                    add(DialAction.Toggle("speed", { "커서 속도\n×" + h.speedLabel() }, "손가락으로 움직이는 커서 속도 바꾸기(공중 마우스 감도는 미래 제스처 묶음에서 따로 정해요)", { false }, h::cycleSpeed))
                     add(DialAction.Run("center", "커서\n가운데", "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화", h::centerCursor))
                     add(DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", h::hapticOn, h::toggleHaptic))
                 } else {
@@ -145,7 +148,7 @@ object RingCatalog {
         val keys = DialAction.Group("g_keys", "키보드\n·단축키", "키보드 패널과 복사·붙여넣기 등 단축키") {
             listOf<DialAction>(DialAction.Toggle("kb", { "키보드" }, "키보드·글자 입력 패널", h::kbOn, h::toggleKb, keepOpen = false)) + editKeys()
         }
-        // 창·화면 열기와 웹·글 같은 평범한 조작(손으로 고르는 것). 센서·카메라로 다루는 홀로그램 창은 [미래 > 도구].
+        // 창·화면 열기와 웹·글 같은 평범한 조작(손으로 고르는 것). 센서·카메라로 다루는 홀로그램 창은 [미래 도구].
         val window = DialAction.Group("g_window", "창·화면\n웹·글", "창 나누기·창 목록·노트북 화면 보기·웹 조작·글과 명령") {
             buildList {
                 add(DialAction.Open("layout", "화면\n나누기", "화면 나누기로 이동", CLS_LAYOUT))
@@ -208,7 +211,7 @@ object RingCatalog {
     private fun audioToggle(h: RingHost): DialAction {
         val why = h.audioReason()
         if (why != null) return DialAction.Disabled("audio", "소리\n받기", "노트북 소리를 폰으로 받기", why)
-        return DialAction.Toggle("audio", { if (h.audioRunning()) "소리\n끄기" else "소리\n받기" }, "노트북 소리를 폰 이어폰·스피커로 받기(다시 누르면 끔)", h::audioRunning, h::toggleAudio)
+        return DialAction.Toggle("audio", { app.linkbridge.core.AudioRingLogic.label(h.audioRunning(), h.audioPaused()) }, app.linkbridge.core.AudioRingLogic.desc(h.audioRunning(), h.audioPaused()), { h.audioRunning() && !h.audioPaused() }, { if (h.audioRunning() && h.audioPaused()) h.audioResume() else h.toggleAudio() })
     }
 
     /**
@@ -267,9 +270,9 @@ object RingCatalog {
     fun airVoiceItems(h: RingHost): List<DialAction> = buildList {
         addPresentShortcut(h)
         if (!h.futureOn()) {
-            add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기. 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
-            add(DialAction.Disabled("ft_voice", "말로\n명령", "자비스식 말로 명령. 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
-            add(DialAction.Disabled("ft_cam", "카메라\n손짓", "허공 포인터(손가락으로 노트북 조종). 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
+            add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기. 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
+            add(DialAction.Disabled("ft_voice", "말로\n명령", "자비스식 말로 명령. 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
+            add(DialAction.Disabled("ft_cam", "카메라\n손짓", "허공 포인터(손가락으로 노트북 조종). 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
             if (h.cameraSupported()) addAirSettings(h)
             return@buildList
         }
@@ -294,7 +297,7 @@ private fun MutableList<DialAction>.addPresentShortcut(h: RingHost) {
     else add(DialAction.Run("ft_present", "발표\n시작", desc) { h.startPresent() })
 }
 
-/** 허공 지휘봉·자비스 항목(미래 > 허공·음성 묶음). 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
+/** 허공 지휘봉·자비스 항목(미래 허공·음성 묶음). 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
 private fun MutableList<DialAction>.addWandItems(h: RingHost) {
     val wr = h.wandReason()
     if (wr != null) add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기", wr))
