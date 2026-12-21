@@ -11,13 +11,14 @@ class PadMotionTest {
     private val dpi = 400.0 // 1mm ≈ 15.7 픽셀
 
     @Test fun boostIsOneWhenSlowMaxWhenFastAndMonotonic() {
-        assertEquals(1.0, PadMotion.boost(0.0), 1e-9)
+        assertEquals(PadMotion.PRECISE_MIN, PadMotion.boost(0.0), 1e-9)
+        assertEquals(1.0, PadMotion.boost(PadMotion.PRECISE_MM_S), 1e-9)
         assertEquals(1.0, PadMotion.boost(PadMotion.SLOW_MM_S), 1e-9)
         assertEquals(1.0 + PadMotion.MAX_BOOST, PadMotion.boost(PadMotion.FAST_MM_S), 1e-9)
         assertEquals(1.0 + PadMotion.MAX_BOOST, PadMotion.boost(5000.0), 1e-9)
         var prev = 0.0
         var v = 0.0
-        while (v <= 600.0) { val b = PadMotion.boost(v); assertTrue(b >= prev - 1e-12); prev = b; v += 5.0 }
+        while (v <= 600.0) { val b = PadMotion.boost(v); assertTrue(b >= prev - 1e-12); prev = b; v += 0.25 }
     }
 
     @Test fun slowFingerIsOneToOneTimesGainAndFastFingerIsFaster() {
@@ -115,5 +116,48 @@ class PadMotionTest {
         for (i in 1 until PadMotion.SPEEDS.size) assertTrue(PadMotion.SPEEDS[i] > PadMotion.SPEEDS[i - 1])
         assertTrue(PadMotion.DEFAULT_SPEED in PadMotion.SPEEDS.indices)
         assertTrue(PadMotion.SPEEDS.first() <= 0.5f && PadMotion.SPEEDS.last() >= 4f)
+    }
+
+    @Test fun preciseZoneIsContinuousMonotonicAndBounded() {
+        var prev = PadMotion.boost(0.0)
+        assertEquals(0.55, prev, 1e-9)
+        var v = 0.0
+        while (v <= 40.0) {
+            val b = PadMotion.boost(v)
+            assertTrue(b >= PadMotion.PRECISE_MIN - 1e-12 && (v > PadMotion.SLOW_MM_S || b <= 1.0 + 1e-12), "v=$v b=$b")
+            assertTrue(b >= prev - 1e-12, "monotonic at $v")
+            assertTrue(b - prev < 0.01, "continuous at $v: ${b - prev}") // 0.01mm/s 걸음에 큰 도약 없음
+            prev = b; v += 0.01
+        }
+        // 경계: 8mm/s 에서 1.0, 그 아래는 부드럽게 내려간다(중간은 정확히 가운데).
+        assertEquals(1.0, PadMotion.boost(PadMotion.PRECISE_MM_S + 1e-9), 1e-6)
+        assertEquals((1.0 + PadMotion.PRECISE_MIN) / 2, PadMotion.boost(PadMotion.PRECISE_MM_S / 2), 1e-9)
+        assertEquals(PadMotion.PRECISE_MIN, PadMotion.boost(-5.0), 1e-9) // 음수도 하한
+    }
+
+    @Test fun slowSpeedConsistentAcrossReportRates() {
+        // 5mm/s 를 60Hz 와 240Hz 로 보고해도 배율이 거의 같다.
+        fun run(hz: Int): Double {
+            val p = PadMotion.Pointer(dpi)
+            val dtMs = 1000.0 / hz
+            val px = (5.0 / 25.4 * dpi) / hz
+            var f = 0.0; var t = 0.0
+            for (i in 0 until 600) { f = p.move(px.toFloat(), 0f, t.toLong(), 1.0f); t += dtMs }
+            return f
+        }
+        val a = run(60); val b = run(240)
+        assertTrue(a in PadMotion.PRECISE_MIN..1.0 && b in PadMotion.PRECISE_MIN..1.0, "a=$a b=$b")
+        assertTrue(abs(a - b) < 0.1, "60Hz=$a 240Hz=$b")
+        assertTrue(a < 0.95, "정밀 구간에서 실제로 낮아졌다: $a")
+    }
+
+    @Test fun preciseZoneStillDeliversTotalDistanceThroughCarry() {
+        // 느린 5mm/s 로 1초 = 5mm ≈ 78.7px 입력 → 배율 ~0.7 이므로 약 55px 이상이 나가고, 남은 소수만 이월된다.
+        val p = PadMotion.Pointer(dpi)
+        val px = 5.0 / 25.4 * dpi / 120.0
+        var out = 0L; var f = 0.0; var inSum = 0.0
+        for (i in 0 until 120) { f = p.move(px.toFloat(), 0f, (i * 1000L / 120), 1.0f); inSum += px * f; p.carry.take()?.let { out += it.first } }
+        assertEquals(inSum, out + p.carry.pending().first, 1e-3)
+        assertTrue(out >= 50, "out=$out")
     }
 }

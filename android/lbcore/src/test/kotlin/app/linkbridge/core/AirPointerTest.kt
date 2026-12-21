@@ -215,4 +215,44 @@ class AirPointerTest {
         val lo = e.aim.tf to e.swing.tf
         assertTrue(hi.first > lo.first && hi.second < lo.second)
     }
+
+    // ── 센서 주기(8ms)·불규칙 dt: 필터는 표본 개수가 아니라 실제 타임스탬프 간격으로 동작해야 한다 ──
+    private fun sweep(timesMs: List<Long>, degPerSec: Float): AirPos {
+        val aim = AirAim(); aim.step = 1
+        var last: AirPos? = null
+        val t0 = timesMs.first()
+        for (t in timesMs) {
+            val q = yawLeft(-degPerSec * (t - t0) / 1000f) // 오른쪽으로 일정 속도 회전
+            aim.feed(t, q)?.let { last = it }
+        }
+        return aim.current ?: last!!
+    }
+
+    @Test fun `표본 주기가 달라도(8ms·20ms) 같은 시각의 위치가 거의 같다`() {
+        val fast = (0L..1000L step 8).toList() + 1000L
+        val slow = (0L..1000L step 20).toList()
+        val a = sweep(fast.distinct(), 20f); val b = sweep(slow, 20f)
+        assertTrue(abs(a.nx - b.nx) < 150, "8ms=${a.nx} 20ms=${b.nx}")
+    }
+
+    @Test fun `불규칙한 dt(6~10ms 흔들림·한 번 빠짐)에도 위치가 규칙적인 경우와 거의 같다`() {
+        val reg = (0L..1000L step 8).toList()
+        val jit = ArrayList<Long>(); var t = 0L; var s = 7L
+        while (t <= 1000L) {
+            jit += t
+            s = s * 1103515245L + 12345L
+            t += 6 + ((s ushr 16) % 5) // 6..10ms
+            if (jit.size == 60) t += 40 // 한 번 40ms 빠짐
+        }
+        val a = sweep(reg, 20f); val b = sweep(jit, 20f)
+        assertTrue(abs(a.nx - b.nx) < 200, "regular=${a.nx} jitter=${b.nx}")
+    }
+
+    @Test fun `같은 밀리초에 두 번 와도 나눗셈 오류 없이 유한한 값을 낸다`() {
+        val aim = AirAim(); aim.step = 1
+        aim.feed(100, ident)
+        val p = aim.feed(100, yawLeft(-3f)) ?: aim.current!!
+        aim.feed(100, yawLeft(-3f)); aim.feed(99, yawLeft(-4f)) // 시간이 거꾸로 가도 죽지 않는다
+        assertTrue(p.nx in 0..10000 && aim.current!!.nx in 0..10000)
+    }
 }
