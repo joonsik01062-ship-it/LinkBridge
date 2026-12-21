@@ -3033,3 +3033,42 @@ fn a_single_certificate_rejection_is_not_shown_as_unpaired() {
     assert_ne!(st.peers[0].state, LinkState::AuthFailed);
     assert!(!st.notices.iter().any(|n| n.kind == "peer_rejected"));
 }
+
+fn is_audio(c: &Cmd) -> bool {
+    matches!(c, Cmd::SendData(MsgType::AudioData, _))
+}
+
+/// 큰 영상 장이 앞에 있어도 소리 조각이 먼저 나가고, 영상은 차례에 하나만 나간다.
+#[test]
+fn audio_goes_before_video_and_all_pending_audio_goes_together() {
+    let mut held = std::collections::VecDeque::new();
+    held.push_back(Cmd::SendData(MsgType::ScreenData, vec![1; 4]));
+    held.push_back(Cmd::SendData(MsgType::AudioData, vec![10]));
+    held.push_back(Cmd::SendData(MsgType::ScreenData, vec![2; 4]));
+    held.push_back(Cmd::SendData(MsgType::AudioData, vec![11]));
+    let mut batch = Vec::new();
+    take_data_turn(&mut held, &mut batch);
+    assert_eq!(batch.len(), 3);
+    assert!(is_audio(&batch[0]) && is_audio(&batch[1]) && !is_audio(&batch[2]));
+    // 소리 둘의 순서는 들어온 순서 그대로, 영상은 먼저 온 것부터.
+    match (&batch[0], &batch[1], &batch[2]) {
+        (Cmd::SendData(_, a), Cmd::SendData(_, b), Cmd::SendData(_, v)) => {
+            assert_eq!((a[0], b[0], v[0]), (10, 11, 1));
+        }
+        _ => panic!(),
+    }
+    // 남은 영상 한 장은 다음 차례로 미뤄진다(사라지지 않는다).
+    assert_eq!(held.len(), 1);
+    let mut next = Vec::new();
+    take_data_turn(&mut held, &mut next);
+    assert_eq!(next.len(), 1);
+    assert!(held.is_empty());
+}
+
+#[test]
+fn audio_turn_with_nothing_held_is_empty() {
+    let mut held = std::collections::VecDeque::new();
+    let mut batch = Vec::new();
+    take_data_turn(&mut held, &mut batch);
+    assert!(batch.is_empty());
+}

@@ -3,7 +3,8 @@
 //! 노트북 소리를 읽는 일(WASAPI loopback)은 `lb-os`, 이 파일은 순수 로직(형식 바꾸기·조각 만들기·메시지·서비스)이다.
 //!
 //! 규칙(시험으로 확인): 허용 스위치가 켜져 있고(기본 꺼짐) 등록된 기기의 요청만 받는다. 중계(인터넷)로는 가지 않는다(직접 연결 전용).
-//! 지연 정책: 앞 조각이 아직 소켓으로 못 나갔으면 새 조각은 버린다(화면 영상과 같은 원리, 한 번에 여러 조각을 쌓아 보내지 않는다).
+//! 지연 정책: 소켓으로 못 나간 조각이 `AUDIO_BACKLOG_MAX`(약 200ms)에 이를 때까지는 쌓고, 넘으면 새 조각을 버린다.
+//! (한 조각만 허용하면 영상 큰 장을 쓰는 동안 조각이 줄줄이 버려져 "끊김·지직"이 된다. 폰의 지터 버퍼가 이 정도 흔들림을 흡수한다.)
 //! 노트북 스피커 소리는 줄이거나 끄지 않는다(읽기만 한다). 폰이 "재생 안 함"(전화·이어폰 빠짐 등)을 알리면 읽은 소리를 버리고 보내지 않는다.
 use crate::link::FrameHandler;
 use lb_core::frame::{Flags, MsgType};
@@ -22,8 +23,18 @@ pub const FRAME_BYTES: usize = 4;
 pub const DEFAULT_CHUNK_MS: u32 = 20;
 /// 1분에 받아 주는 시작 요청 수.
 pub const MAX_STARTS_PER_MIN: usize = 10;
+/// 소리 조각을 소켓에 못 내보내고 쌓아 둘 수 있는 최대 수(20ms 조각 기준 약 200ms). 영상 큰 장을 쓰는 동안 오는 조각이
+/// 한 개만 허용하면 줄줄이 버려져 소리가 끊긴다. 이 한도를 넘으면 그때서야 새 조각을 버린다(지연이 끝없이 쌓이지 않게).
+pub const AUDIO_BACKLOG_MAX: usize = 10;
+/// 읽기가 이만큼(ms) 끊겼다 다시 오면 앞에 남은 조각 꼬리·변환 상태는 낡은 소리이므로 버린다(무음 뒤 이음매 튐 방지).
+pub const IDLE_RESET_MS: u64 = 100;
 /// 데이터 본문 앞머리: 세션(4바이트) + 조각 번호(4바이트), 둘 다 빅엔디언.
 pub const DATA_HEADER: usize = 8;
+
+/// 쌓인 소리 조각 수 `pending`일 때 새 조각을 더 받아 줄 수 있는가.
+pub fn backlog_allows(pending: usize) -> bool {
+    pending < AUDIO_BACKLOG_MAX
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -42,14 +53,18 @@ pub fn chunk_frames(ms: u32) -> usize {
 // ───────────────────────── 형식 바꾸기 ─────────────────────────
 
 /// 장치 소리(실수 샘플, 임의 채널·표본 속도)를 48kHz 16비트 스테레오 PCM으로 바꾼다.
-/// 표본 속도가 다르면 선형 보간으로 맞춘다(고급 필터 없음: 44.1kHz -> 48kHz 정도의 일반 용도).
+/// 표본 속도가 다르면 4점 3차(Catmull-Rom) 보간으로 맞춘다(선형 보간보다 고음이 덜 깎이고 일그러짐이 적다. 긴 필터는 쓰지 않는다).
+/// 입력 블록 사이의 이음매는 앞뒤 표본을 이어 받아 계산하므로 블록을 어떻게 나눠 넣어도 결과가 같다(이음매에서 튀지 않는다).
 /// 3채널 이상은 앞 왼쪽·오른쪽에 가운데·뒤쪽 채널을 낮춰 섞는다(5.1 표준 배열을 가정).
 pub struct Converter {
     src_rate: u32,
     channels: usize,
-    /// 다음 출력 표본이 놓일 입력 위치(앞 입력 블록 끝 기준, -1은 직전 프레임).
+    /// 아직 쓰고 있는 입력 스테레오 프레임(보간에 앞 1개·뒤 2개가 필요해 블록 끝을 남겨 둔다).
+    buf: Vec<[f32; 2]>,
+    /// 다음 출력 표본이 놓일 `buf` 위치(소수).
     pos: f64,
-    last: [f32; 2],
+    /// 맨 앞 '앞 점'을 이미 넣었는가.
+    started: bool,
 }
 
 impl Converter {
@@ -60,8 +75,9 @@ impl Converter {
         Some(Converter {
             src_rate,
             channels: usize::from(channels),
-            pos: 0.0,
-            last: [0.0, 0.0],
+            buf: Vec::new(),
+            pos: 1.0,
+            started: false,
         })
     }
 
@@ -86,6 +102,14 @@ impl Converter {
         }
     }
 
+    /// 네 점 `p0 p1 p2 p3`에서 `p1`~`p2` 사이 `t`(0..1) 위치의 Catmull-Rom 값.
+    fn cubic(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
+        let a = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
+        let b = p0 - 2.5 * p1 + 2.0 * p2 - 0.5 * p3;
+        let c = -0.5 * p0 + 0.5 * p2;
+        ((a * t + b) * t + c) * t + p1
+    }
+
     /// `input`(인터리브된 실수 샘플)을 바꿔 `out`(16비트 리틀엔디언 스테레오 바이트) 뒤에 붙인다. 모자란 끝 프레임은 버린다.
     pub fn push(&mut self, input: &[f32], out: &mut Vec<u8>) {
         let n = input.len() / self.channels;
@@ -93,31 +117,48 @@ impl Converter {
             return;
         }
         let ch = self.channels;
-        let at = |i: usize| Self::stereo(ch, &input[i * ch..(i + 1) * ch]);
         if self.src_rate == RATE {
             for i in 0..n {
-                let s = at(i);
+                let s = Self::stereo(ch, &input[i * ch..(i + 1) * ch]);
                 put(out, s[0]);
                 put(out, s[1]);
             }
-            self.last = at(n - 1);
             return;
+        }
+        if !self.started {
+            // 맨 앞 표본을 한 번 더 둬서 첫 보간에 쓸 '앞 점'이 생기게 한다(일정한 소리는 일정하게 남는다).
+            let first = Self::stereo(ch, &input[0..ch]);
+            self.buf.push(first);
+            self.started = true;
+        }
+        for i in 0..n {
+            self.buf
+                .push(Self::stereo(ch, &input[i * ch..(i + 1) * ch]));
         }
         let step = f64::from(self.src_rate) / f64::from(RATE);
         loop {
-            let i = self.pos.floor() as i64;
-            if i + 1 >= n as i64 {
+            let i = self.pos.floor() as usize;
+            // 보간에는 i-1..=i+2가 필요하다.
+            if i + 2 >= self.buf.len() {
                 break;
             }
-            let frac = (self.pos - i as f64) as f32;
-            let a = if i < 0 { self.last } else { at(i as usize) };
-            let b = at((i + 1) as usize);
-            put(out, a[0] + (b[0] - a[0]) * frac);
-            put(out, a[1] + (b[1] - a[1]) * frac);
+            let t = (self.pos - i as f64) as f32;
+            let (p0, p1, p2, p3) = (
+                self.buf[i - 1],
+                self.buf[i],
+                self.buf[i + 1],
+                self.buf[i + 2],
+            );
+            put(out, Self::cubic(p0[0], p1[0], p2[0], p3[0], t));
+            put(out, Self::cubic(p0[1], p1[1], p2[1], p3[1], t));
             self.pos += step;
         }
-        self.pos -= n as f64;
-        self.last = at(n - 1);
+        // 쓴 앞부분은 버리되 보간용 앞 점 하나는 남긴다.
+        let keep_from = (self.pos.floor() as usize).saturating_sub(1);
+        if keep_from > 0 {
+            self.buf.drain(..keep_from);
+            self.pos -= keep_from as f64;
+        }
     }
 }
 
@@ -245,7 +286,7 @@ pub trait AudioBackend: Send + Sync {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendResult {
     Sent,
-    /// 앞 조각이 아직 못 나가 이 조각은 버렸다(지연이 쌓이지 않게).
+    /// 밀린 조각이 한도에 이르러 이 조각은 버렸다(지연이 끝없이 쌓이지 않게).
     Dropped,
     /// 그 기기와 연결돼 있지 않다.
     Gone,
@@ -569,10 +610,20 @@ impl AudioCastService {
         let mut chunker = Chunker::new(chunk_frames(chunk_ms) * FRAME_BYTES);
         let mut seq: u32 = 0;
         let mut pcm: Vec<u8> = Vec::new();
+        let mut last_in: Option<Instant> = None;
         Box::new(move |fmt: LoopFormat, samples: &[f32]| {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
+            // WASAPI loopback은 소리가 없으면 조각을 주지 않는다. 한참 쉬었다 오면 앞에 남은 반쪽 조각·보간 상태는
+            // 낡은 소리라서 새 소리 앞에 붙으면 이음매가 튄다. 새로 시작한다.
+            let now = Instant::now();
+            if last_in.is_some_and(|t| now.duration_since(t) > Duration::from_millis(IDLE_RESET_MS))
+            {
+                conv = None;
+                chunker.clear();
+            }
+            last_in = Some(now);
             if !playing.load(Ordering::Relaxed) {
                 // 폰이 재생을 멈췄다: 읽은 소리는 버리고 쌓아 두지 않는다(다시 시작하면 지금 소리부터).
                 conv = None;

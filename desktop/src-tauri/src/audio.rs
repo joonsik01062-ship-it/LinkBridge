@@ -59,7 +59,7 @@ impl AudioSink for EngineAudioSink {
         if !e.is_connected(device_id) {
             return SendResult::Gone;
         }
-        if e.audio_backlog() >= 1 {
+        if !lb_net::audio_cast::backlog_allows(e.audio_backlog()) {
             return SendResult::Dropped;
         }
         match e.send_data(device_id, MsgType::AudioData, body) {
