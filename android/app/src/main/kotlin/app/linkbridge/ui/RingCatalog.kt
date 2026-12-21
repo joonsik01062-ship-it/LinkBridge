@@ -54,6 +54,8 @@ interface RingHost {
     fun toggleWand() {}
     fun wandModeLabel(): String = "지휘봉"
     fun cycleWandMode() {}
+    /** 발표 시작 한 번에: 미래 터치가 꺼져 있으면 켜고, 모드를 발표로 하고, 지휘봉을 켠다(잠금은 직접 풀어야 한다). */
+    fun startPresent() {}
     fun wandCalibrate() {}
     fun wandAxisLabel(): String = "윗변"
     fun cycleWandAxis() {}
@@ -63,6 +65,8 @@ interface RingHost {
     fun cameraSupported(): Boolean = true
     fun cameraOn(): Boolean = false
     fun toggleCamera() {}
+    /** 허공 포인터(카메라 손짓) 설정·보정 창을 연다(감도·집게·영역·끌기 고정·자동 일시정지). */
+    fun showAirSettings() {}
     // 소리 넘겨받기
     /** 쓸 수 없으면 한 단어 이유, 쓸 수 있으면 null. */
     fun audioReason(): String? = null
@@ -221,7 +225,10 @@ object RingCatalog {
         DialAction.Open("holo", "홀로그램\n창", "창을 3D 카드로 펼쳐 위로 던지면 앞으로·아래로 던지면 최소화·두 손가락 벌리면 확대 스캔", CLS_HOLO),
     )
 
-    /** 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보이고, 나머지는 켜져 있을 때만 보인다(켜기 전에는 할 일이 없으므로). */
+    /**
+     * 미래 터치 항목: [미래 터치] 켜기·끄기는 늘 보인다. 꺼져 있으면 나머지도 사라지지 않고 '미래터치꺼짐' 이유와 함께 회색으로 남는다
+     * (어디서 켜는지 알 수 있게). 세부 설정은 꺼져 있어도 열 수 있다.
+     */
     fun futureItems(h: RingHost): List<DialAction> = buildList {
         add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = true))
         if (h.futureOn()) {
@@ -233,8 +240,17 @@ object RingCatalog {
             }
             add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
             add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
-            add(DialAction.Run("ft_more", "세부\n설정", "미래 민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기") { h.openCards("future") })
+        } else {
+            val how = ". 위의 [미래 터치]를 먼저 켜세요"
+            add(DialAction.Disabled("ft_sens", "미래 민감도", "미래 민감도 바꾸기 (1~5)$how", WHY_FUTURE_OFF))
+            if (h.hasAccel()) {
+                add(DialAction.Disabled("ft_tilt", "기울기", "기울기로 스크롤 또는 커서$how", WHY_FUTURE_OFF))
+                add(DialAction.Disabled("ft_shake", "흔들기", "폰 흔들기 동작 바꾸기$how", WHY_FUTURE_OFF))
+            }
+            add(DialAction.Disabled("ft_swipe", "세 손가락", "세 손가락 좌우 밀기 동작 바꾸기$how", WHY_FUTURE_OFF))
+            add(DialAction.Disabled("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기$how", WHY_FUTURE_OFF))
         }
+        add(DialAction.Run("ft_more", "세부\n설정", "미래 민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기(미래 터치가 꺼져 있어도 열려요)") { h.openCards("future") })
     }
 
     /** 공중 마우스(센서: 폰을 기울여 커서 이동). 미래 터치가 꺼져 있어도 켤 수 있다(켜면 미래 터치 잠금 규칙을 따른다). 감도는 터치 커서 속도와 따로 저장한다. */
@@ -249,17 +265,33 @@ object RingCatalog {
      * 미래 터치가 꺼져 있으면 사라지지 않고 '미래터치꺼짐' 이유와 함께 회색으로 남는다.
      */
     fun airVoiceItems(h: RingHost): List<DialAction> = buildList {
+        addPresentShortcut(h)
         if (!h.futureOn()) {
             add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기. 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
             add(DialAction.Disabled("ft_voice", "말로\n명령", "자비스식 말로 명령. 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
             add(DialAction.Disabled("ft_cam", "카메라\n손짓", "허공 포인터(손가락으로 노트북 조종). 미래 > 제스처에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
+            if (h.cameraSupported()) addAirSettings(h)
             return@buildList
         }
         addWandItems(h)
         if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "허공 포인터(손가락으로 노트북 조종, 영상 저장 안 함): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = true))
+        if (h.cameraSupported()) addAirSettings(h)
     }
 
     const val WHY_FUTURE_OFF = "미래터치꺼짐"
+}
+
+/** 허공 포인터 설정·보정(도움말 창 안에만 있던 것을 링에서 바로 연다). 카메라가 없는 폰에서는 쓸 곳이 없어 넣지 않는다. */
+private fun MutableList<DialAction>.addAirSettings(h: RingHost) {
+    add(DialAction.Run("ft_air_set", "허공 포인터\n설정", "카메라 손짓(허공 포인터) 설정·보정: 감도·집게 세기·인식 영역·끌기 고정·자동 일시정지, 첫 사용 보정을 다시 하기") { h.showAirSettings() })
+}
+
+/** 발표 모드 한 번에 시작(묶음 맨 앞). 센서가 없으면 이유와 함께 회색. 미래 터치가 꺼져 있어도 이 항목이 켜 준다. */
+private fun MutableList<DialAction>.addPresentShortcut(h: RingHost) {
+    val wr = h.wandReason()
+    val desc = "발표 모드를 한 번에 시작: 미래 터치를 켜고(꺼져 있으면) 허공 지휘봉을 발표 모드로 켜요. 폰으로 가리키면 레이저, 휘두르면 다음·이전 슬라이드. 움직이려면 위쪽 빨간 줄을 길게 눌러 잠금을 풀어요"
+    if (wr != null) add(DialAction.Disabled("ft_present", "발표\n시작", desc, wr))
+    else add(DialAction.Run("ft_present", "발표\n시작", desc) { h.startPresent() })
 }
 
 /** 허공 지휘봉·자비스 항목(미래 > 허공·음성 묶음). 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
@@ -267,7 +299,7 @@ private fun MutableList<DialAction>.addWandItems(h: RingHost) {
     val wr = h.wandReason()
     if (wr != null) add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기", wr))
     else add(DialAction.Toggle("ft_wand", { "허공\n지휘봉" }, "허공 지휘봉: 폰으로 노트북 화면을 가리키면 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요. 미래 터치 잠금이 풀려야 움직여요", h::wandOn, h::toggleWand, keepOpen = false))
-    add(DialAction.Toggle("ft_wand_mode", { "지휘봉\n" + h.wandModeLabel() }, "지휘봉 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
+    add(DialAction.Toggle("ft_wand_mode", { "모드\n" + h.wandModeLabel() }, "지휘봉 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
     if (wr != null || !h.wandOn()) add(DialAction.Disabled("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 맞추기", if (wr != null) wr else "꺼짐"))
     else add(DialAction.Run("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기(3초 뒤)") { h.wandCalibrate() })
     add(DialAction.Toggle("ft_wand_axis", { "가리킴\n" + h.wandAxisLabel() }, "가리키는 쪽 바꾸기: 폰 윗변 ↔ 뒷면(카메라 쪽)", { false }, h::cycleWandAxis))
@@ -312,9 +344,9 @@ object ControlFeatures {
         Feature("center", "마우스 · 커서 가운데로", PAD), Feature("air_inv", "미래 · 공중 상하 반전", PAD),
         Feature("ft_sens", "미래 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
         Feature("ft_shake", "미래 터치 흔들기", PAD), Feature("ft_swipe", "미래 터치 세 손가락", PAD),
-        Feature("ft_wand", "미래 · 허공 지휘봉", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
+        Feature("ft_wand", "미래 · 허공 지휘봉", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_present", "발표 모드 한 번에 시작", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
         Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "미래 · 자비스 말로 명령", PAD),
-        Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "미래 · 카메라 손짓", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
+        Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "미래 · 카메라 손짓", PAD), Feature("ft_air_set", "허공 포인터 설정·보정", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
         Feature("fx_hud", "자비스 HUD"), Feature("fx_auto", "상황 자동 전환"), Feature("fx_fling", "휙 보내기·당기기"),
         Feature("fx_pen", "허공 그리기"), Feature("fx_clap", "박수 두 번"), Feature("fx_presence", "자리 지킴이"),
         Feature("rotate", "화면 돌리기", PAD), Feature("lefty", "마우스 · 버튼 위치(왼손)", PAD), Feature("help", "사용법", PAD),

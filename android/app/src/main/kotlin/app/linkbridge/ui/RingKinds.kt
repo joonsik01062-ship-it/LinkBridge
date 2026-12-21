@@ -21,7 +21,7 @@ object RingKinds {
         "future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_more",
         DialModel.ID_AIR, "air_speed", "air_inv",
         // 허공·카메라·음성
-        "ft_wand", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam",
+        "ft_wand", "ft_present", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam", "ft_air_set",
         // 미래 도구(홀로그램 창 포함)
         "fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence", "holo",
     )

@@ -294,12 +294,12 @@ object ToolsBHub {
                 if (key != lastAlarmKey) {
                     lastAlarmKey = key
                     val txt = ToolsBMessages.alarmText(al.kind)
-                    addRecent("지킴이 경보: $txt")
+                    addRecent("노트북 지킴이 경보: $txt")
                     alert(a, "노트북 지킴이", txt + if (al.lockInMs != null && !al.locked) " 곧 잠겨요. 아니면 [잠금 취소]를 누르세요." else "", peerId, withCancel = al.lockInMs != null && !al.locked)
                 }
                 if (al.locked && key != lastLockedKey) {
                     lastLockedKey = key
-                    addRecent("지킴이: 노트북을 잠갔어요.")
+                    addRecent("노트북 지킴이: 노트북을 잠갔어요.")
                     alert(a, "노트북 지킴이", "노트북을 잠갔어요.", peerId, withCancel = false)
                 }
             }

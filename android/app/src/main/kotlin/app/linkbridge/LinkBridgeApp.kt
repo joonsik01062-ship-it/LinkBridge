@@ -9,5 +9,6 @@ class LinkBridgeApp : Application() {
         super.onCreate()
         LbConscrypt.install()
         AppVisibility.install(this)
+        app.linkbridge.ui.DialReturn.install(this)
     }
 }

@@ -70,9 +70,9 @@ fun GuardCard() {
                 onClick = { ToolsBHub.guardArm(t.id, opts) },
                 enabled = (opts.mouse || opts.power) && "guard" !in ToolsBHub.busy,
                 modifier = Modifier.fillMaxWidth().minTouch(),
-            ) { Text("지킴이 켜기") }
+            ) { Text("노트북 지킴이 켜기") }
         } else {
-            Text("지킴이가 켜져 있어요. 켠 뒤 지금까지 경보 ${g?.alarms ?: 0}번.", style = MaterialTheme.typography.bodyMedium)
+            Text("노트북 지킴이가 켜져 있어요. 켠 뒤 지금까지 경보 ${g?.alarms ?: 0}번.", style = MaterialTheme.typography.bodyMedium)
             if (g?.power == true && g.powerWatch.not()) Text("충전선이 꽂혀 있지 않은 채로 켜서 충전선 감지는 꺼져 있어요.", style = MaterialTheme.typography.bodySmall)
             val al = g?.alarm
             if (al != null) {
@@ -88,7 +88,7 @@ fun GuardCard() {
                     else -> {}
                 }
             }
-            OutlinedButton(onClick = { ToolsBHub.guardCmd(t.id, "disarm") }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).minTouch()) { Text("지킴이 끄기") }
+            OutlinedButton(onClick = { ToolsBHub.guardCmd(t.id, "disarm") }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).minTouch()) { Text("노트북 지킴이 끄기") }
         }
         StatusLine("guard")
         Text(PERMISSION_HINT, style = MaterialTheme.typography.bodySmall)

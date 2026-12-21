@@ -65,9 +65,13 @@ object KeyboardPanel {
 
 /** 다른 기능 화면으로 이동: 세션이 하나뿐이라 지금 세션을 끝낸 뒤에 새 화면을 시작한다. */
 object DialNav {
-    /** 이미 만든 [intent] 화면으로 간다(순서는 [go] 와 같다: 세션 종료 → 잠깐 뒤 시작). */
-    fun goIntent(activity: android.app.Activity, main: android.os.Handler, intent: android.content.Intent, beforeStop: () -> Unit = {}) {
+    /**
+     * 이미 만든 [intent] 화면으로 간다(순서는 [go] 와 같다: 세션 종료 → 잠깐 뒤 시작).
+     * [comeBack] 이 true 면 그 화면에서 뒤로 나왔을 때 지금 화면(핸드폰 마우스·노트북 화면)을 같은 노트북으로 다시 연다([DialReturn]).
+     */
+    fun goIntent(activity: android.app.Activity, main: android.os.Handler, intent: android.content.Intent, beforeStop: () -> Unit = {}, comeBack: Boolean = true, device: String? = null) {
         beforeStop()
+        if (comeBack) DialReturn.mark(intent, activity.javaClass.name, device)
         val app = activity.applicationContext
         ScreenViewer.stop()
         main.postDelayed({
@@ -88,6 +92,8 @@ object DialNav {
             android.widget.Toast.makeText(activity, R.string.dial_open_failed, android.widget.Toast.LENGTH_LONG).show(); return
         }
         beforeStop()
+        // 화면 보기 세션을 쓰는 화면(핸드폰 마우스·노트북 화면·홀로그램)으로 가는 것은 되돌아오지 않는다(서로 끝없이 오가는 것을 막는다).
+        if (DialReturn.comeBackAfter(className)) DialReturn.mark(intent, activity.javaClass.name, dev)
         val app = activity.applicationContext
         ScreenViewer.stop()
         main.postDelayed({

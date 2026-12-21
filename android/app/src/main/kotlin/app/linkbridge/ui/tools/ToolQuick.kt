@@ -164,7 +164,7 @@ private fun QGuard() {
         Button(
             onClick = { if (armed) ToolsBHub.guardCmd(t!!.id, "disarm") else ToolsBHub.guardArm(t!!.id, ToolsBPrefs.guardOpts(ctx)) },
             enabled = ok && "guard" !in ToolsBHub.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(if (armed) "지킴이 끄기" else "지킴이 켜기", maxLines = 1) }
+        ) { Text(if (armed) "노트북 지킴이 끄기" else "노트북 지킴이 켜기", maxLines = 1) }
         if (!armed) Text("켠 뒤 2초는 노트북에서 손을 떼 주세요. 감지 방식은 [자세히]에서 바꿔요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         StatusLine("guard")
     }
