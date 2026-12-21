@@ -172,7 +172,7 @@
         <p class="grp-d">폰 화면을 보고 마우스·키보드로 움직이거나, 브라우저·명령을 대신 시켜요.</p>
       <div class="card" id="screen-card">
         <h3>폰이 이 노트북을 보고 조작하게 허용</h3>
-        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요. 폰의 <b>[노트북 화면 보기]</b>, <b>[핸드폰 마우스]</b>, <b>[화면 나누기]</b>가 모두 이 스위치를 써요.</p>
+        <p class="note">등록한 내 폰이 이 노트북의 화면(열려 있는 창 포함)을 가로 화면으로 보면서 마우스·키보드로 조작할 수 있어요. 같은 Wi-Fi나 핫스팟에서만 돼요. 관리자 권한 창·UAC·잠금 화면은 조작이 안 돼요. 폰의 <b>[화면 열기]</b>(링의 <b>[노트북 화면]</b>), <b>[핸드폰 마우스]</b>, <b>[화면 나누기]</b>가 모두 이 스위치를 써요.</p>
         <label class="switch-row">
           <input type="checkbox" id="screen-switch" role="switch" disabled>
           <span class="switch-label"><b>폰이 화면 보기·조작 허용</b> <span id="screen-state" class="note"></span></span>
@@ -257,7 +257,7 @@
         <p class="grp-d">노트북에서 나는 소리를 폰으로 보내요.</p>
       <div class="card" id="audio-card">
         <h3>소리 넘겨받기 (노트북 소리를 폰으로)</h3>
-        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱 링의 <b>[소리] → [소리 받기]</b>(또는 도구 탭의 소리 넘겨받기)에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
+        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 둥근 <b>[기능]</b> 버튼(링)의 <b>[소리] → [소리 받기]</b>(또는 도구 탭의 <b>[소리 받기]</b>)에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
         <p class="note">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요. 지연 시간은 실기기에서 확인이 필요해요.</p>
         <label class="switch-row">
           <input type="checkbox" id="audio-switch" role="switch" disabled>
@@ -352,7 +352,7 @@
         <h3>과제 안전 금고 (폰에 이전 버전 보관)</h3>
         <p class="note">내가 고른 <b>폴더 하나</b>의 파일(<b>20 MiB 이하</b>)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>이 노트북의 앱 데이터 폴더(고른 폴더 밖)</b>와 <b>폰 앱 안</b>에 보관해요(파일마다 최대 30개, 오래된 것부터 지우고 폰에서 [고정]한 버전은 남겨요). 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 폰이 모두 받아 가요. 폰의 [도구] 탭에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
         <p class="note warn"><b>알아 둘 것:</b> 20 MiB를 넘는 파일은 보관하지 않아요. 큰 파일은 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 중간 버전은 보관되지 않아요. 바로 가기(링크) 폴더·파일은 따라가지 않아요. 노트북에 쌓는 보관본은 AES-256-GCM으로 암호화해 저장해요(키는 이 컴퓨터의 보안 저장소에 있어요).</p>
-        <p class="note">지킬 폴더 전체 경로: <input type="text" id="vault-path" size="40" placeholder="예: C:\과제  또는  /Users/나/과제" aria-label="지킬 폴더 경로" autocomplete="off"> <button id="vault-set" class="secondary">이 폴더로 정하기</button> <button id="vault-clear" class="secondary">폴더 지우기</button></p>
+        <p class="note">지킬 폴더 전체 경로: <input type="text" id="vault-path" size="40" placeholder="예: C:\과제  또는  /Users/나/과제" aria-label="지킬 폴더 경로" autocomplete="off"> <button id="vault-set" class="secondary">이 폴더로 정하기</button> <button id="vault-clear" class="secondary">폴더 선택 해제</button></p>
         <label class="switch-row">
           <input type="checkbox" id="vault-switch" role="switch" disabled>
           <span class="switch-label"><b>폰이 이 폴더의 버전을 보관·복원하도록 허용</b> <span id="vault-state" class="note"></span></span>
@@ -419,7 +419,7 @@
         <div class="row"><label>비밀번호 <input type="password" id="relay-pw" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="한 번만 입력해요(저장 뒤에는 보이지 않아요)"></label> <span class="note" id="relay-pw-saved" hidden>저장돼 있어요</span></div>
         <p class="note">비밀번호는 이 컴퓨터의 보안 저장소(Windows 자격 증명/맥 키체인)에 저장해요.</p>
         <div class="row"><label>웹 API 키 <input type="text" id="relay-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza로 시작하는 39자(Firebase 콘솔 &gt; 프로젝트 설정 &gt; 일반)"></label> <span class="note" id="relay-key-count" aria-live="polite"></span></div>
-        <div class="row"><button id="relay-check">확인하고 저장</button> <button id="relay-forget" class="secondary" hidden>저장된 접속 정보 지우기</button></div>
+        <div class="row"><button id="relay-check">확인하고 저장</button> <button id="relay-forget" class="secondary" hidden>저장된 비밀번호 지우기</button></div>
         <p class="note" id="relay-msg" role="status" hidden></p>
         <p class="note" id="relay-usage"></p>
         </details>

@@ -34,6 +34,8 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
 
     /** 링에서는 소리 카드가 안 보이므로, 시작 실패·끊김 이유를 토스트로 한 번씩 보인다(상태만 관찰; 플레이어 내부는 건드리지 않는다). */
     private fun watchAudio() {
+        // 이미 지켜보는 중이면 새로 만들지 않는다(켤 때마다·다시 재생할 때마다 관찰기가 쌓이지 않게 하나만 둔다).
+        if (!AudioWatch.begin()) return
         val gate = app.linkbridge.core.AudioToastGate("")
         val h = android.os.Handler(android.os.Looper.getMainLooper())
         var ticks = 0
@@ -44,7 +46,7 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
                 val msg = gate.observe(u.phase.name, u.message)
                 if (msg != null) android.widget.Toast.makeText(app, msg, android.widget.Toast.LENGTH_LONG).show()
                 // 끝났거나(IDLE) 너무 오래(2시간) 지나면 관찰을 멈춘다. 켜기 시작 직후 IDLE(아직 start 가 상태를 못 바꿨을 수 있음)은 한 번 넘긴다.
-                if (!gate.finished && ++ticks < 14_400) h.postDelayed(this, 500)
+                if (!gate.finished && ++ticks < 14_400) h.postDelayed(this, 500) else AudioWatch.end()
             }
         })
     }
@@ -97,6 +99,13 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         ctx.startActivity(app.linkbridge.ui.future.FxActivity.intent(ctx, d, page))
     }
     override fun openA11y() { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+}
+
+/** 소리 토스트 관찰기가 동시에 하나만 돌게 하는 표시(프로세스 전체에서 하나). */
+internal object AudioWatch {
+    private var running = false
+    @Synchronized fun begin(): Boolean { if (running) return false; running = true; return true }
+    @Synchronized fun end() { running = false }
 }
 
 /** 링 항목 중 다른 화면으로 가는 것을 못 쓰는 이유(한 단어)와 판정 환경. */

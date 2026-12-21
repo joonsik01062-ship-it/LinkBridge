@@ -58,4 +58,26 @@ class UxLogicTest {
         g.observe("ACTIVE", "노트북 소리를 듣는 중이에요.")
         assertEquals("노트북에서 소리 보내기를 멈췄어요.", g.observe("IDLE", "노트북에서 소리 보내기를 멈췄어요."))
     }
+
+    @Test
+    fun `연결 중이면 뒤로가기는 바로 종료`() {
+        val b = BackConfirm(2_000)
+        assertTrue(b.shouldExit(1_000, connected = false))
+        assertFalse(b.shouldExit(1_500, connected = true)) // 바로 종료한 눌림은 '첫 번째'로 세지 않는다
+    }
+
+    @Test
+    fun `링을 닫은 뒤에는 한 번 더 시간이 처음부터`() {
+        val b = BackConfirm(2_000)
+        assertFalse(b.shouldExit(1_000))
+        b.reset() // 링 닫기 뒤로가기
+        assertFalse(b.shouldExit(1_500))
+    }
+
+    @Test
+    fun `손가락 끌기 중에는 펜 호버를 무시`() {
+        assertTrue(PenGuard.hoverAllowed(0))
+        assertFalse(PenGuard.hoverAllowed(1))
+        assertFalse(PenGuard.hoverAllowed(3))
+    }
 }

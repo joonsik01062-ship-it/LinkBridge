@@ -256,12 +256,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (dial.handleBack()) return
-        // 링이 닫혀 있을 때 뒤로가기 한 번에 세션이 끝나지 않게: 첫 번째는 안내, 2초 안에 다시 누르면 종료.
-        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime())) ScreenViewer.stop()
-        else android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).show()
+        if (dial.handleBack()) { backConfirm.reset(); return } // 링을 닫는 뒤로가기는 '한 번 더' 시간에 넣지 않는다
+        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 화면 보기 종료.
+        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = gotFirstFrame)) ScreenViewer.stop()
+        else { backToast?.cancel(); backToast = android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     }
     private val backConfirm = app.linkbridge.core.BackConfirm()
+    private var backToast: Toast? = null
 
     // ───────── 도넛 다이얼 ─────────
     /**
@@ -284,6 +285,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             }
             override fun quit() = ScreenViewer.stop()
             override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
+            override fun openFx(page: String) { val d = device ?: return; openKeeping(app.linkbridge.ui.future.FxActivity.intent(this@ScreenViewerActivity, d, page)) }
             override fun openTools() = openKeeping(
                 Intent(this@ScreenViewerActivity, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -409,6 +411,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
         override fun onGenericMotionEvent(e: MotionEvent): Boolean {
             if (!penOn || e.pointerCount < 1 || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onGenericMotionEvent(e)
+            // 손가락으로 끄는 중(mode != 0)에는 펜 호버가 손가락 경로의 이동·커서를 덮어쓰지 않게 무시한다.
+            if (!app.linkbridge.core.PenGuard.hoverAllowed(mode)) return super.onGenericMotionEvent(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
                     norm(e.x, e.y)?.let { (x, y) -> penSend(pen.hover(x, y, SystemClock.uptimeMillis())) }

@@ -166,7 +166,7 @@ fun FindCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             HubTitle("내 자료 찾기·질문", style = MaterialTheme.typography.titleMedium)
-            HubDesc("노트북에서 고른 폴더만 찾아요. 먼저 노트북 앱의 [내 자료 찾기·질문] 스위치를 켜 주세요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요. AI가 아니라 글자가 같은 것을 찾는 방식이라, 뜻이 같아도 다른 낱말이면 못 찾아요.", style = MaterialTheme.typography.bodyMedium)
+            HubDesc("노트북에서 고른 폴더만 찾아요. 먼저 노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_TOOLS}] 탭의 [${app.linkbridge.ui.LaptopLabels.FIND}] 스위치를 켜 주세요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요. AI가 아니라 글자가 같은 것을 찾는 방식이라, 뜻이 같아도 다른 낱말이면 못 찾아요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             else if (!supported) Text("이 노트북 앱은 이 기능을 아직 지원하지 않아요. 노트북 앱을 최신으로 바꿔 주세요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

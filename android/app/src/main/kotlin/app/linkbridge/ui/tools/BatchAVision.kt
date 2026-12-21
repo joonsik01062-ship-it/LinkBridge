@@ -291,7 +291,7 @@ fun ColorPickCard() {
                         busy = true; msg = null
                         sendQuickText(t, QuickMessages.Kind.CLIP_TEXT, c.hex()) { _, m -> busy = false; msg = m }
                     }, enabled = !busy && target?.clip == true, modifier = Modifier.minTouch()) { Text("노트북 클립보드로") }
-                    OutlinedButton(onClick = { copyToPhoneClipboard(ctx, c.hex()); msg = "폰 클립보드에 ${c.hex()}를 넣었어요." }, modifier = Modifier.minTouch()) { Text("폰에 복사") }
+                    OutlinedButton(onClick = { copyToPhoneClipboard(ctx, c.hex()); msg = "폰 클립보드에 ${c.hex()} 값을 넣었어요." }, modifier = Modifier.minTouch()) { Text("폰에 복사") }
                 }
                 if (target == null) Text("노트북에 보내려면 같은 Wi-Fi로 연결돼 있어야 해요.", style = MaterialTheme.typography.bodySmall)
                 else if (!target.clip) Text("연결된 노트북은 클립보드 받기(quick_clip)를 지원하지 않아요(Windows 노트북만 가능).", style = MaterialTheme.typography.bodySmall)

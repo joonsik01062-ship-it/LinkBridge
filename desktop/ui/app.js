@@ -514,10 +514,11 @@
     refreshRelay();
   });
   $("relay-forget").addEventListener("click", async () => {
+    if (!confirm("이 노트북에 저장된 중계 접속 비밀번호를 지울까요?\n(서버 주소 등은 그대로 두고, 다시 쓰려면 비밀번호를 다시 입력해야 해요.)")) return;
     try {
       await invoke("relay_forget_password");
       $("relay-pw").value = ""; relayDirty.pw = false;
-      relayMsg("저장된 접속 정보(비밀번호)를 지웠어요. 다시 쓰려면 [확인하고 저장]을 눌러 주세요.", true);
+      relayMsg("저장된 접속 비밀번호를 지웠어요(서버 주소 등은 그대로예요). 다시 쓰려면 비밀번호를 입력하고 [확인하고 저장]을 눌러 주세요.", true);
     } catch (err) { relayMsg(plainErr(err, GENERIC), false); }
     refreshRelay();
   });
@@ -881,7 +882,8 @@
     refreshVault();
   });
   $("vault-clear").addEventListener("click", async () => {
-    try { await invoke("vault_clear_root"); $("vault-path").value = ""; $("vault-msg").textContent = "폴더를 지우고 금고를 껐어요(폰에 쌓인 버전은 그대로예요)."; } catch (_) {}
+    if (!confirm("지킬 폴더 선택을 해제하고 안전 금고를 끌까요?\n(폴더의 파일은 지워지지 않고, 폰에 쌓인 버전도 그대로예요. 다시 쓰려면 폴더를 다시 정해야 해요.)")) return;
+    try { await invoke("vault_clear_root"); $("vault-path").value = ""; $("vault-msg").textContent = "폴더 선택을 해제하고 금고를 껐어요(폰에 쌓인 버전은 그대로예요)."; } catch (e) { $("vault-msg").textContent = "폴더 선택을 해제하지 못했어요: " + String(e); }
     refreshVault();
   });
   $("vault-switch").addEventListener("change", async (e) => {

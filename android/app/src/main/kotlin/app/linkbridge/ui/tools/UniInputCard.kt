@@ -52,7 +52,7 @@ fun UniInputCard() {
             HubTitle("노트북 키보드·마우스로 이 폰 조작", style = MaterialTheme.typography.titleMedium)
             HubDesc(
                 "노트북에서 마우스를 화면 가장자리 밖으로 밀면 이 폰 화면에 커서가 나타나요. 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. " +
-                    "같은 Wi-Fi로 연결된 내 노트북(Windows)만 되고, 시작할 때마다 여기서 허용해야 해요. 노트북 앱의 [통합 입력]에서 시작해요.",
+                    "같은 Wi-Fi로 연결된 내 노트북(Windows)만 되고, 시작할 때마다 여기서 허용해야 해요. 노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_CONTROL}] 탭 [노트북 키보드·마우스로 폰 조작 (통합 입력)] 카드에서 [${app.linkbridge.ui.LaptopLabels.UNI}]를 켜면 시작할 수 있어요.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

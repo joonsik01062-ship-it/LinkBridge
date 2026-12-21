@@ -150,7 +150,7 @@ fun MacroSafeCard() {
                                 call(MacroSafe.run(r, m.id, askEach), r) { rep, _ -> if (rep == null || !rep.ok) { runReq = null; msg = if (rep == null) "노트북이 답하지 않아요." else MacroSafe.easy(rep.status) } }
                             }, enabled = !busy && !running && l.enabled) { Text("실행") }
                             OutlinedButton(onClick = { editId = m.id; editName = m.name; steps.clear(); steps.addAll(m.steps) }, enabled = !running) { Text("고치기") }
-                            OutlinedButton(onClick = { simple(MacroSafe.delete(mreq(), m.id)); listing = l.copy(macros = l.macros.filter { it.id != m.id }) }, enabled = !running) { Text("지우기") }
+                            ConfirmButton("동작 묶음 지우기", "'${m.name}' 동작 묶음을 지울까요?", "노트북에 저장된 이 묶음이 사라지고 되돌릴 수 없어요.", enabled = !running, outlined = true) { simple(MacroSafe.delete(mreq(), m.id)); listing = l.copy(macros = l.macros.filter { it.id != m.id }) }
                         }
                     }
                 }

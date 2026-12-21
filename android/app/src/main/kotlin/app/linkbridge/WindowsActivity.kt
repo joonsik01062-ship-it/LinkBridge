@@ -19,9 +19,9 @@ import app.linkbridge.link.LayoutClient
 import app.linkbridge.link.LinkRuntime
 
 /**
- * 창 목록(링 > 창·화면 > 창 목록): 노트북에 열린 창을 폰에서 보고, 고른 창을 [앞으로] 가져오거나 [최소화]한다.
+ * 창 목록(링 > 창·화면 웹·글 > 창 목록): 노트북에 열린 창을 폰에서 보고, 고른 창을 [앞으로] 가져오거나 [최소화]한다.
  * Win·Alt+Tab 키는 노트북이 받지 않으므로(안전 차단) 그 대신 쓰는 길이다. 메시지는 화면 나누기와 같은 `layout` 기능(0x0603 목록, 0x0605 동작)이고,
- * 노트북 쪽 허용은 "폰이 화면 보기·조작 허용" 스위치를 따른다. 화면 공유 세션은 필요 없다.
+ * 노트북 쪽 허용은 [조종 허용] 탭의 [폰이 화면 보기·조작 허용] 스위치를 따른다. 화면 보기 세션은 필요 없다.
  */
 class WindowsActivity : Activity(), LayoutClient.Listener {
     private lateinit var device: String

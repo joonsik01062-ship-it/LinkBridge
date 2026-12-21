@@ -266,7 +266,7 @@ fun QuizCard() {
                 Text(d.name + " · 문제 ${d.questions.size}개 · " + (if (left == null) "복습 3번 모두 끝" else if (due) "지금 복습할 차례예요(${ReviewQuiz.REVIEW_DAYS[d.stage]}일 복습)" else "다음 복습 ${left}일 뒤"), style = MaterialTheme.typography.bodyMedium)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { session = ReviewQuiz.start(d.questions); reviewing = d.id; generated = null; feedback = null }, enabled = d.questions.isNotEmpty(), modifier = Modifier.minTouch()) { Text("풀기") }
-                    TextButton(onClick = { save(decks.filter { it.id != d.id }) }, modifier = Modifier.minTouch()) { Text("지우기") }
+                    ConfirmButton("퀴즈 묶음 지우기", "'${d.name}' 퀴즈 묶음을 지울까요?", "문제 ${d.questions.size}개와 복습 기록이 이 폰에서 사라지고 되돌릴 수 없어요.") { save(decks.filter { it.id != d.id }) }
                 }
             }
         }

@@ -132,8 +132,8 @@ object RingCatalog {
 
     fun build(mode: RingMode, h: RingHost): List<DialAction> {
         val pad = mode == RingMode.PAD
-        // 마우스 = 손가락으로 만져 하는 포인터 조종만. 기울이기·센서·카메라 항목은 [미래] 묶음에 있다([RingKinds]).
-        val mouse = DialAction.Group("g_mouse", "마우스", "손가락으로 만지는 포인터 조종: 스크롤·커서 속도·가운데로·클릭 진동·버튼 위치") {
+        // 마우스 = 손가락으로 만져 하는 포인터 조종만. 기울이기·센서·카메라 항목은 [미래 제스처]·[미래 허공·음성] 묶음에 있다([RingKinds]).
+        val mouse = DialAction.Group("g_mouse", "마우스", "손가락으로 만지는 포인터 조종: 스크롤·커서 속도·가운데로·클릭 진동") {
             buildList {
                 add(DialAction.Toggle("scroll", { "스크롤\n모드" }, "스크롤 모드: 한 손가락으로 끌면 스크롤", h::scrollOn, h::toggleScroll))
                 if (pad) {
@@ -141,7 +141,7 @@ object RingCatalog {
                     add(DialAction.Run("center", "커서\n가운데", "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화", h::centerCursor))
                     add(DialAction.Toggle("haptic", { "클릭\n진동" }, "클릭할 때 진동", h::hapticOn, h::toggleHaptic))
                 } else {
-                    add(DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스(터치패드)로 이동 — 커서 속도·클릭 진동은 거기서. 공중 마우스·미래 터치는 [미래]에서", CLS_PAD))
+                    add(DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰 마우스(터치패드)로 이동 — 커서 속도·클릭 진동은 거기서. 공중 마우스·미래 터치는 링 > [미래 제스처]에서", CLS_PAD))
                 }
             }
         }
@@ -204,7 +204,7 @@ object RingCatalog {
             futureTouch,
         ) + listOfNotNull(futureAir) + listOf(
             futureTools, sound, remote, settings,
-            DialAction.Run("quit", "화면\n닫기", "조종 화면 닫기 (노트북과의 연결은 그대로예요)") { h.quit() },
+            DialAction.Run("quit", "화면 보기\n종료", "화면 보기 종료 (노트북과의 연결은 그대로예요)") { h.quit() },
         )
     }
 
@@ -282,6 +282,7 @@ object RingCatalog {
     }
 
     const val WHY_FUTURE_OFF = "미래터치꺼짐"
+    const val WHY_WAND_OFF = "지휘봉꺼짐"
 }
 
 /** 허공 포인터 설정·보정(도움말 창 안에만 있던 것을 링에서 바로 연다). 카메라가 없는 폰에서는 쓸 곳이 없어 넣지 않는다. */
@@ -303,7 +304,7 @@ private fun MutableList<DialAction>.addWandItems(h: RingHost) {
     if (wr != null) add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기", wr))
     else add(DialAction.Toggle("ft_wand", { "허공\n지휘봉" }, "허공 지휘봉: 폰으로 노트북 화면을 가리키면 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요. 미래 터치 잠금이 풀려야 움직여요", h::wandOn, h::toggleWand, keepOpen = false))
     add(DialAction.Toggle("ft_wand_mode", { "모드\n" + h.wandModeLabel() }, "지휘봉 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
-    if (wr != null || !h.wandOn()) add(DialAction.Disabled("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 맞추기", if (wr != null) wr else "꺼짐"))
+    if (wr != null || !h.wandOn()) add(DialAction.Disabled("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 맞추기", if (wr != null) wr else RingCatalog.WHY_WAND_OFF))
     else add(DialAction.Run("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기(3초 뒤)") { h.wandCalibrate() })
     add(DialAction.Toggle("ft_wand_axis", { "가리킴\n" + h.wandAxisLabel() }, "가리키는 쪽 바꾸기: 폰 윗변 ↔ 뒷면(카메라 쪽)", { false }, h::cycleWandAxis))
     val jr = h.jarvisReason()
@@ -338,7 +339,7 @@ object ControlFeatures {
         Feature("audio_more", "소리 세부 설정(슬라이더)"), Feature("remote_more", "폰 이동·내 폰 보여 주기 세부 설정"),
         Feature("legend", "링 안내"),
         Feature("quality", "화면 보기 화질 순환", setOf(RingMode.VIEWER)),
-        Feature("quit", "화면 닫기"),
+        Feature("quit", "화면 보기 종료"),
         Feature("future", "미래 · 미래 터치(보기 링에서는 핸드폰 마우스로 이동)"),
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
         Feature("view", "노트북 화면 보기", PAD),

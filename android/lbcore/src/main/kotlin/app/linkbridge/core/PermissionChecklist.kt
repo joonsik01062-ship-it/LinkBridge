@@ -16,7 +16,7 @@ object PermissionChecklist {
         Item(Id.ACCESSIBILITY, "접근성 서비스", "노트북으로 폰을 조종하거나 옆 손잡이로 페이지를 넘길 때 필요해요.", false),
         Item(Id.OVERLAY, "다른 앱 위에 표시", "옆 손잡이를 다른 앱 위에 띄울 때 필요해요.", false),
         Item(Id.NOTIFICATION_ACCESS, "알림 접근", "폰 알림을 노트북에 보여 주고 닫기·답장을 할 때 필요해요.", false),
-        Item(Id.MICROPHONE, "마이크", "음성 받아쓰기·소리 보내기에 필요해요.", false),
+        Item(Id.MICROPHONE, "마이크", "음성 받아쓰기·말로 명령·박수 감지에 필요해요(쓰는 동안만 들어요).", false),
     )
 
     /** 처음에는 필수 항목만 보이고, 선택 항목은 접어 둔다([expanded] 가 참이면 모두). */
