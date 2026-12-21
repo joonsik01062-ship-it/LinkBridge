@@ -279,31 +279,37 @@ unsafe fn token_elevated(process: Handle) -> Option<bool> {
     }
 }
 
-/// 앞 창이 관리자(상승) 권한 프로그램인가. UIPI 때문에 훅이 그 창의 입력을 못 본다.
-/// 앞 창이 없으면 `false`, **읽지 못하면 `true`(안전한 쪽)**. 우리 앱이 이미 관리자면 항상 `false`.
-pub fn foreground_is_elevated() -> bool {
+/// 앞 창이 관리자(상승) 권한 프로그램인가를 **확인**한다: `Some(true/false)`, 앞 창이 없으면 `Some(false)`,
+/// 프로세스·토큰을 못 열어 **읽지 못하면 `None`**. 우리 앱이 이미 관리자면 항상 `Some(false)`.
+pub fn foreground_elevation() -> Option<bool> {
     if self_elevated() {
-        return false;
+        return Some(false);
     }
     // SAFETY: 모든 포인터는 지역 변수, 연 핸들은 닫는다.
     unsafe {
         let w = GetForegroundWindow();
         if w.is_null() {
-            return false;
+            return Some(false);
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(w, &mut pid);
         if pid == 0 {
-            return true;
+            return None;
         }
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return true;
+            return None;
         }
         let r = token_elevated(h);
         CloseHandle(h);
-        r.unwrap_or(true)
+        r
     }
+}
+
+/// 앞 창이 관리자(상승) 권한 프로그램인가. UIPI 때문에 훅이 그 창의 입력을 못 본다.
+/// 앞 창이 없으면 `false`, **읽지 못하면 `true`(가로채기를 시작하지 않는 안전한 쪽)**. 알림에는 [`foreground_elevation`] 을 쓴다(읽지 못함을 '관리자'로 알리지 않게).
+pub fn foreground_is_elevated() -> bool {
+    foreground_elevation().unwrap_or(true)
 }
 
 /// 전체화면 게임·발표 모드·방해 금지 등으로 알림을 받지 않는 상태인가(이때는 가로채기를 시작하지 않는다).

@@ -72,8 +72,8 @@ pub mod grab {
     pub use crate::grab_types::GrabError;
     #[cfg(windows)]
     pub use crate::grab_win::{
-        cursor_pos, foreground_is_elevated, game_or_presentation_mode, grab_start, now_ms,
-        warp_cursor, GrabHandle, Renewer,
+        cursor_pos, foreground_elevation, foreground_is_elevated, game_or_presentation_mode,
+        grab_start, now_ms, warp_cursor, GrabHandle, Renewer,
     };
 }
 

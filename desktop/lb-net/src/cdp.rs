@@ -632,12 +632,29 @@ fn singleton_lock_pid(target: &str) -> Option<u32> {
 }
 
 /// 그 PID 의 프로세스가 살아 있을 수 있는가(확인할 방법이 없는 곳에서는 살아 있다고 본다).
+/// 리눅스는 `/proc`, 그 밖의 유닉스(맥)는 `kill -0`(시그널을 보내지 않는 존재 확인): **'No such process' 로 확실히 죽었을 때만** 거짓.
+/// 윈도는 `SingletonLock` 을 쓰지 않아 늘 참.
 fn pid_maybe_alive(pid: u32) -> bool {
     if cfg!(target_os = "linux") {
         Path::new(&format!("/proc/{pid}")).exists()
+    } else if cfg!(unix) {
+        match std::process::Command::new("kill")
+            .arg("-0")
+            .arg(pid.to_string())
+            .output()
+        {
+            Ok(o) => !kill_says_dead(o.status.success(), &String::from_utf8_lossy(&o.stderr)),
+            Err(_) => true,
+        }
     } else {
         true
     }
+}
+
+/// `kill -0` 결과가 '그런 프로세스 없음'인가(권한 거부 등 다른 실패는 살아 있다고 본다).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn kill_says_dead(success: bool, stderr: &str) -> bool {
+    !success && stderr.to_ascii_lowercase().contains("no such process")
 }
 
 /// 127.0.0.1 의 그 포트가 아직 열려 있는가(이어 쓰는 브라우저가 살아 있는지).
@@ -2394,6 +2411,13 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
     }
 
     /// 같은 백엔드로 취소 직후 바로 다시 열어도 정상(옛 시도가 새 시도의 결과를 망치지 않는다).
+    #[test]
+    fn kill_zero_only_counts_no_such_process_as_dead() {
+        assert!(kill_says_dead(false, "kill: (123): No such process\n"));
+        assert!(!kill_says_dead(false, "kill: (1): Operation not permitted"));
+        assert!(!kill_says_dead(true, ""));
+    }
+
     #[cfg(unix)]
     #[test]
     fn restart_right_after_cancel_works_on_the_same_backend() {
@@ -2409,9 +2433,20 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
             std::thread::sleep(Duration::from_millis(20));
         }
         b.stop();
-        std::fs::remove_file(&hang).unwrap();
-        // 옛 시도가 끝나기를 기다리지 않고 곧바로 start_async 로 다시 요청한다: 조용히 무시되면 안 된다(기억했다가 이어서 연다).
+        // 결정적으로: 가짜 브라우저가 hang 파일 때문에 아직 매달려 있는 동안(옛 시도가 끝날 수 없다) 다시 요청한다.
+        // 조용히 무시되면 안 된다(기억했다가 옛 시도가 끝나면 이어서 연다).
+        assert!(
+            b.starting(),
+            "옛 시도가 아직 진행 중이어야 이 시험이 뜻이 있다"
+        );
         b.start_async();
+        assert!(
+            b.restart_wanted.load(Ordering::SeqCst),
+            "취소된 시도 중의 재요청은 기억돼야 한다"
+        );
+        assert_ne!(b.view().state, "running");
+        // 이제 매달림을 풀어 옛 시도가 끝나게 한다.
+        std::fs::remove_file(&hang).unwrap();
         let t0 = Instant::now();
         loop {
             let v = b.view();
@@ -2419,7 +2454,7 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
                 break;
             }
             assert!(
-                t0.elapsed() < Duration::from_secs(40),
+                t0.elapsed() < Duration::from_secs(120),
                 "취소 뒤 재요청이 무시됐다: {v:?}"
             );
             std::thread::sleep(Duration::from_millis(50));

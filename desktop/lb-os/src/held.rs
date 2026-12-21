@@ -90,10 +90,11 @@ impl InputTracker {
         }
     }
 
-    /// 앞 창이 관리자 권한인지 확인한 결과를 적는다.
-    pub fn note_foreground(&mut self, elevated: bool, now_ms: u64) {
+    /// 앞 창이 관리자 권한인지 확인한 결과를 적는다. `None`(프로세스를 못 열어 **읽지 못함**)은 '확인됨'이 아니므로 연속을 끊는다
+    /// (읽지 못했다고 '입력이 막혔다'고 알리면 오탐이다).
+    pub fn note_foreground(&mut self, elevated: Option<bool>, now_ms: u64) {
         self.last_note_ms = now_ms;
-        if elevated {
+        if elevated == Some(true) {
             self.elevated_streak = self.elevated_streak.saturating_add(1);
         } else {
             self.elevated_streak = 0;
@@ -249,23 +250,38 @@ mod tests {
         let mut t = InputTracker::new();
         for i in 0..3 {
             t.note_send(false, i);
-            t.note_foreground(true, i);
+            t.note_foreground(Some(true), i);
         }
         assert_eq!(t.blocked(3), Some("elevated"));
-        t.note_foreground(false, 4);
+        t.note_foreground(Some(false), 4);
         assert_eq!(t.blocked(5), Some("failed"), "상승은 풀렸고 실패만 남음");
         t.note_send(true, 6);
         assert_eq!(t.blocked(7), None);
-        t.note_foreground(true, 8);
-        t.note_foreground(true, 9);
+        t.note_foreground(Some(true), 8);
+        t.note_foreground(Some(true), 9);
         assert_eq!(t.blocked(10), None, "두 번은 아직 아님");
+    }
+
+    #[test]
+    fn unreadable_foreground_is_not_reported_as_elevated() {
+        let mut t = InputTracker::new();
+        for i in 0..10 {
+            t.note_foreground(None, i);
+        }
+        assert_eq!(t.blocked(10), None, "읽지 못함은 '관리자 확인'이 아니다");
+        // 확인된 상승 2번 뒤 읽지 못함이 끼면 연속이 끊긴다.
+        t.note_foreground(Some(true), 11);
+        t.note_foreground(Some(true), 12);
+        t.note_foreground(None, 13);
+        t.note_foreground(Some(true), 14);
+        assert_eq!(t.blocked(15), None);
     }
 
     #[test]
     fn stale_block_expires() {
         let mut t = InputTracker::new();
         for i in 0..3 {
-            t.note_foreground(true, i);
+            t.note_foreground(Some(true), i);
         }
         assert_eq!(t.blocked(100), Some("elevated"));
         assert_eq!(t.blocked(2 + BLOCK_TTL_MS), Some("elevated"));

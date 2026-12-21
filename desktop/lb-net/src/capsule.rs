@@ -791,7 +791,7 @@ fn coverage(s: &Snapshot) -> Vec<String> {
     }
     if s.elevated > 0 {
         v.push(format!(
-            "관리자 권한 창 {}개는 건드릴 수 없어 뺐어요",
+            "관리자 권한 창 {}개(접근할 수 없는 보호 창 포함)는 건드릴 수 없어 뺐어요",
             s.elevated
         ));
     }

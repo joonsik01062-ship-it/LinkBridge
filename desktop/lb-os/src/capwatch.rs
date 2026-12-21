@@ -7,6 +7,9 @@
 //! - 한 장이라도 받은 뒤에는 GDI로 강제하지 않는다. 예전엔 2초 조용하면 GDI 재확인을 했는데, GDI 장은 DXGI 장과
 //!   (커서·오버레이·검은 보호 창 등) 달라 폰에 검은 오버레이가 번쩍이고 매 2초 대용량 비교·복제 비용이 들었다.
 //!   DXGI가 끊기면 `Failed` 경로에서 복제를 다시 만든다.
+//! - 단, '받은 뒤 DXGI가 조용히 멈추는' 경우(오류 없이 계속 `Unchanged`)를 위한 가벼운 보험이 있다: [`STALL_MS`] 넘게 새 장이 없는데
+//!   그 뒤에 입력이 있었다면(정말 화면이 멈춘 게 아니라 복제가 죽었을 가능성) 복제 객체를 **한 번** 다시 만든다([`CaptureWatch::should_recover`]).
+//!   정지 데스크톱에서 무한 재생성하지 않게 최소 간격([`RECOVER_GAP_MS`])을 두고, 회복이 안 통하면 간격을 두 배씩 늘린다(상한 [`RECOVER_GAP_MAX_MS`]).
 //!
 //! 실기기(Windows)에서는 확인하지 못했다: 시각 판단만 시험한다.
 
@@ -15,12 +18,43 @@ pub const FIRST_MS: u64 = 300;
 /// 첫 장을 못 찍었을 때 다시 시도하는 간격(ms).
 pub const RETRY_MS: u64 = 700;
 
+/// 새 장 없이 이만큼(ms) 지나고 그 뒤 입력이 있었으면 복제가 조용히 죽은 것으로 의심한다.
+pub const STALL_MS: u64 = 8_000;
+/// 입력이 이 시간(ms) 안에 있었을 때만 의심한다(오래전 입력으로는 안 부른다).
+pub const INPUT_WINDOW_MS: u64 = 15_000;
+/// 복제를 다시 만든 뒤 다음 재생성까지의 최소 간격(ms).
+pub const RECOVER_GAP_MS: u64 = 30_000;
+/// 재생성이 안 통하면 간격을 두 배씩 늘리되 이 값(ms)을 넘기지 않는다.
+pub const RECOVER_GAP_MAX_MS: u64 = 300_000;
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// 마지막 입력 주입 시각(`lb_os::grab::now_ms` 시계; 0 = 없음). 캡처기가 '입력이 있었나'를 알려고 읽는다.
+static LAST_INPUT_MS: AtomicU64 = AtomicU64::new(0);
+
+/// 입력(마우스·키)을 넣었다고 적는다.
+pub fn mark_input(now_ms: u64) {
+    LAST_INPUT_MS.store(now_ms.max(1), Ordering::Relaxed);
+}
+
+/// 마지막 입력 시각(없으면 `None`).
+pub fn last_input() -> Option<u64> {
+    match LAST_INPUT_MS.load(Ordering::Relaxed) {
+        0 => None,
+        t => Some(t),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureWatch {
     /// 마지막으로 새 장(DXGI든 강제든)을 얻은 시각(없으면 감시 시작 시각).
     anchor: u64,
     got_any: bool,
     last_force: Option<u64>,
+    /// 마지막으로 복제를 다시 만든 시각.
+    last_recover: Option<u64>,
+    /// 지금 요구하는 재생성 최소 간격(ms).
+    gap: u64,
 }
 
 impl CaptureWatch {
@@ -29,12 +63,17 @@ impl CaptureWatch {
             anchor: now_ms,
             got_any: false,
             last_force: None,
+            last_recover: None,
+            gap: RECOVER_GAP_MS,
         }
     }
 
-    /// 복제 객체를 다시 만들었을 때: 처음부터 다시 센다(첫 장 규칙이 다시 적용).
+    /// 복제 객체를 다시 만들었을 때: 처음부터 다시 센다(첫 장 규칙이 다시 적용). 재생성 기록(간격)은 이어 간다.
     pub fn reset(&mut self, now_ms: u64) {
+        let (lr, gap) = (self.last_recover, self.gap);
         *self = CaptureWatch::new(now_ms);
+        self.last_recover = lr;
+        self.gap = gap;
     }
 
     /// DXGI가 새 장을 줬다.
@@ -42,6 +81,40 @@ impl CaptureWatch {
         self.anchor = now_ms;
         self.got_any = true;
         self.last_force = None;
+        // 재생성 직후 곧바로 오는 첫 장은 '회복 성공'의 증거가 아니다(정지 화면이면 새 복제는 늘 첫 장을 준다): 한참 뒤의 장일 때만 간격을 되돌린다.
+        if self
+            .last_recover
+            .is_none_or(|t| now_ms.saturating_sub(t) >= 4 * RECOVER_GAP_MS)
+        {
+            self.gap = RECOVER_GAP_MS;
+        }
+    }
+
+    /// 시간 초과(`Unchanged`)가 났다. '받은 뒤 DXGI가 조용히 멈췄을 가능성'으로 복제를 다시 만들어야 하면 `true`
+    /// (부른 쪽이 실제로 다시 만들고 [`Self::reset`] 한다). `last_input`: 마지막 입력 시각.
+    /// 조건: 한 장은 받았고, 새 장 없이 [`STALL_MS`] 넘었고, 그 새 장 이후 [`INPUT_WINDOW_MS`] 안에 입력이 있었고, 지난 재생성에서 간격이 지났을 때.
+    pub fn should_recover(&mut self, now_ms: u64, last_input: Option<u64>) -> bool {
+        if !self.got_any || now_ms.saturating_sub(self.anchor) < STALL_MS {
+            return false;
+        }
+        let Some(inp) = last_input else {
+            return false;
+        };
+        if inp < self.anchor || now_ms.saturating_sub(inp) > INPUT_WINDOW_MS {
+            return false;
+        }
+        if let Some(t) = self.last_recover {
+            if now_ms.saturating_sub(t) < self.gap {
+                return false;
+            }
+            // 앞 재생성이 안 통했다(또 멎음): 간격을 늘린다.
+            self.gap = (self.gap * 2).min(RECOVER_GAP_MAX_MS);
+            if now_ms.saturating_sub(t) < self.gap {
+                return false;
+            }
+        }
+        self.last_recover = Some(now_ms);
+        true
     }
 
     /// 아직 한 장도 못 받았는가.
@@ -128,5 +201,63 @@ mod tests {
         assert!(w.needs_first());
         assert!(!w.should_force(20_100));
         assert!(w.should_force(20_300));
+    }
+
+    #[test]
+    fn silent_stall_with_recent_input_recovers_once() {
+        let mut w = CaptureWatch::new(0);
+        w.on_new(1_000);
+        // 입력 없이 오래 멈춘 건 정지 화면일 뿐: 안 부른다.
+        assert!(!w.should_recover(60_000, None));
+        // 입력이 있어도 아직 STALL_MS 전.
+        assert!(!w.should_recover(1_000 + STALL_MS - 1, Some(5_000)));
+        // 새 장 이전의 입력은 증거가 아니다.
+        assert!(!w.should_recover(1_000 + STALL_MS, Some(500)));
+        // 너무 오래전 입력도 아니다.
+        assert!(!w.should_recover(40_000, Some(5_000)));
+        // 새 장 뒤 입력 + 8초 이상 멈춤 → 한 번.
+        assert!(w.should_recover(1_000 + STALL_MS, Some(5_000)));
+        w.reset(1_000 + STALL_MS);
+        assert!(w.needs_first(), "재생성 뒤 첫 장 규칙 재적용");
+        // 받기 전에는 부르지 않는다.
+        assert!(!w.should_recover(100_000, Some(99_000)));
+    }
+
+    #[test]
+    fn recovery_is_rate_limited_and_backs_off_on_a_static_desktop() {
+        let mut w = CaptureWatch::new(0);
+        let mut t = 0u64;
+        let mut times = vec![];
+        // 정지 데스크톱 + 2초마다 입력, 재생성 직후 첫 장은 오지만 이후 변화 없음.
+        w.on_new(t);
+        while t < 1_800_000 {
+            t += 1_000;
+            let inp = Some(t - t % 2_000);
+            if w.should_recover(t, inp) {
+                times.push(t);
+                w.reset(t);
+                w.on_new(t); // 새 복제의 첫 장
+            }
+        }
+        assert!(times.len() >= 3);
+        for pair in times.windows(2) {
+            assert!(pair[1] - pair[0] >= RECOVER_GAP_MS, "{times:?}");
+        }
+        // 간격이 늘어 30분에 30초 간격(60번)보다 훨씬 적다.
+        assert!(times.len() <= 15, "무한 재생성 방지: {}번", times.len());
+        let last_gap = times[times.len() - 1] - times[times.len() - 2];
+        assert!(last_gap <= RECOVER_GAP_MAX_MS + STALL_MS + 2_000);
+    }
+
+    #[test]
+    fn real_frames_long_after_a_recovery_reset_the_backoff() {
+        let mut w = CaptureWatch::new(0);
+        w.on_new(0);
+        assert!(w.should_recover(10_000, Some(9_000)));
+        w.reset(10_000);
+        w.on_new(10_000);
+        // 한참 뒤 정상 장이 오면 기본 간격으로 돌아간다.
+        w.on_new(10_000 + 4 * RECOVER_GAP_MS);
+        assert_eq!(w.gap, RECOVER_GAP_MS);
     }
 }

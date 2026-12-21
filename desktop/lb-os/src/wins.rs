@@ -13,9 +13,10 @@ pub struct WinInfo {
     pub exe: String,
     pub rect: Rect,
     pub minimized: bool,
-    /// 관리자 권한으로 도는 창인가. 프로세스 토큰을 읽어 **확인된 경우만** `true`(알 수 없으면 `false`: 그때는 `elevated_known` 도 `false`).
+    /// 건드리면 안 되는 관리자급 창인가. 토큰을 읽어 상승이 **확인됐거나**, 토큰을 열 때 접근 거부(관리자 프로세스일 수도, 비관리자 보호 프로세스일 수도 있음)면 `true`
+    /// (안전한 쪽: 일괄 저장·배치 복원은 `!elevated` 로 거르므로 이런 창을 건드리지 않는다). 알 수 없으면 `false`.
     pub elevated: bool,
-    /// `elevated` 를 실제로 읽어 알아냈는가. `false` 면 `elevated` 값은 추측이므로 폰에 알리지 않는다.
+    /// `elevated` 를 토큰으로 **확인했는가**. `false` 면 `elevated` 값은 추측(접근 거부·모름)이므로 폰에 '관리자 창'이라고 알리지 않는다.
     pub elevated_known: bool,
 }
 
@@ -116,13 +117,32 @@ pub fn set_placement(_id: u64, _p: &Placement) -> bool {
     false
 }
 
-/// 프로세스는 열렸는데 토큰을 못 열었을 때의 판정. 일반 권한이 관리자 프로세스의 토큰을 열면
-/// `ERROR_ACCESS_DENIED`(5)가 흔하므로 '상승한 프로세스'(`Some(true)`)로 본다(`grab_win::foreground_is_elevated`와 같은 보수적 판단).
-/// 그 밖의 실패는 알 수 없음(`None`).
+/// 프로세스 권한 확인 결과.
 #[cfg(any(windows, test))]
-fn elevation_from_open_error(err: u32) -> Option<bool> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Elev {
+    /// 토큰을 읽어 확인했다(참/거짓).
+    Confirmed(bool),
+    /// 토큰을 열 때 접근 거부: 관리자 프로세스일 수도, 비관리자 보호 프로세스일 수도 있다(확인 못 함).
+    Denied,
+}
+
+/// 프로세스는 열렸는데 토큰을 못 열었을 때의 판정. 일반 권한이 관리자 프로세스의 토큰을 열면 `ERROR_ACCESS_DENIED`(5)가 흔하다:
+/// 상승으로 **확인한 것은 아니므로** [`Elev::Denied`](건드리지 않는 쪽으로만 쓰고 폰에는 '관리자'라고 알리지 않는다). 그 밖의 실패는 알 수 없음(`None`).
+#[cfg(any(windows, test))]
+fn elevation_from_open_error(err: u32) -> Option<Elev> {
     const ERROR_ACCESS_DENIED: u32 = 5;
-    (err == ERROR_ACCESS_DENIED).then_some(true)
+    (err == ERROR_ACCESS_DENIED).then_some(Elev::Denied)
+}
+
+/// (`elevated`, `elevated_known`) 로 바꾼다.
+#[cfg(any(windows, test))]
+fn elev_flags(e: Option<Elev>) -> (bool, bool) {
+    match e {
+        Some(Elev::Confirmed(b)) => (b, true),
+        Some(Elev::Denied) => (true, false),
+        None => (false, false),
+    }
 }
 
 #[cfg(windows)]
@@ -346,8 +366,8 @@ mod imp {
         }
     }
 
-    /// 그 프로세스의 토큰이 상승(관리자)인가. 프로세스나 토큰을 못 열면 `None`(`grab_win::foreground_is_elevated` 와 같은 방식).
-    fn process_elevated(pid: u32) -> Option<bool> {
+    /// 그 프로세스의 토큰이 상승(관리자)인가. 프로세스를 못 열면 `None`, 토큰 접근 거부면 `Denied`.
+    fn process_elevated(pid: u32) -> Option<super::Elev> {
         if pid == 0 {
             return None;
         }
@@ -374,7 +394,7 @@ mod imp {
             );
             CloseHandle(tok);
             CloseHandle(p);
-            (ok != 0).then_some(e.elevated != 0)
+            (ok != 0).then_some(super::Elev::Confirmed(e.elevated != 0))
         }
     }
 
@@ -449,15 +469,15 @@ mod imp {
         } else {
             to_rect(wr)
         };
-        let el = process_elevated(pid);
+        let (elevated, elevated_known) = super::elev_flags(process_elevated(pid));
         c.out.push(WinInfo {
             id: h as usize as u64,
             title,
             exe: exe_of(pid),
             rect,
             minimized,
-            elevated: el == Some(true),
-            elevated_known: el.is_some(),
+            elevated,
+            elevated_known,
         });
         1
     }
@@ -713,8 +733,13 @@ mod tests {
     }
 
     #[test]
-    fn token_access_denied_means_elevated_other_errors_unknown() {
-        assert_eq!(elevation_from_open_error(5), Some(true));
+    fn token_access_denied_is_excluded_but_not_reported_as_confirmed() {
+        assert_eq!(elevation_from_open_error(5), Some(Elev::Denied));
+        // 접근 거부: 거르기용 elevated=true, 폰에 알리는 known=false
+        assert_eq!(elev_flags(Some(Elev::Denied)), (true, false));
+        assert_eq!(elev_flags(Some(Elev::Confirmed(true))), (true, true));
+        assert_eq!(elev_flags(Some(Elev::Confirmed(false))), (false, true));
+        assert_eq!(elev_flags(None), (false, false));
         assert_eq!(elevation_from_open_error(87), None);
         assert_eq!(elevation_from_open_error(0), None);
     }

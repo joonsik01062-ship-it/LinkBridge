@@ -49,6 +49,9 @@ pub fn grab_start(
     Err(GrabError::Unsupported)
 }
 
+pub fn foreground_elevation() -> Option<bool> {
+    Some(false)
+}
 pub fn foreground_is_elevated() -> bool {
     false
 }
