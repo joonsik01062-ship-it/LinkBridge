@@ -4,7 +4,9 @@
 //! 잠금·UAC 전환 직후처럼 첫 장이 안 오면 폰은 까만 화면을 보게 된다(사용자 보고: "마우스를 한 번 클릭하면 나온다").
 //! 이 상태기계는 "지금 GDI로 강제 한 장을 찍어야 하는가"만 정한다:
 //! - 아직 한 장도 못 받았으면 [`FIRST_MS`] 뒤부터 [`RETRY_MS`]마다 계속(예전엔 한 번만 시도해, 그 한 번이 실패하면 영영 없었다).
-//! - 받은 뒤에도 [`STALE_MS`] 동안 새 장이 없으면 한 장 재확인(DXGI가 조용히 멈춘 경우의 보험; 같은 내용이면 호출 쪽이 버린다).
+//! - 한 장이라도 받은 뒤에는 GDI로 강제하지 않는다. 예전엔 2초 조용하면 GDI 재확인을 했는데, GDI 장은 DXGI 장과
+//!   (커서·오버레이·검은 보호 창 등) 달라 폰에 검은 오버레이가 번쩍이고 매 2초 대용량 비교·복제 비용이 들었다.
+//!   DXGI가 끊기면 `Failed` 경로에서 복제를 다시 만든다.
 //!
 //! 실기기(Windows)에서는 확인하지 못했다: 시각 판단만 시험한다.
 
@@ -12,8 +14,6 @@
 pub const FIRST_MS: u64 = 300;
 /// 첫 장을 못 찍었을 때 다시 시도하는 간격(ms).
 pub const RETRY_MS: u64 = 700;
-/// 새 장 없이 이만큼(ms) 지나면 한 번 재확인한다.
-pub const STALE_MS: u64 = 2_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureWatch {
@@ -59,7 +59,7 @@ impl CaptureWatch {
                     None => true,
                 };
         }
-        now_ms.saturating_sub(self.anchor) >= STALE_MS
+        false
     }
 
     /// 강제로 찍어 봤다. `got`: 쓸 수 있는 장을 얻었는가. 얻었으면 첫 장 규칙은 끝나고, 못 얻었으면 곧 다시 시도한다.
@@ -70,10 +70,6 @@ impl CaptureWatch {
             self.last_force = None;
         } else {
             self.last_force = Some(now_ms);
-            if self.got_any {
-                // 재확인이 실패해도 2초를 또 기다리지 않고 RETRY 뒤에 다시 본다.
-                self.anchor = now_ms.saturating_sub(STALE_MS.saturating_sub(RETRY_MS));
-            }
         }
     }
 }
@@ -106,30 +102,23 @@ mod tests {
     }
 
     #[test]
-    fn once_a_frame_arrived_first_rule_is_over_and_stale_check_applies() {
+    fn once_a_frame_arrived_gdi_is_never_forced_again() {
+        // 회귀: 받은 뒤 2초마다 GDI로 재확인하면 DXGI 장과 달라 검은 오버레이가 번쩍이고 비용이 든다.
         let mut w = CaptureWatch::new(0);
         w.on_new(50);
         assert!(!w.needs_first());
-        assert!(!w.should_force(300), "첫 장 규칙은 끝났다");
-        assert!(!w.should_force(50 + STALE_MS - 1));
-        assert!(w.should_force(50 + STALE_MS));
-    }
-
-    #[test]
-    fn stale_recheck_resets_its_timer_and_failed_recheck_comes_back_soon() {
+        for t in [300, 2_050, 10_000, 600_000] {
+            assert!(!w.should_force(t), "t={t}");
+        }
+        // 강제로 첫 장을 얻은 경우도 마찬가지.
         let mut w = CaptureWatch::new(0);
-        w.on_new(0);
-        assert!(w.should_force(STALE_MS));
-        w.forced(STALE_MS, true);
-        assert!(!w.should_force(STALE_MS + 1_999));
-        assert!(w.should_force(2 * STALE_MS));
-        w.forced(2 * STALE_MS, false);
-        assert!(!w.should_force(2 * STALE_MS + RETRY_MS - 1));
-        assert!(w.should_force(2 * STALE_MS + RETRY_MS));
+        assert!(w.should_force(300));
+        w.forced(300, true);
+        assert!(!w.should_force(1_000_000));
     }
 
     #[test]
-    fn new_frames_keep_pushing_the_deadline_and_reset_restarts_first_rule() {
+    fn new_frames_and_reset_restart_first_rule() {
         let mut w = CaptureWatch::new(0);
         for t in (0..10_000).step_by(100) {
             w.on_new(t);

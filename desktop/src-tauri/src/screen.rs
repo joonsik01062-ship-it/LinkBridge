@@ -164,8 +164,11 @@ impl Backend for OsBackend {
     }
 
     fn begin_input(&self) {
-        // 영상 없는 세션(핸드폰 마우스·지휘봉)은 open()을 안 부른다: 좌표계(모니터)를 여기서 채운다.
-        self.ensure_mon();
+        // 영상 없는 세션(핸드폰 마우스·지휘봉)은 open()을 안 부른다: 좌표계(모니터)를 여기서 '새로' 읽는다
+        // (앞 세션이 남긴 낡은 영역을 쓰지 않게 비우고 다시 probe).
+        if let Ok(mut m) = self.mon.lock() {
+            lb_os::held::refresh_mon(&mut m, probe_mon);
+        }
     }
 
     fn release_all(&self) {
@@ -340,22 +343,25 @@ impl Backend for OsBackend {
 }
 
 #[cfg(windows)]
+fn probe_mon() -> Option<Mon> {
+    lb_os::probe().map(|p| {
+        (
+            p.screen.left,
+            p.screen.top,
+            p.screen.right - p.screen.left,
+            p.screen.bottom - p.screen.top,
+        )
+    })
+}
+
+#[cfg(windows)]
 impl OsBackend {
     /// 조종할 모니터 영역. 모르면(영상 없는 세션 등) 지금 마우스가 있는 모니터로 채운다([`lb_os::held::ensure_mon`]).
     fn ensure_mon(&self) -> Mon {
         let Ok(mut m) = self.mon.lock() else {
             return (0, 0, 0, 0);
         };
-        lb_os::held::ensure_mon(&mut m, || {
-            lb_os::probe().map(|p| {
-                (
-                    p.screen.left,
-                    p.screen.top,
-                    p.screen.right - p.screen.left,
-                    p.screen.bottom - p.screen.top,
-                )
-            })
-        })
+        lb_os::held::ensure_mon(&mut m, probe_mon)
     }
 
     fn left_down(&self) -> bool {

@@ -116,6 +116,15 @@ pub fn set_placement(_id: u64, _p: &Placement) -> bool {
     false
 }
 
+/// 프로세스는 열렸는데 토큰을 못 열었을 때의 판정. 일반 권한이 관리자 프로세스의 토큰을 열면
+/// `ERROR_ACCESS_DENIED`(5)가 흔하므로 '상승한 프로세스'(`Some(true)`)로 본다(`grab_win::foreground_is_elevated`와 같은 보수적 판단).
+/// 그 밖의 실패는 알 수 없음(`None`).
+#[cfg(any(windows, test))]
+fn elevation_from_open_error(err: u32) -> Option<bool> {
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    (err == ERROR_ACCESS_DENIED).then_some(true)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{MonitorArea, Placement, WinInfo};
@@ -198,6 +207,7 @@ mod imp {
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
         fn QueryFullProcessImageNameW(h: Handle, flags: u32, buf: *mut u16, size: *mut u32) -> i32;
         fn CloseHandle(h: Handle) -> i32;
+        fn GetLastError() -> u32;
         fn GetCurrentProcessId() -> u32;
         fn GetCurrentThreadId() -> u32;
     }
@@ -349,8 +359,9 @@ mod imp {
             }
             let mut tok: Handle = std::ptr::null_mut();
             if OpenProcessToken(p, TOKEN_QUERY, &mut tok) == 0 {
+                let err = GetLastError();
                 CloseHandle(p);
-                return None;
+                return super::elevation_from_open_error(err);
             }
             let mut e = TokenElevation { elevated: 0 };
             let mut ret = 0u32;
@@ -699,6 +710,13 @@ mod tests {
         };
         assert_eq!(Placement::from_slice(&p.to_vec()), Some(p));
         assert_eq!(Placement::from_slice(&[1, 2, 3]), None);
+    }
+
+    #[test]
+    fn token_access_denied_means_elevated_other_errors_unknown() {
+        assert_eq!(elevation_from_open_error(5), Some(true));
+        assert_eq!(elevation_from_open_error(87), None);
+        assert_eq!(elevation_from_open_error(0), None);
     }
 
     #[cfg(not(windows))]

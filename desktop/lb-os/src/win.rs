@@ -408,8 +408,6 @@ pub struct Capturer {
     /// 새 화면이 안 올 때 GDI로 강제 한 장을 찍을 때를 정한다(첫 장 반복 시도·정지 후 재확인; 순수 로직은 [`crate::capwatch`]).
     watch: crate::capwatch::CaptureWatch,
     t0: std::time::Instant,
-    /// 마지막으로 강제로 찍은 장(같은 내용이면 새 장으로 치지 않는다).
-    last_forced: Option<Vec<u8>>,
     failures: u32,
 }
 
@@ -434,7 +432,6 @@ impl Capturer {
             dxgi,
             watch: crate::capwatch::CaptureWatch::new(0),
             t0: std::time::Instant::now(),
-            last_forced: None,
             failures: 0,
         })
     }
@@ -479,23 +476,17 @@ impl Capturer {
         match r {
             Grab::New(v) => {
                 self.watch.on_new(now);
-                self.last_forced = None;
                 self.failures = 0;
                 Grab::New(v)
             }
             Grab::Unchanged => {
                 // 정지 데스크톱(모든 창 최소화 등)에서는 DXGI가 첫 장도 안 줄 수 있다: GDI로 한 장 강제로 찍는다.
-                // 첫 장은 성공할 때까지 반복하고, 받은 뒤에도 오래 조용하면 한 번 재확인한다(같은 내용이면 버린다).
+                // 첫 장만 성공할 때까지 반복한다. 받은 뒤에는 GDI로 재확인하지 않는다(DXGI 장과 달라 오버레이가 번쩍이고 비용이 든다).
                 if self.watch.should_force(now) {
-                    let first = self.watch.needs_first();
                     let got = self.gdi.grab();
                     self.watch.forced(now, got.is_some());
                     if let Some(v) = got {
-                        let same = !first && self.last_forced.as_deref() == Some(v.as_slice());
-                        self.last_forced = Some(v.clone());
-                        if !same {
-                            return Grab::New(v);
-                        }
+                        return Grab::New(v);
                     }
                 }
                 Grab::Unchanged
@@ -506,7 +497,6 @@ impl Capturer {
                 if self.failures >= 2 {
                     self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
                     self.watch.reset(now);
-                    self.last_forced = None;
                     if self.dxgi.is_none() {
                         return self.gdi.grab().map_or(Grab::Failed, Grab::New);
                     }

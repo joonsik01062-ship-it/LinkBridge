@@ -607,11 +607,37 @@ fn profile_in_use(dir: &Path) -> bool {
             return true;
         }
     }
-    if std::fs::symlink_metadata(dir.join("SingletonLock")).is_ok() {
-        return true;
+    let sl = dir.join("SingletonLock");
+    if std::fs::symlink_metadata(&sl).is_ok() {
+        // 유닉스의 SingletonLock 은 "호스트-PID" 를 가리키는 심볼릭 링크다. 브라우저가 비정상 종료하면 낡은 링크가 남으므로
+        // 그 PID 가 확실히 죽어 있을 때만 '안 쓰는 중'으로 본다(읽거나 확인하지 못하면 보호한다).
+        let pid = std::fs::read_link(&sl)
+            .ok()
+            .and_then(|t| singleton_lock_pid(&t.to_string_lossy()));
+        return pid.is_none_or(pid_maybe_alive);
     }
     let lf = dir.join("lockfile");
     lf.exists() && std::fs::OpenOptions::new().append(true).open(&lf).is_err()
+}
+
+/// `SingletonLock` 링크 대상("호스트이름-PID")에서 PID 를 읽는다.
+fn singleton_lock_pid(target: &str) -> Option<u32> {
+    target
+        .rsplit_once('-')?
+        .1
+        .trim()
+        .parse()
+        .ok()
+        .filter(|p| *p > 0)
+}
+
+/// 그 PID 의 프로세스가 살아 있을 수 있는가(확인할 방법이 없는 곳에서는 살아 있다고 본다).
+fn pid_maybe_alive(pid: u32) -> bool {
+    if cfg!(target_os = "linux") {
+        Path::new(&format!("/proc/{pid}")).exists()
+    } else {
+        true
+    }
 }
 
 /// 127.0.0.1 의 그 포트가 아직 열려 있는가(이어 쓰는 브라우저가 살아 있는지).
@@ -673,6 +699,10 @@ pub struct CdpBackend {
     note: Mutex<String>,
     /// 띄우기 중단 세대: [`stop`](Self::stop) 이 올린다. 띄우던 쪽은 시작할 때의 값과 다르면 즉시 그만두고 띄운 것을 닫는다.
     cancel_gen: AtomicU64,
+    /// 취소(stop) 뒤에 들어온 열기 요청을 기억한다: 띄우던 쪽이 끝나면 한 번 더 띄운다(그냥 무시하면 취소 직후 '다시 열기'가 사라진다).
+    restart_wanted: AtomicBool,
+    /// 지금 도는 `start_async` 가 시작할 때의 `cancel_gen`(그 뒤 stop 이 있었는지 알아내는 데 쓴다).
+    async_gen: AtomicU64,
     /// 띄우기를 한 번에 하나만 하게 하는 문(`st` 는 띄우는 동안 잠그지 않는다: 상태 확인·명령·닫기가 막히지 않게).
     launch_gate: Mutex<()>,
     /// 진행 단계(1부터)·전체 단계 수.
@@ -696,6 +726,8 @@ impl CdpBackend {
             st: Mutex::new(State::default()),
             note: Mutex::new(String::new()),
             cancel_gen: AtomicU64::new(0),
+            restart_wanted: AtomicBool::new(false),
+            async_gen: AtomicU64::new(0),
             launch_gate: Mutex::new(()),
             step: AtomicU8::new(0),
             steps: AtomicU8::new(0),
@@ -749,14 +781,29 @@ impl CdpBackend {
     }
 
     /// 다른 스레드에서 띄우기 시작한다(이미 띄우는 중이거나 떠 있으면 아무것도 안 한다).
+    /// 단, 띄우는 중에 [`stop`](Self::stop) 으로 취소된 뒤 들어온 요청이면 잊지 않고, 취소가 끝나면 바로 다시 띄운다.
     pub fn start_async(self: &Arc<Self>) {
         if self.starting.swap(true, Ordering::SeqCst) {
+            if self.cancel_gen.load(Ordering::SeqCst) != self.async_gen.load(Ordering::SeqCst) {
+                self.restart_wanted.store(true, Ordering::SeqCst);
+                // 그 사이 띄우던 쪽이 이미 끝났으면 우리가 이어받는다.
+                if !self.starting.load(Ordering::SeqCst)
+                    && self.restart_wanted.swap(false, Ordering::SeqCst)
+                {
+                    self.start_async();
+                }
+            }
             return;
         }
+        self.async_gen
+            .store(self.cancel_gen.load(Ordering::SeqCst), Ordering::SeqCst);
         let me = self.clone();
         std::thread::spawn(move || {
             let _ = me.start_inner();
             me.starting.store(false, Ordering::SeqCst);
+            if me.restart_wanted.swap(false, Ordering::SeqCst) {
+                me.start_async();
+            }
         });
     }
 
@@ -842,6 +889,10 @@ impl CdpBackend {
         match out {
             Ok(r) => {
                 if self.cancelled(my_gen) || g.run.is_some() {
+                    // 취소는 실패가 아니다: 앞 실패 문장을 남기지 않는다.
+                    if self.cancelled(my_gen) {
+                        g.last_err = None;
+                    }
                     drop(g);
                     shutdown(r);
                     return Err(CdpError::Cancelled);
@@ -851,7 +902,10 @@ impl CdpBackend {
                 self.visible.store(false, Ordering::Relaxed);
                 Ok(())
             }
-            Err(CdpError::Cancelled) => Err(CdpError::Cancelled),
+            Err(CdpError::Cancelled) => {
+                g.last_err = None;
+                Err(CdpError::Cancelled)
+            }
             Err(e) => {
                 g.last_err = Some(e.clone());
                 Err(e)
@@ -1657,6 +1711,34 @@ fn screenshot(c: &mut Conn, sid: &str) -> Result<Value, Fail> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn singleton_lock_pid_is_parsed_from_the_link_target() {
+        assert_eq!(singleton_lock_pid("myhost-1234"), Some(1234));
+        assert_eq!(singleton_lock_pid("my-host-name-77"), Some(77));
+        assert_eq!(singleton_lock_pid("nopid"), None);
+        assert_eq!(singleton_lock_pid("host-abc"), None);
+        assert_eq!(singleton_lock_pid("host-0"), None);
+    }
+
+    /// 낡은 SingletonLock(죽은 PID 를 가리키는 링크)은 프로필을 영구히 보호하지 않는다. 살아 있는 PID 나 읽을 수 없는 잠금은 보호한다.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stale_singleton_lock_symlink_does_not_protect_the_profile_forever() {
+        let dir = std::env::temp_dir().join(format!("lb-singleton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join("SingletonLock");
+        std::os::unix::fs::symlink("host-2000000000", &lock).unwrap();
+        assert!(!profile_in_use(&dir), "죽은 PID 의 낡은 링크");
+        std::fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink(format!("host-{}", std::process::id()), &lock).unwrap();
+        assert!(profile_in_use(&dir), "살아 있는 PID");
+        std::fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink("garbage", &lock).unwrap();
+        assert!(profile_in_use(&dir), "PID 를 모르면 보호");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 시험용: 곧 스스로 끝나는 자식 프로세스(시험 실행 파일 자신에게 목록만 찍게 한다).
     #[test]
     fn window_bounds_show_is_on_screen_and_hide_matches_the_launch_position() {
@@ -2328,16 +2410,20 @@ while [ ! -f "$stop" ]; do sleep 0.1; done
         }
         b.stop();
         std::fs::remove_file(&hang).unwrap();
-        // 옛 시도가 끝나기를 기다리지 않고 곧바로 새로 연다
-        let mut r = b.start();
-        for _ in 0..5 {
-            if matches!(&r, Err(CdpError::Failed(m)) if m.contains("오류 26")) {
-                std::thread::sleep(Duration::from_millis(200));
-                r = b.start();
+        // 옛 시도가 끝나기를 기다리지 않고 곧바로 start_async 로 다시 요청한다: 조용히 무시되면 안 된다(기억했다가 이어서 연다).
+        b.start_async();
+        let t0 = Instant::now();
+        loop {
+            let v = b.view();
+            if v.state == "running" {
+                break;
             }
+            assert!(
+                t0.elapsed() < Duration::from_secs(40),
+                "취소 뒤 재요청이 무시됐다: {v:?}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(r.is_ok(), "{r:?}");
-        assert_eq!(b.view().state, "running");
         b.stop();
         let _ = std::fs::remove_dir_all(&e.dir);
     }
