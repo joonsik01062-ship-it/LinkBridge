@@ -103,6 +103,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         app.linkbridge.AppVisibility.addOnHidden(onAppHidden)
         view = FrameView(this)
+        view.penOn = app.linkbridge.link.ScreenPenPrefs.enabled(this)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.screen_connecting) }
         perfText = TextView(this).apply {
             setTextColor(Color.WHITE); setBackgroundColor(0x99000000.toInt()); textSize = 11f
@@ -153,14 +154,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         if (perf) main.post(perfTick)
     }
 
-    private fun hideBars() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            window.insetsController?.hide(WindowInsets.Type.systemBars())
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        }
-    }
+    private fun hideBars() = ImmersiveBars.apply(window)
 
     private val wifiLock by lazy { app.linkbridge.link.LinkWifiLock(this, "linkbridge:viewer") }
 
@@ -385,7 +379,59 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             return ScreenMessages.toNormalized(x, y, width, height, b.width, b.height)
         }
 
+        /** S펜 호버·닿음(켜져 있을 때만). 손가락 경로는 건드리지 않는다. */
+        var penOn = true
+        private val pen = app.linkbridge.core.PenHover()
+        private var penStroke = false
+
+        private fun penSend(o: app.linkbridge.core.PenHover.Out?) {
+            when (o) {
+                is app.linkbridge.core.PenHover.Out.Move -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("move", o.x, o.y)))
+                is app.linkbridge.core.PenHover.Out.Down -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", o.x, o.y)))
+                is app.linkbridge.core.PenHover.Out.Up -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", o.x, o.y)))
+                is app.linkbridge.core.PenHover.Out.RightClick -> ScreenViewer.sendInput(listOf(ScreenMessages.click(o.x, o.y, 'r')))
+                null -> {}
+            }
+        }
+
+        override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+            if (!penOn || e.pointerCount < 1 || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onGenericMotionEvent(e)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                    norm(e.x, e.y)?.let { (x, y) -> penSend(pen.hover(x, y, SystemClock.uptimeMillis())) }
+                    localCursor(e)
+                    return true
+                }
+                MotionEvent.ACTION_HOVER_EXIT -> { pen.hoverExit(); return true }
+            }
+            return super.onGenericMotionEvent(e)
+        }
+
+        private fun penTouch(e: MotionEvent): Boolean {
+            val p = norm(e.x, e.y)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    main.removeCallbacks(longPress); mode = 0
+                    penStroke = true
+                    if (p != null) pen.down(p.first, p.second, e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0).forEach { penSend(it) } else penStroke = false
+                    localCursor(e)
+                }
+                MotionEvent.ACTION_MOVE -> if (p != null) { penSend(pen.move(p.first, p.second, SystemClock.uptimeMillis())); localCursor(e) }
+                MotionEvent.ACTION_UP -> { penSend(if (p != null) pen.up(p.first, p.second) else pen.cancel()); penStroke = false; if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() } }
+                MotionEvent.ACTION_CANCEL -> { penSend(pen.cancel()); penStroke = false; if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() } }
+                // 획 도중 손바닥·손가락이 더 닿아도 펜 획만 따른다(무시).
+            }
+            return true
+        }
+
+        override fun onDetachedFromWindow() {
+            main.removeCallbacks(longPress)
+            penSend(pen.cancel()); penStroke = false
+            super.onDetachedFromWindow()
+        }
+
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (penStroke || (penOn && e.actionMasked == MotionEvent.ACTION_DOWN && e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)) return penTouch(e)
             if (e.pointerCount == 1 && (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE)) localCursor(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() }

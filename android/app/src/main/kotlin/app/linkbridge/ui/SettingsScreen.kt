@@ -52,6 +52,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { ScreenQualityCard() }
         item { ScreenPerfCard() }
         item { ScreenLockCard() }
+        item { ScreenPenCard() }
         // 아직 못 쓰는 기능(준비 중)은 숨긴다. 쓸 수 있는 것이 하나도 없으면 제목도 그리지 않는다(빈 제목 방지).
         val readyFeatures = Features.all.filter { it.available }
         if (readyFeatures.isNotEmpty()) {
@@ -216,6 +217,22 @@ private fun ScreenPerfCard() {
     }
 }
 
+/** S펜 호버로 노트북 커서 이동(화면 보기 모드). 기본 켜짐. */
+@Composable
+private fun ScreenPenCard() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(app.linkbridge.link.ScreenPenPrefs.enabled(ctx)) }
+    Card(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("S펜 호버로 커서 이동", style = MaterialTheme.typography.titleMedium)
+                Text("펜을 화면에 띄우면 노트북 커서가 따라오고, 닿으면 클릭돼요(펜 버튼=오른쪽 클릭). 화면 보기에서만 동작해요.", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenPenPrefs.setEnabled(ctx, it) })
+        }
+    }
+}
+
 /** 조종 중 화면 고정(앱 고정) 선택 항목. 기본 꺼짐. */
 @Composable
 private fun ScreenLockCard() {
@@ -226,7 +243,7 @@ private fun ScreenLockCard() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("조종 중 화면 고정", style = MaterialTheme.typography.titleMedium)
-                    Text("켜면 노트북 화면을 보는 동안 앱 고정으로 알림창·뒤로가기를 막아요. 주의: 다른 앱이나 [도구] 탭으로 나갈 수 없고, 폰이 잠긴 것처럼 보여요. 평소에는 꺼 두세요.", style = MaterialTheme.typography.bodySmall)
+                    Text("앱 고정 없이도 상단을 눌러도 상태바가 터치를 막지 않게 처리했어요(알림창 스와이프까지 완전히 막지는 못해요). 켜면 앱 고정으로 알림창·뒤로가기도 막아요. 주의: 다른 앱이나 [도구] 탭으로 나갈 수 없고, 폰이 잠긴 것처럼 보여요. 평소에는 꺼 두세요.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenLockPrefs.setEnabled(ctx, it) })
             }
