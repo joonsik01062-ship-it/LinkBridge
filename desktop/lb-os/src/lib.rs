@@ -22,6 +22,8 @@ pub struct Probe {
     pub screen: Rect,
 }
 
+/// 캡처가 새 화면을 못 줄 때 GDI로 강제 한 장을 찍을 때를 정하는 순수 상태기계.
+pub mod capwatch;
 /// 완성 라운드용: 남은 디스크 공간·십자 커서.
 pub mod fin;
 pub mod held;

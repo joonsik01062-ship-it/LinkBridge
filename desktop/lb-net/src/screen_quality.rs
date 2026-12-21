@@ -8,6 +8,32 @@ use crate::screen_codec::Chroma;
 
 /// 화면이 이만큼(ms) 안 바뀌면 멎은 것으로 보고 선명한 한 장을 보낸다.
 pub const STILL_MS: u64 = 120;
+/// 세션 시작 후 이 시간(ms) 동안은 멎음 판정을 짧게 해 첫 선명한 장이 빨리 가게 한다('초반 정지 사진' 완화).
+pub const STARTUP_MS: u64 = 3_000;
+pub const STARTUP_STILL_MS: u64 = 40;
+/// 첫 장의 해상도(%): 작게 빨리 보내고 곧바로 선명한 장이 뒤따른다.
+pub const FIRST_PCT: u32 = 50;
+
+/// 세션 시작 후 `since_start_ms`일 때 '멎었다'고 볼 변화 없음 시간(ms).
+pub fn still_ms(since_start_ms: u64) -> u64 {
+    if since_start_ms < STARTUP_MS {
+        STARTUP_STILL_MS
+    } else {
+        STILL_MS
+    }
+}
+
+/// 캡처가 한 장도 못 줬을 때 직접 한 장 찍어 볼 때인가: 시작 후 [`FIRST_TRY_MS`] 지났고, 앞 시도로부터 [`FIRST_RETRY_MS`] 지났다.
+pub fn first_frame_retry_due(since_start_ms: u64, since_last_try_ms: Option<u64>) -> bool {
+    since_start_ms >= FIRST_TRY_MS
+        && match since_last_try_ms {
+            Some(t) => t >= FIRST_RETRY_MS,
+            None => true,
+        }
+}
+pub const FIRST_TRY_MS: u64 = 500;
+pub const FIRST_RETRY_MS: u64 = 800;
+
 /// 앞 변화로부터 이만큼(ms) 이상 떨어져 온 장은 '드문 변화'(타자·클릭 결과)로 보고 화질을 조금 더 높인다.
 pub const SPARSE_GAP_MS: u64 = 90;
 
@@ -193,6 +219,22 @@ mod tests {
         assert_eq!(adapt_quality(70, 20_000, t, 80), 72);
         assert_eq!(adapt_quality(79, 20_000, t, 80), 80); // 상한 넘지 않음
         assert_eq!(adapt_quality(80, 20_000, t, 80), 80);
+    }
+
+    #[test]
+    fn startup_is_quick_then_normal() {
+        assert_eq!(still_ms(0), STARTUP_STILL_MS);
+        assert_eq!(still_ms(STARTUP_MS - 1), STARTUP_STILL_MS);
+        assert_eq!(still_ms(STARTUP_MS), STILL_MS);
+        const { assert!(STARTUP_STILL_MS < STILL_MS && FIRST_PCT < 100 && FIRST_PCT >= 25) };
+    }
+
+    #[test]
+    fn first_frame_retry_timing() {
+        assert!(!first_frame_retry_due(499, None));
+        assert!(first_frame_retry_due(500, None));
+        assert!(!first_frame_retry_due(900, Some(799)));
+        assert!(first_frame_retry_due(900, Some(800)));
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub mod quick;
 pub mod relay;
 pub mod schedule;
 pub mod screen_ack;
+pub mod screen_adapt;
 pub mod screen_codec;
 pub mod screen_perf;
 pub mod screen_quality;

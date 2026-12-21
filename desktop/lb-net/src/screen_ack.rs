@@ -6,6 +6,7 @@
 //! - [`StaticFilter`]: 줄인 화면 한 장의 해시가 직전에 보낸 것과 같으면 보내지 않는다. 다만 1초마다 한 장은 보낸다(살아 있다는 표시·새로 붙은 화면용).
 //!
 //! 옛 상대(이 기능을 모름)와는 시작 협상에서 `screen_ack`를 서로 말했을 때만 켠다: 아니면 지금까지의 동작 그대로다.
+use crate::screen_adapt::LinkBudget;
 use std::collections::VecDeque;
 
 pub const FEATURE: &str = "screen_ack";
@@ -13,6 +14,10 @@ pub const MAX_IN_FLIGHT: usize = 2;
 /// 확인이 이 시간(ms) 넘게 없으면 잃은 것으로 본다.
 pub const LOSS_TIMEOUT_MS: u64 = 2_000;
 pub const SLOW_RTT_MS: u64 = 250;
+/// 시작 직후 이 시간(ms) 동안은 폰이 아직 데워지는 중(첫 해독·연결 느린 시작)이라 느린 확인으로 창을 줄이지 않고 창을 [`STARTUP_WINDOW`]장까지 넓힌다
+/// ('초반 정지 사진' 완화; 잃은 장은 그대로 조심한다).
+pub const STARTUP_MS: u64 = crate::screen_quality::STARTUP_MS;
+pub const STARTUP_WINDOW: usize = 3;
 pub const FAST_RTT_MS: u64 = 120;
 /// 정지 화면이어도 이 간격(ms)마다 한 장은 보낸다.
 pub const KEEPALIVE_MS: u64 = 1_000;
@@ -26,8 +31,11 @@ fn seq_le(a: u32, b: u32) -> bool {
 
 #[derive(Debug)]
 pub struct FlowLimiter {
-    in_flight: VecDeque<(u32, u64)>,
+    /// (순번, 보낸 시각 ms, 장 크기 바이트; 크기를 모르면 0)
+    in_flight: VecDeque<(u32, u64, usize)>,
     cur_max: usize,
+    /// 확인 왕복으로 어림한 링크 처리량과 그에 따른 크기 목표(적응형 화질).
+    pub budget: LinkBudget,
     /// 확인을 한 번이라도 받았는가(모르는 상대가 확인을 안 보내면 `timeouts`로만 풀린다).
     pub acked: u64,
     pub lost: u64,
@@ -44,6 +52,7 @@ impl FlowLimiter {
         FlowLimiter {
             in_flight: VecDeque::new(),
             cur_max: MAX_IN_FLIGHT,
+            budget: LinkBudget::new(),
             acked: 0,
             lost: 0,
         }
@@ -58,11 +67,12 @@ impl FlowLimiter {
     }
 
     fn expire(&mut self, now_ms: u64) {
-        while let Some((_, t)) = self.in_flight.front() {
+        while let Some((_, t, _)) = self.in_flight.front() {
             if now_ms.saturating_sub(*t) >= LOSS_TIMEOUT_MS {
                 self.in_flight.pop_front();
                 self.lost += 1;
                 self.cur_max = 1; // 잃었으면 조심해서 한 장씩
+                self.budget.on_loss();
             } else {
                 break;
             }
@@ -72,33 +82,49 @@ impl FlowLimiter {
     /// 지금 새 장을 보내도 되는가.
     pub fn can_send(&mut self, now_ms: u64) -> bool {
         self.expire(now_ms);
-        self.in_flight.len() < self.cur_max
+        let startup = now_ms < STARTUP_MS && self.lost == 0;
+        let max = if startup {
+            self.cur_max.max(STARTUP_WINDOW)
+        } else {
+            self.cur_max
+        };
+        self.in_flight.len() < max
     }
 
     pub fn on_sent(&mut self, seq: u32, now_ms: u64) {
-        self.in_flight.push_back((seq, now_ms));
+        self.on_sent_sized(seq, now_ms, 0);
+    }
+
+    /// 장 크기(바이트)를 같이 기록한다: 확인이 돌아오면 처리량 어림에 쓴다.
+    pub fn on_sent_sized(&mut self, seq: u32, now_ms: u64, bytes: usize) {
+        self.in_flight.push_back((seq, now_ms, bytes));
     }
 
     /// 받는 쪽의 확인(누적). 모르는 번호(이미 풀린 것)는 무시한다.
     pub fn on_ack(&mut self, seq: u32, now_ms: u64) {
-        let Some(pos) = self.in_flight.iter().position(|(s, _)| *s == seq) else {
+        let Some(pos) = self.in_flight.iter().position(|(s, _, _)| *s == seq) else {
             // 정확히 같은 번호는 없지만 그보다 뒤 번호 이전 것들이 있으면 같이 푼다(받는 쪽이 중간 장을 버린 경우).
             let before = self.in_flight.len();
-            self.in_flight.retain(|(s, _)| !seq_le(*s, seq));
+            self.in_flight.retain(|(s, _, _)| !seq_le(*s, seq));
             if self.in_flight.len() != before {
                 self.acked += 1;
             }
             return;
         };
-        let rtt = now_ms.saturating_sub(self.in_flight[pos].1);
+        let (_, sent_at, bytes) = self.in_flight[pos];
+        let rtt = now_ms.saturating_sub(sent_at);
         self.in_flight.drain(..=pos);
-        self.in_flight.retain(|(s, _)| !seq_le(*s, seq));
+        self.in_flight.retain(|(s, _, _)| !seq_le(*s, seq));
         self.acked += 1;
         if rtt > SLOW_RTT_MS {
-            self.cur_max = 1;
+            // 시작 직후의 느린 확인은 폰이 데워지는 중일 가능성이 커서 창을 줄이지 않는다.
+            if now_ms >= STARTUP_MS || self.lost > 0 {
+                self.cur_max = 1;
+            }
         } else if rtt < FAST_RTT_MS {
             self.cur_max = MAX_IN_FLIGHT;
         }
+        self.budget.on_ack(bytes, rtt, self.cur_max == 1);
     }
 }
 
@@ -154,35 +180,82 @@ impl StaticFilter {
 mod tests {
     use super::*;
 
+    /// 시작 직후 구간(STARTUP_MS)을 지난 시각을 만든다.
+    const T: u64 = STARTUP_MS;
+
     #[test]
     fn at_most_two_in_flight() {
         let mut f = FlowLimiter::new();
-        assert!(f.can_send(0));
-        f.on_sent(0, 0);
-        assert!(f.can_send(1));
-        f.on_sent(1, 1);
-        assert!(!f.can_send(2));
-        f.on_ack(0, 50);
-        assert!(f.can_send(51));
+        assert!(f.can_send(T));
+        f.on_sent(0, T);
+        assert!(f.can_send(T + 1));
+        f.on_sent(1, T + 1);
+        assert!(!f.can_send(T + 2));
+        f.on_ack(0, T + 50);
+        assert!(f.can_send(T + 51));
         assert_eq!(f.in_flight(), 1);
+    }
+
+    #[test]
+    fn startup_allows_three_and_ignores_slow_acks() {
+        let mut f = FlowLimiter::new();
+        for i in 0..3 {
+            assert!(f.can_send(i as u64), "{i}");
+            f.on_sent(i, i as u64);
+        }
+        assert!(!f.can_send(10), "넷째는 안 된다");
+        f.on_ack(0, 400); // 느린 첫 확인(폰 데우는 중)
+        assert_eq!(
+            f.window(),
+            MAX_IN_FLIGHT,
+            "시작 직후 느린 확인은 창을 줄이지 않는다"
+        );
+        // 시작 구간 뒤에는 3장 허용이 끝난다
+        let mut g = FlowLimiter::new();
+        g.on_sent(0, T);
+        g.on_sent(1, T);
+        assert!(!g.can_send(T + 1));
+    }
+
+    #[test]
+    fn startup_window_ends_after_a_loss() {
+        let mut f = FlowLimiter::new();
+        f.on_sent(0, 0);
+        f.on_sent(1, 0);
+        assert!(f.can_send(1));
+        assert!(f.can_send(LOSS_TIMEOUT_MS)); // 잃음 → 풀리고 한 장씩
+        assert_eq!(f.window(), 1);
+        f.on_sent(2, LOSS_TIMEOUT_MS);
+        assert!(!f.can_send(LOSS_TIMEOUT_MS + 1));
     }
 
     #[test]
     fn slow_rtt_shrinks_to_one_and_fast_restores() {
         let mut f = FlowLimiter::new();
-        f.on_sent(0, 0);
-        f.on_ack(0, 300);
+        f.on_sent(0, T);
+        f.on_ack(0, T + 300);
         assert_eq!(f.window(), 1);
-        f.on_sent(1, 400);
-        assert!(!f.can_send(401));
-        f.on_ack(1, 500); // 100ms
+        f.on_sent(1, T + 400);
+        assert!(!f.can_send(T + 401));
+        f.on_ack(1, T + 500); // 100ms
         assert_eq!(f.window(), 2);
-        f.on_sent(2, 600);
-        f.on_ack(2, 700); // 100ms: 그대로
+        f.on_sent(2, T + 600);
+        f.on_ack(2, T + 700); // 100ms: 그대로
         assert_eq!(f.window(), 2);
-        f.on_sent(3, 800);
-        f.on_ack(3, 1000); // 200ms: 중간 구간은 유지
+        f.on_sent(3, T + 800);
+        f.on_ack(3, T + 1000); // 200ms: 중간 구간은 유지
         assert_eq!(f.window(), 2);
+    }
+
+    #[test]
+    fn sized_acks_feed_the_throughput_budget() {
+        let mut f = FlowLimiter::new();
+        for i in 0..12u32 {
+            let t = T + u64::from(i) * 100;
+            f.on_sent_sized(i, t, 60_000);
+            f.on_ack(i, t + 25);
+        }
+        assert!(f.budget.est_mbps().is_some());
     }
 
     #[test]
@@ -209,10 +282,10 @@ mod tests {
     #[test]
     fn timeout_releases_and_goes_cautious() {
         let mut f = FlowLimiter::new();
-        f.on_sent(0, 0);
-        f.on_sent(1, 0);
-        assert!(!f.can_send(1_999));
-        assert!(f.can_send(2_000));
+        f.on_sent(0, T);
+        f.on_sent(1, T);
+        assert!(!f.can_send(T + 1_999));
+        assert!(f.can_send(T + 2_000));
         assert_eq!(f.lost, 2);
         assert_eq!(f.window(), 1);
     }
