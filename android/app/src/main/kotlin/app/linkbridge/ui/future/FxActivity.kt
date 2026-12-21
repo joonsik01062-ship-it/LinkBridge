@@ -128,6 +128,7 @@ private fun FxScreen(c: FxController, focus: String, device: String, onClose: ()
             Text("미래 도구", style = MaterialTheme.typography.headlineMedium)
             Text("센서·카메라·마이크로 조종하는 도구예요. 손가락으로 만지는 마우스는 '핸드폰 마우스'에서 써요. 이 화면을 나가면 전부 꺼지고, 열 때마다 꺼진 채 시작해요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (device.isBlank()) Text("연결된 노트북이 없어요. 같은 Wi-Fi로 연결한 뒤 열어 주세요.", color = LB.Danger)
+            c.usageLine?.let { Text(it, color = LB.Danger, style = MaterialTheme.typography.labelLarge) } // 마이크·카메라·센서 사용 중을 한 줄로
             c.problem?.let { Text(it, color = LB.Danger, style = MaterialTheme.typography.bodySmall) }
             if (c.locked) Text("🔒 주머니 잠금: 모든 전송이 멈춰 있어요. 꺼내서 앞이 보이면 풀려요.", color = LB.Danger)
 
@@ -189,7 +190,7 @@ private fun FxScreen(c: FxController, focus: String, device: String, onClose: ()
                     var last by remember { mutableStateOf(0L) }
                     CameraView(Modifier.fillMaxSize(), front = true, analyze = { img ->
                         val now = SystemClock.elapsedRealtime()
-                        if (now - last >= 330) { last = now; val n = countFaces(img); (ctx as? android.app.Activity)?.runOnUiThread { c.onFaces(n) } }
+                        if (now - last >= 330) { last = now; val n = countFaces(img); (ctx as? android.app.Activity)?.runOnUiThread { if (n == null) c.onFacesUnknown() else c.onFaces(n) } }
                     }, onError = { c.cameraFailed(it) })
                 }
                 Text(c.presenceMsg, style = MaterialTheme.typography.bodyMedium)
@@ -235,8 +236,8 @@ private fun FxCard(title: String, benefit: String, on: Boolean, available: Boole
     }
 }
 
-/** 한 프레임의 얼굴 수(영상은 이 함수 안에서만 쓰고 버린다). 분석 스레드에서 부른다. 실패하면 0. */
-private fun countFaces(img: ImageProxy): Int {
+/** 한 프레임의 얼굴 수(영상은 이 함수 안에서만 쓰고 버린다). 분석 스레드에서 부른다. 실패하면 null('모름' — 얼굴 없음 0 과 다르다). */
+private fun countFaces(img: ImageProxy): Int? {
     return try {
         val up = img.uprightBitmap()
         val w = 240; val h = (up.height * w / up.width.toFloat()).toInt().coerceAtLeast(2) and 1.inv()
@@ -247,7 +248,7 @@ private fun countFaces(img: ImageProxy): Int {
         val n = FaceDetector(w, h, 4).findFaces(rgb, faces)
         rgb.recycle()
         (0 until n).count { (faces[it]?.confidence() ?: 0f) >= 0.4f }
-    } catch (_: Throwable) { 0 }
+    } catch (_: Throwable) { null }
 }
 
 /** 같은 뷰를 다른 자리(세로·가로 화면 전환)에 다시 붙일 때 앞 부모에서 먼저 뗀다. */

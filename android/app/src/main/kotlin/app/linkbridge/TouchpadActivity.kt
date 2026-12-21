@@ -63,6 +63,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     /** 허공 지휘봉·자비스 음성(새 파일 ui/future/AirWand.kt). 미래 터치의 잠금 규칙을 그대로 따른다. */
     private lateinit var wand: app.linkbridge.ui.future.AirWand
     private var futureWasOn = false
+    private var pointerHub: app.linkbridge.ui.future.PointerHub? = null
     private var device: String? = null
 
     private var ended = false
@@ -88,6 +89,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }.apply { hapticOn = pad.hapticOn }
         wand = app.linkbridge.ui.future.AirWand(this, prefs, device, { pad.ready && future.enabled && !future.locked },
             { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }, { if (::dial.isInitialized) dial.refresh() }) { id -> openZoom(id) }
+        // 커서 소유자: 지휘봉·카메라 허공 포인터·기울기 커서·공중 마우스는 하나만 켜진다(새로 켜면 먼저 켠 것을 끄고 이유 토스트)
+        pointerHub = app.linkbridge.ui.future.PointerHub(this).also { h ->
+            future.hub = h; wand.hub = h
+            h.offHandlers[app.linkbridge.core.PointerKind.WAND] = { wand.setWanted(false) }
+            h.offHandlers[app.linkbridge.core.PointerKind.HAND] = { future.setCamera(false) }
+            h.offHandlers[app.linkbridge.core.PointerKind.TILT] = { future.setTiltOff() }
+            h.offHandlers[app.linkbridge.core.PointerKind.AIR_MOUSE] = { setAir(false) }
+        }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.frozen = { future.locked }
         pad.suppressTwo = { future.suppressTwoFinger }
@@ -206,6 +215,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     /** 공중 마우스를 켜고 끈다. 끄면 센서도 반드시 푼다. */
     private fun setAir(on: Boolean) {
         airOn = on && air.available
+        if (airOn) pointerHub?.claim(app.linkbridge.core.PointerKind.AIR_MOUSE) else pointerHub?.release(app.linkbridge.core.PointerKind.AIR_MOUSE)
         airArea.visibility = if (airOn) View.VISIBLE else View.GONE
         if (!airOn) air.stop()
         if (::dial.isInitialized) dial.refresh()

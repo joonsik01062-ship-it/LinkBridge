@@ -77,6 +77,9 @@ class AirWand(
     private lateinit var modeChip: TextView
     private lateinit var micChip: TextView
 
+    /** 커서 소유자 연결(핸드폰 마우스 화면이 넣어 준다). 지휘봉은 절대 좌표 포인터라 카메라 허공 포인터·기울기·공중 마우스와 동시에 못 쓴다. */
+    var hub: PointerHub? = null
+
     /** 사용자가 켰는가(잠겨 있으면 켠 채로 기다린다). */
     var wanted = false; private set
     var running = false; private set
@@ -158,6 +161,7 @@ class AirWand(
         if (on == wanted) return
         if (on && rot == null) { Toast.makeText(act, "이 폰에는 회전 센서(자이로)가 없어 지휘봉을 쓸 수 없어요.", Toast.LENGTH_LONG).show(); return }
         wanted = on
+        if (on) hub?.claim(app.linkbridge.core.PointerKind.WAND) else hub?.release(app.linkbridge.core.PointerKind.WAND)
         if (!on) { voice.cancel(); jarvisOn = false }
         refresh(); onChanged()
         if (on && !canRun()) Toast.makeText(act, "미래 터치가 잠겨 있어요. 위쪽 빨간 줄을 길게 눌러 풀면 지휘봉이 시작돼요.", Toast.LENGTH_LONG).show()
@@ -244,6 +248,7 @@ class AirWand(
 
     fun release() {
         released = true; wanted = false; jarvisOn = false
+        hub?.release(app.linkbridge.core.PointerKind.WAND)
         stop(); voice.release()
         overlay.clear()
         updateUi()
@@ -366,6 +371,7 @@ class AirWand(
     override fun allowed(): Boolean = running && !counting
 
     override fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String {
+        if (!allowed()) return app.linkbridge.core.JarvisFlow.LOCKED // 실행 직전 재확인(잠금·꺼짐·기준 맞추는 중)
         val d = device ?: return "노트북과 연결이 없어요."
         if (boxes.isNotEmpty() && boxes.none { it.id == box.id }) return "그 창이 사라졌어요. 다시 가리켜 주세요."
         val name = box.name.take(20)
