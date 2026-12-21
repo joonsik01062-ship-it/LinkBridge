@@ -267,4 +267,31 @@ class ScreenPerfTest {
         assertEquals(7L, c.n); assertEquals(65535, c.x); assertEquals(0, c.y); assertEquals(2, c.shape)
         assertTrue(c.visible); assertEquals(123456L, c.tUs); assertEquals(3L, c.ia)
     }
+
+    @Test fun cursorBlockedFieldIsOptionalAndOnlyKnownValuesPass() {
+        val sid = "0b6c1f0e-8a3b-4a52-9d0e-3c1f5a7d2b11"
+        fun p(extra: String) = ScreenPerf.parseCursor("""{"session_id":"$sid","n":5,"x":1,"y":2$extra}""".toByteArray())!!
+        assertNull(p("").blocked)
+        assertEquals("elevated", p(""","blocked":"elevated"""").blocked)
+        assertEquals("failed", p(""","blocked":"failed"""").blocked)
+        assertNull(p(""","blocked":"something_new"""").blocked)
+        assertNull(p(""","blocked":5""").blocked)
+    }
+
+    @Test fun blockNoticeTextsAndThirtySecondThrottlePerReason() {
+        assertTrue(ScreenPerf.BlockNotice.message("elevated")!!.contains("관리자 권한"))
+        assertFalse(ScreenPerf.BlockNotice.message("elevated")!!.contains("관리자로 실행"))
+        assertTrue(ScreenPerf.BlockNotice.message("failed")!!.contains("잠금 해제"))
+        assertNull(ScreenPerf.BlockNotice.message("x"))
+        val t = ScreenPerf.BlockThrottle()
+        assertFalse(t.shouldShow(null, 0))
+        assertFalse(t.shouldShow("weird", 0))
+        assertTrue(t.shouldShow("elevated", 1_000))
+        assertFalse(t.shouldShow("elevated", 20_000))
+        assertTrue(t.shouldShow("failed", 20_000), "다른 이유는 따로 센다")
+        assertTrue(t.shouldShow("elevated", 31_000))
+        assertFalse(t.shouldShow("elevated", 40_000))
+        t.reset()
+        assertTrue(t.shouldShow("elevated", 40_001))
+    }
 }

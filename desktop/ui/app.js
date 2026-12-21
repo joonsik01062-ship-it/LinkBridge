@@ -694,6 +694,18 @@
     try { await invoke("screen_set_enabled", { enabled: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
     refreshScreen();
   });
+  async function refreshConfine() {
+    try {
+      const on = await invoke("screen_confine_state");
+      $("screen-confine-switch").checked = on;
+      $("screen-confine-state").textContent = on ? "켜짐" : "꺼짐";
+    } catch (_) { $("screen-confine-state").textContent = ""; }
+  }
+  $("screen-confine-switch").addEventListener("change", async (e) => {
+    try { await invoke("screen_set_confine", { on: e.target.checked }); } catch (_) { /* 아래에서 실제 상태를 다시 읽는다 */ }
+    refreshConfine();
+  });
+  refreshConfine();
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);

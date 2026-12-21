@@ -198,6 +198,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onCursor() { view.postInvalidateOnAnimation() }
 
+    override fun onInputBlocked(reason: String) {
+        app.linkbridge.core.ScreenPerf.BlockNotice.message(reason)?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
     override fun onEnded(reason: String) {
         if (ended) return
         ended = true

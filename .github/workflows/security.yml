@@ -1,0 +1,71 @@
+name: security
+# 주 1회(월요일)와 PR마다 의존성 취약점을 점검한다. 비밀(토큰·키)은 쓰지 않는다. 설명: docs/보안-CI.md
+on:
+  schedule:
+    - cron: '17 3 * * 1'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cargo-audit:
+    # RustSec 취약점 데이터베이스로 core·desktop의 Cargo.lock을 검사한다. 취약점이 있으면 실패한다.
+    # 알려진 무시 목록: .github/audit-ignore.txt (한 줄에 RUSTSEC 번호 하나, # 뒤는 설명).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup toolchain install stable --profile minimal
+      - uses: actions/cache@v4.2.3
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-bin-${{ runner.os }}-v1
+      - name: cargo-audit 설치
+        run: command -v cargo-audit >/dev/null || cargo install cargo-audit --locked
+      - name: 취약점 점검 (core, desktop)
+        shell: bash
+        run: |
+          args=()
+          if [ -f .github/audit-ignore.txt ]; then
+            while IFS= read -r line; do
+              id="$(echo "${line%%#*}" | tr -d '[:space:]')"
+              [ -n "$id" ] && args+=(--ignore "$id")
+            done < .github/audit-ignore.txt
+          fi
+          status=0
+          for dir in core desktop; do
+            echo "::group::cargo audit ($dir)"
+            (cd "$dir" && cargo audit "${args[@]}") || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+  gradle-dependency-list:
+    # Gradle(안드로이드) 의존성 취약점 자동 점검은 하지 않는다(OWASP dependency-check는 NVD 데이터베이스 내려받기·API 키 설정이 필요).
+    # 대신 매주 의존성 목록을 아티팩트로 남겨, 사람이 알려진 취약점 목록과 대조할 수 있게 한다.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: android/ 존재 확인
+        id: chk
+        run: |
+          if [ -f android/gradlew ]; then echo "has=true" >> "$GITHUB_OUTPUT"; else echo "has=false" >> "$GITHUB_OUTPUT"; echo "android/gradlew 없음: 건너뜀"; fi
+      - uses: actions/setup-java@v4.7.1
+        if: steps.chk.outputs.has == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: 의존성 목록 만들기
+        if: steps.chk.outputs.has == 'true'
+        run: |
+          chmod +x ./gradlew
+          mkdir -p ../deps-out
+          ./gradlew -q :app:dependencies > ../deps-out/gradle-app-dependencies.txt
+          ./gradlew -q :lbcore:dependencies > ../deps-out/gradle-lbcore-dependencies.txt
+        working-directory: android
+      - uses: actions/upload-artifact@v4.6.2
+        if: steps.chk.outputs.has == 'true'
+        with:
+          name: gradle-dependencies
+          path: deps-out/*
+          if-no-files-found: error

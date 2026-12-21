@@ -80,14 +80,30 @@ type Mon = (i32, i32, i32, i32);
 
 pub struct OsBackend {
     mon: Mutex<Mon>,
-    held_left: Mutex<bool>,
+    /// 폰이 눌러 둔 버튼·키와 입력 막힘 기록(끊기면 전부 놓는다; 앞 창이 관리자 권한이거나 SendInput이 계속 실패하면 폰에 알린다).
+    input: Mutex<lb_os::held::InputTracker>,
+    /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
+    fg_checked_ms: std::sync::atomic::AtomicU64,
+}
+
+/// 폰 마우스를 '화면을 보내는 모니터' 안에 가둘지(기본 켜짐). 끄면 가상 데스크톱 전체(여러 모니터)를 오간다.
+static CONFINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_confine(on: bool) {
+    CONFINE.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn confine() -> bool {
+    CONFINE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 impl OsBackend {
     pub fn new() -> Self {
         OsBackend {
             mon: Mutex::new((0, 0, 0, 0)),
-            held_left: Mutex::new(false),
+            input: Mutex::new(lb_os::held::InputTracker::new()),
+            fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -147,18 +163,39 @@ impl Backend for OsBackend {
         })
     }
 
+    fn begin_input(&self) {
+        // 영상 없는 세션(핸드폰 마우스·지휘봉)은 open()을 안 부른다: 좌표계(모니터)를 여기서 채운다.
+        self.ensure_mon();
+    }
+
     fn release_all(&self) {
-        if let Ok(mut h) = self.held_left.lock() {
-            if *h {
-                lb_os::mouse_button('l', false);
-                *h = false;
+        // 눌려 있던 버튼(왼쪽·오른쪽·가운데)과 키를 전부 놓는다. 눌린 게 없으면 아무것도 보내지 않는다.
+        let list = self
+            .input
+            .lock()
+            .map(|mut t| t.take_all())
+            .unwrap_or_default();
+        for r in list {
+            match r {
+                lb_os::held::Release::Button(b) => {
+                    lb_os::mouse_button(b, false);
+                }
+                lb_os::held::Release::Key(vk) => {
+                    lb_os::key_vk(vk, false);
+                }
             }
         }
     }
 
+    fn input_blocked(&self) -> Option<&'static str> {
+        let now = lb_os::grab::now_ms();
+        self.input.lock().ok().and_then(|t| t.blocked(now))
+    }
+
     fn inject(&self, ev: &Value) {
         use lb_os::keys::{abs_from_norm, vk_for, vk_for_mod};
-        let mon = self.mon.lock().map(|m| *m).unwrap_or((0, 0, 0, 0));
+        // 영상 없는 세션에서도 절대 좌표가 버려지지 않게: 모니터를 모르면 지금 채운다.
+        let mon = self.ensure_mon();
         let virt = lb_os::virtual_desktop();
         let pos = |ev: &Value| -> Option<(i32, i32)> {
             let x = ev.get("x")?.as_i64()? as i32;
@@ -172,28 +209,21 @@ impl Backend for OsBackend {
                 .filter(|c| matches!(c, 'l' | 'r' | 'm'))
                 .unwrap_or('l')
         };
-        match ev.get("k").and_then(Value::as_str) {
+        let kind = ev.get("k").and_then(Value::as_str);
+        if matches!(
+            kind,
+            Some("ptr" | "rel" | "btn" | "click" | "scroll" | "key" | "text")
+        ) {
+            self.sample_foreground();
+        }
+        match kind {
             Some("ptr") => {
                 let Some((x, y)) = pos(ev) else { return };
-                lb_os::mouse_move_abs(x, y);
+                self.note(lb_os::mouse_move_abs(x, y));
                 let b = btn(ev);
                 match ev.get("a").and_then(Value::as_str) {
-                    Some("down") => {
-                        lb_os::mouse_button(b, true);
-                        if b == 'l' {
-                            if let Ok(mut h) = self.held_left.lock() {
-                                *h = true;
-                            }
-                        }
-                    }
-                    Some("up") => {
-                        lb_os::mouse_button(b, false);
-                        if b == 'l' {
-                            if let Ok(mut h) = self.held_left.lock() {
-                                *h = false;
-                            }
-                        }
-                    }
+                    Some("down") => self.button(b, true),
+                    Some("up") => self.button(b, false),
                     _ => {}
                 }
             }
@@ -208,16 +238,19 @@ impl Backend for OsBackend {
                 };
                 let (dx, dy) = (d("dx"), d("dy"));
                 if dx != 0 || dy != 0 {
+                    // 폰이 보는 모니터 안에 가둔다(설정으로 끄면 가상 데스크톱 전체). 폰 커서 위치(normalize_cursor)가 모니터 밖을 못 나타내기 때문이다.
+                    let area = Some(lb_os::held::move_area(mon, virt, confine()));
                     // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
-                    let dragging = self.held_left.lock().map(|h| *h).unwrap_or(false);
-                    if dragging {
-                        lb_os::mouse_move_rel(dx, dy);
+                    let dragging = self.input.lock().map(|t| t.left_down()).unwrap_or(false);
+                    let ok = if dragging {
+                        lb_os::mouse_move_rel_in(dx, dy, area)
                     } else {
-                        lb_os::mouse_move_by(dx, dy);
-                    }
+                        lb_os::mouse_move_by(dx, dy, area)
+                    };
+                    self.note(ok);
                 }
             }
-            // 폰 [가운데] 버튼: 눌린 왼쪽 버튼을 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
+            // 폰 [가운데] 버튼: 눌린 입력을 전부 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
             Some("center") => {
                 self.release_all();
                 lb_os::center_cursor();
@@ -225,33 +258,14 @@ impl Backend for OsBackend {
             Some("btn") => {
                 let b = btn(ev);
                 match ev.get("a").and_then(Value::as_str) {
-                    Some("down") => {
-                        lb_os::mouse_button(b, true);
-                        if b == 'l' {
-                            if let Ok(mut h) = self.held_left.lock() {
-                                *h = true;
-                            }
-                        }
-                    }
-                    Some("up") => {
-                        lb_os::mouse_button(b, false);
-                        if b == 'l' {
-                            if let Ok(mut h) = self.held_left.lock() {
-                                *h = false;
-                            }
-                        }
-                    }
+                    Some("down") => self.button(b, true),
+                    Some("up") => self.button(b, false),
                     Some("click") => {
-                        if b == 'l' {
-                            if let Ok(mut h) = self.held_left.lock() {
-                                if *h {
-                                    lb_os::mouse_button('l', false);
-                                    *h = false;
-                                }
-                            }
+                        if b == 'l' && self.left_down() {
+                            self.button('l', false);
                         }
-                        lb_os::mouse_button(b, true);
-                        lb_os::mouse_button(b, false);
+                        self.button(b, true);
+                        self.button(b, false);
                     }
                     _ => {}
                 }
@@ -260,19 +274,16 @@ impl Backend for OsBackend {
                 let Some((x, y)) = pos(ev) else { return };
                 let b = if btn(ev) == 'r' { 'r' } else { 'l' };
                 // 이전 끌기의 "놓기"가 유실돼 왼쪽 버튼이 눌린 채 남았으면 먼저 놓아야 새 클릭이 먹는다.
-                if let Ok(mut h) = self.held_left.lock() {
-                    if *h {
-                        lb_os::mouse_button('l', false);
-                        *h = false;
-                    }
+                if self.left_down() {
+                    self.button('l', false);
                 }
-                lb_os::mouse_move_abs(x, y);
-                lb_os::mouse_button(b, true);
-                lb_os::mouse_button(b, false);
+                self.note(lb_os::mouse_move_abs(x, y));
+                self.button(b, true);
+                self.button(b, false);
             }
             Some("scroll") => {
                 if let Some((x, y)) = pos(ev) {
-                    lb_os::mouse_move_abs(x, y);
+                    self.note(lb_os::mouse_move_abs(x, y));
                 }
                 let dy = ev
                     .get("dy")
@@ -280,7 +291,7 @@ impl Backend for OsBackend {
                     .unwrap_or(0)
                     .clamp(-50, 50) as i32;
                 if dy != 0 {
-                    lb_os::mouse_wheel(dy);
+                    self.note(lb_os::mouse_wheel(dy));
                 }
             }
             Some("key") => {
@@ -303,28 +314,24 @@ impl Backend for OsBackend {
                 }
                 let action = ev.get("a").and_then(Value::as_str).unwrap_or("press");
                 for m in &mods {
-                    lb_os::key_vk(*m, true);
+                    self.key(*m, true);
                 }
                 match action {
-                    "down" => {
-                        lb_os::key_vk(vk, true);
-                    }
-                    "up" => {
-                        lb_os::key_vk(vk, false);
-                    }
+                    "down" => self.key(vk, true),
+                    "up" => self.key(vk, false),
                     _ => {
-                        lb_os::key_vk(vk, true);
-                        lb_os::key_vk(vk, false);
+                        self.key(vk, true);
+                        self.key(vk, false);
                     }
                 }
                 for m in mods.iter().rev() {
-                    lb_os::key_vk(*m, false);
+                    self.key(*m, false);
                 }
             }
             Some("text") => {
                 if let Some(t) = ev.get("text").and_then(Value::as_str) {
                     let t: String = t.chars().filter(|c| !c.is_control()).take(256).collect();
-                    lb_os::type_text(&t);
+                    self.note(lb_os::type_text(&t));
                 }
             }
             _ => {}
@@ -332,10 +339,77 @@ impl Backend for OsBackend {
     }
 }
 
+#[cfg(windows)]
+impl OsBackend {
+    /// 조종할 모니터 영역. 모르면(영상 없는 세션 등) 지금 마우스가 있는 모니터로 채운다([`lb_os::held::ensure_mon`]).
+    fn ensure_mon(&self) -> Mon {
+        let Ok(mut m) = self.mon.lock() else {
+            return (0, 0, 0, 0);
+        };
+        lb_os::held::ensure_mon(&mut m, || {
+            lb_os::probe().map(|p| {
+                (
+                    p.screen.left,
+                    p.screen.top,
+                    p.screen.right - p.screen.left,
+                    p.screen.bottom - p.screen.top,
+                )
+            })
+        })
+    }
+
+    fn left_down(&self) -> bool {
+        self.input.lock().map(|t| t.left_down()).unwrap_or(false)
+    }
+
+    /// SendInput 한 번의 결과를 적는다(연속 실패 = 입력이 막힘).
+    fn note(&self, ok: bool) {
+        if let Ok(mut t) = self.input.lock() {
+            t.note_send(ok, lb_os::grab::now_ms());
+        }
+    }
+
+    /// 앞 창이 관리자 권한(UIPI)인지 0.2초에 한 번만 확인해 적는다.
+    fn sample_foreground(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let now = lb_os::grab::now_ms();
+        if now.saturating_sub(self.fg_checked_ms.load(Relaxed)) < 200 {
+            return;
+        }
+        self.fg_checked_ms.store(now, Relaxed);
+        let elevated = lb_os::grab::foreground_is_elevated();
+        if let Ok(mut t) = self.input.lock() {
+            t.note_foreground(elevated, now);
+        }
+    }
+
+    /// 버튼을 누르거나 떼고 기록한다(누르기가 실패했으면 눌린 것으로 적지 않는다).
+    fn button(&self, b: char, down: bool) {
+        let ok = lb_os::mouse_button(b, down);
+        if let Ok(mut t) = self.input.lock() {
+            if ok || !down {
+                t.button(b, down);
+            }
+            t.note_send(ok, lb_os::grab::now_ms());
+        }
+    }
+
+    /// 키를 누르거나 떼고 기록한다.
+    fn key(&self, vk: u16, down: bool) {
+        let ok = lb_os::key_vk(vk, down);
+        if let Ok(mut t) = self.input.lock() {
+            if ok || !down {
+                t.key(vk, down);
+            }
+            t.note_send(ok, lb_os::grab::now_ms());
+        }
+    }
+}
+
 #[cfg(not(windows))]
 impl Backend for OsBackend {
     fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
-        let _ = (&self.mon, &self.held_left);
+        let _ = (&self.mon, &self.input, &self.fg_checked_ms);
         Err("이 컴퓨터(맥)에서는 아직 화면 공유를 지원하지 않아요.".into())
     }
     fn can_inject(&self) -> bool {
@@ -344,7 +418,8 @@ impl Backend for OsBackend {
     fn inject(&self, _ev: &Value) {}
 }
 
-pub fn new_service(handle: AppHandle, enabled: bool) -> Arc<ScreenSourceService> {
+pub fn new_service(handle: AppHandle, enabled: bool, confine: bool) -> Arc<ScreenSourceService> {
+    set_confine(confine);
     let svc = ScreenSourceService::new(
         Arc::new(OsBackend::new()),
         Arc::new(EngineSink(handle)),
@@ -374,6 +449,18 @@ pub fn screen_state(app: tauri::State<PairApp>) -> ScreenView {
 #[tauri::command]
 pub fn screen_stop(app: tauri::State<PairApp>) {
     app.screen.stop_current("user");
+}
+
+/// 폰 마우스를 화면 보내는 모니터 안에 가두는 설정(기본 켜짐).
+#[tauri::command]
+pub fn screen_confine_state(app: tauri::State<PairApp>) -> bool {
+    app.link.settings().screen_confine
+}
+
+#[tauri::command]
+pub fn screen_set_confine(app: tauri::State<PairApp>, on: bool) {
+    set_confine(on);
+    app.link.update_settings(|s| s.screen_confine = on);
 }
 
 #[tauri::command]
