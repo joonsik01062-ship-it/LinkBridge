@@ -736,3 +736,26 @@ fn close_protection_matches_exact_names_not_substrings() {
     ));
     assert!(!close_protected("notepad.exe", "메모"));
 }
+
+#[test]
+fn browser_tabs_titled_like_protected_windows_are_not_protected() {
+    use crate::layout::close_protected;
+    // 브라우저는 탭 제목이 아니라 실행 파일 이름으로 본다(오탐 방지).
+    assert!(!close_protected(
+        "chrome.exe",
+        "Windows Security - Google Chrome"
+    ));
+    assert!(!close_protected(
+        "msedge.exe",
+        "Task Manager - Microsoft Edge"
+    ));
+    assert!(!close_protected("Firefox.exe", "작업 관리자"));
+    // 진짜 보호 창은 그대로 막는다.
+    assert!(close_protected("SecHealthUI.exe", "아무 제목"));
+    assert!(close_protected("SecurityHealthUI.exe", ""));
+    assert!(close_protected(
+        "ApplicationFrameHost.exe",
+        "Windows Security"
+    ));
+    assert!(close_protected("taskmgr.exe", "x"));
+}

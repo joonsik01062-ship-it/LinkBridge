@@ -39,6 +39,8 @@ pub struct FlowLimiter {
     /// 확인을 한 번이라도 받았는가(모르는 상대가 확인을 안 보내면 `timeouts`로만 풀린다).
     pub acked: u64,
     pub lost: u64,
+    /// 직전에 확인을 받은 시각(창이 2장일 때 둘째 장은 첫 장이 끝난 뒤에야 전송되므로 그만큼을 왕복에서 뺀다).
+    last_ack_ms: Option<u64>,
 }
 
 impl Default for FlowLimiter {
@@ -55,6 +57,7 @@ impl FlowLimiter {
             budget: LinkBudget::new(),
             acked: 0,
             lost: 0,
+            last_ack_ms: None,
         }
     }
 
@@ -113,18 +116,27 @@ impl FlowLimiter {
         };
         let (_, sent_at, bytes) = self.in_flight[pos];
         let rtt = now_ms.saturating_sub(sent_at);
+        // 처리량 표본용 왕복: 앞 장의 확인이 오기 전에는 이 장이 (같은 링크에서) 전송을 시작하지 못했으므로,
+        // 보낸 시각을 직전 확인 시각 이후로 보정한다(안 하면 첫 장의 전송 시간이 둘째 장 왕복에 섞여 처리량을 낮게 어림한다).
+        let rtt_sample = now_ms.saturating_sub(sent_at.max(self.last_ack_ms.unwrap_or(0)));
+        self.last_ack_ms = Some(now_ms);
         self.in_flight.drain(..=pos);
         self.in_flight.retain(|(s, _, _)| !seq_le(*s, seq));
         self.acked += 1;
+        let mut sample_bytes = bytes;
         if rtt > SLOW_RTT_MS {
-            // 시작 직후의 느린 확인은 폰이 데워지는 중일 가능성이 커서 창을 줄이지 않는다.
+            // 시작 직후의 느린 확인은 폰이 데워지는 중일 가능성이 커서 창을 줄이지 않고, 처리량 표본에서도 뺀다
+            // (bytes=0 → 표본 아님; 안 빼면 데워지는 3초가 처리량을 깎는다).
             if now_ms >= STARTUP_MS || self.lost > 0 {
                 self.cur_max = 1;
+            } else {
+                sample_bytes = 0;
             }
         } else if rtt < FAST_RTT_MS {
             self.cur_max = MAX_IN_FLIGHT;
         }
-        self.budget.on_ack(bytes, rtt, self.cur_max == 1);
+        self.budget
+            .on_ack(sample_bytes, rtt_sample, self.cur_max == 1);
     }
 }
 
@@ -215,6 +227,53 @@ mod tests {
         g.on_sent(0, T);
         g.on_sent(1, T);
         assert!(!g.can_send(T + 1));
+    }
+
+    #[test]
+    fn startup_slow_acks_do_not_pollute_the_budget() {
+        // 회귀: 시작 3초의 느린 확인(폰 데우는 중)이 처리량 표본으로 들어가 예산을 깎았다.
+        let mut f = FlowLimiter::new();
+        for i in 0..8u32 {
+            let t = u64::from(i) * 100;
+            f.on_sent_sized(i, t, 60_000);
+            f.on_ack(i, t + 400); // 느린 확인(400ms)
+        }
+        assert_eq!(
+            f.budget.est_mbps(),
+            None,
+            "시작 구간의 느린 확인은 표본이 아니다"
+        );
+        // 시작 구간이 지난 뒤의 느린 확인은 (진짜 막힘이므로) 표본이다.
+        f.on_sent_sized(100, T, 60_000);
+        f.on_ack(100, T + 400);
+        assert!(f.budget.est_mbps().is_some());
+    }
+
+    #[test]
+    fn second_frame_rtt_excludes_the_first_frames_transfer_time() {
+        // 창 2장: 둘째 장은 첫 장이 끝난 뒤에야 전송된다. 확인 간격 보정이 없으면 둘째 장 왕복에 첫 장 시간이 섞인다.
+        let run = |pair: bool| {
+            let mut f = FlowLimiter::new();
+            let mut t = T;
+            for i in 0..20u32 {
+                f.on_sent_sized(2 * i, t, 60_000);
+                if pair {
+                    f.on_sent_sized(2 * i + 1, t, 60_000);
+                }
+                f.on_ack(2 * i, t + 60);
+                if pair {
+                    f.on_ack(2 * i + 1, t + 120); // 첫 장 확인 뒤 60ms 만에 둘째 확인
+                }
+                t += 200;
+            }
+            f.budget.est_mbps().unwrap()
+        };
+        let single = run(false);
+        let paired = run(true);
+        assert!(
+            (paired - single).abs() / single < 0.2,
+            "둘째 장 표본이 첫 장 시간에 오염됐다: single={single} paired={paired}"
+        );
     }
 
     #[test]

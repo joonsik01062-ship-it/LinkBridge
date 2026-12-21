@@ -142,10 +142,31 @@ pub fn ensure_mon(
     *mon
 }
 
+/// 새 세션(영상 없는 조작 세션)을 시작할 때 낡은 모니터 영역을 버리고 지금 값으로 다시 읽는다.
+/// 앞 세션의 영역이 남아 있으면(모니터를 바꿨거나 해상도가 달라진 경우) 절대 좌표가 엉뚱한 곳으로 간다.
+/// 읽기에 실패하면 비워 둔다(이후 `ensure_mon`이 다시 시도).
+pub fn refresh_mon(
+    mon: &mut (i32, i32, i32, i32),
+    probe: impl FnOnce() -> Option<(i32, i32, i32, i32)>,
+) -> (i32, i32, i32, i32) {
+    *mon = (0, 0, 0, 0);
+    ensure_mon(mon, probe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::keys::offset_clamped;
+
+    #[test]
+    fn refresh_mon_drops_stale_area_between_sessions() {
+        let mut mon = (0, 0, 1920, 1080); // 앞 세션이 남긴 값
+        let got = refresh_mon(&mut mon, || Some((1920, 0, 2560, 1440)));
+        assert_eq!(got, (1920, 0, 2560, 1440));
+        // 읽기에 실패하면 낡은 값을 쓰지 않고 비운다.
+        let got = refresh_mon(&mut mon, || None);
+        assert_eq!(got, (0, 0, 0, 0));
+    }
 
     #[test]
     fn nothing_held_releases_nothing() {

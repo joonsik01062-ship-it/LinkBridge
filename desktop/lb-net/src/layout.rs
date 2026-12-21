@@ -78,6 +78,7 @@ pub fn close_protected(exe: &str, title: &str) -> bool {
         "procmon.exe",
         "procmon64.exe",
         "securityhealthui.exe",
+        "sechealthui.exe",
         "securityhealthsystray.exe",
         "msascui.exe",
         "windowsdefender.exe",
@@ -94,6 +95,21 @@ pub fn close_protected(exe: &str, title: &str) -> bool {
     let exe = exe.to_ascii_lowercase();
     if EXES.contains(&exe.as_str()) {
         return true;
+    }
+    // 브라우저는 실행 파일 이름으로만 판단한다: 탭 제목이 "Windows Security - …" 로 시작해도(문서·검색 결과) 보호 창이 아니다.
+    const BROWSERS: &[&str] = &[
+        "chrome.exe",
+        "msedge.exe",
+        "firefox.exe",
+        "brave.exe",
+        "opera.exe",
+        "vivaldi.exe",
+        "iexplore.exe",
+        "whale.exe",
+        "chromium.exe",
+    ];
+    if BROWSERS.contains(&exe.as_str()) {
+        return false;
     }
     let t = title.trim().to_lowercase();
     // 제목이 정확히 그 이름이거나 "<이름> - …" 꼴일 때만(제목 일부에 우연히 들어간 글자로 막지 않는다)

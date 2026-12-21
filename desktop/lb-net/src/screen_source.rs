@@ -818,7 +818,8 @@ impl ScreenSourceService {
                 let use_pct = if force {
                     100
                 } else if gen == 1 {
-                    screen_quality::FIRST_PCT
+                    // 첫 장은 빨리 보내려 줄이되, 이미 더 작게 정해진 해상도(pct)보다 키우지는 않는다.
+                    pct.min(screen_quality::FIRST_PCT)
                 } else {
                     pct
                 };
@@ -931,9 +932,18 @@ impl ScreenSourceService {
                 .store(s.t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
         }
         let in_ack = s.in_ack.clone();
+        let stop = s.stop.clone();
         drop(g);
         for ev in &pass {
+            // 세션이 이미 끝났으면(release_all 뒤) 남은 입력은 넣지 않는다: 눌린 채 남는 버튼·키를 막는다.
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             self.backend.inject(ev);
+        }
+        // 넣는 도중에 세션이 끝났다면 방금 넣은 입력이 release_all 뒤에 눌림을 남겼을 수 있다: 한 번 더 놓는다.
+        if stop.load(Ordering::Relaxed) {
+            self.backend.release_all();
         }
         // 넣기를 마친 묶음 번호를 알린다(커서 메시지가 실어 폰이 '입력 왕복'을 어림한다). 늦은 묶음도 번호는 올린다.
         if let Some(sq) = seq {
@@ -1100,6 +1110,8 @@ mod tests {
         blocked: Mutex<Option<&'static str>>,
         inject_ok: bool,
         open_ok: bool,
+        /// 시험용: 첫 inject 안에서 세션을 끝낸다(입력 도중 세션 종료 경합).
+        stop_in_inject: Mutex<Option<Arc<ScreenSourceService>>>,
     }
     impl Backend for FakeBackend {
         fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
@@ -1111,6 +1123,10 @@ mod tests {
         }
         fn inject(&self, ev: &Value) {
             lock(&self.injected).push(ev.clone());
+            let svc = lock(&self.stop_in_inject).take();
+            if let Some(svc) = svc {
+                svc.stop_current("test");
+            }
         }
         fn can_inject(&self) -> bool {
             self.inject_ok
@@ -1176,6 +1192,7 @@ mod tests {
             blocked: Mutex::new(None),
             inject_ok,
             open_ok,
+            stop_in_inject: Mutex::new(None),
         });
         let s = Arc::new(FakeSink::default());
         (
@@ -1335,6 +1352,33 @@ mod tests {
         send(&h, MsgType::ScreenStartRequest, start_req(true));
         assert_eq!(*lock(&b.began), 0);
         h.0.stop_current("user");
+    }
+
+    #[test]
+    fn input_arriving_while_the_session_ends_is_not_left_pressed() {
+        // 회귀: 입력 묶음을 넣는 도중(락 밖) 세션이 끝나 release_all 이 먼저 돌면, 뒤따라 넣은 버튼 누름이 눌린 채 남았다.
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        *lock(&b.stop_in_inject) = Some(h.0.clone());
+        let evs = json!([
+            {"k": "btn", "a": "down", "b": "l"},
+            {"k": "btn", "a": "down", "b": "r"},
+        ]);
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": evs}),
+        );
+        assert_eq!(
+            lock(&b.injected).len(),
+            1,
+            "끝난 세션의 나머지 입력은 넣지 않는다"
+        );
+        assert!(
+            lock(&b.released).len() >= 2,
+            "끝난 뒤 넣은 입력까지 다시 놓는다: {}",
+            lock(&b.released).len()
+        );
     }
 
     #[test]
@@ -1717,6 +1761,7 @@ mod tests {
             injected: Mutex::new(vec![]),
             inject_ok: true,
             open_ok: true,
+            stop_in_inject: Mutex::new(None),
             released: Mutex::new(vec![]),
             began: Mutex::new(0),
             blocked: Mutex::new(None),
@@ -1814,6 +1859,7 @@ mod tests {
             injected: Mutex::new(vec![]),
             inject_ok: true,
             open_ok: true,
+            stop_in_inject: Mutex::new(None),
             released: Mutex::new(vec![]),
             began: Mutex::new(0),
             blocked: Mutex::new(None),
@@ -1874,6 +1920,7 @@ mod tests {
             injected: Mutex::new(vec![]),
             inject_ok: true,
             open_ok: true,
+            stop_in_inject: Mutex::new(None),
             released: Mutex::new(vec![]),
             began: Mutex::new(0),
             blocked: Mutex::new(None),

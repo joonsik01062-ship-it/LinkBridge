@@ -918,6 +918,11 @@ fn show_main(handle: &AppHandle) {
     }
 }
 
+/// 폰이 노트북을 '조종 중'인가: 세션이 있고 조작이 허용된 경우만(보기 전용 화면 공유는 아니다).
+fn phone_controlling(v: &lb_net::screen_source::ScreenView) -> bool {
+    v.active && v.control
+}
+
 /// 트레이·툴팁에 보일 한 줄 상태.
 fn tray_text(
     enabled: bool,
@@ -1365,7 +1370,7 @@ pub fn run() {
                                     p.link.starting.load(Ordering::SeqCst),
                                     err.as_deref(),
                                     st.as_ref(),
-                                    p.screen.view().active,
+                                    phone_controlling(&p.screen.view()),
                                 );
                                 if text != last {
                                     let _ = status_item.set_text(&text);
@@ -1831,6 +1836,21 @@ mod tests {
         // 옮김 뒤에 사용자가 고른 '종료'는 그대로 존중한다.
         assert!(LinkApp::new(Some(path)).settings().quit_on_close);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn view_only_screen_share_is_not_phone_controlling() {
+        use lb_net::screen_source::ScreenView;
+        let v = |active, control| ScreenView {
+            enabled: true,
+            active,
+            device_id: None,
+            control,
+            frames: 0,
+        };
+        assert!(phone_controlling(&v(true, true)));
+        assert!(!phone_controlling(&v(true, false)), "보기 전용");
+        assert!(!phone_controlling(&v(false, true)));
     }
 
     #[test]
