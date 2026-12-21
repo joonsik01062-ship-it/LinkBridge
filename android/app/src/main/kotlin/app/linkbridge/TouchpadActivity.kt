@@ -105,6 +105,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             h.offHandlers[app.linkbridge.core.PointerKind.TILT] = { future.setTiltOff() }
             h.offHandlers[app.linkbridge.core.PointerKind.AIR_MOUSE] = { setAir(false) }
         }
+        wand.onUse = { future.keepAlive() }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.frozen = { future.locked }
         pad.suppressTwo = { future.suppressTwoFinger }
@@ -261,7 +262,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun showHint() = this@TouchpadActivity.showHint(6000)
             override fun showLegend() = dial.showLegend()
             override fun quit() = ScreenViewer.stop()
-            override fun openCards(page: String) = app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page)) { setAir(false) }
+            override fun openCards(page: String) = app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device)
             override fun futureOn() = future.enabled
             override fun toggleFuture() = future.setEnabled(!future.enabled)
             override fun sensLabel() = future.sensitivity.toString()
@@ -281,6 +282,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleWand() = wand.setWanted(!wand.wanted)
             override fun wandModeLabel() = wand.modeLabel
             override fun cycleWandMode() = wand.cycleMode()
+            override fun startPresent() { if (!future.enabled) future.setEnabled(true); wand.startPresent() }
             override fun wandCalibrate() = wand.recenter()
             override fun wandAxisLabel() = wand.axisShort
             override fun cycleWandAxis() = wand.cycleAxis()
@@ -290,6 +292,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun cameraSupported() = future.cameraSupported
             override fun cameraOn() = future.cameraOn
             override fun toggleCamera() = future.setCamera(!future.cameraOn)
+            override fun showAirSettings() = future.showAirSettings()
         }
         return DialModel.resolve(RingCatalog.build(RingMode.PAD, host), RingEnvs.env(this, device, hasGyro = air.available))
     }
@@ -299,7 +302,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     /** 자비스 "확대": 홀로그램 화면의 확대 스캔으로 간다(세션을 끝낸 뒤 이동). */
     private fun openZoom(windowId: String) {
         val dev = device ?: return
-        app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId)) { setAir(false) }
+        app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId), { setAir(false) }, comeBack = false)
     }
 
     private fun rotateScreen() {

@@ -167,6 +167,12 @@ class AirWand(
         if (on && !canRun()) Toast.makeText(act, "미래 터치가 잠겨 있어요. 위쪽 빨간 줄을 길게 눌러 풀면 지휘봉이 시작돼요.", Toast.LENGTH_LONG).show()
     }
 
+    /** 발표 시작 한 번에: 모드를 발표로 바꾸고 지휘봉을 켠다(이미 있는 두 동작을 묶었을 뿐이다). */
+    fun startPresent() {
+        engine.mode = WandMode.PRESENT; prefs.edit().putInt("wand_mode", engine.mode.ordinal).apply()
+        if (wanted) { overlay.flash("모드: " + engine.mode.label + legendLine()); updateUi(); onChanged() } else setWanted(true)
+    }
+
     fun cycleMode() {
         engine.mode = engine.mode.next(); prefs.edit().putInt("wand_mode", engine.mode.ordinal).apply()
         overlay.flash("모드: " + engine.mode.label + legendLine()); updateUi(); onChanged()
@@ -276,7 +282,11 @@ class AirWand(
 
     override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
 
+    /** 지휘봉으로 가리키거나 휘두르는 동안은 '쓰는 중'이라 알린다(미래 터치의 1분 무조작 자동 잠금이 쓰는 도중에 걸리지 않게). */
+    var onUse: (() -> Unit)? = null
+
     private fun handle(outs: List<WandOut>) {
+        if (outs.isNotEmpty()) onUse?.invoke()
         for (o in outs) when (o) {
             is WandOut.Move -> {
                 lastPos = o.pos

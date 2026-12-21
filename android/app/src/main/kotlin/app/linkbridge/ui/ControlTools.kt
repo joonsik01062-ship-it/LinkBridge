@@ -34,6 +34,8 @@ object ControlTools {
     )
 
     const val CONFLICT_PAD = "함께 쓸 수 없음: 화면 열기와 핸드폰 마우스는 한 번에 하나만 열려요. 화면 열기를 끝내면 쓸 수 있어요."
+    /** 홀로그램 창 줄이 화면 열기 중에 보이는 안내(확대 스캔만 막힌다). */
+    const val HOLO_ZOOM_NOTE = "여기서 바로 가기 · 창 던지기는 돼요. 확대 스캔은 화면 열기를 끝낸 뒤에만 돼요"
     const val CONFLICT_REMOTE = "함께 쓸 수 없음: 화면 열기 중에는 노트북이 이 폰을 조작하거나 폰 화면을 볼 수 없어요(화면 세션은 한 번에 하나)."
 
     val ALL: List<Tool> = listOf(
@@ -48,7 +50,7 @@ object ControlTools {
         // ── 미래(센서·카메라·마이크·제스처): 마우스 줄과 섞지 않고 아래에 따로 모은다. 줄 이름은 모두 '미래 ·' 로 시작한다.
         Tool("holo", "미래 · 홀로그램 창", "창을 3D 카드로 펼쳐 위로 던지면 앞으로, 아래로 던지면 최소화, 두 손가락을 벌리면 그 창만 확대해서 봐요.", Via.ACTIVITY, RingCatalog.CLS_HOLO, listOf("holo"), features = listOf("layout"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("future", "미래 · 제스처·센서", "미래 터치(여러 손가락·기울기·흔들기) 값을 정해요. 켜는 곳은 핸드폰 마우스 화면의 링 > 미래.", Via.CARDS, "future", listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_more", DialModel.ID_AIR, "air_speed", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
-        Tool("future_air", "미래 · 허공·카메라·음성", "허공 지휘봉·카메라 손짓·말로 명령은 핸드폰 마우스 화면의 링 > 미래 > 허공·음성에서 켜요(미래 터치를 먼저 켜야 해요). 누르면 핸드폰 마우스 화면이 열려요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("ft_wand", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("future_air", "미래 · 허공·카메라·음성", "허공 지휘봉(발표 시작 한 번에)·카메라 손짓(설정·보정 포함)·말로 명령은 핸드폰 마우스 화면의 링 > 미래 > 허공·음성에서 켜요(미래 터치를 먼저 켜야 해요). 누르면 핸드폰 마우스 화면이 열려요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("ft_wand", "ft_present", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam", "ft_air_set"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("fx", "미래 · 도구", "센서·카메라·마이크로 조종해요: 자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이.", Via.ACTIVITY, "app.linkbridge.ui.future.FxActivity", listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")),
     )
 
@@ -83,6 +85,8 @@ object ControlTools {
     fun status(t: Tool, viewerActive: Boolean): Status {
         if (!viewerActive) return Status.Normal
         t.conflictWithViewer?.let { return Status.Conflict(it) }
+        // 홀로그램 창은 열 수 있지만 두 손가락 확대 스캔은 화면 세션이 하나 더 필요해 화면 열기 중에는 막힌다: 미리 이유를 보인다.
+        if (t.id == "holo") return Status.GoHere(HOLO_ZOOM_NOTE)
         return Status.GoHere(if (t.via == Via.RING) "여기서 바로 가기 (화면 보기로 돌아가요)" else "여기서 바로 가기")
     }
 }

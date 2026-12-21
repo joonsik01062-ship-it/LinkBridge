@@ -48,6 +48,8 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { SectionTitle("기능", "페이지 넘기기·알림 보여 주기 등 기능별 설정이에요.") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
+        item { SectionTitle("핸드폰 마우스·미래", "마우스(손가락)와 미래(센서·카메라·제스처)의 현재 값이에요. 바꾸는 곳은 핸드폰 마우스 화면의 링이에요.") }
+        item { PadValuesCard() }
         item { SectionTitle("화면 보기", "노트북 화면을 볼 때의 화질·지연 표시·앱 고정이에요.") }
         item { ScreenQualityCard() }
         item { ScreenPerfCard() }
@@ -247,6 +249,28 @@ private fun ScreenLockCard() {
                 }
                 Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenLockPrefs.setEnabled(ctx, it) })
             }
+        }
+    }
+}
+
+/** 핸드폰 마우스 화면의 값(마우스·미래)을 한눈에 보인다. 마우스 쪽은 링 > 마우스, 미래 쪽은 아래 [미래 설정]에서 바꾼다. */
+@Composable
+private fun PadValuesCard() {
+    val ctx = LocalContext.current
+    // 핸드폰 마우스 화면과 같은 저장소("touchpad"). 화면이 다시 그려질 때마다 읽는다.
+    val p = ctx.getSharedPreferences("touchpad", android.content.Context.MODE_PRIVATE)
+    val speedIdx = p.getInt("speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED)
+    val air = if (p.contains("air_speed2")) p.getInt("air_speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED) else speedIdx
+    val tilt = app.linkbridge.core.FtTiltMode.values().getOrNull(p.getInt("ft_tilt", 0))?.label ?: "끔"
+    val swipe = app.linkbridge.core.FtSwipe3Map.values().getOrNull(p.getInt("ft_swipe3", 0))?.label ?: "-"
+    val shake = app.linkbridge.core.FtShakeMap.values().getOrNull(p.getInt("ft_shake", 0))?.label ?: "-"
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("마우스", style = MaterialTheme.typography.titleSmall)
+            Text(PadValueSummary.mouse(speedIdx, p.getBoolean("haptic", true), p.getBoolean("lefty", false)), style = MaterialTheme.typography.bodyMedium)
+            Text("미래", style = MaterialTheme.typography.titleSmall)
+            Text(PadValueSummary.future(air, p.getInt("ft_sens", 3), tilt, swipe, shake), style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(onClick = { ctx.startActivity(app.linkbridge.ControlCardsActivity.intent(ctx, app.linkbridge.ControlCardsActivity.PAGE_FUTURE)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("미래 설정 열기") }
         }
     }
 }

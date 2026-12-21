@@ -169,7 +169,8 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.web_title), style = MaterialTheme.typography.headlineSmall)
+            // 제목이 길거나 글자가 커져도 [나가기] 단추가 밀려 잘리지 않게 제목이 남는 폭만 쓴다.
+            Text(stringResource(R.string.web_title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, modifier = Modifier.weight(1f).padding(end = 8.dp))
             OutlinedButton(onClick = onExit, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.web_close)) }
         }
         val linked = !notSupported && WebControlClient.direct(device)
