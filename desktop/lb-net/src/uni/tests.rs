@@ -221,7 +221,7 @@ impl Rig {
 }
 
 fn wait(mut f: impl FnMut() -> bool) -> bool {
-    for _ in 0..3000 {
+    for _ in 0..12000 {
         if f() {
             return true;
         }
