@@ -24,6 +24,7 @@ pub struct Probe {
 
 /// 완성 라운드용: 남은 디스크 공간·십자 커서.
 pub mod fin;
+pub mod held;
 pub mod keys;
 /// 화면 공유 중 타이머 해상도 1ms(윈도만).
 mod timer;
@@ -89,8 +90,8 @@ mod win;
 pub use win::{
     capture_window, center_cursor, clipboard_has_non_text, clipboard_is_protected, clipboard_text,
     cursor_state, key_down, key_vk, mouse_button, mouse_move_abs, mouse_move_by, mouse_move_rel,
-    mouse_wheel, probe, set_clipboard_png, set_clipboard_text, type_text, virtual_desktop,
-    Capturer, CursorState, Grab,
+    mouse_move_rel_in, mouse_wheel, probe, set_clipboard_png, set_clipboard_text, type_text,
+    virtual_desktop, Capturer, CursorState, Grab,
 };
 
 /// 클립보드에 글자 말고 그림·파일·도형 같은 내용이 들어 있는가(Windows만; 그 밖에는 읽을 수 없어 `false`).

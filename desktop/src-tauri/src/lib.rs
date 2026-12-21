@@ -295,6 +295,8 @@ struct Settings {
     edge_close_src: bool,
     /// 폰이 노트북 화면을 보고 조작하도록 허용(등록된 내 기기만). 기본 켜짐.
     screen_enabled: bool,
+    /// 폰 마우스를 화면 보내는 모니터 밖으로 못 나가게 하기. 기본 켜짐(끄면 가상 데스크톱 전체). 옛 설정 파일에는 없어 기본값을 쓴다.
+    screen_confine: bool,
     /// 폰 알림을 노트북에 띄우기. 기본 켜짐.
     notify_enabled: bool,
     /// 폰이 브라우저 확장을 통해 웹 페이지를 조작하도록 허용. 기본 꺼짐.
@@ -342,6 +344,7 @@ impl Default for Settings {
             edge_enabled: true,
             edge_close_src: true,
             screen_enabled: false,
+            screen_confine: true,
             notify_enabled: true,
             web_enabled: false,
             web_cdp_enabled: false,
@@ -1182,7 +1185,11 @@ pub fn run() {
                 })));
             }
             edge::start(app.handle().clone(), edge.clone());
-            let screen = screen::new_service(app.handle().clone(), link.settings().screen_enabled);
+            let screen = screen::new_service(
+                app.handle().clone(),
+                link.settings().screen_enabled,
+                link.settings().screen_confine,
+            );
             let viewer = viewer::new(app.handle().clone());
             let (notify, toasts) =
                 notify::new(app.handle().clone(), link.settings().notify_enabled);
@@ -1405,6 +1412,8 @@ pub fn run() {
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,
+        screen::screen_confine_state,
+        screen::screen_set_confine,
         viewer::viewer_peers,
         viewer::viewer_start,
         viewer::viewer_state,
@@ -1530,6 +1539,8 @@ pub fn run() {
         screen::screen_state,
         screen::screen_stop,
         screen::screen_set_enabled,
+        screen::screen_confine_state,
+        screen::screen_set_confine,
         viewer::viewer_peers,
         viewer::viewer_start,
         viewer::viewer_state,
@@ -1670,6 +1681,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_settings_files_default_to_confining_the_phone_mouse() {
+        let old: Settings = serde_json::from_str(r#"{"screen_enabled": true}"#).unwrap();
+        assert!(old.screen_enabled);
+        assert!(old.screen_confine, "옛 설정에는 새 키가 없어도 기본 켜짐");
+        let off: Settings = serde_json::from_str(r#"{"screen_confine": false}"#).unwrap();
+        assert!(!off.screen_confine);
+        assert!(Settings::default().screen_confine);
+    }
 
     #[test]
     fn mac_autostart_only_under_applications_folders() {

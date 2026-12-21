@@ -1,0 +1,313 @@
+//! 폰이 넣은 입력의 "눌린 상태"와 "막힘" 기록(순수 로직, 어느 OS에서나 시험된다).
+//!
+//! - 눌린 버튼(`l`·`r`·`m`)과 눌린 키(vk)를 기억해, 연결이 끊기거나 세션이 끝날 때 전부 놓는다(버튼·키가 눌린 채 남지 않게).
+//! - SendInput 실패와 앞 창의 관리자 권한(UIPI)을 모아, 3번 연속일 때만 '입력이 막혔다'고 알린다.
+
+/// 놓아야 할 입력 하나.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Release {
+    Button(char),
+    Key(u16),
+}
+
+/// 기억할 눌린 키 수의 상한(비정상적으로 많이 쌓이는 것을 막는다).
+const MAX_HELD_KEYS: usize = 32;
+/// 연속으로 이만큼 실패·상승이면 막혔다고 본다.
+pub const BLOCK_STREAK: u32 = 3;
+/// 마지막 확인 뒤 이 시간(ms)이 지나면 '막힘'을 거둔다(폰이 조작을 멈춘 뒤 오래된 안내가 남지 않게).
+pub const BLOCK_TTL_MS: u64 = 5_000;
+
+#[derive(Debug, Default, Clone)]
+pub struct InputTracker {
+    left: bool,
+    right: bool,
+    middle: bool,
+    keys: Vec<u16>,
+    fail_streak: u32,
+    elevated_streak: u32,
+    last_note_ms: u64,
+}
+
+impl InputTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 버튼을 누르거나 뗐다고 적는다. 모르는 버튼은 무시.
+    pub fn button(&mut self, b: char, down: bool) {
+        match b {
+            'l' => self.left = down,
+            'r' => self.right = down,
+            'm' => self.middle = down,
+            _ => {}
+        }
+    }
+
+    /// 키를 누르거나 뗐다고 적는다.
+    pub fn key(&mut self, vk: u16, down: bool) {
+        if down {
+            if !self.keys.contains(&vk) && self.keys.len() < MAX_HELD_KEYS {
+                self.keys.push(vk);
+            }
+        } else {
+            self.keys.retain(|k| *k != vk);
+        }
+    }
+
+    /// 왼쪽 버튼이 눌려 있나(끌기 중).
+    pub fn left_down(&self) -> bool {
+        self.left
+    }
+
+    /// 눌린 것이 하나라도 있나.
+    pub fn any_held(&self) -> bool {
+        self.left || self.right || self.middle || !self.keys.is_empty()
+    }
+
+    /// 눌린 것을 전부 꺼내(기록은 비운다) 놓을 순서대로 돌려준다: 버튼 → 키(나중에 누른 키부터). 없으면 빈 목록.
+    pub fn take_all(&mut self) -> Vec<Release> {
+        let mut v = Vec::new();
+        for (held, b) in [(self.left, 'l'), (self.right, 'r'), (self.middle, 'm')] {
+            if held {
+                v.push(Release::Button(b));
+            }
+        }
+        v.extend(self.keys.iter().rev().map(|k| Release::Key(*k)));
+        self.left = false;
+        self.right = false;
+        self.middle = false;
+        self.keys.clear();
+        v
+    }
+
+    /// SendInput 한 번의 결과를 적는다(성공하면 실패 연속이 끊긴다).
+    pub fn note_send(&mut self, ok: bool, now_ms: u64) {
+        self.last_note_ms = now_ms;
+        if ok {
+            self.fail_streak = 0;
+        } else {
+            self.fail_streak = self.fail_streak.saturating_add(1);
+        }
+    }
+
+    /// 앞 창이 관리자 권한인지 확인한 결과를 적는다.
+    pub fn note_foreground(&mut self, elevated: bool, now_ms: u64) {
+        self.last_note_ms = now_ms;
+        if elevated {
+            self.elevated_streak = self.elevated_streak.saturating_add(1);
+        } else {
+            self.elevated_streak = 0;
+        }
+    }
+
+    /// 지금 입력이 막혀 있나: `"elevated"`(앞 창이 관리자 권한) 또는 `"failed"`(SendInput 실패: 잠금 화면 등). 막히지 않았으면 `None`.
+    pub fn blocked(&self, now_ms: u64) -> Option<&'static str> {
+        if now_ms.saturating_sub(self.last_note_ms) > BLOCK_TTL_MS {
+            return None;
+        }
+        if self.elevated_streak >= BLOCK_STREAK {
+            Some("elevated")
+        } else if self.fail_streak >= BLOCK_STREAK {
+            Some("failed")
+        } else {
+            None
+        }
+    }
+}
+
+/// 조종할 영역: 모니터 안으로 가둘지(`confine`)에 따라 모니터 또는 가상 데스크톱 전체. 모니터 크기를 모르면(0 이하) 가상 데스크톱.
+pub fn move_area(
+    mon: (i32, i32, i32, i32),
+    virt: (i32, i32, i32, i32),
+    confine: bool,
+) -> (i32, i32, i32, i32) {
+    if confine && mon.2 > 0 && mon.3 > 0 {
+        mon
+    } else {
+        virt
+    }
+}
+
+/// 조종할 모니터 영역이 아직 비어 있으면(너비·높이 0 이하) `probe`로 한 번 채우고, 지금 값을 돌려준다.
+/// 영상 없는 세션(핸드폰 마우스·지휘봉)은 화면 캡처를 열지 않아 영역이 비어 있고, 그러면 절대 좌표 입력이 버려졌다.
+pub fn ensure_mon(
+    mon: &mut (i32, i32, i32, i32),
+    probe: impl FnOnce() -> Option<(i32, i32, i32, i32)>,
+) -> (i32, i32, i32, i32) {
+    if mon.2 <= 0 || mon.3 <= 0 {
+        if let Some(m) = probe().filter(|m| m.2 > 0 && m.3 > 0) {
+            *mon = m;
+        }
+    }
+    *mon
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::offset_clamped;
+
+    #[test]
+    fn nothing_held_releases_nothing() {
+        let mut t = InputTracker::new();
+        assert!(!t.any_held());
+        assert!(t.take_all().is_empty());
+        t.button('l', true);
+        t.button('l', false);
+        t.key(0x41, true);
+        t.key(0x41, false);
+        assert!(t.take_all().is_empty());
+    }
+
+    #[test]
+    fn all_buttons_and_keys_are_released_once() {
+        let mut t = InputTracker::new();
+        t.button('l', true);
+        t.button('r', true);
+        t.button('m', true);
+        t.button('x', true); // 모르는 버튼은 무시
+        t.key(0x10, true);
+        t.key(0x41, true);
+        t.key(0x41, true); // 중복 누름은 한 번만
+        assert!(t.left_down());
+        let v = t.take_all();
+        assert_eq!(
+            v,
+            vec![
+                Release::Button('l'),
+                Release::Button('r'),
+                Release::Button('m'),
+                Release::Key(0x41),
+                Release::Key(0x10)
+            ]
+        );
+        assert!(!t.any_held() && !t.left_down());
+        assert!(t.take_all().is_empty(), "두 번째는 보낼 게 없다");
+    }
+
+    #[test]
+    fn released_items_are_forgotten_individually() {
+        let mut t = InputTracker::new();
+        t.button('r', true);
+        t.key(0x20, true);
+        t.key(0x11, true);
+        t.button('r', false);
+        t.key(0x20, false);
+        assert_eq!(t.take_all(), vec![Release::Key(0x11)]);
+    }
+
+    #[test]
+    fn held_keys_are_capped() {
+        let mut t = InputTracker::new();
+        for vk in 0..100u16 {
+            t.key(vk, true);
+        }
+        assert_eq!(t.take_all().len(), MAX_HELD_KEYS);
+    }
+
+    #[test]
+    fn blocked_needs_three_in_a_row() {
+        let mut t = InputTracker::new();
+        t.note_send(false, 0);
+        t.note_send(false, 1);
+        assert_eq!(t.blocked(2), None);
+        t.note_send(false, 2);
+        assert_eq!(t.blocked(3), Some("failed"));
+        t.note_send(true, 4);
+        assert_eq!(t.blocked(5), None, "성공하면 풀린다");
+        // 중간에 성공이 끼면 연속이 끊긴다.
+        t.note_send(false, 6);
+        t.note_send(false, 7);
+        t.note_send(true, 8);
+        t.note_send(false, 9);
+        assert_eq!(t.blocked(10), None);
+    }
+
+    #[test]
+    fn elevated_foreground_wins_and_clears() {
+        let mut t = InputTracker::new();
+        for i in 0..3 {
+            t.note_send(false, i);
+            t.note_foreground(true, i);
+        }
+        assert_eq!(t.blocked(3), Some("elevated"));
+        t.note_foreground(false, 4);
+        assert_eq!(t.blocked(5), Some("failed"), "상승은 풀렸고 실패만 남음");
+        t.note_send(true, 6);
+        assert_eq!(t.blocked(7), None);
+        t.note_foreground(true, 8);
+        t.note_foreground(true, 9);
+        assert_eq!(t.blocked(10), None, "두 번은 아직 아님");
+    }
+
+    #[test]
+    fn stale_block_expires() {
+        let mut t = InputTracker::new();
+        for i in 0..3 {
+            t.note_foreground(true, i);
+        }
+        assert_eq!(t.blocked(100), Some("elevated"));
+        assert_eq!(t.blocked(2 + BLOCK_TTL_MS), Some("elevated"));
+        assert_eq!(t.blocked(3 + BLOCK_TTL_MS), None);
+    }
+
+    #[test]
+    fn unset_monitor_is_filled_before_converting_absolute_coordinates() {
+        use crate::keys::abs_from_norm;
+        let virt = (0, 0, 3840, 1080);
+        let mut mon = (0, 0, 0, 0);
+        // 채우기 전에는 절대 좌표가 버려진다(옛 결함).
+        assert_eq!(abs_from_norm(5_000, 5_000, mon, virt), None);
+        let got = ensure_mon(&mut mon, || Some((1920, 0, 1920, 1080)));
+        assert_eq!(got, (1920, 0, 1920, 1080));
+        assert!(abs_from_norm(5_000, 5_000, got, virt).is_some());
+        // 이미 알면 다시 묻지 않는다.
+        let got = ensure_mon(&mut mon, || panic!("다시 읽으면 안 된다"));
+        assert_eq!(got, (1920, 0, 1920, 1080));
+        // 읽기에 실패하거나 0 크기를 주면 그대로 비어 있다.
+        let mut empty = (0, 0, 0, 0);
+        assert_eq!(ensure_mon(&mut empty, || None), (0, 0, 0, 0));
+        assert_eq!(ensure_mon(&mut empty, || Some((0, 0, 0, 5))), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn move_area_picks_monitor_or_virtual_desktop() {
+        let virt = (-1920, 0, 3840, 1080);
+        let mon = (0, 0, 1920, 1080);
+        assert_eq!(move_area(mon, virt, true), mon);
+        assert_eq!(move_area(mon, virt, false), virt);
+        assert_eq!(
+            move_area((0, 0, 0, 0), virt, true),
+            virt,
+            "모니터를 모르면 전체"
+        );
+    }
+
+    #[test]
+    fn confined_move_stays_inside_the_monitor() {
+        // 왼쪽 모니터(음수 원점)를 보내는 중, 오른쪽으로 크게 밀어도 그 모니터 끝에서 멈춘다.
+        let virt = (-1920, 0, 3840, 1080);
+        let mon = (-1920, 0, 1920, 1080);
+        let area = move_area(mon, virt, true);
+        assert_eq!(offset_clamped((-10, 500), (200, 0), area), (-1, 500));
+        assert_eq!(offset_clamped((-1915, 500), (-200, -900), area), (-1920, 0));
+        // 가두지 않으면 지금처럼 이웃 모니터로 넘어간다.
+        let free = move_area(mon, virt, false);
+        assert_eq!(offset_clamped((-10, 500), (200, 0), free), (190, 500));
+        // 경계: 마지막 픽셀(right-1, bottom-1)까지는 갈 수 있다.
+        let m2 = (100, 50, 1920, 1080);
+        assert_eq!(offset_clamped((2000, 1100), (500, 500), m2), (2019, 1129));
+        assert_eq!(offset_clamped((101, 51), (-5, -5), m2), (100, 50));
+    }
+
+    #[test]
+    fn confined_area_matches_phone_cursor_normalisation() {
+        // 가둔 커서는 항상 normalize_cursor 범위 안(가장자리로 잘리지 않음)에 있다.
+        let mon = (-1920, 0, 1920, 1080);
+        let area = move_area(mon, (-1920, 0, 3840, 1080), true);
+        for d in [(-5000, 0), (5000, 0), (0, -5000), (0, 5000)] {
+            let (x, y) = offset_clamped((-500, 500), d, area);
+            assert!(x >= mon.0 && x < mon.0 + mon.2 && y >= mon.1 && y < mon.1 + mon.3);
+        }
+    }
+}

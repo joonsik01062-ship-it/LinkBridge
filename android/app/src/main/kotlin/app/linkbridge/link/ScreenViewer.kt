@@ -28,6 +28,8 @@ object ScreenViewer {
         fun onFrame(bmp: Bitmap)
         /** 노트북 커서 위치·모양이 바뀌었다(그리기만 다시 요청하면 된다; 값은 [ScreenViewer.cursor]에서 읽는다). 주 스레드에서 불린다. */
         fun onCursor() {}
+        /** 노트북이 "입력이 막혔다"고 알렸다(앞 창이 관리자 권한·잠금 화면 등). 같은 이유는 30초에 한 번만 온다. 주 스레드. */
+        fun onInputBlocked(reason: String) {}
         /** 끝났다. [reason]은 쉬운 말로 바꿀 수 있는 코드(`busy`·`disabled`·`unsupported`·`user`·`peer_gone`·`timeout`·`send_failed` 등). */
         fun onEnded(reason: String)
     }
@@ -61,6 +63,7 @@ object ScreenViewer {
     private val stats = ScreenPerf.Stats()
     /** 터치 → 노트북이 입력을 넣음 → 커서 메시지까지의 왕복 어림(규격 2.40.4). */
     private val inputRtt = ScreenPerf.InputRtt()
+    private val blockThrottle = ScreenPerf.BlockThrottle()
     private val cursorDirty = java.util.concurrent.atomic.AtomicBoolean(false)
     private val recvUs = HashMap<Long, Long>()
     private val timings = HashMap<Long, ScreenPerf.Timing>()
@@ -173,7 +176,7 @@ object ScreenViewer {
                 val a = ScreenMessages.parseAccept(body) ?: return
                 if (!a.sessionId.equals(sid, true)) return
                 if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
-                accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
+                blockThrottle.reset(); accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 cursorOn = a.cursor; captureKind = a.capture ?: ""
                 acceptedAt = SystemClock.elapsedRealtime()
                 if (a.cursor) { main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 }); main.removeCallbacks(cursorWatch); main.postDelayed(cursorWatch, 1_000L) }
@@ -192,6 +195,7 @@ object ScreenViewer {
                 cursor.onRemote(c.n, c.x, c.y, c.shape, c.visible, SystemClock.elapsedRealtime(), c.tUs)
                 if (c.ia > 0) inputRtt.onAck(c.ia, System.nanoTime())
                 val l = listener
+                c.blocked?.let { why -> if (blockThrottle.shouldShow(why, SystemClock.elapsedRealtime())) main.post { l?.onInputBlocked(why) } }
                 // 120Hz로 와도 그리기 요청은 한 번에 하나만 쌓는다.
                 // post 가 거절되면(루퍼 종료 중) 표시를 되돌려 이후 그리기 요청이 영영 막히지 않게 한다.
                 if (l != null && cursorDirty.compareAndSet(false, true) && !main.post { cursorDirty.set(false); l.onCursor() }) cursorDirty.set(false)

@@ -704,21 +704,41 @@ extern "system" {
     fn GetSystemMetrics(i: i32) -> i32;
 }
 
-/// 지금 커서에서 (dx, dy)픽셀만큼 1:1로 옮긴다(가상 데스크톱 안으로 자름). 윈도 포인터 가속을 거치지 않아
-/// 이동이 한꺼번에 몰려 들어와도 커서가 몇 배로 튀지 않는다. 읽기·쓰기가 안 되면(보안 화면 등) 상대 이동으로 대신한다.
-pub fn mouse_move_by(dx: i32, dy: i32) -> bool {
+/// 지금 커서에서 (dx, dy)픽셀만큼 1:1로 옮긴다. `area`(왼쪽·위·너비·높이) 안으로 자르고, `None`이면 가상 데스크톱 전체 안으로 자른다.
+/// 윈도 포인터 가속을 거치지 않아 이동이 한꺼번에 몰려 들어와도 커서가 몇 배로 튀지 않는다.
+/// 읽기·쓰기가 안 되면(보안 화면 등) 상대 이동으로 대신한다(이때는 영역 밖으로 나갈 수 있다).
+pub fn mouse_move_by(dx: i32, dy: i32, area: Option<(i32, i32, i32, i32)>) -> bool {
     let mut p = Point::default();
     // SAFETY: 지역 변수 포인터 하나를 넘기는 조회.
     if unsafe { GetCursorPos(&mut p) } == 0 {
         return mouse_move_rel(dx, dy);
     }
-    let (x, y) = crate::keys::offset_clamped((p.x, p.y), (dx, dy), virtual_desktop());
+    let area = area.unwrap_or_else(virtual_desktop);
+    let (x, y) = crate::keys::offset_clamped((p.x, p.y), (dx, dy), area);
     // SAFETY: 값 두 개만 넘긴다.
     if unsafe { SetCursorPos(x, y) } != 0 {
         true
     } else {
         mouse_move_rel(dx, dy)
     }
+}
+
+/// 끌기 중 상대 이동(SendInput)을 `area` 안으로 가둔다: 지금 위치에서 영역 안에 남는 만큼만 보낸다(`None`이면 자르지 않음).
+pub fn mouse_move_rel_in(dx: i32, dy: i32, area: Option<(i32, i32, i32, i32)>) -> bool {
+    let Some(area) = area else {
+        return mouse_move_rel(dx, dy);
+    };
+    let mut p = Point::default();
+    // SAFETY: 지역 변수 포인터 하나를 넘기는 조회.
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return mouse_move_rel(dx, dy);
+    }
+    let (x, y) = crate::keys::offset_clamped((p.x, p.y), (dx, dy), area);
+    let (cx, cy) = (x - p.x, y - p.y);
+    if cx == 0 && cy == 0 {
+        return true;
+    }
+    mouse_move_rel(cx, cy)
 }
 
 /// 커서를 주 모니터 가운데로 옮긴다(폰 [가운데] 버튼).

@@ -57,6 +57,18 @@ pub enum GrabResult {
     Failed,
 }
 
+/// 커서 메시지 보내기가 연달아 이만큼 실패하면 재시도 박자를 늦춘다(연결이 영구히 끊긴 채 3ms마다 CPU를 쓰지 않게).
+const CURSOR_BACKOFF_AFTER: u32 = 20;
+
+/// 커서 반복문의 다음 잠(ms): 평소 3, 연속 실패가 [`CURSOR_BACKOFF_AFTER`]회 이상이면 250(연결이 돌아오면 첫 성공에 바로 3으로 복귀).
+fn cursor_retry_sleep_ms(consecutive_fails: u32) -> u64 {
+    if consecutive_fails >= CURSOR_BACKOFF_AFTER {
+        250
+    } else {
+        3
+    }
+}
+
 /// 입력 주입과 캡처 열기. 시험에서는 가짜.
 pub trait Backend: Send + Sync {
     /// 지금 마우스가 있는 모니터를 열어 캡처 객체와 모니터 번호(1부터)를 돌려준다. 이 OS에서 안 되면 `Err`.
@@ -65,8 +77,15 @@ pub trait Backend: Send + Sync {
     fn inject(&self, ev: &Value);
     /// 조작을 넣을 수 있는가.
     fn can_inject(&self) -> bool;
-    /// 세션이 끝날 때 눌려 있던 마우스 버튼을 놓는다(끌기 도중 연결이 끊겨도 버튼이 눌린 채 남지 않게).
+    /// 세션이 끝날 때 눌려 있던 마우스 버튼(왼쪽·오른쪽·가운데)과 키를 전부 놓는다(끌기·키 누름 도중 연결이 끊겨도 눌린 채 남지 않게). 눌린 게 없으면 아무것도 보내지 않는다.
     fn release_all(&self) {}
+    /// 영상 없이 조작만 받는 세션이 시작될 때 불린다(`open`을 안 부르므로 좌표계 같은 입력 준비를 여기서 한다).
+    fn begin_input(&self) {}
+    /// 입력이 막혀 있나(앞 창이 관리자 권한 `"elevated"`, 입력 주입이 계속 실패 `"failed"`). 모르면·정상이면 `None`.
+    /// 커서 메시지에 선택 필드 `blocked`로 실려 폰이 한 줄 안내를 띄운다(규격 2.40.6).
+    fn input_blocked(&self) -> Option<&'static str> {
+        None
+    }
     /// 지금 커서(캡처 중인 모니터 안의 정규화 위치·모양). 모르면 `None`(그러면 커서 메시지를 보내지 않는다).
     fn cursor(&self) -> Option<CursorSample> {
         None
@@ -325,6 +344,7 @@ impl ScreenSourceService {
                 }
             }
         } else {
+            self.backend.begin_input();
             None
         };
         let (sw, sh) = opened.as_ref().map_or((0, 0), |(gr, _)| gr.size());
@@ -426,6 +446,7 @@ impl ScreenSourceService {
         let mut th = CursorThrottle::new();
         let mut sent_ack = 0u64;
         let mut seen_poke = 0u64;
+        let mut send_fails = 0u32;
         while !stop.load(Ordering::Relaxed) {
             if let Some(cur) = self.backend.cursor() {
                 let now = screen_perf::now_us();
@@ -445,18 +466,23 @@ impl ScreenSourceService {
                     if ia != sent_ack {
                         body["ia"] = json!(ia);
                     }
+                    if let Some(b) = self.backend.input_blocked() {
+                        body["blocked"] = json!(b);
+                    }
                     let m = Message::Other(MsgType::ScreenCursor, body);
                     if self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
+                        send_fails = 0;
                         sent_ack = ia;
                         seen_poke = pk;
                     } else {
                         // 순간 끊김·재연결 중이라도 스레드를 끝내지 않는다(끝내면 폰의 노트북 커서가 영영 그 자리에 박힌다).
                         // 이 표본은 안 나간 것으로 치고, 연결이 돌아오면 같은 위치라도 곧바로 다시 보낸다.
                         th.unsent();
+                        send_fails = send_fails.saturating_add(1);
                     }
                 }
             }
-            std::thread::sleep(Duration::from_millis(3));
+            std::thread::sleep(Duration::from_millis(cursor_retry_sleep_ms(send_fails)));
         }
     }
 
@@ -1019,6 +1045,8 @@ mod tests {
         grabs: Arc<Mutex<u32>>,
         injected: Mutex<Vec<Value>>,
         released: Mutex<Vec<()>>,
+        began: Mutex<u32>,
+        blocked: Mutex<Option<&'static str>>,
         inject_ok: bool,
         open_ok: bool,
     }
@@ -1038,6 +1066,12 @@ mod tests {
         }
         fn release_all(&self) {
             lock(&self.released).push(());
+        }
+        fn begin_input(&self) {
+            *lock(&self.began) += 1;
+        }
+        fn input_blocked(&self) -> Option<&'static str> {
+            *lock(&self.blocked)
         }
     }
     #[derive(Default)]
@@ -1087,6 +1121,8 @@ mod tests {
             grabs: Arc::new(Mutex::new(0)),
             injected: Mutex::new(vec![]),
             released: Mutex::new(vec![]),
+            began: Mutex::new(0),
+            blocked: Mutex::new(None),
             inject_ok,
             open_ok,
         });
@@ -1223,6 +1259,79 @@ mod tests {
                 .any(|(t, v)| *t == MsgType::ScreenCursor && v["ia"] == 42)
         });
         h.0.stop_current("user");
+    }
+
+    #[test]
+    fn video_less_session_prepares_input_and_injects_absolute_pointer_events() {
+        // 회귀: 영상 없는 세션은 open()을 안 불러 좌표계가 비었고, 절대 좌표(ptr·click·scroll)가 조용히 버려졌다.
+        // 이제 세션 시작 때 begin_input()이 불리고, ptr 이벤트가 백엔드까지 전달된다.
+        let (h, b, _s) = rig(true, true);
+        let mut req = start_req(true);
+        req["video"] = json!(false);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        assert_eq!(*lock(&b.began), 1);
+        let ev = json!({"k": "ptr", "a": "move", "x": 5000, "y": 5000});
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": [ev]}),
+        );
+        assert_eq!(lock(&b.injected).len(), 1);
+        assert_eq!(lock(&b.injected)[0]["k"], "ptr");
+        h.0.stop_current("user");
+        // 영상 있는 세션에서는 begin_input을 부르지 않는다(open이 좌표계를 채운다).
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, start_req(true));
+        assert_eq!(*lock(&b.began), 0);
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn every_session_end_path_releases_held_input() {
+        // 멈춤 요청(폰)·화면 보내기 끄기·기기 끊김·감시 스레드 정리 모두 release_all을 부른다.
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        h.0.set_enabled(false);
+        assert_eq!(lock(&b.released).len(), 1, "끄기");
+        h.0.set_enabled(true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        h.0.device_gone(DEV);
+        assert_eq!(lock(&b.released).len(), 2, "기기 끊김");
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        send(&h, MsgType::ScreenStop, json!({"session_id": SID}));
+        assert_eq!(lock(&b.released).len(), 3, "폰의 멈춤");
+    }
+
+    #[test]
+    fn cursor_message_carries_blocked_only_when_the_backend_reports_it() {
+        let (h, s, b) = cur_rig_with_backend();
+        let mut req = start_req(true);
+        req["cursor"] = json!(true);
+        send(&h, MsgType::ScreenStartRequest, req);
+        wait(|| {
+            lock(&s.ctl)
+                .iter()
+                .any(|(t, _)| *t == MsgType::ScreenCursor)
+        });
+        assert!(lock(&s.ctl)
+            .iter()
+            .filter(|(t, _)| *t == MsgType::ScreenCursor)
+            .all(|(_, v)| v.get("blocked").is_none()));
+        *lock(&b.blocked) = Some("elevated");
+        wait(|| {
+            lock(&s.ctl)
+                .iter()
+                .any(|(t, v)| *t == MsgType::ScreenCursor && v["blocked"] == "elevated")
+        });
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn cursor_retry_backs_off_after_repeated_failures() {
+        assert_eq!(cursor_retry_sleep_ms(0), 3);
+        assert_eq!(cursor_retry_sleep_ms(CURSOR_BACKOFF_AFTER - 1), 3);
+        assert_eq!(cursor_retry_sleep_ms(CURSOR_BACKOFF_AFTER), 250);
+        assert_eq!(cursor_retry_sleep_ms(u32::MAX), 250);
     }
 
     #[test]
@@ -1532,6 +1641,9 @@ mod tests {
         fn can_inject(&self) -> bool {
             true
         }
+        fn input_blocked(&self) -> Option<&'static str> {
+            self.0.input_blocked()
+        }
         fn cursor(&self) -> Option<CursorSample> {
             let t = screen_perf::now_us() / 20_000; // 20ms마다 움직인다
             Some(CursorSample {
@@ -1544,21 +1656,29 @@ mod tests {
     }
 
     fn cur_rig() -> (ScreenSourceHandler, Arc<FakeSink>) {
+        let (h, s, _b) = cur_rig_with_backend();
+        (h, s)
+    }
+
+    fn cur_rig_with_backend() -> (ScreenSourceHandler, Arc<FakeSink>, Arc<FakeBackend>) {
         let b = Arc::new(FakeBackend {
             grabs: Arc::new(Mutex::new(0)),
             injected: Mutex::new(vec![]),
             inject_ok: true,
             open_ok: true,
             released: Mutex::new(vec![]),
+            began: Mutex::new(0),
+            blocked: Mutex::new(None),
         });
         let s = Arc::new(FakeSink::default());
         (
             ScreenSourceHandler(ScreenSourceService::new(
-                Arc::new(CurBackend(b)),
+                Arc::new(CurBackend(b.clone())),
                 s.clone(),
                 true,
             )),
             s,
+            b,
         )
     }
 
@@ -1644,6 +1764,8 @@ mod tests {
             inject_ok: true,
             open_ok: true,
             released: Mutex::new(vec![]),
+            began: Mutex::new(0),
+            blocked: Mutex::new(None),
         });
         let s = Arc::new(FakeSink::default());
         let h = ScreenSourceHandler(ScreenSourceService::new(
@@ -1702,6 +1824,8 @@ mod tests {
             inject_ok: true,
             open_ok: true,
             released: Mutex::new(vec![]),
+            began: Mutex::new(0),
+            blocked: Mutex::new(None),
         });
         let s = Arc::new(FakeSink::default());
         let pos = Arc::new(AtomicU64::new(100));

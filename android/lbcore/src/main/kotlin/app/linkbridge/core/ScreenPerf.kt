@@ -18,7 +18,7 @@ object ScreenPerf {
         obj("session_id" to Json.Str(sessionId), "c0" to Json.Num(c0Us.toString())).toBytes()
 
     /** 커서: 위치는 캡처 모니터 안 0~65535, 모양 번호는 규격 2.40 표. */
-    class Cursor(val sessionId: String, val n: Long, val x: Int, val y: Int, val shape: Int, val visible: Boolean, val tUs: Long, val ia: Long = 0)
+    class Cursor(val sessionId: String, val n: Long, val x: Int, val y: Int, val shape: Int, val visible: Boolean, val tUs: Long, val ia: Long = 0, val blocked: String? = null)
 
     fun parseCursor(body: ByteArray): Cursor? = runCatching {
         val o = Json.parseObject(body)
@@ -27,8 +27,46 @@ object ScreenPerf {
             sid, num(o, "n") ?: return null,
             (num(o, "x") ?: return null).toInt().coerceIn(0, 65535), (num(o, "y") ?: return null).toInt().coerceIn(0, 65535),
             (num(o, "sh") ?: 0).toInt().coerceIn(0, 255), (num(o, "v") ?: 1) != 0L, num(o, "t") ?: 0, num(o, "ia") ?: 0,
+            BlockNotice.known((o["blocked"] as? Json.Str)?.v),
         )
     }.getOrNull()
+
+    /**
+     * 노트북이 입력이 막혔다고 알릴 때(커서 메시지의 선택 필드 `blocked`, 규격 2.40.6)의 한 줄 안내와 반복 억제.
+     * 값: `elevated`(앞 창이 관리자 권한) · `failed`(입력 주입이 계속 실패: 잠금 화면 등). 모르는 값·없음은 안내하지 않는다.
+     * 'LinkBridge를 관리자로 실행' 안내는 보안상 하지 않는다.
+     */
+    object BlockNotice {
+        const val ELEVATED = "elevated"
+        const val FAILED = "failed"
+        /** 같은 이유의 안내는 이 시간(ms)에 한 번만. */
+        const val REPEAT_MS = 30_000L
+
+        fun known(v: String?): String? = v?.takeIf { it == ELEVATED || it == FAILED }
+
+        fun message(reason: String): String? = when (reason) {
+            ELEVATED -> "앞 창이 관리자 권한이라 조종이 안 돼요. 그 창을 일반 권한으로 열거나 노트북에서 직접 조작하세요"
+            FAILED -> "노트북 잠금 해제 필요: 지금은 노트북이 조종을 받지 못해요"
+            else -> null
+        }
+    }
+
+    /** 이유별로 30초에 한 번만 안내하게 한다(시각은 단조 시계 ms). 한 번 정상으로 돌아오면([clear]) 다음에 바로 안내한다. */
+    class BlockThrottle {
+        private val last = HashMap<String, Long>()
+
+        @Synchronized
+        fun shouldShow(reason: String?, nowMs: Long): Boolean {
+            val r = BlockNotice.known(reason) ?: return false
+            val prev = last[r]
+            if (prev != null && nowMs - prev < BlockNotice.REPEAT_MS) return false
+            last[r] = nowMs
+            return true
+        }
+
+        @Synchronized
+        fun reset() = last.clear()
+    }
 
     class Pong(val sessionId: String, val c0: Long, val s1: Long, val s2: Long)
 
