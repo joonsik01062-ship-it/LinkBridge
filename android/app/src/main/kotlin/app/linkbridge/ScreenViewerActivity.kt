@@ -162,8 +162,11 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
     }
 
+    private val wifiLock by lazy { app.linkbridge.link.LinkWifiLock(this, "linkbridge:viewer") }
+
     override fun onStart() {
         super.onStart()
+        wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
         main.removeCallbacks(graceEnd); keepOnStop = false
         applyLock()
     }
@@ -225,11 +228,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStop() {
         super.onStop()
+        wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
         // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
         if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.graceMs(keepOnStop, !app.linkbridge.AppVisibility.visible)) }
     }
 
     override fun onDestroy() {
+        wifiLock.release()
         app.linkbridge.AppVisibility.removeOnHidden(onAppHidden)
         main.removeCallbacks(watchdog); main.removeCallbacks(perfTick); main.removeCallbacks(graceEnd)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.

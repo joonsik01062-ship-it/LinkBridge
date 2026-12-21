@@ -296,6 +296,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         else { pad.cancelDrag(); air.stop() } // 전화·알림창이 위에 뜨면 눌린 버튼을 놓고 센서를 푼다.
     }
 
+    private val wifiLock by lazy { app.linkbridge.link.LinkWifiLock(this, "linkbridge:touchpad") }
+
+    override fun onStart() {
+        super.onStart()
+        wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
+    }
+
     override fun onPause() {
         pad.cancelDrag(); air.stop(); future.onFocus(false); wand.onFocus(false)
         super.onPause()
@@ -334,12 +341,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStop() {
         super.onStop()
+        wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
         // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
         air.stop(); future.release(); wand.release()
         if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
     }
 
     override fun onDestroy() {
+        wifiLock.release()
         hintFade?.let { main.removeCallbacks(it) }
         future.release(); wand.release()
         if (!duplicate) {

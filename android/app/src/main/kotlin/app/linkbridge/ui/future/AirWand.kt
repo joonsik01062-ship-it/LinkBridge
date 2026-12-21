@@ -223,7 +223,8 @@ class AirWand(
         running = true
         engine.reset(); gravity.reset()
         engine.sensitivity = prefs.getInt("ft_sens", 3) // 미래 터치 민감도와 같은 값
-        rot?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        // 회전 센서만 8ms(125Hz)로 부탁한다(200Hz 이하라 HIGH_SAMPLING_RATE_SENSORS 권한 불필요). 시스템이 허용하는 만큼만 온다.
+        rot?.let { sm?.registerListener(this, it, ROT_PERIOD_US, 0) }
         (lin ?: acc)?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         LayoutClient.listener = this
         requestList()
@@ -395,5 +396,5 @@ class AirWand(
         }
     }
 
-    companion object { private val COUNT = Any() }
+    companion object { private val COUNT = Any(); private const val ROT_PERIOD_US = 8_000 }
 }

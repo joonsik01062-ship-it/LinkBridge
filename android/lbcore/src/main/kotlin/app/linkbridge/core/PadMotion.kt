@@ -8,12 +8,16 @@ import kotlin.math.roundToInt
 /**
  * 터치패드(폰 마우스) 손가락 움직임 → 노트북 커서 이동량의 순수 계산.
  *
- * - **손가락 속도에 따른 가속 곡선**: 느린 손놀림(≤[SLOW_MM_S])은 배율 1.0(= 감도 설정값 그대로, 정밀), 빠른 손놀림(≥[FAST_MM_S])은 최대 `1+[MAX_BOOST]`배,
+ * - **손가락 속도에 따른 가속 곡선**: 아주 느린 손놀림(≤[PRECISE_MM_S])은 [PRECISE_MIN]~1.0 으로 내려가는 정밀 구간, 느린 손놀림(≤[SLOW_MM_S])은 배율 1.0(= 감도 설정값 그대로), 빠른 손놀림(≥[FAST_MM_S])은 최대 `1+[MAX_BOOST]`배,
  *   그 사이는 부드럽게(smoothstep). 속도는 mm/s(폰 화면 밀도로 환산)라 화면 크기·터치 보고 주기(60/120/240Hz)에 상관없이 같은 손놀림이 같은 배율을 받는다.
  *   (이전에는 '한 번의 터치 이벤트 이동 픽셀 수'로 배율을 정해 이벤트가 잦은 폰에서 가속이 약해지고 모아 오는 폰에서 세졌다.)
  * - **소수점 이월**: 정수 픽셀로 보내고 남은 소수는 다음으로 넘긴다([Carry]). 아주 작은 움직임도 모이면 반드시 나간다.
  */
 object PadMotion {
+    /** 정밀 구간: 이 속도(mm/s) 이하에서는 배율이 [PRECISE_MIN] 까지 부드럽게(smoothstep) 내려가 한 픽셀 맞추기가 쉽다. 값은 감으로 정했다 → 실기기에서 조정. */
+    const val PRECISE_MM_S = 8.0
+    /** 정지에 가까운 속도에서의 배율 하한(감도 설정값의 55%). 소수 이월([Carry])이 있어 더 작아져도 움직임은 모여서 나간다. */
+    const val PRECISE_MIN = 0.55
     const val SLOW_MM_S = 25.0
     const val FAST_MM_S = 450.0
     const val MAX_BOOST = 3.0
@@ -24,8 +28,12 @@ object PadMotion {
     /** 손가락을 대고 첫 표본의 간격(앞 표본이 없다): 보통의 터치 보고 한두 번 간격으로 잡아, 첫 걸음이 순간 속도로 튀지 않게. */
     const val FIRST_DT_MS = 16.0
 
-    /** 손가락 속도(mm/s)에 대한 배율(1.0 ~ 1+[MAX_BOOST]). 단조 증가. */
+    /** 손가락 속도(mm/s)에 대한 배율([PRECISE_MIN] ~ 1+[MAX_BOOST]). 연속·단조 증가. [PRECISE_MM_S]~[SLOW_MM_S] 는 1.0 고정. */
     fun boost(speedMmS: Double): Double {
+        if (speedMmS < PRECISE_MM_S) {
+            val u = (speedMmS / PRECISE_MM_S).coerceIn(0.0, 1.0)
+            return PRECISE_MIN + (1.0 - PRECISE_MIN) * u * u * (3 - 2 * u)
+        }
         val t = ((speedMmS - SLOW_MM_S) / (FAST_MM_S - SLOW_MM_S)).coerceIn(0.0, 1.0)
         return 1.0 + MAX_BOOST * t * t * (3 - 2 * t)
     }
