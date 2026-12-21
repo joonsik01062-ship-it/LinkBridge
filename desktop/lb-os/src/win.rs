@@ -405,10 +405,12 @@ pub struct Capturer {
     area: Rect,
     gdi: GdiCapturer,
     dxgi: Option<crate::dxgi::DxgiCapturer>,
-    /// DXGI로 새 화면을 한 번이라도 받았는가(못 받았는데 계속 `Unchanged`면 GDI로 첫 장을 채운다).
-    got_first: bool,
+    /// 새 화면이 안 올 때 GDI로 강제 한 장을 찍을 때를 정한다(첫 장 반복 시도·정지 후 재확인; 순수 로직은 [`crate::capwatch`]).
+    watch: crate::capwatch::CaptureWatch,
+    t0: std::time::Instant,
+    /// 마지막으로 강제로 찍은 장(같은 내용이면 새 장으로 치지 않는다).
+    last_forced: Option<Vec<u8>>,
     failures: u32,
-    waited_ms: u32,
 }
 
 // SAFETY: 캡처 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
@@ -430,10 +432,15 @@ impl Capturer {
             area,
             gdi,
             dxgi,
-            got_first: false,
+            watch: crate::capwatch::CaptureWatch::new(0),
+            t0: std::time::Instant::now(),
+            last_forced: None,
             failures: 0,
-            waited_ms: 0,
         })
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -454,12 +461,11 @@ impl Capturer {
         self.dxgi.is_some()
     }
 
-    /// 지금 화면 한 장(BGRA). DXGI면 새 화면이 없을 때 `None`이 아니라 최근 화면을 다시 읽지 않고 GDI로 대신한다(호환용).
+    /// 지금 화면 한 장(BGRA). DXGI가 새 화면을 못 주거나 실패하면 GDI로 대신한다(호환용·첫 장 보험).
     pub fn grab(&mut self) -> Option<Vec<u8>> {
         match self.grab_changed(0) {
             Grab::New(v) => Some(v),
-            Grab::Unchanged => self.gdi.grab(),
-            Grab::Failed => None,
+            Grab::Unchanged | Grab::Failed => self.gdi.grab(),
         }
     }
 
@@ -468,20 +474,28 @@ impl Capturer {
         let Some(d) = self.dxgi.as_mut() else {
             return self.gdi.grab().map_or(Grab::Failed, Grab::New);
         };
-        match d.grab(timeout_ms) {
+        let r = d.grab(timeout_ms);
+        let now = self.now_ms();
+        match r {
             Grab::New(v) => {
-                self.got_first = true;
+                self.watch.on_new(now);
+                self.last_forced = None;
                 self.failures = 0;
-                self.waited_ms = 0;
                 Grab::New(v)
             }
             Grab::Unchanged => {
-                // 첫 장이 한참 안 오면(정지 화면에서 복제가 시작된 경우) GDI로 첫 장을 채워 폰 화면이 까맣게 남지 않게 한다.
-                if !self.got_first {
-                    self.waited_ms = self.waited_ms.saturating_add(timeout_ms.max(1));
-                    if self.waited_ms >= 300 {
-                        self.got_first = true;
-                        return self.gdi.grab().map_or(Grab::Failed, Grab::New);
+                // 정지 데스크톱(모든 창 최소화 등)에서는 DXGI가 첫 장도 안 줄 수 있다: GDI로 한 장 강제로 찍는다.
+                // 첫 장은 성공할 때까지 반복하고, 받은 뒤에도 오래 조용하면 한 번 재확인한다(같은 내용이면 버린다).
+                if self.watch.should_force(now) {
+                    let first = self.watch.needs_first();
+                    let got = self.gdi.grab();
+                    self.watch.forced(now, got.is_some());
+                    if let Some(v) = got {
+                        let same = !first && self.last_forced.as_deref() == Some(v.as_slice());
+                        self.last_forced = Some(v.clone());
+                        if !same {
+                            return Grab::New(v);
+                        }
                     }
                 }
                 Grab::Unchanged
@@ -491,8 +505,8 @@ impl Capturer {
                 // 화면 전환·잠금 등으로 복제가 끊겼다: 다시 만들어 보고, 안 되면 GDI로 물러난다.
                 if self.failures >= 2 {
                     self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
-                    self.got_first = false;
-                    self.waited_ms = 0;
+                    self.watch.reset(now);
+                    self.last_forced = None;
                     if self.dxgi.is_none() {
                         return self.gdi.grab().map_or(Grab::Failed, Grab::New);
                     }

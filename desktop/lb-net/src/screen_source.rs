@@ -521,7 +521,6 @@ impl ScreenSourceService {
                 let touched = touched2;
                 // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
                 let mut q = params.q_move;
-                let target = params.target;
                 let mut calm = 0u32;
                 let mut seq = 0u32;
                 let mut still = StaticFilter::new();
@@ -534,6 +533,11 @@ impl ScreenSourceService {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
+                    // 적응형 크기 목표: 수신확인 왕복으로 어림한 링크 여유에 따라 기준값을 올리고 내린다(수신확인이 없는 옛 상대는 기준값 그대로).
+                    let eff = flow
+                        .as_ref()
+                        .map_or(params, |f| lock(f).budget.apply(params));
+                    let target = eff.target;
                     let mut mode = st.mode;
                     let force = st.force();
                     let rgb = st.rgb;
@@ -567,7 +571,9 @@ impl ScreenSourceService {
                                 if !last_was_sharp
                                     && st.dims == dst
                                     && last_sent_at.elapsed()
-                                        >= Duration::from_millis(screen_quality::STILL_MS)
+                                        >= Duration::from_millis(screen_quality::still_ms(
+                                            t0.elapsed().as_millis() as u64
+                                        ))
                                 {
                                     mode = Mode::Sharp;
                                 } else {
@@ -587,23 +593,23 @@ impl ScreenSourceService {
                                 if *d == st.dims
                                     && (*g == st.gen || (h.is_some() && *h == cur_hash)) =>
                             {
-                                (j.clone(), params.q_still)
+                                (j.clone(), eff.q_still)
                             }
                             _ => continue,
                         },
                         Mode::Sharp => {
-                            let lim = params.still_limit.min(BODY_LIMIT);
+                            let lim = eff.still_limit.min(BODY_LIMIT);
                             let Ok(j) = codec::encode_within_c(
                                 &rgb,
                                 st.dims.0,
                                 st.dims.1,
-                                params.q_still,
+                                eff.q_still,
                                 lim,
                                 codec::Chroma::C444,
                             ) else {
                                 continue;
                             };
-                            (j, params.q_still)
+                            (j, eff.q_still)
                         }
                         Mode::Sparse => {
                             let lim = (target * 2).min(BODY_LIMIT);
@@ -611,13 +617,13 @@ impl ScreenSourceService {
                                 &rgb,
                                 st.dims.0,
                                 st.dims.1,
-                                params.q_slow,
+                                eff.q_slow,
                                 lim,
                                 params.move_chroma,
                             ) else {
                                 continue;
                             };
-                            (j, params.q_slow)
+                            (j, eff.q_slow)
                         }
                         Mode::Moving => {
                             if self.sink.backlog() >= 1 {
@@ -625,8 +631,8 @@ impl ScreenSourceService {
                                 calm = 0;
                             } else {
                                 calm += 1;
-                                if calm >= 20 && q < params.q_move {
-                                    q = (q + 3).min(params.q_move);
+                                if calm >= 20 && q < eff.q_move {
+                                    q = (q + 3).min(eff.q_move);
                                     calm = 0;
                                 }
                             }
@@ -642,7 +648,7 @@ impl ScreenSourceService {
                             };
                             // 목표의 3배를 넘는 장은 그대로 쓰면 그 뒤의 커서·조작 응답이 수십 ms 막힌다: 한 번만 낮춰 다시 압축한다(압축은 1080p에서 ~15ms).
                             if j.len() >= target * 3 {
-                                q = screen_quality::adapt_quality(q, j.len(), target, params.q_move);
+                                q = screen_quality::adapt_quality(q, j.len(), target, eff.q_move);
                                 if let Ok(j2) = codec::encode_within_c(
                                     &rgb,
                                     st.dims.0,
@@ -655,7 +661,7 @@ impl ScreenSourceService {
                                 }
                             }
                             // 크기 기준 조절: 목표보다 크면 크기 비율만큼 바로 낮추고, 많이 작으면 천천히 올린다.
-                            let nq = screen_quality::adapt_quality(q, j.len(), target, params.q_move);
+                            let nq = screen_quality::adapt_quality(q, j.len(), target, eff.q_move);
                             if nq < q {
                                 calm = 0;
                             }
@@ -715,7 +721,7 @@ impl ScreenSourceService {
                         );
                     }
                     if let Some(fl) = &flow {
-                        lock(fl).on_sent(seq, t0.elapsed().as_millis() as u64);
+                        lock(fl).on_sent_sized(seq, t0.elapsed().as_millis() as u64, jpeg.len());
                     }
                     seq = seq.wrapping_add(1);
                     *lock(frames) += 1;
@@ -729,6 +735,8 @@ impl ScreenSourceService {
             // 선명한 한 장·1초 되보내기를 위해 마지막 화면(BGRA)과, 마지막으로 보낸 해상도(%)를 들고 있는다.
             let mut last_bgra: Option<Vec<u8>> = None;
             let mut last_pct = 100u32;
+            let loop_t0 = Instant::now();
+            let mut last_first_try: Option<Instant> = None;
             while !stop.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 if now < next {
@@ -742,7 +750,21 @@ impl ScreenSourceService {
                 }
                 let cap_t = Instant::now();
                 // 화면이 바뀔 때까지 기다리는 방식이면 바뀌는 즉시(최대 100ms) 읽고, 아니면 바로 읽는다.
-                let (bgra, changed) = match grabber.grab_changed(if event { 100 } else { 0 }) {
+                let mut got = grabber.grab_changed(if event { 100 } else { 0 });
+                // 첫 장 보험: 캡처가 한동안 한 장도 못 줬으면(정지 데스크톱·모든 창 최소화·화면 전환 직후) 즉시 한 장을 직접 찍어 폰이 까만 채로 남지 않게 한다.
+                if gen == 0
+                    && !matches!(got, GrabResult::New(_))
+                    && screen_quality::first_frame_retry_due(
+                        loop_t0.elapsed().as_millis() as u64,
+                        last_first_try.map(|t| t.elapsed().as_millis() as u64),
+                    )
+                {
+                    last_first_try = Some(Instant::now());
+                    if let Some(b) = grabber.grab() {
+                        got = GrabResult::New(b);
+                    }
+                }
+                let (bgra, changed) = match got {
                     GrabResult::New(b) => (Some(b), if event { Some(true) } else { None }),
                     GrabResult::Unchanged => (None, None),
                     GrabResult::Failed => {
@@ -769,7 +791,9 @@ impl ScreenSourceService {
                         let sharp_due = (last_pct < 100
                             || sharp_gen.load(Ordering::Acquire) != gen)
                             && last_change.elapsed()
-                                >= Duration::from_millis(screen_quality::STILL_MS);
+                                >= Duration::from_millis(screen_quality::still_ms(
+                                    t0.elapsed().as_millis() as u64,
+                                ));
                         if !(sharp_due || last_sent.elapsed() >= Duration::from_millis(1000)) {
                             last_bgra = Some(prev);
                             continue;
@@ -790,7 +814,14 @@ impl ScreenSourceService {
                 };
                 let force = matches!(mode, Mode::Sharp | Mode::Keepalive);
                 // 새로 읽은 장은 줄일 해상도(%)로, 되보내기·선명한 장은 100%로 만든다.
-                let use_pct = if force { 100 } else { pct };
+                // 첫 장은 작은 해상도로 빨리 보내고(빠른 시작), 곧바로 선명한 장이 뒤따른다(`still_ms`).
+                let use_pct = if force {
+                    100
+                } else if gen == 1 {
+                    screen_quality::FIRST_PCT
+                } else {
+                    pct
+                };
                 let (dw, dh) = if use_pct >= 100 {
                     dst
                 } else {
@@ -816,9 +847,29 @@ impl ScreenSourceService {
                     gen,
                 };
                 last_sent = Instant::now();
-                match tx.try_send(st) {
-                    Ok(()) | Err(std::sync::mpsc::TrySendError::Full(_)) => {}
-                    Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break,
+                // 처음 두 장은 압축 스레드가 아직 받을 준비가 안 됐다고 버리지 않는다(첫 화면이 사라지면 폰은 선명한 장이 올 때까지 빈 화면).
+                let mut st = st;
+                let mut tries = if gen <= 2 { 40 } else { 1 };
+                let mut gone = false;
+                while tries > 0 {
+                    tries -= 1;
+                    match tx.try_send(st) {
+                        Ok(()) => break,
+                        Err(std::sync::mpsc::TrySendError::Full(back)) => {
+                            if tries == 0 || stop.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            st = back;
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
+                            gone = true;
+                            break;
+                        }
+                    }
+                }
+                if gone {
+                    break;
                 }
                 // 다음 박자: 방금 읽은 때부터 한 박자 뒤. 최근에 바뀌었거나 조작 중이면 최대 박자, 한동안 안 바뀌면 5fps로 쉰다.
                 let last_in = touched.load(Ordering::Relaxed);
@@ -2021,6 +2072,69 @@ mod tests {
             json!({"session_id": SID, "events": [{"k":"click","x":5000,"y":5000,"b":"l"}]})
         ));
         wait(|| !lock(&b.injected).is_empty());
+        h.0.stop_current("user");
+    }
+
+    /// JPEG의 (너비, 높이)를 SOF 표지에서 읽는다(시험용).
+    fn jpeg_dims(j: &[u8]) -> Option<(u32, u32)> {
+        let mut i = 2;
+        while i + 9 < j.len() {
+            if j[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let m = j[i + 1];
+            if (0xC0..=0xC3).contains(&m) {
+                let h = u32::from(j[i + 5]) << 8 | u32::from(j[i + 6]);
+                let w = u32::from(j[i + 7]) << 8 | u32::from(j[i + 8]);
+                return Some((w, h));
+            }
+            i += 2 + (usize::from(j[i + 2]) << 8 | usize::from(j[i + 3]));
+        }
+        None
+    }
+
+    #[test]
+    fn capture_that_never_reports_a_frame_still_gets_a_first_frame_via_direct_grab() {
+        // 정지 데스크톱에서 캡처가 계속 `Unchanged`여도(첫 장 없음) 직접 한 장 찍어 폰 화면이 까만 채로 남지 않는다.
+        let b = Arc::new(StaticBackend {
+            send_first: false,
+            injected: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s.clone(), true));
+        assert!(send(&h, MsgType::ScreenStartRequest, start_req(false)));
+        wait(|| !lock(&s.data).is_empty());
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn first_frame_is_small_and_fast_then_a_sharp_full_size_frame_follows() {
+        let b = Arc::new(StaticBackend {
+            send_first: true,
+            injected: Mutex::new(vec![]),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s.clone(), true));
+        let mut req = start_req(false);
+        req["max_width"] = json!(1920);
+        req["max_height"] = json!(1080);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        wait(|| lock(&s.data).len() >= 2);
+        let d = lock(&s.data).clone();
+        let first = codec::unpack(&d[0]).unwrap();
+        let second = codec::unpack(&d[1]).unwrap();
+        assert_eq!(
+            jpeg_dims(first.data),
+            Some((960, 540)),
+            "첫 장은 절반 해상도"
+        );
+        assert_eq!(
+            jpeg_dims(second.data),
+            Some((1920, 1080)),
+            "곧바로 선명한 전체 해상도"
+        );
+        // (시간 상한은 걸지 않는다: 디버그 빌드의 1080p 4:4:4 압축은 수 초까지 걸린다. 시작 구간의 40ms 멎음 규칙은 `screen_quality` 시험이 맡는다.)
         h.0.stop_current("user");
     }
 
