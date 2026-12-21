@@ -18,11 +18,14 @@ import app.linkbridge.core.SimpleLock
  */
 class LinkWifiLock(context: Context, tag: String) {
     private val real = object : SimpleLock {
-        private val lock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(
-            if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, tag,
-        ).apply { setReferenceCounted(false) }
-        override fun acquire() { lock.acquire() }
-        override fun release() { if (lock.isHeld) lock.release() }
+        // 와이파이 서비스가 없거나 만들기가 실패해도 화면은 계속 열린다(잠금만 없이).
+        private val lock: WifiManager.WifiLock? = runCatching {
+            (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(
+                if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF, tag,
+            ).apply { setReferenceCounted(false) }
+        }.getOrNull()
+        override fun acquire() { runCatching { lock?.acquire() } }
+        override fun release() { runCatching { lock?.takeIf { it.isHeld }?.release() } }
     }
     private val guard = GuardedLock(real)
 

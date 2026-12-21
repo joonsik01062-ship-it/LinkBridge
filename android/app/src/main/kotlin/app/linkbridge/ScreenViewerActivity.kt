@@ -226,6 +226,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStop() {
         super.onStop()
+        // 의도: keepOnStop(링에서 다른 조종 화면으로 가는 중)이어도 와이파이 잠금·주사율 요청은 여기서 푼다.
+        // 가는 화면(터치패드 등)이 자기 잠금을 잡고, 도구 탭처럼 잠금이 필요 없는 곳에서는 최대 10분 동안 배터리를 쓰지 않게 하려는 것이다.
+        // 돌아오면 onStart 가 다시 잡는다. 실기기에서 전환 직후 지연이 튀는지는 확인하지 못했다.
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
         // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
         if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.graceMs(keepOnStop, !app.linkbridge.AppVisibility.visible)) }
@@ -382,7 +385,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         /** S펜 호버·닿음(켜져 있을 때만). 손가락 경로는 건드리지 않는다. */
         var penOn = true
         private val pen = app.linkbridge.core.PenHover()
-        private var penStroke = false
+        private val penTracker = app.linkbridge.core.PenTouchTracker()
 
         private fun penSend(o: app.linkbridge.core.PenHover.Out?) {
             when (o) {
@@ -402,36 +405,64 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                     localCursor(e)
                     return true
                 }
-                MotionEvent.ACTION_HOVER_EXIT -> { pen.hoverExit(); return true }
+                MotionEvent.ACTION_HOVER_EXIT -> {
+                    pen.hoverExit()
+                    penEnd()
+                    return true
+                }
             }
             return super.onGenericMotionEvent(e)
         }
 
+        private fun penEnd() {
+            if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() }
+        }
+
+        /** 펜 포인터 기준으로 처리한다(손바닥이 같이 닿아도 펜 id 만 따른다). */
         private fun penTouch(e: MotionEvent): Boolean {
-            val p = norm(e.x, e.y)
+            val idx = if (penTracker.active) e.findPointerIndex(penTracker.penId) else e.actionIndex
+            val p = if (idx >= 0) norm(e.getX(idx), e.getY(idx)) else null
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    main.removeCallbacks(longPress); mode = 0
-                    penStroke = true
-                    if (p != null) pen.down(p.first, p.second, e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0).forEach { penSend(it) } else penStroke = false
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    // 손바닥이 먼저 닿아 손가락 경로가 시작됐으면 그것을 마감하고 펜 경로로 넘어온다.
+                    main.removeCallbacks(longPress)
+                    if (mode == 1) norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
+                    mode = 0
+                    if (p != null && penTracker.onPointerDown(e.getPointerId(e.actionIndex), true)) {
+                        pen.down(p.first, p.second, e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0).forEach { penSend(it) }
+                    }
                     localCursor(e)
                 }
                 MotionEvent.ACTION_MOVE -> if (p != null) { penSend(pen.move(p.first, p.second, SystemClock.uptimeMillis())); localCursor(e) }
-                MotionEvent.ACTION_UP -> { penSend(if (p != null) pen.up(p.first, p.second) else pen.cancel()); penStroke = false; if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() } }
-                MotionEvent.ACTION_CANCEL -> { penSend(pen.cancel()); penStroke = false; if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() } }
-                // 획 도중 손바닥·손가락이 더 닿아도 펜 획만 따른다(무시).
+                MotionEvent.ACTION_POINTER_UP -> {
+                    // 펜이 먼저 떨어지면 반드시 마감(안 하면 노트북에 누름이 남는다). 손바닥이 떨어지는 것은 무시.
+                    if (penTracker.onPointerUp(e.getPointerId(e.actionIndex), e.pointerCount - 1)) {
+                        penSend(if (p != null) pen.up(p.first, p.second) else pen.cancel()); penEnd()
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    penSend(if (p != null) pen.up(p.first, p.second) else pen.cancel())
+                    penTracker.onAllUp(); penEnd()
+                }
+                MotionEvent.ACTION_CANCEL -> { penSend(pen.cancel()); penTracker.onAllUp(); penEnd() }
             }
             return true
         }
 
         override fun onDetachedFromWindow() {
             main.removeCallbacks(longPress)
-            penSend(pen.cancel()); penStroke = false
+            penSend(pen.cancel()); penTracker.reset()
             super.onDetachedFromWindow()
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            if (penStroke || (penOn && e.actionMasked == MotionEvent.ACTION_DOWN && e.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS)) return penTouch(e)
+            val am = e.actionMasked
+            if (penTracker.active) return penTouch(e)
+            if (penOn && (am == MotionEvent.ACTION_DOWN || am == MotionEvent.ACTION_POINTER_DOWN) && e.getToolType(e.actionIndex) == MotionEvent.TOOL_TYPE_STYLUS) {
+                if (penTouch(e) && penTracker.active) return true
+            }
+            // 펜이 끝난 뒤 남은 손바닥의 나머지 이벤트는 클릭·스크롤로 바뀌지 않게 삼킨다.
+            if (!penTracker.fingerMayHandle(am == MotionEvent.ACTION_DOWN, am == MotionEvent.ACTION_UP || am == MotionEvent.ACTION_CANCEL)) return true
             if (e.pointerCount == 1 && (e.actionMasked == MotionEvent.ACTION_DOWN || e.actionMasked == MotionEvent.ACTION_MOVE)) localCursor(e)
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (ScreenViewer.cursorOn) { ScreenViewer.cursor.onLocalEnd(SystemClock.elapsedRealtime()); postInvalidateOnAnimation() }

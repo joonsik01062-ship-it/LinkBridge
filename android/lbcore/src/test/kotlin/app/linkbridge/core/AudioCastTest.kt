@@ -154,6 +154,13 @@ class AudioCastTest {
         assertEquals(dropped.toLong(), q.droppedChunks)
     }
 
+    @Test fun `어떤 한도에서도 쌓인 양이 한도를 넘지 않는다`() {
+        for (limit in listOf(100, 120, 250, 500)) {
+            val q = q(limit)
+            for (i in 1..80) { q.offer(chunk(20, i.toByte())); assertTrue(q.bufferedMs <= limit, "limit=$limit buffered=${q.bufferedMs}") }
+        }
+    }
+
     @Test fun `한도보다 큰 조각 하나도 버리지 않는다`() {
         val q = q(100)
         assertEquals(0, q.offer(chunk(300)))

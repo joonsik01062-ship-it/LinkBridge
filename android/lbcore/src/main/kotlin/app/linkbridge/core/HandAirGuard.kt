@@ -34,9 +34,10 @@ class CamLifecycleModel {
  * 손이 [afterMs] 동안 안 보이면 자동 잠금(옵션). **손이 한 번이라도 보인 뒤에만** 시계를 돈다
  * (켜자마자 손이 아직 없다고 바로 잠기지 않게). 잠그면 다시 손이 보일 때까지 무장 해제.
  */
-class HandIdleLock(var afterMs: Long = 3000L) {
-    private var armed = false
-    private var lastSeen = 0L
+class HandIdleLock(@Volatile var afterMs: Long = 3000L) {
+    // 카메라 분석 스레드(seen)와 주기 점검(shouldLock/reset)이 서로 다른 스레드일 수 있어 @Volatile.
+    @Volatile private var armed = false
+    @Volatile private var lastSeen = 0L
 
     fun reset() { armed = false; lastSeen = 0L }
 

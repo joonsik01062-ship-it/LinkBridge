@@ -73,10 +73,11 @@ class PcmQueue(limitMs: Int, private val nowMs: () -> Long = { System.nanoTime()
 
     private fun ms() = bytes / AudioCastMessages.BYTES_PER_MS
 
-    /** 한도 초과: 목표 수준(+조각 하나)까지 버린다. 한 조각도 못 남기는 일은 없다. */
+    /** 한도 초과: 목표 수준(+조각 하나, 단 한도를 넘지 않게)까지 버린다. 한 조각도 못 남기는 일은 없다(한도보다 큰 조각 하나는 예외). */
     private fun trim(): Int {
         if (ms() <= limitMs) return 0
-        return dropOldestWhile { q.size > 1 && ms() > targetMs + CHUNK_HEADROOM_MS }
+        val keep = minOf(targetMs + CHUNK_HEADROOM_MS, limitMs)
+        return dropOldestWhile { q.size > 1 && ms() > keep }
     }
 
     /** 한도 안에서 오래 쌓여 있으면 1초에 한 조각씩 버려 천천히 따라잡는다. */
@@ -295,19 +296,20 @@ object NightLimit {
 
 /** 조각 번호가 건너뛰면(노트북이 버린 조각·중간에 놓친 조각) 센다. 새 세션이면 [reset]. */
 class SeqTracker {
+    // 연결 읽기 스레드(onSeq/isOld)와 메인 스레드(reset/missing 읽기)가 같이 쓰므로 메서드를 직렬화한다.
     private var last = -1L
 
     /** 지금까지 빠진 조각 수. */
-    var missing: Long = 0
+    @Volatile var missing: Long = 0
         private set
 
-    fun reset() { last = -1; missing = 0 }
+    @Synchronized fun reset() { last = -1; missing = 0 }
 
     /** [seq]가 이미 받은 번호이거나 그보다 앞선 번호(중복·되돌아옴)인가. 이런 조각을 재생하면 소리가 되감긴다. */
-    fun isOld(seq: Long): Boolean = last >= 0 && seq <= last && last - seq < 0x8000_0000L
+    @Synchronized fun isOld(seq: Long): Boolean = last >= 0 && seq <= last && last - seq < 0x8000_0000L
 
     /** 번호 [seq]를 받았다. 이번에 새로 확인된 빠진 조각 수를 돌려준다(이전보다 작거나 같은 번호는 무시). */
-    fun onSeq(seq: Long): Long {
+    @Synchronized fun onSeq(seq: Long): Long {
         val prev = last
         if (prev >= 0 && seq <= prev && prev - seq < 0x8000_0000L) return 0 // 중복·되돌아온 번호
         val gap = if (prev < 0) 0L else ((seq - prev - 1) and 0xFFFF_FFFFL)

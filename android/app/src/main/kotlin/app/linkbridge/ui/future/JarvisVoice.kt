@@ -56,7 +56,7 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     private val flow = JarvisFlow()
     private var pendingBox: WinBox? = null
     private val pending get() = flow.pending
-    private val giveUp = Runnable { finishListening(); show("말소리가 들리지 않았어요. 마이크를 다시 눌러 주세요(또는 아래 버튼).", heard = null, confirm = pending != null) }
+    private val giveUp = Runnable { finishListening(); val ask = pending != null; show(if (ask) "말소리가 들리지 않았어요. 마이크를 다시 눌러 주세요(또는 아래 버튼)." else "말소리가 들리지 않았어요. 마이크를 다시 눌러 주세요.", heard = null, confirm = ask) }
 
     private lateinit var card: LinearLayout
     private lateinit var title: TextView

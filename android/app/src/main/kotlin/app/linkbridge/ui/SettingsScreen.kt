@@ -228,7 +228,7 @@ private fun ScreenPenCard() {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("S펜 호버로 커서 이동", style = MaterialTheme.typography.titleMedium)
-                Text("펜을 화면에 띄우면 노트북 커서가 따라오고, 닿으면 클릭돼요(펜 버튼=오른쪽 클릭). 화면 보기에서만 동작해요.", style = MaterialTheme.typography.bodySmall)
+                Text("펜을 화면에 띄우면 노트북 커서가 따라오고, 닿으면 클릭돼요(펜 버튼=오른쪽 클릭). 화면 보기에서만 동작하고, 화면 보기를 새로 열 때부터 적용돼요.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenPenPrefs.setEnabled(ctx, it) })
         }
@@ -245,7 +245,7 @@ private fun ScreenLockCard() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("조종 중 화면 고정", style = MaterialTheme.typography.titleMedium)
-                    Text("앱 고정 없이도 상단을 눌러도 상태바가 터치를 막지 않게 처리했어요(알림창 스와이프까지 완전히 막지는 못해요). 켜면 앱 고정으로 알림창·뒤로가기도 막아요. 주의: 다른 앱이나 [도구] 탭으로 나갈 수 없고, 폰이 잠긴 것처럼 보여요. 평소에는 꺼 두세요.", style = MaterialTheme.typography.bodySmall)
+                    Text("앱 고정을 쓰지 않아도 상단을 눌렀을 때 상태바가 터치를 막지 않게 해 두었어요(알림창을 내리는 동작까지 완전히 막지는 못해요). 이 항목을 켜면 앱 고정으로 알림창과 뒤로가기도 막아요. 화면 보기를 끝내면 앱 고정도 풀려요. 켜 두면 다른 앱이나 [도구] 탭으로 나갈 수 없고 폰이 잠긴 것처럼 보이니, 평소에는 꺼 두세요.", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = on, onCheckedChange = { on = it; app.linkbridge.link.ScreenLockPrefs.setEnabled(ctx, it) })
             }
@@ -257,11 +257,21 @@ private fun ScreenLockCard() {
 @Composable
 private fun PadValuesCard() {
     val ctx = LocalContext.current
-    // 핸드폰 마우스 화면과 같은 저장소("touchpad"). 화면이 다시 그려질 때마다 읽는다.
+    // 핸드폰 마우스 화면과 같은 저장소("touchpad"). 다른 화면에서 바꾸고 돌아오면(ON_RESUME) 다시 읽는다.
+    var tick by remember { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) tick++ }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs) }
+    }
+    @Suppress("UNUSED_EXPRESSION") tick
     val p = ctx.getSharedPreferences("touchpad", android.content.Context.MODE_PRIVATE)
+    val hasAccel = ctx.getSystemService(android.hardware.SensorManager::class.java)?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) != null
     val speedIdx = p.getInt("speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED)
     val air = if (p.contains("air_speed2")) p.getInt("air_speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED) else speedIdx
-    val tilt = app.linkbridge.core.FtTiltMode.values().getOrNull(p.getInt("ft_tilt", 0))?.label ?: "끔"
+    val tiltLabel = app.linkbridge.core.FtTiltMode.values().getOrNull(p.getInt("ft_tilt", 0))?.label ?: "끔"
+    val tilt = if (hasAccel) tiltLabel else "지원 안 함"
     val swipe = app.linkbridge.core.FtSwipe3Map.values().getOrNull(p.getInt("ft_swipe3", 0))?.label ?: "-"
     val shake = app.linkbridge.core.FtShakeMap.values().getOrNull(p.getInt("ft_shake", 0))?.label ?: "-"
     Card(Modifier.fillMaxWidth()) {

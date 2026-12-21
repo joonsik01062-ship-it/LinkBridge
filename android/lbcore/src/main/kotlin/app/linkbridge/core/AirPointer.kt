@@ -314,3 +314,19 @@ class AirWandEngine {
         return listOf(WandOut.Move(pos), WandOut.Swing(dir, AirActions.forSwing(mode, dir), pos))
     }
 }
+
+/**
+ * 지휘봉이 "쓰는 중"인지 판정한다. 센서는 가만히 들고 있어도 주기적으로 같은(떨리는) 값을 내므로,
+ * 이동 출력이 있다는 것만으로 쓰는 중이라 치면 자동 잠금이 영영 안 걸린다.
+ * 마지막으로 "쓰는 중"이라 알린 위치에서 [threshold](0~10000 단위)보다 더 움직였을 때만 알린다. 휘두르기는 항상 쓰는 중.
+ */
+class WandUseGate(private val threshold: Int = 150) {
+    private var ax = Int.MIN_VALUE; private var ay = 0
+
+    fun moved(nx: Int, ny: Int): Boolean {
+        if (ax == Int.MIN_VALUE || kotlin.math.abs(nx - ax) + kotlin.math.abs(ny - ay) >= threshold) { ax = nx; ay = ny; return true }
+        return false
+    }
+
+    fun reset() { ax = Int.MIN_VALUE }
+}

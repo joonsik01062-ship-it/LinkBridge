@@ -17,7 +17,9 @@ import java.util.WeakHashMap
  */
 object ImmersiveBars {
     /** 바가 나타난 뒤 다시 숨기기까지(터치는 그대로 앱에 전달된다). */
-    const val REHIDE_MS = 1_200L
+    const val REHIDE_MS = 2_800L
+    /** 손가락이 닿아 있으면 다시 숨기기를 이만큼씩 미룬다. */
+    private const val TOUCH_RETRY_MS = 500L
     private val installed: MutableSet<View> = Collections.newSetFromMap(Collections.synchronizedMap(WeakHashMap()))
 
     fun apply(window: Window) {
@@ -32,7 +34,21 @@ object ImmersiveBars {
             decor.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
         if (installed.add(decor)) {
-            val rehide = Runnable { apply(window) }
+            val touching = java.util.concurrent.atomic.AtomicBoolean(false)
+            lateinit var rehide: Runnable
+            rehide = Runnable { if (touching.get()) decor.postDelayed(rehide, TOUCH_RETRY_MS) else apply(window) }
+            // 터치 중에는 재숨김을 미룬다(눌린 채 바가 사라지면 제스처가 끊겨 보인다).
+            window.callback?.let { orig ->
+                window.callback = object : Window.Callback by orig {
+                    override fun dispatchTouchEvent(event: android.view.MotionEvent?): Boolean {
+                        when (event?.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> touching.set(true)
+                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> touching.set(false)
+                        }
+                        return orig.dispatchTouchEvent(event)
+                    }
+                }
+            }
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 decor.setOnApplyWindowInsetsListener { v, insets ->
                     if (insets.isVisible(WindowInsets.Type.systemBars())) { v.removeCallbacks(rehide); v.postDelayed(rehide, REHIDE_MS) }

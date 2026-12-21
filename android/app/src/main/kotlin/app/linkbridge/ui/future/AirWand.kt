@@ -92,6 +92,7 @@ class AirWand(
     private var lastList: LayoutMessages.ListReply? = null
     private var boxes: List<WinBox> = emptyList()
     private var lastPos = AirPos(5000, 5000)
+    private val useGate = app.linkbridge.core.WandUseGate()
     private var target: WinBox? = null
     private val reqTimes = ArrayDeque<Long>()
 
@@ -231,7 +232,7 @@ class AirWand(
 
     private fun start() {
         running = true
-        engine.reset(); gravity.reset()
+        engine.reset(); gravity.reset(); useGate.reset()
         engine.sensitivity = prefs.getInt("ft_sens", 3) // 미래 터치 민감도와 같은 값
         // 회전 센서만 8ms(125Hz)로 부탁한다(200Hz 이하라 HIGH_SAMPLING_RATE_SENSORS 권한 불필요). 시스템이 허용하는 만큼만 온다.
         rot?.let { sm?.registerListener(this, it, ROT_PERIOD_US, 0) }
@@ -286,15 +287,16 @@ class AirWand(
     var onUse: (() -> Unit)? = null
 
     private fun handle(outs: List<WandOut>) {
-        if (outs.isNotEmpty()) onUse?.invoke()
         for (o in outs) when (o) {
             is WandOut.Move -> {
+                // 센서 주기마다 불리는 떨림 수준의 이동은 '쓰는 중'으로 치지 않는다(자동 잠금이 영영 안 걸리지 않게).
+                if (useGate.moved(o.pos.nx, o.pos.ny)) onUse?.invoke()
                 lastPos = o.pos
                 send(listOf(ScreenMessages.pointer("move", o.pos.nx, o.pos.ny)))
                 overlay.setPointer(o.pos.nx, o.pos.ny)
                 updateTarget()
             }
-            is WandOut.Swing -> onSwing(o.dir, o.action, o.pos)
+            is WandOut.Swing -> { onUse?.invoke(); onSwing(o.dir, o.action, o.pos) }
             WandOut.Recentered -> {}
         }
     }

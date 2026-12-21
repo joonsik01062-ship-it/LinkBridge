@@ -77,7 +77,8 @@ object AudioCastPlayer {
     private val received = AtomicLong(0)
 
     private var track: AudioTrack? = null
-    @Volatile private var running = false
+    /** 세션마다 새로 만드는 "재생 중" 표시. 이전 세션의 재생 스레드가 새 세션 값을 읽지 않도록 스레드에 직접 넘긴다. */
+    @Volatile private var runFlag = java.util.concurrent.atomic.AtomicBoolean(false)
     private var writer: Thread? = null
     private var am: AudioManager? = null
     private var focus: AudioFocusRequest? = null
@@ -213,44 +214,46 @@ object AudioCastPlayer {
             wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "linkbridge:audio").apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
         AudioCastService.start(ctx)
-        running = true
+        val alive = java.util.concurrent.atomic.AtomicBoolean(true)
+        runFlag = alive
+        val q = queue
         phase = Phase.ACTIVE
-        writer = Thread({ writeLoop(t) }, "lb-audio-play").also { it.priority = Thread.MAX_PRIORITY; it.start() }
+        writer = Thread({ writeLoop(t, alive, q) }, "lb-audio-play").also { it.priority = Thread.MAX_PRIORITY; it.start() }
         publish(ctx.getString(R.string.audio_playing))
         main.postDelayed(tick, TICK_MS)
     }
 
     // ───────────── 재생 ─────────────
 
-    private fun writeLoop(t: AudioTrack) {
+    private fun writeLoop(t: AudioTrack, alive: java.util.concurrent.atomic.AtomicBoolean, queue: PcmQueue) {
         runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
         val soft = Declicker()
         var wasPlaying = true
         runCatching { t.play() }
-        while (running) {
+        while (alive.get()) {
             val p = gate.playing
             if (p != wasPlaying) {
-                runCatching { if (p) { queue.clear(); soft.reset(); t.play() } else { t.pause(); t.flush(); queue.clear() } }
+                runCatching { if (p) { if (alive.get()) queue.clear(); soft.reset(); t.play() } else { t.pause(); t.flush(); if (alive.get()) queue.clear() } }
                 wasPlaying = p
             }
             if (!p) { try { Thread.sleep(50) } catch (_: InterruptedException) {}; continue }
             val chunk = queue.pollChunk(40)
             if (chunk == null) {
                 // 소리가 끊겼다(채우는 중·소리 없음): 마지막 값을 0까지 내려 "딱" 소리를 막는다. 그 뒤는 AudioTrack이 무음으로 채운다.
-                soft.fadeOut()?.let { tail -> writeAll(t, tail) }
+                soft.fadeOut()?.let { tail -> writeAll(t, tail, alive) }
                 continue
             }
             soft.process(chunk.pcm, chunk.seam)
-            if (!writeAll(t, chunk.pcm)) return
+            if (!writeAll(t, chunk.pcm, alive)) return
         }
     }
 
     /** 끝까지 쓴다. 장치 오류면 소리를 끝내고 false. */
-    private fun writeAll(t: AudioTrack, c: ByteArray): Boolean {
+    private fun writeAll(t: AudioTrack, c: ByteArray, alive: java.util.concurrent.atomic.AtomicBoolean): Boolean {
         var off = 0
-        while (off < c.size && running && gate.playing) {
+        while (off < c.size && alive.get() && gate.playing) {
             val n = runCatching { t.write(c, off, c.size - off, AudioTrack.WRITE_BLOCKING) }.getOrDefault(-1)
-            if (n < 0) { main.post { if (phase != Phase.IDLE) end("소리를 틀다가 문제가 생겨 멈췄어요.", notifyLaptop = true) }; return false }
+            if (n < 0) { if (!alive.get()) return false; main.post { if (alive.get() && phase != Phase.IDLE) end("소리를 틀다가 문제가 생겨 멈췄어요.", notifyLaptop = true) }; return false }
             off += n
         }
         return true
@@ -323,7 +326,7 @@ object AudioCastPlayer {
         if (notifyLaptop && !wasStarting) sendStopToLaptop("user")
         phase = Phase.IDLE
         pendingReq = null
-        running = false
+        runFlag.set(false)
         queue.wake()
         main.removeCallbacks(tick)
         val t = track; val w = writer

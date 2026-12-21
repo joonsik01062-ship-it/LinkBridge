@@ -51,7 +51,7 @@ object ScreenPerf {
         }
     }
 
-    /** 이유별로 30초에 한 번만 안내하게 한다(시각은 단조 시계 ms). 한 번 정상으로 돌아오면([clear]) 다음에 바로 안내한다. */
+    /** 이유별로 30초에 한 번만 안내하게 한다(시각은 단조 시계 ms). 새 화면 보기 세션이 시작될 때([reset]) 기록을 비워 다음에 바로 안내한다(정상으로 돌아왔다고 해서 따로 풀리지는 않는다). */
     class BlockThrottle {
         private val last = HashMap<String, Long>()
 

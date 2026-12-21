@@ -67,6 +67,8 @@ class JarvisCommandTest {
     @Test fun `확인 대답을 읽는다`() {
         for (s in listOf("응", "네", "예 닫아", "확인", "그래", "실행")) assertEquals(true, JarvisCommand.confirmAnswer(s), s)
         for (s in listOf("아니", "아니요", "취소", "그만", "하지마")) assertEquals(false, JarvisCommand.confirmAnswer(s), s)
+        for (s in listOf("응 닫아주세요", "네 해주세요", "그래 실행해주세요", "응 확인해줘")) assertEquals(true, JarvisCommand.confirmAnswer(s), s)
+        for (s in listOf("응 닫지마", "그래 취소해주세요", "네 하지마세요", "응 안 닫아주세요")) assertEquals(false, JarvisCommand.confirmAnswer(s), s) // 부정어 우선
         assertNull(JarvisCommand.confirmAnswer("글쎄"))
         assertNull(JarvisCommand.confirmAnswer(""))
     }

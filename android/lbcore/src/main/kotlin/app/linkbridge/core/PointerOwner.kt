@@ -26,7 +26,13 @@ class PointerOwnerModel {
         val prev = owner
         owner = kind
         if (prev == PointerKind.TOUCH) return Claim(null, null)
-        return Claim(prev, "${kind.label}을(를) 켜서 ${prev.label}을(를) 껐어요 (둘이 동시에 커서를 움직이면 흔들려요)")
+        return Claim(prev, reasonText(kind, prev))
+    }
+
+    /** 조사를 붙이지 않는 안내 문장(받침에 따라 틀리지 않게). 기울기는 끄면 설정에도 꺼짐으로 저장되므로 그 사실을 덧붙인다. */
+    fun reasonText(on: PointerKind, off: PointerKind): String {
+        val base = "커서를 움직이는 기능은 한 번에 하나만 켜져요(둘이 동시에 움직이면 흔들려요). 켠 기능: ${on.label}, 끈 기능: ${off.label}."
+        return if (off == PointerKind.TILT) "$base 기울기 커서는 설정에도 꺼짐으로 저장돼요. 다시 쓰려면 직접 켜 주세요." else base
     }
 
     /** [kind] 가 꺼졌다. 소유자였을 때만 소유를 놓는다(이미 다른 기능에 넘어갔으면 아무 일도 안 한다). */

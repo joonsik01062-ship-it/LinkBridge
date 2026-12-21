@@ -61,7 +61,7 @@ class FxSensors(ctx: Context) : SensorEventListener {
 
     /** 켜진 기능이 필요로 하는 센서만 등록한다(근접·조도는 [needProx]·[needLight] 일 때만). 화면만 열었을 때는 아무것도 등록하지 않는다. */
     fun start(needAccel: Boolean = true, needGyro: Boolean = false, needProx: Boolean = false, needLight: Boolean = false) {
-        runCatching { sm?.unregisterListener(this) } // 근접·조도 마지막 값은 지우지 않는다(다시 켤 때 값이 비어 가림 판정이 풀리는 것을 막음)
+        runCatching { sm?.unregisterListener(this) } // 다시 요청하는 근접·조도의 마지막 값은 새 값이 올 때까지 남긴다(재등록 순간 값이 비어 가림 판정이 풀리는 것을 막음). 요청하지 않은 것과 [stop] 뒤에는 지운다
         wantGyro = needGyro
         if (needAccel) accel?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         if (needGyro) gyro?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
