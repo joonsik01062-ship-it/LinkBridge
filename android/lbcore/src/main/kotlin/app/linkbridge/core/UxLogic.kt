@@ -4,12 +4,15 @@ package app.linkbridge.core
 class BackConfirm(private val windowMs: Long = 2_000L) {
     private var last = Long.MIN_VALUE
     /** true 면 지금 종료해도 된다. false 면 "한 번 더 누르면 종료" 안내를 보인다. */
-    fun shouldExit(now: Long): Boolean {
+    fun shouldExit(now: Long, connected: Boolean = true): Boolean {
+        if (!connected) { last = Long.MIN_VALUE; return true } // 연결 중·화면 대기 중에는 되돌릴 화면이 없으니 바로 끝낸다
         val ok = last != Long.MIN_VALUE && now - last in 0..windowMs
         last = if (ok) Long.MIN_VALUE else now
         return ok
     }
-    companion object { const val HINT = "한 번 더 누르면 종료해요" }
+    /** 링을 닫는 뒤로가기처럼 '종료 의사'가 아닌 눌림 뒤에 시간을 처음으로 돌린다. */
+    fun reset() { last = Long.MIN_VALUE }
+    companion object { const val HINT = "한 번 더 누르면 화면 보기를 끝내요" }
 }
 
 /** 링 소리 항목의 상태별 라벨. 멈춘 상태(전화·이어폰 빠짐)에서 '소리 끄기'로 보이지 않게 한다. */
@@ -54,4 +57,9 @@ class AudioToastGate(private val baseline: String) {
         return out
     }
     companion object { const val USER_OFF = "소리를 껐어요." }
+}
+
+/** 펜 호버와 손가락 끌기가 겹칠 때의 규칙(순수 로직). [fingerMode] 0 이 대기, 그 밖은 손가락 끌기·길게 누름·두 손가락 스크롤 중. */
+object PenGuard {
+    fun hoverAllowed(fingerMode: Int): Boolean = fingerMode == 0
 }

@@ -82,6 +82,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
     private val prefs by lazy { getSharedPreferences("touchpad", Context.MODE_PRIVATE) }
 
+    /** 다른 화면으로 가기 직전: 지금 미래 터치가 켜져 있었는지 기록한다(돌아오면 꺼졌다고 알린다). */
+    private fun markLeaving() { app.linkbridge.ui.DialReturn.futureWasOn = future.enabled }
+    /** 세션을 정말 끝낼 때: 낡은 값이 다음에 '꺼졌어요'로 잘못 보이지 않게 지운다. */
+    private fun endSession() { app.linkbridge.ui.DialReturn.futureWasOn = false; ScreenViewer.stop() }
+    private var accepted = false
+    private var backToast: Toast? = null
+
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,7 +99,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         pad = PadView(this).apply { gain = speeds[speedIdx()]; hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
-            if (::dial.isInitialized) { futureWasOn = future.enabled; app.linkbridge.ui.DialReturn.futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
+            if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
             if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
         }.apply { hapticOn = pad.hapticOn }
         wand = app.linkbridge.ui.future.AirWand(this, prefs, device, { pad.ready && future.enabled && !future.locked },
@@ -151,6 +158,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                 }
                 override fun onOpen(className: String) {
                     setAir(false)
+                    markLeaving()
                     app.linkbridge.ui.DialNav.go(this@TouchpadActivity, main, className, this@TouchpadActivity.device)
                 }
             }
@@ -261,8 +269,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleLefty() { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }
             override fun showHint() = this@TouchpadActivity.showHint(6000)
             override fun showLegend() = dial.showLegend()
-            override fun quit() = ScreenViewer.stop()
-            override fun openCards(page: String) = app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device)
+            override fun quit() = endSession()
+            override fun openCards(page: String) { markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device) }
+            override fun openFx(page: String) { val d = this@TouchpadActivity.device ?: return; markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, app.linkbridge.ui.future.FxActivity.intent(this@TouchpadActivity, d, page), { setAir(false) }, device = d) }
             override fun futureOn() = future.enabled
             override fun toggleFuture() = future.setEnabled(!future.enabled)
             override fun sensLabel() = future.sensitivity.toString()
@@ -302,6 +311,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     /** 자비스 "확대": 홀로그램 화면의 확대 스캔으로 간다(세션을 끝낸 뒤 이동). */
     private fun openZoom(windowId: String) {
         val dev = device ?: return
+        markLeaving()
         app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId), { setAir(false) }, comeBack = false)
     }
 
@@ -338,12 +348,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             Toast.makeText(this, R.string.touchpad_no_control, Toast.LENGTH_LONG).show()
             ScreenViewer.stop(); return
         }
+        accepted = true
         status.visibility = View.GONE
-        showHint(if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
+        // 링 이동에서 돌아온 경우(복귀 안내 토스트가 뜨는 경우)에는 사용법 겹침 안내를 짧게/건너뛴다: 두 안내가 겹쳐 읽히지 않게.
+        val returned = intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false)
+        val offNotice = app.linkbridge.ui.DialReturn.futureOffNotice(returned, future.enabled)
+        if (offNotice) Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
+        else showHint(if (returned) 2500 else if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
         prefs.edit().putBoolean("hint_seen", true).apply()
-        if (app.linkbridge.ui.DialReturn.futureOffNotice(intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false), future.enabled)) {
-            Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
-        }
         pad.ready = true
         wand.refresh()
     }
@@ -397,10 +409,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (dial.handleBack()) return
-        // 링이 닫혀 있을 때 뒤로가기 한 번에 세션이 끝나지 않게: 첫 번째는 안내, 2초 안에 다시 누르면 종료.
-        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime())) ScreenViewer.stop()
-        else android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).show()
+        if (dial.handleBack()) { backConfirm.reset(); return } // 링을 닫는 뒤로가기는 '한 번 더' 시간에 넣지 않는다
+        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 화면 보기 종료.
+        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = accepted)) endSession()
+        else { backToast?.cancel(); backToast = android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     }
     private val backConfirm = app.linkbridge.core.BackConfirm()
 

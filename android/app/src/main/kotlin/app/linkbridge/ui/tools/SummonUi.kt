@@ -74,7 +74,7 @@ fun SummonCard() {
                             if (rep != null && st == "ok") { items.addAll(Summon.items(rep)); msg = if (items.isEmpty()) "찾은 파일이 없어요." else "${items.size}개 찾았어요." } else msg = Summon.easy(st)
                         }
                     }, enabled = !busy && query.isNotBlank()) { Text("찾기") }
-                    OutlinedButton(onClick = { SummonKey.delete(); prefs(ctx).edit().remove("dev").apply(); enrolled = false; items.clear(); msg = "이 폰의 지문 열쇠를 지웠어요. 노트북 앱에서도 등록을 지워 주세요." }, enabled = !busy) { Text("등록 해제") }
+                    ConfirmButton("지문 열쇠 지우기", "지문 열쇠를 지울까요?", "이 폰의 지문 열쇠를 지워요. 다시 쓰려면 새로 등록해야 해요. 노트북 앱의 등록은 따로 지워야 해요.", enabled = !busy, outlined = true) { SummonKey.delete(); prefs(ctx).edit().remove("dev").apply(); enrolled = false; items.clear(); msg = "이 폰의 지문 열쇠를 지웠어요. 노트북 앱에서도 등록을 지워 주세요." }
                 }
                 items.forEach { it0 ->
                     Column(Modifier.fillMaxWidth()) {
@@ -89,7 +89,7 @@ fun SummonCard() {
                                 SummonClient.download(laptop.deviceId, info, { d, n -> msg = "받는 중 $d/$n" }) { data, why ->
                                     busy = false
                                     msg = if (data == null) (if (why == "bad_hash") "받은 파일이 어긋나서 저장하지 않았어요. 다시 해 주세요." else Summon.easy(why))
-                                    else if (SummonClient.save(ctx, info.name, data)) "다운로드\\LinkBridge에 '${Summon.safeName(info.name)}'을 저장했어요." else "저장하지 못했어요."
+                                    else if (SummonClient.save(ctx, info.name, data)) "다운로드\\LinkBridge에 '${Summon.safeName(info.name)}' 파일을 저장했어요." else "저장하지 못했어요."
                                 }
                             }
                         }, enabled = !busy && it0.size <= Summon.MAX_FETCH) { Text(if (it0.size > Summon.MAX_FETCH) "너무 커요(같은 Wi-Fi에서)" else "받기") }

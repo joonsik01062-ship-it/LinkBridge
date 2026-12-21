@@ -275,7 +275,7 @@ class FutureTouch(
     }
 
     private fun updateLegend() {
-        val sens = "미래 민감도 ${engine.sensitivity}/5(링 > 미래 제스처 > [미래 민감도]에서 바꿈)"
+        val sens = "미래 민감도 ${engine.sensitivity}/5(둥근 [기능] 버튼(링) > 미래 제스처 > [미래 민감도]에서 바꿈)"
         legendText.text = "미래 터치 · " + (if (engine.locked) "잠김" else "켜짐") + " · $sens\n\n" +
             "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+= / Ctrl+-)\n" +
             "• 세 손가락 좌우 밀기: " + (if (engine.swipe3 == FtSwipe3Map.HISTORY) "뒤로 / 앞으로 (Alt+←/→)" else "이전 / 다음 탭 (Ctrl+Shift+Tab / Ctrl+Tab)") + "\n" +

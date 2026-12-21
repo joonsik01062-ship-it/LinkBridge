@@ -53,4 +53,20 @@ class LaptopLabelsTest {
         val text = uiText()
         assertTrue("폰 앱의 <b>[조종]" !in text && "폰의 [조종] →" !in text, "폰에 없는 [조종] 경로 안내가 남아 있어요")
     }
+
+    /** 문장 속에 쓴 스위치 이름까지 대조: 폰 소스·문자열의 `[…허용]`·`[…받기]` 같은 대괄호 이름이 실제 노트북 라벨인지 본다. */
+    @Test
+    fun `폰 문장 속 스위치 이름은 상수를 거쳐 노트북 라벨과 같다`() {
+        val kt = File(root(), "android/app/src/main/kotlin/app/linkbridge/ui/tools")
+        val findCard = File(kt, "FindSection.kt").readText()
+        val vault = File(kt, "VaultCard.kt").readText()
+        val uni = File(kt, "UniInputCard.kt").readText()
+        assertTrue("LaptopLabels.FIND" in findCard && "[내 자료 찾기·질문] 스위치" !in findCard)
+        assertTrue("LaptopLabels.VAULT" in vault && "[안전 금고]" !in vault)
+        assertTrue("LaptopLabels.UNI" in uni && "[통합 입력]에서" !in uni)
+        // 노트북 안내가 폰의 실제 이름을 말한다
+        val html = File(uiDir(), "index.html").readText()
+        assertTrue("[노트북 화면 보기]" !in html, "폰에 [노트북 화면 보기] 버튼은 없어요(도구 탭 [화면 열기]·링 [노트북 화면])")
+        assertTrue("도구 탭의 소리 넘겨받기" !in html, "폰의 이름은 [소리 받기]예요")
+    }
 }

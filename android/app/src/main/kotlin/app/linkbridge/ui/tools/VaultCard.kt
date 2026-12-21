@@ -84,7 +84,7 @@ fun VaultCard() {
                 !on -> "꺼져 있어요. 켜면 노트북이 알려 주는 새 버전을 보관해요."
                 capable.isEmpty() -> "같은 Wi-Fi로 직접 연결된 노트북이 없거나, 노트북 앱이 안전 금고를 지원하지 않아요."
                 st == null -> "노트북 상태를 확인하는 중이에요…"
-                !st.enabled -> "노트북 앱에서 [안전 금고] 스위치를 켜 주세요."
+                !st.enabled -> "노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_TOOLS}] 탭의 [${app.linkbridge.ui.LaptopLabels.VAULT}] 스위치를 켜 주세요."
                 !st.ready -> "노트북 앱에서 지킬 폴더를 먼저 골라 주세요."
                 else -> "연결됨 · 노트북 폴더 '${st.folder}' · 지켜보는 파일 ${st.tracked}개 · 이번에 받은 버전 ${VaultClient.received}개" + if (st.store) " · 노트북에도 보관 중" else " · 노트북 보관소를 쓰지 않아요(최신 한 개만 받아요)"
             }

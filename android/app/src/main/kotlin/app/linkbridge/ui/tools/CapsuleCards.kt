@@ -84,7 +84,7 @@ private fun BatonBody(
                         val text = Baton.handover(e, fmt.format(Date(e.atMs)))
                         ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("인수인계", text))
                     }, modifier = Modifier.minTouch()) { Text("인수인계 글 복사") }
-                    TextButton(onClick = { store(saved.filterIndexed { j, _ -> j != i }) }, modifier = Modifier.minTouch()) { Text("지우기") }
+                    ConfirmButton("기록 지우기", "이 인수인계 기록을 지울까요?", "이 폰에 저장된 기록이 사라지고 되돌릴 수 없어요.") { store(saved.filterIndexed { j, _ -> j != i }) }
                 }
             }
         }
@@ -153,7 +153,7 @@ fun CapsuleCard() {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { val r = CapsuleMessages.newReq(); CapsuleClient.send(dev, r, CapsuleMessages.restore(r, c.id)) }, enabled = !CapsuleClient.busy && run?.state != "running" && run?.state != "asking", modifier = Modifier.minTouch()) { Text("복원") }
                 OutlinedButton(onClick = { editId = if (editId == c.id) null else c.id }, modifier = Modifier.minTouch()) { Text(if (editId == c.id) "고치기 닫기" else "단계 고치기") }
-                TextButton(onClick = { val r = CapsuleMessages.newReq(); CapsuleClient.send(dev, r, CapsuleMessages.delete(r, c.id)) }, modifier = Modifier.minTouch()) { Text("지우기") }
+                ConfirmButton("캡슐 지우기", "이 캡슐(${c.name})을 지울까요?", "노트북에 저장된 이 캡슐이 사라지고 되돌릴 수 없어요.") { val r = CapsuleMessages.newReq(); CapsuleClient.send(dev, r, CapsuleMessages.delete(r, c.id)) }
             }
             if (editId == c.id) {
                 c.steps.forEachIndexed { i, st ->

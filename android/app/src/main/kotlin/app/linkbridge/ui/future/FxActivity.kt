@@ -142,7 +142,7 @@ private fun FxScreen(c: FxController, focus: String, device: String, onClose: ()
                 Text(c.modeInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("책상 위 → 터치패드 · 세워 둠 → HUD · 손에 듦 → 허공 그리기 · 주머니/엎어 둠 → 잠금", style = MaterialTheme.typography.bodySmall)
                 var pad by remember { mutableStateOf(c.prefs.autoOpenPad) }
-                Row(verticalAlignment = Alignment.CenterVertically) { Switch(pad, { pad = it; c.prefs.autoOpenPad = it }); Text("  책상에 두면 핸드폰 마우스 자동으로 열기", style = MaterialTheme.typography.bodyMedium) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Switch(pad, { pad = it; c.prefs.autoOpenPad = it }); Text("  책상에 두면 핸드폰 마우스를 자동으로 열기", style = MaterialTheme.typography.bodyMedium) }
                 if (!c.sensors.hasProx) Text("근접 센서가 없어 주머니 판정을 못 해요.", style = MaterialTheme.typography.bodySmall, color = LB.Danger)
             }
             FxCard("휙 보내기 · 당기기", "마우스로는 복사 → 창 전환 → 붙여넣기를 여러 번 해야 하지만, 폰을 노트북 쪽으로 휙 밀면 끝이에요. 몸 쪽으로 당기면 노트북 현재 탭이 폰으로 와요.", c.flingOn, c.sensors.hasAccel, if (c.sensors.hasAccel) "" else "이 폰에는 가속도 센서가 없어요.", { if (it) turnOnFling() else c.setFling(false) }) {

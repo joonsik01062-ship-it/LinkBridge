@@ -41,9 +41,9 @@ import app.linkbridge.link.LinkRuntime
 private const val SCREEN_SWITCH = LaptopLabels.SCREEN
 
 private const val CONTROL_HELP = "• [화면 열기]를 누르면 노트북 화면(또는 터치패드)이 열리고, 화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요.\n" +
-    "• 링 안 — 마우스 쪽(손으로 만져 하는 조작): 마우스 / 키보드·단축키 / 창·화면·웹·글(화면 나누기·창 목록·노트북 화면·웹 조작·글과 명령).\n" +
+    "• 링 안 — 마우스 쪽(손으로 만져 하는 조작): 마우스 / 키보드·단축키 / 창·화면 웹·글(화면 나누기·창 목록·노트북 화면·웹 조작·글과 명령).\n" +
     "• 링 안 — 미래 쪽(센서·카메라·마이크·제스처): 미래 제스처(미래 터치·공중 마우스) / 미래 허공·음성(허공 지휘봉·카메라 손짓·말로 명령) / 미래 도구(자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이·홀로그램 창).\n" +
-    "• 링 안 — 공통: 소리(받기·음량·지연) / 폰 이동(통합 입력·내 폰 보여 주기) / 보기·설정 / 화면 닫기.\n" +
+    "• 링 안 — 공통: 소리(받기·음량·지연) / 폰 이동(통합 입력·내 폰 보여 주기) / 보기·설정 / 화면 보기 종료.\n" +
     "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
@@ -149,7 +149,7 @@ fun FutureTouchGuideCard() {
     val shakes = app.linkbridge.core.FtShakeMap.values()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("미래 터치는 여러 손가락 제스처·기울기·흔들기로 조종하는 미래 모드예요(손가락 커서 이동·속도는 마우스 쪽이에요). 켜는 곳은 핸드폰 마우스 화면의 링(둥근 [기능] 버튼) > [미래] > [제스처] > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
+            Text("미래 터치는 여러 손가락 제스처·기울기·흔들기로 조종하는 미래 모드예요(손가락 커서 이동·속도는 마우스 쪽이에요). 켜는 곳은 핸드폰 마우스 화면의 둥근 [기능] 버튼(링) > 미래 제스처 > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
             Text("미래 민감도 (1 낮음 ~ 5 높음, 커서 속도와는 별개)", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (v in 1..5) androidx.compose.material3.FilterChip(selected = sens == v, onClick = { sens = v; prefs.edit().putInt("ft_sens", v).apply() }, label = { Text("$v") }, modifier = Modifier.minTouch())

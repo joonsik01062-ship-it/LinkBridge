@@ -141,7 +141,7 @@ private fun LiveColorDialog(onClose: () -> Unit) {
                             val t = target ?: return@Button; busy = true; msg = null
                             sendQuickText(t, QuickMessages.Kind.CLIP_TEXT, c.hex()) { _, m -> busy = false; msg = m }
                         }, enabled = !busy && target?.clip == true, modifier = Modifier.minTouch()) { Text("노트북 클립보드로") }
-                        OutlinedButton(onClick = { copyToPhoneClipboard(ctx, c.hex()); msg = "폰 클립보드에 ${c.hex()}를 넣었어요." }, modifier = Modifier.minTouch()) { Text("폰에 복사") }
+                        OutlinedButton(onClick = { copyToPhoneClipboard(ctx, c.hex()); msg = "폰 클립보드에 ${c.hex()} 값을 넣었어요." }, modifier = Modifier.minTouch()) { Text("폰에 복사") }
                         OutlinedButton(onClick = {
                             palette.remove(c.hex()); palette.add(0, c.hex()); while (palette.size > 12) palette.removeAt(palette.size - 1)
                             PaletteStore.save(ctx, palette); msg = "팔레트에 담았어요."
