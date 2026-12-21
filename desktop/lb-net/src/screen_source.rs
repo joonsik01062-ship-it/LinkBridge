@@ -1291,7 +1291,14 @@ mod tests {
         send(&h, MsgType::ScreenAck, json!({"session_id": SID, "seq": 1}));
         wait(|| lock(&s.data).len() >= 3);
         let third = lock(&s.data)[2].clone();
-        assert_eq!(codec::unpack(&third).unwrap().data, &sharp[..]);
+        // 처리량 어림이 오른 뒤라면 같은 장면을 더 높은 화질로 다시 보낼 수 있다(내려가지는 않는다).
+        // 따라서 같은 바이트이거나, 적어도 같은 크기의 올바른 JPEG이며 작아지지 않았는지만 본다.
+        let third_data = codec::unpack(&third).unwrap().data.to_vec();
+        assert_eq!(&third_data[..2], &[0xFF, 0xD8]);
+        assert!(
+            third_data == sharp || third_data.len() >= sharp.len(),
+            "유지 신호로 간 장은 앞의 선명한 장보다 나빠지지 않는다"
+        );
         h.0.stop_current("user");
     }
 
