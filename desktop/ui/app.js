@@ -747,19 +747,29 @@
   }
   $("web-switch").addEventListener("change", async (e) => {
     if (e.target.checked && !confirm("켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요.\n쓰지 않을 때는 꺼 두세요.\n\n켤까요?")) { e.target.checked = false; return; }
+    clearCdpErr();
     try { await invoke("web_set_enabled", { enabled: e.target.checked }); } catch (err) { lbSwitchFail(e.target, err); }
     refreshWeb();
   });
-  $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); $("web-cdp-msg").dataset.err = ""; } catch (err) { $("web-cdp-msg").dataset.err = "1"; $("web-cdp-msg").textContent = String(err); } setTimeout(refreshWeb, 1500); });
+  // 전용 창 오류 문구: 스위치를 바꾸거나 일정 시간(12초)이 지나면 지운다(오류 표시가 영영 남아 안내를 가리지 않게).
+  let cdpErrTimer = 0;
+  function clearCdpErr() { clearTimeout(cdpErrTimer); const m = $("web-cdp-msg"); if (m.dataset.err) { m.dataset.err = ""; m.textContent = ""; } }
+  function setCdpErr(err) {
+    const m = $("web-cdp-msg");
+    clearTimeout(cdpErrTimer);
+    m.dataset.err = "1"; m.textContent = String(err);
+    cdpErrTimer = setTimeout(() => { clearCdpErr(); refreshWeb(); }, 12000);
+  }
+  $("web-cdp-start").addEventListener("click", async () => { try { await invoke("web_cdp_start"); clearCdpErr(); } catch (err) { setCdpErr(err); } setTimeout(refreshWeb, 1500); });
   let cdpShown = false;
   $("web-cdp-show").addEventListener("click", async () => {
     try {
       await invoke("web_cdp_show", { visible: !cdpShown });
       cdpShown = await invoke("web_cdp_window_visible");
       $("web-cdp-show").textContent = cdpShown ? "전용 창 숨기기" : "전용 창 보이기";
-    } catch (err) { $("web-cdp-msg").dataset.err = "1"; $("web-cdp-msg").textContent = String(err); }
+    } catch (err) { setCdpErr(err); }
   });
-  $("web-cdp-stop").addEventListener("click", async () => { try { await invoke("web_cdp_stop"); } catch (_) {} refreshWeb(); });
+  $("web-cdp-stop").addEventListener("click", async () => { clearCdpErr(); try { await invoke("web_cdp_stop"); } catch (_) {} refreshWeb(); });
   async function installHelper(b) {
     const m = $("web-install-msg");
     m.textContent = "확장 파일을 준비하는 중…";

@@ -84,6 +84,8 @@ pub struct OsBackend {
     input: Mutex<lb_os::held::InputTracker>,
     /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
     fg_checked_ms: std::sync::atomic::AtomicU64,
+    /// 지금 세션이 화면 보기(영상 있음)인가. 영상 없는 세션(핸드폰 마우스)은 가두기를 적용하지 않는다(`open` 이 켜고 `begin_input` 이 끈다).
+    video: std::sync::atomic::AtomicBool,
 }
 
 /// 폰 마우스를 '화면을 보내는 모니터' 안에 가둘지(기본 켜짐). 끄면 가상 데스크톱 전체(여러 모니터)를 오간다.
@@ -104,6 +106,7 @@ impl OsBackend {
             mon: Mutex::new((0, 0, 0, 0)),
             input: Mutex::new(lb_os::held::InputTracker::new()),
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
+            video: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -144,6 +147,7 @@ impl Backend for OsBackend {
         if let Ok(mut m) = self.mon.lock() {
             *m = (s.left, s.top, s.right - s.left, s.bottom - s.top);
         }
+        self.video.store(true, std::sync::atomic::Ordering::Relaxed);
         Ok((Box::new(WinGrab(cap, lb_os::power::boost())), 1))
     }
 
@@ -164,6 +168,9 @@ impl Backend for OsBackend {
     }
 
     fn begin_input(&self) {
+        // 영상 없는 세션: 상대 이동을 모니터에 가두지 않는다(전에는 가상 데스크톱 전체). 절대 좌표(ptr)용 mon 은 아래에서 유지한다.
+        self.video
+            .store(false, std::sync::atomic::Ordering::Relaxed);
         // 영상 없는 세션(핸드폰 마우스·지휘봉)은 open()을 안 부른다: 좌표계(모니터)를 여기서 '새로' 읽는다
         // (앞 세션이 남긴 낡은 영역을 쓰지 않게 비우고 다시 probe).
         if let Ok(mut m) = self.mon.lock() {
@@ -218,6 +225,8 @@ impl Backend for OsBackend {
             Some("ptr" | "rel" | "btn" | "click" | "scroll" | "key" | "text")
         ) {
             self.sample_foreground();
+            // 캡처기가 '입력이 있었나'를 알도록(DXGI 조용한 정지 보험).
+            lb_os::capwatch::mark_input(lb_os::grab::now_ms());
         }
         match kind {
             Some("ptr") => {
@@ -241,8 +250,10 @@ impl Backend for OsBackend {
                 };
                 let (dx, dy) = (d("dx"), d("dy"));
                 if dx != 0 || dy != 0 {
-                    // 폰이 보는 모니터 안에 가둔다(설정으로 끄면 가상 데스크톱 전체). 폰 커서 위치(normalize_cursor)가 모니터 밖을 못 나타내기 때문이다.
-                    let area = Some(lb_os::held::move_area(mon, virt, confine()));
+                    // 화면 보기 세션만 폰이 보는 모니터 안에 가둔다(설정으로 끄면 가상 데스크톱 전체). 폰 커서 위치(normalize_cursor)가 모니터 밖을 못 나타내기 때문이다.
+                    // 영상 없는 세션(핸드폰 마우스)은 늘 가상 데스크톱 전체.
+                    let video = self.video.load(std::sync::atomic::Ordering::Relaxed);
+                    let area = Some(lb_os::held::move_area(mon, virt, confine() && video));
                     // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
                     let dragging = self.input.lock().map(|t| t.left_down()).unwrap_or(false);
                     let ok = if dragging {
@@ -383,7 +394,8 @@ impl OsBackend {
             return;
         }
         self.fg_checked_ms.store(now, Relaxed);
-        let elevated = lb_os::grab::foreground_is_elevated();
+        // 읽지 못함(None)은 '관리자'로 알리지 않는다(오탐 방지).
+        let elevated = lb_os::grab::foreground_elevation();
         if let Ok(mut t) = self.input.lock() {
             t.note_foreground(elevated, now);
         }
@@ -415,7 +427,7 @@ impl OsBackend {
 #[cfg(not(windows))]
 impl Backend for OsBackend {
     fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
-        let _ = (&self.mon, &self.input, &self.fg_checked_ms);
+        let _ = (&self.mon, &self.input, &self.fg_checked_ms, &self.video);
         Err("이 컴퓨터(맥)에서는 아직 화면 공유를 지원하지 않아요.".into())
     }
     fn can_inject(&self) -> bool {

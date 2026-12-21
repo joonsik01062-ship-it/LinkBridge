@@ -407,7 +407,6 @@ pub struct Capturer {
     dxgi: Option<crate::dxgi::DxgiCapturer>,
     /// 새 화면이 안 올 때 GDI로 강제 한 장을 찍을 때를 정한다(첫 장 반복 시도·정지 후 재확인; 순수 로직은 [`crate::capwatch`]).
     watch: crate::capwatch::CaptureWatch,
-    t0: std::time::Instant,
     failures: u32,
 }
 
@@ -430,14 +429,14 @@ impl Capturer {
             area,
             gdi,
             dxgi,
-            watch: crate::capwatch::CaptureWatch::new(0),
-            t0: std::time::Instant::now(),
+            watch: crate::capwatch::CaptureWatch::new(crate::grab::now_ms()),
             failures: 0,
         })
     }
 
     fn now_ms(&self) -> u64 {
-        self.t0.elapsed().as_millis() as u64
+        // 입력 시각(`capwatch::mark_input`)과 같은 시계(`grab::now_ms`)를 쓴다.
+        crate::grab::now_ms()
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -489,22 +488,32 @@ impl Capturer {
                         return Grab::New(v);
                     }
                 }
+                // 받은 뒤 DXGI가 오류 없이 조용히 멈춘 경우의 가벼운 보험: 오래 새 장이 없는데 그 뒤 입력이 있었으면 복제를 한 번 다시 만든다
+                // (최소 간격·늘어나는 간격은 `capwatch`). 기존 `Failed` 경로를 그대로 탄다(실패 횟수를 올려).
+                let input = crate::capwatch::last_input();
+                if self.watch.should_recover(now, input) {
+                    self.failures = self.failures.max(1);
+                    return self.on_failed(now);
+                }
                 Grab::Unchanged
             }
-            Grab::Failed => {
-                self.failures += 1;
-                // 화면 전환·잠금 등으로 복제가 끊겼다: 다시 만들어 보고, 안 되면 GDI로 물러난다.
-                if self.failures >= 2 {
-                    self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
-                    self.watch.reset(now);
-                    if self.dxgi.is_none() {
-                        return self.gdi.grab().map_or(Grab::Failed, Grab::New);
-                    }
-                    self.failures = 0;
-                }
-                Grab::Failed
-            }
+            Grab::Failed => self.on_failed(now),
         }
+    }
+
+    /// DXGI 실패 처리: 연달아 실패하면 복제를 다시 만들어 보고, 안 되면 GDI로 물러난다.
+    fn on_failed(&mut self, now: u64) -> Grab {
+        self.failures += 1;
+        // 화면 전환·잠금 등으로 복제가 끊겼다: 다시 만들어 보고, 안 되면 GDI로 물러난다.
+        if self.failures >= 2 {
+            self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
+            self.watch.reset(now);
+            if self.dxgi.is_none() {
+                return self.gdi.grab().map_or(Grab::Failed, Grab::New);
+            }
+            self.failures = 0;
+        }
+        Grab::Failed
     }
 }
 
