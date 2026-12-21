@@ -360,8 +360,7 @@ fn edge_dwell_grabs_sends_focus_and_forwards_inputs_then_phone_returns() {
     assert_eq!(ev[2], json!({"k":"key","code":"KeyG","a":"down"}));
     // 임대 갱신이 폰 하트비트가 있는 동안 계속된다
     let n0 = r.os.renews.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(350));
-    assert!(r.os.renews.load(Ordering::SeqCst) > n0);
+    assert!(wait(|| r.os.renews.load(Ordering::SeqCst) > n0));
     // 폰이 돌아가라고 한다 → 해제 + 노트북 커서를 맞는 높이에 놓는다
     r.phone(MsgType::UniFocus, json!({"to": "local", "pos": 2500}));
     assert!(wait(|| r.phase() == "armed"));
