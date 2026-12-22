@@ -150,6 +150,10 @@ impl Backend for OsBackend {
             *m = (s.left, s.top, s.right - s.left, s.bottom - s.top);
         }
         self.video.store(true, std::sync::atomic::Ordering::Relaxed);
+        CAPTURE_SIZE.store(
+            ((s.right - s.left).max(0) as u64) << 32 | (s.bottom - s.top).max(0) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         Ok((Box::new(WinGrab(cap, lb_os::power::boost())), 1))
     }
 
@@ -520,6 +524,9 @@ pub fn screen_stop(app: tauri::State<PairApp>) {
     app.screen.stop_current("user");
 }
 
+/// 마지막으로 캡처한 노트북 화면 크기(위 32비트 너비, 아래 32비트 높이; 0 = 아직 없음). 화질은 이보다 커질 수 없다.
+static CAPTURE_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 static DIAG: std::sync::Mutex<lb_os::held::InputDiag> =
     std::sync::Mutex::new(lb_os::held::InputDiag::new());
 
@@ -540,7 +547,13 @@ fn diag_now() -> u64 {
 /// 폰 입력이 노트북에서 어떻게 됐는지 한 줄(설정 화면 아래에 보여 준다).
 #[tauri::command]
 pub fn screen_input_diag() -> String {
-    DIAG.lock().map(|d| d.line(diag_now())).unwrap_or_default()
+    let line = DIAG.lock().map(|d| d.line(diag_now())).unwrap_or_default();
+    let v = CAPTURE_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    if v == 0 {
+        line
+    } else {
+        format!("{line} · 노트북 화면 {}×{}", v >> 32, v & 0xffff_ffff)
+    }
 }
 
 /// 폰 마우스를 화면 보내는 모니터 안에 가두는 설정(기본 켜짐).

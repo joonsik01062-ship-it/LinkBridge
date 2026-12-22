@@ -11,8 +11,6 @@ pub const STILL_MS: u64 = 120;
 /// 세션 시작 후 이 시간(ms) 동안은 멎음 판정을 짧게 해 첫 선명한 장이 빨리 가게 한다('초반 정지 사진' 완화).
 pub const STARTUP_MS: u64 = 3_000;
 pub const STARTUP_STILL_MS: u64 = 40;
-/// 첫 장의 해상도(%): 작게 빨리 보내고 곧바로 선명한 장이 뒤따른다.
-pub const FIRST_PCT: u32 = 50;
 
 /// 세션 시작 후 `since_start_ms`일 때 '멎었다'고 볼 변화 없음 시간(ms).
 pub fn still_ms(since_start_ms: u64) -> u64 {
@@ -88,9 +86,9 @@ impl Quality {
             Quality::Fast => Params {
                 q_move: 76,
                 q_slow: 80,
-                target: 40_000,
+                target: 90_000,
                 q_still: 86,
-                still_limit: 200_000,
+                still_limit: 450_000,
                 max_w: 1920,
                 max_h: 1080,
                 move_chroma: Chroma::C420,
@@ -98,21 +96,21 @@ impl Quality {
             Quality::Balanced => Params {
                 q_move: 80,
                 q_slow: 86,
-                target: 60_000,
+                target: 170_000,
                 q_still: 91,
-                still_limit: 320_000,
-                max_w: 1920,
-                max_h: 1080,
+                still_limit: 700_000,
+                max_w: 2560,
+                max_h: 1440,
                 move_chroma: Chroma::C420,
             },
             Quality::Sharp => Params {
                 q_move: 84,
                 q_slow: 90,
-                target: 100_000,
+                target: 300_000,
                 q_still: 95,
-                still_limit: 600_000,
-                max_w: 2560,
-                max_h: 1440,
+                still_limit: 950_000,
+                max_w: 3840,
+                max_h: 2160,
                 move_chroma: Chroma::C420,
             },
         }
@@ -123,6 +121,9 @@ impl Quality {
 pub fn write_ms(bytes: usize, mbps: u32) -> f64 {
     bytes as f64 * 8.0 / (f64::from(mbps.max(1)) * 1000.0)
 }
+
+/// 자동 조절이 내려갈 수 있는 가장 낮은 JPEG 화질(이보다 낮으면 글자를 못 읽는다). 해상도는 줄이지 않는다.
+pub const Q_FLOOR: u8 = 55;
 
 /// 움직이는 장의 화질 자동 조절 한 걸음: 목표보다 25% 넘게 크면 **크기 비율만큼 한꺼번에** 내리고(8·14·20), 절반 밑이면 조금 올린다.
 /// 한 장이 목표의 몇 배인 순간(창을 끌 때 등)에 몇 장을 더 큰 채로 보내 커서·조작 응답을 막지 않게 한다.
@@ -135,7 +136,7 @@ pub fn adapt_quality(q: u8, len: usize, target: usize, q_max: u8) -> u8 {
         } else {
             8
         };
-        q.saturating_sub(drop).max(30)
+        q.saturating_sub(drop).max(Q_FLOOR)
     } else if len < target / 2 && q < q_max {
         (q + 2).min(q_max)
     } else {
@@ -191,14 +192,11 @@ mod tests {
         assert!(f.q_move < b.q_move && b.q_move < s.q_move);
         assert!(f.target < b.target && b.target < s.target);
         assert!(f.q_still < b.q_still && b.q_still < s.q_still);
-        // 움직이는 중 한 장은 실효 20Mbps에서 40ms 안에 나가야 한다(커서·조작 응답이 그 뒤에서 기다리는 시간의 상한).
+        // 한 장 크기 상한: 실효 100Mbps(흔한 5GHz 와이파이)에서 움직이는 장 25ms, 선명한 장 80ms 안.
         for p in [f, b, s] {
-            assert!(write_ms(p.target, 20) <= 40.0, "{} bytes", p.target);
+            assert!(write_ms(p.target, 100) <= 25.0, "{} bytes", p.target);
+            assert!(write_ms(p.still_limit, 100) <= 80.0);
         }
-        // 균형(기본값)은 더 엄격하게 25ms 안.
-        assert!(write_ms(b.target, 20) <= 25.0);
-        // 멎은 뒤 선명한 한 장도 20Mbps에서 0.2초(균형 기준)를 넘기지 않는다.
-        assert!(write_ms(b.still_limit, 20) <= 200.0);
         for p in [f, b, s] {
             assert!(p.q_move <= p.q_slow && p.q_slow < p.q_still);
             assert!(p.target < p.still_limit);
@@ -215,7 +213,7 @@ mod tests {
         assert_eq!(adapt_quality(80, 80_000, t, 80), 72);
         assert_eq!(adapt_quality(80, 130_000, t, 80), 66);
         assert_eq!(adapt_quality(80, 400_000, t, 80), 60);
-        assert_eq!(adapt_quality(35, 400_000, t, 80), 30); // 바닥
+        assert_eq!(adapt_quality(60, 400_000, t, 80), Q_FLOOR); // 바닥
         assert_eq!(adapt_quality(70, 20_000, t, 80), 72);
         assert_eq!(adapt_quality(79, 20_000, t, 80), 80); // 상한 넘지 않음
         assert_eq!(adapt_quality(80, 20_000, t, 80), 80);
@@ -226,7 +224,7 @@ mod tests {
         assert_eq!(still_ms(0), STARTUP_STILL_MS);
         assert_eq!(still_ms(STARTUP_MS - 1), STARTUP_STILL_MS);
         assert_eq!(still_ms(STARTUP_MS), STILL_MS);
-        const { assert!(STARTUP_STILL_MS < STILL_MS && FIRST_PCT < 100 && FIRST_PCT >= 25) };
+        const { assert!(STARTUP_STILL_MS < STILL_MS) };
     }
 
     #[test]

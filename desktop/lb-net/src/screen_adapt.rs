@@ -117,7 +117,7 @@ impl LinkBudget {
         let mut p = base;
         p.target = ((base.target as f64) * ms) as usize;
         p.still_limit =
-            (((base.still_limit as f64) * ss) as usize).min(crate::screen_codec::MAX_BODY - 4096);
+            (((base.still_limit as f64) * ss) as usize).min(crate::screen_codec::MAX_BODY - 8192);
         let bump = if ms >= 1.5 {
             4
         } else if ms >= 1.2 {

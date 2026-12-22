@@ -128,7 +128,7 @@ class ScreenMessagesTest {
         assertEquals("sharp", ScreenQuality.normalize("sharp"))
         assertEquals(listOf("빠르게", "균형", "선명하게"), ScreenQuality.ids.map { ScreenQuality.label(it) })
         assertTrue(ScreenQuality.ids.all { ScreenQuality.hint(it).isNotBlank() })
-        assertEquals(1920 to 1080, ScreenQuality.maxSize("balanced"))
+        assertEquals(2560 to 1440, ScreenQuality.maxSize("balanced"))
         assertTrue(ScreenQuality.maxSize("sharp").first > ScreenQuality.maxSize("fast").first)
     }
 }

@@ -813,16 +813,9 @@ impl ScreenSourceService {
                     }
                 };
                 let force = matches!(mode, Mode::Sharp | Mode::Keepalive);
-                // 새로 읽은 장은 줄일 해상도(%)로, 되보내기·선명한 장은 100%로 만든다.
-                // 첫 장은 작은 해상도로 빨리 보내고(빠른 시작), 곧바로 선명한 장이 뒤따른다(`still_ms`).
-                let use_pct = if force {
-                    100
-                } else if gen == 1 {
-                    // 첫 장은 빨리 보내려 줄이되, 이미 더 작게 정해진 해상도(pct)보다 키우지는 않는다.
-                    pct.min(screen_quality::FIRST_PCT)
-                } else {
-                    pct
-                };
+                // 해상도는 줄이지 않는다(사용자 요구: 1080p 이상). 크기는 JPEG 화질([`screen_quality::Q_FLOOR`] 이상)과 장수(수신확인)로 맞춘다.
+                let _ = (force, pct);
+                let use_pct = 100u32;
                 let (dw, dh) = if use_pct >= 100 {
                     dst
                 } else {
@@ -2194,7 +2187,7 @@ mod tests {
     }
 
     #[test]
-    fn first_frame_is_small_and_fast_then_a_sharp_full_size_frame_follows() {
+    fn first_frames_keep_full_resolution() {
         let b = Arc::new(StaticBackend {
             send_first: true,
             injected: Mutex::new(vec![]),
@@ -2211,13 +2204,10 @@ mod tests {
         let second = codec::unpack(&d[1]).unwrap();
         assert_eq!(
             jpeg_dims(first.data),
-            Some((960, 540)),
-            "첫 장은 절반 해상도"
+            Some((1920, 1080)),
+            "첫 장부터 줄이지 않는다"
         );
-        // 두 번째 장의 정확한 크기·시점은 가정하지 않는다(백엔드·화질 단계에 따라 달라질 수 있다): 첫 장보다 더 크고 요청 한도 안이면 된다.
-        let (sw, sh) = jpeg_dims(second.data).expect("두 번째 장도 JPEG");
-        assert!(sw > 960 && sh > 540, "곧바로 더 선명한 장: {sw}x{sh}");
-        assert!(sw <= 1920 && sh <= 1080, "요청 한도 안: {sw}x{sh}");
+        assert_eq!(jpeg_dims(second.data), Some((1920, 1080)));
         // (시간 상한은 걸지 않는다: 디버그 빌드의 1080p 4:4:4 압축은 수 초까지 걸린다. 시작 구간의 40ms 멎음 규칙은 `screen_quality` 시험이 맡는다.)
         h.0.stop_current("user");
     }

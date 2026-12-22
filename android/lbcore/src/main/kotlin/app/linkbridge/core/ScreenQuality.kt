@@ -28,7 +28,8 @@ object ScreenQuality {
 
     /** 이 단계에서 요청하는 최대 해상도(노트북 화면이 더 작으면 그 크기). */
     fun maxSize(id: String): Pair<Int, Int> = when (normalize(id)) {
-        SHARP -> 2560 to 1440
-        else -> 1920 to 1080
+        FAST -> 1920 to 1080
+        SHARP -> 3840 to 2160
+        else -> 2560 to 1440
     }
 }
