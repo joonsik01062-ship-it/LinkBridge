@@ -44,6 +44,12 @@ impl FrameHandler for Multi {
 pub struct EngineSink(pub AppHandle);
 
 impl Sink for EngineSink {
+    fn audio_active(&self) -> bool {
+        self.0
+            .try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.audio_active())
+    }
     fn send_ctl(&self, device_id: &str, t: MsgType, m: Message) -> bool {
         self.0
             .try_state::<PairApp>()
@@ -140,8 +146,43 @@ impl Grabber for WinGrab {
     }
 }
 
+/// `lb-os`의 H.264 인코더를 `lb-net`이 쓰는 모양으로 감싼다.
+#[cfg(windows)]
+struct WinEncoder(lb_os::h264::H264Encoder);
+
+#[cfg(windows)]
+impl lb_net::screen_source::VideoEncoder for WinEncoder {
+    fn encode(
+        &mut self,
+        nv12: &[u8],
+        pts_us: u64,
+        force_key: bool,
+    ) -> Result<Vec<lb_net::screen_source::VideoUnit>, String> {
+        Ok(self
+            .0
+            .encode(nv12, pts_us, force_key)?
+            .into_iter()
+            .map(|u| lb_net::screen_source::VideoUnit {
+                data: u.data,
+                key: u.key,
+            })
+            .collect())
+    }
+}
+
 #[cfg(windows)]
 impl Backend for OsBackend {
+    fn video_encoder(
+        &self,
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate: u32,
+    ) -> Result<Box<dyn lb_net::screen_source::VideoEncoder>, String> {
+        let e = lb_os::h264::H264Encoder::new(w, h, fps, bitrate)?;
+        Ok(Box::new(WinEncoder(e)))
+    }
+
     fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
         let p = lb_os::probe().ok_or("화면 정보를 읽지 못했어요.")?;
         let cap = lb_os::Capturer::new(p.screen).ok_or("화면 캡처를 시작하지 못했어요.")?;

@@ -61,7 +61,7 @@ pub fn scale_to_rgb(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
 }
 
 /// [`scale_to_rgb`]의 부드러운 판(멎은 선명한 한 장용): 줄일 때 가까운 네 픽셀을 섞어(쌍선형) 글자 가장자리가 들쭉날쭉하지 않게 한다.
-/// 같은 크기(`dw == w`)이면 [`scale_to_rgb`]와 같다. 한 장에 수십 ms 걸릴 수 있어 움직이는 장에는 쓰지 않는다.
+/// 같은 크기(`dw == w`)이면 [`scale_to_rgb`]와 같다. 줄일 때는 여러 스레드로 나눠 계산한다.
 pub fn scale_to_rgb_smooth(
     bgra: &[u8],
     w: u32,
@@ -85,22 +85,116 @@ pub fn scale_to_rgb_smooth(
             (x0 * 4, x1 * 4, (f & 255) as u32)
         })
         .collect();
-    for y in 0..dhu {
-        let f = (((y as u64 * 2 + 1) * h as u64 * 128) / dh as u64).saturating_sub(128);
-        let y0 = ((f >> 8) as usize).min(hu - 1);
-        let y1 = (y0 + 1).min(hu - 1);
-        let wy = (f & 255) as u32;
+    // 큰 화면은 가로 띠로 나눠 최대 4개 스레드가 동시에 줄인다(움직이는 장에도 쓸 수 있게).
+    let bands = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 4);
+    let per = dhu.div_ceil(bands).max(1);
+    std::thread::scope(|sc| {
+        for (band, chunk) in out.chunks_mut(per * dwu * 3).enumerate() {
+            let xs = &xs;
+            sc.spawn(move || {
+                for (i, orow) in chunk.chunks_mut(dwu * 3).enumerate() {
+                    let y = band * per + i;
+                    let f = (((y as u64 * 2 + 1) * h as u64 * 128) / dh as u64).saturating_sub(128);
+                    let y0 = ((f >> 8) as usize).min(hu - 1);
+                    let y1 = (y0 + 1).min(hu - 1);
+                    let wy = (f & 255) as u32;
+                    let (r0, r1) = (&bgra[y0 * stride..], &bgra[y1 * stride..]);
+                    for (x, &(a, b, wx)) in xs.iter().enumerate() {
+                        let o = x * 3;
+                        for (c, oc) in [(2usize, 0usize), (1, 1), (0, 2)] {
+                            let top = r0[a + c] as u32 * (256 - wx) + r0[b + c] as u32 * wx;
+                            let bot = r1[a + c] as u32 * (256 - wx) + r1[b + c] as u32 * wx;
+                            orow[o + oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as u8;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    out
+}
+
+/// BGRA 화면을 `dw` x `dh`(짝수)의 NV12(BT.709 제한 범위: Y 면 다음에 U·V가 번갈아 오는 면)로 바꾼다. H.264 인코더 입력이다.
+/// 크기가 다르면 가까운 네 픽셀을 섞어 줄인다(글자가 들쭉날쭉하지 않게). 큰 화면은 가로 띠로 나눠 최대 4개 스레드가 동시에 바꾼다.
+pub fn bgra_to_nv12(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32) -> Vec<u8> {
+    let (dwu, dhu) = (dw as usize & !1, dh as usize & !1);
+    let (wu, hu) = (w as usize, h as usize);
+    let mut out = vec![0u8; dwu * dhu * 3 / 2];
+    if dwu == 0 || dhu == 0 || wu == 0 || hu == 0 {
+        return out;
+    }
+    let pos = |i: usize, src: usize, dst: usize| -> (usize, usize, u32) {
+        if src == dst {
+            return (i, i, 0);
+        }
+        let f = (((i as u64 * 2 + 1) * src as u64 * 128) / dst as u64).saturating_sub(128);
+        let a = ((f >> 8) as usize).min(src - 1);
+        (a, (a + 1).min(src - 1), (f & 255) as u32)
+    };
+    let xs: Vec<(usize, usize, u32)> = (0..dwu).map(|x| pos(x, wu, dwu)).collect();
+    let direct = wu == dwu && hu == dhu;
+    // 출력 한 줄의 (R, G, B)를 채운다.
+    let fill = |y: usize, row: &mut [[i32; 3]]| {
+        if direct {
+            let src = &bgra[y * stride..y * stride + wu * 4];
+            for (d, s) in row.iter_mut().zip(src.chunks_exact(4)) {
+                *d = [s[2] as i32, s[1] as i32, s[0] as i32];
+            }
+            return;
+        }
+        let (y0, y1, wy) = pos(y, hu, dhu);
         let (r0, r1) = (&bgra[y0 * stride..], &bgra[y1 * stride..]);
-        let orow = &mut out[y * dwu * 3..(y + 1) * dwu * 3];
-        for (x, &(a, b, wx)) in xs.iter().enumerate() {
-            let o = x * 3;
+        for (d, &(a, b, wx)) in row.iter_mut().zip(&xs) {
+            let (a, b) = (a * 4, b * 4);
             for (c, oc) in [(2usize, 0usize), (1, 1), (0, 2)] {
                 let top = r0[a + c] as u32 * (256 - wx) + r0[b + c] as u32 * wx;
                 let bot = r1[a + c] as u32 * (256 - wx) + r1[b + c] as u32 * wx;
-                orow[o + oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as u8;
+                d[oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as i32;
             }
         }
-    }
+    };
+    let bands = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .clamp(1, 4);
+    let pairs = dhu / 2;
+    let per = pairs.div_ceil(bands).max(1);
+    let (ys, uvs) = out.split_at_mut(dwu * dhu);
+    std::thread::scope(|sc| {
+        for (band, (yb, uvb)) in ys
+            .chunks_mut(per * 2 * dwu)
+            .zip(uvs.chunks_mut(per * dwu))
+            .enumerate()
+        {
+            let fill = &fill;
+            sc.spawn(move || {
+                let mut top = vec![[0i32; 3]; dwu];
+                let mut bot = vec![[0i32; 3]; dwu];
+                for (i, (yp, uv)) in yb.chunks_mut(2 * dwu).zip(uvb.chunks_mut(dwu)).enumerate() {
+                    let y = (band * per + i) * 2;
+                    fill(y, &mut top);
+                    fill(y + 1, &mut bot);
+                    let luma = |p: &[i32; 3]| {
+                        (((47 * p[0] + 157 * p[1] + 16 * p[2] + 128) >> 8) + 16) as u8
+                    };
+                    let (l0, l1) = yp.split_at_mut(dwu);
+                    for x in 0..dwu {
+                        l0[x] = luma(&top[x]);
+                        l1[x] = luma(&bot[x]);
+                    }
+                    for x in (0..dwu).step_by(2) {
+                        let avg = |c: usize| {
+                            (top[x][c] + top[x + 1][c] + bot[x][c] + bot[x + 1][c] + 2) >> 2
+                        };
+                        let (r, g, b) = (avg(0), avg(1), avg(2));
+                        uv[x] = (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8;
+                        uv[x + 1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
+                    }
+                }
+            });
+        }
+    });
     out
 }
 
@@ -303,5 +397,52 @@ mod tests {
         let hi = encode_jpeg(&rgb, 320, 180, 90).unwrap().len();
         let fitted = encode_within(&rgb, 320, 180, 90, hi / 2).unwrap().len();
         assert!(fitted < hi);
+    }
+}
+
+#[cfg(test)]
+mod nv12_tests {
+    use super::bgra_to_nv12;
+
+    fn solid(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
+        [bgr[0], bgr[1], bgr[2], 255].repeat((w * h) as usize)
+    }
+
+    #[test]
+    fn nv12_uses_bt709_limited_range_and_keeps_size() {
+        for (bgr, y, u, v) in [
+            ([0u8, 0, 0], 16u8, 128u8, 128u8),
+            ([255, 255, 255], 235, 128, 128),
+            ([0, 0, 255], 63, 102, 240),
+        ] {
+            let out = bgra_to_nv12(&solid(64, 48, bgr), 64, 48, 64 * 4, 64, 48);
+            assert_eq!(out.len(), 64 * 48 * 3 / 2);
+            assert!(
+                out[..64 * 48].iter().all(|&p| p.abs_diff(y) <= 1),
+                "Y {bgr:?}"
+            );
+            assert!(out[64 * 48..]
+                .chunks(2)
+                .all(|c| c[0].abs_diff(u) <= 1 && c[1].abs_diff(v) <= 1));
+        }
+    }
+
+    #[test]
+    fn nv12_scales_and_every_row_is_written() {
+        // 2560x1600 같은 화면을 줄여도 띠 나눔에서 빠지는 줄이 없어야 한다.
+        for (w, h, dw, dh) in [
+            (200u32, 150u32, 120u32, 90u32),
+            (64, 66, 64, 66),
+            (66, 38, 64, 36),
+        ] {
+            let out = bgra_to_nv12(&solid(w, h, [255, 255, 255]), w, h, w as usize * 4, dw, dh);
+            assert_eq!(out.len(), (dw * dh * 3 / 2) as usize);
+            assert!(out[..(dw * dh) as usize]
+                .iter()
+                .all(|&p| p.abs_diff(235) <= 1));
+            assert!(out[(dw * dh) as usize..]
+                .iter()
+                .all(|&p| p.abs_diff(128) <= 1));
+        }
     }
 }

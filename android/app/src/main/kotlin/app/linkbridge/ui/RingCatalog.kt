@@ -210,7 +210,8 @@ object RingCatalog {
 
     private fun audioToggle(h: RingHost): DialAction {
         val why = h.audioReason()
-        if (why != null) return DialAction.Disabled("audio", "소리\n받기", "노트북 소리를 폰으로 받기", why)
+        // 켜져 있는 동안에는 연결 판정이 잠깐 흔들려도 '끄기'가 회색으로 바뀌지 않는다(끄는 길은 늘 열려 있어야 한다).
+        if (why != null && !h.audioRunning()) return DialAction.Disabled("audio", "소리\n받기", "노트북 소리를 폰으로 받기", why)
         return DialAction.Toggle("audio", { app.linkbridge.core.AudioRingLogic.label(h.audioRunning(), h.audioPaused()) }, app.linkbridge.core.AudioRingLogic.desc(h.audioRunning(), h.audioPaused()), { h.audioRunning() && !h.audioPaused() }, { if (h.audioRunning() && h.audioPaused()) h.audioResume() else h.toggleAudio() })
     }
 

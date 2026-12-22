@@ -6,8 +6,10 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -15,6 +17,8 @@ import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -133,6 +137,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         setContentView(root)
+        // H.264 영상은 그림 화면([FrameView]) 뒤의 TextureView에 디코더가 바로 그린다(FrameView는 커서·터치를 맡는다).
+        root.addView(videoView(), 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         hideBars()
         // 화면 가장자리 끌기가 시스템(뒤로가기 제스처 등)이나 우리 손잡이에 먹히지 않게 한다.
         app.linkbridge.link.HandleOverlay.stop(this)
@@ -143,7 +149,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         val perf = ScreenPerfPrefs.overlay(this)
-        ScreenViewer.start(device, control, this, perf = perf, quality = ScreenPerfPrefs.quality(this))
+        ScreenViewer.start(device, control, this, perf = perf, quality = ScreenPerfPrefs.quality(this), h264 = true)
         main.postDelayed(watchdog, 1_000)
         if (perf) main.post(perfTick)
     }
@@ -184,10 +190,52 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     private var gotFirstFrame = false
+    private var video: TextureView? = null
+    private var videoW = 0
+    private var videoH = 0
+
+    private fun videoView(): TextureView = TextureView(this).also { tv ->
+        video = tv
+        tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            private var surface: Surface? = null
+            override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                if (duplicate) return
+                surface = Surface(st).also { ScreenViewer.setVideoSurface(it) }
+                fitVideo()
+            }
+            override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = fitVideo()
+            override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                if (!duplicate) ScreenViewer.setVideoSurface(null)
+                surface?.release(); surface = null
+                return true
+            }
+            override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+        }
+    }
+
+    /** 영상을 그림 화면과 같은 자리(비율 유지, 가운데)에 맞춘다: 터치 좌표 계산과 어긋나지 않아야 한다. */
+    private fun fitVideo() {
+        val tv = video ?: return
+        if (videoW <= 0 || videoH <= 0 || tv.width <= 0 || tv.height <= 0) return
+        val s = min(tv.width.toFloat() / videoW, tv.height.toFloat() / videoH)
+        tv.setTransform(Matrix().apply { setScale(videoW * s / tv.width, videoH * s / tv.height, tv.width / 2f, tv.height / 2f) })
+    }
+
+    override fun onVideoHidden() { lastFrameAt = SystemClock.elapsedRealtime() }
+
+    override fun onVideoFrame(width: Int, height: Int) {
+        if (!gotFirstFrame) { gotFirstFrame = true; status.visibility = View.GONE }
+        lastFrameAt = SystemClock.elapsedRealtime()
+        videoW = width; videoH = height
+        video?.alpha = 1f
+        fitVideo() // 크기가 같으면 값도 같다(링·회전으로 화면 크기가 바뀐 경우도 따라간다)
+        view.setVideo(width, height)
+    }
 
     override fun onFrame(bmp: Bitmap) {
         if (!gotFirstFrame) { gotFirstFrame = true; status.visibility = View.GONE }
         lastFrameAt = SystemClock.elapsedRealtime()
+        video?.alpha = 0f // 노트북이 JPEG로 보낸다: 남은 옛 영상은 가린다
         view.setFrame(bmp)
     }
 
@@ -316,6 +364,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     // ───────── 화면과 터치 ─────────
     private class FrameView(ctx: Context) : View(ctx) {
         private var bmp: Bitmap? = null
+        /** 보이는 영상 크기(JPEG 장 또는 H.264 영상). 0이면 아직 없음. */
+        private var cw = 0
+        private var ch = 0
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val dst = RectF()
         private val main = Handler(Looper.getMainLooper())
@@ -338,22 +389,33 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         private var shownSeq = -1L; private var shownNs = 0L; private var firstDrawPending = false
 
         fun setFrame(b: Bitmap) {
-            bmp = b
+            bmp = b; cw = b.width; ch = b.height
             shownSeq = ScreenViewer.lastSeq; shownNs = ScreenViewer.lastDecodedNs; firstDrawPending = true
             postInvalidateOnAnimation()
         }
 
-        private fun fit(b: Bitmap) {
-            val s = min(width.toFloat() / b.width, height.toFloat() / b.height)
-            val w = b.width * s; val h = b.height * s
+        /** H.264 영상이 뒤 화면에 그려졌다: 그림은 지우고 커서·터치만 맡는다. */
+        fun setVideo(w: Int, h: Int) {
+            val changed = bmp != null || w != cw || h != ch
+            bmp = null; cw = w; ch = h
+            if (ScreenViewer.lastSeq != shownSeq) { shownSeq = ScreenViewer.lastSeq; shownNs = ScreenViewer.lastDecodedNs; ScreenViewer.frameShown(shownSeq, shownNs) }
+            if (changed) postInvalidateOnAnimation()
+        }
+
+        private fun fit() {
+            val s = min(width.toFloat() / cw, height.toFloat() / ch)
+            val w = cw * s; val h = ch * s
             dst.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f)
         }
 
         override fun onDraw(c: Canvas) {
-            val b = bmp ?: return
-            fit(b)
-            c.drawBitmap(b, null, dst, paint)
-            if (firstDrawPending) { firstDrawPending = false; ScreenViewer.frameShown(shownSeq, shownNs) }
+            if (cw <= 0 || ch <= 0) return
+            fit()
+            val b = bmp
+            if (b != null) {
+                c.drawBitmap(b, null, dst, paint)
+                if (firstDrawPending) { firstDrawPending = false; ScreenViewer.frameShown(shownSeq, shownNs) }
+            }
             // 노트북 커서는 영상과 따로 받아 폰이 직접 그린다(영상이 늦어도 커서는 바로 움직인다). 손가락이 닿은 동안은 손가락 위치를 바로 보인다(예측).
             if (ScreenViewer.cursorOn) {
                 val p = ScreenViewer.cursor.position(SystemClock.elapsedRealtime())
@@ -370,8 +432,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
         /** 손가락 위치를 0~65535 정규화 좌표로(영상 영역 밖이면 가장자리로 자른다). */
         private fun n65535(x: Float, y: Float): Pair<Int, Int>? {
-            val b = bmp ?: return null
-            fit(b)
+            if (cw <= 0 || ch <= 0) return null
+            fit()
             if (dst.width() <= 0f || dst.height() <= 0f) return null
             val nx = ((x - dst.left) / dst.width()).coerceIn(0f, 1f); val ny = ((y - dst.top) / dst.height()).coerceIn(0f, 1f)
             return (nx * 65535f).toInt() to (ny * 65535f).toInt()
@@ -384,8 +446,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
 
         private fun norm(x: Float, y: Float): Pair<Int, Int>? {
-            val b = bmp ?: return null
-            return ScreenMessages.toNormalized(x, y, width, height, b.width, b.height)
+            if (cw <= 0 || ch <= 0) return null
+            return ScreenMessages.toNormalized(x, y, width, height, cw, ch)
         }
 
         /** S펜 호버·닿음(켜져 있을 때만). 손가락 경로는 건드리지 않는다. */

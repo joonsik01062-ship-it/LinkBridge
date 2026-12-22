@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
 import app.linkbridge.core.Json
 import app.linkbridge.core.MsgType
 import app.linkbridge.core.RelCoalescer
@@ -26,6 +27,10 @@ object ScreenViewer {
         fun onAccepted(width: Int, height: Int, controlGranted: Boolean)
         /** 새 화면 한 장(최신 것만 온다). */
         fun onFrame(bmp: Bitmap)
+        /** H.264 영상 한 장이 [setVideoSurface]에 준 화면에 그려졌다([width]x[height]). */
+        fun onVideoFrame(width: Int, height: Int) {}
+        /** H.264 장이 왔지만 그릴 곳이 없어 버렸다(화면이 뒤에 있음): 연결이 살아 있다는 표시. */
+        fun onVideoHidden() {}
         /** 노트북 커서 위치·모양이 바뀌었다(그리기만 다시 요청하면 된다; 값은 [ScreenViewer.cursor]에서 읽는다). 주 스레드에서 불린다. */
         fun onCursor() {}
         /** 노트북이 "입력이 막혔다"고 알렸다(앞 창이 관리자 권한·잠금 화면 등). 같은 이유는 30초에 한 번만 온다. 주 스레드. */
@@ -38,6 +43,15 @@ object ScreenViewer {
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-screen-io").apply { isDaemon = true } }
     private val decoder = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-screen-dec").apply { isDaemon = true } }
     private val pending = AtomicReference<ByteArray?>(null)
+    /** H.264 풀기(세션마다 새로). 이 폰에서 한 번 실패하면 앱이 떠 있는 동안 JPEG만 청한다. */
+    private var video: H264Decoder? = null
+    private var videoSurface: Surface? = null
+    @Volatile private var h264Broken = false
+    private val videoLock = Any()
+    private val videoPosted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** 화면이 H.264를 그릴 곳(없어지면 null). 주 스레드에서 부른다. */
+    fun setVideoSurface(s: Surface?) = synchronized(videoLock) { videoSurface = s; video?.surface = s }
 
     @Volatile private var sessionId: String? = null
     @Volatile private var deviceId: String? = null
@@ -109,7 +123,7 @@ object ScreenViewer {
     fun detach(l: Listener) { if (listener === l) listener = null }
 
     /** 시작 요청을 보낸다. 이미 세션이 있으면 false. 8초 안에 수락이 없으면 `timeout`으로 끝낸다. */
-    fun start(device: String, control: Boolean, l: Listener, video: Boolean = true, perf: Boolean = false, quality: String? = null): Boolean {
+    fun start(device: String, control: Boolean, l: Listener, video: Boolean = true, perf: Boolean = false, quality: String? = null, h264: Boolean = false): Boolean {
         val sid = ScreenMessages.newSessionId()
         synchronized(endLock) {
             if (sessionId != null) return false
@@ -130,7 +144,7 @@ object ScreenViewer {
             // 화질 단계(규격 2.40.3): 영상 없는 세션(핸드폰 마우스)은 보내지 않는다. 옛 노트북은 모르는 필드를 무시한다.
             val q = ScreenQuality.normalize(quality)
             val (mw, mh) = ScreenQuality.maxSize(q)
-            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, mw, mh, if (video) 60 else 30, control, video, screenAck = true, cursor = video, perf = video && perf, quality = if (video) q else null))
+            val ok = LinkRuntime.sendScreenFrame(device, MsgType.SCREEN_START_REQUEST, ScreenMessages.startRequest(sid, mw, mh, if (video) 60 else 30, control, video, screenAck = true, cursor = video, perf = video && perf, quality = if (video) q else null, h264 = video && h264 && !h264Broken))
             if (!ok && sessionId == sid) end("send_failed", notifyPeer = false)
         }
         return true
@@ -158,6 +172,7 @@ object ScreenViewer {
         main.removeCallbacks(pingTick); main.removeCallbacks(cursorWatch)
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
+        synchronized(videoLock) { video?.close(); video = null }
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
         if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, peerReason)) }
         val l = listener
@@ -215,11 +230,54 @@ object ScreenViewer {
                 // 늦게 도착한 옛 화면은 버리고 최신 한 장만 해독한다(지연이 쌓이지 않게).
                 val fr = ScreenMessages.unpackData(body, sid) ?: return
                 synchronized(this) { recvUs[fr.seq] = nowUs(); if (recvUs.size > 32) recvUs.keys.minOrNull()?.let { recvUs.remove(it) } }
+                // H.264 장은 앞 장에 이어지므로 하나도 버리지 않고 차례로 푼다(흐름은 수신확인이 묶는다).
+                if (ScreenMessages.isH264(fr.data, fr.dataOffset)) { videoDecoder(sid)?.submit(fr); return }
                 val had = pending.getAndSet(body)
                 if (had == null) decoder.execute { drain(sid) }
             }
             else -> {}
         }
+    }
+
+    /** 중간 장을 넣지 않고 다시 보이게 될 때 부른다: 노트북에 키프레임을 청한다. */
+    fun resyncVideo() = synchronized(videoLock) { video?.resync() }
+
+    private fun videoDecoder(sid: String): H264Decoder? = synchronized(videoLock) {
+        if (sessionId != sid) return null
+        video ?: H264Decoder(imgW, imgH, object : H264Decoder.Callback {
+            override fun consumed(seq: Long) = ack(sid, seq)
+            override fun needKey(seq: Long) = ack(sid, seq, needKey = true)
+            override fun failed(seq: Long) { h264Broken = true; ack(sid, seq, mjpeg = true) }
+            override fun rendered(seq: Long, decodeStartNs: Long) = videoShown(sid, seq, decodeStartNs)
+            override fun hidden(seq: Long) { main.post { if (sessionId == sid) listener?.onVideoHidden() } }
+        }).also { it.surface = videoSurface; video = it }
+    }
+
+    private fun ack(sid: String, seq: Long, needKey: Boolean = false, mjpeg: Boolean = false) {
+        val dev = deviceId ?: return
+        if (ackOn && sessionId == sid) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, seq, needKey, mjpeg)) }
+    }
+
+    private fun videoShown(sid: String, seq: Long, decodeStartNs: Long) {
+        if (sessionId != sid) return
+        recordStages(seq, decodeStartNs, System.nanoTime())
+        // 주 스레드에는 한 번에 하나만 쌓는다.
+        if (videoPosted.compareAndSet(false, true) && !main.post { videoPosted.set(false); if (sessionId == sid) listener?.onVideoFrame(imgW, imgH) }) videoPosted.set(false)
+    }
+
+    /** 단계별 시간: 캡처·압축은 노트북이 알린 값, 전송은 시계 맞춤으로 어림, 해독은 폰에서 잰다. 표시(첫 그리기까지)는 그린 뒤 채운다. */
+    private fun recordStages(seq: Long, decStart: Long, decodedNs: Long) {
+        val rUs = synchronized(this) { recvUs.remove(seq) }
+        val tm = synchronized(this) { timings.remove(seq) }
+        val off = clock.best()?.first
+        val transferMs = if (tm != null && rUs != null && off != null) ((rUs - (tm.txUs - off)) / 1000.0).coerceAtLeast(0.0) else 0.0
+        pending2[seq] = ScreenPerf.StageMs(
+            capture = (tm?.capUs ?: 0) / 1000.0, encode = (tm?.encUs ?: 0) / 1000.0, transfer = transferMs,
+            decode = (decodedNs - decStart) / 1_000_000.0,
+        )
+        if (pending2.size > 16) pending2.keys.minOrNull()?.let { pending2.remove(it) }
+        if (tm != null) timingSeen = true
+        lastSeq = seq; lastDecodedNs = decodedNs
     }
 
     private fun drain(sid: String) {
@@ -237,21 +295,12 @@ object ScreenViewer {
             val decodedNs = System.nanoTime()
             if (sessionId != sid) return
             imgW = bmp.width; imgH = bmp.height
-            // 단계별 시간: 캡처·압축은 노트북이 알린 값, 전송은 시계 맞춤으로 어림, 해독은 여기서 잰다. 표시(첫 그리기까지)는 그린 뒤 채운다.
-            val rUs = synchronized(this) { recvUs.remove(f.seq) }
-            val tm = synchronized(this) { timings.remove(f.seq) }
-            val off = clock.best()?.first
-            val transferMs = if (tm != null && rUs != null && off != null) ((rUs - (tm.txUs - off)) / 1000.0).coerceAtLeast(0.0) else 0.0
-            pending2[f.seq] = ScreenPerf.StageMs(
-                capture = (tm?.capUs ?: 0) / 1000.0, encode = (tm?.encUs ?: 0) / 1000.0, transfer = transferMs,
-                decode = (decodedNs - decStart) / 1_000_000.0,
-            )
-            if (pending2.size > 16) pending2.keys.minOrNull()?.let { pending2.remove(it) }
-            if (tm != null) timingSeen = true
-            lastSeq = f.seq; lastDecodedNs = decodedNs
+            recordStages(f.seq, decStart, decodedNs)
             lastBytes = (f.data.size - f.dataOffset).toLong()
             val l = listener
-            main.post { l?.onFrame(bmp) }
+            // 주 스레드가 이 그림을 가져갈 때까지 기다린다: 밀렸을 때 화면에 걸린 비트맵을 다시 풀어 그림이 찢기지 않게(그동안 온 장은 최신 하나만 남는다).
+            val taken = java.util.concurrent.CountDownLatch(1)
+            if (main.post { l?.onFrame(bmp); taken.countDown() }) runCatching { taken.await(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
             // 해독을 마쳐 화면에 넘겼다: 보낸 쪽이 다음 장을 보내도 된다(누적 확인). 건너뛴 중간 장은 번호가 큰 쪽 확인으로 함께 풀린다.
             val dev = deviceId
             if (ackOn && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, f.seq)) }
@@ -292,7 +341,7 @@ object ScreenViewer {
     fun overlayText(): String {
         val now = SystemClock.elapsedRealtime()
         val s = if (stats.samples() > 0) stats.avgMs() else null
-        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs())
+        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, if (video != null) "H.264" else "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs())
     }
 
 

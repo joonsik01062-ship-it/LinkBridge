@@ -19,7 +19,12 @@ object ScreenFlow {
 
     private fun obj(vararg p: Pair<String, Json>) = Json.Obj(linkedMapOf(*p))
 
-    fun ackBody(sessionId: String, seq: Long): ByteArray = obj("session_id" to Json.Str(sessionId), "seq" to Json.Num(seq.toString())).toBytes()
+    /** [needKey]: H.264 키프레임을 달라. [mjpeg]: H.264를 풀 수 없으니 JPEG로 바꿔 달라(옛 노트북은 모르는 필드를 무시한다). */
+    fun ackBody(sessionId: String, seq: Long, needKey: Boolean = false, mjpeg: Boolean = false): ByteArray = obj(
+        "session_id" to Json.Str(sessionId), "seq" to Json.Num(seq.toString()),
+        *(if (needKey) arrayOf("need_key" to Json.Bool(true)) else emptyArray()),
+        *(if (mjpeg) arrayOf("codec" to Json.Str("mjpeg")) else emptyArray()),
+    ).toBytes()
 
     class Ack(val sessionId: String, val seq: Long)
 

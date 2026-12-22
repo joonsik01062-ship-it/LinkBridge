@@ -3396,6 +3396,11 @@ impl LinkEngine {
         self.sh.audio_pending.load(Ordering::SeqCst)
     }
 
+    /// 소리를 보내는 중인가.
+    pub fn audio_active(&self) -> bool {
+        self.sh.audio_fast.load(Ordering::Relaxed)
+    }
+
     /// 소리 보내는 중에 켠다(영상과 같이 연결 스레드가 소켓을 짧게 읽는다). 끌 때 밀린 조각 수도 비운다.
     pub fn set_audio_fast(&self, on: bool) {
         self.sh.audio_pending.store(0, Ordering::SeqCst);

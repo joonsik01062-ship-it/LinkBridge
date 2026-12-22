@@ -55,6 +55,10 @@ jobs:
           restore-keys: cargo-winclippy-${{ runner.os }}-
       - run: cargo clippy -p lb-os -p linkbridge-desktop --all-targets -- -D warnings
         working-directory: desktop
+      # 윈도에 들어 있는 H.264 인코더에 실제로 몇 장을 넣어 NAL이 나오는지 본다(lb-os/src/h264.rs).
+      - name: H.264 encoder test (Media Foundation)
+        run: cargo test -p lb-os h264 -- --nocapture
+        working-directory: desktop
   firebase-rules:
     # firebase/database.rules.json 에뮬레이터 시험(시험 20개). 에뮬레이터는 Java가 필요하다.
     runs-on: ubuntu-latest

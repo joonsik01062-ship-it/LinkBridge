@@ -16,10 +16,10 @@ object ScreenMessages {
 
     fun newSessionId(): String = UUID.randomUUID().toString()
 
-    /** 시작 요청: 가로 모드 폰이 노트북 화면을 본다(`control`이면 조작도 한다). 코덱은 mjpeg만(첫 버전). */
-    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean, video: Boolean = true, screenAck: Boolean = false, cursor: Boolean = false, perf: Boolean = false, quality: String? = null): ByteArray = obj(
+    /** 시작 요청: 가로 모드 폰이 노트북 화면을 본다(`control`이면 조작도 한다). 코덱은 mjpeg, [h264]면 h264를 먼저 원한다고 알린다. */
+    fun startRequest(sessionId: String, maxW: Int, maxH: Int, maxFps: Int, control: Boolean, video: Boolean = true, screenAck: Boolean = false, cursor: Boolean = false, perf: Boolean = false, quality: String? = null, h264: Boolean = false): ByteArray = obj(
         "session_id" to Json.Str(sessionId), "max_width" to n(maxW), "max_height" to n(maxH), "max_fps" to n(maxFps),
-        "codecs" to Json.Arr(listOf(Json.Str("mjpeg"))), "control" to Json.Bool(control), "orientation" to Json.Str("landscape"),
+        "codecs" to Json.Arr(listOfNotNull(if (h264) Json.Str("h264") else null, Json.Str("mjpeg"))), "control" to Json.Bool(control), "orientation" to Json.Str("landscape"),
         "video" to Json.Bool(video),
         *(if (screenAck) arrayOf("screen_ack" to Json.Bool(true)) else emptyArray()), // 수신확인 협상(옛 상대는 모르는 필드를 무시한다)
         *(if (cursor) arrayOf("cursor" to Json.Bool(true)) else emptyArray()), // 커서 따로 받기(규격 2.40)
@@ -76,6 +76,11 @@ object ScreenMessages {
         "session_id" to Json.Str(sessionId), "seq" to n(seq), "events" to Json.Arr(events.take(32)),
         *(if (tsMs >= 0) arrayOf("ts" to n(tsMs)) else emptyArray()),
     ).toBytes()
+
+    /** 영상 조각이 H.264(Annex B 시작 코드)인가. JPEG는 `FF D8`로 시작하므로 장마다 가릴 수 있다(노트북이 중간에 JPEG로 바꿔도 된다). */
+    fun isH264(data: ByteArray, off: Int): Boolean =
+        data.size - off > 4 && data[off].toInt() == 0 && data[off + 1].toInt() == 0 &&
+            (data[off + 2].toInt() == 1 || (data[off + 2].toInt() == 0 && data[off + 3].toInt() == 1))
 
     /** 영상 조각(SCREEN_DATA 본문). 짧거나 다른 세션이면 null. */
     class Frame(val seq: Long, val ptsMs: Long, val flags: Int, val data: ByteArray, val dataOffset: Int)

@@ -9,9 +9,9 @@ class PcmChunk(val pcm: ByteArray, val seam: Boolean)
  * - **채우고 시작:** 줄이 비어 있다가 다시 시작할 때는 [targetMs]만큼 모일 때까지 내보내지 않는다(너무 짧은 대기로 시작하면
  *   Wi-Fi가 조금만 흔들려도 곧바로 끊겨 "지직"이 된다). 짧은 소리 하나만 오고 끝나는 경우를 위해 첫 조각이 [targetMs] 넘게 기다렸으면 그냥 내보낸다.
  * - **적응:** 재생 중 줄이 바닥나면(언더런) 다시 채우고, 새 소리가 곧(0.4초 안에) 다시 왔으면 네트워크 흔들림 탓이므로 [targetMs]를 한 칸(20ms) 키운다.
- *   0.4초 넘게 아무 소리도 안 온 것은 소리가 없던 것이라 키우지 않는다. 15초 동안 한 번도 안 끊기면 한 칸 줄인다(바닥 [MIN_TARGET_MS]).
+ *   0.4초 넘게 아무 소리도 안 온 것은 소리가 없던 것이라 키우지 않는다. [CALM_MS] 동안 한 번도 안 끊기면 한 칸 줄인다(바닥 [MIN_TARGET_MS]).
  * - **따라잡기:** 한도([limitMs])를 넘게 쌓이면(노트북·폰 시계 차이, 버스트) 목표 수준까지 오래된 조각을 한꺼번에 버린다.
- *   한도 안이라도 목표보다 [CATCHUP_SLACK_MS] 넘게 쌓인 채 1초가 지나면 조각 하나씩 버려 천천히 따라잡는다(지연이 계속 쌓이지 않게).
+ *   한도 안이라도 목표보다 [CATCHUP_SLACK_MS] 넘게 쌓인 채 [CATCHUP_EVERY_MS]가 지나면 조각 하나씩 버려 따라잡는다(지연이 계속 쌓이지 않게).
  *   버린 자리 뒤의 조각에는 이음매 표시([PcmChunk.seam])를 붙인다.
  */
 class PcmQueue(limitMs: Int, private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
@@ -53,7 +53,11 @@ class PcmQueue(limitMs: Int, private val nowMs: () -> Long = { System.nanoTime()
         }
     }
 
-    private fun maxTarget() = maxOf(minOf(MIN_TARGET_MS, limitMs), limitMs - CHUNK_HEADROOM_MS)
+    /** 목표는 [MAX_TARGET_MS](한도를 크게 잡았으면 그 60%)까지만 키운다: 화면보다 소리가 점점 늦어지지 않게. */
+    private fun maxTarget() = maxOf(
+        minOf(MIN_TARGET_MS, limitMs),
+        minOf(limitMs - CHUNK_HEADROOM_MS, maxOf(MAX_TARGET_MS, limitMs * 3 / 5)),
+    )
 
     /**
      * [pcm]의 [offset]부터 끝까지를 복사해 넣는다. [seam]이 참이면 이 조각 앞에 소리가 빠진 것(번호 건너뜀)이다.
@@ -80,7 +84,7 @@ class PcmQueue(limitMs: Int, private val nowMs: () -> Long = { System.nanoTime()
         return dropOldestWhile { q.size > 1 && ms() > keep }
     }
 
-    /** 한도 안에서 오래 쌓여 있으면 1초에 한 조각씩 버려 천천히 따라잡는다. */
+    /** 한도 안에서 오래 쌓여 있으면 [CATCHUP_EVERY_MS]마다 한 조각씩 버려 따라잡는다. */
     private fun catchUp(now: Long): Int {
         if (!primed || ms() <= targetMs + CATCHUP_SLACK_MS) { overSince = -1; return 0 }
         if (overSince < 0) { overSince = now; return 0 }
@@ -166,9 +170,10 @@ class PcmQueue(limitMs: Int, private val nowMs: () -> Long = { System.nanoTime()
         const val STEP_MS = 20
         const val CHUNK_HEADROOM_MS = 20
         const val CATCHUP_SLACK_MS = 60
-        const val CATCHUP_EVERY_MS = 1_000L
+        const val CATCHUP_EVERY_MS = 250L
         const val SILENCE_MS = 400L
-        const val CALM_MS = 15_000L
+        const val CALM_MS = 6_000L
+        const val MAX_TARGET_MS = 180
         fun clamp(ms: Int) = ms.coerceIn(MIN_LIMIT_MS, MAX_LIMIT_MS)
     }
 }
