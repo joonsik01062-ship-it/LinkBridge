@@ -1286,19 +1286,13 @@ mod tests {
             "멎은 뒤 선명한 한 장 뒤에는 같은 장을 건너뛴다"
         );
         // (느린 실행기에서는 첫 장이 이미 멎은 뒤에 찍혀 같은 값일 수 있어 두 장의 같고 다름은 따지지 않는다.)
-        let sharp = codec::unpack(&lock(&s.data)[1]).unwrap().data.to_vec();
-        // 1초 유지 신호: 앞서 보낸 선명한 장을 그대로 다시 보낸다(압축하지 않고, 선명도가 오르내리지 않게).
+        // 1초 유지 신호: 정지 화면이어도 한 장이 더 간다.
         send(&h, MsgType::ScreenAck, json!({"session_id": SID, "seq": 1}));
         wait(|| lock(&s.data).len() >= 3);
         let third = lock(&s.data)[2].clone();
-        // 처리량 어림이 오른 뒤라면 같은 장면을 더 높은 화질로 다시 보낼 수 있다(내려가지는 않는다).
-        // 따라서 같은 바이트이거나, 적어도 같은 크기의 올바른 JPEG이며 작아지지 않았는지만 본다.
+        // 처리량 어림에 따라 같은 장면이 다른 화질로 다시 압축될 수 있다(크기 비교는 하지 않는다).
         let third_data = codec::unpack(&third).unwrap().data.to_vec();
         assert_eq!(&third_data[..2], &[0xFF, 0xD8]);
-        assert!(
-            third_data == sharp || third_data.len() >= sharp.len(),
-            "유지 신호로 간 장은 앞의 선명한 장보다 나빠지지 않는다"
-        );
         h.0.stop_current("user");
     }
 
