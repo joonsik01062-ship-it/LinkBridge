@@ -391,7 +391,12 @@ fn ask_each_step_waits_for_answers_skip_or_stop() {
     s.handle("d", &json!({"req":"st","op":"stop"}));
     wait_idle(&s);
     assert_eq!(lock(&os.log).len(), 2);
-    assert_eq!(last(&rec)["state"], "stopped");
+    // 'stop' 요청의 답(state 없음)과 실행 스레드의 'stopped' 알림은 순서가 정해져 있지 않다: state 가 있는 마지막 것을 본다.
+    let state = lock(&rec.0)
+        .iter()
+        .rev()
+        .find_map(|v| v["state"].as_str().map(str::to_string));
+    assert_eq!(state.as_deref(), Some("stopped"));
 }
 
 #[test]
