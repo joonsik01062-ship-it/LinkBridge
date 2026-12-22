@@ -286,7 +286,7 @@ fun SnapCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             HubTitle("화면 조준해서 가져오기", style = MaterialTheme.typography.titleMedium)
-            HubDesc("노트북의 창 하나(또는 전체 화면)와 그 안의 영역을 골라 원본 사진(PNG)으로 가져와요. 창을 고르면 그 창만 담겨요. 전체 화면·영역은 보이는 그대로라 겹친 다른 창도 같이 찍혀요. Windows 노트북만 되고, 노트북 앱의 [화면 가져가기 허용]을 켜야 해요.", style = MaterialTheme.typography.bodyMedium)
+            HubDesc("노트북의 창 하나(또는 전체 화면)와 그 안의 영역을 골라 원본 사진(PNG)으로 가져와요. 창을 고르면 그 창만 담겨요. 전체 화면·영역은 보이는 그대로라 겹친 다른 창도 같이 찍혀요. Windows 노트북만 되고, 노트북 앱의 [폰이 창·화면 사진을 가져가도록 허용]을 켜야 해요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             else if (!supported) Text("이 노트북은 화면 가져오기를 지원하지 않아요(Windows 노트북 앱에서만 돼요).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = { list() }, enabled = supported && !busy, modifier = Modifier.minTouch()) { Text("창 목록 받기") }

@@ -211,7 +211,7 @@ impl SnapService {
             return Some(res(
                 &rq,
                 "disabled",
-                "노트북에서 '화면 가져가기 허용'이 꺼져 있어요. 노트북 앱에서 켜 주세요.",
+                "노트북에서 '폰이 창·화면 사진을 가져가도록 허용'이 꺼져 있어요. 노트북 앱에서 켜 주세요.",
             ));
         }
         if !self.backend.supported() {

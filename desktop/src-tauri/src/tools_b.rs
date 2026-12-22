@@ -346,7 +346,7 @@ pub fn tools_b_approval_test(app: tauri::State<PairApp>) -> Result<String, Strin
             None,
         )
         .map_err(|e| match e {
-            "disabled" => "지문 열쇠 허용을 먼저 켜 주세요.".to_string(),
+            "disabled" => "지문으로 승인 허용을 먼저 켜 주세요.".to_string(),
             "too_many" => "대기 중인 요청이 너무 많아요.".to_string(),
             _ => "폰에 요청을 보내지 못했어요.".to_string(),
         })

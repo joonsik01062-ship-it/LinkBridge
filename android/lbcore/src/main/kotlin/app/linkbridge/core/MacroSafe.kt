@@ -143,7 +143,7 @@ object MacroSafe {
     }.getOrNull()
 
     fun easy(status: String?): String = when (status) {
-        "disabled" -> "노트북에서 '폰의 동작 묶음 실행'이 꺼져 있어요. 노트북 앱에서 켜 주세요(기본 꺼짐)."
+        "disabled" -> "노트북에서 '폰이 동작 묶음을 실행하도록 허용'이 꺼져 있어요. 노트북 앱에서 켜 주세요(기본 꺼짐)."
         "unsupported" -> "이 노트북은 동작 묶음을 지원하지 않아요(Windows만)."
         "busy" -> "다른 묶음을 실행 중이에요."
         "rate" -> "너무 자주 실행했어요. 잠시 뒤에 다시 해 주세요."

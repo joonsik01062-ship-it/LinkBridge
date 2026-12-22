@@ -45,6 +45,14 @@ object ScreenViewer {
     @Volatile private var accepted = false
     /** 노트북이 `screen_ack`를 받아들였다: 장을 화면에 넘길 때마다 확인을 돌려준다(옛 노트북이면 false). */
     @Volatile private var ackOn = false
+    /** 화면 보기가 가려져 있다: 해독·ACK 를 쉰다(노트북은 확인이 없으면 2초에 한 장만 보낸다). 마지막 장은 들고 있다가 돌아오면 그린다. */
+    @Volatile private var videoPaused = false
+
+    fun setVideoPaused(on: Boolean) {
+        videoPaused = on
+        val sid = sessionId ?: return
+        if (!on && pending.get() != null) decoder.execute { drain(sid) }
+    }
     @Volatile var imgW = 0; private set
     @Volatile var imgH = 0; private set
     @Volatile var controlGranted = false; private set
@@ -119,7 +127,7 @@ object ScreenViewer {
         main.removeCallbacks(pingTick) // 앞 세션의 박자가 남아 있으면 두 갈래로 돈다
         lastEndReason = null
         listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
-        cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
+        cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false; videoPaused = false
         // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
         cursor.reset(); lastPokeAt = Long.MIN_VALUE / 2; acceptedAt = 0L
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
@@ -216,7 +224,7 @@ object ScreenViewer {
                 val fr = ScreenMessages.unpackData(body, sid) ?: return
                 synchronized(this) { recvUs[fr.seq] = nowUs(); if (recvUs.size > 32) recvUs.keys.minOrNull()?.let { recvUs.remove(it) } }
                 val had = pending.getAndSet(body)
-                if (had == null) decoder.execute { drain(sid) }
+                if (had == null && !videoPaused) decoder.execute { drain(sid) }
             }
             else -> {}
         }
@@ -226,6 +234,7 @@ object ScreenViewer {
         while (true) {
             val body = pending.getAndSet(null) ?: return
             if (sessionId != sid) return
+            if (videoPaused) { pending.compareAndSet(null, body); return }
             val f = ScreenMessages.unpackData(body, sid) ?: continue
             // 그림 크기를 먼저 확인한다: 터무니없이 큰 그림은 풀지 않고, 큰 그림은 줄여서 푼다(메모리 보호).
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

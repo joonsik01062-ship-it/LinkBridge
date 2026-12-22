@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 어느 빌드가 깔려 있는지 화면에서 구별하기 위한 짧은 커밋 번호(git이 없으면 "local").
         val buildId = runCatching {
             providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }.standardOutput.asText.get().trim()
@@ -52,6 +53,8 @@ android {
         debug {
             // 갤럭시(arm64) 전용: CameraX·ML 네이티브 라이브러리가 모든 ABI로 들어가 용량이 커지는 것을 막는다.
             ndk { abiFilters += "arm64-v8a" }
+            // CI 에뮬레이터(x86_64)에서 화면 점검 시험을 돌릴 때만 넣는다(-Plb.ci.x86=true). 배포하는 APK 에는 넣지 않는다.
+            if (providers.gradleProperty("lb.ci.x86").isPresent) ndk { abiFilters += "x86_64" }
         }
         release {
             // 미검증: 릴리스 APK(축소·arm64 전용)는 실기기에서 실행해 보지 않았다.
@@ -108,4 +111,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation(kotlin("test"))
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation(kotlin("test"))
 }

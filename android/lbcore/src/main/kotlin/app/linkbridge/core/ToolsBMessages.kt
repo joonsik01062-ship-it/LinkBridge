@@ -212,7 +212,7 @@ object ToolsBMessages {
         "approval_expired" -> "30초 안에 지문 승인이 오지 않아 실행하지 않았어요."
         "approval_cancelled" -> "노트북에서 승인 요청을 취소해 실행하지 않았어요."
         "approval_no_phone" -> "승인을 받을 폰이 연결돼 있지 않아 실행하지 않았어요."
-        "approval_off" -> "노트북의 '지문 열쇠' 허용이 꺼져 있어 실행하지 않았어요. 노트북 앱에서 켜 주세요."
+        "approval_off" -> "노트북의 '지문으로 승인' 허용이 꺼져 있어 실행하지 않았어요. 노트북 앱에서 켜 주세요."
         "approval_busy" -> "다른 지문 승인을 기다리는 중이라 실행하지 않았어요. 잠시 뒤 다시 해 주세요."
         else -> null
     }

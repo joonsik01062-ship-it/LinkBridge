@@ -57,7 +57,7 @@
   const mCard = el("div", { className: "card", id: "fin-macro-card" }, [
     el("h3", {}, ["폰의 동작 묶음 실행"]),
     el("p", { className: "note" }, ["폰이 정한 안전한 단계(사이트 열기·등록한 프로그램 실행·창 위치·허용된 단축키·기다리기)만 실행해요. 키 입력을 기록하지 않고, 아래에 등록한 프로그램만 실행돼요. 기본은 꺼짐이고, 앱을 다시 켜면 꺼져요."]),
-    el("label", {}, [mOn, " 폰이 동작 묶음을 실행하도록 허용"]),
+    el("label", { className: "switch-row" }, [mOn, el("span", { className: "switch-label" }, [el("b", { textContent: "폰이 동작 묶음을 실행하도록 허용" })])]),
     el("p", { className: "note" }, ["등록 프로그램(한 줄에 '이름 = .exe 전체 경로'):"]),
     mProgs, mSave, mStop, mMsg,
   ]);
@@ -88,17 +88,17 @@
   const sRoots = el("textarea", { id: "fin-summon-roots", rows: 3, placeholder: "C:\\Users\\me\\Documents\\업무" });
   sRoots.style.cssText = "width:100%;box-sizing:border-box;margin:6px 0";
   const sSave = el("button", { className: "secondary", textContent: "허용 폴더 저장" });
-  const sEnroll = el("button", { className: "secondary", textContent: "지문 열쇠 폰 등록 시작(2분)" });
+  const sEnroll = el("button", { className: "secondary", textContent: "지문 폰 등록 시작(2분)" });
   const sKeys = el("div", { className: "note" });
   const sAudit = el("pre", { className: "note" });
   sAudit.style.cssText = "max-height:140px;overflow:auto;white-space:pre-wrap;font-size:12px";
   const sCard = el("div", { className: "card", id: "fin-summon-card" }, [
     el("h3", {}, ["잊은 파일 소환 (밖에서 폰으로)"]),
     el("p", { className: "note" }, ["밖에서 폰으로 아래 허용 폴더 안의 파일 이름을 찾고, 2 MB 이하 파일 하나를 받을 수 있어요. 요청마다 폰에서 지문 확인이 필요하고, 허용 폴더 밖·실행 파일·숨김 파일은 절대 보내지 않아요. 기본은 꺼짐이에요."]),
-    el("label", {}, [sOn, " 잊은 파일 소환 허용"]),
+    el("label", { className: "switch-row" }, [sOn, el("span", { className: "switch-label" }, [el("b", { textContent: "잊은 파일 소환 허용" })])]),
     el("p", { className: "note" }, ["허용 폴더(한 줄에 하나, 구체적인 폴더만):"]),
     sRoots, sSave,
-    el("p", { className: "note" }, ["지문 열쇠 폰 등록: 버튼을 누른 뒤 2분 안에 폰 앱에서 [이 폰 등록]을 눌러요(지문 키를 폰이 만들어 공개 키만 보내요)."]),
+    el("p", { className: "note" }, ["지문 폰 등록: 버튼을 누른 뒤 2분 안에 폰 앱에서 [이 폰 등록]을 눌러요(지문 키를 폰이 만들어 공개 키만 보내요)."]),
     sEnroll, sKeys, el("p", { className: "note" }, ["감사 기록(최근, 파일 내용은 기록하지 않아요):"]), sAudit, sMsg,
   ]);
   mCard.after(sCard);
@@ -117,7 +117,7 @@
       const st = await invoke("fin_summon_state");
       if (document.activeElement !== sOn) sOn.checked = !!st.enabled;
       if (!sInit) { sRoots.value = st.roots_text || ""; sInit = true; }
-      sEnroll.textContent = st.enroll_secs_left > 0 ? "지문 열쇠 폰 등록 받는 중 (" + st.enroll_secs_left + "초)" : "지문 열쇠 폰 등록 시작(2분)";
+      sEnroll.textContent = st.enroll_secs_left > 0 ? "지문 폰 등록 받는 중 (" + st.enroll_secs_left + "초)" : "지문 폰 등록 시작(2분)";
       sKeys.textContent = "";
       (st.keys || []).forEach((k) => {
         const b = el("button", { className: "secondary", textContent: "삭제" });

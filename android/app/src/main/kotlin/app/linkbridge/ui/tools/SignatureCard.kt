@@ -174,7 +174,7 @@ private fun SignatureDialog(target: QuickTarget, onClose: () -> Unit) {
                     if (target.paste && target.clip) {
                         // 붙여넣기까지 하기: 노트북 앱의 별도 스위치가 꺼져 있으면 눌렀을 때 안내가 나온다.
                         Text("붙여넣기까지 하기", style = MaterialTheme.typography.titleSmall)
-                        Text("노트북에서 문서의 붙일 위치를 먼저 클릭해 두세요. 버튼을 누르면 노트북 화면에 3초 카운트다운(취소 가능)이 보인 뒤 붙여넣기(Ctrl+V)가 눌려요. 노트북 앱에서 '폰이 붙여넣기 키를 누르도록 허용'을 켜 두어야 해요(기본은 꺼짐).", style = MaterialTheme.typography.bodySmall)
+                        Text("노트북에서 문서의 붙일 위치를 먼저 클릭해 두세요. 버튼을 누르면 노트북 화면에 3초 카운트다운(취소 가능)이 보인 뒤 붙여넣기(Ctrl+V)가 눌려요. 노트북 앱에서 '폰이 붙여넣기(Ctrl+V)까지 누르도록 허용'을 켜 두어야 해요(기본은 꺼짐).", style = MaterialTheme.typography.bodySmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("붙일 곳 ${pasteTotal}군데", style = MaterialTheme.typography.bodyMedium)
                             OutlinedButton(onClick = { if (pasteTotal > 1) pasteTotal--; pasteDone = minOf(pasteDone, pasteTotal) }, enabled = pasteTotal > 1 && !sending && pasteDone == 0, modifier = Modifier.minTouch()) { Text("−") }

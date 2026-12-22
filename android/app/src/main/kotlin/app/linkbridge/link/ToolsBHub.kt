@@ -341,7 +341,8 @@ object ToolsBHub {
             MsgType.POWER_STATE -> {
                 val p = ToolsBMessages.parsePower(body) ?: return
                 complete(p.req)
-                if (!p.ok) { setStatus("power", ToolsBMessages.errorText(p.error)); return }
+                if (!p.ok) { power = null; setStatus("power", ToolsBMessages.errorText(p.error)); return }
+                setStatus("power", "")
                 power = p
             }
             MsgType.SCHED_STATE -> {

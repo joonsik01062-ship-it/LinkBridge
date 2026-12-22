@@ -51,7 +51,7 @@ object ControlTools {
         Tool("holo", "미래 · 홀로그램 창", "창을 3D 카드로 펼쳐 위로 던지면 앞으로, 아래로 던지면 최소화, 두 손가락을 벌리면 그 창만 확대해서 봐요.", Via.ACTIVITY, RingCatalog.CLS_HOLO, listOf("holo"), features = listOf("layout"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("future", "미래 · 제스처·센서", "미래 터치(여러 손가락·기울기·흔들기) 값을 정해요. 켜는 곳은 핸드폰 마우스 화면의 링 > 미래 제스처 > [미래 터치].", Via.CARDS, "future", listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_more", DialModel.ID_AIR, "air_speed", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("future_air", "미래 · 허공·카메라·음성", "허공 지휘봉(발표 시작 한 번에)·카메라 손짓(설정·보정 포함)·말로 명령은 핸드폰 마우스 화면의 링 > 미래 허공·음성에서 켜요(미래 터치를 먼저 켜야 해요). 누르면 핸드폰 마우스 화면이 열려요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("ft_wand", "ft_present", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam", "ft_air_set"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
-        Tool("fx", "미래 · 도구", "센서·카메라·마이크로 조종해요: 자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이.", Via.ACTIVITY, "app.linkbridge.ui.future.FxActivity", listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")),
+        Tool("fx", "미래 · 도구", "센서·카메라·마이크로 조종해요: 노트북 상태판·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이.", Via.ACTIVITY, "app.linkbridge.ui.future.FxActivity", listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")),
     )
 
     /** 줄로 만들지 않은 링 항목: 화면 안에서만 의미가 있는 것(보기 설정·종료·이동). */

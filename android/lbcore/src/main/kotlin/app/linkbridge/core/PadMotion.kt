@@ -16,11 +16,11 @@ import kotlin.math.roundToInt
 object PadMotion {
     /** 정밀 구간: 이 속도(mm/s) 이하에서는 배율이 [PRECISE_MIN] 까지 부드럽게(smoothstep) 내려가 한 픽셀 맞추기가 쉽다. 값은 감으로 정했다 → 실기기에서 조정. */
     const val PRECISE_MM_S = 8.0
-    /** 정지에 가까운 속도에서의 배율 하한(감도 설정값의 55%). 소수 이월([Carry])이 있어 더 작아져도 움직임은 모여서 나간다. */
-    const val PRECISE_MIN = 0.55
-    const val SLOW_MM_S = 25.0
-    const val FAST_MM_S = 450.0
-    const val MAX_BOOST = 3.0
+    /** 정지에 가까운 속도에서의 배율 하한(감도 설정값의 50%). 소수 이월([Carry])이 있어 더 작아져도 움직임은 모여서 나간다. */
+    const val PRECISE_MIN = 0.5
+    const val SLOW_MM_S = 20.0
+    const val FAST_MM_S = 380.0
+    const val MAX_BOOST = 3.4
     /** 속도 평활 시간 상수(ms): 터치 보고 하나의 잡음으로 배율이 출렁이지 않게. */
     const val SPEED_TAU_MS = 20.0
     /** 터치 보고 간격 하한(ms). 같은 시각에 묶여 온 표본이 0으로 나누지 않게. */
@@ -41,6 +41,11 @@ object PadMotion {
     /** 감도 설정값 단계(작은 값 = 정밀, 큰 값 = 빠름). 기본은 [DEFAULT_SPEED]번째. */
     val SPEEDS = floatArrayOf(0.5f, 0.7f, 1.0f, 1.4f, 2.0f, 2.8f, 4.0f)
     const val DEFAULT_SPEED = 3
+    /** 속도를 한 번도 바꾸지 않은 사람의 손가락 커서 배율("살짝 느리다"는 평으로 1.4 → 1.7). 고른 값이 있으면 그 단계 그대로다. */
+    const val DEFAULT_GAIN = 1.7f
+
+    /** 손가락 커서 배율: [saved]는 저장된 단계 번호, 저장한 적이 없으면 null. */
+    fun gainFor(saved: Int?): Float = if (saved == null) DEFAULT_GAIN else SPEEDS[saved.coerceIn(0, SPEEDS.size - 1)]
 
     /** 화면 점 하나의 길이 → mm 환산용 밀도(인치당 점 수)가 이상하면 쓸 기본값. */
     const val FALLBACK_DPI = 400.0

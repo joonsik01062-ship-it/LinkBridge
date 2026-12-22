@@ -72,6 +72,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private val speeds = app.linkbridge.core.PadMotion.SPEEDS
     /** 저장된 감도 단계(새 단계표라 키를 새로 쓴다; 옛 `speed` 값은 읽지 않는다). */
     private fun speedIdx() = prefs.getInt("speed2", app.linkbridge.core.PadMotion.DEFAULT_SPEED).coerceIn(0, speeds.size - 1)
+    /** 손가락 커서 배율(저장한 적이 없으면 [app.linkbridge.core.PadMotion.DEFAULT_GAIN]). */
+    private fun fingerGain() = app.linkbridge.core.PadMotion.gainFor(if (prefs.contains("speed2")) speedIdx() else null)
     /**
      * 공중 마우스(미래 · 센서) 감도 단계. 손가락 커서 속도(`speed2`)와 따로 저장한다(키 `air_speed2`).
      * 처음 한 번만 옛 값을 가져온다: 이전에는 둘이 같은 값이었으므로 `air_speed2` 가 아직 없으면 `speed2` 를 복사해 쓰던 감도를 그대로 이어 간다.
@@ -97,7 +99,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         val device = intent.getStringExtra(EXTRA_DEVICE)
         this.device = device
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-        pad = PadView(this).apply { gain = speeds[speedIdx()]; hapticOn = prefs.getBoolean("haptic", true) }
+        pad = PadView(this).apply { gain = fingerGain(); hapticOn = prefs.getBoolean("haptic", true) }
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
             if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
             if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
@@ -250,7 +252,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleScroll() { pad.cancelDrag(); pad.scrollMode = !pad.scrollMode }
             override fun airOn() = this@TouchpadActivity.airOn
             override fun toggleAir() = setAir(!this@TouchpadActivity.airOn)
-            override fun speedLabel() = "%.1f".format(speeds[speedIdx()])
+            override fun speedLabel() = "%.1f".format(fingerGain())
             override fun cycleSpeed() = this@TouchpadActivity.cycleSpeed()
             override fun airSpeedLabel() = "%.1f".format(speeds[airSpeedIdx()])
             override fun cycleAirSpeed() = this@TouchpadActivity.cycleAirSpeed()
@@ -345,11 +347,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
         accepted = true
         status.visibility = View.GONE
-        // 링 이동에서 돌아온 경우(복귀 안내 토스트가 뜨는 경우)에는 사용법 겹침 안내를 짧게/건너뛴다: 두 안내가 겹쳐 읽히지 않게.
+        // 링 이동에서 돌아온 경우에는 사용법 겹침 안내를 건너뛴다: 바로 쓸 수 있게 보이도록.
         val returned = intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false)
         val offNotice = app.linkbridge.ui.DialReturn.futureOffNotice(returned, future.enabled)
         if (offNotice) Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
-        else showHint(if (returned) 2500 else if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
+        else if (!returned) showHint(if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
         prefs.edit().putBoolean("hint_seen", true).apply()
         pad.ready = true
         wand.refresh()
@@ -467,9 +469,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
         private fun flushMove(force: Boolean) {
             val now = SystemClock.uptimeMillis()
-            if (!force && now - lastSend < 8) {
-                // 8ms 간격으로 묶어 보내되, 손가락이 멈춰 더 이벤트가 없어도 남은 이동은 곧 나가게 한 번 더 예약한다(끝에 모자라게 멈추지 않게).
-                main.removeCallbacks(trailing); main.postDelayed(trailing, 8 - (now - lastSend))
+            if (!force && now - lastSend < 4) {
+                // 4ms 간격으로 묶어 보내되, 손가락이 멈춰 더 이벤트가 없어도 남은 이동은 곧 나가게 한 번 더 예약한다(끝에 모자라게 멈추지 않게).
+                main.removeCallbacks(trailing); main.postDelayed(trailing, 4 - (now - lastSend))
                 return
             }
             main.removeCallbacks(trailing)

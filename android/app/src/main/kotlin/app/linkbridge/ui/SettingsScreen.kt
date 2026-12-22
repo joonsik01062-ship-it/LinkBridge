@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,12 +63,15 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
             items(readyFeatures, key = { it.id }) { FeatureRow(it) }
         }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-        item { Text(stringResource(R.string.settings_dev), style = MaterialTheme.typography.titleMedium) }
         item {
-            Card(Modifier.fillMaxWidth().clickable(onClick = onOpenExperiment)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(stringResource(R.string.settings_experiment), style = MaterialTheme.typography.bodyLarge)
-                    Text(stringResource(R.string.settings_experiment_desc), style = MaterialTheme.typography.bodySmall)
+            var dev by rememberSaveable { mutableStateOf(false) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { dev = !dev }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.settings_dev) + if (dev) " ▴" else " ▾") }
+                if (dev) Card(Modifier.fillMaxWidth().clickable(onClick = onOpenExperiment)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.settings_experiment), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.settings_experiment_desc), style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -276,10 +280,14 @@ private fun PadValuesCard() {
     val shake = app.linkbridge.core.FtShakeMap.values().getOrNull(p.getInt("ft_shake", 0))?.label ?: "-"
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            var show by rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { show = !show }, modifier = Modifier.minTouch()) { Text(if (show) "지금 값 접기 ▴" else "지금 값 보기 ▾") }
+            if (show) {
             Text("마우스", style = MaterialTheme.typography.titleSmall)
-            Text(PadValueSummary.mouse(speedIdx, p.getBoolean("haptic", true), p.getBoolean("lefty", false)), style = MaterialTheme.typography.bodyMedium)
+            Text(PadValueSummary.mouse(if (p.contains("speed2")) speedIdx else null, p.getBoolean("haptic", true), p.getBoolean("lefty", false)), style = MaterialTheme.typography.bodyMedium)
             Text("미래", style = MaterialTheme.typography.titleSmall)
             Text(PadValueSummary.future(air, p.getInt("ft_sens", 3), tilt, swipe, shake), style = MaterialTheme.typography.bodyMedium)
+            }
             OutlinedButton(onClick = { ctx.startActivity(app.linkbridge.ControlCardsActivity.intent(ctx, app.linkbridge.ControlCardsActivity.PAGE_FUTURE)) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("미래 설정 열기") }
         }
     }

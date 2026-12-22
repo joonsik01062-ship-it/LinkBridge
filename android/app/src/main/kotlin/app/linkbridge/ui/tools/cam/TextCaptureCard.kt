@@ -61,7 +61,7 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 /**
- * 도구 탭 카드 "현실 복붙(글자 인식)": 카메라로 비춘 글자를 ML Kit(번들 모델, 폰 안에서만)로 읽고,
+ * 도구 탭 카드 "사진에서 글자 가져오기": 카메라로 비춘 글자를 ML Kit(번들 모델, 폰 안에서만)로 읽고,
  * 손가락으로 훑어 단어를 골라 [보내기 전 수정]한 뒤 노트북에 입력하거나 클립보드로 보낸다. 사진·영상은 저장하지 않는다.
  */
 @Composable
@@ -70,7 +70,7 @@ fun TextCaptureCard() {
     val start = rememberCameraStarter()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("현실 복붙(글자 인식)", style = MaterialTheme.typography.titleMedium)
+            Text("사진에서 글자 가져오기", style = MaterialTheme.typography.titleMedium)
             Text("카메라로 책·간판·화면의 글자를 비추면 글자 상자가 겹쳐 보여요. 손가락으로 훑어 단어를 고르고, 고친 뒤 노트북에 입력하거나 클립보드로 보내요. 한국어·영어를 폰 안에서 읽고(인터넷 없이) 영상은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("카메라로 글자 읽기") }
             CameraNotice()

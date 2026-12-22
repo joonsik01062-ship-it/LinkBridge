@@ -118,9 +118,19 @@ class PadMotionTest {
         assertTrue(PadMotion.SPEEDS.first() <= 0.5f && PadMotion.SPEEDS.last() >= 4f)
     }
 
+    @Test fun savedSpeedIsKeptAndUnsetUsesTheFasterDefault() {
+        assertEquals(PadMotion.DEFAULT_GAIN, PadMotion.gainFor(null))
+        for (i in PadMotion.SPEEDS.indices) assertEquals(PadMotion.SPEEDS[i], PadMotion.gainFor(i))
+        assertEquals(PadMotion.SPEEDS.last(), PadMotion.gainFor(99))
+        // 기본값은 예전 1.4 보다 약간 빠르되 한 단계(2.0)보다는 작다.
+        assertTrue(PadMotion.DEFAULT_GAIN > 1.4f && PadMotion.DEFAULT_GAIN < 2.0f)
+        // 아주 느린 손놀림은 기본값에서도 손가락 거리보다 덜 간다(정밀함).
+        assertTrue(PadMotion.boost(0.0) * PadMotion.DEFAULT_GAIN < 1.0)
+    }
+
     @Test fun preciseZoneIsContinuousMonotonicAndBounded() {
         var prev = PadMotion.boost(0.0)
-        assertEquals(0.55, prev, 1e-9)
+        assertEquals(0.5, prev, 1e-9)
         var v = 0.0
         while (v <= 40.0) {
             val b = PadMotion.boost(v)

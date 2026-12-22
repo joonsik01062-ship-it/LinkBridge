@@ -37,6 +37,8 @@
     "find-card": { lead: "폰에서 내가 고른 폴더의 파일을 찾고 질문하게 허락해요.", caution: true },
     "snap-card": { lead: "폰이 창·화면 영역의 원본 사진을 가져가게 허락해요.", caution: true },
     "share-card": { lead: "같은 Wi-Fi 사람이 쓰는 임시 웹 공유(우편함·모둠판)를 열어요.", danger: true },
+    "fin-macro-card": { lead: "폰이 정한 단계(사이트·프로그램 열기 등)를 이 노트북에서 실행하게 허락해요.", danger: true },
+    "fin-summon-card": { lead: "밖에서 폰이 허용 폴더의 파일을 찾아 가져가게 허락해요.", danger: true },
     "toolsb-needs-card": { lead: "고른 동작은 실행 전에 폰에서 지문으로 승인해야 해요." },
     "toolsb-status-card": { lead: "지킴이 경보·감시·승인 기록을 보여 줘요." },
   };

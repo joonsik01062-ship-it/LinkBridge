@@ -7,8 +7,8 @@ object PadValueSummary {
     private fun speed(idx: Int) = "×" + "%.1f".format(PadMotion.SPEEDS[idx.coerceIn(0, PadMotion.SPEEDS.size - 1)])
 
     /** 마우스: 손가락 커서 속도·클릭 진동·버튼 위치. */
-    fun mouse(speedIdx: Int, haptic: Boolean, lefty: Boolean): String =
-        "커서 속도 ${speed(speedIdx)} · 클릭 진동 ${if (haptic) "켜짐" else "꺼짐"} · 버튼 위치 ${if (lefty) "오른쪽(왼손용)" else "왼쪽"}"
+    fun mouse(speedIdx: Int?, haptic: Boolean, lefty: Boolean): String =
+        "커서 속도 ${"×" + "%.1f".format(PadMotion.gainFor(speedIdx))} · 클릭 진동 ${if (haptic) "켜짐" else "꺼짐"} · 버튼 위치 ${if (lefty) "오른쪽(왼손용)" else "왼쪽"}"
 
     /** 미래: 공중 감도(센서)와 미래 민감도(미래 터치·지휘봉·카메라 손짓), 기울기·세 손가락·흔들기. */
     fun future(airSpeedIdx: Int, sens: Int, tilt: String, swipe: String, shake: String): String =

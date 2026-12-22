@@ -51,7 +51,7 @@ fun SummonCard() {
 
     Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("잊은 파일 소환 (지문으로 확인)", style = MaterialTheme.typography.titleMedium)
+            Text("지문 확인하고 파일 가져오기", style = MaterialTheme.typography.titleMedium)
             Text("노트북이 켜져 있고 앱이 실행 중이면, 밖에서도 노트북의 허용 폴더에서 파일 이름으로 찾아 받을 수 있어요. 파일은 2 MB까지만 인터넷으로 받아요(더 크면 같은 Wi-Fi에서). 요청마다 지문을 확인해요.", style = MaterialTheme.typography.bodySmall)
             if (laptop == null || act == null) { Text("연결(등록)된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium); return@Column }
             if (!enrolled) {
@@ -63,7 +63,7 @@ fun SummonCard() {
                         busy = false
                         if (st == "ok") { prefs(ctx).edit().putString("dev", laptop.deviceId).apply(); enrolled = true; msg = "등록했어요." } else msg = Summon.easy(st)
                     }
-                }, enabled = !busy) { Text("이 폰 등록 (지문 열쇠 만들기)") }
+                }, enabled = !busy) { Text("이 폰 등록 (지문 키 만들기)") }
             } else {
                 OutlinedTextField(value = query, onValueChange = { query = it.take(80) }, label = { Text("파일 이름(일부)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -74,7 +74,7 @@ fun SummonCard() {
                             if (rep != null && st == "ok") { items.addAll(Summon.items(rep)); msg = if (items.isEmpty()) "찾은 파일이 없어요." else "${items.size}개 찾았어요." } else msg = Summon.easy(st)
                         }
                     }, enabled = !busy && query.isNotBlank()) { Text("찾기") }
-                    ConfirmButton("지문 열쇠 지우기", "지문 열쇠를 지울까요?", "이 폰의 지문 열쇠를 지워요. 다시 쓰려면 새로 등록해야 해요. 노트북 앱의 등록은 따로 지워야 해요.", enabled = !busy, outlined = true) { SummonKey.delete(); prefs(ctx).edit().remove("dev").apply(); enrolled = false; items.clear(); msg = "이 폰의 지문 열쇠를 지웠어요. 노트북 앱에서도 등록을 지워 주세요." }
+                    ConfirmButton("지문 키 지우기", "지문 키를 지울까요?", "이 폰의 지문 키를 지워요. 다시 쓰려면 새로 등록해야 해요. 노트북 앱의 등록은 따로 지워야 해요.", enabled = !busy, outlined = true) { SummonKey.delete(); prefs(ctx).edit().remove("dev").apply(); enrolled = false; items.clear(); msg = "이 폰의 지문 키를 지웠어요. 노트북 앱에서도 등록을 지워 주세요." }
                 }
                 items.forEach { it0 ->
                     Column(Modifier.fillMaxWidth()) {

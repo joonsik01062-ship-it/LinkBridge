@@ -33,7 +33,7 @@
     return s;
   };
   const mode = sel("cmd-mode", [["free", "자유 명령 + 승인 (아무 명령이나, 매번 승인)"], ["safe", "안전형 (등록한 동작만, 셸 없음)"]]);
-  const via = sel("cmd-via", [["either", "노트북 확인 창 또는 폰 지문 중 먼저"], ["laptop", "노트북 확인 창만"], ["phone", "폰 지문만 (지문 열쇠를 켜야 해요)"]]);
+  const via = sel("cmd-via", [["either", "노트북 확인 창 또는 폰 지문 중 먼저"], ["laptop", "노트북 확인 창만"], ["phone", "폰 지문만 (지문으로 승인을 켜야 해요)"]]);
   const shell = sel("cmd-shell", [["cmd", "cmd"], ["powershell", "PowerShell"]]);
   const timeout = el("input", { type: "number", id: "cmd-timeout", min: 3, max: 120, step: 1, style: "width:5em" });
   const row = (label, node, extra) => el("div", { className: "switch-row" }, [el("span", { className: "switch-label" }, [el("b", { textContent: label + " " }), node, extra || ""])]);

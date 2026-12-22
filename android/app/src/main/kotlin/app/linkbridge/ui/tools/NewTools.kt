@@ -108,7 +108,7 @@ fun PushInboxCard() {
 /**
  * 서명 자동 위치(규격 2.32, 5번). 서명 그림([png])을 이미 만든 화면(SignatureCard의 미리보기)에 넣어 쓴다.
  * 노트북이 십자 커서로 "놓을 곳을 클릭하세요"를 보이고, 클릭 → 3초 카운트다운 → 붙여넣기를 [횟수]번 되풀이한다.
- * 노트북의 '붙여넣기 허용' 스위치(기본 꺼짐)가 켜져 있어야 하고 Windows 노트북만 된다.
+ * 노트북의 '폰이 붙여넣기(Ctrl+V)까지 누르도록 허용' 스위치(기본 꺼짐)가 켜져 있어야 하고 Windows 노트북만 된다.
  */
 @Composable
 internal fun SignaturePlaceCard(target: QuickTarget, png: ByteArray) {
@@ -123,7 +123,7 @@ internal fun SignaturePlaceCard(target: QuickTarget, png: ByteArray) {
             return@Column
         }
         Text(
-            "누르면 노트북 마우스가 십자 모양이 돼요. 문서에서 서명을 놓을 곳을 클릭하면 3초 뒤 붙여넣고, 정한 횟수만큼 되풀이해요. 노트북에서 ESC를 누르거나 여기서 [멈추기]를 누르면 끝나요. 노트북 앱의 '붙여넣기 허용'이 켜져 있어야 해요(기본 꺼짐).",
+            "누르면 노트북 마우스가 십자 모양이 돼요. 문서에서 서명을 놓을 곳을 클릭하면 3초 뒤 붙여넣고, 정한 횟수만큼 되풀이해요. 노트북에서 ESC를 누르거나 여기서 [멈추기]를 누르면 끝나요. 노트북 앱의 '폰이 붙여넣기(Ctrl+V)까지 누르도록 허용'이 켜져 있어야 해요(기본 꺼짐).",
             style = MaterialTheme.typography.bodySmall,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

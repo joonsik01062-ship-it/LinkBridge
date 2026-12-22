@@ -31,6 +31,16 @@ class ToolDeckTest {
         }
     }
 
+    @Test fun lessUsedItemsAreUnderMoreAndEachZoneFrontStaysShort() {
+        for (id in ToolDeck.MORE) assertTrue(id.startsWith(ToolDeck.CONTROL_PREFIX) || ToolDeck.ITEMS.values.any { id in it }, id)
+        for ((z, ids) in ToolDeck.ITEMS) if (z != ToolDeck.Zone.CONTROL) assertTrue(ids.count { !ToolDeck.isMore(it) } in 3..6, z.id)
+        for (id in ToolDeck.DEFAULTS) assertTrue(!ToolDeck.isMore(id), id)
+        assertEquals("pagesend", ToolDeck.canonical("opensearch"))
+        assertEquals("capsule", ToolDeck.canonical("baton"))
+        assertEquals("coach", ToolDeck.canonical("speech"))
+        assertEquals("find", ToolDeck.canonical("summon"))
+    }
+
     @Test fun quickStartsWithDefaultsForNewUser() {
         val known = legacy.toSet() + "ctl:touchpad"
         assertEquals(listOf("bigsend", "pagesend", "pocket", "find", "guard", "ctl:touchpad"), ToolDeck.quick(emptyList(), emptyList(), known))

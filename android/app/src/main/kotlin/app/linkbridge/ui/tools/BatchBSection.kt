@@ -436,7 +436,7 @@ private fun ThrowCard() {
 
     AccelEffect(active = armed, periodUs = 20_000) { ms, x, y, z -> if (det.feed(ms, x, y, z)) send(true) }
 
-    Section("휙 던지기", "작업 주머니의 글·링크·그림을 고른 뒤, 아래 [누른 채 던지기]를 손가락으로 누르고 있는 동안에만 폰을 노트북 쪽으로 휙 움직이면 노트북 클립보드로 보내요. 손을 떼면 센서가 꺼져요.") {
+    Section("흔들어 보내기", "작업 주머니의 글·링크·그림을 고른 뒤, 아래 [누른 채 던지기]를 손가락으로 누르고 있는 동안에만 폰을 노트북 쪽으로 휙 움직이면 노트북 클립보드로 보내요. 손을 떼면 센서가 꺼져요.") {
         if (!hasSensor) { Text("이 폰에는 가속도 센서가 없어 던지기를 쓸 수 없어요. [보내기] 버튼을 쓰세요.", style = MaterialTheme.typography.bodyMedium) }
         if (items.isEmpty()) Text("작업 주머니가 비어 있어요. 위의 '작업 주머니' 카드에 글이나 그림을 먼저 담아 주세요.", style = MaterialTheme.typography.bodyMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -492,6 +492,17 @@ private fun StickerCard(timer: PhoneTimer) {
     // 스티커는 남이 붙여 둔 것을 대는 일이 있어, 주소를 열기 전에 항상 한 번 확인한다.
     var confirmOpen by remember { mutableStateOf<Stickers.Sticker?>(null) }
 
+    // 예약은 노트북의 답을 받은 뒤에야 됐다고 말한다('조건 예약' 스위치가 꺼져 있으면 거절된다).
+    var schedPending by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val schedBusy = "sched" in ToolsBHub.busy
+    LaunchedEffect(schedPending, schedBusy) {
+        val (name, done) = schedPending ?: return@LaunchedEffect
+        if (schedBusy) return@LaunchedEffect
+        val err = ToolsBHub.status["sched"].orEmpty()
+        msg = if (err.isEmpty()) done else "「$name」: 예약하지 못했어요. $err 노트북 [도구 허용]의 '조건 예약' 스위치를 확인해 주세요."
+        schedPending = null
+    }
+
     fun run(s: Stickers.Sticker, starting: Boolean) {
         when (s.kind) {
             Stickers.Kind.OPEN_URL -> confirmOpen = s
@@ -508,7 +519,8 @@ private fun StickerCard(timer: PhoneTimer) {
                     at == null -> msg = "「${s.label}」: ${mins}분 뒤가 자정을 넘어서 예약할 수 없어요."
                     else -> {
                         ToolsBHub.schedAdd(schedTarget.id, SchedMessages.Draft(listOf(SchedMessages.Cond.Time(at.first, at.second)), SchedMessages.Join.AND, SchedMessages.Repeat.ONCE))
-                        msg = "「${s.label}」: %02d:%02d에 폰에 알림이 오도록 조건 예약을 요청했어요(노트북 앱에서 폰의 도구를 허용해야 해요).".format(at.first, at.second)
+                        msg = "「${s.label}」: 조건 예약을 요청하는 중…"
+                        schedPending = s.label to "「${s.label}」: %02d:%02d에 폰에 알림이 오도록 예약했어요.".format(at.first, at.second)
                     }
                 }
             }
@@ -570,7 +582,7 @@ private fun StickerCard(timer: PhoneTimer) {
             .addOnFailureListener { msg = "QR 스캐너를 쓸 수 없어요(Google Play 서비스 필요)." }
     }
 
-    Section("책상 마법 스티커", "NFC 스티커에 폰을 대거나 QR 스티커를 읽으면, 미리 등록한 동작(사이트 열기·타이머·N분 뒤 알림)을 해요. 등록하지 않은 스티커는 무시해요.") {
+    Section("NFC 스티커", "NFC 스티커에 폰을 대거나 QR 스티커를 읽으면, 미리 등록한 동작(사이트 열기·타이머·N분 뒤 알림)을 해요. 등록하지 않은 스티커는 무시해요.") {
         when {
             nfc == null -> Text("이 폰에는 NFC가 없어서 NFC 스티커는 쓸 수 없어요. 아래 QR 스티커를 쓰세요.", style = MaterialTheme.typography.bodyMedium)
             !nfc.isEnabled -> {

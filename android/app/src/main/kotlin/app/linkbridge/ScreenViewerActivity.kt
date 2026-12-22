@@ -156,6 +156,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         super.onStart()
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
         main.removeCallbacks(graceEnd); keepOnStop = false
+        if (!ended && !duplicate) {
+            // 가려져 있던 동안은 장을 안 받았을 수 있으니 '영상 끊김' 감시는 지금부터 다시 센다.
+            if (lastFrameAt != 0L) lastFrameAt = SystemClock.elapsedRealtime()
+            ScreenViewer.setVideoPaused(false)
+            main.removeCallbacks(watchdog); main.postDelayed(watchdog, 1_000)
+        }
         applyLock()
     }
 
@@ -228,6 +234,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         // 가는 화면(터치패드 등)이 자기 잠금을 잡고, 도구 탭처럼 잠금이 필요 없는 곳에서는 최대 10분 동안 배터리를 쓰지 않게 하려는 것이다.
         // 돌아오면 onStart 가 다시 잡는다. 실기기에서 전환 직후 지연이 튀는지는 확인하지 못했다.
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
+        // 안 보이는 동안 영상이 연결을 차지해 다른 기능이 밀리지 않게 쉰다.
+        if (!ended && !duplicate) { main.removeCallbacks(watchdog); ScreenViewer.setVideoPaused(true) }
         // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
         if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.graceMs(keepOnStop, !app.linkbridge.AppVisibility.visible)) }
     }

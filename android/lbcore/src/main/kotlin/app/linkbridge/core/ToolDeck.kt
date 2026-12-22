@@ -5,34 +5,45 @@ package app.linkbridge.core
  * '바로 쓰기' 6칸 고르기, 다른 화면에서 특정 기능으로 바로 갈 때의 목적지.
  */
 object ToolDeck {
-    /** 구역. [examples]는 타일에 보이는 대표 기능 이름. */
-    enum class Zone(val id: String, val title: String, val examples: String) {
-        SEND("send", "보내기", "큰 파일 · 작업 주머니 · 받아쓰기"),
-        FIND("find", "찾기·보관", "자료 찾기 · 화면 가져오기 · 금고"),
-        GUARD("guard", "지키기", "지킴이 · 끝나면 알림 · 진단"),
-        AUTO("auto", "자동화", "조건 예약 · 타임캡슐 · 동작 묶음"),
-        STUDY("study", "공부·발표", "발표 코치 · 퀴즈 · 공지 일정"),
-        CONTROL("control", "조종", "핸드폰 마우스 · 웹 조작 · 소리 받기"),
+    /** 구역. 타일에는 아이콘과 짧은 [title]만 보인다. */
+    enum class Zone(val id: String, val title: String) {
+        SEND("send", "보내기"),
+        FIND("find", "내 파일"),
+        GUARD("guard", "지키기"),
+        AUTO("auto", "자동화"),
+        STUDY("study", "공부"),
+        CONTROL("control", "조종"),
     }
 
-    /** '보내기' 구역의 소제목 아래에 모이는 것. */
+    /** '보내기' 구역의 '더 보기'에서 소제목 아래에 모이는 것. */
     const val CAMERA_TITLE = "카메라로"
-    val CAMERA: List<String> = listOf("textcap", "cutout", "color", "object")
+    val CAMERA: List<String> = listOf("cutout", "color", "object")
 
-    private val SEND_MAIN = listOf("pagesend", "opensearch", "clipsend", "pocket", "dictation", "signature", "throw", "preflight", "bigsend", "pushinbox")
+    private val SEND_MAIN = listOf("bigsend", "pushinbox", "pagesend", "pocket", "textcap", "dictation", "clipsend", "signature", "preflight", "throw")
 
     /** 구역별 기능 아이디(화면에 나오는 순서). 조종 도구 줄("ctl:…")은 모두 '조종' 구역이라 여기 적지 않는다. */
     val ITEMS: Map<Zone, List<String>> = mapOf(
         Zone.SEND to SEND_MAIN + CAMERA,
-        Zone.FIND to listOf("find", "snap", "summon", "vault"),
-        Zone.GUARD to listOf("guard", "watch", "perf", "rescue", "focus", "posture", "approve", "noise", "doctor"),
-        Zone.AUTO to listOf("sched", "situation", "macro", "baton", "capsule", "sticker", "knock"),
-        Zone.STUDY to listOf("coach", "speech", "quiz", "notice", "errorhelper"),
+        Zone.FIND to listOf("find", "snap", "vault"),
+        Zone.GUARD to listOf("guard", "watch", "perf", "rescue", "focus", "posture", "noise", "approve", "doctor"),
+        Zone.AUTO to listOf("sched", "capsule", "macro", "sticker", "situation", "knock"),
+        Zone.STUDY to listOf("coach", "quiz", "notice", "errorhelper"),
         Zone.CONTROL to listOf("handremote"),
     )
 
+    /** 자주 안 써서 구역의 '더 보기' 아래에 두는 것(조종 도구 줄 포함). */
+    val MORE: Set<String> = setOf(
+        "clipsend", "signature", "preflight", "throw", "cutout", "color", "object",
+        "posture", "noise", "approve", "doctor", "situation", "knock", "errorhelper", "handremote",
+    ) + listOf("layout", "keys", "remote", "holo", "future", "future_air", "fx").map { "ctl:$it" }
+
+    fun isMore(id: String): Boolean = canonical(id) in MORE
+
     /** 다른 줄과 합친 기능: 옛 아이디 → 지금 아이디. 저장돼 있던 고정·최근 값이 이어진다. */
-    val MERGED: Map<String, String> = mapOf("livecolor" to "color", "objimg" to "object", "voicerule" to "sched", "vaultadmin" to "vault")
+    val MERGED: Map<String, String> = mapOf(
+        "livecolor" to "color", "objimg" to "object", "voicerule" to "sched", "vaultadmin" to "vault",
+        "opensearch" to "pagesend", "baton" to "capsule", "speech" to "coach", "summon" to "find",
+    )
 
     const val CONTROL_PREFIX = "ctl:"
 

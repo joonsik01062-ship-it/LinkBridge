@@ -20,6 +20,19 @@ class ToolsCatalogTest {
         assertEquals(ToolDeck.ITEMS.values.sumOf { it.size }, ids.size)
     }
 
+    @Test fun `더 보기의 조종 아이디는 실제 조종 도구이고 조종 첫 줄은 짧다`() {
+        val ctl = ControlTools.ALL.map { ToolDeck.CONTROL_PREFIX + it.id }
+        assertTrue(ctl.containsAll(ToolDeck.MORE.filter { it.startsWith(ToolDeck.CONTROL_PREFIX) }))
+        assertTrue(ctl.count { !ToolDeck.isMore(it) } in 3..6)
+    }
+
+    @Test fun `합친 기능은 옛 이름과 옛 말로 찾힌다`() {
+        for ((q, id) in listOf("검색" to "pagesend", "바통" to "capsule", "발표 타이머" to "coach", "소환" to "find", "휙 던지기" to "throw", "지킴이" to "guard", "지킴이" to "posture")) {
+            val e = entries.first { it.id == id }
+            assertTrue(app.linkbridge.core.ToolFilter.matches(q, e.title, e.purpose, e.keywords), "$q → $id")
+        }
+    }
+
     @Test fun `바로 쓰기 기본값은 모두 실제 기능이다`() {
         val known = ids.toSet() + ControlTools.ALL.map { ToolDeck.CONTROL_PREFIX + it.id }
         assertTrue(known.containsAll(ToolDeck.DEFAULTS), "없는 기본값 ${ToolDeck.DEFAULTS - known}")

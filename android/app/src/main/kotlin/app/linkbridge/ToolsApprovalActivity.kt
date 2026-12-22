@@ -37,7 +37,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 지문 열쇠(⑦): 노트북 앱이 보낸 승인 요청을 보여 주고 지문(BiometricPrompt, API 28+의 프레임워크 클래스)으로 승인한다.
+ * 지문으로 승인(⑦): 노트북 앱이 보낸 승인 요청을 보여 주고 지문(BiometricPrompt, API 28+의 프레임워크 클래스)으로 승인한다.
  * 지문 확인이 성공한 뒤에만 승인을 보내고, 취소·거절·30초 만료면 아무 일도 일어나지 않는다. 지문이 등록돼 있지 않으면 승인할 수 없고 거절만 된다.
  * 지문 정보는 이 폰 밖으로 나가지 않는다(시스템이 맞았는지만 알려 준다).
  */
@@ -111,7 +111,7 @@ class ToolsApprovalActivity : ComponentActivity() {
             }
         }
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text("지문 열쇠", style = MaterialTheme.typography.headlineMedium)
+            Text("지문으로 승인", style = MaterialTheme.typography.headlineMedium)
             if (p == null) {
                 Text("처리할 승인 요청이 없어요. 이미 끝났거나 30초가 지나 사라졌어요. 아무 일도 실행되지 않았어요.", style = MaterialTheme.typography.bodyMedium)
                 Button(onClick = { finish() }, modifier = Modifier.fillMaxWidth()) { Text("닫기") }

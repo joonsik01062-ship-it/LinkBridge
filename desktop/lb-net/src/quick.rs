@@ -685,7 +685,7 @@ impl QuickService {
             return result(
                 req,
                 "disabled",
-                "노트북에서 '폰이 붙여넣기 키를 누르도록 허용'이 꺼져 있어요.",
+                "노트북에서 '폰이 붙여넣기(Ctrl+V)까지 누르도록 허용'이 꺼져 있어요.",
             );
         }
         let Some(png) = v
@@ -749,7 +749,7 @@ impl QuickService {
             return result(
                 req,
                 "disabled",
-                "노트북에서 '폰이 붙여넣기 키를 누르도록 허용'이 꺼져 있어요.",
+                "노트북에서 '폰이 붙여넣기(Ctrl+V)까지 누르도록 허용'이 꺼져 있어요.",
             );
         }
         let Some(png) = v

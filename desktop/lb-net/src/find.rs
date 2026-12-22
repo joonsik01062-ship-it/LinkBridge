@@ -284,7 +284,7 @@ impl FindService {
             return Some(res(
                 &rq,
                 "disabled",
-                "노트북에서 '내 자료 찾기'가 꺼져 있어요. 노트북 앱에서 켜 주세요.",
+                "노트북에서 '폰이 이 폴더들을 검색·질문하도록 허용'이 꺼져 있어요. 노트북 앱에서 켜 주세요.",
             ));
         }
         if !self.rate_ok() {

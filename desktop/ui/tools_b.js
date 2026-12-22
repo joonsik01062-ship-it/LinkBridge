@@ -1,4 +1,4 @@
-// 폰의 "도구" 허용 카드(제작팀 B: 지킴이·끝나면 알림·진단·배터리·집중 모드·지문 열쇠). 모든 스위치는 기본 꺼짐.
+// 폰의 "도구" 허용 카드(제작팀 B: 지킴이·끝나면 알림·진단·배터리·집중 모드·지문으로 승인). 모든 스위치는 기본 꺼짐.
 // 카드는 [도구 허용] 화면 맨 끝에 이 파일이 만든다(다른 화면 파일과 충돌하지 않게).
 (function () {
   "use strict";
@@ -19,7 +19,7 @@
     { k: "sched", t: "조건 예약", d: "폰에서 정한 조건(배터리 %·충전선·CPU 사용률이 몇 분 이어짐·오늘 몇 시)이 맞으면 폰에 알려요. 노트북이 직접 재므로 폰 연결이 끊겨 있는 동안 맞은 것도 연결되면 한 번 알려요(최대 20개). 끄면 예약이 모두 지워져요." },
     { k: "focus", t: "집중 모드", d: "폰을 엎어 두면 집중 모드가 켜지고 이 앱 안의 '폰 알림 보여 주기'가 멈춰요. 연결이 끊기거나 아래 [집중 모드 끝내기]를 누르면 바로 풀려요." },
     { k: "focus_os", toast: true, t: "집중 중 노트북 알림 끄기", d: "집중 모드 동안 Windows의 알림(토스트) 설정을 끄고, 집중이 끝나거나 폰 신호가 30초 끊기거나 앱을 끄면 원래 값으로 되돌려요. 설정 앱의 알림 스위치와 같은 값(사용자 설정만)이라 바로 반영되지 않을 수 있어요. 위의 '집중 모드'도 켜져 있어야 해요. (맥은 지원하지 않아요.)", confirm: "집중 중에는 이 노트북(Windows)의 알림 설정을 끄고, 끝나면 원래대로 돌려놓아요.\n\n- 바로 반영되지 않을 수 있어요(Windows가 다시 읽을 때 적용돼요).\n- 앱이 갑자기 꺼져도 다음에 켤 때 원래대로 돌려놓아요.\n- 집중 중에 다른 알림(메신저·일정 등)도 모두 안 와요.\n\n켤까요?" },
-    { k: "approve", t: "지문 열쇠", d: "이 앱이 폰에 승인 요청을 보내면 폰에서 지문으로 승인하거나 거절해요. 30초가 지나면 만료되고, 거절·취소하면 아무 일도 일어나지 않아요. 아래 '이 동작은 폰 지문 승인이 필요해요'를 쓰려면 이것도 켜야 해요." },
+    { k: "approve", t: "지문으로 승인", d: "이 앱이 폰에 승인 요청을 보내면 폰에서 지문으로 승인하거나 거절해요. 30초가 지나면 만료되고, 거절·취소하면 아무 일도 일어나지 않아요. 아래 '이 동작은 폰 지문 승인이 필요해요'를 쓰려면 이것도 켜야 해요." },
   ];
 
   // 한 줄 설명(스위치 바로 아래). 긴 설명은 각 항목의 [자세히]에 접어 둔다.
@@ -36,7 +36,7 @@
     approve: "위험한 동작을 폰 지문으로 승인받아요.",
   };
 
-  // 폰 지문 승인을 걸 수 있는 위험한 동작(각각 기본 꺼짐). 지문 열쇠가 꺼져 있으면 고른 동작은 실행되지 않는다(안전한 쪽).
+  // 폰 지문 승인을 걸 수 있는 위험한 동작(각각 기본 꺼짐). 지문으로 승인이 꺼져 있으면 고른 동작은 실행되지 않는다(안전한 쪽).
   const NEEDS = [
     { k: "need_kill", t: "폰의 프로그램 종료 요청 실행 전", win: true },
     { k: "need_vault", t: "안전 금고 복원 실행 전" },
@@ -44,7 +44,7 @@
     { k: "need_quick", t: "폰이 보낸 서명·글 받기(붙여넣기 포함) 전" },
     { k: "need_guard_off", t: "노트북 지킴이 해제 전", win: true },
   ];
-  const NEED_CONFIRM = "이 동작은 실행하기 전에 폰에 승인 요청이 가고, 30초 안에 폰에서 지문으로 승인해야만 실행돼요.\n\n- 폰이 연결돼 있지 않거나, 거절하거나, 30초가 지나면 실행되지 않아요.\n- '지문 열쇠' 허용이 꺼져 있어도 실행되지 않아요.\n- 한 번에 하나씩만 승인할 수 있어요.\n\n켤까요?";
+  const NEED_CONFIRM = "이 동작은 실행하기 전에 폰에 승인 요청이 가고, 30초 안에 폰에서 지문으로 승인해야만 실행돼요.\n\n- 폰이 연결돼 있지 않거나, 거절하거나, 30초가 지나면 실행되지 않아요.\n- '지문으로 승인' 허용이 꺼져 있어도 실행되지 않아요.\n- 한 번에 하나씩만 승인할 수 있어요.\n\n켤까요?";
 
   const card = document.createElement("div");
   card.className = "card";
@@ -112,7 +112,7 @@
   needsCard.appendChild(needHead);
   const needWarn = document.createElement("p");
   needWarn.className = "note warn"; needWarn.hidden = true;
-  needWarn.textContent = "'지문 열쇠'가 꺼져 있어서, 아래에서 고른 동작은 지금 실행되지 않아요.";
+  needWarn.textContent = "'지문으로 승인'이 꺼져 있어서, 아래에서 고른 동작은 지금 실행되지 않아요.";
   needsCard.appendChild(needWarn);
   const nsw = {};
   for (const r of NEEDS) {
@@ -174,7 +174,7 @@
     refresh();
   });
 
-  const RESULT_TEXT = { approved: "승인", denied: "폰에서 거절", expired: "30초 만료", cancelled: "취소", not_connected: "폰 연결 없음", disabled: "지문 열쇠 꺼짐", busy: "다른 승인 대기 중" };
+  const RESULT_TEXT = { approved: "승인", denied: "폰에서 거절", expired: "30초 만료", cancelled: "취소", not_connected: "폰 연결 없음", disabled: "지문으로 승인 꺼짐", busy: "다른 승인 대기 중" };
   const STATE_TEXT = { pending: "폰의 답을 기다리는 중", approved: "승인됐어요", denied: "거절됐어요", expired: "30초가 지나 만료됐어요", cancelled: "취소됐어요" };
 
   function fill(ul, items, render) {
@@ -208,7 +208,7 @@
       input.disabled = off || !s.allow.approve;
       input.checked = !!s.allow[k] && !off;
       anyNeed = anyNeed || (input.checked && !s.allow.approve);
-      input.title = off ? "이 컴퓨터에서는 쓸 수 없어요" : !s.allow.approve ? "지문 열쇠를 먼저 켜세요" : "";
+      input.title = off ? "이 컴퓨터에서는 쓸 수 없어요" : !s.allow.approve ? "지문으로 승인을 먼저 켜세요" : "";
     }
     needWarn.hidden = !anyNeed;
     schedLine.textContent = s.allow.sched ? (s.sched_rules.length ? "조건 예약 " + s.sched_rules.length + "개: " + s.sched_rules.join(" / ") : "조건 예약이 없어요. 폰 [도구] 탭 > 자동화에서 추가해요.") : "";
@@ -219,7 +219,7 @@
     focusRow.hidden = !s.focus_active;
     focusText.textContent = "폰이 집중 모드예요 (" + Math.floor(s.focus_secs / 60) + "분). 폰 알림 보여 주기를 멈추고 있어요.";
     apprBtn.disabled = !(s.allow.approve && s.phone_connected);
-    apprBtn.title = !s.allow.approve ? "지문 열쇠 허용을 먼저 켜세요" : !s.phone_connected ? "연결된 폰이 없어요" : "";
+    apprBtn.title = !s.allow.approve ? "지문으로 승인 허용을 먼저 켜세요" : !s.phone_connected ? "연결된 폰이 없어요" : "";
     fill(apprList, s.approvals, (li, a) => {
       const d = document.createElement("div");
       const n = document.createElement("div"); n.className = "dn"; n.textContent = a.title;

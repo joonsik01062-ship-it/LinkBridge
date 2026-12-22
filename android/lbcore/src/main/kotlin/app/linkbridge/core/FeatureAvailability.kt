@@ -121,7 +121,7 @@ object FeatureAvailability {
         Kind.OFFLINE -> "연결 안 됨"
         Kind.RELAY_ONLY -> "같은 Wi-Fi 필요"
         Kind.NOT_ADVERTISED -> "허용 꺼짐"
-        Kind.SUPPORTED_NEEDS_ALLOW -> "지원함"
+        Kind.SUPPORTED_NEEDS_ALLOW -> "허용 확인 필요"
         Kind.UNSUPPORTED -> "이 노트북은 지원 안 함"
     }
 }

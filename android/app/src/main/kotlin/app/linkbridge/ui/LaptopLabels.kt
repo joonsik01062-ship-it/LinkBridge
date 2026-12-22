@@ -20,6 +20,7 @@ object LaptopLabels {
 
     // [도구 허용] 탭
     const val QUICK = "폰이 보낸 글·그림 받기"
+    const val QUICK_PASTE = "폰이 붙여넣기(Ctrl+V)까지 누르도록 허용"
     const val HANDOFF = "폰에서 넘긴 페이지 받기"
     const val CAPSULE = "폰이 창 제목·사이트 주소를 읽고 저장하도록 허용"
     const val FIND = "폰이 이 폴더들을 검색·질문하도록 허용"
@@ -32,12 +33,12 @@ object LaptopLabels {
     const val PERF = "느린 노트북 진단"
     const val RESCUE = "배터리 구조대"
     const val FOCUS = "집중 모드"
-    const val APPROVE = "지문 열쇠"
+    const val APPROVE = "지문으로 승인"
     const val SCHED = "조건 예약"
 
     val TABS = listOf(TAB_DEVICES, TAB_CONTROL, TAB_TOOLS)
     val SWITCHES = listOf(
-        SCREEN, WEB, CMD, UNI, AUDIO, QUICK, HANDOFF, CAPSULE, FIND, SNAP, VAULT, MACRO, SUMMON,
+        SCREEN, WEB, CMD, UNI, AUDIO, QUICK, QUICK_PASTE, HANDOFF, CAPSULE, FIND, SNAP, VAULT, MACRO, SUMMON,
         GUARD, WATCH, PERF, RESCUE, FOCUS, APPROVE, SCHED,
     )
 }

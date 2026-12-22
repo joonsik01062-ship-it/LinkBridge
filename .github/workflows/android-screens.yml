@@ -1,0 +1,48 @@
+# 에뮬레이터에서 주요 화면을 열어 보고(죽음·안 열림) 폭 360dp 스크린샷을 아티팩트로 남긴다. 잘림은 스크린샷을 사람이 본다.
+# 한계: MediaPipe 네이티브는 x86_64 판이 없다. 손 인식·오려 붙이기처럼 그것을 쓰는 동작은 에뮬레이터에서 확인할 수 없고,
+# 그 화면이 열 때 불러오다 죽으면 실기기와 무관한 실패일 수 있다(logcat 의 UnsatisfiedLinkError 로 구별).
+name: android-screens
+on:
+  push:
+    branches: ['**']
+    paths: ['android/**', '.github/workflows/android-screens.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-java@v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: KVM 사용 허용
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 앱·시험 APK 빌드(x86_64 포함)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Plb.ci.x86=true
+        working-directory: android
+      - name: 에뮬레이터에서 화면 둘러보기
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          working-directory: android
+          script: bash ci/screen-tour.sh
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: android-screens
+          path: android/ci-out
+          if-no-files-found: warn

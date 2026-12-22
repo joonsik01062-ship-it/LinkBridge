@@ -313,8 +313,8 @@ fun SituationCard() {
             delay(5_000)
         }
     }
-    if (set.enabled) app.linkbridge.ui.LiveMark("상황 알아채기 켜짐 (폰을 엎었는지 가속도 센서로 살펴요)")
-    Box2("상황 알아채기") {
+    if (set.enabled) app.linkbridge.ui.LiveMark("집중 모드 추천 켜짐 (폰을 엎었는지 가속도 센서로 살펴요)")
+    Box2("집중 모드 추천") {
         HubDesc("시계·노트북 연결·폰을 엎어 둔 것을 보고 '집중 모드를 켤까요?'라고 물어봐요. 묻기만 하고, [켜기]를 눌러야 켜져요. 하루 3번까지, 거절하면 쉬어요. 도구 탭을 보고 있는 동안만 살펴보고(백그라운드에서 센서를 읽지 않아요) 아무 데로도 보내지 않아요.", style = MaterialTheme.typography.bodyMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = set.enabled, onCheckedChange = { if (it) confirmOn = true else setS(set.copy(enabled = false)) })
@@ -332,7 +332,7 @@ fun SituationCard() {
     }
     if (confirmOn) AlertDialog(
         onDismissRequest = { confirmOn = false },
-        title = { Text("상황 알아채기를 켤까요?") },
+        title = { Text("집중 모드 추천을 켤까요?") },
         text = { Text("도구 탭이 열려 있는 동안 지금 시각, 노트북 연결 여부, 폰이 엎어져 있는지를 살펴보고 '집중 모드를 켤까요?'라고 물어봐요. 내용은 폰 밖으로 나가지 않고, 묻기만 해요(켜려면 [켜기]를 눌러야 해요).") },
         confirmButton = { TextButton(onClick = { setS(set.copy(enabled = true)); confirmOn = false }, modifier = Modifier.minTouch()) { Text("켜기") } },
         dismissButton = { TextButton(onClick = { confirmOn = false }, modifier = Modifier.minTouch()) { Text("취소") } },

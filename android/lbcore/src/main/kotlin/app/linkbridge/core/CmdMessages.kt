@@ -116,7 +116,7 @@ object CmdMessages {
         "denied" -> "노트북 또는 폰에서 거절해서 실행하지 않았어요."
         "approval_expired" -> "시간 안에 승인이 오지 않아 실행하지 않았어요."
         "approval_cancelled", "cancelled" -> "승인이 취소돼 실행하지 않았어요."
-        "approval_off" -> "노트북에서 '지문 열쇠'를 켜지 않아 폰 승인을 쓸 수 없어요."
+        "approval_off" -> "노트북에서 '지문으로 승인'을 켜지 않아 폰 승인을 쓸 수 없어요."
         "approval_no_phone" -> "승인을 받을 폰 연결이 없어요."
         "approval_busy", "busy" -> "다른 명령을 처리하는 중이에요. 끝난 뒤에 다시 해 주세요."
         "rate_limited" -> "요청이 너무 잦아요. 잠시 뒤에 다시 해 주세요."

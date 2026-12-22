@@ -2,6 +2,7 @@ package app.linkbridge.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -93,15 +94,19 @@ fun AppRoot() {
             }
         },
     ) { padding ->
-        Box(Modifier.padding(padding)) {
-            when (tab) {
+        Column(Modifier.padding(padding)) {
+            // 도구에서 켠 센서·마이크 기능은 다른 탭에서도 계속 돌고, 여기에 늘 보인다(눌러서 끈다). 몰래 돌지 않게.
+            val live = LiveMarks.active.isNotEmpty()
+            if (tab != Tab.TOOLS && live) LiveStrip(onOpen = { AppNav.openTools(it) })
+            if (tab == Tab.TOOLS || live) Box(if (tab == Tab.TOOLS) Modifier.weight(1f) else Modifier) { ToolsScreen(visible = tab == Tab.TOOLS) }
+            if (tab != Tab.TOOLS) Box(Modifier.weight(1f)) { when (tab) {
                 Tab.DEVICES -> DevicesScreen(onOpenBattery = { inBattery = true })
                 Tab.CONTROL -> ControlScreen()
-                Tab.TOOLS -> ToolsScreen()
+                Tab.TOOLS -> Unit
                 Tab.SETTINGS ->
                     if (inExperiment) ExperimentScreen(state = exp, onBack = { inExperiment = false })
                     else SettingsScreen(onOpenExperiment = { inExperiment = true }, onOpenBattery = { inBattery = true })
-            }
+            } }
         }
     }
 }

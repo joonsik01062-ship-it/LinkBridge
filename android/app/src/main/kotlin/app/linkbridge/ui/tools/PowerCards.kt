@@ -214,6 +214,8 @@ fun RescueCard() {
             when {
                 t == null -> Text("지금은 연결된 노트북이 없어요. 연결되면 자동으로 신청해요.", style = MaterialTheme.typography.bodySmall)
                 ToolsBMessages.F_POWER !in feats -> Text("연결된 노트북 앱이 이 기능을 지원하지 않아요(Windows 노트북만 돼요).", style = MaterialTheme.typography.bodySmall)
+                !ToolsBHub.status["power"].isNullOrEmpty() -> Text("신청하지 못했어요. ${ToolsBHub.status["power"]}\n노트북 [도구 허용]에서 '배터리 상태 알려 주기 (조건 예약)'와 '배터리 구조대' 두 스위치를 켜 주세요.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                ToolsBHub.power == null -> Text("노트북의 답을 기다리는 중이에요.", style = MaterialTheme.typography.bodySmall)
                 ToolsBHub.power?.rescueAllowed == false -> Text("노트북에서 '배터리 구조대' 허용이 꺼져 있어요. $PERMISSION_HINT", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 ToolsBHub.power?.battery == false -> Text("이 노트북에는 배터리가 없는 것 같아요.", style = MaterialTheme.typography.bodySmall)
                 else -> Text("노트북에 신청했어요. 배터리 5% 아래에서 한 번 저장돼요.", style = MaterialTheme.typography.bodySmall)
