@@ -239,6 +239,15 @@ impl Session {
                         dropped += u64::from(yields);
                         !yields
                     }
+                    // 검은 띠에서 끌기를 놓으면 `ptr up` 대신 버튼 놓기가 온다.
+                    Some("btn") if matches!(a, Some("up" | "click")) => {
+                        self.ptr_held = false;
+                        true
+                    }
+                    Some("center") => {
+                        self.ptr_held = false;
+                        true
+                    }
                     _ => true,
                 }
             })
@@ -872,6 +881,10 @@ impl ScreenSourceService {
                             }
                             seq = seq.wrapping_add(1);
                             *lock(frames) += 1;
+                            let mut d = lock(&self.diag);
+                            d.frames += 1;
+                            d.last_frame = Some(Instant::now());
+                            d.sent_size = st.dims;
                         }
                         video_gen.store(st.gen, Ordering::Release);
                         continue;

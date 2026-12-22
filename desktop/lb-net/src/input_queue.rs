@@ -1,7 +1,7 @@
 //! 입력 주입을 **전용 스레드**에서 한다. 전에는 폰 연결 스레드에서 바로 주입해, 주입·앞 창 전환(AttachThreadInput 등)이
 //! 응답 없는 창에 걸리면 입력뿐 아니라 화면·커서·핑까지 전부 멈췄다. 순서는 그대로(한 줄), 놓기(`release_all`)도 같은 줄에 선다.
 use crate::screen_perf::CursorSample;
-use crate::screen_source::{Backend, Grabber};
+use crate::screen_source::{Backend, Grabber, VideoEncoder};
 use serde_json::Value;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Sender, SyncSender};
@@ -112,6 +112,15 @@ impl Backend for QueuedBackend {
     fn cursor(&self) -> Option<CursorSample> {
         self.inner.cursor()
     }
+    fn video_encoder(
+        &self,
+        w: u32,
+        h: u32,
+        fps: u32,
+        bitrate: u32,
+    ) -> Result<Box<dyn VideoEncoder>, String> {
+        self.inner.video_encoder(w, h, fps, bitrate)
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +128,35 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::time::Instant;
+
+    /// 감싸는 층이 영상 인코더를 넘기지 않으면 H.264 가 조용히 꺼진다(실제로 있었던 병합 오류).
+    #[test]
+    fn video_encoder_is_forwarded_to_the_real_backend() {
+        struct Enc;
+        impl Backend for Enc {
+            fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+                Err("x".into())
+            }
+            fn inject(&self, _ev: &Value) {}
+            fn can_inject(&self) -> bool {
+                false
+            }
+            fn video_encoder(
+                &self,
+                _w: u32,
+                _h: u32,
+                _fps: u32,
+                _bitrate: u32,
+            ) -> Result<Box<dyn VideoEncoder>, String> {
+                Err("forwarded".into())
+            }
+        }
+        let q = QueuedBackend::new(Arc::new(Enc));
+        assert_eq!(
+            q.video_encoder(64, 36, 30, 1).err().as_deref(),
+            Some("forwarded")
+        );
+    }
 
     /// 첫 주입이 문(`gate`)이 열릴 때까지 멈추는 가짜(응답 없는 창에 걸린 상황).
     struct Stuck {

@@ -403,6 +403,9 @@ impl Drop for GdiCapturer {
     }
 }
 
+/// 새 장을 한 번도 못 받은 채 DXGI 를 다시 만드는 한도.
+const MAX_RECREATES: u32 = 3;
+
 /// 한 모니터 영역 캡처기: 가능하면 DXGI Desktop Duplication, 안 되면(또는 환경 변수 `LB_CAPTURE=gdi`) GDI.
 /// DXGI가 연달아 실패하면 복제 객체를 다시 만들어 보고, 그것도 안 되면 GDI로 영구히 물러난다.
 pub struct Capturer {
@@ -415,6 +418,8 @@ pub struct Capturer {
     probe: crate::capwatch::StaleProbe,
     stale_hits: u32,
     failures: u32,
+    /// 새 장 없이 DXGI 를 다시 만든 횟수.
+    recreates: u32,
 }
 
 // SAFETY: 캡처 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
@@ -440,6 +445,7 @@ impl Capturer {
             probe: crate::capwatch::StaleProbe::default(),
             stale_hits: 0,
             failures: 0,
+            recreates: 0,
         })
     }
 
@@ -469,7 +475,12 @@ impl Capturer {
     /// DXGI 복제를 다시 만든다. **옛 복제를 먼저 버려야 한다**: 살아 있는 채로 `DuplicateOutput` 을 다시 부르면
     /// 거절돼 GDI 로 영영 물러난다.
     pub fn recreate_dxgi(&mut self) {
+        // 성공한 장 없이 거듭 다시 만들면(회전된 화면 등) GDI 에 고정한다: 끝없이 '실패 → 재생성'이 돌지 않게.
+        self.recreates += 1;
         self.dxgi = None;
+        if self.recreates > MAX_RECREATES {
+            return;
+        }
         self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
     }
 
@@ -498,6 +509,7 @@ impl Capturer {
                 self.watch.on_new(now);
                 self.probe.on_new(now);
                 self.failures = 0;
+                self.recreates = 0;
                 Grab::New(v)
             }
             Grab::Unchanged => {

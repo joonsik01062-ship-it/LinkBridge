@@ -125,6 +125,10 @@ object FxFlip {
     fun toPad(previous: FxMode, now: FxMode) = now == FxMode.FLAT && previous != FxMode.UNKNOWN && previous != FxMode.FLAT
     /** 핸드폰 마우스 → 미래 도구: 눕혀 둔 적이 있고 지금 세웠을 때. */
     fun back(wasFlat: Boolean, now: FxMode) = wasFlat && now == FxMode.UPRIGHT
+    /** 모드가 '세움'이 안 돼도(평소 손에 든 각도) 눕혀 둔 폰을 이 각도 넘게 [RAISE_HOLD_MS] 동안 들면 돌아간다. */
+    fun raised(tiltDeg: Float) = tiltDeg >= RAISE_DEG
+    const val RAISE_DEG = 45f
+    const val RAISE_HOLD_MS = 1000L
 }
 
 /** 모드별 동작과 안전 규칙(잠금 중엔 무엇도 보내지 않는다). */

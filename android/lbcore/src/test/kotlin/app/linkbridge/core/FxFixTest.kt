@@ -28,6 +28,8 @@ class FxFixTest {
     @Test fun `눕힌 채로 켜거나 눕힌 적 없이 세우면 화면이 튀지 않는다`() {
         assertFalse(FxFlip.toPad(FxMode.UNKNOWN, FxMode.FLAT))
         assertFalse(FxFlip.back(false, FxMode.UPRIGHT))
+        assertTrue(FxFlip.raised(50f)) // 손에 든 각도
+        assertFalse(FxFlip.raised(20f))
     }
 
     @Test fun `승인 대기와 거절은 실행했다고 하지 않는다`() {

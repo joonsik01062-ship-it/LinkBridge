@@ -180,7 +180,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             future.attach(this)
             wand.attach(this)
             if (intent.getBooleanExtra(app.linkbridge.ui.future.FxController.EXTRA_AUTO_FLIP, false)) {
-                flip = app.linkbridge.ui.future.FlipBack(this@TouchpadActivity) { endSession(); finish() }.also { it.attach(this) }
+                flip = app.linkbridge.ui.future.FlipBack(this@TouchpadActivity, { airOn || wand.wanted || future.cameraOn }) { endSession(); finish() }.also { it.attach(this) }
             }
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }

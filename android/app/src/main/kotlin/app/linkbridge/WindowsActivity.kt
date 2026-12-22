@@ -50,6 +50,11 @@ class WindowsActivity : Activity(), LayoutClient.Listener {
             addView(head); addView(status)
             addView(ScrollView(this@WindowsActivity).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
+        // targetSdk 35 는 화면 끝까지 그린다: 윗줄이 상태 표시줄 밑에 깔리지 않게.
+        col.setOnApplyWindowInsetsListener { v, i ->
+            @Suppress("DEPRECATION") v.setPadding(dp(16f) + i.systemWindowInsetLeft, dp(12f) + i.systemWindowInsetTop, dp(16f) + i.systemWindowInsetRight, dp(12f) + i.systemWindowInsetBottom)
+            i
+        }
         setContentView(col.apply { setBackgroundColor(Color.BLACK) })
         requestList()
     }

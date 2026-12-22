@@ -63,9 +63,9 @@ object ScreenViewer {
     @Volatile private var videoPaused = false
 
     fun setVideoPaused(on: Boolean) {
-        val was = videoPaused
+        // 쉬는 동안 건너뛴 H.264 장이 있으니 키프레임부터 다시 받는다. 플래그를 풀기 **전에** 표시해야 빠진 참조를 가진 장이 끼어들지 않는다.
+        if (videoPaused && !on) resyncVideo()
         videoPaused = on
-        if (was && !on) resyncVideo() // 쉬는 동안 건너뛴 H.264 장이 있으니 키프레임부터 다시 받는다
         val sid = sessionId ?: return
         if (!on && pending.get() != null) decoder.execute { drain(sid) }
     }

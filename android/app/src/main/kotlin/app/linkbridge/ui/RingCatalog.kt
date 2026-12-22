@@ -234,7 +234,7 @@ object RingCatalog {
      * (어디서 켜는지 알 수 있게). 세부 설정은 꺼져 있어도 열 수 있다.
      */
     fun futureItems(h: RingHost): List<DialAction> = buildList {
-        add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = true))
+        add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 바로 쓸 수 있어요", h::futureOn, h::toggleFuture, keepOpen = true))
         // 미래 터치가 꺼져 있어도 회색으로 잠그지 않는다: 값은 바로 바꿀 수 있고, 기울기처럼 켜져 있어야 하는 것은 누르면 켜진다.
         add(DialAction.Toggle("ft_sens", { "미래 민감도\n" + h.sensLabel() }, "미래 민감도 바꾸기 (1~5): 미래 터치·폰으로 가리키기·카메라 손짓에 적용(커서 속도와는 별개)", { false }, h::cycleSens))
         if (h.hasAccel()) {

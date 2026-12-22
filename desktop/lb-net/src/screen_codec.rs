@@ -139,7 +139,7 @@ pub fn bgra_to_nv12(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
     let fill = |y: usize, row: &mut [[i32; 3]]| {
         if direct {
             let src = &bgra[y * stride..y * stride + wu * 4];
-            for (d, s) in row.iter_mut().zip(src.chunks_exact(4)) {
+            for (d, s) in row.iter_mut().zip(src.as_chunks::<4>().0) {
                 *d = [s[2] as i32, s[1] as i32, s[0] as i32];
             }
             return;
