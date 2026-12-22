@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         LinkRuntime.init(this)
-        handleTab(intent)
+        if (savedInstanceState == null) handleTab(intent) // 화면을 다시 만들 때는 보던 곳을 그대로 둔다
         setContent { LinkBridgeTheme { AppRoot(); app.linkbridge.ui.PermissionChecklistFirstRun() } }
     }
 
@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleTab(i: android.content.Intent?) {
-        if (i?.getStringExtra(EXTRA_TAB) == TAB_TOOLS) app.linkbridge.ui.AppNav.requestTools = true
+        if (i?.getStringExtra(EXTRA_TAB) == TAB_TOOLS) app.linkbridge.ui.AppNav.openTools(i.getStringExtra(EXTRA_TOOL).orEmpty())
     }
 
     /** 앱이 보일 때마다: 상시 연결이 켜져 있고 등록된 기기가 있으면 서비스가 돌고 있게 한다(이미 돌면 아무 일도 없다). */
@@ -36,5 +36,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TAB = "tab"
         const val TAB_TOOLS = "tools"
+        /** 도구 탭에서 바로 펼칠 기능 아이디(없으면 덱 첫 화면). */
+        const val EXTRA_TOOL = "tool"
     }
 }

@@ -2,7 +2,7 @@ package app.linkbridge.core
 
 /** 최근 쓴 기능 기록: 맨 앞이 가장 최근, 같은 기능은 한 번만, 최대 [MAX]개(순수 규칙, 시험 대상). */
 object RecentUse {
-    const val MAX = 3
+    const val MAX = 6
 
     fun push(current: List<String>, id: String, max: Int = MAX): List<String> {
         if (id.isBlank()) return current.take(max)

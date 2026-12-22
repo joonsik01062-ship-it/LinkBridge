@@ -195,7 +195,7 @@ object RingCatalog {
                     add(DialAction.Run("help", "사용법", "사용법 안내 다시 보기") { h.showHint() })
                 }
                 if (!pad) add(DialAction.Toggle("quality", { "화질\n" + h.qualityLabel() }, "화면 보기 화질 바꾸기(빠르게→균형→선명하게). 다음에 화면 보기를 시작할 때부터 적용돼요", { false }, h::cycleQuality))
-                if (!pad) add(DialAction.Run("tools", "도구\n탭", "도구 탭 열기: 화면 보기는 그대로 두고, 도구 탭 맨 위 배너로 돌아와요") { h.openTools() })
+                if (!pad) add(DialAction.Run("tools", "도구\n탭", "도구 탭 열기: 화면 보기는 그대로 두고, 도구 탭 첫 화면 위 배너로 돌아와요") { h.openTools() })
                 add(DialAction.Run("legend", "링\n안내", "링의 색과 묶음 설명 다시 보기") { h.showLegend() })
             }
         }

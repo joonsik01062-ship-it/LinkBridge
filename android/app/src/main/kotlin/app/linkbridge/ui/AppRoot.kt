@@ -35,6 +35,9 @@ private enum class Tab(val label: Int, val icon: ImageVector) {
 /** 다른 화면(화면 보기 링 등)이 앱의 탭을 바꿔 달라고 요청하는 곳. */
 object AppNav {
     var requestTools by mutableStateOf(false)
+    /** 도구 탭 안의 목적지([app.linkbridge.core.ToolDeck.route]의 값, ""=덱 첫 화면). [openTools]로만 정한다. */
+    var toolsTarget by mutableStateOf<String?>(null)
+    fun openTools(target: String = "") { toolsTarget = target; requestTools = true }
     /** 찾기 상자 등에서 다른 하단 탭으로 가 달라는 요청([app.linkbridge.core.NavTargets]의 탭 이름). */
     var requestTab by mutableStateOf<String?>(null)
 }

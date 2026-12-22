@@ -1,7 +1,10 @@
 package app.linkbridge.ui
 
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.linkbridge.ControlCardsActivity
 import app.linkbridge.R
+import app.linkbridge.core.ToolDeck
 import app.linkbridge.ScreenViewerActivity
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.ScreenViewer
@@ -50,7 +54,7 @@ fun ScreenOpenBanner() {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("화면 열기가 켜져 있어요", style = MaterialTheme.typography.titleMedium)
-                Text("눌러서 노트북 화면 보기로 돌아가요. 아래 '조종 도구'는 화면을 켜 둔 채 쓸 수 있는지 줄마다 표시돼요.", style = MaterialTheme.typography.bodySmall)
+                Text("눌러서 노트북 화면 보기로 돌아가요. '조종' 구역에서는 화면을 켜 둔 채 쓸 수 있는지 줄마다 표시돼요.", style = MaterialTheme.typography.bodySmall)
             }
             FilledTonalButton(onClick = { if (ScreenViewer.active) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) { Text("돌아가기", maxLines = 1, softWrap = false) }
         }
@@ -93,26 +97,32 @@ private fun open(ctx: Context, t: ControlTools.Tool) {
 }
 
 /**
- * '조종 도구' 묶음: 조종과 관련된 기능을 한 곳에 모은 줄들. 줄을 한 번 누르면 바로 그 기능 화면으로 간다(두 번 누르지 않는다).
+ * '조종' 구역의 조종 도구 줄: 조종과 관련된 기능을 한 곳에 모은 줄들. 줄을 한 번 누르면 바로 그 기능 화면으로 간다(두 번 누르지 않는다).
  * 화면 열기가 켜져 있으면 줄마다 '여기서 바로 가기' 또는 회색 + '함께 쓸 수 없음: …' 이유가 붙는다.
  */
 @Composable
-fun ControlToolsSection(filter: ((ControlTools.Tool) -> Boolean)? = null) {
+fun ControlToolsSection(pins: List<String>, onPin: (String) -> Unit, onOpened: () -> Unit, filter: ((ControlTools.Tool) -> Boolean)? = null) {
     val viewerActive = rememberViewerActive()
     val tools = ControlTools.ALL.filter { filter?.invoke(it) ?: true }
-    for (t in tools) ControlToolRow(t, viewerActive)
+    for (t in tools) {
+        val id = ToolDeck.CONTROL_PREFIX + t.id
+        ControlToolRow(t, viewerActive, pinned = id in pins, onPin = { onPin(id) }, onOpened = onOpened)
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
+private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean, pinned: Boolean, onPin: () -> Unit, onOpened: () -> Unit) {
     val ctx = LocalContext.current
     val need = if (t.features.isEmpty() && t.laptopSwitch.isEmpty()) null else Need(t.features, t.laptopSwitch, t.laptopWhere)
     val a = rememberAvailability(need)
     val st = ControlTools.status(t, viewerActive)
     val conflict = st as? ControlTools.Status.Conflict
+    val go = { openControlTool(ctx, t); onOpened() }
+    // 누르면 바로 열고(함께 못 쓰는 때는 아무 일 없음), 길게 누르면 바로 쓰기에 고정·해제한다.
     OutlinedCard(
         Modifier.fillMaxWidth().alpha(if (conflict != null) 0.55f else 1f)
-            .then(if (conflict == null) Modifier.clickable(role = Role.Button) { openControlTool(ctx, t) } else Modifier),
+            .combinedClickable(role = Role.Button, onLongClickLabel = "바로 쓰기에 고정·해제", onLongClick = onPin) { if (conflict == null) go() },
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,14 +130,19 @@ private fun ControlToolRow(t: ControlTools.Tool, viewerActive: Boolean) {
                     Text(t.title, style = MaterialTheme.typography.titleMedium)
                     Text(t.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (conflict == null) FilledTonalButton(onClick = { openControlTool(ctx, t) }, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
+                if (conflict == null) FilledTonalButton(onClick = go, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
                     Text(if (t.via == ControlTools.Via.RING) (if (viewerActive) "돌아가기" else "화면 열기") else "열기", maxLines = 1, softWrap = false)
                 }
             }
-            when (st) {
-                is ControlTools.Status.Conflict -> Text(st.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                is ControlTools.Status.GoHere -> Text("● " + st.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                ControlTools.Status.Normal -> StatusLine(a)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    when (st) {
+                        is ControlTools.Status.Conflict -> Text(st.reason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        is ControlTools.Status.GoHere -> Text("● " + st.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        ControlTools.Status.Normal -> StatusLine(a)
+                    }
+                }
+                PinStar(pinned, onPin)
             }
         }
     }
