@@ -16,6 +16,8 @@ pub mod ext_files;
 pub mod find;
 pub mod handoff_move;
 pub mod input_gate;
+/// 입력 주입을 연결 스레드에서 떼어 내는 전용 줄.
+pub mod input_queue;
 pub mod layout;
 pub mod link;
 pub mod macro_safe;

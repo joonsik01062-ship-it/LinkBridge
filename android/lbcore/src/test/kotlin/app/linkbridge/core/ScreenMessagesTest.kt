@@ -2,6 +2,7 @@ package app.linkbridge.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -131,4 +132,23 @@ class ScreenMessagesTest {
         assertEquals(2560 to 1440, ScreenQuality.maxSize("balanced"))
         assertTrue(ScreenQuality.maxSize("sharp").first > ScreenQuality.maxSize("fast").first)
     }
+
+    @Test fun dragEndAlwaysReleasesEvenOutsideTheImage() {
+        assertEquals(ScreenMessages.pointer("up", 3, 4), ScreenMessages.dragEnd(3 to 4))
+        assertEquals(ScreenMessages.btn('l', "up"), ScreenMessages.dragEnd(null))
+    }
+
+    @Test fun wandYieldsWhileFingerMovesAndDoesNotSnapBack() {
+        val y = AbsYield()
+        val aim = AirPos(5000, 5000)
+        assertTrue(y.allow(0, aim))
+        // 손가락으로 계속 움직이는 동안: 지휘봉 떨림은 하나도 안 나간다.
+        for (t in 0L..3000L step 8) { y.manual(t); assertFalse(y.allow(t + 1, AirPos(5000 + (t % 3).toInt() * 10, 5000))) }
+        // 손을 뗀 뒤에도 겨눈 곳이 그대로면(떨림) 되돌리지 않는다.
+        for (t in 3100L..9000L step 100) assertFalse(y.allow(t, AirPos(5010, 5020)))
+        // 일부러 크게 겨누면 다시 지휘봉.
+        assertTrue(y.allow(9100, AirPos(6000, 5000)))
+        assertTrue(y.allow(9110, AirPos(6010, 5000)))
+    }
 }
+

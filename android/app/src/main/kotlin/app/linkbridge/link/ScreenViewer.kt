@@ -102,6 +102,8 @@ object ScreenViewer {
     private fun nowUs() = SystemClock.elapsedRealtimeNanos() / 1_000
 
     val active: Boolean get() = sessionId != null
+    /** 지금(마지막) 세션이 영상 있는 화면 보기인가(false = 핸드폰 마우스). */
+    @Volatile var videoSession = true; private set
 
     fun attach(l: Listener?) { listener = l }
 
@@ -118,6 +120,7 @@ object ScreenViewer {
         main.removeCallbacks(cursorWatch)
         main.removeCallbacks(pingTick) // 앞 세션의 박자가 남아 있으면 두 갈래로 돈다
         lastEndReason = null
+        videoSession = video
         listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false
         // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
@@ -159,13 +162,25 @@ object ScreenViewer {
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
         synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
-        if (notifyPeer && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, peerReason)) }
+        // 정지 알림이 한 번 실패해도 노트북이 세션(과 눌린 버튼)을 붙잡지 않게 몇 번 더 보낸다.
+        if (notifyPeer && dev != null) io.execute {
+            for (attempt in 1..3) {
+                if (LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_STOP, ScreenMessages.stop(sid, peerReason))) break
+                if (attempt < 3) SystemClock.sleep(300)
+            }
+        }
         val l = listener
         main.post { l?.onEnded(reason) }
     }
 
     /** 연결이 끊겼을 때 서비스가 알린다. */
     fun onPeerGone(device: String) { if (device.equals(deviceId, ignoreCase = true)) end("peer_gone", notifyPeer = false) }
+
+    /** 직접 연결된 기기 목록이 바뀔 때: 세션 상대가 빠졌으면(끊김·엔진 정지) 끝낸다(남은 죽은 세션이 새 화면·마우스를 막지 않게). */
+    fun onLinks(connected: List<String>) {
+        val d = deviceId ?: return
+        if (connected.none { it.equals(d, ignoreCase = true) }) onPeerGone(d)
+    }
 
     /** 직접 연결이 받은 화면 관련 프레임. */
     fun onFrame(peerId: String, type: MsgType, body: ByteArray) {
@@ -292,7 +307,7 @@ object ScreenViewer {
     fun overlayText(): String {
         val now = SystemClock.elapsedRealtime()
         val s = if (stats.samples() > 0) stats.avgMs() else null
-        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs())
+        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs()) + (if (imgW > 0) " · 받는 크기 ${imgW}×${imgH}" else "")
     }
 
 
@@ -321,7 +336,8 @@ object ScreenViewer {
     }
 
     private fun sendNow(sid: String, dev: String, events: List<Json.Obj>) {
-        if (events.isEmpty() || sessionId != sid) return
+        // 세션이 막 끝났어도 '놓기'는 보낸다(정지 알림보다 먼저 줄 서 있다).
+        if (events.isEmpty() || (sessionId != sid && events.none { (it["a"] as? Json.Str)?.v == "up" })) return
         val n = ++seq
         inputRtt.sent(n, System.nanoTime())
         LinkRuntime.sendScreenFrame(dev, MsgType.INPUT_EVENT, ScreenMessages.inputEvent(sid, n, events, android.os.SystemClock.uptimeMillis()))

@@ -24,6 +24,8 @@ pub struct Probe {
 
 /// 캡처가 새 화면을 못 줄 때 GDI로 강제 한 장을 찍을 때를 정하는 순수 상태기계.
 pub mod capwatch;
+/// DPI 인식(모니터별 v2): 캡처·좌표가 실제 픽셀이 되게.
+pub mod dpi;
 /// 완성 라운드용: 남은 디스크 공간·십자 커서.
 pub mod fin;
 pub mod held;
@@ -91,9 +93,10 @@ mod win;
 #[cfg(windows)]
 pub use win::{
     capture_window, center_cursor, clipboard_has_non_text, clipboard_is_protected, clipboard_text,
-    cursor_state, focus_desktop_if_stuck, input_context, key_down, key_vk, mouse_button,
-    mouse_move_abs, mouse_move_by, mouse_move_rel, mouse_move_rel_in, mouse_wheel, probe,
-    set_clipboard_png, set_clipboard_text, type_text, virtual_desktop, Capturer, CursorState, Grab,
+    cursor_state, focus_desktop_if_stuck, input_context, input_desktop, key_down, key_vk,
+    mouse_button, mouse_move_abs, mouse_move_by, mouse_move_rel, mouse_move_rel_in, mouse_wheel,
+    probe, set_clipboard_png, set_clipboard_text, type_text, virtual_desktop, Capturer,
+    CursorState, Grab,
 };
 
 /// 클립보드에 글자 말고 그림·파일·도형 같은 내용이 들어 있는가(Windows만; 그 밖에는 읽을 수 없어 `false`).

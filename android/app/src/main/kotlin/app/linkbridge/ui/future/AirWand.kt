@@ -154,6 +154,10 @@ class AirWand(
         overlay.refresh()
     }
 
+    /** 손가락·공중 마우스를 쓰는 동안은 지휘봉 위치를 보내지 않는다(커서가 겨눈 곳으로 되돌아가지 않게). */
+    private val absYield = app.linkbridge.core.AbsYield()
+    fun manualUse() = absYield.manual(SystemClock.uptimeMillis())
+
     private var statusExtra = ""
     private fun status(s: String) { statusExtra = s; updateUi() }
 
@@ -292,7 +296,7 @@ class AirWand(
                 // 센서 주기마다 불리는 떨림 수준의 이동은 '쓰는 중'으로 치지 않는다(자동 잠금이 영영 안 걸리지 않게).
                 if (useGate.moved(o.pos.nx, o.pos.ny)) onUse?.invoke()
                 lastPos = o.pos
-                send(listOf(ScreenMessages.pointer("move", o.pos.nx, o.pos.ny)))
+                if (absYield.allow(SystemClock.uptimeMillis(), o.pos)) send(listOf(ScreenMessages.pointer("move", o.pos.nx, o.pos.ny)))
                 overlay.setPointer(o.pos.nx, o.pos.ny)
                 updateTarget()
             }

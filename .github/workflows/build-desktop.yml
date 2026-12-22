@@ -41,6 +41,11 @@ jobs:
           cargo build -p lb-net --features relay-mock --example relay_mock
           cargo test -p lb-net --features relay-mock relay -- --test-threads=1
         working-directory: desktop
+      # 실제 Windows: 모든 창을 내린 뒤 실제 주입(커서·클릭)·정지 화면 캡처·DPI. 대화형 데스크톱이 없으면 ::warning:: 으로 남는다(확인 아님).
+      - name: lb-os live Windows test (minimize all, inject, capture, DPI)
+        if: runner.os == 'Windows'
+        run: cargo test -p lb-os -- --nocapture --test-threads=1
+        working-directory: desktop
       - uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'

@@ -64,6 +64,18 @@ impl InputTracker {
         self.left || self.right || self.middle || !self.keys.is_empty()
     }
 
+    /// 눌린 것의 목록(지우지 않는다): 떼기에 **성공한 것만** [`Self::released`] 로 지워 실패한 것은 다시 시도한다.
+    pub fn held(&self) -> Vec<Release> {
+        self.clone().take_all()
+    }
+
+    pub fn released(&mut self, r: Release) {
+        match r {
+            Release::Button(b) => self.button(b, false),
+            Release::Key(vk) => self.key(vk, false),
+        }
+    }
+
     /// 눌린 것을 전부 꺼내(기록은 비운다) 놓을 순서대로 돌려준다: 버튼 → 키(나중에 누른 키부터). 없으면 빈 목록.
     pub fn take_all(&mut self) -> Vec<Release> {
         let mut v = Vec::new();
@@ -178,19 +190,109 @@ pub fn cursor_arrived(after: Option<(i32, i32)>, want: (i32, i32)) -> bool {
     after.is_some_and(|(x, y)| (x - want.0).abs() <= 4 && (y - want.1).abs() <= 4)
 }
 
+fn front_text(ctx: &InputContext) -> String {
+    match &ctx.window {
+        None => "앞 창 없음".to_string(),
+        Some(w) => format!(
+            "앞 창 {}{}",
+            w.exe.as_deref().unwrap_or("읽을 수 없음"),
+            if w.minimized { "(내려감)" } else { "" }
+        ),
+    }
+}
+
 /// 폰 입력이 노트북에서 어떻게 됐는지 기억한다. 사용자가 노트북 화면에서 읽어 알려 줄 수 있게 한 줄 글로 만든다.
 #[derive(Debug, Default)]
 pub struct InputDiag {
     last_input_ms: Option<u64>,
     problem: Option<(u64, &'static str, InputContext)>,
+    /// 주입(SendInput·SetCursorPos) 성공·실패 수.
+    ok: u64,
+    failed: u64,
+    /// 마지막 조작을 넣은 직후의 커서·앞 창·입력 데스크톱(진단 줄을 읽는 때가 아니라 **조작하던 때**의 상태).
+    last_ctx: Option<(InputContext, Option<String>)>,
+    last_ctx_ms: u64,
+    /// 앞 창이 없거나 내려가 있어 바탕화면으로 넘기려 한 수 / 윈도가 거절한 수.
+    unstick_tries: u64,
+    unstick_refused: u64,
+    /// 마지막으로 확인한 앞 창이 관리자 권한인가(그러면 SendInput 은 성공처럼 보여도 버려진다).
+    elevated: bool,
 }
+
+/// 조작하던 때의 상태를 다시 찍는 최소 간격(ms).
+pub const CTX_GAP_MS: u64 = 200;
 
 impl InputDiag {
     pub const fn new() -> Self {
         InputDiag {
             last_input_ms: None,
             problem: None,
+            ok: 0,
+            failed: 0,
+            last_ctx: None,
+            last_ctx_ms: 0,
+            unstick_tries: 0,
+            unstick_refused: 0,
+            elevated: false,
         }
+    }
+
+    pub fn unstick(&mut self, ok: bool) {
+        self.unstick_tries += 1;
+        if !ok {
+            self.unstick_refused += 1;
+        }
+    }
+
+    /// 앞 창 권한 확인 결과(`None`=읽지 못함: 바꾸지 않는다).
+    pub fn elevated(&mut self, v: Option<bool>) {
+        if let Some(v) = v {
+            self.elevated = v;
+        }
+    }
+
+    /// 주입 한 번의 결과.
+    pub fn injected(&mut self, ok: bool) {
+        if ok {
+            self.ok += 1;
+        } else {
+            self.failed += 1;
+        }
+    }
+
+    /// 조작하던 때의 상태를 찍을 때인가.
+    pub fn ctx_due(&self, now_ms: u64) -> bool {
+        self.last_ctx.is_none() || now_ms.saturating_sub(self.last_ctx_ms) >= CTX_GAP_MS
+    }
+
+    pub fn context(&mut self, ctx: InputContext, desktop: Option<String>, now_ms: u64) {
+        self.last_ctx = Some((ctx, desktop));
+        self.last_ctx_ms = now_ms;
+    }
+
+    /// 주입 수와 마지막 조작 때의 상태 한 줄.
+    pub fn detail(&self) -> String {
+        let mut s = format!("주입 성공 {} · 실패 {}", self.ok, self.failed);
+        if self.unstick_tries > 0 {
+            s.push_str(&format!(
+                " · 바탕화면 전환 {}(거절 {})",
+                self.unstick_tries, self.unstick_refused
+            ));
+        }
+        if self.elevated {
+            s.push_str(" · 앞 창이 관리자 권한(입력이 버려짐)");
+        }
+        if let Some((ctx, desktop)) = &self.last_ctx {
+            let at = ctx
+                .cursor
+                .map_or("읽을 수 없음".to_string(), |(x, y)| format!("{x},{y}"));
+            s.push_str(&format!(
+                " · 조작 때 커서 {at} · {} · 데스크톱 {}",
+                front_text(ctx),
+                desktop.as_deref().unwrap_or("열 수 없음(잠금·관리자 확인)")
+            ));
+        }
+        s
     }
 
     pub fn received(&mut self, now_ms: u64) {
@@ -209,14 +311,7 @@ impl InputDiag {
         let Some((t, what, ctx)) = &self.problem else {
             return format!("마지막 입력 {}초 전 · 막힌 기록 없음", ago(last));
         };
-        let front = match &ctx.window {
-            None => "앞 창 없음".to_string(),
-            Some(w) => format!(
-                "앞 창 {}{}",
-                w.exe.as_deref().unwrap_or("읽을 수 없음"),
-                if w.minimized { "(내려감)" } else { "" }
-            ),
-        };
+        let front = front_text(ctx);
         format!(
             "마지막 입력 {}초 전 · 막힘 {}초 전: {} · {}",
             ago(last),
@@ -278,6 +373,17 @@ mod tests {
         );
         assert!(!t.any_held() && !t.left_down());
         assert!(t.take_all().is_empty(), "두 번째는 보낼 게 없다");
+    }
+
+    #[test]
+    fn failed_releases_stay_held_for_retry() {
+        let mut t = InputTracker::new();
+        t.button('l', true);
+        t.key(0x10, true);
+        let all = t.held();
+        assert_eq!(all.len(), 2);
+        t.released(all[1]); // 키만 성공, 버튼 떼기는 실패
+        assert_eq!(t.held(), vec![Release::Button('l')]);
     }
 
     #[test]
@@ -447,6 +553,24 @@ mod tests {
         );
         let line = d.line(5_000);
         assert!(line.contains("커서가 안 움직임") && line.contains("chrome.exe(내려감)"));
+        d.unstick(false);
+        d.elevated(Some(true));
+        d.elevated(None);
+        assert!(d.detail().contains("거절 1") && d.detail().contains("관리자"));
+        d.injected(true);
+        d.injected(false);
+        assert!(d.ctx_due(0));
+        d.context(
+            InputContext {
+                cursor: Some((10, 20)),
+                window: None,
+            },
+            Some("Default".into()),
+            100,
+        );
+        assert!(!d.ctx_due(150) && d.ctx_due(100 + CTX_GAP_MS));
+        let t = d.detail();
+        assert!(t.contains("성공 1 · 실패 1") && t.contains("10,20") && t.contains("Default"));
         assert!(!cursor_arrived(None, (0, 0)));
         assert!(cursor_arrived(Some((10, 10)), (12, 8)));
         assert!(!cursor_arrived(Some((10, 10)), (100, 10)));

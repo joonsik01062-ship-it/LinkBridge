@@ -158,6 +158,64 @@ mod imp {
 #[cfg(windows)]
 pub use imp::{boost, disable_throttle, Boost};
 
+/// 화면·절전 유지 요청(`SetThreadExecutionState`). 영상을 틀던 창까지 전부 내리면 모니터가 꺼지거나 절전에 들 수 있어,
+/// 폰이 화면을 보는 동안은 켜 둔다. 덮개 닫기·직접 잠금은 막지 않는다.
+#[cfg(windows)]
+mod awake {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(flags: u32) -> u32;
+    }
+    const SYSTEM: u32 = 0x1;
+    const DISPLAY: u32 = 0x2;
+    const CONTINUOUS: u32 = 0x8000_0000;
+
+    /// 만든 스레드에서 버려야 한다(요청이 스레드에 묶인다): 그래서 `Send` 가 아니다.
+    pub struct KeepAwake(std::marker::PhantomData<*const ()>);
+
+    impl KeepAwake {
+        #[allow(clippy::new_without_default)]
+        pub fn new() -> Self {
+            // SAFETY: 플래그 값만 넘긴다.
+            unsafe {
+                SetThreadExecutionState(CONTINUOUS | SYSTEM | DISPLAY);
+            }
+            KeepAwake(std::marker::PhantomData)
+        }
+    }
+
+    impl Drop for KeepAwake {
+        fn drop(&mut self) {
+            // SAFETY: 위 요청을 같은 스레드에서 거둔다.
+            unsafe {
+                SetThreadExecutionState(CONTINUOUS);
+            }
+        }
+    }
+
+    /// 조작이 들어왔을 때 한 번: 화면·절전 대기 시간을 다시 센다(영상 없는 조작 세션용).
+    pub fn poke_display() {
+        // SAFETY: 플래그 값만 넘긴다.
+        unsafe {
+            SetThreadExecutionState(SYSTEM | DISPLAY);
+        }
+    }
+}
+#[cfg(windows)]
+pub use awake::{poke_display, KeepAwake};
+
+#[cfg(not(windows))]
+pub struct KeepAwake(std::marker::PhantomData<*const ()>);
+#[cfg(not(windows))]
+impl KeepAwake {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        KeepAwake(std::marker::PhantomData)
+    }
+}
+#[cfg(not(windows))]
+pub fn poke_display() {}
+
 /// Windows 가 아니면 할 일이 없다.
 #[cfg(not(windows))]
 #[derive(Debug)]

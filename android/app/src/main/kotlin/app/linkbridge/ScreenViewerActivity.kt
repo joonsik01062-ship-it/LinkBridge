@@ -123,6 +123,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 }
             }
             setItems(buildDialItems())
+            onOpenChanged = { opened -> if (opened) view.cancelDrag() }
         }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -174,7 +175,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
     }
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() }
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideBars() else if (::view.isInitialized) view.cancelDrag() }
 
     override fun onAccepted(width: Int, height: Int, controlGranted: Boolean) {
         // 허락은 났지만 첫 화면이 올 때까지는 안내를 유지한다(검은 화면으로 보이지 않게). 첫 장이 오면 onFrame 이 지운다.
@@ -220,6 +221,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     /** 앱 전체가 뒤로 갔다(홈 등): 이 화면이 멈춰 있는 동안이면 유예를 60초로 줄인다(도구 탭에서 홈으로 나간 경우 10분을 기다리지 않게). */
     private val onAppHidden: () -> Unit = {
         if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.GRACE_MS) }
+    }
+
+    override fun onPause() {
+        // 화면 보기를 벗어나면 누르고 있던 끌기를 놓는다(뗌 이벤트가 안 올 수 있다).
+        if (::view.isInitialized) view.cancelDrag()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -434,7 +441,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                     // 손바닥이 먼저 닿아 손가락 경로가 시작됐으면 그것을 마감하고 펜 경로로 넘어온다.
                     main.removeCallbacks(longPress)
-                    if (mode == 1) norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
+                    if (mode == 1) endDrag(downX, downY)
                     mode = 0
                     if (p != null && penTracker.onPointerDown(e.getPointerId(e.actionIndex), true)) {
                         pen.down(p.first, p.second, e.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0).forEach { penSend(it) }
@@ -455,6 +462,19 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 MotionEvent.ACTION_CANCEL -> { penSend(pen.cancel()); penTracker.onAllUp(); penEnd() }
             }
             return true
+        }
+
+        /** 끌기를 끝낸다. 손가락이 영상 밖(검은 띠)에서 떨어져도 '떼기'는 반드시 간다(안 그러면 노트북 버튼이 눌린 채 남는다). */
+        private fun endDrag(x: Float, y: Float) {
+            ScreenViewer.sendInput(listOf(ScreenMessages.dragEnd(norm(x, y))))
+        }
+
+        /** 화면을 벗어날 때(뒤로 감·다른 화면·세션 끝): 진행 중인 손가락·펜 끌기를 놓고 상태를 처음으로. */
+        fun cancelDrag() {
+            main.removeCallbacks(longPress)
+            if (mode == 1) endDrag(downX, downY)
+            mode = 0
+            penSend(pen.cancel()); penTracker.reset()
         }
 
         override fun onDetachedFromWindow() {
@@ -482,7 +502,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     main.removeCallbacks(longPress)
-                    if (mode == 1) norm(e.getX(0), e.getY(0))?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
+                    if (mode == 1) endDrag(e.getX(0), e.getY(0))
                     mode = 3; scrollAcc = 0f; lastAvgY = (e.getY(0) + e.getY(1)) / 2f
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -529,13 +549,13 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                             norm(px, py)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.click(x, y))) }
                             if (dbl) lastTapAt = 0L else { lastTapAt = now; lastTapX = downX; lastTapY = downY }
                         }
-                        1 -> norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
+                        1 -> endDrag(e.x, e.y)
                     }
                     mode = 0
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     main.removeCallbacks(longPress)
-                    if (mode == 1) norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("up", x, y))) }
+                    if (mode == 1) endDrag(e.x, e.y)
                     mode = 0
                 }
             }
@@ -557,7 +577,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         /** 링에서 도구·다른 조종 화면으로 간 뒤 이만큼 안 돌아오면 세션을 끝낸다. */
         const val KEEP_MS = 10 * 60_000L
         /** 이미 열려 있는 화면 보기로 돌아가는 인텐트(세션이 없으면 아무것도 하지 않고 닫힌다). */
-        fun resumeIntent(c: Context) = Intent(c, ScreenViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        fun resumeIntent(c: Context): Intent =
+            // 지금 세션이 핸드폰 마우스(영상 없음)면 그 화면으로: 화면 보기가 그 세션을 열면 그림 없는 화면이 된다.
+            if (ScreenViewer.videoSession) Intent(c, ScreenViewerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            else Intent(c, TouchpadActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         @JvmOverloads fun intent(c: Context, deviceId: String, control: Boolean = true) =
             Intent(c, ScreenViewerActivity::class.java).putExtra(EXTRA_DEVICE, deviceId).putExtra(EXTRA_CONTROL, control)
     }
