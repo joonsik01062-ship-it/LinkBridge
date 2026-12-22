@@ -124,18 +124,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setTextColor(0xCCFFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_hint); visibility = View.GONE
             setPadding(dp(32f).toInt(), 0, dp(32f).toInt(), 0)
         }
-        // 위쪽 줄에는 [✕ 종료] 하나만 둔다. 속도·가로세로 등은 [기능] 다이얼에 있다.
-        val close = Button(this).apply {
-            text = getString(R.string.screen_close); isAllCaps = false; alpha = 0.7f; minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt()
-            setOnClickListener { ScreenViewer.stop() }
-        }
         // [가운데]: 노트북 커서를 화면 가운데로 옮기고 포인터 상태(눌린 버튼·남은 이동)를 초기화한다. 커서를 잃었을 때 쓴다.
         val center = Button(this).apply {
             text = "⌖ 가운데"; isAllCaps = false; alpha = 0.7f; minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt()
             contentDescription = "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화"
             setOnClickListener { centerCursor() }
         }
-        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(center); addView(close) }
+        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(center) }
         kbPanel = KeyboardPanel.build(this)
         airArea = TextView(this).apply {
             text = getString(R.string.touchpad_air_area); setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; visibility = View.GONE
@@ -200,7 +195,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private fun currentRotation(): Int = if (android.os.Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0)
         else @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation
 
-    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼이 오른쪽 가운데로 가고 위쪽 [✕ 종료]는 반대편(왼쪽 위)으로 간다. */
+    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼이 오른쪽 가운데로 가고 위쪽 [⌖ 가운데]는 반대편(왼쪽 위)으로 간다. */
     private fun applyBarSide() {
         val fabRight = prefs.getBoolean("lefty", false)
         if (::dial.isInitialized) dial.rightSide = fabRight

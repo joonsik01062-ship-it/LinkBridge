@@ -154,6 +154,79 @@ pub fn refresh_mon(
     ensure_mon(mon, probe)
 }
 
+/// 앞 창 정보(진단용).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontWindow {
+    pub exe: Option<String>,
+    pub minimized: bool,
+}
+
+/// 입력을 넣는 순간의 커서와 앞 창.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputContext {
+    pub cursor: Option<(i32, i32)>,
+    pub window: Option<FrontWindow>,
+}
+
+/// 앞 창이 없거나 내려간 창이 앞 창으로 남은 상태인가(창을 모두 내린 뒤 입력이 안 먹는 것으로 의심되는 상태).
+pub fn foreground_is_stuck(has_window: bool, minimized: bool) -> bool {
+    !has_window || minimized
+}
+
+/// 커서가 가야 할 곳(`want`)에 갔는지. 읽지 못하면 막힌 것으로 본다(몇 픽셀 오차는 허용).
+pub fn cursor_arrived(after: Option<(i32, i32)>, want: (i32, i32)) -> bool {
+    after.is_some_and(|(x, y)| (x - want.0).abs() <= 4 && (y - want.1).abs() <= 4)
+}
+
+/// 폰 입력이 노트북에서 어떻게 됐는지 기억한다. 사용자가 노트북 화면에서 읽어 알려 줄 수 있게 한 줄 글로 만든다.
+#[derive(Debug, Default)]
+pub struct InputDiag {
+    last_input_ms: Option<u64>,
+    problem: Option<(u64, &'static str, InputContext)>,
+}
+
+impl InputDiag {
+    pub const fn new() -> Self {
+        InputDiag {
+            last_input_ms: None,
+            problem: None,
+        }
+    }
+
+    pub fn received(&mut self, now_ms: u64) {
+        self.last_input_ms = Some(now_ms);
+    }
+
+    pub fn failed(&mut self, what: &'static str, ctx: InputContext, now_ms: u64) {
+        self.problem = Some((now_ms, what, ctx));
+    }
+
+    pub fn line(&self, now_ms: u64) -> String {
+        let ago = |t: u64| now_ms.saturating_sub(t) / 1000;
+        let Some(last) = self.last_input_ms else {
+            return "폰에서 받은 입력이 아직 없어요.".into();
+        };
+        let Some((t, what, ctx)) = &self.problem else {
+            return format!("마지막 입력 {}초 전 · 막힌 기록 없음", ago(last));
+        };
+        let front = match &ctx.window {
+            None => "앞 창 없음".to_string(),
+            Some(w) => format!(
+                "앞 창 {}{}",
+                w.exe.as_deref().unwrap_or("읽을 수 없음"),
+                if w.minimized { "(내려감)" } else { "" }
+            ),
+        };
+        format!(
+            "마지막 입력 {}초 전 · 막힘 {}초 전: {} · {}",
+            ago(last),
+            ago(*t),
+            what,
+            front
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +419,36 @@ mod tests {
             let (x, y) = offset_clamped((-500, 500), d, area);
             assert!(x >= mon.0 && x < mon.0 + mon.2 && y >= mon.1 && y < mon.1 + mon.3);
         }
+    }
+
+    #[test]
+    fn minimized_or_missing_front_window_counts_as_stuck() {
+        assert!(foreground_is_stuck(false, false));
+        assert!(foreground_is_stuck(true, true));
+        assert!(!foreground_is_stuck(true, false));
+    }
+
+    #[test]
+    fn diag_line_tells_nothing_received_fine_or_blocked() {
+        let mut d = InputDiag::new();
+        assert!(d.line(0).contains("아직 없어요"));
+        d.received(1_000);
+        assert!(d.line(3_000).contains("막힌 기록 없음"));
+        d.failed(
+            "커서가 안 움직임",
+            InputContext {
+                cursor: None,
+                window: Some(FrontWindow {
+                    exe: Some("chrome.exe".into()),
+                    minimized: true,
+                }),
+            },
+            2_000,
+        );
+        let line = d.line(5_000);
+        assert!(line.contains("커서가 안 움직임") && line.contains("chrome.exe(내려감)"));
+        assert!(!cursor_arrived(None, (0, 0)));
+        assert!(cursor_arrived(Some((10, 10)), (12, 8)));
+        assert!(!cursor_arrived(Some((10, 10)), (100, 10)));
     }
 }

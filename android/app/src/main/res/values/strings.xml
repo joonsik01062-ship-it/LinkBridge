@@ -431,7 +431,6 @@
     <string name="screenview_busy">다른 화면 공유가 진행 중이에요. 먼저 끝내 주세요.</string>
     <string name="screen_connecting">노트북에 연결하는 중…</string>
     <string name="screen_waiting_frame">화면을 기다리는 중…</string>
-    <string name="screen_close">✕ 화면 보기 종료</string>
     <string name="screen_view_only">보기만 가능해요(노트북이 조작을 허용하지 않았어요).</string>
     <string name="screen_lost">노트북 화면이 15초 넘게 오지 않아 화면 보기를 끝냈어요. 와이파이가 끊겼거나, 노트북이 잠금 화면·UAC(관리자 권한 창) 같은 보안 화면이라 잠시 캡처가 막혔을 수 있어요.</string>
     <string name="screen_end_busy">노트북이 이미 다른 화면 공유 중이에요.</string>

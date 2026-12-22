@@ -84,6 +84,7 @@ pub struct OsBackend {
     input: Mutex<lb_os::held::InputTracker>,
     /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
     fg_checked_ms: std::sync::atomic::AtomicU64,
+    unstick_ms: std::sync::atomic::AtomicU64,
     /// 지금 세션이 화면 보기(영상 있음)인가. 영상 없는 세션(핸드폰 마우스)은 가두기를 적용하지 않는다(`open` 이 켜고 `begin_input` 이 끈다).
     video: std::sync::atomic::AtomicBool,
 }
@@ -107,6 +108,7 @@ impl OsBackend {
             input: Mutex::new(lb_os::held::InputTracker::new()),
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
             video: std::sync::atomic::AtomicBool::new(false),
+            unstick_ms: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -228,10 +230,18 @@ impl Backend for OsBackend {
             // 캡처기가 '입력이 있었나'를 알도록(DXGI 조용한 정지 보험).
             lb_os::capwatch::mark_input(lb_os::grab::now_ms());
         }
+        // 창을 모두 내린 뒤 내려간 창이 앞 창으로 남으면 입력이 안 먹을 수 있다: 움직이거나 누르기 전에 바탕화면으로 넘긴다.
+        if matches!(
+            kind,
+            Some("ptr" | "rel" | "btn" | "click" | "scroll" | "key" | "text")
+        ) {
+            diag(|d, now| d.received(now));
+            self.unstick();
+        }
         match kind {
             Some("ptr") => {
                 let Some((x, y)) = pos(ev) else { return };
-                self.note(lb_os::mouse_move_abs(x, y));
+                self.move_abs(x, y, virt);
                 let b = btn(ev);
                 match ev.get("a").and_then(Value::as_str) {
                     Some("down") => self.button(b, true),
@@ -256,12 +266,20 @@ impl Backend for OsBackend {
                     let area = Some(lb_os::held::move_area(mon, virt, confine() && video));
                     // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
                     let dragging = self.input.lock().map(|t| t.left_down()).unwrap_or(false);
+                    let before = lb_os::input_context();
                     let ok = if dragging {
                         lb_os::mouse_move_rel_in(dx, dy, area)
                     } else {
                         lb_os::mouse_move_by(dx, dy, area)
                     };
                     self.note(ok);
+                    if let (false, Some(at), Some(area)) = (dragging, before.cursor, area) {
+                        let want = lb_os::keys::offset_clamped(at, (dx, dy), area);
+                        let after = lb_os::input_context().cursor;
+                        if !ok || !lb_os::held::cursor_arrived(after, want) {
+                            diag(|d, now| d.failed("커서가 안 움직임", before.clone(), now));
+                        }
+                    }
                 }
             }
             // 폰 [가운데] 버튼: 눌린 입력을 전부 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
@@ -291,7 +309,7 @@ impl Backend for OsBackend {
                 if self.left_down() {
                     self.button('l', false);
                 }
-                self.note(lb_os::mouse_move_abs(x, y));
+                self.move_abs(x, y, virt);
                 self.button(b, true);
                 self.button(b, false);
             }
@@ -379,6 +397,29 @@ impl OsBackend {
         self.input.lock().map(|t| t.left_down()).unwrap_or(false)
     }
 
+    /// 앞 창이 없거나 내려간 창이면 바탕화면을 앞으로(0.3초에 한 번만 확인).
+    fn unstick(&self) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let now = lb_os::grab::now_ms();
+        if now.saturating_sub(self.unstick_ms.load(Relaxed)) < 300 {
+            return;
+        }
+        self.unstick_ms.store(now, Relaxed);
+        lb_os::focus_desktop_if_stuck();
+    }
+
+    /// 절대 좌표 이동. 커서가 안 갔으면 진단에 적는다.
+    fn move_abs(&self, x: i32, y: i32, virt: (i32, i32, i32, i32)) {
+        let before = lb_os::input_context();
+        let ok = lb_os::mouse_move_abs(x, y);
+        self.note(ok);
+        let px = virt.0 + (x as i64 * virt.2 as i64 / 65536) as i32;
+        let py = virt.1 + (y as i64 * virt.3 as i64 / 65536) as i32;
+        if !ok || !lb_os::held::cursor_arrived(lb_os::input_context().cursor, (px, py)) {
+            diag(|d, now| d.failed("커서가 지정한 곳으로 안 감", before.clone(), now));
+        }
+    }
+
     /// SendInput 한 번의 결과를 적는다(연속 실패 = 입력이 막힘).
     fn note(&self, ok: bool) {
         if let Ok(mut t) = self.input.lock() {
@@ -404,6 +445,10 @@ impl OsBackend {
     /// 버튼을 누르거나 떼고 기록한다(누르기가 실패했으면 눌린 것으로 적지 않는다).
     fn button(&self, b: char, down: bool) {
         let ok = lb_os::mouse_button(b, down);
+        if !ok {
+            let ctx = lb_os::input_context();
+            diag(|d, now| d.failed("누르기가 거절됨", ctx.clone(), now));
+        }
         if let Ok(mut t) = self.input.lock() {
             if ok || !down {
                 t.button(b, down);
@@ -427,7 +472,13 @@ impl OsBackend {
 #[cfg(not(windows))]
 impl Backend for OsBackend {
     fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
-        let _ = (&self.mon, &self.input, &self.fg_checked_ms, &self.video);
+        let _ = (
+            &self.mon,
+            &self.input,
+            &self.fg_checked_ms,
+            &self.unstick_ms,
+            &self.video,
+        );
         Err("이 컴퓨터(맥)에서는 아직 화면 공유를 지원하지 않아요.".into())
     }
     fn can_inject(&self) -> bool {
@@ -467,6 +518,29 @@ pub fn screen_state(app: tauri::State<PairApp>) -> ScreenView {
 #[tauri::command]
 pub fn screen_stop(app: tauri::State<PairApp>) {
     app.screen.stop_current("user");
+}
+
+static DIAG: std::sync::Mutex<lb_os::held::InputDiag> =
+    std::sync::Mutex::new(lb_os::held::InputDiag::new());
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn diag(f: impl FnOnce(&mut lb_os::held::InputDiag, u64)) {
+    if let Ok(mut d) = DIAG.lock() {
+        f(&mut d, diag_now());
+    }
+}
+
+fn diag_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// 폰 입력이 노트북에서 어떻게 됐는지 한 줄(설정 화면 아래에 보여 준다).
+#[tauri::command]
+pub fn screen_input_diag() -> String {
+    DIAG.lock().map(|d| d.line(diag_now())).unwrap_or_default()
 }
 
 /// 폰 마우스를 화면 보내는 모니터 안에 가두는 설정(기본 켜짐).

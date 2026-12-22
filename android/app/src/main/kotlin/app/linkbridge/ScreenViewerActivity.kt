@@ -19,7 +19,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -43,7 +42,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 우측 상단 [✕ 종료] 버튼이 세션을 끝낸다.
+ * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 세션은 링의 [화면 닫기] 또는 뒤로가기 두 번으로 끝낸다(우상단 버튼은 누르기 어려워 뺐다).
  * 조작: 한 번 탭 = 클릭, 길게 누름 = 우클릭, 한 손가락 끌기 = 드래그, 두 손가락 위아래 = 스크롤, ⌨ 버튼 = 글자·단축키.
  * 앱 고정(화면 고정)은 설정에서 켠 사람에게만 건다(기본 꺼짐, [ScreenLockPrefs]).
  * 화면을 떠나면: 링에서 다른 조종 화면(화면 나누기·웹·명령·창 목록·세부 설정·도구 탭)으로 갈 때는 세션을 유지하고(최대 [KEEP_MS]),
@@ -110,10 +109,6 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             typeface = android.graphics.Typeface.MONOSPACE; setPadding(dp(6f).toInt(), dp(2f).toInt(), dp(6f).toInt(), dp(2f).toInt())
             visibility = if (ScreenPerfPrefs.overlay(this@ScreenViewerActivity)) View.VISIBLE else View.GONE
         }
-        val close = Button(this).apply {
-            text = getString(R.string.screen_close); setOnClickListener { ScreenViewer.stop() }
-            minimumHeight = dp(48f).toInt(); minimumWidth = dp(48f).toInt(); alpha = 0.85f
-        }
         kbPanel = KeyboardPanel.build(this)
         dial = DialMenuView(this).apply {
             host = object : DialMenuView.Host {
@@ -134,7 +129,6 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
-            addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8f).toInt(), dp(8f).toInt(), 0) })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }

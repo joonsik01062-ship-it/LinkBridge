@@ -708,6 +708,12 @@
     refreshConfine();
   });
   refreshConfine();
+  async function refreshInputDiag() {
+    try { $("screen-diag").textContent = await invoke("screen_input_diag"); }
+    catch (_) { $("screen-diag").textContent = ""; }
+  }
+  setInterval(refreshInputDiag, 2000);
+  refreshInputDiag();
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);

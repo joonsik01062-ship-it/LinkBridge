@@ -604,6 +604,63 @@ pub fn virtual_desktop() -> (i32, i32, i32, i32) {
     }
 }
 
+// ───────────────────────── 앞 창 상태(창을 모두 내린 뒤 입력이 막히는 문제) ─────────────────────────
+
+#[link(name = "user32")]
+extern "system" {
+    fn GetShellWindow() -> Hwnd;
+    fn SetForegroundWindow(h: Hwnd) -> i32;
+    fn AttachThreadInput(from: u32, to: u32, attach: i32) -> i32;
+}
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+
+/// 입력을 넣는 순간의 앞 창과 커서(진단용). `window`가 `None`이면 앞 창이 없다.
+pub fn input_context() -> crate::held::InputContext {
+    let mut p = Point::default();
+    // SAFETY: 조회 호출뿐이고 포인터는 지역 변수다.
+    unsafe {
+        let cursor = (GetCursorPos(&mut p) != 0).then_some((p.x, p.y));
+        let fg = GetForegroundWindow();
+        let window = (!fg.is_null()).then(|| crate::held::FrontWindow {
+            exe: exe_name(fg),
+            minimized: IsIconic(fg) != 0,
+        });
+        crate::held::InputContext { cursor, window }
+    }
+}
+
+/// 앞 창이 없거나 **내려간(최소화) 창이 앞 창으로 남아 있으면** 바탕화면을 앞으로 보낸다. 시도했으면 `true`.
+/// 윈도가 거절할 수 있다(관리자 권한 창 등). 거절돼도 해는 없다.
+pub fn focus_desktop_if_stuck() -> bool {
+    // SAFETY: 창 핸들과 스레드 id 값만 넘긴다. 붙인 입력 큐는 같은 함수에서 반드시 뗀다.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && IsIconic(fg) != 0) {
+            return false;
+        }
+        let shell = GetShellWindow();
+        if shell.is_null() {
+            return false;
+        }
+        let me = GetCurrentThreadId();
+        let other = if fg.is_null() {
+            0
+        } else {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(fg, &mut pid)
+        };
+        let attached = other != 0 && other != me && AttachThreadInput(me, other, 1) != 0;
+        SetForegroundWindow(shell);
+        if attached {
+            AttachThreadInput(me, other, 0);
+        }
+        true
+    }
+}
+
 // ───────────────────────── 입력 주입(SendInput) ─────────────────────────
 
 #[repr(C)]
