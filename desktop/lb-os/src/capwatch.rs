@@ -147,9 +147,94 @@ impl CaptureWatch {
     }
 }
 
+/// 마지막 조작이 이 시간(ms) 안일 때만 GDI로 대조한다.
+pub const PROBE_INPUT_MS: u64 = 3_000;
+/// 새 장이 이만큼(ms) 없어야 대조하고, 대조 사이도 이만큼 띄운다.
+pub const PROBE_GAP_MS: u64 = 600;
+
+/// 'DXGI는 안 바뀌었다는데 GDI로 찍으면 바뀌어 있다'를 잡는 상태기계(모든 창을 내리는 등 화면 합성 방식이 바뀐 뒤 복제가 조용히 멈추는 경우).
+/// DXGI 장과 GDI 장은 서로 달라 비교할 수 없으므로 **GDI끼리** 비교한다. 새 DXGI 장 없이 처음 본 GDI 모습을 기준으로 두고,
+/// 두 번 연달아 기준과 다르면 멈춘 것으로 본다(한 번은 DXGI가 곧 따라올 수 있는 순간 차이).
+#[derive(Debug, Default)]
+pub struct StaleProbe {
+    base: Option<u64>,
+    differed: bool,
+    /// 마지막 새 장 또는 대조 시각.
+    at: u64,
+}
+
+impl StaleProbe {
+    /// DXGI가 새 장을 줬다(기준을 버린다).
+    pub fn on_new(&mut self, now_ms: u64) {
+        *self = StaleProbe {
+            at: now_ms,
+            ..StaleProbe::default()
+        };
+    }
+
+    /// 지금 GDI로 대조할 때인가.
+    pub fn due(&mut self, now_ms: u64, last_input: Option<u64>) -> bool {
+        let due = last_input.is_some_and(|i| now_ms.saturating_sub(i) <= PROBE_INPUT_MS)
+            && now_ms.saturating_sub(self.at) >= PROBE_GAP_MS;
+        if due {
+            self.at = now_ms;
+        }
+        due
+    }
+
+    /// 대조한 GDI 장의 해시. 멈춘 것으로 판단하면 `true`.
+    pub fn observe(&mut self, hash: u64) -> bool {
+        match self.base {
+            None => {
+                self.base = Some(hash);
+                false
+            }
+            Some(b) if b == hash => {
+                self.differed = false;
+                false
+            }
+            Some(_) if !self.differed => {
+                self.differed = true;
+                false
+            }
+            Some(_) => true,
+        }
+    }
+}
+
+/// 화면 한 장의 간단한 해시(8바이트씩 섞기; 암호용 아님).
+pub fn sample_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ bytes.len() as u64;
+    for c in bytes.chunks(8) {
+        let mut w = [0u8; 8];
+        w[..c.len()].copy_from_slice(c);
+        h = (h ^ u64::from_le_bytes(w)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^= h >> 29;
+    }
+    h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_dxgi_is_detected_only_when_gdi_keeps_differing() {
+        let mut p = StaleProbe::default();
+        p.on_new(1_000);
+        assert!(!p.due(1_200, Some(1_200)), "방금 새 장");
+        assert!(!p.due(60_000, Some(1_200)), "조작이 오래전");
+        assert!(p.due(2_000, Some(1_900)));
+        assert!(!p.observe(1), "첫 모습은 기준");
+        assert!(!p.due(2_100, Some(2_100)), "대조 간격");
+        assert!(p.due(2_700, Some(2_700)));
+        assert!(!p.observe(1), "그대로면 정지 화면");
+        assert!(!p.observe(2), "한 번 다른 것은 아직");
+        assert!(p.observe(2), "계속 다르면 멈춘 것");
+        p.on_new(3_000);
+        assert!(!p.observe(5), "새 장이 오면 처음부터");
+        assert_ne!(sample_hash(&[1; 16]), sample_hash(&[2; 16]));
+    }
 
     #[test]
     fn first_frame_is_forced_after_300ms_of_nothing() {

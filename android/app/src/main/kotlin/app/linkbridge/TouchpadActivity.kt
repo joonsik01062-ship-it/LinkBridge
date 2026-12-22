@@ -102,7 +102,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         this.device = device
         requestedOrientation = if (prefs.getBoolean("landscape", false)) ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
         pad = PadView(this).apply { gain = fingerGain(); hapticOn = prefs.getBoolean("haptic", true) }
-        future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }) {
+        future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) { if (::wand.isInitialized) wand.manualUse(); ScreenViewer.sendInput(ev) } }) {
             if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
             if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
         }.apply { hapticOn = pad.hapticOn }
@@ -121,7 +121,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         wand.holdForDialog = { future.holdForDialog() }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.suppressTwo = { future.suppressTwoFinger }
-        air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
+        pad.onManual = { wand.manualUse() }
+        air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) { wand.manualUse(); ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) } }
         air.gain = speeds[airSpeedIdx()]
         air.invertY = prefs.getBoolean("air_invert_y", false)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
@@ -196,6 +197,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             pad.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ -> v.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, r - l, b - t)) }
         }
+        // 돌아오기 인텐트인데 이 화면이 새로 만들어졌다 = 핸드폰 마우스 세션이 주인 없이 남았다: 끝낸다.
+        if (device == null && ScreenViewer.active && !ScreenViewer.videoSession) { ScreenViewer.stop(); finish(); return }
         if (device == null || ScreenViewer.active) { duplicate = ScreenViewer.active; finish(); return }
         ScreenViewer.start(device, true, this, video = false)
     }
@@ -436,6 +439,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private class PadView(ctx: Context) : View(ctx) {
         var gain = 1.0f
         var ready = false
+        /** 손가락으로 무언가 보낼 때마다(지휘봉이 그동안 커서를 양보하게). */
+        var onManual: () -> Unit = {}
         /** 켜면 한 손가락 밀기가 커서 이동 대신 스크롤이 된다(길게 눌러 끌기는 꺼진다). */
         var scrollMode = false
         var hapticOn = true
@@ -476,7 +481,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             if (n != 0) { oneAcc -= n * scrollStep; send(ScreenMessages.wheel(n)) }
         }
 
-        private fun send(e: app.linkbridge.core.Json.Obj) { if (ready) ScreenViewer.sendInput(listOf(e)) }
+        private fun send(e: app.linkbridge.core.Json.Obj) { if (ready) { onManual(); ScreenViewer.sendInput(listOf(e)) } }
 
         /** 화면에 돌아오거나 [가운데]를 누를 때: 모인 이동·남은 소수·진행 중이던 제스처를 모두 버린다. */
         fun resetPointer() {

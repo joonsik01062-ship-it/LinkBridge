@@ -316,6 +316,29 @@ class AirWandEngine {
 }
 
 /**
+ * 손가락·공중 마우스(상대 이동)를 쓰는 동안 지휘봉의 절대 좌표를 멈춘다. 지휘봉은 손 떨림만으로도 '지금 겨눈 곳'을 다시 보내
+ * 커서가 그 자리로 되돌아가기(귀소) 때문이다. 손을 뗀 뒤에도 겨눈 곳이 [resumeDistance] 넘게 달라져야(일부러 겨눌 때) 다시 보낸다.
+ */
+class AbsYield(private val idleMs: Long = 1000, private val resumeDistance: Int = 400) {
+    private var manualAt = Long.MIN_VALUE / 2
+    private var holding = false
+    private var anchor: AirPos? = null
+
+    /** 상대 이동·버튼을 손으로 보냈다. */
+    fun manual(nowMs: Long) { manualAt = nowMs; holding = true; anchor = null }
+
+    /** 지금 [pos] 를 노트북에 보내도 되는가. */
+    fun allow(nowMs: Long, pos: AirPos): Boolean {
+        if (!holding) return true
+        val a = anchor
+        if (nowMs - manualAt < idleMs || a == null) { anchor = pos; return false }
+        if (kotlin.math.abs(pos.nx - a.nx) + kotlin.math.abs(pos.ny - a.ny) < resumeDistance) return false
+        holding = false; anchor = null
+        return true
+    }
+}
+
+/**
  * 지휘봉이 "쓰는 중"인지 판정한다. 센서는 가만히 들고 있어도 주기적으로 같은(떨리는) 값을 내므로,
  * 이동 출력이 있다는 것만으로 쓰는 중이라 치면 자동 잠금이 영영 안 걸린다.
  * 마지막으로 "쓰는 중"이라 알린 위치에서 [threshold](0~10000 단위)보다 더 움직였을 때만 알린다. 휘두르기는 항상 쓰는 중.

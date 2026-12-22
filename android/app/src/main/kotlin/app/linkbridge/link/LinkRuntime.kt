@@ -245,6 +245,7 @@ object LinkRuntime {
             e?.stop(reason)
         } finally {
             snapshot = LinkSnapshot.EMPTY
+            runCatching { ScreenViewer.onLinks(emptyList()) }
             synchronized(hookLock) { hook }?.let { runCatching { it(LinkSnapshot.EMPTY) } }
         }
     }
@@ -614,6 +615,7 @@ object LinkRuntime {
 
         override fun onSnapshot(snapshot: LinkSnapshot) {
             LinkRuntime.snapshot = snapshot
+            runCatching { ScreenViewer.onLinks(snapshot.peers.filter { it.state == LinkState.CONNECTED }.map { it.deviceId }) }
             runCatching { WakeRuntime.onSnapshot(snapshot) }
             synchronized(hookLock) { hook }?.let { runCatching { it(snapshot) } }
             // 마지막 기기를 지웠고 보류 해제도 모두 전달됐으면 할 일이 없으니 서비스를 끈다.

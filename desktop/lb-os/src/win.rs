@@ -333,6 +333,10 @@ impl GdiCapturer {
 
     /// 지금 화면을 BGRA(위에서 아래, 한 줄 = 너비 x 4바이트)로 돌려준다. 실패하면 `None`.
     fn grab(&mut self) -> Option<Vec<u8>> {
+        self.grab_rop(SRCCOPY | CAPTUREBLT)
+    }
+
+    fn grab_rop(&mut self, rop: u32) -> Option<Vec<u8>> {
         let (w, h) = self.size();
         // SAFETY: 버퍼는 w*h*4바이트로 확보하고 GetDIBits가 그 크기만 채운다.
         unsafe {
@@ -345,7 +349,7 @@ impl GdiCapturer {
                 self.screen,
                 self.area.left,
                 self.area.top,
-                SRCCOPY | CAPTUREBLT,
+                rop,
             ) == 0
             {
                 return None;
@@ -407,6 +411,9 @@ pub struct Capturer {
     dxgi: Option<crate::dxgi::DxgiCapturer>,
     /// 새 화면이 안 올 때 GDI로 강제 한 장을 찍을 때를 정한다(첫 장 반복 시도·정지 후 재확인; 순수 로직은 [`crate::capwatch`]).
     watch: crate::capwatch::CaptureWatch,
+    /// DXGI는 '안 바뀜'이라는데 화면은 바뀐 상태(복제가 조용히 멈춤)를 GDI로 잡는다.
+    probe: crate::capwatch::StaleProbe,
+    stale_hits: u32,
     failures: u32,
 }
 
@@ -430,6 +437,8 @@ impl Capturer {
             gdi,
             dxgi,
             watch: crate::capwatch::CaptureWatch::new(crate::grab::now_ms()),
+            probe: crate::capwatch::StaleProbe::default(),
+            stale_hits: 0,
             failures: 0,
         })
     }
@@ -457,6 +466,18 @@ impl Capturer {
         self.dxgi.is_some()
     }
 
+    /// DXGI 복제를 다시 만든다. **옛 복제를 먼저 버려야 한다**: 살아 있는 채로 `DuplicateOutput` 을 다시 부르면
+    /// 거절돼 GDI 로 영영 물러난다.
+    pub fn recreate_dxgi(&mut self) {
+        self.dxgi = None;
+        self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
+    }
+
+    /// DXGI가 조용히 멈춘 것을 잡은 횟수(진단 줄).
+    pub fn stale_hits(&self) -> u32 {
+        self.stale_hits
+    }
+
     /// 지금 화면 한 장(BGRA). DXGI가 새 화면을 못 주거나 실패하면 GDI로 대신한다(호환용·첫 장 보험).
     pub fn grab(&mut self) -> Option<Vec<u8>> {
         match self.grab_changed(0) {
@@ -475,6 +496,7 @@ impl Capturer {
         match r {
             Grab::New(v) => {
                 self.watch.on_new(now);
+                self.probe.on_new(now);
                 self.failures = 0;
                 Grab::New(v)
             }
@@ -491,6 +513,23 @@ impl Capturer {
                 // 받은 뒤 DXGI가 오류 없이 조용히 멈춘 경우의 가벼운 보험: 오래 새 장이 없는데 그 뒤 입력이 있었으면 복제를 한 번 다시 만든다
                 // (최소 간격·늘어나는 간격은 `capwatch`). 기존 `Failed` 경로를 그대로 탄다(실패 횟수를 올려).
                 let input = crate::capwatch::last_input();
+                if self.probe.due(now, input) {
+                    // CAPTUREBLT 없이 찍는다(자주 찍을 때 노트북 커서가 깜박이지 않게).
+                    if let Some(v) = self.gdi.grab_rop(SRCCOPY) {
+                        if self.probe.observe(crate::capwatch::sample_hash(&v)) {
+                            self.stale_hits += 1;
+                            // 처음엔 복제를 다시 만들고, 또 멈추면 GDI 방식으로 완전히 바꾼다.
+                            if self.stale_hits >= 2 {
+                                self.dxgi = None;
+                            } else {
+                                self.recreate_dxgi();
+                            }
+                            self.watch.reset(now);
+                            self.probe.on_new(now);
+                            return Grab::New(v);
+                        }
+                    }
+                }
                 if self.watch.should_recover(now, input) {
                     self.failures = self.failures.max(1);
                     return self.on_failed(now);
@@ -506,7 +545,7 @@ impl Capturer {
         self.failures += 1;
         // 화면 전환·잠금 등으로 복제가 끊겼다: 다시 만들어 보고, 안 되면 GDI로 물러난다.
         if self.failures >= 2 {
-            self.dxgi = crate::dxgi::DxgiCapturer::new(self.area);
+            self.recreate_dxgi();
             self.watch.reset(now);
             if self.dxgi.is_none() {
                 return self.gdi.grab().map_or(Grab::Failed, Grab::New);
@@ -611,6 +650,42 @@ extern "system" {
     fn GetShellWindow() -> Hwnd;
     fn SetForegroundWindow(h: Hwnd) -> i32;
     fn AttachThreadInput(from: u32, to: u32, attach: i32) -> i32;
+    fn IsHungAppWindow(h: Hwnd) -> i32;
+    fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> Handle;
+    fn GetUserObjectInformationW(
+        h: Handle,
+        index: i32,
+        info: *mut c_void,
+        len: u32,
+        needed: *mut u32,
+    ) -> i32;
+    fn CloseDesktop(h: Handle) -> i32;
+}
+
+/// 지금 키보드·마우스를 받는 데스크톱 이름(평소 `Default`; 잠금·관리자 확인 화면은 `Winlogon`). 못 열면 `None`
+/// (보통 잠금·관리자 확인 화면이라 원격 입력이 들어갈 수 없는 상태).
+pub fn input_desktop() -> Option<String> {
+    const DESKTOP_READOBJECTS: u32 = 1;
+    const UOI_NAME: i32 = 2;
+    // SAFETY: 연 핸들은 닫고, 버퍼 크기를 바이트로 함께 넘긴다.
+    unsafe {
+        let h = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 128];
+        let mut needed = 0u32;
+        let ok = GetUserObjectInformationW(
+            h,
+            UOI_NAME,
+            buf.as_mut_ptr().cast(),
+            std::mem::size_of_val(&buf) as u32,
+            &mut needed,
+        );
+        CloseDesktop(h);
+        let n = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        (ok != 0).then(|| String::from_utf16_lossy(&buf[..n]))
+    }
 }
 #[link(name = "kernel32")]
 extern "system" {
@@ -632,32 +707,33 @@ pub fn input_context() -> crate::held::InputContext {
     }
 }
 
-/// 앞 창이 없거나 **내려간(최소화) 창이 앞 창으로 남아 있으면** 바탕화면을 앞으로 보낸다. 시도했으면 `true`.
-/// 윈도가 거절할 수 있다(관리자 권한 창 등). 거절돼도 해는 없다.
-pub fn focus_desktop_if_stuck() -> bool {
+/// 앞 창이 없거나 **내려간(최소화) 창이 앞 창으로 남아 있으면** 바탕화면을 앞으로 보낸다.
+/// 막힌 상태가 아니면 `None`, 시도했으면 `Some(윈도가 받아들였는가)`. 관리자 권한 창이면 거절될 수 있다.
+pub fn focus_desktop_if_stuck() -> Option<bool> {
     // SAFETY: 창 핸들과 스레드 id 값만 넘긴다. 붙인 입력 큐는 같은 함수에서 반드시 뗀다.
     unsafe {
         let fg = GetForegroundWindow();
         if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && IsIconic(fg) != 0) {
-            return false;
+            return None;
         }
         let shell = GetShellWindow();
         if shell.is_null() {
-            return false;
+            return Some(false);
         }
         let me = GetCurrentThreadId();
-        let other = if fg.is_null() {
+        // 응답 없는 창(내려가 일시 중지된 앱 등)에 입력 큐를 붙이면 이 스레드(폰 연결)까지 멈출 수 있다: 붙이지 않는다.
+        let other = if fg.is_null() || IsHungAppWindow(fg) != 0 {
             0
         } else {
             let mut pid = 0u32;
             GetWindowThreadProcessId(fg, &mut pid)
         };
         let attached = other != 0 && other != me && AttachThreadInput(me, other, 1) != 0;
-        SetForegroundWindow(shell);
+        let ok = SetForegroundWindow(shell) != 0;
         if attached {
             AttachThreadInput(me, other, 0);
         }
-        true
+        Some(ok)
     }
 }
 
@@ -787,6 +863,9 @@ pub fn mouse_move_by(dx: i32, dy: i32, area: Option<(i32, i32, i32, i32)>) -> bo
     let (x, y) = crate::keys::offset_clamped((p.x, p.y), (dx, dy), area);
     // SAFETY: 값 두 개만 넘긴다.
     if unsafe { SetCursorPos(x, y) } != 0 {
+        // SetCursorPos 는 '입력'으로 치지 않아 꺼진 화면·화면 보호기를 깨우지 못하고, 터치 뒤 숨은 커서도 안 나타난다:
+        // 0 만큼의 진짜 마우스 입력을 함께 넣는다(위치는 그대로).
+        mouse_move_rel(0, 0);
         true
     } else {
         mouse_move_rel(dx, dy)

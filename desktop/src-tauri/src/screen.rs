@@ -1,6 +1,7 @@
 //! 노트북이 화면을 보여 주고 폰의 조작을 받는 쪽(5단계). 캡처·입력 주입은 `lb-os`(Windows만), 로직은 `lb-net::screen_source`.
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
+use lb_net::input_queue::QueuedBackend;
 use lb_net::link::FrameHandler;
 #[cfg(windows)]
 use lb_net::screen_perf::CursorSample;
@@ -85,6 +86,8 @@ pub struct OsBackend {
     /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
     fg_checked_ms: std::sync::atomic::AtomicU64,
     unstick_ms: std::sync::atomic::AtomicU64,
+    /// 떼기가 실패해 다시 시도해야 하는가.
+    release_pending: std::sync::atomic::AtomicBool,
     /// 지금 세션이 화면 보기(영상 있음)인가. 영상 없는 세션(핸드폰 마우스)은 가두기를 적용하지 않는다(`open` 이 켜고 `begin_input` 이 끈다).
     video: std::sync::atomic::AtomicBool,
 }
@@ -109,6 +112,7 @@ impl OsBackend {
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
             video: std::sync::atomic::AtomicBool::new(false),
             unstick_ms: std::sync::atomic::AtomicU64::new(0),
+            release_pending: std::sync::atomic::AtomicBool::new(false),
         }
     }
 }
@@ -138,11 +142,15 @@ impl Grabber for WinGrab {
     fn kind(&self) -> &'static str {
         self.0.kind()
     }
+    fn stale_hits(&self) -> u32 {
+        self.0.stale_hits()
+    }
 }
 
 #[cfg(windows)]
 impl Backend for OsBackend {
     fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+        lb_os::dpi::make_thread_aware();
         let p = lb_os::probe().ok_or("화면 정보를 읽지 못했어요.")?;
         let cap = lb_os::Capturer::new(p.screen).ok_or("화면 캡처를 시작하지 못했어요.")?;
         let s = p.screen;
@@ -174,6 +182,7 @@ impl Backend for OsBackend {
     }
 
     fn begin_input(&self) {
+        lb_os::dpi::make_thread_aware();
         // 영상 없는 세션: 상대 이동을 모니터에 가두지 않는다(전에는 가상 데스크톱 전체). 절대 좌표(ptr)용 mon 은 아래에서 유지한다.
         self.video
             .store(false, std::sync::atomic::Ordering::Relaxed);
@@ -185,21 +194,34 @@ impl Backend for OsBackend {
     }
 
     fn release_all(&self) {
-        // 눌려 있던 버튼(왼쪽·오른쪽·가운데)과 키를 전부 놓는다. 눌린 게 없으면 아무것도 보내지 않는다.
-        let list = self
-            .input
-            .lock()
-            .map(|mut t| t.take_all())
-            .unwrap_or_default();
+        // 눌려 있던 버튼·키를 놓는다. **떼기에 성공한 것만** 잊는다(잠금 화면 등에서 실패하면 1초마다 다시 시도).
+        let list = self.input.lock().map(|t| t.held()).unwrap_or_default();
         for r in list {
-            match r {
-                lb_os::held::Release::Button(b) => {
-                    lb_os::mouse_button(b, false);
+            let ok = match r {
+                lb_os::held::Release::Button(b) => lb_os::mouse_button(b, false),
+                lb_os::held::Release::Key(vk) => lb_os::key_vk(vk, false),
+            };
+            if ok {
+                if let Ok(mut t) = self.input.lock() {
+                    t.released(r);
                 }
-                lb_os::held::Release::Key(vk) => {
-                    lb_os::key_vk(vk, false);
-                }
+            } else {
+                self.release_pending
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
+        }
+        if self.input.lock().map(|t| !t.any_held()).unwrap_or(true) {
+            self.release_pending
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn retry_release(&self) {
+        if self
+            .release_pending
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            self.release_all();
         }
     }
 
@@ -210,6 +232,7 @@ impl Backend for OsBackend {
 
     fn inject(&self, ev: &Value) {
         use lb_os::keys::{abs_from_norm, vk_for, vk_for_mod};
+        lb_os::dpi::make_thread_aware();
         // 영상 없는 세션에서도 절대 좌표가 버려지지 않게: 모니터를 모르면 지금 채운다.
         let mon = self.ensure_mon();
         let virt = lb_os::virtual_desktop();
@@ -240,11 +263,18 @@ impl Backend for OsBackend {
             Some("ptr" | "rel" | "btn" | "click" | "scroll" | "key" | "text")
         ) {
             diag(|d, now| d.received(now));
+            lb_os::power::poke_display();
             self.unstick();
         }
         match kind {
             Some("ptr") => {
-                let Some((x, y)) = pos(ev) else { return };
+                let Some((x, y)) = pos(ev) else {
+                    // 위치를 못 쓰더라도 '떼기'는 놓아야 버튼이 눌린 채 남지 않는다.
+                    if ev.get("a").and_then(Value::as_str) == Some("up") {
+                        self.button(btn(ev), false);
+                    }
+                    return;
+                };
                 self.move_abs(x, y, virt);
                 let b = btn(ev);
                 match ev.get("a").and_then(Value::as_str) {
@@ -372,6 +402,11 @@ impl Backend for OsBackend {
             }
             _ => {}
         }
+        // 조작하던 때의 커서·앞 창·데스크톱을 남긴다(나중에 진단 줄을 읽을 때는 상태가 이미 달라져 있다).
+        if DIAG.lock().is_ok_and(|d| d.ctx_due(diag_now())) {
+            let (ctx, desk) = (lb_os::input_context(), lb_os::input_desktop());
+            diag(|d, now| d.context(ctx, desk, now));
+        }
     }
 }
 
@@ -409,7 +444,9 @@ impl OsBackend {
             return;
         }
         self.unstick_ms.store(now, Relaxed);
-        lb_os::focus_desktop_if_stuck();
+        if let Some(ok) = lb_os::focus_desktop_if_stuck() {
+            diag(|d, _| d.unstick(ok));
+        }
     }
 
     /// 절대 좌표 이동. 커서가 안 갔으면 진단에 적는다.
@@ -426,6 +463,7 @@ impl OsBackend {
 
     /// SendInput 한 번의 결과를 적는다(연속 실패 = 입력이 막힘).
     fn note(&self, ok: bool) {
+        diag(|d, _| d.injected(ok));
         if let Ok(mut t) = self.input.lock() {
             t.note_send(ok, lb_os::grab::now_ms());
         }
@@ -441,6 +479,7 @@ impl OsBackend {
         self.fg_checked_ms.store(now, Relaxed);
         // 읽지 못함(None)은 '관리자'로 알리지 않는다(오탐 방지).
         let elevated = lb_os::grab::foreground_elevation();
+        diag(|d, _| d.elevated(elevated));
         if let Ok(mut t) = self.input.lock() {
             t.note_foreground(elevated, now);
         }
@@ -453,9 +492,13 @@ impl OsBackend {
             let ctx = lb_os::input_context();
             diag(|d, now| d.failed("누르기가 거절됨", ctx.clone(), now));
         }
+        diag(|d, _| d.injected(ok));
         if let Ok(mut t) = self.input.lock() {
-            if ok || !down {
+            if ok {
                 t.button(b, down);
+            } else if !down {
+                self.release_pending
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
             t.note_send(ok, lb_os::grab::now_ms());
         }
@@ -464,9 +507,13 @@ impl OsBackend {
     /// 키를 누르거나 떼고 기록한다.
     fn key(&self, vk: u16, down: bool) {
         let ok = lb_os::key_vk(vk, down);
+        diag(|d, _| d.injected(ok));
         if let Ok(mut t) = self.input.lock() {
-            if ok || !down {
+            if ok {
                 t.key(vk, down);
+            } else if !down {
+                self.release_pending
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
             }
             t.note_send(ok, lb_os::grab::now_ms());
         }
@@ -481,6 +528,7 @@ impl Backend for OsBackend {
             &self.input,
             &self.fg_checked_ms,
             &self.unstick_ms,
+            &self.release_pending,
             &self.video,
         );
         Err("이 컴퓨터(맥)에서는 아직 화면 공유를 지원하지 않아요.".into())
@@ -493,11 +541,10 @@ impl Backend for OsBackend {
 
 pub fn new_service(handle: AppHandle, enabled: bool, confine: bool) -> Arc<ScreenSourceService> {
     set_confine(confine);
-    let svc = ScreenSourceService::new(
-        Arc::new(OsBackend::new()),
-        Arc::new(EngineSink(handle)),
-        enabled,
-    );
+    // 입력 주입·앞 창 전환은 전용 스레드에서: 한 번의 주입이 멈춰도 폰 연결(화면·커서·핑)은 계속 돈다.
+    let queued = Arc::new(QueuedBackend::new(Arc::new(OsBackend::new())));
+    let _ = INPUT_QUEUE.set(queued.clone());
+    let svc = ScreenSourceService::new(queued, Arc::new(EngineSink(handle)), enabled);
     // 폰과 연결이 끊겼는데 세션이 남아 다음 시작이 '사용 중'으로 막히거나 버튼이 눌린 채 남는 일을 막는다(창이 숨겨져 있어도 도는 스레드).
     let weak = Arc::downgrade(&svc);
     let _ = std::thread::Builder::new()
@@ -527,6 +574,9 @@ pub fn screen_stop(app: tauri::State<PairApp>) {
 /// 마지막으로 캡처한 노트북 화면 크기(위 32비트 너비, 아래 32비트 높이; 0 = 아직 없음). 화질은 이보다 커질 수 없다.
 static CAPTURE_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// 진단 줄에서 '아직 못 넣은 입력' 수를 읽는다.
+static INPUT_QUEUE: std::sync::OnceLock<Arc<QueuedBackend>> = std::sync::OnceLock::new();
+
 static DIAG: std::sync::Mutex<lb_os::held::InputDiag> =
     std::sync::Mutex::new(lb_os::held::InputDiag::new());
 
@@ -544,16 +594,25 @@ fn diag_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// 폰 입력이 노트북에서 어떻게 됐는지 한 줄(설정 화면 아래에 보여 준다).
+/// 폰 입력·화면 보내기가 노트북에서 어떻게 됐는지(설정 화면 아래에 여러 줄로 보여 준다).
 #[tauri::command]
-pub fn screen_input_diag() -> String {
-    let line = DIAG.lock().map(|d| d.line(diag_now())).unwrap_or_default();
+pub fn screen_input_diag(app: tauri::State<PairApp>) -> String {
+    let (line, detail) = DIAG
+        .lock()
+        .map(|d| (d.line(diag_now()), d.detail()))
+        .unwrap_or_default();
     let v = CAPTURE_SIZE.load(std::sync::atomic::Ordering::Relaxed);
-    if v == 0 {
-        line
-    } else {
-        format!("{line} · 노트북 화면 {}×{}", v >> 32, v & 0xffff_ffff)
+    let mut out = format!("{line} · {detail}\n{}", app.screen.diag_line());
+    let waiting = INPUT_QUEUE.get().map_or(0, |q| q.pending());
+    out.push_str(&format!("\n아직 못 넣은 입력 {waiting}"));
+    if v != 0 {
+        out.push_str(&format!("\n노트북 화면 {}×{}", v >> 32, v & 0xffff_ffff));
     }
+    let dpi = lb_os::dpi::describe();
+    if !dpi.is_empty() {
+        out.push_str(&format!(" · {dpi}"));
+    }
+    out
 }
 
 /// 폰 마우스를 화면 보내는 모니터 안에 가두는 설정(기본 켜짐).

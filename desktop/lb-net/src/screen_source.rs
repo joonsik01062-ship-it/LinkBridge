@@ -48,6 +48,10 @@ pub trait Grabber: Send {
     fn kind(&self) -> &'static str {
         "gdi"
     }
+    /// 캡처가 조용히 멈춘 것을 잡아 되살린 횟수(진단용).
+    fn stale_hits(&self) -> u32 {
+        0
+    }
 }
 
 /// [`Grabber::grab_changed`]의 결과.
@@ -79,6 +83,8 @@ pub trait Backend: Send + Sync {
     fn can_inject(&self) -> bool;
     /// 세션이 끝날 때 눌려 있던 마우스 버튼(왼쪽·오른쪽·가운데)과 키를 전부 놓는다(끌기·키 누름 도중 연결이 끊겨도 눌린 채 남지 않게). 눌린 게 없으면 아무것도 보내지 않는다.
     fn release_all(&self) {}
+    /// 앞서 떼기에 실패한 것이 있으면 다시 시도한다(1초마다 불린다). 없으면 아무것도 하지 않는다.
+    fn retry_release(&self) {}
     /// 영상 없이 조작만 받는 세션이 시작될 때 불린다(`open`을 안 부르므로 좌표계 같은 입력 준비를 여기서 한다).
     fn begin_input(&self) {}
     /// 입력이 막혀 있나(앞 창이 관리자 권한 `"elevated"`, 입력 주입이 계속 실패 `"failed"`). 모르면·정상이면 `None`.
@@ -136,6 +142,93 @@ struct Session {
     in_ack: Arc<AtomicU64>,
     /// 폰이 시계 핑을 보낸 횟수: 오르면 커서 스레드가 현재 위치를 한 번 강제로 보낸다(커서 재요청).
     poke: Arc<AtomicU64>,
+    /// 폰이 이 세션에 마지막으로 무언가(조작·수신확인·시계 핑)를 보낸 때.
+    heard: Instant,
+    /// 폰이 주기적으로 시계 핑을 보내는 세션인가(커서 따로 보내기): 그때만 '조용하면 버튼 놓기'를 적용한다.
+    pings: bool,
+    /// 마지막으로 0 이 아닌 상대 이동을 받은 때.
+    last_rel: Option<Instant>,
+    /// 폰이 절대 좌표로 버튼을 누른 채인가(끄는 중의 이동은 버리지 않는다).
+    ptr_held: bool,
+}
+
+impl Session {
+    /// 넣을 이벤트를 고른다: 상대 이동 직후의 '그냥 절대 이동'은 버린다. 반환은 (넣기, 상대 수, 절대 수, 버린 수).
+    fn yield_abs(&mut self, events: Vec<Value>, now: Instant) -> (Vec<Value>, u64, u64, u64) {
+        let (mut rel, mut abs, mut dropped) = (0, 0, 0);
+        let keep = events
+            .into_iter()
+            .filter(|ev| {
+                let a = ev.get("a").and_then(Value::as_str);
+                match ev.get("k").and_then(Value::as_str) {
+                    Some("rel") => {
+                        rel += 1;
+                        if ["dx", "dy"]
+                            .iter()
+                            .any(|k| ev.get(*k).and_then(Value::as_i64).unwrap_or(0) != 0)
+                        {
+                            self.last_rel = Some(now);
+                        }
+                        true
+                    }
+                    Some("ptr") => {
+                        abs += 1;
+                        match a {
+                            Some("down") => self.ptr_held = true,
+                            Some("up") => self.ptr_held = false,
+                            _ => {}
+                        }
+                        let plain = a == Some("move") && ev.get("hold").is_none() && !self.ptr_held;
+                        let yields = plain
+                            && self
+                                .last_rel
+                                .is_some_and(|t| now.duration_since(t) < ABS_YIELD);
+                        dropped += u64::from(yields);
+                        !yields
+                    }
+                    _ => true,
+                }
+            })
+            .collect();
+        (keep, rel, abs, dropped)
+    }
+}
+
+/// 폰이 이만큼 아무 소식이 없으면(핑은 5초마다) 눌린 버튼·키를 놓는다: 화면이 꺼지거나 폰이 멈춰 '떼기'가 못 온 경우.
+pub const SILENT_RELEASE: Duration = Duration::from_secs(12);
+
+/// 상대 이동(핸드폰 마우스·공중 마우스)을 쓰는 동안 이 시간 안에 온 '누르지 않은 절대 좌표 이동'은 버린다:
+/// 지휘봉 같은 다른 출처가 옛 자리를 계속 보내 커서가 되돌아가는 것을 막는다.
+pub const ABS_YIELD: Duration = Duration::from_millis(700);
+/// 새 세션을 열기 전에 옛 캡처 스레드가 끝나기를 기다리는 한도(DXGI 복제가 살아 있으면 새로 못 만들어 GDI 로 떨어진다).
+const OLD_CAPTURE_WAIT: Duration = Duration::from_millis(1500);
+
+/// 진단 줄용 기록(세션이 끝난 뒤에도 읽을 수 있게 서비스가 들고, 새 세션에서 비운다).
+#[derive(Debug, Default)]
+struct Diag {
+    /// 받은 조작 묶음·이벤트 수, 늦거나 너무 많아 버리거나 합친 수, 넣기로 넘긴 수.
+    batches: u64,
+    events: u64,
+    passed: u64,
+    /// 상대 이동·절대 좌표 이벤트 수, 상대 이동 중이라 버린 절대 이동 수(커서가 되돌아가는 원인 가르기).
+    rel: u64,
+    abs: u64,
+    abs_dropped: u64,
+    /// 다른 세션·조작 불허로 무시한 묶음 수.
+    ignored: u64,
+    last_input: Option<Instant>,
+    /// 화면 읽기: 새 장·안 바뀜·실패.
+    cap_new: u64,
+    cap_same: u64,
+    cap_fail: u64,
+    last_new: Option<Instant>,
+    capture: &'static str,
+    stale_hits: u32,
+    frames: u64,
+    last_frame: Option<Instant>,
+    sent_size: (u32, u32),
+    cursor_sent: u64,
+    cursor_failed: u64,
 }
 
 /// 협상된 지연 줄이기 기능(규격 2.40).
@@ -176,6 +269,9 @@ pub struct ScreenSourceService {
     sink: Arc<dyn Sink>,
     enabled: AtomicBool,
     cur: Mutex<Option<Session>>,
+    diag: Mutex<Diag>,
+    /// 지금(또는 막 멈춘) 캡처 스레드.
+    capture: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl ScreenSourceService {
@@ -185,7 +281,51 @@ impl ScreenSourceService {
             sink,
             enabled: AtomicBool::new(enabled),
             cur: Mutex::new(None),
+            diag: Mutex::new(Diag::default()),
+            capture: Mutex::new(None),
         })
+    }
+
+    /// 화면 보내기·조작 받기 상태 두 줄(개인 정보 없음: 수와 시각만).
+    pub fn diag_line(&self) -> String {
+        let waiting = lock(&self.cur)
+            .as_ref()
+            .and_then(|s| s.flow.as_ref().map(|f| lock(f).in_flight()));
+        let active = lock(&self.cur).is_some();
+        let d = lock(&self.diag);
+        let ago = |t: Option<Instant>| {
+            t.map_or("없음".to_string(), |t| {
+                format!("{}초 전", t.elapsed().as_secs())
+            })
+        };
+        format!(
+            "세션 {} · 폰 조작 묶음 {}(이벤트 {}, 넣음 {}, 무시 묶음 {}) · 마지막 {}\n\
+             상대 이동 {} · 절대 좌표 {}(되돌림 막음 {})\n\
+             화면 읽기({}) 새 장 {} · 그대로 {} · 실패 {} · 마지막 새 장 {} · 멈춤 복구 {}\n\
+             보낸 장 {}({}×{}) · 마지막 {} · 확인 대기 {} · 커서 보냄 {} · 실패 {}",
+            if active { "켜짐" } else { "꺼짐" },
+            d.batches,
+            d.events,
+            d.passed,
+            d.ignored,
+            ago(d.last_input),
+            d.rel,
+            d.abs,
+            d.abs_dropped,
+            if d.capture.is_empty() { "-" } else { d.capture },
+            d.cap_new,
+            d.cap_same,
+            d.cap_fail,
+            ago(d.last_new),
+            d.stale_hits,
+            d.frames,
+            d.sent_size.0,
+            d.sent_size.1,
+            ago(d.last_frame),
+            waiting.map_or("-".to_string(), |n| n.to_string()),
+            d.cursor_sent,
+            d.cursor_failed,
+        )
     }
 
     pub fn set_enabled(&self, on: bool) {
@@ -336,6 +476,7 @@ impl ScreenSourceService {
         // 영상 없이 조작만 받는 세션(핸드폰 마우스): 화면을 캡처하지 않는다.
         let video = v.get("video").and_then(Value::as_bool).unwrap_or(true);
         let opened = if video {
+            self.wait_old_capture();
             match self.backend.open() {
                 Ok(x) => Some(x),
                 Err(_) => {
@@ -386,8 +527,16 @@ impl ScreenSourceService {
             gate: StaleGate::new(),
             in_ack: in_ack.clone(),
             poke: poke.clone(),
+            heard: Instant::now(),
+            pings: perf.cursor,
+            last_rel: None,
+            ptr_held: false,
         });
         drop(g);
+        *lock(&self.diag) = Diag {
+            capture: capture_kind,
+            ..Diag::default()
+        };
         self.sink.send_ctl(
             device,
             MsgType::ScreenStartAccept,
@@ -414,7 +563,7 @@ impl ScreenSourceService {
         }
         let me = self.clone();
         let dev = device.to_string();
-        std::thread::Builder::new()
+        let handle = std::thread::Builder::new()
             .name("lb-screen".into())
             .spawn(move || {
                 me.capture_loop(
@@ -432,6 +581,18 @@ impl ScreenSourceService {
                 )
             })
             .ok();
+        *lock(&self.capture) = handle;
+    }
+
+    /// 멈춘 캡처 스레드가 화면 읽기 장치를 놓을 때까지 잠깐 기다린다.
+    fn wait_old_capture(&self) {
+        let Some(h) = lock(&self.capture).take() else {
+            return;
+        };
+        let until = Instant::now() + OLD_CAPTURE_WAIT;
+        while !h.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// 커서 위치·모양을 영상과 따로 초당 최대 120번 보낸다(바뀔 때만). 영상 압축·전송에 막히지 않는 별도 스레드다.
@@ -471,12 +632,14 @@ impl ScreenSourceService {
                     }
                     let m = Message::Other(MsgType::ScreenCursor, body);
                     if self.sink.send_ctl(device, MsgType::ScreenCursor, m) {
+                        lock(&self.diag).cursor_sent += 1;
                         send_fails = 0;
                         sent_ack = ia;
                         seen_poke = pk;
                     } else {
                         // 순간 끊김·재연결 중이라도 스레드를 끝내지 않는다(끝내면 폰의 노트북 커서가 영영 그 자리에 박힌다).
                         // 이 표본은 안 나간 것으로 치고, 연결이 돌아오면 같은 위치라도 곧바로 다시 보낸다.
+                        lock(&self.diag).cursor_failed += 1;
                         th.unsent();
                         send_fails = send_fails.saturating_add(1);
                     }
@@ -504,6 +667,8 @@ impl ScreenSourceService {
         let sid = uuid_to_string(&id);
         // 윈도 타이머 해상도를 1ms로(기본 15.6ms면 캡처 박자가 계단처럼 끊긴다). 이 함수가 끝나면 원래대로.
         let _timer = lb_os::TimerRes::begin();
+        // 창을 전부 내려 화면이 멈춰도 모니터가 꺼지거나 절전에 들지 않게(이 스레드가 끝나면 거둔다).
+        let _awake = lb_os::power::KeepAwake::new();
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
         // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
         let (tx, rx) = std::sync::mpsc::sync_channel::<Staged>(0);
@@ -725,9 +890,12 @@ impl ScreenSourceService {
                     }
                     seq = seq.wrapping_add(1);
                     *lock(frames) += 1;
+                    let mut d = lock(&self.diag);
+                    d.frames += 1;
+                    d.last_frame = Some(Instant::now());
+                    d.sent_size = st.dims;
                 }
             });
-            let event = grabber.event_driven();
             let mut next = Instant::now();
             let mut last_change = Instant::now();
             let mut last_sent = Instant::now();
@@ -749,6 +917,8 @@ impl ScreenSourceService {
                     continue;
                 }
                 let cap_t = Instant::now();
+                // 캡처 방식은 도중에 바뀔 수 있다(DXGI → GDI): 매번 다시 묻는다(GDI 장을 '새 화면'으로만 치면 같은 화면을 끝없이 보낸다).
+                let event = grabber.event_driven();
                 // 화면이 바뀔 때까지 기다리는 방식이면 바뀌는 즉시(최대 100ms) 읽고, 아니면 바로 읽는다.
                 let mut got = grabber.grab_changed(if event { 100 } else { 0 });
                 // 첫 장 보험: 캡처가 한동안 한 장도 못 줬으면(정지 데스크톱·모든 창 최소화·화면 전환 직후) 즉시 한 장을 직접 찍어 폰이 까만 채로 남지 않게 한다.
@@ -764,6 +934,21 @@ impl ScreenSourceService {
                         got = GrabResult::New(b);
                     }
                 }
+                {
+                    let mut d = lock(&self.diag);
+                    d.capture = grabber.kind();
+                    d.stale_hits = grabber.stale_hits();
+                    match &got {
+                        GrabResult::New(_) => {
+                            d.cap_new += 1;
+                            d.last_new = Some(Instant::now());
+                        }
+                        GrabResult::Unchanged => d.cap_same += 1,
+                        GrabResult::Failed => d.cap_fail += 1,
+                    }
+                }
+                // 방식이 방금 바뀌었으면 바뀐 방식 기준으로 판단한다(GDI 장은 해시로 같음을 가린다).
+                let event = grabber.event_driven();
                 let (bgra, changed) = match got {
                     GrabResult::New(b) => (Some(b), if event { Some(true) } else { None }),
                     GrabResult::Unchanged => (None, None),
@@ -894,11 +1079,16 @@ impl ScreenSourceService {
             return;
         };
         let mut g = lock(&self.cur);
-        let Some(s) = g.as_mut() else { return };
+        let Some(s) = g.as_mut() else {
+            lock(&self.diag).ignored += 1;
+            return;
+        };
         if s.id != id || !s.control || !s.device_id.eq_ignore_ascii_case(device_id) {
+            lock(&self.diag).ignored += 1;
             return; // 조작을 허용하지 않은 세션이거나 세션을 연 기기가 아닌 다른 기기의 입력: 오류도 보내지 않고 무시
         }
         let now = Instant::now();
+        s.heard = now;
         let arrival = s.t0.elapsed().as_millis() as u64;
         let ts = v.get("ts").and_then(Value::as_u64);
         let seq = v.get("seq").and_then(Value::as_u64);
@@ -920,9 +1110,20 @@ impl ScreenSourceService {
                 pass.push(ev);
             }
         }
+        let (pass, rel, abs, abs_dropped) = s.yield_abs(pass, now);
         if !pass.is_empty() {
             s.touched
                 .store(s.t0.elapsed().as_millis() as u64 + 1, Ordering::Relaxed);
+        }
+        {
+            let mut d = lock(&self.diag);
+            d.batches += 1;
+            d.events += all.len() as u64;
+            d.passed += pass.len() as u64;
+            d.rel += rel;
+            d.abs += abs;
+            d.abs_dropped += abs_dropped;
+            d.last_input = Some(now);
         }
         let in_ack = s.in_ack.clone();
         let stop = s.stop.clone();
@@ -949,13 +1150,27 @@ impl ScreenSourceService {
 
     /// 앞 세션의 폰과 연결이 끊겼으면 세션을 정리하고 눌린 버튼을 놓는다(주기적으로 불러 준다). 정리했으면 `true`.
     pub fn check_link(&self) -> bool {
+        self.backend.retry_release();
         let dev = lock(&self.cur).as_ref().map(|s| s.device_id.clone());
         match dev {
             Some(d) if !self.sink.connected(&d) => {
                 self.device_gone(&d);
                 true
             }
-            _ => false,
+            _ => {
+                self.release_if_silent(Instant::now());
+                false
+            }
+        }
+    }
+
+    /// 연결은 살아 있는데 폰이 [`SILENT_RELEASE`] 넘게 조용하면 눌린 것을 놓는다(세션은 두고; 눌린 게 없으면 아무것도 안 보낸다).
+    fn release_if_silent(&self, now: Instant) {
+        let silent = lock(&self.cur)
+            .as_ref()
+            .is_some_and(|s| s.pings && now.saturating_duration_since(s.heard) >= SILENT_RELEASE);
+        if silent {
+            self.backend.release_all();
         }
     }
 }
@@ -1007,11 +1222,12 @@ impl FrameHandler for ScreenSourceService {
                         .and_then(uuid_to_bytes),
                     v.get("seq").and_then(Value::as_u64),
                 ) {
-                    let g = lock(&self.cur);
+                    let mut g = lock(&self.cur);
                     if let Some(s) = g
-                        .as_ref()
+                        .as_mut()
                         .filter(|s| s.id == id && s.device_id.eq_ignore_ascii_case(device_id))
                     {
+                        s.heard = Instant::now();
                         if let (Some(fl), Ok(seq)) = (&s.flow, u32::try_from(seq)) {
                             lock(fl).on_ack(seq, s.t0.elapsed().as_millis() as u64);
                         }
@@ -1026,11 +1242,12 @@ impl FrameHandler for ScreenSourceService {
                     v.get("c0").and_then(Value::as_u64),
                     v.get("session_id").and_then(Value::as_str),
                 ) {
-                    let ok = lock(&self.cur).as_ref().is_some_and(|s| {
+                    let ok = lock(&self.cur).as_mut().is_some_and(|s| {
                         let mine = s.device_id.eq_ignore_ascii_case(device_id)
                             && uuid_to_bytes(sid) == Some(s.id);
                         if mine {
                             s.poke.fetch_add(1, Ordering::Release);
+                            s.heard = Instant::now();
                         }
                         mine
                     });
@@ -2234,5 +2451,244 @@ mod tests {
         wait(|| lock(&b.injected).len() >= 3);
         assert!(h.0.view().active);
         h.0.stop_current("user");
+    }
+
+    /// '창을 전부 내린 화면': 첫 장 뒤로는 캡처가 계속 `Unchanged`. 커서는 조작에 따라 움직인다.
+    struct StillScreen {
+        injected: Mutex<Vec<Value>>,
+        released: Mutex<u32>,
+    }
+    struct StillGrab(bool);
+    impl Grabber for StillGrab {
+        fn size(&self) -> (u32, u32) {
+            (64, 36)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            Some(vec![90u8; 64 * 36 * 4])
+        }
+        fn grab_changed(&mut self, timeout_ms: u32) -> GrabResult {
+            if !self.0 {
+                self.0 = true;
+                return self.grab().map_or(GrabResult::Failed, GrabResult::New);
+            }
+            std::thread::sleep(Duration::from_millis(u64::from(timeout_ms)));
+            GrabResult::Unchanged
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+        fn kind(&self) -> &'static str {
+            "dxgi"
+        }
+    }
+    impl Backend for StillScreen {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(StillGrab(false)), 1))
+        }
+        fn inject(&self, ev: &Value) {
+            lock(&self.injected).push(ev.clone());
+        }
+        fn can_inject(&self) -> bool {
+            true
+        }
+        fn release_all(&self) {
+            *lock(&self.released) += 1;
+        }
+        fn cursor(&self) -> Option<CursorSample> {
+            Some(CursorSample {
+                x: lock(&self.injected).len() as u16 * 100,
+                y: 0,
+                shape: 0,
+                visible: true,
+            })
+        }
+    }
+
+    #[test]
+    fn still_screen_keeps_input_cursor_and_frames_going() {
+        let b = Arc::new(StillScreen {
+            injected: Mutex::new(vec![]),
+            released: Mutex::new(0),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true));
+        let mut req = start_req(true);
+        req["cursor"] = json!(true);
+        req["screen_ack"] = json!(true);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        wait(|| !lock(&s.data).is_empty());
+        let xs = || {
+            lock(&s.ctl)
+                .iter()
+                .filter(|(t, _)| *t == MsgType::ScreenCursor)
+                .filter_map(|(_, v)| v["x"].as_u64())
+                .max()
+                .unwrap_or(0)
+        };
+        // 수신확인을 돌려주며 2.5초 넘게: 조작은 바로 들어가고, 커서 소식과 화면(유지 장)이 계속 간다.
+        let t0 = Instant::now();
+        let mut n = 0u64;
+        let mut acked = 0usize;
+        while t0.elapsed() < Duration::from_millis(2_600) {
+            n += 1;
+            send(
+                &h,
+                MsgType::InputEvent,
+                json!({"session_id": SID, "seq": n, "events": [{"k":"rel","dx":1,"dy":0}]}),
+            );
+            assert_eq!(
+                lock(&b.injected).len() as u64,
+                n,
+                "조작은 화면과 상관없이 바로"
+            );
+            wait(|| xs() >= n * 100);
+            let sent = lock(&s.data).len();
+            while acked < sent {
+                let seq = codec::unpack(&lock(&s.data)[acked]).unwrap().seq;
+                send(
+                    &h,
+                    MsgType::ScreenAck,
+                    json!({"session_id": SID, "seq": seq}),
+                );
+                acked += 1;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let early = lock(&s.data).len();
+        wait(|| lock(&s.data).len() > early);
+        let line = h.0.diag_line();
+        assert!(line.contains("화면 읽기(dxgi) 새 장 1"), "{line}");
+        assert!(line.contains(&format!("넣음 {n}")), "{line}");
+        assert!(line.contains("(64×36)"), "{line}");
+        h.0.stop_current("user");
+        assert!(*lock(&b.released) >= 1, "끝나면 눌린 것을 놓는다");
+        assert!(h.0.diag_line().contains("세션 꺼짐"));
+    }
+
+    #[test]
+    fn silent_phone_releases_held_input_but_keeps_the_session() {
+        let b = Arc::new(StillScreen {
+            injected: Mutex::new(vec![]),
+            released: Mutex::new(0),
+        });
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s, true));
+        let mut req = start_req(true);
+        req["cursor"] = json!(true);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        h.0.release_if_silent(Instant::now());
+        assert_eq!(*lock(&b.released), 0);
+        h.0.release_if_silent(Instant::now() + SILENT_RELEASE);
+        assert_eq!(*lock(&b.released), 1);
+        assert!(h.0.view().active);
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn cursor_never_goes_back_while_relative_moves_are_in_use() {
+        // 보고: '귀소본능처럼 마지막 위치로 돌아감'. 상대 이동 사이에 다른 출처(지휘봉 등)의 옛 절대 좌표가 섞여도 되돌아가지 않는다.
+        let b = Arc::new(StillScreen {
+            injected: Mutex::new(vec![]),
+            released: Mutex::new(0),
+        });
+        let s = Arc::new(FakeSink::default());
+        for video in [true, false] {
+            lock(&b.injected).clear();
+            let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true));
+            assert!(send(&h, MsgType::ScreenStartRequest, {
+                let mut r = start_req(true);
+                r["video"] = json!(video);
+                r
+            }));
+            let stale = json!({"k":"ptr","a":"move","x":100,"y":100});
+            let mut n = 0u64;
+            let mut input = |events: Value| {
+                n += 1;
+                send(
+                    &h,
+                    MsgType::InputEvent,
+                    json!({"session_id": SID, "seq": n, "events": events}),
+                );
+            };
+            input(json!([stale])); // 처음(상대 이동 전)은 들어간다
+            for _ in 0..20 {
+                input(json!([{"k":"rel","dx":5,"dy":0}]));
+                input(json!([stale]));
+            }
+            // 버튼을 누른 채 끄는 절대 이동과 누르기·놓기는 그대로.
+            input(json!([{"k":"ptr","a":"down","x":200,"y":200}]));
+            input(json!([{"k":"ptr","a":"move","x":300,"y":300}]));
+            input(json!([{"k":"ptr","a":"up","x":300,"y":300}]));
+            let got = lock(&b.injected).clone();
+            let first_rel = got.iter().position(|e| e["k"] == "rel").unwrap();
+            assert_eq!(
+                got[first_rel..].iter().filter(|e| e["x"] == 100).count(),
+                0,
+                "옛 자리로 되돌리는 이동이 들어감"
+            );
+            assert!(got.iter().any(|e| e["a"] == "move" && e["x"] == 300));
+            assert!(
+                h.0.diag_line().contains("되돌림 막음 20"),
+                "{}",
+                h.0.diag_line()
+            );
+            // 상대 이동을 멈추고 시간이 지나면 절대 이동이 다시 들어간다.
+            std::thread::sleep(ABS_YIELD);
+            input(json!([stale]));
+            assert_eq!(lock(&b.injected).last().unwrap()["x"], 100);
+            h.0.stop_current("user");
+        }
+    }
+
+    /// 화면 읽기 장치가 하나뿐인 가짜: 앞 것이 살아 있을 때 또 열면 센다(DXGI 복제와 같은 성질).
+    struct OneDevice {
+        alive: Arc<std::sync::atomic::AtomicUsize>,
+        clashes: Mutex<u32>,
+    }
+    struct OneGrab(Arc<std::sync::atomic::AtomicUsize>);
+    impl Grabber for OneGrab {
+        fn size(&self) -> (u32, u32) {
+            (64, 36)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            std::thread::sleep(Duration::from_millis(150));
+            Some(vec![1u8; 64 * 36 * 4])
+        }
+    }
+    impl Drop for OneGrab {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    impl Backend for OneDevice {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            if self.alive.fetch_add(1, Ordering::SeqCst) > 0 {
+                *lock(&self.clashes) += 1;
+            }
+            Ok((Box::new(OneGrab(self.alive.clone())), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn restart_waits_for_the_old_capture_to_release_the_screen() {
+        let b = Arc::new(OneDevice {
+            alive: Arc::default(),
+            clashes: Mutex::new(0),
+        });
+        let h = ScreenSourceHandler(ScreenSourceService::new(
+            b.clone(),
+            Arc::new(FakeSink::default()),
+            true,
+        ));
+        for _ in 0..3 {
+            assert!(send(&h, MsgType::ScreenStartRequest, start_req(true)));
+            std::thread::sleep(Duration::from_millis(30));
+            h.0.stop_current("user");
+        }
+        assert_eq!(*lock(&b.clashes), 0);
     }
 }

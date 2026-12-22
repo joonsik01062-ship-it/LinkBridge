@@ -51,6 +51,8 @@ object ScreenMessages {
     // ── 입력 이벤트(좌표는 0~10000 정규화) ──
     fun click(x: Int, y: Int, button: Char = 'l') = obj("k" to Json.Str("click"), "x" to n(x), "y" to n(y), "b" to Json.Str(button.toString()))
     fun pointer(action: String, x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str(action), "x" to n(x), "y" to n(y))
+    /** 끌기 끝: 영상 안이면 그 위치에서 놓고, 영상 밖([at]이 null)이면 위치 없이 왼쪽 버튼을 놓는다. */
+    fun dragEnd(at: Pair<Int, Int>?) = if (at != null) pointer("up", at.first, at.second) else btn('l', "up")
     fun scroll(x: Int, y: Int, dy: Int, dx: Int = 0) = obj("k" to Json.Str("scroll"), "x" to n(x), "y" to n(y), "dx" to n(dx), "dy" to n(dy))
     /** 끌기 첫 이동에서 "길게 누른 뒤 끌기"로 시작하라는 표시(통합 입력). */
     fun pointerHold(x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str("move"), "x" to n(x), "y" to n(y), "hold" to Json.Bool(true))

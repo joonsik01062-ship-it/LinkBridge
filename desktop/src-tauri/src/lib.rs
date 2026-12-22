@@ -1122,6 +1122,8 @@ fn shutdown_all(handle: &AppHandle) {
 }
 
 pub fn run() {
+    // 화면 크기·마우스 좌표가 배율만큼 줄지 않게 어떤 창·화면 호출보다 먼저 켠다(1920×1080·125%가 1536×864로 보이는 것 방지).
+    lb_os::dpi::make_process_aware();
     // 창을 닫아 트레이로 숨겨도 Windows 11 효율 모드(EcoQoS)로 느려지지 않게 한다.
     lb_os::power::disable_throttle();
     let builder = tauri::Builder::default()
