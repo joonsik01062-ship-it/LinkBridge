@@ -16,4 +16,9 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    # H.264 압축(Media Foundation 인코더). 쓰는 곳은 h264.rs 하나다.
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Variant",
 ] }

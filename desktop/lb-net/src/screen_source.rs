@@ -96,7 +96,55 @@ pub trait Backend: Send + Sync {
     fn cursor(&self) -> Option<CursorSample> {
         None
     }
+    /// H.264 인코더를 만든다. 쓸 수 없으면 `Err`(그러면 JPEG로 보낸다).
+    fn video_encoder(
+        &self,
+        _w: u32,
+        _h: u32,
+        _fps: u32,
+        _bitrate: u32,
+    ) -> Result<Box<dyn VideoEncoder>, String> {
+        Err("H.264를 지원하지 않아요.".into())
+    }
 }
+
+/// 압축된 H.264 접근 단위 하나(Annex B).
+pub struct VideoUnit {
+    pub data: Vec<u8>,
+    pub key: bool,
+}
+
+/// H.264 인코더(Windows 구현은 `src-tauri`가 `lb-os`로 만든다). 만든 스레드에서만 쓴다.
+pub trait VideoEncoder {
+    /// NV12 한 장을 넣고 나온 장들을 돌려준다. `force_key`면 키프레임.
+    fn encode(
+        &mut self,
+        nv12: &[u8],
+        pts_us: u64,
+        force_key: bool,
+    ) -> Result<Vec<VideoUnit>, String>;
+}
+
+/// 폰과 협상된 H.264 상태: 켜져 있는가, 폰이 키프레임을 달라고 했는가.
+#[derive(Default)]
+struct VideoCtl {
+    h264: AtomicBool,
+    need_key: AtomicBool,
+}
+
+/// H.264 비트레이트: 1080p 30fps에서 약 9Mbps, 4~16Mbps 안.
+fn h264_bitrate(w: u32, h: u32, fps: u32) -> u32 {
+    (u64::from(w) * u64::from(h) * u64::from(fps) * 15 / 100).clamp(4_000_000, 16_000_000) as u32
+}
+
+const H264_MAX_FPS: u32 = 30;
+/// 화면이 멎은 뒤 이만큼 더 압축해 보낸다(같은 화면을 거듭 넣으면 인코더가 글자를 또렷하게 다듬는다).
+const H264_REFINE: u32 = 8;
+/// 인코더가 연달아 이만큼 아무것도 안 내면 고장으로 보고 JPEG로 되돌아간다.
+const H264_MAX_EMPTY: u32 = 15;
+/// 소리를 같이 보내는 동안의 JPEG 한 장 상한: 큰 장이 소켓을 오래 잡으면 그 뒤의 소리 조각이 밀린다.
+const AUDIO_MOVE_LIMIT: usize = 300_000;
+const AUDIO_SHARP_LIMIT: usize = 400_000;
 
 /// 폰으로 메시지·영상을 보내는 길(연결 엔진).
 pub trait Sink: Send + Sync {
@@ -107,6 +155,10 @@ pub trait Sink: Send + Sync {
     /// 아직 못 나간 영상 장 수(밀리면 화질을 낮춰 지연이 쌓이지 않게 한다). 모르면 0.
     fn backlog(&self) -> usize {
         0
+    }
+    /// 같은 연결로 소리도 보내는 중인가(그러면 영상 한 장 크기를 더 작게 잡는다).
+    fn audio_active(&self) -> bool {
+        false
     }
     /// 그 기기와 지금 연결돼 있는가(끊긴 기기의 세션을 정리하는 데 쓴다). 모르면 참.
     fn connected(&self, _device_id: &str) -> bool {
@@ -150,6 +202,7 @@ struct Session {
     last_rel: Option<Instant>,
     /// 폰이 절대 좌표로 버튼을 누른 채인가(끄는 중의 이동은 버리지 않는다).
     ptr_held: bool,
+    video: Arc<VideoCtl>,
 }
 
 impl Session {
@@ -255,6 +308,8 @@ struct Staged {
     mode: Mode,
     /// 화면을 새로 읽을 때마다 늘어나는 번호(선명한 장이 최신 화면인지 가린다).
     gen: u64,
+    /// `rgb`가 RGB가 아니라 H.264 인코더에 넣을 NV12인가.
+    yuv: bool,
 }
 
 impl Staged {
@@ -504,6 +559,19 @@ impl ScreenSourceService {
         } else {
             START_FPS
         });
+        // H.264: 폰이 원하고 수신확인을 쓰며(장을 버리지 않고 흐름을 조절할 수 있어야 한다) 인코더가 실제로 만들어질 때만.
+        let want_h264 = codecs.contains(&"h264")
+            && v.get("screen_ack").and_then(Value::as_bool) == Some(true)
+            && grabber.is_some();
+        let h264 = want_h264 && {
+            let f = fps.min(H264_MAX_FPS);
+            self.backend
+                .video_encoder(w, h, f, h264_bitrate(w, h, f))
+                .is_ok()
+        };
+        let fps = if h264 { fps.min(H264_MAX_FPS) } else { fps };
+        let video_ctl = Arc::new(VideoCtl::default());
+        video_ctl.h264.store(h264, Ordering::Relaxed);
         let control = want_control && self.backend.can_inject();
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(Mutex::new(0u64));
@@ -531,6 +599,7 @@ impl ScreenSourceService {
             pings: perf.cursor,
             last_rel: None,
             ptr_held: false,
+            video: video_ctl.clone(),
         });
         drop(g);
         *lock(&self.diag) = Diag {
@@ -542,7 +611,7 @@ impl ScreenSourceService {
             MsgType::ScreenStartAccept,
             Message::Other(
                 MsgType::ScreenStartAccept,
-                json!({"session_id": sid_s, "accept": true, "codec": "mjpeg", "width": w, "height": h, "fps": fps,
+                json!({"session_id": sid_s, "accept": true, "codec": if h264 { "h264" } else { "mjpeg" }, "width": w, "height": h, "fps": fps,
                        "control_granted": control, "source_os": crate::screen_source::os_name(), "monitor": monitor, "screen_ack": ack,
                        "cursor": perf.cursor, "perf": perf.timing, "capture": capture_kind, "quality": quality.name()}),
             ),
@@ -578,6 +647,7 @@ impl ScreenSourceService {
                     (flow, t0, touched),
                     perf,
                     params,
+                    video_ctl,
                 )
             })
             .ok();
@@ -663,6 +733,7 @@ impl ScreenSourceService {
         (flow, t0, touched): (Option<Arc<Mutex<FlowLimiter>>>, Instant, Arc<AtomicU64>),
         perf: PerfOpts,
         params: Params,
+        video: Arc<VideoCtl>,
     ) {
         let sid = uuid_to_string(&id);
         // 윈도 타이머 해상도를 1ms로(기본 15.6ms면 캡처 박자가 계단처럼 끊긴다). 이 함수가 끝나면 원래대로.
@@ -678,9 +749,12 @@ impl ScreenSourceService {
         let sharp_gen = AtomicU64::new(u64::MAX);
         // 캡처 쪽이 가장 최근에 읽은 화면의 번호: 선명한 한 장을 압축하는 사이 화면이 또 바뀌었으면 그 장은 보내지 않는다(큰 장이 커서 메시지를 막는 것 방지).
         let cur_gen = AtomicU64::new(0);
+        // H.264로 마지막으로 보낸 화면 번호(캡처 스레드가 '최신 화면을 아직 못 보냄'을 안다).
+        let video_gen = AtomicU64::new(u64::MAX);
         std::thread::scope(|sc| {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
             let (scale_pct, sid, sharp_gen, cur_gen) = (&scale_pct, &sid, &sharp_gen, &cur_gen);
+            let (video, video_gen) = (&video, &video_gen);
             let touched2 = touched.clone();
             sc.spawn(move || {
                 let touched = touched2;
@@ -689,20 +763,127 @@ impl ScreenSourceService {
                 let mut calm = 0u32;
                 let mut seq = 0u32;
                 let mut still = StaticFilter::new();
+                let mut cur_hash_of: Option<u64> = None;
                 let mut motion = MotionScale::new();
                 // 마지막으로 보낸 장이 선명한 한 장이었는가 / 그 JPEG(되보내기에 그대로 쓴다) / 마지막으로 보낸 시각.
                 let mut last_was_sharp = false;
                 let mut cache: Option<SharpCache> = None;
                 let mut last_sent_at = Instant::now();
+                // H.264 인코더는 이 스레드에서 만들고 쓴다. 못 만들면 JPEG로 보낸다(폰은 장의 앞머리로 가린다).
+                let mut encoder = if video.h264.load(Ordering::Relaxed) {
+                    let e = self
+                        .backend
+                        .video_encoder(dst.0, dst.1, max_fps, h264_bitrate(dst.0, dst.1, max_fps))
+                        .ok();
+                    if e.is_none() {
+                        video.h264.store(false, Ordering::Relaxed);
+                    }
+                    e
+                } else {
+                    None
+                };
+                let mut empty = 0u32;
+                let mut refine = 0u32;
                 while let Ok(st) = rx.recv() {
                     if stop.load(Ordering::Relaxed) {
                         return;
+                    }
+                    if st.yuv {
+                        if !video.h264.load(Ordering::Relaxed) {
+                            continue; // 되돌아가기 직전에 만든 NV12 장
+                        }
+                        let Some(enc) = encoder.as_mut() else {
+                            continue;
+                        };
+                        // 압축한 장은 버리면 뒤 장이 깨진다: 보낼 수 있는지 압축 **전에** 가린다.
+                        let now = t0.elapsed().as_millis() as u64;
+                        if flow.as_ref().is_some_and(|f| !lock(f).can_send(now))
+                            || self.sink.backlog() >= 1
+                        {
+                            continue;
+                        }
+                        let want_key = video.need_key.load(Ordering::Relaxed);
+                        // 화면이 바뀌었는지 모르는 캡처 방식(GDI·맥)은 해시로 가린다. 멎은 뒤 몇 장은 더 보내 또렷하게 한다.
+                        if st.changed.is_none() {
+                            let last_in = touched.load(Ordering::Relaxed);
+                            let active = last_in != 0
+                                && now.saturating_sub(last_in - 1) < screen_ack::INPUT_ACTIVE_MS;
+                            let hash = hash_frame(&st.rgb);
+                            let new = cur_hash_of != Some(hash);
+                            cur_hash_of = Some(hash);
+                            if new || active {
+                                refine = H264_REFINE;
+                            }
+                            if !still.should_send_with(hash, now, active) && !want_key {
+                                if refine == 0 {
+                                    continue;
+                                }
+                                refine -= 1;
+                            }
+                        }
+                        let key = video.need_key.swap(false, Ordering::Relaxed);
+                        let enc_t = Instant::now();
+                        let units = enc.encode(&st.rgb, t0.elapsed().as_micros() as u64, key);
+                        let enc_us = enc_t.elapsed().as_micros() as u64;
+                        let units = match units {
+                            Ok(u) => u,
+                            Err(_) => {
+                                video.h264.store(false, Ordering::Relaxed);
+                                encoder = None;
+                                continue;
+                            }
+                        };
+                        if units.is_empty() {
+                            empty += 1;
+                            if empty >= H264_MAX_EMPTY {
+                                video.h264.store(false, Ordering::Relaxed);
+                                encoder = None;
+                            }
+                            continue;
+                        }
+                        empty = 0;
+                        for u in units {
+                            let flags = if u.key { codec::FLAG_KEY } else { 0 };
+                            let pts = t0.elapsed().as_millis() as u32;
+                            let Some(body) = codec::pack(id, seq, pts, flags, &u.data) else {
+                                video.h264.store(false, Ordering::Relaxed);
+                                break;
+                            };
+                            let tx_us = screen_perf::now_us();
+                            if !self.sink.send_data(device, body) {
+                                self.session_gone(device, id);
+                                return;
+                            }
+                            if perf.timing {
+                                let j = json!({"session_id": sid, "seq": seq, "cap_us": st.cap_us, "enc_us": enc_us,
+                                               "tx_us": tx_us, "bytes": u.data.len(), "w": st.dims.0, "h": st.dims.1, "q": 0});
+                                self.sink.send_ctl(
+                                    device,
+                                    MsgType::ScreenFrameTiming,
+                                    Message::Other(MsgType::ScreenFrameTiming, j),
+                                );
+                            }
+                            if let Some(fl) = &flow {
+                                lock(fl).on_sent_sized(
+                                    seq,
+                                    t0.elapsed().as_millis() as u64,
+                                    u.data.len(),
+                                );
+                            }
+                            seq = seq.wrapping_add(1);
+                            *lock(frames) += 1;
+                        }
+                        video_gen.store(st.gen, Ordering::Release);
+                        continue;
                     }
                     // 적응형 크기 목표: 수신확인 왕복으로 어림한 링크 여유에 따라 기준값을 올리고 내린다(수신확인이 없는 옛 상대는 기준값 그대로).
                     let eff = flow
                         .as_ref()
                         .map_or(params, |f| lock(f).budget.apply(params));
-                    let target = eff.target;
+                    // 소리를 같이 보내는 동안은 한 장 크기를 묶는다(큰 장 뒤에 소리가 밀리지 않게).
+                    let audio = self.sink.audio_active();
+                    let move_limit = if audio { AUDIO_MOVE_LIMIT } else { BODY_LIMIT };
+                    let target = eff.target.min(move_limit);
                     let mut mode = st.mode;
                     let force = st.force();
                     let rgb = st.rgb;
@@ -763,7 +944,11 @@ impl ScreenSourceService {
                             _ => continue,
                         },
                         Mode::Sharp => {
-                            let lim = eff.still_limit.min(BODY_LIMIT);
+                            let lim = eff.still_limit.min(if audio {
+                                AUDIO_SHARP_LIMIT
+                            } else {
+                                BODY_LIMIT
+                            });
                             let Ok(j) = codec::encode_within_c(
                                 &rgb,
                                 st.dims.0,
@@ -777,7 +962,7 @@ impl ScreenSourceService {
                             (j, eff.q_still)
                         }
                         Mode::Sparse => {
-                            let lim = (target * 2).min(BODY_LIMIT);
+                            let lim = (target * 2).min(move_limit);
                             let Ok(j) = codec::encode_within_c(
                                 &rgb,
                                 st.dims.0,
@@ -792,7 +977,7 @@ impl ScreenSourceService {
                         }
                         Mode::Moving => {
                             if self.sink.backlog() >= 1 {
-                                q = q.saturating_sub(4).max(40);
+                                q = q.saturating_sub(4).max(screen_quality::Q_FLOOR);
                                 calm = 0;
                             } else {
                                 calm += 1;
@@ -806,7 +991,7 @@ impl ScreenSourceService {
                                 st.dims.0,
                                 st.dims.1,
                                 q,
-                                BODY_LIMIT,
+                                move_limit,
                                 params.move_chroma,
                             ) else {
                                 continue;
@@ -819,7 +1004,7 @@ impl ScreenSourceService {
                                     st.dims.0,
                                     st.dims.1,
                                     q,
-                                    BODY_LIMIT,
+                                    move_limit,
                                     params.move_chroma,
                                 ) {
                                     j = j2;
@@ -904,6 +1089,7 @@ impl ScreenSourceService {
             let mut last_bgra: Option<Vec<u8>> = None;
             let mut last_pct = 100u32;
             let loop_t0 = Instant::now();
+            let mut refine_left = 0u32;
             let mut last_first_try: Option<Instant> = None;
             while !stop.load(Ordering::Relaxed) {
                 let now = Instant::now();
@@ -934,6 +1120,14 @@ impl ScreenSourceService {
                         got = GrabResult::New(b);
                     }
                 }
+                // 방식이 방금 바뀌었으면 바뀐 방식 기준으로 판단한다(GDI 장은 해시로 같음을 가린다).
+                let event = grabber.event_driven();
+                // 화면 복제는 그림이 같아도(포인터만 움직임 등) '새 장'을 줄 수 있다: 똑같으면 안 바뀐 것으로 쳐야 선명한 장이 제때 간다.
+                if event
+                    && matches!(&got, GrabResult::New(b) if last_bgra.as_deref() == Some(&b[..]))
+                {
+                    got = GrabResult::Unchanged;
+                }
                 {
                     let mut d = lock(&self.diag);
                     d.capture = grabber.kind();
@@ -947,8 +1141,6 @@ impl ScreenSourceService {
                         GrabResult::Failed => d.cap_fail += 1,
                     }
                 }
-                // 방식이 방금 바뀌었으면 바뀐 방식 기준으로 판단한다(GDI 장은 해시로 같음을 가린다).
-                let event = grabber.event_driven();
                 let (bgra, changed) = match got {
                     GrabResult::New(b) => (Some(b), if event { Some(true) } else { None }),
                     GrabResult::Unchanged => (None, None),
@@ -966,6 +1158,7 @@ impl ScreenSourceService {
                         last_change = Instant::now();
                         gen += 1;
                         cur_gen.store(gen, Ordering::Release);
+                        refine_left = H264_REFINE;
                         (b, changed, screen_quality::classify_new(gap))
                     }
                     None => {
@@ -973,19 +1166,29 @@ impl ScreenSourceService {
                         let Some(prev) = last_bgra.take() else {
                             continue;
                         };
-                        let sharp_due = (last_pct < 100
-                            || sharp_gen.load(Ordering::Acquire) != gen)
+                        let h264 = video.h264.load(Ordering::Relaxed);
+                        // H.264: 최신 화면을 아직 못 보냈거나, 다듬는 중이거나, 폰이 키프레임을 달라고 하면 앞 화면을 다시 넣는다.
+                        let video_due = h264
+                            && (refine_left > 0
+                                || video_gen.load(Ordering::Acquire) != gen
+                                || video.need_key.load(Ordering::Relaxed));
+                        let sharp_due = !h264
+                            && (last_pct < 100 || sharp_gen.load(Ordering::Acquire) != gen)
                             && last_change.elapsed()
                                 >= Duration::from_millis(screen_quality::still_ms(
                                     t0.elapsed().as_millis() as u64,
                                 ));
-                        if !(sharp_due || last_sent.elapsed() >= Duration::from_millis(1000)) {
+                        if !(sharp_due
+                            || video_due
+                            || last_sent.elapsed() >= Duration::from_millis(1000))
+                        {
                             last_bgra = Some(prev);
                             continue;
                         }
                         if sharp_due {
                             scale_pct.store(100, Ordering::Relaxed);
                         }
+                        refine_left = refine_left.saturating_sub(1);
                         (
                             prev,
                             Some(false),
@@ -1006,13 +1209,17 @@ impl ScreenSourceService {
                 } else {
                     screen_perf::scaled_size(dst.0, dst.1, use_pct)
                 };
+                let yuv = video.h264.load(Ordering::Relaxed);
                 let rgb = match mode {
+                    _ if yuv => {
+                        codec::bgra_to_nv12(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh)
+                    }
                     // 앞서 보낸 선명한 JPEG를 그대로 다시 보내므로 변환이 필요 없다(압축 스레드가 없으면 건너뛴다).
                     Mode::Keepalive => Vec::new(),
-                    Mode::Sharp => {
+                    // 줄여야 하는 화면은 움직이는 장도 부드럽게 줄인다(가까운 점 뽑기는 글자가 깨진다).
+                    _ => {
                         codec::scale_to_rgb_smooth(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh)
                     }
-                    _ => codec::scale_to_rgb(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh),
                 };
                 last_bgra = Some(bgra);
                 last_pct = use_pct;
@@ -1024,6 +1231,7 @@ impl ScreenSourceService {
                     changed,
                     mode,
                     gen,
+                    yuv,
                 };
                 last_sent = Instant::now();
                 // 처음 두 장은 압축 스레드가 아직 받을 준비가 안 됐다고 버리지 않는다(첫 화면이 사라지면 폰은 선명한 장이 올 때까지 빈 화면).
@@ -1215,6 +1423,25 @@ impl FrameHandler for ScreenSourceService {
                 true
             }
             MsgType::ScreenAck => {
+                // H.264 요청(선택 필드): `need_key` = 키프레임이 필요하다, `codec: "mjpeg"` = 풀 수 없으니 JPEG로 바꿔 달라.
+                if let Some(id) = v
+                    .get("session_id")
+                    .and_then(Value::as_str)
+                    .and_then(uuid_to_bytes)
+                {
+                    let g = lock(&self.cur);
+                    if let Some(s) = g
+                        .as_ref()
+                        .filter(|s| s.id == id && s.device_id.eq_ignore_ascii_case(device_id))
+                    {
+                        if v.get("codec").and_then(Value::as_str) == Some("mjpeg") {
+                            s.video.h264.store(false, Ordering::Relaxed);
+                        }
+                        if v.get("need_key").and_then(Value::as_bool) == Some(true) {
+                            s.video.need_key.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
                 // 받는 쪽의 수신확인: 이 세션의 보낸 장 수 제한을 푼다. 다른 세션·기기의 확인은 무시.
                 if let (Some(id), Some(seq)) = (
                     v.get("session_id")
@@ -2690,5 +2917,136 @@ mod tests {
             h.0.stop_current("user");
         }
         assert_eq!(*lock(&b.clashes), 0);
+    }
+
+    /// 가짜 H.264 인코더: 넣은 장마다 앞머리만 있는 접근 단위를 낸다(`fail_after`장 뒤에는 실패).
+    struct FakeEnc {
+        n: u32,
+        fail_after: u32,
+    }
+    impl VideoEncoder for FakeEnc {
+        fn encode(
+            &mut self,
+            nv12: &[u8],
+            _pts_us: u64,
+            force_key: bool,
+        ) -> Result<Vec<VideoUnit>, String> {
+            assert_eq!(nv12.len() % 3, 0);
+            self.n += 1;
+            if self.n > self.fail_after {
+                return Err("x".into());
+            }
+            let key = force_key || self.n == 1;
+            Ok(vec![VideoUnit {
+                data: vec![0, 0, 0, 1, if key { 0x65 } else { 0x41 }],
+                key,
+            }])
+        }
+    }
+    struct VideoBackend {
+        fail_after: u32,
+    }
+    impl Backend for VideoBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(FakeGrab(Arc::new(Mutex::new(0)))), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            false
+        }
+        fn video_encoder(
+            &self,
+            _w: u32,
+            _h: u32,
+            _fps: u32,
+            _bitrate: u32,
+        ) -> Result<Box<dyn VideoEncoder>, String> {
+            Ok(Box::new(FakeEnc {
+                n: 0,
+                fail_after: self.fail_after,
+            }))
+        }
+    }
+
+    fn video_rig(fail_after: u32, ack: bool) -> (ScreenSourceHandler, Arc<FakeSink>, Value) {
+        let s = Arc::new(FakeSink::default());
+        let b = Arc::new(VideoBackend { fail_after });
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s.clone(), true));
+        let mut req = start_req(false);
+        req["screen_ack"] = json!(ack);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        let accept = lock(&s.ctl)[0].1.clone();
+        (h, s, accept)
+    }
+
+    /// 받은 장을 모두 확인해 주며 `n`장이 모일 때까지 기다린다.
+    fn pump(h: &ScreenSourceHandler, s: &FakeSink, mut done: impl FnMut(&[Vec<u8>]) -> bool) {
+        let mut acked = 0;
+        wait(|| {
+            let d = lock(&s.data).clone();
+            for body in &d[acked..] {
+                let u = codec::unpack(body).unwrap();
+                send(
+                    h,
+                    MsgType::ScreenAck,
+                    json!({"session_id": SID, "seq": u.seq}),
+                );
+            }
+            acked = d.len();
+            done(&d)
+        });
+    }
+
+    fn is_jpeg(body: &[u8]) -> bool {
+        codec::unpack(body).unwrap().data.starts_with(&[0xFF, 0xD8])
+    }
+
+    #[test]
+    fn h264_is_used_only_when_requested_with_ack_and_keyframes_can_be_asked_for() {
+        let (h, s, a) = video_rig(u32::MAX, true);
+        assert_eq!(a["codec"], "h264");
+        pump(&h, &s, |d| d.len() >= 3);
+        let first = lock(&s.data)[0].clone();
+        let u = codec::unpack(&first).unwrap();
+        assert_eq!(u.flags, codec::FLAG_KEY);
+        assert_eq!(u.data, [0, 0, 0, 1, 0x65]);
+        let n = lock(&s.data).len();
+        send(
+            &h,
+            MsgType::ScreenAck,
+            json!({"session_id": SID, "seq": 0, "need_key": true}),
+        );
+        pump(&h, &s, |d| {
+            d.iter()
+                .skip(n)
+                .any(|b| codec::unpack(b).unwrap().flags == codec::FLAG_KEY)
+        });
+        h.0.stop_current("user");
+
+        // 수신확인이 없는 폰에는 H.264를 쓰지 않는다(장을 버리면 깨진다).
+        let (h, s, a) = video_rig(u32::MAX, false);
+        assert_eq!(a["codec"], "mjpeg");
+        wait(|| !lock(&s.data).is_empty());
+        assert!(is_jpeg(&lock(&s.data)[0]));
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn h264_falls_back_to_jpeg_when_the_phone_or_the_encoder_gives_up() {
+        // 폰이 풀 수 없다고 알린다.
+        let (h, s, _) = video_rig(u32::MAX, true);
+        pump(&h, &s, |d| !d.is_empty());
+        send(
+            &h,
+            MsgType::ScreenAck,
+            json!({"session_id": SID, "seq": 0, "codec": "mjpeg"}),
+        );
+        pump(&h, &s, |d| d.iter().any(|b| is_jpeg(b)));
+        h.0.stop_current("user");
+        // 인코더가 중간에 실패한다.
+        let (h, s, _) = video_rig(2, true);
+        pump(&h, &s, |d| d.iter().any(|b| is_jpeg(b)));
+        assert!(!is_jpeg(&lock(&s.data)[0]));
+        h.0.stop_current("user");
     }
 }

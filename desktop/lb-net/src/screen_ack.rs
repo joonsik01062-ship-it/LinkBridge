@@ -19,6 +19,7 @@ pub const SLOW_RTT_MS: u64 = 250;
 pub const STARTUP_MS: u64 = crate::screen_quality::STARTUP_MS;
 pub const STARTUP_WINDOW: usize = 3;
 pub const FAST_RTT_MS: u64 = 120;
+pub const STEADY_ACKS: u8 = 3;
 /// 정지 화면이어도 이 간격(ms)마다 한 장은 보낸다.
 pub const KEEPALIVE_MS: u64 = 1_000;
 /// 조작 입력을 받은 뒤 이 시간(ms) 동안은 정지 화면 생략을 쉬고 매 장을 보낸다(원격 조작이 즉각 보이게).
@@ -41,6 +42,8 @@ pub struct FlowLimiter {
     pub lost: u64,
     /// 직전에 확인을 받은 시각(창이 2장일 때 둘째 장은 첫 장이 끝난 뒤에야 전송되므로 그만큼을 왕복에서 뺀다).
     last_ack_ms: Option<u64>,
+    /// 느리지도 빠르지도 않은 확인이 연달아 온 수(창 1장에 갇히지 않게).
+    steady: u8,
 }
 
 impl Default for FlowLimiter {
@@ -58,6 +61,7 @@ impl FlowLimiter {
             acked: 0,
             lost: 0,
             last_ack_ms: None,
+            steady: 0,
         }
     }
 
@@ -125,6 +129,7 @@ impl FlowLimiter {
         self.acked += 1;
         let mut sample_bytes = bytes;
         if rtt > SLOW_RTT_MS {
+            self.steady = 0;
             // 시작 직후의 느린 확인은 폰이 데워지는 중일 가능성이 커서 창을 줄이지 않고, 처리량 표본에서도 뺀다
             // (bytes=0 → 표본 아님; 안 빼면 데워지는 3초가 처리량을 깎는다).
             if now_ms >= STARTUP_MS || self.lost > 0 {
@@ -134,6 +139,12 @@ impl FlowLimiter {
             }
         } else if rtt < FAST_RTT_MS {
             self.cur_max = MAX_IN_FLIGHT;
+        } else {
+            // 120~250ms가 계속되는 링크에서 한 번 느렸다고 영영 1장에 갇히면 장수가 반이 된다: 세 번 연달아면 되돌린다.
+            self.steady = self.steady.saturating_add(1);
+            if self.steady >= STEADY_ACKS {
+                self.cur_max = MAX_IN_FLIGHT;
+            }
         }
         self.budget
             .on_ack(sample_bytes, rtt_sample, self.cur_max == 1);

@@ -41,14 +41,22 @@ class ScreenTourTest {
         File(shots, "$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    /** Compose 화면은 `findAccessibilityNodeInfosByText`(가상 노드 검색)를 지원하지 않아 나무를 직접 훑는다. */
+    private fun texts(n: android.view.accessibility.AccessibilityNodeInfo): List<String> =
+        listOfNotNull(n.text?.toString(), n.contentDescription?.toString()) +
+            (0 until n.childCount).flatMap { i -> n.getChild(i)?.let(::texts) ?: emptyList() }
+
+    private fun hasText(root: android.view.accessibility.AccessibilityNodeInfo, text: String) = texts(root).any { text in it }
+
     private fun assertOnScreen(text: String, where: String) {
         val end = SystemClock.elapsedRealtime() + 8_000
         while (SystemClock.elapsedRealtime() < end) {
             val root = inst.uiAutomation.rootInActiveWindow
-            if (root != null && root.findAccessibilityNodeInfosByText(text).isNotEmpty()) return
+            if (root != null && hasText(root, text)) return
             SystemClock.sleep(250)
         }
         shot("FAIL_$where")
+        inst.uiAutomation.rootInActiveWindow?.let { println("보이는 글자($where): " + texts(it).joinToString(" | ")) }
         assertTrue(false, "'$text' 이(가) 화면에 없어요: $where")
     }
 

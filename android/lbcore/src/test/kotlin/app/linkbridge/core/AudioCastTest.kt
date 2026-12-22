@@ -167,17 +167,17 @@ class AudioCastTest {
         assertEquals(300, q.bufferedMs)
     }
 
-    @Test fun `목표보다 오래 많이 쌓여 있으면 1초에 한 조각씩 천천히 따라잡는다`() {
+    @Test fun `목표보다 많이 쌓인 채면 250ms마다 한 조각씩 따라잡는다`() {
         val c = Clock(); val q = q(500, c)
         for (i in 1..10) q.offer(chunk(20, i.toByte())) // 200ms, 목표 120
         assertNotNull(q.poll(0)) // 시작됨(180ms)
-        for (i in 11..15) q.offer(chunk(20, i.toByte())) // 280ms: 목표+60 넘음, 아직 1초 안 지남
+        for (i in 11..15) q.offer(chunk(20, i.toByte())) // 280ms: 목표+60 넘음, 아직 주기 전
         assertEquals(280, q.bufferedMs)
-        c.t += 1_000
+        c.t += PcmQueue.CATCHUP_EVERY_MS
         assertEquals(1, q.offer(chunk(20, 16)))
         assertEquals(280, q.bufferedMs) // 하나 버리고 하나 들어옴
-        c.t += 500
-        assertEquals(0, q.offer(chunk(20, 17))) // 1초 전에는 안 버린다
+        c.t += PcmQueue.CATCHUP_EVERY_MS / 2
+        assertEquals(0, q.offer(chunk(20, 17))) // 주기 전에는 안 버린다
         assertTrue(q.droppedChunks == 1L)
     }
 

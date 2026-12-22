@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicLong
  * - 끊김·지직 방지: 처음과 끊긴 뒤에는 목표(기본 120ms, 흔들리면 자동으로 늘고 안정되면 줄어 100~)만큼 모은 뒤에 틀고,
  *   AudioTrack 안쪽 버퍼도 최소 크기의 2배 이상으로 잡는다(예전엔 40ms라 Wi-Fi가 조금만 흔들려도 비었다).
  *   조각이 빠졌거나 끊겼다 이어지는 이음매는 약 2ms 동안 부드럽게 잇고([Declicker]), 소리가 끊기면 꼬리를 0까지 내린다.
- * - 지연 정책: 재생 대기 소리가 한도(기본 250ms, 슬라이더)를 넘으면 목표 수준까지 오래된 조각을 버리고, 목표보다 오래 많이 쌓여 있으면 1초에 한 조각씩 따라잡는다.
+ * - 지연 정책: 재생 대기 소리가 한도(기본 250ms, 슬라이더)를 넘으면 목표 수준까지 오래된 조각을 버리고, 목표보다 많이 쌓인 채면 0.25초에 한 조각씩 따라잡는다(지연이 일정하게).
  * - 멈춤: 이어폰이 빠지면(ACTION_AUDIO_BECOMING_NOISY), 전화 등으로 오디오 포커스를 잃으면 재생을 멈추고 노트북에 알린다
  *   (노트북은 그동안 소리를 보내지 않는다). 포커스를 되찾으면 자동 재개하지만, 이어폰이 빠진 경우·포커스를 아예 뺏긴 경우는 사용자가 눌러야 한다.
  * - 밤 음량 제한: 켜 두면 미디어 음량이 상한을 넘지 않게 0.3초마다 눌러 준다.
@@ -150,6 +150,11 @@ object AudioCastPlayer {
             MsgType.AUDIO_START_ACCEPT -> {
                 val a = AudioCastMessages.parseAccept(body)
                 main.post {
+                    // 수락이 오기 전에 껐거나 시간이 지났으면 노트북은 모르고 계속 보낸다: 그 세션을 바로 끄라고 알린다.
+                    if (a != null && a.ok && (phase != Phase.STARTING || a.req != pendingReq)) {
+                        if (a.session != session) io.execute { runCatching { LinkRuntime.sendScreenFrame(id, MsgType.AUDIO_STOP, AudioCastMessages.stop(a.session, "user")) } }
+                        return@post
+                    }
                     if (phase != Phase.STARTING || !id.equals(deviceId, ignoreCase = true)) return@post
                     if (a == null) { failStart("error", "노트북이 보낸 소리 형식을 이해하지 못했어요."); return@post }
                     if (a.req != pendingReq) return@post
@@ -318,7 +323,12 @@ object AudioCastPlayer {
     // ───────────── 끝내기 ─────────────
 
     /** 끄기(사용자·알림의 [끝내기]). 메인 스레드가 아니어도 된다. */
-    fun stop() { main.post { if (phase != Phase.IDLE) end("소리를 껐어요.", notifyLaptop = true) } }
+    fun stop() {
+        // 메인 스레드에서는 **바로** 끝낸다: 뒤로 미루면 링이 옛 상태('소리 끄기')를 다시 그려 안 눌린 것처럼 보이고, 한 번 더 누르면 다시 켜졌다.
+        if (Looper.myLooper() == Looper.getMainLooper()) stopNow() else main.post { stopNow() }
+    }
+
+    private fun stopNow() { if (phase != Phase.IDLE) end("소리를 껐어요.", notifyLaptop = true) }
 
     private fun end(message: String, notifyLaptop: Boolean) {
         if (phase == Phase.IDLE) return
