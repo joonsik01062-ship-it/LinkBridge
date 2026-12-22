@@ -13,7 +13,7 @@
   const card = mk("div", "card", "capsule-card");
   const h = mk("h3"); h.textContent = "작업 바통·타임캡슐·동작 녹화 (창·사이트 읽기)";
   const intro = mk("p", "note");
-  intro.textContent = "폰 [도구] 탭에서 지금 열린 창 제목과 사이트 주소를 모아 보여 주고(작업 바통), 이름을 붙여 저장했다가 다음에 다시 열어 주는(타임캡슐·동작 녹화) 기능이에요. 노트북에서 창 제목과 브라우저 확장이 알려 준 주소를 읽어요. 같은 Wi-Fi로 직접 연결된 내 폰에만 보내고 인터넷으로는 나가지 않아요. 처음에는 꺼져 있어요.";
+  intro.textContent = "폰 [도구] 탭 > 자동화에서 지금 열린 창 제목과 사이트 주소를 모아 보여 주고(작업 바통), 이름을 붙여 저장했다가 다음에 다시 열어 주는(타임캡슐·동작 녹화) 기능이에요. 노트북에서 창 제목과 브라우저 확장이 알려 준 주소를 읽어요. 같은 Wi-Fi로 직접 연결된 내 폰에만 보내고 인터넷으로는 나가지 않아요. 처음에는 꺼져 있어요.";
   const osNote = mk("p", "note warn"); osNote.hidden = true;
   osNote.textContent = "이 컴퓨터에서는 쓸 수 없어요. 창 목록 읽기와 창 위치 맞추기는 Windows만 지원해요(맥·리눅스는 아직 없어요).";
   const label = mk("label", "switch-row");

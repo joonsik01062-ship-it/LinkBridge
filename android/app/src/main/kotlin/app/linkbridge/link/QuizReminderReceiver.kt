@@ -21,7 +21,7 @@ class QuizReminderReceiver : BroadcastReceiver() {
         val nm = c.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "복습 퀴즈", NotificationManager.IMPORTANCE_DEFAULT))
         val n = NotificationCompat.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_stat_link)
-            .setContentTitle("복습할 시간이에요").setContentText("'$name' 퀴즈를 다시 풀어 볼까요? 도구 탭에서 풀 수 있어요.").setAutoCancel(true).build()
+            .setContentTitle("복습할 시간이에요").setContentText("'$name' 퀴즈를 다시 풀어 볼까요? 도구 탭 > 공부·발표에서 풀 수 있어요.").setAutoCancel(true).build()
         runCatching { nm.notify(9100 + (i.getLongExtra("id", 0L) % 800).toInt(), n) }
     }
 

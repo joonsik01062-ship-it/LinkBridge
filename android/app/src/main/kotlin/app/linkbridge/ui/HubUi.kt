@@ -1,19 +1,14 @@
-@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-
 package app.linkbridge.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +20,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,11 +38,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import app.linkbridge.core.FeatureAvailability
+import app.linkbridge.core.RecentUse
+import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.LinkPrefs
 import app.linkbridge.link.LinkRuntime
 
@@ -72,19 +65,10 @@ class HubEntry(
     val purpose: String,
     val keywords: String = "",
     val need: Need? = null,
-    /** 줄 오른쪽 버튼 글자(한 단어): 입력·설정이 있는 기능은 '열기', 켜고 끄는 기능은 '시작' 등. 누르면 전체 화면 하위 화면이 열린다. */
-    val actionLabel: String = "열기",
     val content: @Composable () -> Unit,
 ) {
-    fun withContent(c: @Composable () -> Unit) = HubEntry(id, title, purpose, keywords, need, actionLabel, c)
+    fun withContent(c: @Composable () -> Unit) = HubEntry(id, title, purpose, keywords, need, c)
 }
-
-/** 도구 탭의 묶음 한 개. */
-class HubCategory(
-    val id: String, val title: String, val desc: String, val entries: List<HubEntry>,
-    /** 평소에는 [더 보기] 뒤에 접어 두는 기능 아이디(비슷한 기능의 둘째 것·관리용·시험용). 찾기·최근·자주 쓰는 칩으로는 그대로 열린다. */
-    val advancedIds: Set<String> = emptySet(),
-)
 
 /** 지금 연결 상태로 [need]를 쓸 수 있는지(화면 상태를 읽으므로 연결이 바뀌면 다시 그려진다). */
 @Composable
@@ -111,26 +95,20 @@ private fun osName(p: app.linkbridge.core.Platform): String = when (p) {
     else -> ""
 }
 
-/** 자주 쓰는 기능 기록(폰 안에만 저장, 펼친 횟수). */
+/** 고정·최근 쓴 기능 기록(폰 안에만 저장). 읽을 때 합쳐진 옛 아이디를 새 아이디로 잇는다([ToolDeck.migrate]). */
 object HubPrefs {
-    private fun p(c: Context) = c.applicationContext.getSharedPreferences("hub_use", Context.MODE_PRIVATE)
-    fun bump(c: Context, id: String) = p(c).edit().putInt(id, p(c).getInt(id, 0) + 1).apply()
-    private fun pins(c: Context) = c.applicationContext.getSharedPreferences("hub_pins", Context.MODE_PRIVATE)
-    fun pinned(c: Context): List<String> = pins(c).getString("ids", "")!!.split(',').filter { it.isNotEmpty() }
-    fun togglePin(c: Context, id: String) {
-        val l = pinned(c).toMutableList()
-        if (!l.remove(id)) l += id
-        pins(c).edit().putString("ids", l.joinToString(",")).apply()
+    private fun p(c: Context, name: String) = c.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private fun read(c: Context, name: String) = ToolDeck.migrate(RecentUse.decode(p(c, name).getString("ids", "")))
+    private fun write(c: Context, name: String, ids: List<String>) = p(c, name).edit().putString("ids", RecentUse.encode(ids)).apply()
+    fun pinned(c: Context): List<String> = read(c, "hub_pins")
+    /** 고정·해제. 바로 쓰기 칸이 모두 고정돼 있어 더 못 하면 false. */
+    fun togglePin(c: Context, id: String): Boolean {
+        write(c, "hub_pins", ToolDeck.togglePin(pinned(c), id) ?: return false)
+        return true
     }
-    private fun recentP(c: Context) = c.applicationContext.getSharedPreferences("hub_recent", Context.MODE_PRIVATE)
-    /** 최근 쓴 기능(맨 앞이 가장 최근, 최대 3개). */
-    fun recent(c: Context): List<String> = app.linkbridge.core.RecentUse.decode(recentP(c).getString("ids", ""))
-    fun pushRecent(c: Context, id: String) {
-        recentP(c).edit().putString("ids", app.linkbridge.core.RecentUse.encode(app.linkbridge.core.RecentUse.push(recent(c), id))).apply()
-    }
-    fun counts(c: Context): Map<String, Int> = p(c).all.mapNotNull { (k, v) -> (v as? Int)?.takeIf { it > 0 }?.let { k to it } }.toMap()
-    /** 고정한 것 먼저, 그다음 많이 편 순서. */
-    fun top(c: Context, n: Int): List<String> = app.linkbridge.core.FrequentRank.pick(pinned(c), counts(c), n)
+    /** 최근 쓴 기능(맨 앞이 가장 최근, 최대 [RecentUse.MAX]개). */
+    fun recent(c: Context): List<String> = read(c, "hub_recent")
+    fun pushRecent(c: Context, id: String) = write(c, "hub_recent", RecentUse.push(recent(c), ToolDeck.canonical(id)))
 }
 
 /** 카드가 도구·조종 틀 안에서 펼쳐져 있는가(그러면 카드 안 제목은 숨기고 긴 설명은 [자세히]로 접는다). */
@@ -271,41 +249,5 @@ fun StatusLine(a: FeatureAvailability.Result, showReason: Boolean = true) {
             Text(FeatureAvailability.badge(a), style = MaterialTheme.typography.labelMedium, color = c)
         }
         if (blocked && showReason) Text(a.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    }
-}
-
-/**
- * 기능 한 줄(도구 탭): 제목(가로 전체) + 한 줄 설명 + [열기] 버튼. 상태는 그 아래 자기 줄.
- * 줄 전체를 눌러도 열린다. 글자 칸은 weight(1f)라 버튼이 남기는 폭을 모두 쓰고, 버튼은 최소 폭을 고정해 글자가 한 글자씩 줄바꿈되지 않는다.
- */
-@Composable
-fun ToolRow(e: HubEntry, onOpen: () -> Unit, categoryLabel: String? = null, pinned: Boolean = false) {
-    val a = rememberAvailability(e.need)
-    OutlinedCard(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text((if (pinned) "★ " else "") + e.title, style = MaterialTheme.typography.titleMedium)
-                    Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (categoryLabel != null) Text(categoryLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                androidx.compose.material3.FilledTonalButton(onClick = onOpen, modifier = Modifier.widthIn(min = 72.dp).heightIn(min = 48.dp)) {
-                    Text(if (e.id in app.linkbridge.ui.tools.QUICK_IDS) "자세히" else e.actionLabel, maxLines = 1, softWrap = false)
-                }
-            }
-            // 줄 안에서 바로 하는 일이 있는 도구는 여기서 입력·실행한다(상태가 막혀 있으면 이유만 보인다).
-            if (e.id in app.linkbridge.ui.tools.QUICK_IDS && a.ready) app.linkbridge.ui.tools.ToolQuick(e.id, onOpen)
-            StatusLine(a)
-        }
-    }
-}
-
-/** 눌러서 바로 여는 작은 칩 줄(자주 쓰는 기능). */
-@Composable
-fun HubChipRow(items: List<Pair<String, () -> Unit>>) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for ((label, go) in items) {
-            androidx.compose.material3.AssistChip(onClick = go, label = { Text(label, maxLines = 1) }, modifier = Modifier.heightIn(min = 48.dp))
-        }
     }
 }

@@ -6,10 +6,10 @@ import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 
 class ToolNavTest {
-    @Test fun recentKeepsNewestFirstUniqueMax3() {
+    @Test fun recentKeepsNewestFirstUniqueMax6() {
         var r = emptyList<String>()
-        for (id in listOf("a", "b", "c", "a", "d")) r = RecentUse.push(r, id)
-        assertEquals(listOf("d", "a", "c"), r)
+        for (id in listOf("a", "b", "c", "a", "d", "e", "f", "g")) r = RecentUse.push(r, id)
+        assertEquals(listOf("g", "f", "e", "d", "a", "c"), r)
     }
 
     @Test fun recentIgnoresBlankAndRoundTrips() {

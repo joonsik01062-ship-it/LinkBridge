@@ -211,9 +211,9 @@
       input.title = off ? "이 컴퓨터에서는 쓸 수 없어요" : !s.allow.approve ? "지문 열쇠를 먼저 켜세요" : "";
     }
     needWarn.hidden = !anyNeed;
-    schedLine.textContent = s.allow.sched ? (s.sched_rules.length ? "조건 예약 " + s.sched_rules.length + "개: " + s.sched_rules.join(" / ") : "조건 예약이 없어요. 폰 [도구] 탭에서 추가해요.") : "";
+    schedLine.textContent = s.allow.sched ? (s.sched_rules.length ? "조건 예약 " + s.sched_rules.length + "개: " + s.sched_rules.join(" / ") : "조건 예약이 없어요. 폰 [도구] 탭 > 자동화에서 추가해요.") : "";
     osLine.textContent = s.os_notify_off ? "집중 중이라 Windows 알림 설정을 꺼 두었어요(집중이 끝나면 원래대로 돌아가요)." : "";
-    guardLine.textContent = !s.allow.guard ? "" : s.guard_alarm ? "⚠ 지킴이 경보: " + s.guard_alarm + " (이번에 켠 뒤 " + s.guard_alarms + "번)" : s.guard_armed ? "🛡 노트북 지킴이가 켜져 있어요. 폰에서 해제해요." : "지킴이가 꺼져 있어요. 폰 [도구] 탭에서 켜요.";
+    guardLine.textContent = !s.allow.guard ? "" : s.guard_alarm ? "⚠ 지킴이 경보: " + s.guard_alarm + " (이번에 켠 뒤 " + s.guard_alarms + "번)" : s.guard_armed ? "🛡 노트북 지킴이가 켜져 있어요. 폰에서 해제해요." : "지킴이가 꺼져 있어요. 폰 [도구] 탭 > 지키기에서 켜요.";
     guardLine.className = "note" + (s.guard_alarm ? " warn" : "");
     watchLine.textContent = s.watches.length ? "감시 중: " + s.watches.join(", ") : "";
     focusRow.hidden = !s.focus_active;

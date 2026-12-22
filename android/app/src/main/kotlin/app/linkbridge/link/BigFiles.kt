@@ -176,13 +176,14 @@ object BigFiles {
         runCatching {
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel("lb_big", "노트북이 보내는 파일", NotificationManager.IMPORTANCE_DEFAULT))
-            // 도구 탭으로 열어 '노트북에서 받은 파일' 줄이 바로 보이게 한다(AppNav.requestTools). 알림마다 요청 번호를 달리해 인텐트가 섞이지 않게 한다.
+            // 도구 탭 > 보내기에서 '노트북에서 받은 파일' 줄을 펼쳐 연다(AppNav.openTools). 알림마다 요청 번호를 달리해 인텐트가 섞이지 않게 한다.
             val open = android.content.Intent(ctx, app.linkbridge.MainActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                 .putExtra(app.linkbridge.MainActivity.EXTRA_TAB, app.linkbridge.MainActivity.TAB_TOOLS)
+                .putExtra(app.linkbridge.MainActivity.EXTRA_TOOL, "pushinbox")
             val pi = android.app.PendingIntent.getActivity(ctx, o.id.hashCode(), open, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
             val n = Notification.Builder(ctx, "lb_big").setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("노트북이 파일을 보내려 해요").setContentText("${o.name} (${o.size / 1024 / 1024} MB) — 앱의 도구 탭에서 받기/거절").setContentIntent(pi).setAutoCancel(true).build()
+                .setContentTitle("노트북이 파일을 보내려 해요").setContentText("${o.name} (${o.size / 1024 / 1024} MB) — 앱의 도구 탭 > 보내기에서 받기/거절").setContentIntent(pi).setAutoCancel(true).build()
             nm.notify(o.id.hashCode(), n)
         }
     }

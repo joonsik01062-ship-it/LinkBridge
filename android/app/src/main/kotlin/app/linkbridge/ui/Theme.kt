@@ -41,6 +41,14 @@ object LB {
     val DangerSoft = Color(0xFF3B1D22)
     val OnDangerSoft = Color(0xFFFFD9D5)
 
+    // 도구 탭 구역 색(점·얇은 선에만 쓴다. 글자색·상태색으로 쓰지 않는다)
+    val ZoneSend = Color(0xFF4FC3B0)
+    val ZoneFind = Color(0xFF6FA8E8)
+    val ZoneGuard = Color(0xFFE0A066)
+    val ZoneAuto = Color(0xFFA996E0)
+    val ZoneStudy = Color(0xFFA8C272)
+    val ZoneControl = Color(0xFFD98CB0)
+
     // 간격(4dp 단위)
     val GapXs: Dp = 4.dp
     val GapSm: Dp = 8.dp
