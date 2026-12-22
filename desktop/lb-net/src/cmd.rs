@@ -1681,11 +1681,13 @@ impl CmdService {
             plan,
             safe,
         };
-        // 승인 길: 안전형이라도 주소 열기는 늘, 자유형이면 안전형 동작도 모두 승인을 거친다
-        // (자유형은 '승인을 받고 실행'이 원칙이라, 안전형 동작이 그 길을 우회하지 못하게 한다).
+        // 승인 길: 주소 열기는 늘, 자유형이면 자유 명령·등록 명령도 승인을 거친다.
+        // 화면 잠금(`safe:lock`)과 음량·음소거(`safe:volume`)는 인자가 없는 고정 동작이라, 실행 허용 스위치가 켜져 있으면 어느 방식에서도 바로 실행한다
+        // (사용자 요청). 속도 제한·기록은 그대로 거친다.
         // 빠른 실행(`quick:`)은 노트북이 정해 둔 고정 동작(프로그램 열기·사이트·IP 보기)이라 어느 방식에서도 승인을 묻지 않는다.
-        let needs_approval =
-            (mode == Mode::Free && !job.kind.starts_with("quick:")) || job.kind == "safe:open_url";
+        let direct =
+            job.kind.starts_with("quick:") || job.kind == "safe:lock" || job.kind == "safe:volume";
+        let needs_approval = (mode == Mode::Free && !direct) || job.kind == "safe:open_url";
         if needs_approval {
             let too_long = job.text.chars().count() > PHONE_DETAIL_CHARS;
             if via == Via::Phone && too_long {

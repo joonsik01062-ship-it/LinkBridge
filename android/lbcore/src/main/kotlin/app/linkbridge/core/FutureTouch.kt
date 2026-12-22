@@ -149,7 +149,7 @@ class FtShake {
     fun feed(tMs: Long, ax: Float, ay: Float, az: Float): Boolean {
         if (tMs < cooldownUntil) return false
         val lin = abs(sqrt(ax * ax + ay * ay + az * az) - 9.81f)
-        if (lin < 13f * tf) return false
+        if (lin < 9f * tf) return false
         if (tMs - lastPeak < 90) return false
         lastPeak = tMs
         peaks.addLast(tMs)

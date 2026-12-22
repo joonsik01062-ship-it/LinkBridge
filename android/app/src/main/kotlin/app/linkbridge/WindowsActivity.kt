@@ -51,12 +51,7 @@ class WindowsActivity : Activity(), LayoutClient.Listener {
             addView(ScrollView(this@WindowsActivity).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(col.apply { setBackgroundColor(Color.BLACK) })
-        val features = LinkRuntime.peerFeatures(device)
-        when {
-            features == null -> status.text = "노트북과 같은 Wi-Fi로 직접 연결돼야 해요."
-            LayoutMessages.FEATURE !in features -> status.text = "이 노트북은 창 목록을 지원하지 않거나(Windows만) 노트북 앱 [조종 허용]의 '폰이 화면 보기·조작 허용'이 꺼져 있어요."
-            else -> { LayoutClient.listener = this; requestList() }
-        }
+        requestList()
     }
 
     private fun btn(label: String, onClick: () -> Unit) = Button(this).apply {
@@ -64,7 +59,15 @@ class WindowsActivity : Activity(), LayoutClient.Listener {
         setOnClickListener { onClick() }
     }
 
-    private fun requestList() { status.text = "창 목록을 가져오는 중…"; LayoutClient.requestList(device) }
+    /** 누를 때마다 연결을 다시 본다(처음에 못 붙으면 새로고침이 영원히 '가져오는 중'이었다). */
+    private fun requestList() {
+        val features = LinkRuntime.peerFeatures(device)
+        when {
+            features == null -> status.text = "노트북과 같은 Wi-Fi로 직접 연결돼야 해요."
+            LayoutMessages.FEATURE !in features -> status.text = "이 노트북은 창 목록을 지원하지 않거나(Windows만) 노트북 앱 [조종 허용]의 '폰이 화면 보기·조작 허용'이 꺼져 있어요."
+            else -> { LayoutClient.listener = this; status.text = "창 목록을 가져오는 중…"; LayoutClient.requestList(device) }
+        }
+    }
 
     override fun onList(r: LayoutMessages.ListReply) {
         if (!alive) return

@@ -161,8 +161,8 @@ object RingCatalog {
         // 미래 = 센서·카메라·마이크·제스처. 묶음 셋: 제스처·센서 / 허공·카메라·음성 / 도구. 보기 링에서는 미래 터치로 가는 이동 항목 하나와 도구 묶음이다.
         val futureTouch: DialAction = if (pad) DialAction.Group("g_future", "미래\n제스처", "미래 · 제스처·센서: 미래 터치(여러 손가락·기울기·흔들기)와 공중 마우스(폰을 기울여 커서 이동)") { futureItems(h) + airItems(h) }
         else DialAction.Open("future", "미래\n터치", "미래 터치·공중 마우스·허공 지휘봉·카메라 손짓은 핸드폰 마우스 화면에서 켜요. 누르면 그리로 가요", CLS_PAD)
-        val futureAir: DialAction? = if (pad) DialAction.Group("g_future_air", "미래\n허공·음성", "미래 · 허공·카메라·음성: 허공 지휘봉·카메라 손짓(허공 포인터)·말로 명령") { airVoiceItems(h) } else null
-        val futureTools = DialAction.Group("g_future_tools", "미래\n도구", "미래 · 도구: 자비스 HUD·자동 전환·휙 보내기·허공 그리기·박수·자리 지킴이·홀로그램 창") { fxItems(h) }
+        val futureAir: DialAction? = if (pad) DialAction.Group("g_future_air", "미래\n허공·음성", "미래 · 허공·카메라·음성: 폰으로 가리키기·카메라 손짓·말로 창 조작") { airVoiceItems(h) } else null
+        val futureTools = DialAction.Group("g_future_tools", "미래\n도구", "미래 · 도구: 노트북 상태판·던져서 보내기·허공에 그려 명령·창 카드 보기 등") { fxItems(h) }
         val sound = DialAction.Group("g_sound", "소리", "노트북 소리를 폰으로 받기·음량·지연") {
             listOf(
                 audioToggle(h),
@@ -219,13 +219,13 @@ object RingCatalog {
      * 도구 여섯은 누르면 미래 도구 화면이 열려 해당 기능의 켜기 안내를 보인다. 센서가 없는 기기·연결 없음은 그 화면 안에서 이유를 알려 준다(링에서는 항상 보인다).
      */
     fun fxItems(h: RingHost): List<DialAction> = listOf(
-        DialAction.Run("fx_hud", "자비스\nHUD", "노트북 배터리·CPU·연결을 아이언맨 계기판처럼 보기(가로로 돌리면 전체 화면)") { h.openFx("hud") },
-        DialAction.Run("fx_auto", "자동\n전환", "폰을 놓고·세우고·들고·주머니에 넣는 자세를 알아봐 알아서 바꾸기(주머니면 잠금)") { h.openFx("auto") },
-        DialAction.Run("fx_fling", "휙\n보내기", "폰을 노트북 쪽으로 휙 밀면 클립보드를 보내고, 당기면 노트북 현재 탭을 가져오기") { h.openFx("fling") },
-        DialAction.Run("fx_pen", "허공\n그리기", "허공에 ✓ ✗ ○ 와 선을 그어 단축키 실행(허용된 것만)") { h.openFx("pen") },
-        DialAction.Run("fx_clap", "박수\n두 번", "박수 두 번으로 노트북 음소거 또는 잠금(마이크 크기만 쓰고 저장 안 함)") { h.openFx("clap") },
-        DialAction.Run("fx_presence", "자리\n지킴이", "앞 카메라로 얼굴 있음/없음만 보고 자리를 비우면 노트북 잠금을 제안") { h.openFx("presence") },
-        DialAction.Open("holo", "홀로그램\n창", "창을 3D 카드로 펼쳐 위로 던지면 앞으로·아래로 던지면 최소화·두 손가락 벌리면 확대 스캔", CLS_HOLO),
+        DialAction.Run("fx_hud", "노트북\n상태판", "누르면 → 노트북 배터리·CPU·연결 상태를 계기판으로 봐요") { h.openFx("hud") },
+        DialAction.Run("fx_auto", "눕히면\n마우스", "(실험) 기본 꺼짐. 폰을 눕히면 핸드폰 마우스, 다시 세우면 미래 도구 화면. 주머니면 전송 멈춤") { h.openFx("auto") },
+        DialAction.Run("fx_fling", "던져서\n보내기", "휙 밀면 → 복사한 글·주소가 노트북으로, 당기면 노트북 지금 탭이 폰으로") { h.openFx("fling") },
+        DialAction.Run("fx_pen", "허공에\n그려 명령", "허공에 ✓ ✗ ○ 나 선을 그리면 → 노트북에서 저장·취소·새로고침·음량") { h.openFx("pen") },
+        DialAction.Run("fx_clap", "박수\n명령", "(실험) 박수 두 번 → 노트북 음소거 또는 잠금") { h.openFx("clap") },
+        DialAction.Run("fx_presence", "자리 비우면\n잠금", "(실험) 앞 카메라에서 얼굴이 사라지면 → 노트북을 잠글지 물어요") { h.openFx("presence") },
+        DialAction.Open("holo", "창 카드\n보기", "노트북 창이 카드로 떠요 → 위로 휙 = 앞으로, 아래로 휙 = 최소화, 두 손가락 벌리기 = 확대 (Windows 노트북)", CLS_HOLO),
     )
 
     /**
@@ -234,25 +234,15 @@ object RingCatalog {
      */
     fun futureItems(h: RingHost): List<DialAction> = buildList {
         add(DialAction.Toggle("future", { "미래\n터치" }, "미래 터치 모드: 여러 손가락 제스처·기울기·흔들기. 켜면 잠금 상태로 시작해요", h::futureOn, h::toggleFuture, keepOpen = true))
-        if (h.futureOn()) {
-            add(DialAction.Toggle("ft_sens", { "미래 민감도\n" + h.sensLabel() }, "미래 민감도 바꾸기 (1~5): 미래 터치·허공 지휘봉·카메라 손짓에 적용(커서 속도와는 별개)", { false }, h::cycleSens))
-            if (h.hasAccel()) {
-                add(DialAction.Toggle("ft_tilt", { "기울기\n" + h.tiltLabel() }, "기울기로 스크롤 또는 커서 (끔·스크롤·커서 순서로 바뀜)", h::tiltOn, h::cycleTilt))
-                if (h.tiltOn()) add(DialAction.Run("ft_cal", "기울기\n맞추기", "지금 폰 자세를 기울기의 기준으로 맞추기") { h.calibrate() })
-                add(DialAction.Toggle("ft_shake", { "흔들기\n" + h.shakeLabel() }, "폰 흔들기 동작 바꾸기", { false }, h::cycleShake))
-            }
-            add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
-            add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
-        } else {
-            val how = ". 위의 [미래 터치]를 먼저 켜세요"
-            add(DialAction.Disabled("ft_sens", "미래 민감도", "미래 민감도 바꾸기 (1~5)$how", WHY_FUTURE_OFF))
-            if (h.hasAccel()) {
-                add(DialAction.Disabled("ft_tilt", "기울기", "기울기로 스크롤 또는 커서$how", WHY_FUTURE_OFF))
-                add(DialAction.Disabled("ft_shake", "흔들기", "폰 흔들기 동작 바꾸기$how", WHY_FUTURE_OFF))
-            }
-            add(DialAction.Disabled("ft_swipe", "세 손가락", "세 손가락 좌우 밀기 동작 바꾸기$how", WHY_FUTURE_OFF))
-            add(DialAction.Disabled("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기$how", WHY_FUTURE_OFF))
+        // 미래 터치가 꺼져 있어도 회색으로 잠그지 않는다: 값은 바로 바꿀 수 있고, 기울기처럼 켜져 있어야 하는 것은 누르면 켜진다.
+        add(DialAction.Toggle("ft_sens", { "미래 민감도\n" + h.sensLabel() }, "미래 민감도 바꾸기 (1~5): 미래 터치·폰으로 가리키기·카메라 손짓에 적용(커서 속도와는 별개)", { false }, h::cycleSens))
+        if (h.hasAccel()) {
+            add(DialAction.Toggle("ft_tilt", { "기울기\n" + h.tiltLabel() }, "폰을 기울여 스크롤 또는 커서 이동(끔·스크롤·커서 순서). 누르면 미래 터치도 켜져요", h::tiltOn, h::cycleTilt))
+            if (h.tiltOn()) add(DialAction.Run("ft_cal", "기울기\n맞추기", "지금 폰 자세를 기울기의 기준으로 맞추기") { h.calibrate() })
+            add(DialAction.Toggle("ft_shake", { "흔들기\n" + h.shakeLabel() }, "폰 흔들기 동작 바꾸기", { false }, h::cycleShake))
         }
+        add(DialAction.Toggle("ft_swipe", { "세 손가락\n" + h.swipeLabel() }, "세 손가락 좌우 밀기 동작 바꾸기", { false }, h::cycleSwipe))
+        add(DialAction.Run("ft_legend", "제스처\n도움말", "미래 터치 제스처 목록 보기") { h.showFutureLegend() })
         add(DialAction.Run("ft_more", "세부\n설정", "미래 민감도·기울기·세 손가락·흔들기 값을 한 화면에서 정하기(미래 터치가 꺼져 있어도 열려요)") { h.openCards("future") })
     }
 
@@ -269,15 +259,9 @@ object RingCatalog {
      */
     fun airVoiceItems(h: RingHost): List<DialAction> = buildList {
         addPresentShortcut(h)
-        if (!h.futureOn()) {
-            add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기. 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
-            add(DialAction.Disabled("ft_voice", "말로\n명령", "자비스식 말로 명령. 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
-            add(DialAction.Disabled("ft_cam", "카메라\n손짓", "허공 포인터(손가락으로 노트북 조종). 미래 제스처 묶음에서 [미래 터치]를 먼저 켜세요", WHY_FUTURE_OFF))
-            if (h.cameraSupported()) addAirSettings(h)
-            return@buildList
-        }
+        // 미래 터치가 꺼져 있거나 잠겨 있어도 누를 수 있다: 누르면 화면 쪽이 미래 터치를 켜고 잠금을 푼다.
         addWandItems(h)
-        if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "허공 포인터(손가락으로 노트북 조종, 영상 저장 안 함): 켜면 안내가 나와요", h::cameraOn, h::toggleCamera, keepOpen = true))
+        if (h.cameraSupported()) add(DialAction.Toggle("ft_cam", { "카메라\n손짓" }, "켜면 앞 카메라 앞에서 손가락으로 커서를 움직이고 집어서 클릭해요(영상 저장 안 함)", h::cameraOn, h::toggleCamera, keepOpen = true))
         if (h.cameraSupported()) addAirSettings(h)
     }
 
@@ -293,23 +277,25 @@ private fun MutableList<DialAction>.addAirSettings(h: RingHost) {
 /** 발표 모드 한 번에 시작(묶음 맨 앞). 센서가 없으면 이유와 함께 회색. 미래 터치가 꺼져 있어도 이 항목이 켜 준다. */
 private fun MutableList<DialAction>.addPresentShortcut(h: RingHost) {
     val wr = h.wandReason()
-    val desc = "발표 모드를 한 번에 시작: 미래 터치를 켜고(꺼져 있으면) 허공 지휘봉을 발표 모드로 켜요. 폰으로 가리키면 레이저, 휘두르면 다음·이전 슬라이드. 움직이려면 위쪽 빨간 줄을 길게 눌러 잠금을 풀어요"
+    val desc = "누르면 바로 → 폰으로 가리키면 레이저, 휘두르면 다음·이전 슬라이드"
     if (wr != null) add(DialAction.Disabled("ft_present", "발표\n시작", desc, wr))
     else add(DialAction.Run("ft_present", "발표\n시작", desc) { h.startPresent() })
 }
 
-/** 허공 지휘봉·자비스 항목(미래 허공·음성 묶음). 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
+/** 폰으로 가리키기·말로 창 조작 항목. 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
 private fun MutableList<DialAction>.addWandItems(h: RingHost) {
     val wr = h.wandReason()
-    if (wr != null) add(DialAction.Disabled("ft_wand", "허공\n지휘봉", "폰을 허공의 지휘봉·레이저 포인터처럼 쓰기", wr))
-    else add(DialAction.Toggle("ft_wand", { "허공\n지휘봉" }, "허공 지휘봉: 폰으로 노트북 화면을 가리키면 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요. 미래 터치 잠금이 풀려야 움직여요", h::wandOn, h::toggleWand, keepOpen = false))
-    add(DialAction.Toggle("ft_wand_mode", { "모드\n" + h.wandModeLabel() }, "지휘봉 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
-    if (wr != null || !h.wandOn()) add(DialAction.Disabled("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 맞추기", if (wr != null) wr else RingCatalog.WHY_WAND_OFF))
-    else add(DialAction.Run("ft_wand_cal", "지휘봉\n기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기(3초 뒤)") { h.wandCalibrate() })
+    val wandDesc = "켜면 → 폰으로 겨눈 곳에 노트북 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요"
+    if (wr != null) add(DialAction.Disabled("ft_wand", "폰으로\n가리키기", wandDesc, wr))
+    else add(DialAction.Toggle("ft_wand", { "폰으로\n가리키기" }, wandDesc, h::wandOn, h::toggleWand, keepOpen = false))
+    add(DialAction.Toggle("ft_wand_mode", { "모드\n" + h.wandModeLabel() }, "가리키기 모드 바꾸기: 지휘봉(창 던지기) ↔ 발표(다음·이전 슬라이드, 레이저 강조)", { false }, h::cycleWandMode))
+    if (wr != null) add(DialAction.Disabled("ft_wand_cal", "가리킴\n가운데", "지금 겨눈 곳을 화면 가운데로 맞추기", wr))
+    else add(DialAction.Run("ft_wand_cal", "가리킴\n가운데", "지금 겨눈 곳을 화면 가운데로 다시 맞추기(3초 뒤). 가리키기가 꺼져 있으면 켜요") { if (h.wandOn()) h.wandCalibrate() else h.toggleWand() })
     add(DialAction.Toggle("ft_wand_axis", { "가리킴\n" + h.wandAxisLabel() }, "가리키는 쪽 바꾸기: 폰 윗변 ↔ 뒷면(카메라 쪽)", { false }, h::cycleWandAxis))
     val jr = h.jarvisReason()
-    if (jr != null) add(DialAction.Disabled("ft_voice", "말로\n명령", "가리킨 창에 말로 명령하기(이거 닫아·모니터로 보내·확대·복사)", jr))
-    else add(DialAction.Toggle("ft_voice", { "말로\n명령" }, "자비스식 말로 명령: 지휘봉으로 창을 가리키고 마이크를 눌러 말해요. 마이크는 듣는 동안만 켜지고 저장·전송하지 않아요", h::jarvisOn, h::toggleJarvis, keepOpen = false))
+    val voiceDesc = "켜면 → 🎤를 누르고 \"이거 닫아\"처럼 말하면 가리킨 창이 그대로 움직여요(Windows 노트북, 마이크는 듣는 동안만)"
+    if (jr != null) add(DialAction.Disabled("ft_voice", "말로\n창 조작", voiceDesc, jr))
+    else add(DialAction.Toggle("ft_voice", { "말로\n창 조작" }, voiceDesc, h::jarvisOn, h::toggleJarvis, keepOpen = false))
 }
 
 /**
@@ -328,7 +314,7 @@ object ControlFeatures {
         Feature("undo", "실행 취소"), Feature("all", "전체 선택"), Feature("esc", "Esc"),
         Feature("layout", "화면 나누기"),
         Feature("windows", "창 목록(앞으로·최소화)"),
-        Feature("holo", "미래 · 홀로그램 창(던지기·확대 스캔·겹쳐 보기)"),
+        Feature("holo", "미래 · 창 카드 보기(던지기·확대·겹쳐 보기)"),
         Feature("web", "웹 조작"),
         Feature("cmd", "글과 명령"),
         Feature("audio", "소리 넘겨받기 시작/끄기"),
@@ -348,11 +334,11 @@ object ControlFeatures {
         Feature("center", "마우스 · 커서 가운데로", PAD), Feature("air_inv", "미래 · 공중 상하 반전", PAD),
         Feature("ft_sens", "미래 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
         Feature("ft_shake", "미래 터치 흔들기", PAD), Feature("ft_swipe", "미래 터치 세 손가락", PAD),
-        Feature("ft_wand", "미래 · 허공 지휘봉", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_present", "발표 모드 한 번에 시작", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
-        Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "미래 · 자비스 말로 명령", PAD),
+        Feature("ft_wand", "미래 · 폰으로 가리키기", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_present", "발표 모드 한 번에 시작", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
+        Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "미래 · 말로 창 조작", PAD),
         Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "미래 · 카메라 손짓", PAD), Feature("ft_air_set", "허공 포인터 설정·보정", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
-        Feature("fx_hud", "자비스 HUD"), Feature("fx_auto", "상황 자동 전환"), Feature("fx_fling", "휙 보내기·당기기"),
-        Feature("fx_pen", "허공 그리기"), Feature("fx_clap", "박수 두 번"), Feature("fx_presence", "자리 지킴이"),
+        Feature("fx_hud", "노트북 상태판"), Feature("fx_auto", "눕히면 마우스"), Feature("fx_fling", "던져서 보내기·가져오기"),
+        Feature("fx_pen", "허공에 그려 명령"), Feature("fx_clap", "박수 명령"), Feature("fx_presence", "자리 비우면 잠금"),
         Feature("rotate", "화면 돌리기", PAD), Feature("lefty", "마우스 · 버튼 위치(왼손)", PAD), Feature("help", "사용법", PAD),
     )
 }

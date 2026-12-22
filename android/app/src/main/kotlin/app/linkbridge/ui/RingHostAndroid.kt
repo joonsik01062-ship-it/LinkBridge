@@ -124,7 +124,8 @@ object RingEnvs {
         val need = featureOf(className) ?: return null
         val d = device ?: return DialModel.WHY_NO_LINK
         val f = LinkRuntime.peerFeatures(d) ?: return DialModel.WHY_NO_LINK
-        return if (need in f) null else DialModel.WHY_NOT_ALLOWED
+        if (need in f) return null
+        return if (need == "layout" && LinkRuntime.peerPlatform(d) == app.linkbridge.core.Platform.MACOS) DialModel.WHY_WINDOWS_ONLY else DialModel.WHY_NOT_ALLOWED
     }
 
     fun env(ctx: Context, device: String?, hasGyro: Boolean) = DialModel.Env({ openReason(ctx, device, it) }, hasGyro)

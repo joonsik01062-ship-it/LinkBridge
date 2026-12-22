@@ -73,6 +73,9 @@ class AirWand(
     private val engine = AirWandEngine()
     val overlay = AirWandOverlay(act)
     private val voice = JarvisVoice(act, this)
+    /** 화면 쪽 연결: 누르면 미래 터치를 켜고 잠금을 푼다 / 권한창 동안 잠그지 않는다. */
+    var makeReady: () -> Unit = {}
+    var holdForDialog: () -> Unit = {}
     private lateinit var chips: LinearLayout
     private lateinit var modeChip: TextView
     private lateinit var micChip: TextView
@@ -121,10 +124,10 @@ class AirWand(
             setOnClickListener { click() }
         }
         modeChip = chip("", "지휘봉과 발표 모드 바꾸기") { cycleMode() }
-        micChip = chip("🎤 말하기", "가리킨 창에 말로 명령하기") { voice.start() }
+        micChip = chip("🎤 말하기", "가리킨 창에 말로 명령하기") { makeReady(); refresh(); voice.start() }
         chips = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; visibility = View.GONE
-            addView(chip("◎ 기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기") { recenter() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
+            addView(chip("◎ 기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기") { makeReady(); refresh(); recenter() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
             addView(modeChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
             addView(micChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
             addView(chip("✕ 끄기", "지휘봉 끄기") { setWanted(false) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
@@ -145,8 +148,8 @@ class AirWand(
         overlay.locked = wanted && !running && !counting
         overlay.status = when {
             !wanted -> ""
-            rot == null -> "이 폰에는 회전 센서(자이로)가 없어 지휘봉을 쓸 수 없어요"
-            !running && !counting -> "잠겨 있어요 · 위쪽 빨간 줄을 길게 눌러 풀면 시작해요"
+            rot == null -> "이 폰에는 회전 센서(자이로)가 없어 가리키기를 쓸 수 없어요"
+            !running && !counting -> "잠겨 있어요 · 위쪽 빨간 줄을 눌러 풀면 시작해요"
             lastList != null && !HoloModel.hasRects(lastList) && lastList?.ok == true -> "노트북 앱이 오래돼 창 위치를 몰라요: 가리키기·발표만 돼요"
             !swingAvailable -> "가속도 센서가 없어 휘두르기는 못 써요(가리키기만)"
             else -> statusExtra
@@ -160,12 +163,13 @@ class AirWand(
     // ── 켜고 끄기·모드 ──
     fun setWanted(on: Boolean) {
         if (on == wanted) return
-        if (on && rot == null) { Toast.makeText(act, "이 폰에는 회전 센서(자이로)가 없어 지휘봉을 쓸 수 없어요.", Toast.LENGTH_LONG).show(); return }
+        if (on && rot == null) { Toast.makeText(act, "이 폰에는 회전 센서(자이로)가 없어 가리키기를 쓸 수 없어요.", Toast.LENGTH_LONG).show(); return }
         wanted = on
+        if (on) makeReady()
         if (on) hub?.claim(app.linkbridge.core.PointerKind.WAND) else hub?.release(app.linkbridge.core.PointerKind.WAND)
         if (!on) { voice.cancel(); jarvisOn = false }
         refresh(); onChanged()
-        if (on && !canRun()) Toast.makeText(act, "미래 터치가 잠겨 있어요. 위쪽 빨간 줄을 길게 눌러 풀면 지휘봉이 시작돼요.", Toast.LENGTH_LONG).show()
+        if (on && !canRun()) Toast.makeText(act, "노트북과 연결 중이에요. 연결되면 가리키기가 시작돼요.", Toast.LENGTH_LONG).show()
     }
 
     /** 발표 시작 한 번에: 모드를 발표로 바꾸고 지휘봉을 켠다(이미 있는 두 동작을 묶었을 뿐이다). */
@@ -184,7 +188,7 @@ class AirWand(
         overlay.flash(engine.aim.axis.label); recenter(); onChanged()
     }
 
-    private fun legendLine() = if (engine.mode == WandMode.PRESENT) " (오른쪽=다음 · 왼쪽=이전 · 위=레이저 · 아래=화면 검게)" else " (위=앞으로 · 아래=최소화 · 좌우=모니터로)"
+    private fun legendLine() = if (engine.mode == WandMode.PRESENT) " (오른쪽=다음 · 왼쪽=이전 · 위=레이저 · 아래=화면 검게)" else " (위=앞으로 · 아래=최소화 · 좌우=옆 모니터로, 1대면 화면 절반)"
 
     fun setJarvis(on: Boolean) {
         if (on == jarvisOn) return
@@ -195,6 +199,7 @@ class AirWand(
             if (!wanted) return
         } else voice.cancel()
         jarvisOn = on
+        if (on) { makeReady(); voice.prepare() }
         updateUi(); onChanged()
     }
 
@@ -329,9 +334,8 @@ class AirWand(
             AirAction.WinFront -> LayoutClient.windowAction(d, t.id, LayoutMessages.ACTION_FOCUS)
             AirAction.WinMinimize -> LayoutClient.windowAction(d, t.id, LayoutMessages.ACTION_MINIMIZE)
             is AirAction.WinMonitor -> {
-                val m = HoloModel.monitorFor(lastList!!.monitors, t, action.side)
-                if (m == null) { overlay.flash("그쪽에 모니터가 없어요", dir); return }
-                LayoutClient.apply(d, m.index, listOf(Cell(0, 0, 10000, 10000)), listOf(t.id), false)
+                val (m, cell) = HoloModel.placeFor(lastList!!.monitors, t, action.side) ?: run { overlay.flash("모니터 정보를 못 받았어요", dir); return }
+                LayoutClient.apply(d, m.index, listOf(cell), listOf(t.id), false)
             }
             else -> return
         }
@@ -382,6 +386,7 @@ class AirWand(
     // ── 자비스 ──
     override fun target(): WinBox? = target
     override fun allowed(): Boolean = running && !counting
+    override fun beforePermission() = holdForDialog()
 
     override fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String {
         if (!allowed()) return app.linkbridge.core.JarvisFlow.LOCKED // 실행 직전 재확인(잠금·꺼짐·기준 맞추는 중)
@@ -400,10 +405,12 @@ class AirWand(
             JarvisCmd.TO_LEFT, JarvisCmd.TO_RIGHT, JarvisCmd.TO_OTHER -> {
                 val side = when (cmd) { JarvisCmd.TO_LEFT -> app.linkbridge.core.AirSide.LEFT; JarvisCmd.TO_RIGHT -> app.linkbridge.core.AirSide.RIGHT; else -> null }
                 val mons = lastList?.monitors.orEmpty()
-                val m = HoloModel.monitorFor(mons, box, side)
-                if (!HoloModel.hasRects(lastList)) "노트북 앱이 오래돼 모니터 위치를 몰라요."
-                else if (m == null) (if (mons.size < 2) "모니터가 하나뿐이에요." else "그쪽에 모니터가 없어요.")
-                else go(cmd.label) { LayoutClient.apply(d, m.index, listOf(Cell(0, 0, 10000, 10000)), listOf(box.id), false) }
+                val place = HoloModel.placeFor(mons, box, side)
+                if (!HoloModel.hasRects(lastList) || place == null) "노트북 앱이 오래돼 모니터 위치를 몰라요."
+                else {
+                    val what = if (place.second.w < 10000) (if (side == app.linkbridge.core.AirSide.LEFT) "화면 왼쪽 절반으로" else "화면 오른쪽 절반으로") else if (mons.size < 2) "화면 가득" else cmd.label
+                    go(what) { LayoutClient.apply(d, place.first.index, listOf(place.second), listOf(box.id), false) }
+                }
             }
             JarvisCmd.ZOOM -> { if (!HoloModel.hasRects(lastList)) "노트북 앱이 오래돼 창 위치를 몰라요." else { openZoom(box.id); "확대 스캔 화면으로 가요: $name" } }
             JarvisCmd.COPY -> go("복사") {

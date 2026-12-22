@@ -26,7 +26,7 @@ private const val TEXT_DIM = 0xFF9FB0C8.toInt()
 private fun levelColor(l: FxLevel) = when (l) { FxLevel.OK -> NEON; FxLevel.WARN -> AMBER; FxLevel.CRIT -> RED; FxLevel.NONE -> GRAY }
 
 /**
- * 자비스 HUD: 가운데 겹 고리 세 개(노트북 배터리·노트북 CPU·이 폰 배터리)와 돌아가는 탐색선, 둘레의 칸 글자.
+ * 노트북 상태판: 가운데 겹 고리 세 개(노트북 배터리·노트북 CPU·이 폰 배터리)와 돌아가는 탐색선, 둘레의 칸 글자.
  * 60fps 로 다시 그리지만 그리는 중에는 객체를 만들지 않는다(Paint·RectF 재사용, 글자는 [setCells] 때 한 번만 만든다).
  * 값이 바뀌면 고리가 부드럽게 따라간다(지수 보간). 화면 밖(보이지 않음)이면 다시 그리지 않는다.
  */
@@ -187,6 +187,7 @@ class FxPenView(ctx: Context) : View(ctx) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!allowed()) return true
+                parent?.requestDisallowInterceptTouchEvent(true) // 바깥 스크롤이 그리기를 가로채지 않게
                 down = true; n = 0; fadeN = 0
                 px = width / 2f; py = height / 2f
                 xs[0] = px; ys[0] = py; n = 1

@@ -8,8 +8,8 @@ package app.linkbridge.core
  */
 class FxClapDetector(
     var floorFactor: Float = 5f,
-    var absMin: Float = 0.10f,
-    var maxClapMs: Long = 160,
+    var absMin: Float = 0.06f,
+    var maxClapMs: Long = 200,
     var minGapMs: Long = 140,
     var maxGapMs: Long = 700,
     var cooldownMs: Long = 2500,
@@ -25,6 +25,9 @@ class FxClapDetector(
     private var lastFire = Long.MIN_VALUE / 2
     private var quietUntil = 0L
     private var pendingAt = -1L
+
+    /** 지금까지 들은 박수 수(한 번 들었을 때 화면에 바로 알려 주기 위한 값). */
+    val heard: Int get() = nClaps
 
     val threshold: Float get() = maxOf(absMin, floor * floorFactor)
 

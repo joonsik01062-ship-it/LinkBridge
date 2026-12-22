@@ -163,6 +163,7 @@ object DialModel {
 
     /** 한 단어 이유(회색 항목에 붙는다). */
     const val WHY_UNSUPPORTED = "미지원"
+    const val WHY_WINDOWS_ONLY = "윈도전용"
     const val WHY_NO_SENSOR = "센서없음"
     const val WHY_NOT_ALLOWED = "허용필요"
     const val WHY_NO_LINK = "연결필요"

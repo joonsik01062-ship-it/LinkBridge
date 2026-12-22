@@ -295,7 +295,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
      * 그 밖의 화면(화면 나누기·창 목록·웹 조작·글과 명령)은 별도 통로를 써서 화면 보기 세션을 그대로 둔 채 그 위에 연다(돌아오면 이어짐).
      */
     private fun openClass(className: String) {
-        if (className == RingCatalog.CLS_PAD || className == RingCatalog.CLS_VIEW) {
+        if (className == RingCatalog.CLS_PAD || className == RingCatalog.CLS_VIEW || className == RingCatalog.CLS_HOLO) { // 창 카드의 확대는 화면 세션을 직접 쓴다
             app.linkbridge.ui.DialNav.go(this, main, className, device) { releaseLock() }
             return
         }

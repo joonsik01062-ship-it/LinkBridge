@@ -40,6 +40,8 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
         fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String
         /** 인식 중에는 센서·잠금 판단을 부르는 쪽이 한다: 지금 써도 되는가. */
         fun allowed(): Boolean
+        /** 권한창을 띄우기 직전. */
+        fun beforePermission() {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -102,16 +104,17 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     /** 마이크 버튼. 듣는 중이면 멈춘다. 확인 질문 중이면 "응/아니" 대답을 듣는다. */
     fun start() {
         if (listening) { cancel(); return }
-        if (!host.allowed()) return
+        if (!host.allowed()) { show("지금은 못 들어요: 가리키기가 잠겨 있거나 기준 맞추는 중(3초)이에요. 잠시 뒤 다시 눌러 주세요.", null, "잠깐만요"); return }
         val why = reason()
         if (why != null) { show(why, null, "음성 명령을 쓸 수 없어요"); return }
         if (pending == null) {
             val t = host.target()
-            if (t == null) { show("먼저 지휘봉으로 노트북 창을 가리킨 다음 마이크를 눌러 주세요.", null, "가리킨 창이 없어요"); return }
+            if (t == null) { show("먼저 폰으로 노트북 창을 가리킨 다음 🎤를 눌러 주세요(창 정보는 Windows 노트북만).", null, "가리킨 창이 없어요"); return }
             snap = t // 누른 시점의 창으로 확정
         }
         if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             wantAfterPermission = true
+            host.beforePermission()
             act.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
             return
         }
@@ -120,12 +123,20 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
 
     private var wantAfterPermission = false
 
+    /** 말로 조작을 켜는 순간 마이크 권한을 미리 받는다(가리키는 도중에 권한창이 끼어들지 않게). */
+    fun prepare() {
+        if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
+        host.beforePermission()
+        act.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+    }
+
     fun onPermissionResult(code: Int, granted: Boolean) {
         if (code != REQ_MIC) return
         val want = wantAfterPermission; wantAfterPermission = false
         if (!want) return
-        // 권한창이 떠 있던 사이 잠금·꺼짐으로 바뀌었을 수 있다: 지금도 써도 될 때만 듣는다
-        if (granted) { if (flow.mayListenAfterPermission(host.allowed())) listen() else show(JarvisFlow.LOCKED, null) } else show("마이크 권한이 없어 음성 명령을 쓸 수 없어요. 설정에서 허용해 주세요.", null, "마이크 권한 필요")
+        // 권한창이 떠 있던 사이 가리키기가 잠깐 멈췄다 다시 맞추므로 바로 듣지 않는다(예전에는 늘 '잠겨 있다'로 끝났다).
+        if (granted) show("마이크를 허용했어요. 🎤를 한 번 더 눌러 말해 주세요.", null, "준비됐어요")
+        else show("마이크 권한이 없어 말로 조작할 수 없어요. 폰 설정 > 앱 > LinkBridge > 권한에서 마이크를 허용해 주세요.", null, "마이크 권한 필요")
     }
 
     private fun listen() {

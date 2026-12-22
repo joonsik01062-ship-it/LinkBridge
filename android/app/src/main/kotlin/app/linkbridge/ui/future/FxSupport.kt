@@ -18,12 +18,17 @@ import app.linkbridge.link.ScreenViewer
 import kotlin.math.sqrt
 
 /**
- * 미래 도구 설정(기기 안에만 저장). 마이크·카메라·센서 기능의 켜짐은 저장하지 않는다: 화면을 열 때마다 모두 꺼진 채 시작하고,
- * 켤 때마다 안내를 보여 준다(조용히 마이크·카메라가 켜지는 일이 없도록). 아래는 '켠 뒤의 선택'만 기억한다.
+ * 미래 도구 설정(기기 안에만 저장). 켠 기능은 기억해 두었다가 **이 화면에 다시 들어왔을 때만** 되살린다(화면을 떠나면 모두 멈춘다).
+ * 마이크·카메라는 권한이 이미 있을 때만 되살리고, 화면 맨 위에 '사용 중' 줄을 보인다. 켜기 안내는 기능마다 처음 한 번만 보인다.
  */
 class FxPrefs(ctx: Context) {
     private val sp = ctx.applicationContext.getSharedPreferences("fx", Context.MODE_PRIVATE)
-    var autoOpenPad: Boolean get() = sp.getBoolean("auto_pad", false); set(v) { sp.edit().putBoolean("auto_pad", v).apply() }
+    /** 사용자가 켜 둔 기능 이름(hud·auto·fling·pen·clap·presence). */
+    var enabled: Set<String> get() = sp.getStringSet("on", emptySet())?.toSet() ?: emptySet(); set(v) { sp.edit().putStringSet("on", v).apply() }
+    fun remember(page: String, on: Boolean) { enabled = if (on) enabled + page else enabled - page }
+    /** 켜기 안내를 이미 본 기능. */
+    var seen: Set<String> get() = sp.getStringSet("seen", emptySet())?.toSet() ?: emptySet(); set(v) { sp.edit().putStringSet("seen", v).apply() }
+    var autoOpenPad: Boolean get() = sp.getBoolean("auto_pad", true); set(v) { sp.edit().putBoolean("auto_pad", v).apply() }
     var clapAction: Int get() = sp.getInt("clap_act", 0); set(v) { sp.edit().putInt("clap_act", v).apply() }
     var presenceAutoLock: Boolean get() = sp.getBoolean("presence_auto", false); set(v) { sp.edit().putBoolean("presence_auto", v).apply() }
     /** 끈 모양(이름 모음). */

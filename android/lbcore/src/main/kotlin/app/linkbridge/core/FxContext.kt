@@ -15,9 +15,9 @@ import kotlin.math.sqrt
  */
 enum class FxMode(val label: String, val suggest: String) {
     UNKNOWN("확인 중", "자세를 알아보는 중이에요"),
-    FLAT("책상 위", "터치패드로 쓰기 좋아요"),
-    UPRIGHT("세워 둠", "자비스 HUD 로 노트북 상태를 봐요"),
-    AIR("손에 듦", "허공 지휘봉·허공 그리기"),
+    FLAT("눕혀 둠", "핸드폰 마우스로 바꿔요"),
+    UPRIGHT("세워 둠", "미래 도구 화면에 있어요"),
+    AIR("손에 듦", "그대로 둬요"),
     POCKET("주머니", "잠금: 모든 전송 멈춤"),
     FACE_DOWN("엎어 둠", "쉬는 중(아무것도 안 보내요)"),
 }
@@ -114,6 +114,17 @@ class FxContextEngine(
         /** 이보다 크게 움직이면 '손에 들고 휘두르는 중'(AIR). */
         const val AIR_MOTION = 2.5f
     }
+}
+
+/**
+ * '눕히면 마우스'의 화면 바꾸기 규칙(순수). 미래 도구 화면과 핸드폰 마우스 화면이 **각자 앞에 있을 때** 자기 센서로 판정해 양쪽으로 오간다
+ * (한쪽만 보면 넘어간 뒤 돌아올 수 없다). 켜자마자 튀지 않게, 실제로 자세를 **바꾼** 때만 넘긴다.
+ */
+object FxFlip {
+    /** 미래 도구 → 핸드폰 마우스: 세워/들고 있다가 눕혔을 때. */
+    fun toPad(previous: FxMode, now: FxMode) = now == FxMode.FLAT && previous != FxMode.UNKNOWN && previous != FxMode.FLAT
+    /** 핸드폰 마우스 → 미래 도구: 눕혀 둔 적이 있고 지금 세웠을 때. */
+    fun back(wasFlat: Boolean, now: FxMode) = wasFlat && now == FxMode.UPRIGHT
 }
 
 /** 모드별 동작과 안전 규칙(잠금 중엔 무엇도 보내지 않는다). */

@@ -108,13 +108,14 @@ object CmdClient {
     }
 
     /** 안전형 동작(`open_url`·`lock`·`volume_*`·`registered`). [label]은 화면·기록에 쓸 이름. */
-    fun safeAction(device: String, action: String, arg: String, label: String) {
-        if (busy) return
+    fun safeAction(device: String, action: String, arg: String, label: String): Boolean {
+        if (busy) return false
         val req = CmdMessages.newReq()
         runText = label
         run = Run(req, device, label, Phase.SENDING)
         arm(FIRST_REPLY_MS, req)
         send(device, MsgType.CMD_REQ, CmdMessages.safe(req, action, arg)) { fail(req, it) }
+        return true
     }
 
     /** 처리 중인 명령을 멈춰 달라고 노트북에 부탁한다(승인 기다리는 중이면 취소). */
