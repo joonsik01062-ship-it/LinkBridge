@@ -18,8 +18,8 @@ object AirPrefs {
     fun area(p: SharedPreferences) = p.getInt("air_area", 3)
     fun latch(p: SharedPreferences) = p.getBoolean("air_latch", true)
     fun rest(p: SharedPreferences) = p.getBoolean("air_rest", true)
-    /** 손이 3초 안 보이면 미래 터치를 잠근다(손이 한 번 보인 뒤부터). 기본 켜짐. */
-    fun autoLock(p: SharedPreferences) = p.getBoolean("air_autolock", true)
+    /** 손이 3초 안 보이면 미래 터치를 잠근다(손이 한 번 보인 뒤부터). 기본 꺼짐. */
+    fun autoLock(p: SharedPreferences) = p.getBoolean("air_autolock", false)
     fun calibrated(p: SharedPreferences) = p.getBoolean("air_calib_done", false)
     fun apply(p: SharedPreferences, cam: HandAirCamera, sens: Int) { cam.engine.configure(sens, pinch(p), area(p), latch(p), rest(p)); cam.autoLockOnIdle = autoLock(p) }
 }

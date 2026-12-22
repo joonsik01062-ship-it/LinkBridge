@@ -90,6 +90,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private fun endSession() { app.linkbridge.ui.DialReturn.futureWasOn = false; ScreenViewer.stop() }
     private var accepted = false
     private var backToast: Toast? = null
+    /** '눕히면 마우스'로 열렸을 때만: 세우면 이 화면을 닫아 미래 도구 화면으로 돌아간다. */
+    private var flip: app.linkbridge.ui.future.FlipBack? = null
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
 
@@ -115,8 +117,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             h.offHandlers[app.linkbridge.core.PointerKind.AIR_MOUSE] = { setAir(false) }
         }
         wand.onUse = { future.keepAlive() }
+        wand.makeReady = { future.ready() }
+        wand.holdForDialog = { future.holdForDialog() }
         pad.touchHook = { e -> future.onPadTouch(e) }
-        pad.frozen = { future.locked }
         pad.suppressTwo = { future.suppressTwoFinger }
         air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) }
         air.gain = speeds[airSpeedIdx()]
@@ -139,7 +142,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setBackgroundColor(0x553949AB); contentDescription = "공중 마우스: 누르고 있는 동안 폰을 기울이면 커서가 움직여요"
             setOnTouchListener { v, e ->
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { if (future.locked) toast("미래 터치가 잠겨 있어서 손가락 마우스도 멈춰 있어요(주머니 속 오작동 방지). 위쪽 빨간 줄을 길게 눌러 풀어 주세요."); if (pad.ready && !future.locked) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                    MotionEvent.ACTION_DOWN -> { if (pad.ready) { air.start(); v.setBackgroundColor(0x993949AB.toInt()); v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { air.stop(); v.setBackgroundColor(0x553949AB) }
                 }
                 true
@@ -175,6 +178,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
             future.attach(this)
             wand.attach(this)
+            if (intent.getBooleanExtra(app.linkbridge.ui.future.FxController.EXTRA_AUTO_FLIP, false)) {
+                flip = app.linkbridge.ui.future.FlipBack(this@TouchpadActivity) { endSession(); finish() }.also { it.attach(this) }
+            }
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         applyBarSide()
@@ -270,14 +276,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun openCards(page: String) { markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device) }
             override fun openFx(page: String) { val d = this@TouchpadActivity.device ?: return; markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, app.linkbridge.ui.future.FxActivity.intent(this@TouchpadActivity, d, page), { setAir(false) }, device = d) }
             override fun futureOn() = future.enabled
-            override fun toggleFuture() = future.setEnabled(!future.enabled)
+            override fun toggleFuture() { if (future.enabled) future.setEnabled(false) else future.ready() }
             override fun sensLabel() = future.sensitivity.toString()
             override fun cycleSens() = future.cycleSensitivity()
             override fun hasAccel() = future.hasAccel
             override fun tiltLabel() = future.tiltMode.label
             override fun tiltOn() = future.tiltMode != app.linkbridge.core.FtTiltMode.OFF
-            override fun cycleTilt() = future.cycleTilt()
-            override fun calibrate() = future.calibrate()
+            override fun cycleTilt() { future.ready(); future.cycleTilt() }
+            override fun calibrate() { future.ready(); future.calibrate() }
             override fun swipeLabel() = future.swipe3Label
             override fun cycleSwipe() = future.cycleSwipe3()
             override fun shakeLabel() = if (future.hasShakeSensor) future.shakeLabel else "센서없음"
@@ -288,13 +294,17 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleWand() = wand.setWanted(!wand.wanted)
             override fun wandModeLabel() = wand.modeLabel
             override fun cycleWandMode() = wand.cycleMode()
-            override fun startPresent() { if (!future.enabled) future.setEnabled(true); wand.startPresent() }
+            override fun startPresent() { future.ready(); wand.startPresent() }
             override fun wandCalibrate() = wand.recenter()
             override fun wandAxisLabel() = wand.axisShort
             override fun cycleWandAxis() = wand.cycleAxis()
-            override fun jarvisReason() = if (wand.voiceSupported) null else app.linkbridge.ui.DialModel.WHY_UNSUPPORTED
+            override fun jarvisReason() = when {
+                !wand.voiceSupported -> app.linkbridge.ui.DialModel.WHY_UNSUPPORTED
+                this@TouchpadActivity.device?.let { app.linkbridge.link.LinkRuntime.peerPlatform(it) } == app.linkbridge.core.Platform.MACOS -> app.linkbridge.ui.DialModel.WHY_WINDOWS_ONLY
+                else -> null
+            }
             override fun jarvisOn() = wand.jarvisOn
-            override fun toggleJarvis() = wand.setJarvis(!wand.jarvisOn)
+            override fun toggleJarvis() { if (!wand.jarvisOn) future.ready(); wand.setJarvis(!wand.jarvisOn) }
             override fun cameraSupported() = future.cameraSupported
             override fun cameraOn() = future.cameraOn
             override fun toggleCamera() = future.setCamera(!future.cameraOn)
@@ -309,7 +319,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private fun openZoom(windowId: String) {
         val dev = device ?: return
         markLeaving()
-        app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId), { setAir(false) }, comeBack = false)
+        app.linkbridge.ui.DialNav.goIntent(this, main, HoloActivity.zoomIntent(this, dev, windowId), { setAir(false) }, device = dev)
     }
 
     private fun rotateScreen() {
@@ -335,7 +345,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
     }
 
+    override fun onResume() { super.onResume(); flip?.start() }
+
     override fun onPause() {
+        flip?.stop()
         pad.cancelDrag(); air.stop(); future.onFocus(false); wand.onFocus(false)
         super.onPause()
     }
@@ -347,14 +360,20 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
         accepted = true
         status.visibility = View.GONE
-        // 링 이동에서 돌아온 경우에는 사용법 겹침 안내를 건너뛴다: 바로 쓸 수 있게 보이도록.
+        pad.ready = true
+        // 지난번에 켜 둔 미래 터치·카메라를 되살린다(이 화면에 있을 때만 동작). 가리키기는 커서를 폰이 겨눈 곳으로 계속 끌고 가므로 저절로 켜지 않는다.
+        future.restore()
+        intent.getStringExtra(EXTRA_FUTURE)?.let { which -> // 도구 탭의 미래 줄에서 왔다: 안내만 하지 않고 켠 채로 연다
+            intent.removeExtra(EXTRA_FUTURE)
+            future.ready(); dial.openGroup(if (which == "future_air") "g_future_air" else "g_future")
+        }
+        wand.refresh()
+        // 링 이동에서 돌아온 경우(복귀 안내 토스트가 뜨는 경우)에는 사용법 겹침 안내를 짧게/건너뛴다: 두 안내가 겹쳐 읽히지 않게.
         val returned = intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false)
         val offNotice = app.linkbridge.ui.DialReturn.futureOffNotice(returned, future.enabled)
         if (offNotice) Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
         else if (!returned) showHint(if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
         prefs.edit().putBoolean("hint_seen", true).apply()
-        pad.ready = true
-        wand.refresh()
     }
 
     override fun onFrame(bmp: Bitmap) {} // 영상은 오지 않는다.
@@ -571,6 +590,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
 
     companion object {
+        const val EXTRA_FUTURE = "open_future"
         const val EXTRA_DEVICE = "device"
         fun intent(c: Context, deviceId: String) = Intent(c, TouchpadActivity::class.java).putExtra(EXTRA_DEVICE, deviceId)
     }

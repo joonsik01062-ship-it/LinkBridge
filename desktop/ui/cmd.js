@@ -43,7 +43,7 @@
   const shellRow = row("Windows 셸", shell);
   host.append(shellRow);
   host.append(row("시간 제한(초)", timeout, el("span", { className: "note", textContent: " 3~120, 넘으면 명령과 그 아래 프로그램을 끝내요" })));
-  host.append(note("자유 명령은 매번 명령 전체를 보여 주고 승인을 받아요. 포맷·rm -r·shutdown·reg delete 등 위험해 보이는 명령은 확인 칸을 한 번 더 체크해야 하고, 폰 지문만으로는 통과하지 않아요. 한 번에 한 명령, 분당 횟수 제한, 한 줄 2000자까지, 출력은 앞 8 KiB만 폰에 보내요. 관리자 권한으로는 실행하지 않아요."));
+  host.append(note("자유 명령은 매번 명령 전체를 보여 주고 승인을 받아요. 다만 화면 잠금·음량·음소거는 실행 허용이 켜져 있으면 묻지 않고 바로 실행돼요. 포맷·rm -r·shutdown·reg delete 등 위험해 보이는 명령은 확인 칸을 한 번 더 체크해야 하고, 폰 지문만으로는 통과하지 않아요. 한 번에 한 명령, 분당 횟수 제한, 한 줄 2000자까지, 출력은 앞 8 KiB만 폰에 보내요. 관리자 권한으로는 실행하지 않아요."));
 
   // ── 등록 명령(안전형) ──
   host.append(el("h4", { textContent: "등록한 명령 (안전형에서 폰이 고를 수 있는 것)" }));
@@ -124,7 +124,7 @@
   });
 
   sw.addEventListener("change", async () => {
-    if (sw.checked && !confirm("켜면 내 폰이 이 노트북에서 프로그램을 실행하도록 시킬 수 있어요.\n\n- 자유 명령 방식: 폰이 친 명령을 이 노트북이 실행해요(매번 승인을 받지만, 승인하면 무엇이든 실행돼요).\n- 폰을 잃어버리거나 남이 쓰면 이 노트북이 위험해질 수 있어요.\n- 위험한 명령을 걸러 내는 목록은 실수를 줄이는 장치일 뿐 완전한 방어가 아니에요.\n- 모든 실행은 이 노트북에 기록돼요.\n\n쓰지 않을 때는 꺼 두세요. 켤까요?")) { sw.checked = false; return; }
+    if (sw.checked && !confirm("켜면 내 폰이 이 노트북에서 프로그램을 실행하도록 시킬 수 있어요.\n\n- 화면 잠금·음량·음소거는 확인 창 없이 바로 실행돼요.\n- 자유 명령 방식: 폰이 친 명령을 이 노트북이 실행해요(매번 승인을 받지만, 승인하면 무엇이든 실행돼요).\n- 폰을 잃어버리거나 남이 쓰면 이 노트북이 위험해질 수 있어요.\n- 위험한 명령을 걸러 내는 목록은 실수를 줄이는 장치일 뿐 완전한 방어가 아니에요.\n- 모든 실행은 이 노트북에 기록돼요.\n\n쓰지 않을 때는 꺼 두세요. 켤까요?")) { sw.checked = false; return; }
     try { await invoke("cmd_set_enabled", { on: sw.checked }); } catch (err) { lbSwitchFail(sw, err); }
     refresh();
   });

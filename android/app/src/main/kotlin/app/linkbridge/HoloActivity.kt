@@ -68,12 +68,12 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; minimumHeight = dp(44f); setOnClickListener { f() } }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), dp(8f), dp(12f), 0)
-            addView(TextView(this@HoloActivity).apply { text = "홀로그램 창"; setTextColor(0xFF80DEEA.toInt()); textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(this@HoloActivity).apply { text = "창 카드"; setTextColor(0xFF80DEEA.toInt()); textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(btn("새로고침") { requestList() }); addView(stackBtn); addView(btn("닫기") { finish() })
         }
         val hint = TextView(this).apply {
             setTextColor(0xCCB2EBF2.toInt()); textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(16f), dp(8f), dp(16f), dp(14f))
-            text = "좌우로 넘겨 고르고 · 위로 휙 = 앞으로 · 아래로 휙 = 최소화 · 두 손가락 벌리기 = 확대 스캔"
+            text = "좌우로 넘겨 고르고 · 가운데 카드를 누르거나 위로 휙 = 노트북에서 앞으로 · 아래로 휙 = 최소화 · 두 손가락 벌리기 = 확대"
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(bar); addView(status) }
         zoom = HoloZoomView(this)
@@ -91,20 +91,35 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
             setBackgroundColor(Color.BLACK)
             addView(cards, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(top, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
-            addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+            fun act(t: String, f: (HoloCardsView.Card) -> Unit) = Button(this@HoloActivity).apply { text = t; isAllCaps = false; minimumHeight = dp(48f); setOnClickListener { cards.selected?.let(f) ?: run { status.text = "먼저 창 목록을 불러와 주세요." } } }
+            val acts = LinearLayout(this@HoloActivity).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+                addView(act("앞으로") { onThrow(it, true) }); addView(act("최소화") { onThrow(it, false) }); addView(act("확대") { startZoom(it.id) })
+            }
+            val bottom = LinearLayout(this@HoloActivity).apply { orientation = LinearLayout.VERTICAL; addView(acts); addView(hint) }
+            addView(bottom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(zoomLayer, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        // 상태 줄·시스템 바 밑에 단추가 깔리지 않게(targetSdk 35 는 화면 끝까지 그린다)
+        root.setOnApplyWindowInsetsListener { v, i ->
+            @Suppress("DEPRECATION") v.setPadding(i.systemWindowInsetLeft, i.systemWindowInsetTop, i.systemWindowInsetRight, i.systemWindowInsetBottom)
+            i
         }
         setContentView(root)
         zoomWanted = intent.getStringExtra(EXTRA_ZOOM_ID)
+        requestList()
+    }
+
+    /** 누를 때마다 연결을 다시 본다(처음에 못 붙으면 새로고침이 영원히 '가져오는 중'이었다). */
+    private fun requestList() {
         val features = LinkRuntime.peerFeatures(device)
         when {
             features == null -> status.text = "노트북과 같은 Wi-Fi로 직접 연결돼야 해요."
-            LayoutMessages.FEATURE !in features -> status.text = "이 노트북은 창 목록을 지원하지 않거나(Windows만) 노트북 앱 [조종 허용]의 '폰이 화면 보기·조작 허용'이 꺼져 있어요."
-            else -> { LayoutClient.listener = this; requestList() }
+            LayoutMessages.FEATURE !in features && LinkRuntime.peerPlatform(device) == app.linkbridge.core.Platform.MACOS -> status.text = "맥 노트북에서는 창 목록을 읽을 수 없어요. 이 기능은 Windows 노트북에서만 돼요."
+            LayoutMessages.FEATURE !in features -> status.text = "이 노트북 앱이 창 목록을 알려 주지 않아요(Windows 노트북만 돼요). 노트북 앱을 최신으로 바꿔 주세요."
+            else -> { LayoutClient.listener = this; status.text = "창 목록을 가져오는 중…"; LayoutClient.requestList(device) }
         }
     }
-
-    private fun requestList() { status.text = "창 목록을 가져오는 중…"; LayoutClient.requestList(device) }
 
     private fun toggleStack() {
         cards.stack = !cards.stack
@@ -145,6 +160,8 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
     override fun onPinchOut(card: HoloCardsView.Card) = startZoom(card.id)
 
     override fun onSelected(card: HoloCardsView.Card?) {}
+
+    override fun onWeakThrow() { status.text = "조금 약했어요. 카드를 더 빠르게 위나 아래로 휙 밀어 주세요." }
 
     // ── 확대 스캔 ──
     private fun zoomVisible() = zoomLayer.visibility == View.VISIBLE
@@ -197,6 +214,12 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    override fun onPause() {
+        // 닫는 중이면 확대 영상을 여기서 먼저 끝낸다(돌아가는 화면이 새 세션을 열 수 있게).
+        if (isFinishing && ownSession) { ownSession = false; ScreenViewer.detach(this); ScreenViewer.stop() }
+        super.onPause()
+    }
 
     override fun onStop() {
         super.onStop()

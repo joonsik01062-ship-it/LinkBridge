@@ -43,7 +43,8 @@ class FxFlingDetector(
         // 중력 추정: 느리게 따라가되, 큰 가속 중에는 거의 갱신하지 않는다
         val lx = ax - gx; val ly = ay - gy; val lz = az - gz
         val mag = sqrt(lx * lx + ly * ly + lz * lz)
-        val k = if (mag < 2f) 0.05f else 0.004f
+        // 크기가 중력과 같으면 거의 안 움직이는 것(자세만 바뀜)이라 바로 따라간다. 아니면 폰을 돌린 뒤 몇 초 동안 휙이 무시됐다.
+        val k = if (mag < 2f || abs(sqrt(ax * ax + ay * ay + az * az) - 9.81f) < 0.6f) 0.05f else 0.004f
         gx += k * lx; gy += k * ly; gz += k * lz
 
         pending?.let { kind ->

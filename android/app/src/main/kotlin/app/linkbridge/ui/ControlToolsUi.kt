@@ -97,7 +97,10 @@ private fun open(ctx: Context, t: ControlTools.Tool) {
             val i = d?.let { DialMenuView.build(ctx, t.target, it.deviceId) }
             if (i == null) android.widget.Toast.makeText(ctx, R.string.dial_open_failed, android.widget.Toast.LENGTH_LONG).show()
             else if (t.target == RingCatalog.CLS_PAD && busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
-            else ctx.startActivity(i)
+            else {
+                if (t.id == "future" || t.id == "future_air") i.putExtra(app.linkbridge.TouchpadActivity.EXTRA_FUTURE, t.id)
+                ctx.startActivity(i)
+            }
         }
     }
 }

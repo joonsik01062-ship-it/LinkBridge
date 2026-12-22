@@ -76,13 +76,27 @@ class RingKindsTest {
     }
 
     @Test
-    fun `미래 터치가 꺼져 있으면 지휘봉 말로 명령 카메라 손짓은 사라지지 않고 이유와 함께 회색으로 남는다`() {
-        val r = ring(RingMode.PAD, object : RingHost { override fun futureOn() = false })
-        val air = leaves(listOf(r.first { it.id == "g_future_air" }))
-        for (id in listOf("ft_wand", "ft_voice", "ft_cam")) {
-            val a = air.first { it.id == id }
-            assertTrue(a is DialAction.Disabled && a.reason == RingCatalog.WHY_FUTURE_OFF, id)
+    fun `미래 터치가 꺼져 있어도 가리키기 말로 조작 카메라 손짓은 잠기지 않고 눌린다`() {
+        val got = ArrayList<String>()
+        val h = object : RingHost {
+            override fun futureOn() = false
+            override fun toggleWand() { got += "wand" }
+            override fun toggleJarvis() { got += "voice" }
+            override fun toggleCamera() { got += "cam" }
         }
+        val air = leaves(listOf(ring(RingMode.PAD, h).first { it.id == "g_future_air" }))
+        for (id in listOf("ft_wand", "ft_voice", "ft_cam")) (air.first { it.id == id } as DialAction.Toggle).onToggle()
+        assertEquals(listOf("wand", "voice", "cam"), got)
+    }
+
+    @Test
+    fun `가리킴 가운데는 가리키기가 꺼져 있으면 켜고 켜져 있으면 다시 맞춘다`() {
+        val got = ArrayList<String>()
+        for (on in listOf(false, true)) {
+            val h = object : RingHost { override fun wandOn() = on; override fun toggleWand() { got += "on" }; override fun wandCalibrate() { got += "cal" } }
+            (leaves(ring(RingMode.PAD, h)).first { it.id == "ft_wand_cal" } as DialAction.Run).run()
+        }
+        assertEquals(listOf("on", "cal"), got)
     }
 
     @Test

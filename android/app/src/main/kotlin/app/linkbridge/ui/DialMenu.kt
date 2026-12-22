@@ -183,7 +183,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         itemViews.forEach { removeView(it) }
         itemViews.clear()
         items = list
-        for (a in list) {
+        for ((index, a) in list.withIndex()) {
             val tv = TextView(context).apply {
                 setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 3
@@ -191,8 +191,9 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
                 setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP)
                 isClickable = true; isFocusable = true; contentDescription = a.desc; visibility = View.GONE
                 elevation = dp(3f)
-                setOnClickListener { click(a) }
-                setOnLongClickListener { toggleFavorite(a); true }
+                // 만들 때의 항목을 붙잡지 않는다: refresh 가 items 를 새 것(회색→눌리는 것)으로 바꾸므로 누른 순간의 것을 읽는다.
+                setOnClickListener { RingNav.current(items, index)?.let(::click) }
+                setOnLongClickListener { RingNav.current(items, index)?.let(::toggleFavorite); true }
             }
             itemViews.add(tv)
             addView(tv, LayoutParams(itemPx, itemPx))
@@ -210,6 +211,12 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         group = g
         showLevel(levelOf(g), offsetTo = start)
         hintView.visibility = if (items.size > visible) View.VISIBLE else View.GONE
+    }
+
+    /** 링을 펼치고 [id] 묶음까지 바로 들어간다(도구 탭의 미래 줄에서 왔을 때). */
+    fun openGroup(id: String) {
+        if (!open) openMenu()
+        (rootItems.firstOrNull { it.id == id } as? DialAction.Group)?.let { enter(it) }
     }
 
     /** 위로 나온다: 1단계는 들어가기 전에 보던 위치 그대로(맨 앞으로 튕기지 않는다). */

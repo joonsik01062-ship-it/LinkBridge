@@ -19,6 +19,7 @@ import app.linkbridge.core.FxClapAction
 import app.linkbridge.core.FxClapDetector
 import app.linkbridge.core.FxContextEngine
 import app.linkbridge.core.FxContextPolicy
+import app.linkbridge.core.FxFlip
 import app.linkbridge.core.FxFling
 import app.linkbridge.core.FxFlingDetector
 import app.linkbridge.core.FxFlingKind
@@ -98,8 +99,19 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     private var lastReq = -100_000L
     private var lastPowerRef: Any? = null; private var lastPowerAt = 0L; private var reqAt = 0L; private var rtt: Long? = null
     private var presenceDeadline = 0L
+    private var goneSince = 0L
     private var running = false
     private var lastGyroT = 0L
+
+    companion object {
+        /** 핸드폰 마우스를 '눕히면 마우스'로 열었다는 표시: 세우면 그 화면이 스스로 닫혀 여기로 돌아온다. */
+        const val EXTRA_AUTO_FLIP = "auto_flip"
+        const val TAG_FLING = "던져서 보내기"
+        const val TAG_PEN = "허공 그리기"
+        const val TAG_CLAP = "박수 명령"
+        const val TAG_PRESENCE = "자리 비움 잠금"
+        const val BUSY = "앞에 보낸 명령이 아직 끝나지 않아 보내지 않았어요. 아래 결과를 확인하세요."
+    }
 
     fun anyOn() = hudOn || autoOn || flingOn || penOn || clapOn || presenceOn
 
@@ -119,7 +131,10 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
         sensors.onAccel = { t, x, y, z -> onAccel(t, x, y, z) }
         sensors.onGyro = { t, x, y, z -> onGyro(t, x, y, z) }
         applySensors()
-        if (clapOn) startMic()
+        restore()
+        // 노트북의 '글과 명령' 상태(꺼짐·승인 방식)를 화면에 보이려고 들어올 때마다 묻는다.
+        if (LinkRuntime.peerFeatures(device)?.contains(CmdMessages.FEATURE) == true) CmdClient.refreshList(device)
+        if (clapOn && !mic.running) startMic()
         lastTick = 0
         main.removeCallbacks(tick); main.post(tick)
     }
@@ -133,10 +148,34 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
         // 화면을 떠나면 보내려던 것은 보내지 않는다
         pendingSend = null; flingCountdown = null; presenceAsk = null
         locked = false; mode = FxMode.UNKNOWN; ctxEngine.reset(); fling.reset()
-        // 화면을 떠나면 모든 기능이 꺼진다(다시 열면 꺼진 채 시작해 안내를 다시 본다)
+        // 화면을 떠나면 모든 기능이 멈춘다(켜 둔 선택은 [FxPrefs.enabled] 에 남아 다시 들어오면 되살린다)
         hudOn = false; autoOn = false; flingOn = false; penOn = false; clapOn = false; presenceOn = false; pulled = null; pullUndo = false; clapLevel = 0f
         presenceMsg = ""; clapMsg = ""; flingMsg = ""; penMsg = ""
     }
+
+    /** 켜 두었던 기능을 되살린다(이 화면이 앞에 올 때만). 마이크·카메라는 권한이 이미 있을 때만: 여기서는 권한을 묻지 않는다. */
+    private fun restore() {
+        val on = prefs.enabled
+        fun granted(p: String) = act.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if ("hud" in on && !hudOn) setHud(true)
+        if ("auto" in on && !autoOn && sensors.hasAccel) setAuto(true)
+        if ("fling" in on && !flingOn && sensors.hasAccel) setFling(true)
+        if ("pen" in on && !penOn && sensors.hasGyro) setPen(true)
+        if ("clap" in on && !clapOn && granted(android.Manifest.permission.RECORD_AUDIO)) setClap(true)
+        if ("presence" in on && !presenceOn && granted(android.Manifest.permission.CAMERA)) setPresence(true)
+    }
+
+    /** 사용자가 스위치를 바꿨다: 선택을 저장하고 적용한다. */
+    fun userSet(page: String, on: Boolean) {
+        problem = null
+        when (page) {
+            "hud" -> setHud(on); "auto" -> setAuto(on); "fling" -> setFling(on); "pen" -> setPen(on); "presence" -> setPresence(on)
+            "clap" -> if (!setClap(on)) { problem = clapMsg; return }
+        }
+        prefs.remember(page, on)
+    }
+
+    fun isOn(page: String) = when (page) { "hud" -> hudOn; "auto" -> autoOn; "fling" -> flingOn; "pen" -> penOn; "clap" -> clapOn; "presence" -> presenceOn; else -> false }
 
     /** 켜진 기능에 맞게 센서를 다시 켠다. */
     fun applySensors() {
@@ -149,12 +188,12 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     fun setAuto(on: Boolean) { autoOn = on; if (!on) { locked = false; mode = FxMode.UNKNOWN; ctxEngine.reset() }; applySensors() }
     fun setFling(on: Boolean) {
         flingOn = on; fling.reset(); pendingSend = null; flingCountdown = null; pulled = null
-        fling.thresholdMs2 = when (prefs.flingSens) { 1 -> 12f; 3 -> 7f; else -> 9f }
-        flingMsg = if (on) "폰 윗면이 노트북을 향하게 들고, 가만히 있다가 휙 밀거나 당기세요." else ""
+        fling.thresholdMs2 = when (prefs.flingSens) { 1 -> 11f; 3 -> 5.5f; else -> 7.5f }
+        flingMsg = if (on) "켜졌어요. 폰 윗면이 노트북을 향하게 들고, 잠깐 가만히 있다가 앞으로 휙 = 보내기, 몸 쪽으로 휙 = 가져오기. 잘 안 되면 아래 단추를 누르세요." else ""
         applySensors()
     }
     fun setPen(on: Boolean) {
-        penOn = on; penView.abort(); collector.clear(); penMsg = if (on) "" else ""
+        penOn = on; penView.abort(); collector.clear(); penMsg = ""
         if (on) keys.ensure() else keys.stop()
         applySensors()
     }
@@ -201,29 +240,32 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
         if (!canSend()) { penView.abort(); penMsg = sendBlockedWhy(); return }
         val dt = if (lastGyroT == 0L) 0f else (t - lastGyroT) / 1000f
         lastGyroT = t
-        val (dx, dy) = AirMouseMath.delta(gx, gy, gz, 0, dt, 1.0f)
+        // 폰을 눕혀 겨누면 좌우는 z 축, 세워 들면 y 축 회전이다: 더 큰 쪽을 쓴다.
+        val (dx, dy) = AirMouseMath.delta(gx, gy, if (kotlin.math.abs(gy) > kotlin.math.abs(gz)) gy else gz, 0, dt, 1.0f)
         penView.feed(dx, dy)
     }
 
     private fun onModeChanged(m: FxMode) {
+        val previous = mode
         mode = m; modeInfo = m.suggest
         buzz(act, if (m == FxMode.POCKET) 120 else 30)
-        when (m) {
-            FxMode.POCKET -> { locked = true; penView.abort(); pendingSend = null; flingCountdown = null; presenceAsk = null }
-            FxMode.UPRIGHT -> { locked = false; if (!hudOn) setHud(true) }
-            FxMode.AIR -> { locked = false; if (!penOn) setPen(true) }
-            FxMode.FLAT -> { locked = false; if (prefs.autoOpenPad) openPad() }
-            else -> locked = false
-        }
+        locked = m == FxMode.POCKET
+        if (m == FxMode.POCKET) { penView.abort(); pendingSend = null; flingCountdown = null; presenceAsk = null }
+        // 화면을 바꾸는 것은 '눕히면 마우스' 하나뿐이다(다른 기능을 멋대로 켜지 않는다).
+        if (FxFlip.toPad(previous, m) && prefs.autoOpenPad) openPad()
     }
 
     private fun openPad() {
-        if (app.linkbridge.ui.busyNow()) return
+        if (app.linkbridge.ui.busyNow()) { problem = "화면 열기가 켜져 있어 핸드폰 마우스로 못 바꿨어요. 화면 열기를 끝낸 뒤 다시 눕혀 주세요."; return }
+        penView.abort(); keys.stop() // 그리던 획·입력 세션을 놓고 넘어간다
         val i = app.linkbridge.ui.DialMenuView.build(act, app.linkbridge.ui.RingCatalog.CLS_PAD, device) ?: return
-        act.startActivity(i)
+        act.startActivity(i.putExtra(EXTRA_AUTO_FLIP, true))
     }
 
-    // ───── 휙 보내기/당기기 ─────
+    // ───── 던져서 보내기/가져오기 ─────
+    /** 흔들지 않고 단추로 같은 동작을 한다. */
+    fun flingNow(push: Boolean) { if (canSend()) onFling(if (push) FxFlingKind.PUSH else FxFlingKind.PULL) else flingMsg = sendBlockedWhy() }
+
     private fun onFling(k: FxFlingKind) {
         buzz(act, 40)
         when (k) {
@@ -248,8 +290,7 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
         when (plan) {
             is FxFling.Plan.OpenUrl -> {
                 if (f == null || CmdMessages.FEATURE !in f) { flingMsg = "노트북 앱이 '명령 실행'을 지원하지 않거나 연결이 없어요."; return }
-                CmdClient.safeAction(device, "open_url", plan.url, "휙 보내기: 주소 열기")
-                flingMsg = "노트북에 보냈어요(노트북 앱의 '폰이 보낸 명령 실행' 허용이 필요해요)."
+                flingMsg = if (CmdClient.safeAction(device, "open_url", plan.url, "$TAG_FLING: 주소 열기")) "" else BUSY
             }
             is FxFling.Plan.ClipText -> {
                 if (f == null || QuickMessages.FEATURE_CLIP !in f) { flingMsg = "노트북 앱이 '글 보내기'를 지원하지 않거나 연결이 없어요."; return }
@@ -300,11 +341,16 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
             is FxGlyphMap.Act.Safe -> {
                 val f = LinkRuntime.peerFeatures(device)
                 if (f == null || CmdMessages.FEATURE !in f) { penMsg = "${g.label}: 노트북 앱이 '명령 실행'을 지원하지 않거나 연결이 없어요."; return }
-                CmdClient.safeAction(device, a.action, "", "허공 그리기: ${a.label}")
-                penMsg = "${g.label} → ${a.label}"
+                penMsg = if (CmdClient.safeAction(device, a.action, "", "$TAG_PEN: ${a.label}")) "${g.label} → ${a.label} 보냄(결과는 아래 줄)" else BUSY
             }
         }
         buzz(act, 40)
+    }
+
+    /** 그리지 않고 음량 올리기 한 번을 보내 본다(연결·허용 확인). */
+    fun testPen() {
+        if (!canSend()) { penMsg = sendBlockedWhy(); return }
+        penMsg = if (CmdClient.safeAction(device, "volume_up", "", "$TAG_PEN: 음량 올리기")) "시험: 음량 올리기 보냄(결과는 아래 줄)" else BUSY
     }
 
     fun toggleGlyph(g: FxGlyph) { val cur = prefs.penOff; prefs.penOff = if (g in cur) cur - g else cur + g }
@@ -319,9 +365,20 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
             buzz(act, 50)
             val f = LinkRuntime.peerFeatures(device)
             if (f == null || CmdMessages.FEATURE !in f) { clapMsg = "박수를 들었어요. 하지만 노트북 앱이 '명령 실행'을 지원하지 않거나 연결이 없어요."; return }
-            CmdClient.safeAction(device, a.safe, "", "박수 두 번: ${a.label}")
-            clapMsg = "박수 두 번 → ${a.label}"
+            clapMsg = if (CmdClient.safeAction(device, a.safe, "", "$TAG_CLAP: ${a.label}")) "박수 두 번 → ${a.label} 보냄(결과는 아래 줄)" else BUSY
+        } else if (clap.heard != lastHeard) {
+            lastHeard = clap.heard
+            if (lastHeard == 1) clapMsg = "박수 한 번 들었어요. 곧바로 한 번 더 치세요."
         }
+    }
+
+    private var lastHeard = 0
+
+    /** 박수를 치지 않고 같은 명령을 보내 본다(노트북 스위치가 맞는지 확인). */
+    fun testClap() {
+        if (!canSend()) { clapMsg = sendBlockedWhy(); return }
+        val a = clapAction()
+        clapMsg = if (CmdClient.safeAction(device, a.safe, "", "$TAG_CLAP: ${a.label}")) "시험: ${a.label} 보냄(결과는 아래 줄)" else BUSY
     }
 
     fun cycleClapAction() { prefs.clapAction = FxClapAction.values()[prefs.clapAction.coerceIn(0, 1)].next().ordinal }
@@ -332,10 +389,11 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
     fun onFaces(faces: Int) {
         if (!presenceOn) return
         val t = SystemClock.elapsedRealtime()
+        if (faces > 0) goneSince = 0L else if (goneSince == 0L) goneSince = t
         when (presence.feed(t, faces)) {
             FxPresenceEngine.Event.SUGGEST_LOCK -> { presenceAsk = 10; presenceDeadline = t + 10_000; presenceMsg = "자리를 비우신 것 같아요."; buzz(act, 60) }
             FxPresenceEngine.Event.RETURNED -> { presenceAsk = null; presenceMsg = "돌아오셨네요." }
-            null -> if (presenceAsk == null) presenceMsg = if (faces > 0) "얼굴이 보여요 (앉아 계심)" else if (presence.state == FxPresenceEngine.State.AWAY) "자리를 비운 상태예요" else "얼굴을 찾는 중…"
+            null -> if (presenceAsk == null) presenceMsg = if (faces > 0) "얼굴이 보여요 (앉아 계심)" else if (presence.state == FxPresenceEngine.State.AWAY) "자리를 비운 상태예요" else if (presence.state == FxPresenceEngine.State.PRESENT) "얼굴이 안 보여요 ${(t - goneSince) / 1000}초 (20초가 되면 물어요)" else "얼굴을 찾는 중… 앞 카메라가 얼굴을 보게 폰을 세워 주세요"
         }
     }
 
@@ -353,8 +411,7 @@ class FxController(private val act: Activity, val device: String, val prefs: FxP
         if (!canSend()) { presenceMsg = sendBlockedWhy(); return }
         val f = LinkRuntime.peerFeatures(device)
         if (f == null || CmdMessages.FEATURE !in f) { presenceMsg = "노트북 앱이 '명령 실행'을 지원하지 않거나 연결이 없어요."; return }
-        CmdClient.safeAction(device, "lock", "", "자리 지킴이: 노트북 잠그기")
-        presenceMsg = "노트북을 잠그라고 보냈어요."
+        presenceMsg = if (CmdClient.safeAction(device, "lock", "", "$TAG_PRESENCE: 노트북 잠그기")) "잠금 요청을 보냄(실행됐는지는 아래 줄)." else BUSY
     }
     fun dismissAsk() { presenceAsk = null }
 

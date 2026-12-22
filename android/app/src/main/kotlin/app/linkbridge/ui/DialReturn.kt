@@ -25,9 +25,9 @@ object DialReturn {
         return show
     }
 
-    /** 화면 보기 세션을 쓰는 화면으로 가는 경우는 돌아오지 않는다(오가기 방지). */
+    /** 핸드폰 마우스·노트북 화면으로 가는 경우는 돌아오지 않는다(오가기 방지). */
     fun comeBackAfter(destClass: String): Boolean =
-        destClass != RingCatalog.CLS_PAD && destClass != RingCatalog.CLS_VIEW && destClass != RingCatalog.CLS_HOLO
+        destClass != RingCatalog.CLS_PAD && destClass != RingCatalog.CLS_VIEW
 
     /** 돌아갈 화면 이름만 있으면 돌아간다: 끝나는 중(뒤로 가기·finish)이고 표시가 있을 때만. 회전 같은 재생성은 제외. */
     fun shouldReturn(finishing: Boolean, returnClass: String?, returnDevice: String?): Boolean =

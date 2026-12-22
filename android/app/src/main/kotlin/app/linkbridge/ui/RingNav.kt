@@ -73,6 +73,9 @@ class RingNav(private val restoreWindowMs: Long = RESTORE_MS) {
     }
 
     companion object {
+        /** 링 [index] 칸을 눌렀을 때의 항목: 항상 지금 목록에서 읽는다(만들 때의 것을 붙잡으면 켠 뒤에도 '꺼져 있어요'가 남는다). */
+        fun current(items: List<DialAction>, index: Int): DialAction? = items.getOrNull(index)
+
         const val ROOT = "<root>"
         /** 이 시간 안에 다시 열면 직전 묶음으로 돌아온다. */
         const val RESTORE_MS = 20_000L

@@ -37,7 +37,7 @@ import app.linkbridge.core.Json
 
 /**
  * 미래 터치 모드(핸드폰 마우스 화면 위): 판단은 lbcore 의 [FtEngine] 이 하고, 여기서는 센서·카메라·화면 효과·진동만 잇는다.
- * 기본 꺼짐. 켜면 항상 **잠금**으로 시작하고, 잠긴 동안은 터치패드도 멈춘다(주머니 속 오작동 방지). 센서·카메라는 잠금이 풀린 동안만 켠다.
+ * 기본 꺼짐. 사용자가 켜면 잠금을 풀고 시작한다(가림·방치·화면 이탈 때만 잠근다). 잠겨도 손가락 터치패드는 그대로 쓸 수 있다. 센서·카메라는 잠금이 풀린 동안만 켠다.
  * 화면을 떠나면(onPause/onStop/창 포커스 잃음) 잠그고 센서·카메라를 모두 푼다.
  */
 class FutureTouch(
@@ -77,6 +77,7 @@ class FutureTouch(
     /** 커서 소유자 연결(핸드폰 마우스 화면이 넣어 준다). 카메라 허공 포인터·기울기 커서가 켜질 때 서로 배제한다. */
     var hub: app.linkbridge.ui.future.PointerHub? = null
     private var focused = true
+    private var relockOnReturn = false
     /** 우리 안내창·권한창이 떠 있는 동안은 창 포커스를 잃어도 잠그지 않는다(센서만 잠시 푼다). */
     private var ownDialog = false
     var hapticOn = true
@@ -156,16 +157,9 @@ class FutureTouch(
             textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; visibility = View.GONE
             setPadding(dp(18f).toInt(), dp(10f).toInt(), dp(18f).toInt(), dp(10f).toInt())
             setBackgroundColor(0xCC8E0000.toInt()); minimumHeight = dp(48f).toInt()
-            text = "잠김 · 여기를 길게 눌러 해제 (또는 두 손가락 길게)"
-            contentDescription = "미래 터치 잠김. 길게 누르면 잠금이 풀려요"
-            var unlock: Runnable? = null
-            setOnTouchListener { v, e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { unlock = Runnable { apply(engine.unlock(SystemClock.uptimeMillis())) }; main.postDelayed(unlock!!, 700); v.alpha = 0.6f }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { unlock?.let { main.removeCallbacks(it) }; v.alpha = 1f }
-                }
-                true
-            }
+            text = "잠겨 있어요 · 여기를 눌러 풀기"
+            contentDescription = "미래 터치 잠김. 누르면 잠금이 풀려요"
+            setOnClickListener { apply(engine.unlock(SystemClock.uptimeMillis())) }
         }
         (hand ?: makeHand()).attach(root)
         root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(64f).toInt() }) // 우상단(또는 좌상단) [⌖ 가운데][✕ 종료] 줄 아래에 둬서 가리지 않게
@@ -195,12 +189,31 @@ class FutureTouch(
         updateUi()
     }
 
+    /** 사용자가 어떤 기능(가리키기·음성·카메라·발표)을 직접 눌렀다: 미래 터치를 켜고 잠금을 푼다(따로 두 번 더 누르지 않게). */
+    fun ready() {
+        if (!engine.enabled) setEnabled(true)
+        if (engine.locked) apply(engine.unlock(SystemClock.uptimeMillis()))
+    }
+
+    /** 켜 두었던 것을 핸드폰 마우스 화면에 다시 들어왔을 때 되살린다. 카메라는 권한이 이미 있을 때만(화면 아래에 켜짐 표시가 뜬다). */
+    fun restore() {
+        if (!prefs.getBoolean("ft_on", false)) return
+        ready()
+        if (prefs.getBoolean("ft_cam_on", false) && !camWanted && cameraSupported && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            camWanted = true; hub?.claim(app.linkbridge.core.PointerKind.HAND); updateCamera(); onChanged()
+        }
+    }
+
+    /** 권한창이 떠 있는 동안은 잠그지 않는다. [onPermissionResult] 가 푼다. */
+    fun holdForDialog() { ownDialog = true }
+
     fun setEnabled(on: Boolean) {
         if (on == engine.enabled) return
+        prefs.edit().putBoolean("ft_on", on).apply()
         if (!on) { setCamera(false); legend.visibility = View.GONE; overlay.clear() }
         apply(engine.setEnabled(on, SystemClock.uptimeMillis()))
         syncTiltOwner()
-        if (on) { main.removeCallbacks(tickRun); main.postDelayed(tickRun, 5000); showLegend() } else main.removeCallbacks(tickRun)
+        if (on) { main.removeCallbacks(tickRun); main.postDelayed(tickRun, 5000); overlay.showLabel("미래 터치 켜짐 · 제스처 설명은 링 > 미래 제스처 > [제스처 도움말]") } else main.removeCallbacks(tickRun)
         updateUi(); onChanged()
     }
 
@@ -306,7 +319,11 @@ class FutureTouch(
     override fun onSensorChanged(e: SensorEvent) {
         if (!sensing) return
         when (e.sensor.type) {
-            Sensor.TYPE_ACCELEROMETER -> if (e.values.size >= 3) apply(engine.onAccel(e.timestamp / 1_000_000, e.values[0], e.values[1], e.values[2], rotation()))
+            Sensor.TYPE_ACCELEROMETER -> if (e.values.size >= 3) {
+                val outs = engine.onAccel(e.timestamp / 1_000_000, e.values[0], e.values[1], e.values[2], rotation())
+                if (outs.any { it is FtOut.Send }) engine.keepAlive(SystemClock.uptimeMillis()) // 기울기로 쓰는 중에는 1분 자동 잠금이 걸리지 않게
+                apply(outs)
+            }
             Sensor.TYPE_PROXIMITY -> if (e.values.isNotEmpty() && FtProximity.near(e.values[0], e.sensor.maximumRange)) apply(engine.onProximity(true))
         }
     }
@@ -315,24 +332,27 @@ class FutureTouch(
 
     // ── 카메라(간이 손 움직임) ──
     fun setCamera(on: Boolean) {
-        if (!on) { camWanted = false; hub?.release(app.linkbridge.core.PointerKind.HAND); cam?.stop(); hand?.stop(); updateUi(); onChanged(); return }
-        if (!engine.enabled || camWanted) return
+        if (!on) { if (engine.enabled) prefs.edit().putBoolean("ft_cam_on", false).apply(); camWanted = false; hub?.release(app.linkbridge.core.PointerKind.HAND); cam?.stop(); hand?.stop(); updateUi(); onChanged(); return }
+        if (camWanted) { ready(); updateCamera(); onChanged(); return } // 잠긴 뒤 다시 눌러도 아무 일 없던 것
         if (!cameraSupported) { Toast.makeText(act, "이 폰에서 쓸 수 있는 카메라가 없어요", Toast.LENGTH_LONG).show(); return }
+        val start = {
+            camWanted = true; lastCamError = null
+            ready(); prefs.edit().putBoolean("ft_cam_on", true).apply()
+            hub?.claim(app.linkbridge.core.PointerKind.HAND) // 지휘봉·기울기 커서·공중 마우스가 켜져 있으면 끄고 카메라가 커서를 쥔다
+            if (act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { ownDialog = false; updateCamera() }
+            else { ownDialog = true; act.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA) } // 권한창이 닫힐 때 onPermissionResult 가 ownDialog 를 푼다
+            onChanged()
+        }
+        if (prefs.getBoolean("ft_cam_explained", false)) { start(); return }
         AlertDialog.Builder(act)
             .setTitle("카메라 손짓 리모컨")
-            .setMessage("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 허공에서 노트북을 조종해요.\n\n• 검지만 펴고 움직이면 커서가 따라가요(손이 화면 밖이면 멈춰요)\n• 엄지-검지 집기 = 클릭, 집은 채 움직이면 끌기, 엄지-중지 = 오른쪽 클릭\n• 주먹을 쥐고 위아래 = 스크롤, 두 손을 벌리고/모으면 확대/축소, 손바닥을 빠르게 좌우로 = 뒤로/앞으로\n• 손바닥을 0.8초 펴면 일시정지(다시 펴면 재개). 손이 사라지면 눌린 버튼은 자동으로 놓아요\n• 영상은 저장·전송하지 않고 화면에는 손 골격만 그려요. 켜 있는 동안 배터리를 더 쓰고 아래에 빨간 표시가 떠요(손이 안 보이면 분석을 줄여요)\n• 손이 3초 동안 안 보이면 자동으로 잠겨요(손이 한 번 보인 뒤부터, 설정에서 끌 수 있어요)\n• 지휘봉·기울기 커서·공중 마우스와는 동시에 못 써요: 하나를 켜면 먼저 켠 것이 꺼져요\n• [켜기]를 누르면 잠금도 풀려요. 이 화면을 나가거나 잠기면 자동으로 꺼져요\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 방향 모드로 바뀌고 그렇게 표시해요")
-            .setPositiveButton("켜기") { _, _ ->
-                camWanted = true; lastCamError = null
-                hub?.claim(app.linkbridge.core.PointerKind.HAND) // 지휘봉·기울기 커서·공중 마우스가 켜져 있으면 끄고 카메라가 커서를 쥔다
-                if (engine.enabled && engine.locked) apply(engine.unlock(SystemClock.uptimeMillis())) // 안내에서 [켜기]를 눌렀으므로 잠금도 푼다(카메라는 잠금 중엔 안 돎)
-                if (act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { ownDialog = false; updateCamera() }
-                else act.requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA) // 권한창이 닫힐 때 onPermissionResult 가 ownDialog 를 푼다
-                onChanged()
-            }
+            .setMessage("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 허공에서 노트북을 조종해요.\n\n• 검지만 펴고 움직이면 커서가 따라가요(손이 화면 밖이면 멈춰요)\n• 엄지-검지 집기 = 클릭, 집은 채 움직이면 끌기, 엄지-중지 = 오른쪽 클릭\n• 주먹을 쥐고 위아래 = 스크롤, 두 손을 벌리고/모으면 확대/축소, 손바닥을 빠르게 좌우로 = 뒤로/앞으로\n• 손바닥을 0.8초 펴면 일시정지(다시 펴면 재개). 손이 사라지면 눌린 버튼은 자동으로 놓아요\n• 영상은 저장·전송하지 않고 화면에는 손 골격만 그려요. 켜 있는 동안 배터리를 더 쓰고 아래에 빨간 표시가 떠요(손이 안 보이면 분석을 줄여요)\n• 손이 안 보일 때 자동으로 잠그려면 [허공 포인터 설정]에서 켜세요(기본 꺼짐)\n• 지휘봉·기울기 커서·공중 마우스와는 동시에 못 써요: 하나를 켜면 먼저 켠 것이 꺼져요\n• [켜기]를 누르면 잠금도 풀려요. 이 화면을 나가거나 잠기면 자동으로 꺼져요\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 방향 모드로 바뀌고 그렇게 표시해요")
+            .setPositiveButton("켜기") { _, _ -> prefs.edit().putBoolean("ft_cam_explained", true).apply(); start() }
             .setNegativeButton("취소", null).setOnDismissListener { if (!camWanted) ownDialog = false }.also { ownDialog = true }.show()
     }
 
     fun onPermissionResult(code: Int, granted: Boolean) {
+        if (code == app.linkbridge.ui.future.JarvisVoice.REQ_MIC) { ownDialog = false; return }
         if (code != REQ_CAMERA) return
         ownDialog = false
         if (granted) updateCamera() else { camWanted = false; hub?.release(app.linkbridge.core.PointerKind.HAND); lastCamError = app.linkbridge.ui.future.AirFail.PERMISSION.msg; showPermissionDenied() }
@@ -347,7 +367,7 @@ class FutureTouch(
             cam?.takeIf { it.running }?.stop()
             val h = hand ?: makeHand()
             if (!h.running) h.start()
-            if (!calibAsked && !app.linkbridge.ui.future.AirPrefs.calibrated(prefs)) { calibAsked = true; main.postDelayed({ if (h.running && !ownDialog) airSetup.showCalibration() }, 1500) } // 첫 사용: 3단계 보정
+            if (!calibAsked && !app.linkbridge.ui.future.AirPrefs.calibrated(prefs)) { calibAsked = true; overlay.showLabel("손을 카메라에 보여 주세요 · 잘 안 맞으면 링 > 미래 허공·음성 > 설정에서 보정") }
         } else {
             hand?.stop()
             val c = cam ?: makeCam()
@@ -359,7 +379,9 @@ class FutureTouch(
     /** 앞에 있을 때만 true. 잃으면 잠그고 센서·카메라를 푼다(전화·알림창·홈). */
     fun onFocus(has: Boolean) {
         focused = has
-        if (!has && !ownDialog) { apply(engine.suspend("화면을 떠나서")); overlay.clear() }
+        if (!has && !ownDialog) { if (engine.enabled && !engine.locked) relockOnReturn = true; apply(engine.suspend("화면을 떠나서")); overlay.clear() }
+        // 알림창·다른 창에서 돌아오면 다시 풀어 둔다(가려서·한동안 안 써서 잠긴 것은 그대로).
+        if (has && relockOnReturn) { relockOnReturn = false; apply(engine.unlock(SystemClock.uptimeMillis())) }
         updateSensors(); updateCamera()
     }
 

@@ -14,7 +14,7 @@ class UxFixTest {
     @Test fun `링 이동 뒤 되돌아오기는 세션 화면으로 갈 때만 빼고 표시한다`() {
         assertFalse(DialReturn.comeBackAfter(RingCatalog.CLS_PAD))
         assertFalse(DialReturn.comeBackAfter(RingCatalog.CLS_VIEW))
-        assertFalse(DialReturn.comeBackAfter(RingCatalog.CLS_HOLO))
+        assertTrue(DialReturn.comeBackAfter(RingCatalog.CLS_HOLO)) // 창 카드·확대에서 뒤로 나오면 돌아온다
         for (c in listOf(RingCatalog.CLS_LAYOUT, RingCatalog.CLS_WINDOWS, RingCatalog.CLS_WEB, RingCatalog.CLS_CMD)) assertTrue(DialReturn.comeBackAfter(c), c)
     }
 
@@ -59,20 +59,17 @@ class UxFixTest {
         assertEquals(1, opened)
     }
 
-    @Test fun `미래 터치가 꺼져도 제스처 묶음 항목은 사라지지 않고 회색이며 세부 설정은 열린다`() {
-        val r = ring(RingMode.PAD, object : RingHost { override fun futureOn() = false })
-        val g = leaves(listOf(r.first { it.id == "g_future" }))
-        for (id in listOf("ft_sens", "ft_tilt", "ft_shake", "ft_swipe", "ft_legend")) {
-            val a = g.first { it.id == id }
-            assertTrue(a is DialAction.Disabled && a.reason == RingCatalog.WHY_FUTURE_OFF, id)
-        }
-        assertTrue(g.first { it.id == "ft_more" } is DialAction.Run)
+    @Test fun `미래 터치가 꺼져도 제스처 묶음 항목은 회색으로 잠기지 않는다`() {
+        val h = object : RingHost { override fun futureOn() = false }
+        val g = ring(RingMode.PAD, h).first { it.id == "g_future" } as DialAction.Group
+        val kids = g.children()
+        for (id in listOf("ft_sens", "ft_tilt", "ft_shake", "ft_swipe", "ft_legend", "ft_more")) assertTrue(kids.first { it.id == id } !is DialAction.Disabled, id)
     }
 
     @Test fun `홀로그램 줄은 화면 열기 중 확대 스캔이 막히는 이유를 미리 보인다`() {
         val holo = ControlTools.ALL.first { it.id == "holo" }
         val s = ControlTools.status(holo, true)
-        assertTrue(s is ControlTools.Status.GoHere && s.label.contains("확대 스캔"))
+        assertTrue(s is ControlTools.Status.GoHere && s.label.contains("확대 보기"))
     }
 
     @Test fun `설정 화면 값 요약`() {

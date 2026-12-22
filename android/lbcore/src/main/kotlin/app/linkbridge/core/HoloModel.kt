@@ -166,6 +166,14 @@ object HoloModel {
         }
     }
 
+    /** 창을 [side] 로 보낼 자리. 그쪽에 모니터가 있으면 거기 가득, 없으면(1대 포함) 지금 모니터의 왼쪽/오른쪽 절반([side] 가 없으면 가득). */
+    fun placeFor(mons: List<LayoutMessages.Monitor>, b: WinBox, side: AirSide?): Pair<LayoutMessages.Monitor, Cell>? {
+        val full = Cell(0, 0, 10000, 10000)
+        monitorFor(mons, b, side)?.let { return it to full }
+        val cur = monitorOf(mons, b) ?: mons.firstOrNull() ?: return null
+        return cur to when (side) { AirSide.LEFT -> Cell(0, 0, 5000, 10000); AirSide.RIGHT -> Cell(5000, 0, 5000, 10000); null -> full }
+    }
+
     /** 이 노트북이 창 위치를 알려 주는가(창 위치를 쓰는 기능의 가드). */
     fun hasRects(reply: LayoutMessages.ListReply?): Boolean = reply != null && reply.screen != null && reply.windows.any { it.rect != null }
 }

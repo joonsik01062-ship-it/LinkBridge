@@ -32,6 +32,8 @@ class HoloCardsView(ctx: Context) : View(ctx) {
         fun onThrow(card: Card, up: Boolean)
         fun onPinchOut(card: Card)
         fun onSelected(card: Card?)
+        /** 위아래로 끌었지만 던지기로 치기에는 약했다. */
+        fun onWeakThrow() {}
     }
 
     var callback: Callback? = null
@@ -55,7 +57,7 @@ class HoloCardsView(ctx: Context) : View(ctx) {
     private var vt: VelocityTracker? = null
     private var pinch0 = 0f; private var pinchFired = false
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
-    private val minSpeed = 1400f * d; private val minDist = 90f * d
+    private val minSpeed = 650f * d; private val minDist = 60f * d
 
     // 던지기 애니메이션
     private var flyDir = 0; private var flyT = 0L; private var flyCard = -1
@@ -146,11 +148,12 @@ class HoloCardsView(ctx: Context) : View(ctx) {
                         if (t != HoloModel.Throw.NONE) {
                             flyDir = if (t == HoloModel.Throw.UP) -1 else 1; flyT = SystemClock.uptimeMillis(); flyCard = target
                             callback?.onThrow(cards[target], t == HoloModel.Throw.UP)
-                        } else dragY = 0f
+                        } else { dragY = 0f; callback?.onWeakThrow() }
                     }
                     M.NONE -> { // 탭: 옆 카드를 눌렀으면 그 카드를 가운데로
                         val dx = e.x - width / 2f
                         if (abs(dx) > cardW() * 0.5f) select(target + if (dx > 0) 1 else -1)
+                        else if (abs(e.y - height * 0.46f) < cardH() / 2f) selected?.let { callback?.onThrow(it, true) } // 가운데 카드 누르기 = 앞으로
                     }
                     M.PINCH -> {}
                 }
