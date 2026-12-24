@@ -3,6 +3,8 @@
 //! - 눌린 버튼(`l`·`r`·`m`)과 눌린 키(vk)를 기억해, 연결이 끊기거나 세션이 끝날 때 전부 놓는다(버튼·키가 눌린 채 남지 않게).
 //! - SendInput 실패와 앞 창의 관리자 권한(UIPI)을 모아, 3번 연속일 때만 '입력이 막혔다'고 알린다.
 
+use std::collections::VecDeque;
+
 /// 놓아야 할 입력 하나.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
@@ -26,6 +28,10 @@ pub struct InputTracker {
     fail_streak: u32,
     elevated_streak: u32,
     last_note_ms: u64,
+    /// 커서가 안 가고 앞 창에 입력이 닿지 않는 일이 잇단 수.
+    stuck_streak: u32,
+    /// 막는 창이 금융 보안 프로그램이면 그 안내 코드.
+    security: Option<&'static str>,
 }
 
 impl InputTracker {
@@ -57,6 +63,11 @@ impl InputTracker {
     /// 왼쪽 버튼이 눌려 있나(끌기 중).
     pub fn left_down(&self) -> bool {
         self.left
+    }
+
+    /// 그 키가 눌려 있나.
+    pub fn key_held(&self, vk: u16) -> bool {
+        self.keys.contains(&vk)
     }
 
     /// 눌린 것이 하나라도 있나.
@@ -113,12 +124,29 @@ impl InputTracker {
         }
     }
 
+    /// 커서를 옮긴 결과: `blocked` = 안 갔고 앞 창이 우리 입력을 받지 않는 창. 갔으면 연속을 끊는다.
+    pub fn note_reach(&mut self, blocked: bool, now_ms: u64) {
+        self.last_note_ms = now_ms;
+        self.stuck_streak = if blocked {
+            self.stuck_streak.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// 막는 창이 금융 보안 프로그램인가(`"ahnlab"`·`"security"`, 아니면 `None`).
+    pub fn note_security(&mut self, code: Option<&'static str>) {
+        self.security = code;
+    }
+
     /// 지금 입력이 막혀 있나: `"elevated"`(앞 창이 관리자 권한) 또는 `"failed"`(SendInput 실패: 잠금 화면 등). 막히지 않았으면 `None`.
     pub fn blocked(&self, now_ms: u64) -> Option<&'static str> {
         if now_ms.saturating_sub(self.last_note_ms) > BLOCK_TTL_MS {
             return None;
         }
-        if self.elevated_streak >= BLOCK_STREAK {
+        if self.stuck_streak >= 1 && self.security.is_some() {
+            self.security
+        } else if self.elevated_streak >= BLOCK_STREAK || self.stuck_streak >= 2 {
             Some("elevated")
         } else if self.fail_streak >= BLOCK_STREAK {
             Some("failed")
@@ -170,6 +198,7 @@ pub fn refresh_mon(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontWindow {
     pub exe: Option<String>,
+    pub class: Option<String>,
     pub minimized: bool,
 }
 
@@ -217,7 +246,16 @@ pub struct InputDiag {
     unstick_refused: u64,
     /// 마지막으로 확인한 앞 창이 관리자 권한인가(그러면 SendInput 은 성공처럼 보여도 버려진다).
     elevated: bool,
+    /// 입력이 안 됐던 때의 최근 기록(자가 진단 글에 싣는다): (시각, 무엇, 상태, 관리자 권한 창이었나).
+    history: VecDeque<(u64, String, InputContext, bool)>,
+    /// 마지막 '막힘 풀기' 결과.
+    escape: Option<String>,
+    /// 최근 2분 이력.
+    pub timeline: crate::timeline::Timeline,
 }
+
+/// 남기는 실패 기록 수.
+const HISTORY: usize = 8;
 
 /// 조작하던 때의 상태를 다시 찍는 최소 간격(ms).
 pub const CTX_GAP_MS: u64 = 200;
@@ -234,6 +272,9 @@ impl InputDiag {
             unstick_tries: 0,
             unstick_refused: 0,
             elevated: false,
+            history: VecDeque::new(),
+            escape: None,
+            timeline: crate::timeline::Timeline::new(),
         }
     }
 
@@ -300,7 +341,58 @@ impl InputDiag {
     }
 
     pub fn failed(&mut self, what: &'static str, ctx: InputContext, now_ms: u64) {
+        self.timeline.stuck(now_ms);
+        self.remember(what, ctx.clone(), now_ms);
         self.problem = Some((now_ms, what, ctx));
+    }
+
+    pub fn escaped(&mut self, line: String) {
+        self.escape = Some(line);
+    }
+
+    pub fn take_escape(&mut self) -> Option<String> {
+        self.escape.take()
+    }
+
+    /// 같은 일이 2초 안에 거듭되면 하나만 남긴다.
+    pub fn remember(&mut self, what: impl Into<String>, ctx: InputContext, now_ms: u64) {
+        let what = what.into();
+        let admin = self.elevated;
+        if self.history.back().is_some_and(|(t, w, c, a)| {
+            now_ms.saturating_sub(*t) < 2000 && *w == what && c.window == ctx.window && *a == admin
+        }) {
+            return;
+        }
+        if self.history.len() >= HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back((now_ms, what, ctx, admin));
+    }
+
+    /// 최근 실패 기록(오래된 것부터)과, 그중 관리자 권한 앞 창이 있었는지.
+    pub fn history(&self, now_ms: u64) -> (Vec<String>, bool) {
+        let lines = self
+            .history
+            .iter()
+            .map(|(t, what, ctx, admin)| {
+                format!(
+                    "{}초 전: {what} · {}{}{}",
+                    now_ms.saturating_sub(*t) / 1000,
+                    front_text(ctx),
+                    ctx.window
+                        .as_ref()
+                        .and_then(|w| w.class.as_deref())
+                        .map(|c| format!(" · 종류 {c}"))
+                        .unwrap_or_default(),
+                    if *admin {
+                        " · 관리자 권한 창"
+                    } else {
+                        ""
+                    }
+                )
+            })
+            .collect();
+        (lines, self.history.iter().any(|h| h.3))
     }
 
     pub fn line(&self, now_ms: u64) -> String {
@@ -546,6 +638,7 @@ mod tests {
                 cursor: None,
                 window: Some(FrontWindow {
                     exe: Some("chrome.exe".into()),
+                    class: None,
                     minimized: true,
                 }),
             },
@@ -569,10 +662,45 @@ mod tests {
             100,
         );
         assert!(!d.ctx_due(150) && d.ctx_due(100 + CTX_GAP_MS));
+        // 자가 진단에 싣는 최근 실패 기록: 잇단 같은 일은 한 줄, 관리자 권한 창이었는지 함께.
+        let ctx = InputContext {
+            cursor: None,
+            window: None,
+        };
+        d.remember("x", ctx.clone(), 10_000);
+        d.remember("x", ctx.clone(), 10_500);
+        let (lines, admin) = d.history(20_000);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(admin && lines[1].starts_with("10초 전: x"), "{lines:?}");
+        for i in 0..20u64 {
+            d.remember("y", ctx.clone(), 30_000 + i * 3_000);
+        }
+        assert_eq!(d.history(100_000).0.len(), 8);
         let t = d.detail();
         assert!(t.contains("성공 1 · 실패 1") && t.contains("10,20") && t.contains("Default"));
         assert!(!cursor_arrived(None, (0, 0)));
         assert!(cursor_arrived(Some((10, 10)), (12, 8)));
         assert!(!cursor_arrived(Some((10, 10)), (100, 10)));
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::*;
+
+    #[test]
+    fn two_unreachable_moves_tell_the_phone_and_one_arrival_clears() {
+        let mut t = InputTracker::new();
+        t.note_reach(true, 10);
+        assert_eq!(t.blocked(10), None);
+        t.note_reach(true, 20);
+        // 앞 창 권한을 못 읽어 `note_foreground(None)` 이 와도 유지된다.
+        t.note_foreground(None, 30);
+        assert_eq!(t.blocked(30), Some("elevated"));
+        t.note_reach(false, 40);
+        assert_eq!(t.blocked(40), None);
+        t.note_security(Some("ahnlab"));
+        t.note_reach(true, 50);
+        assert_eq!(t.blocked(50), Some("ahnlab"));
     }
 }

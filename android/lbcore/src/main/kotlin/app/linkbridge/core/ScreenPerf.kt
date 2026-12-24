@@ -39,13 +39,18 @@ object ScreenPerf {
     object BlockNotice {
         const val ELEVATED = "elevated"
         const val FAILED = "failed"
+        /** 노트북의 금융 보안 프로그램이 원격 입력을 막는다. */
+        const val AHNLAB = "ahnlab"
+        const val SECURITY = "security"
         /** 같은 이유의 안내는 이 시간(ms)에 한 번만. */
         const val REPEAT_MS = 30_000L
 
-        fun known(v: String?): String? = v?.takeIf { it == ELEVATED || it == FAILED }
+        fun known(v: String?): String? = v?.takeIf { it == ELEVATED || it == FAILED || it == AHNLAB || it == SECURITY }
 
         fun message(reason: String): String? = when (reason) {
             ELEVATED -> "앞 창이 관리자 권한이라 조종이 안 돼요. 그 창을 일반 권한으로 열거나 노트북에서 직접 조작하세요"
+            AHNLAB -> "AhnLab Safe Transaction 이 원격 입력을 막고 있어요. 쓰지 않을 때는 노트북에서 그 프로그램을 종료/삭제하세요(은행 사이트에서 다시 설치돼요)"
+            SECURITY -> "노트북의 보안 프로그램이 원격 입력을 막고 있어요. 쓰지 않을 때는 그 프로그램을 종료하세요"
             FAILED -> "노트북 잠금 해제 필요: 지금은 노트북이 조종을 받지 못해요"
             else -> null
         }
