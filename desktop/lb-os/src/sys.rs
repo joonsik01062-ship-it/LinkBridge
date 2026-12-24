@@ -283,6 +283,9 @@ mod imp {
     }
 
     pub fn close_process_windows(pid: u32) -> usize {
+        if crate::winfo::beyond_user(pid) {
+            return 0;
+        }
         let mut c = Closer { pid, n: 0 };
         // SAFETY: `Closer`는 이 함수가 끝날 때까지 살아 있고, EnumWindows는 콜백을 동기로만 부른다.
         unsafe {
@@ -292,6 +295,9 @@ mod imp {
     }
 
     pub fn terminate_process(pid: u32) -> bool {
+        if crate::winfo::beyond_user(pid) {
+            return false;
+        }
         // SAFETY: 연 핸들은 반드시 닫는다.
         unsafe {
             let h = OpenProcess(PROCESS_TERMINATE, 0, pid);

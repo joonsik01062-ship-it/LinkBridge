@@ -22,15 +22,15 @@ pub struct BatchC {
 struct OsFind;
 impl FindBackend for OsFind {
     fn open_path(&self, p: &Path) -> bool {
-        // 셸을 거치지 않고 인자로만 넘긴다(경로의 특수 문자가 명령으로 해석되지 않는다).
-        let r = if cfg!(windows) {
-            std::process::Command::new("explorer.exe").arg(p).spawn()
+        // 셸을 거치지 않고 인자로만 넘긴다(경로의 특수 문자가 명령으로 해석되지 않는다). 관리자 권한이면 낮춰서 연다.
+        let prog = if cfg!(windows) {
+            "explorer.exe"
         } else if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(p).spawn()
+            "open"
         } else {
-            std::process::Command::new("xdg-open").arg(p).spawn()
+            "xdg-open"
         };
-        r.is_ok()
+        lb_os::userproc::spawn_detached(prog, &[p])
     }
 }
 
@@ -99,6 +99,13 @@ impl ShareBackend for OsShare {
             dir.push(part);
         }
         std::fs::create_dir_all(&dir).map_err(|_| "폴더를 만들지 못했어요.".to_string())?;
+        // 받는 폴더 자체가 바로 가기(정션)면 아래 검사가 같은 곳을 가리켜 통과하므로 먼저 거절한다.
+        if save_root()
+            .and_then(|r| std::fs::symlink_metadata(r).ok())
+            .is_none_or(|m| m.file_type().is_symlink())
+        {
+            return Err("폴더를 쓸 수 없어요.".into());
+        }
         let real = std::fs::canonicalize(&dir).map_err(|_| "폴더를 열 수 없어요.".to_string())?;
         let base = std::fs::canonicalize(save_root().ok_or("폴더를 찾지 못했어요.")?)
             .map_err(|_| "폴더를 열 수 없어요.".to_string())?;

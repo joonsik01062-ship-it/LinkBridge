@@ -612,7 +612,13 @@ mod imp {
     pub fn close_window(id: u64) -> bool {
         let h = hwnd(id);
         // SAFETY: 창 번호만 넘긴다. 없는 창이면 먼저 걸러 낸다.
-        unsafe { IsWindow(h) != 0 && PostMessageW(h, WM_CLOSE, 0, 0) != 0 }
+        unsafe {
+            let mut pid = 0u32;
+            IsWindow(h) != 0
+                && GetWindowThreadProcessId(h, &mut pid) != 0
+                && !crate::winfo::beyond_user(pid)
+                && PostMessageW(h, WM_CLOSE, 0, 0) != 0
+        }
     }
 
     /// 창을 최소화한다. 실패하면 `false`.

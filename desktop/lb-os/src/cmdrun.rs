@@ -362,6 +362,8 @@ pub fn volume(v: Vol) -> bool {
 
 /// 기본 브라우저로 주소를 연다. **셸을 거치지 않고** 주소를 인자 하나로만 넘긴다. 호출한 쪽이 `http(s)` 주소인지 먼저 검사해야 한다.
 pub fn open_url(url: &str) -> bool {
+    use crate::userproc::spawn_detached;
+    // 앱이 관리자 권한이어도 브라우저는 보통 권한으로 연다.
     #[cfg(windows)]
     {
         spawn_detached("rundll32", &["url.dll,FileProtocolHandler", url])
@@ -377,7 +379,7 @@ pub fn open_url(url: &str) -> bool {
 }
 
 /// 끝을 기다리지 않는 실행(끝난 자식은 따로 거둔다). 시작했으면 `true`.
-#[allow(dead_code)]
+#[cfg(target_os = "macos")]
 fn spawn_detached(program: &str, args: &[&str]) -> bool {
     let mut cmd = Command::new(program);
     cmd.args(args)

@@ -239,14 +239,15 @@ pub fn web_install_helper(app: tauri::State<PairApp>, browser: String) -> Result
 }
 
 fn open_folder(p: &std::path::Path) {
-    // 셸을 거치지 않고 인자로만 넘긴다.
-    let _ = if cfg!(windows) {
-        std::process::Command::new("explorer.exe").arg(p).spawn()
+    // 셸을 거치지 않고 인자로만 넘긴다. 관리자 권한이면 낮춰서 연다.
+    let prog = if cfg!(windows) {
+        "explorer.exe"
     } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open").arg(p).spawn()
+        "open"
     } else {
-        std::process::Command::new("xdg-open").arg(p).spawn()
+        "xdg-open"
     };
+    lb_os::userproc::spawn_detached(prog, &[p]);
 }
 
 #[tauri::command]

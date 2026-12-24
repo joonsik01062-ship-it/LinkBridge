@@ -116,20 +116,12 @@ impl MacroOs for OsMacro {
         if !p.is_absolute() || !p.is_file() {
             return Err("등록된 프로그램 파일을 찾지 못했어요.".into());
         }
-        // 인자 없이, 셸을 거치지 않고 실행한다.
-        std::process::Command::new(p)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|mut c| {
-                let _ = std::thread::Builder::new()
-                    .name("lb-macro-wait".into())
-                    .spawn(move || {
-                        let _ = c.wait();
-                    });
-            })
-            .map_err(|_| "프로그램을 실행하지 못했어요.".to_string())
+        // 인자 없이, 셸을 거치지 않고 실행한다. 앱이 관리자 권한이어도 등록 프로그램은 보통 권한으로 띄운다.
+        if lb_os::userproc::spawn_detached(p, &[] as &[&str]) {
+            Ok(())
+        } else {
+            Err("프로그램을 실행하지 못했어요.".to_string())
+        }
     }
     #[cfg(windows)]
     fn hotkey(&self, vks: &[u16]) -> bool {

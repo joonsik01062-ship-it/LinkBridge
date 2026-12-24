@@ -18,7 +18,8 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+#[cfg(any(windows, test))]
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -275,13 +276,7 @@ pub fn open_in_browser(kind: &str, url: &str) -> bool {
     let Some(exe) = find_browser(kind) else {
         return false;
     };
-    Command::new(exe)
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .is_ok()
+    lb_os::userproc::spawn_detached(exe, &[url])
 }
 
 /// 브라우저를 띄울 때 넘길 인자. 시작 주소는 마지막(표식 포함).
@@ -587,7 +582,7 @@ impl Conn {
 
 struct Running {
     /// 우리가 띄운 자식. `None`이면 이전에 띄워 남아 있던 브라우저를 다시 이어 쓰는 것(프로세스를 우리가 들고 있지 않다).
-    child: Option<Child>,
+    child: Option<lb_os::userproc::UserChild>,
     port: u16,
     path: String,
     kind: &'static str,
@@ -1174,26 +1169,21 @@ impl CdpBackend {
         let mut nb = [0u8; 12];
         getrandom::getrandom(&mut nb).map_err(|_| "무작위 값을 못 만듦".to_string())?;
         let nonce: String = nb.iter().map(|b| format!("{b:02x}")).collect();
-        let mut child = Command::new(exe)
-            .args(
-                launch_args_for(profile, &nonce, headless)
-                    .into_iter()
-                    .chain(self.extra_args.iter().cloned()),
-            )
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| match e.raw_os_error() {
-                Some(c) => format!("실행 안 됨(오류 {c})"),
-                None => "실행 안 됨".to_string(),
-            })?;
+        let args: Vec<_> = launch_args_for(profile, &nonce, headless)
+            .into_iter()
+            .chain(self.extra_args.iter().cloned())
+            .collect();
+        // 앱이 관리자 권한이어도 전용 창은 보통 권한으로 띄운다(폰이 관리자 브라우저를 조작하지 않게).
+        let mut child = lb_os::userproc::spawn(exe, &args).map_err(|e| match e.raw_os_error() {
+            Some(c) => format!("실행 안 됨(오류 {c})"),
+            None => "실행 안 됨".to_string(),
+        })?;
         let kind = kind_of_path(exe);
         let end = Instant::now() + LAUNCH_TIMEOUT;
         let (port, path) = loop {
             if let Ok(Some(st)) = child.try_wait() {
                 // 같은 프로필을 쓰는 브라우저가 이미 떠 있으면 새 프로세스는 그쪽에 일을 넘기고 바로 끝난다.
-                return Err(match st.code() {
+                return Err(match st {
                     Some(c) => format!("바로 꺼짐(코드 {c})"),
                     None => "바로 꺼짐".to_string(),
                 });
@@ -1728,6 +1718,7 @@ fn screenshot(c: &mut Conn, sid: &str) -> Result<Value, Fail> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::{Child, Stdio};
     #[test]
     fn singleton_lock_pid_is_parsed_from_the_link_target() {
         assert_eq!(singleton_lock_pid("myhost-1234"), Some(1234));
@@ -1799,7 +1790,7 @@ mod tests {
         let mut child = short_lived_child();
         let _ = child.wait();
         lock(&b.st).run = Some(Running {
-            child: Some(child),
+            child: Some(child.into()),
             port: 1,
             path: String::new(),
             kind: "chrome",
@@ -1830,7 +1821,7 @@ mod tests {
         let mut child = short_lived_child();
         let _ = child.wait();
         lock(&b.st).run = Some(Running {
-            child: Some(child),
+            child: Some(child.into()),
             port: 1,
             path: String::new(),
             kind: "chrome",

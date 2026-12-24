@@ -251,11 +251,13 @@ impl BigService {
                 "너무 자주 보냈어요. 잠시 뒤에 다시 해 주세요.",
             );
         }
-        if fs::create_dir_all(&pdir).is_err()
-            || fs::symlink_metadata(&dest)
+        // 받는 폴더와 임시 폴더가 바로 가기(윈도 정션 포함)면 거절한다(다른 곳, 관리자 실행 때는 시스템 폴더에 쓰이지 않게).
+        let linked = |p: &Path| {
+            fs::symlink_metadata(p)
                 .map(|m| m.file_type().is_symlink())
                 .unwrap_or(true)
-        {
+        };
+        if fs::create_dir_all(&pdir).is_err() || linked(&dest) || linked(&pdir) {
             return res(req, "failed", "받을 폴더를 쓸 수 없어요.");
         }
         self.sweep(&pdir);
