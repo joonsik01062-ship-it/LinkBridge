@@ -94,6 +94,8 @@ pub struct OsBackend {
     unstick_ms: std::sync::atomic::AtomicU64,
     /// 다음에 '막힘 풀기'를 시도해도 되는 시각(ms).
     escape_after_ms: std::sync::atomic::AtomicU64,
+    /// 커서 도착 확인을 마지막으로 한 때(이동마다 확인하면 입력이 끊긴다).
+    reach_ms: std::sync::atomic::AtomicU64,
     /// 떼기가 실패해 다시 시도해야 하는가.
     release_pending: std::sync::atomic::AtomicBool,
     /// 지금 세션이 화면 보기(영상 있음)인가. 영상 없는 세션(핸드폰 마우스)은 가두기를 적용하지 않는다(`open` 이 켜고 `begin_input` 이 끈다).
@@ -121,6 +123,7 @@ impl OsBackend {
             video: std::sync::atomic::AtomicBool::new(false),
             unstick_ms: std::sync::atomic::AtomicU64::new(0),
             escape_after_ms: std::sync::atomic::AtomicU64::new(0),
+            reach_ms: std::sync::atomic::AtomicU64::new(0),
             release_pending: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -352,14 +355,16 @@ impl Backend for OsBackend {
                     let area = Some(lb_os::held::move_area(mon, virt, confine() && video));
                     // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
                     let dragging = self.input.lock().map(|t| t.left_down()).unwrap_or(false);
-                    let before = lb_os::input_context();
+                    let before = (!dragging && self.reach_due()).then(lb_os::input_context);
                     let ok = if dragging {
                         lb_os::mouse_move_rel_in(dx, dy, area)
                     } else {
                         lb_os::mouse_move_by(dx, dy, area)
                     };
                     self.note(ok);
-                    if let (false, Some(at), Some(area)) = (dragging, before.cursor, area) {
+                    if let (Some((before, at)), Some(area)) =
+                        (before.and_then(|b| b.cursor.map(|at| (b, at))), area)
+                    {
                         let want = lb_os::keys::offset_clamped(at, (dx, dy), area);
                         self.check_reach(ok, at, want, before, "커서가 안 움직임", &|| {
                             let now = lb_os::input_context().cursor.unwrap_or(at);
@@ -522,9 +527,12 @@ impl OsBackend {
 
     /// 절대 좌표 이동. 커서가 안 갔으면 진단에 적는다.
     fn move_abs(&self, x: i32, y: i32, virt: (i32, i32, i32, i32)) {
-        let before = lb_os::input_context();
+        let before = self.reach_due().then(lb_os::input_context);
         let ok = lb_os::mouse_move_abs(x, y);
         self.note(ok);
+        let Some(before) = before.or_else(|| (!ok).then(lb_os::input_context)) else {
+            return;
+        };
         let px = virt.0 + (x as i64 * virt.2 as i64 / 65536) as i32;
         let py = virt.1 + (y as i64 * virt.3 as i64 / 65536) as i32;
         let at = before.cursor.unwrap_or((px, py));
@@ -538,6 +546,17 @@ impl OsBackend {
                 lb_os::mouse_move_abs(x, y);
             },
         );
+    }
+
+    /// 이번 이동에서 도착을 확인할 차례인가(0.15초에 한 번). 확인은 창·데스크톱을 물어봐 느려서 이동마다 하지 않는다.
+    fn reach_due(&self) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let now = lb_os::grab::now_ms();
+        if now.saturating_sub(self.reach_ms.load(Relaxed)) < 150 {
+            return false;
+        }
+        self.reach_ms.store(now, Relaxed);
+        true
     }
 
     /// 커서가 `want` 에 갔는지 보고, 안 갔고 앞 창이 입력을 받지 않는 창이면 풀어 본 뒤(`retry` 로 다시 옮김) 결과를 남긴다.
@@ -719,6 +738,7 @@ impl Backend for OsBackend {
             &self.fg_checked_ms,
             &self.unstick_ms,
             &self.escape_after_ms,
+            &self.reach_ms,
             &self.release_pending,
             &self.video,
         );
