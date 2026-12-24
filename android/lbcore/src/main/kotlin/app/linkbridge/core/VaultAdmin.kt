@@ -84,7 +84,7 @@ object VaultAdmin {
     fun easy(r: Result): String = when (r.status) {
         "ok" -> if (r.checked > 0) "검사했어요: ${r.checked}개 중 깨진 것 ${r.bad}개." else if (r.deleted > 0 || r.keptPinned > 0) "${r.deleted}개를 지웠어요." + (if (r.keptPinned > 0) " 고정한 ${r.keptPinned}개는 남겼어요." else "") else "처리했어요."
         "pinned" -> "고정한 버전은 먼저 고정을 풀어야 지울 수 있어요."
-        "disabled" -> "노트북에서 안전 금고가 꺼져 있어요."
+        "disabled" -> "노트북에서 안전 금고가 꺼져 있어요. 노트북 앱 [도구 허용]의 '폰이 이 폴더의 버전을 보관·복원하도록 허용'을 켜 주세요."
         "no_store" -> r.message ?: "노트북 버전 보관소가 꺼져 있어요."
         "denied", "denied_by_phone" -> "승인하지 않아서 지우지 않았어요."
         "rate" -> "잠시 후에 다시 해 주세요."

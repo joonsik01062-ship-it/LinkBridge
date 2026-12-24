@@ -139,11 +139,12 @@ fun VoiceRuleCard() {
     HoldMicWhile(listening)
     var msg by remember { mutableStateOf<String?>(null) }
     var parsed by remember { mutableStateOf<VoiceRule.Parsed?>(null) }
+    var sent by remember { mutableStateOf(false) }
     var rec by remember { mutableStateOf<SpeechRecognizer?>(null) }
     val requestPerm = rememberPermissionRequester()
     val t = directTarget(ToolsBMessages.F_SCHED)
     DisposableEffect(Unit) { onDispose { rec?.destroy(); rec = null } }
-    fun heard(best: String) { text = best; parsed = VoiceRule.parse(best); msg = null }
+    fun heard(best: String) { text = best; parsed = VoiceRule.parse(best); msg = null; sent = false }
     val openDialog = rememberSpeechDialog(::heard) { msg = it }
     var stopping by remember { mutableStateOf(false) }
     fun listen(retried: Boolean = false) {
@@ -180,7 +181,7 @@ fun VoiceRuleCard() {
     Box2("말로 규칙 만들기") {
         HubDesc("정해진 문형으로 말하거나 쓰면 조건 예약(알림)을 만들어요. 알림만 만들 수 있고, 삭제·전송·종료 같은 동작은 말로 만들지 않아요. 만들기 전에 해석 결과를 먼저 보여 줘요.", style = MaterialTheme.typography.bodyMedium)
         Text("예시: " + VoiceRule.EXAMPLES.joinToString(" / "), style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(text, { text = it.take(120); parsed = null }, label = { Text("말한 내용(고쳐도 돼요)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(text, { text = it.take(120); parsed = null; sent = false }, label = { Text("말한 내용(고쳐도 돼요)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (available) Button(onClick = {
                 if (listening) { stopping = true; rec?.stopListening(); return@Button }
@@ -194,7 +195,12 @@ fun VoiceRuleCard() {
         when (val p = parsed) {
             is VoiceRule.Parsed.Ok -> {
                 Text("이렇게 이해했어요: " + p.summary, style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = { t?.let { ToolsBHub.schedAdd(it.id, p.draft); msg = "노트북에 예약을 보냈어요. 위쪽 '조건 예약' 카드에서 목록을 볼 수 있어요." } }, enabled = t != null && ToolsBMessages.F_SCHED in t.features, modifier = Modifier.fillMaxWidth().minTouch()) { Text("이 규칙 예약하기") }
+                Button(onClick = { t?.let { ToolsBHub.schedAdd(it.id, p.draft); msg = null; sent = true } }, enabled = t != null && ToolsBMessages.F_SCHED in t.features, modifier = Modifier.fillMaxWidth().minTouch()) { Text("이 규칙 예약하기") }
+                // 노트북의 답을 보고 말한다: 스위치가 꺼져 있거나 답이 없으면 그 이유가 빨간 줄로 나온다.
+                if (sent) {
+                    StatusLine("sched")
+                    if ("sched" !in ToolsBHub.busy && ToolsBHub.status["sched"].isNullOrEmpty()) Text("예약했어요. 위쪽 '조건 예약' 카드에서 목록을 볼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+                }
                 if (t == null || ToolsBMessages.F_SCHED !in t.features) Text("같은 Wi-Fi 직접 연결된 노트북(조건 예약 허용을 켠)이 있어야 예약돼요.", style = MaterialTheme.typography.bodySmall)
             }
             is VoiceRule.Parsed.Fail -> Text(p.reason + " 위쪽 '조건 예약' 카드에서 목록을 눌러 직접 만들 수도 있어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)

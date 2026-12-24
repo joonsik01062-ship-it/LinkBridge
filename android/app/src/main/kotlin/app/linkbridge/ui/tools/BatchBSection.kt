@@ -739,6 +739,8 @@ private fun NoiseCard() {
                             if (ev == NoiseWatch.Event.CALM) { suggest = false; note = "조용해졌어요. 켜 둔 자막 등은 직접 끄시면 돼요(앱이 바꾼 설정은 없어요)." }
                         }
                     }
+                } catch (e: IllegalStateException) {
+                    mainHandler.post { err = "마이크를 열 수 없어요(다른 앱이 쓰는 중일 수 있어요)."; on = false }
                 } finally { runCatching { rec.stop() }; rec.release() }
             }.also { it.isDaemon = true; it.start() }
         }

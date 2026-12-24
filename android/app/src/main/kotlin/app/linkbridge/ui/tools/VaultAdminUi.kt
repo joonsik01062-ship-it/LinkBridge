@@ -69,7 +69,12 @@ fun VaultAdminCard() {
     fun openFile(rel: String) {
         val d = dev ?: return
         open = rel
-        adminCall(d.deviceId, { VaultAdmin.versions(it, rel) }) { r -> vers = r?.let(VaultAdmin::parseVersions) ?: emptyList() }
+        vers = emptyList()
+        adminCall(d.deviceId, { VaultAdmin.versions(it, rel) }) { r ->
+            val rows = r?.let(VaultAdmin::parseVersions)
+            vers = rows ?: emptyList()
+            if (rows == null) msg = r?.let(VaultAdmin::parseResult)?.let(VaultAdmin::easy) ?: "노트북이 답하지 않아 버전 목록을 못 받았어요."
+        }
     }
     /** 노트북에서 지운 뒤 폰의 같은 버전도 지운다. */
     fun localDelete(rel: String?, sha: String?, folder: Boolean) {

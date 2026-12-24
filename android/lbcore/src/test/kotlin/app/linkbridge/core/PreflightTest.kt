@@ -78,4 +78,10 @@ class PreflightTest {
         assertEquals(listOf(rules, Preflight.Rules(name = "수학")), l)
         assertTrue(Preflight.decode("garbage").isEmpty())
     }
+
+    @Test fun readUpToStopsAtLimitAndAtEnd() {
+        val data = ByteArray(200_000) { (it % 251).toByte() }
+        assertEquals(100_000, Preflight.readUpTo(java.io.ByteArrayInputStream(data), 100_000).size)
+        assertTrue(Preflight.readUpTo(java.io.ByteArrayInputStream(data), 1_000_000).contentEquals(data))
+    }
 }

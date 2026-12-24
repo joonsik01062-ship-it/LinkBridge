@@ -128,6 +128,7 @@ object VaultMessages {
         "gone" -> "노트북에 그 버전이 남아 있지 않아요(오래되어 지워졌을 수 있어요)."
         "no_link" -> "같은 Wi-Fi로 직접 연결된 노트북이 없어요(인터넷 중계로는 복원할 수 없어요)."
         "send_failed" -> "노트북으로 보내지 못했어요. 연결을 확인하고 다시 시도해 주세요."
+        "disabled" -> "노트북에서 안전 금고가 꺼져 있어요. 노트북 앱 [도구 허용]의 '폰이 이 폴더의 버전을 보관·복원하도록 허용'을 켜 주세요."
         else -> ToolsBMessages.approvalText(r.status) ?: r.message ?: "복원하지 못했어요."
     }
 }

@@ -57,7 +57,7 @@ private fun readPicked(ctx: Context, uri: Uri): Picked? {
         }
     }
     val limit = 20_000_000
-    val bytes = if ((size ?: 0L) > limit) null else runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readNBytes(limit + 1) }?.takeIf { it.size <= limit } }.getOrNull()
+    val bytes = if ((size ?: 0L) > limit) null else runCatching { ctx.contentResolver.openInputStream(uri)?.use { Preflight.readUpTo(it, limit + 1) }?.takeIf { it.size <= limit } }.getOrNull()
     val stamp = app.linkbridge.link.BigFiles.meta(ctx, uri)?.third ?: 0L
     return Picked(name ?: return null, size ?: bytes?.size?.toLong(), bytes, uri, stamp)
 }

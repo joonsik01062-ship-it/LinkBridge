@@ -61,10 +61,22 @@ object Preflight {
         val ext = extOf(name)
         return when {
             ext in TEXT_EXT -> if (size > 5_000_000) Readable.Unreadable("파일이 너무 커서 내용은 검사하지 않았어요.")
-                else runCatching { readText(name, open().use { it.readNBytes(5_000_001) }) }.getOrElse { Readable.Unreadable("파일을 읽지 못했어요.") }
+                else runCatching { readText(name, open().use { readUpTo(it, 5_000_001) }) }.getOrElse { Readable.Unreadable("파일을 읽지 못했어요.") }
             ext in ZIP_DOC_EXT -> runCatching { Readable.Text(zipDocTextStream(ext, open())) }.getOrElse { Readable.Unreadable("문서 안의 글을 꺼내지 못했어요(파일이 손상됐거나 암호가 걸려 있을 수 있어요).") }
             else -> Readable.Unreadable("이 형식(.$ext)은 앱이 내용을 읽지 못해요.")
         }
+    }
+
+    /** 앞에서부터 최대 [max]바이트. `InputStream.readNBytes`는 Android 13(API 33)부터라 쓰지 않는다(minSdk 29). */
+    fun readUpTo(input: java.io.InputStream, max: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (out.size() < max) {
+            val n = input.read(buf, 0, minOf(buf.size, max - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     private fun decodeText(bytes: ByteArray): Readable {

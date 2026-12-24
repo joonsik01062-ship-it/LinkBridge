@@ -67,7 +67,7 @@ object ToolsBHub {
         fun leftMs(now: Long = SystemClock.elapsedRealtime()) = (req.expiresS * 1000L - (now - receivedAt)).coerceAtLeast(0)
     }
 
-    private class Pend(val what: String, val timeout: Runnable)
+    private class Pend(val what: String, val device: String, val timeout: Runnable)
     private val pend = ConcurrentHashMap<String, Pend>()
     private val lastSub = HashMap<String, Long>()
     private val lastSchedAsk = HashMap<String, Long>()
@@ -148,7 +148,7 @@ object ToolsBHub {
                 setStatus(what, "노트북이 응답하지 않아요. 같은 Wi-Fi 연결과 노트북 앱이 새 버전인지 확인해 주세요.")
             }
         }
-        pend[req] = Pend(what, t)
+        pend[req] = Pend(what, device, t)
         main.postDelayed(t, TIMEOUT_MS)
         sendRaw(device, type, body) {
             if (pend.remove(req) != null) {
@@ -156,6 +156,18 @@ object ToolsBHub {
                 setBusy(what, false)
                 setStatus(what, "보내지 못했어요. 연결을 확인해 주세요.")
             }
+        }
+    }
+
+    /**
+     * 노트북이 지문 승인을 기다리는 동안(지킴이 끄기·프로그램 닫기)에는 8초 안내를 미룬다:
+     * 그러지 않으면 승인 화면이 떠 있는데 "노트북이 응답하지 않아요"가 나온다.
+     */
+    private fun holdForApproval(device: String, expiresS: Int) {
+        for (p in pend.values) {
+            if (p.device != device || (p.what != "guard" && p.what != "perf")) continue
+            main.removeCallbacks(p.timeout)
+            main.postDelayed(p.timeout, expiresS * 1000L + TIMEOUT_MS)
         }
     }
 
@@ -286,6 +298,7 @@ object ToolsBHub {
                 val g = ToolsBMessages.parseGuard(body) ?: return
                 complete(g.req)
                 if (!g.ok) { setStatus("guard", ToolsBMessages.errorText(g.error)); return }
+                setStatus("guard", "")
                 guard = g
                 guardAt = SystemClock.elapsedRealtime()
                 val al = g.alarm
@@ -379,6 +392,7 @@ object ToolsBHub {
                 val r = ToolsBMessages.parseApprovalRequest(body) ?: return
                 val p = PendingApproval(r, peerId, peerName(peerId), SystemClock.elapsedRealtime())
                 pendingApproval = p
+                holdForApproval(peerId, r.expiresS)
                 addRecent("승인 요청: ${r.title}")
                 alertApproval(a, p)
                 runCatching { a.startActivity(Intent(a, ToolsApprovalActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

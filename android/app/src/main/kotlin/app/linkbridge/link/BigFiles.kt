@@ -80,7 +80,8 @@ object BigFiles {
         io.execute {
             val pfd = runCatching { app.contentResolver.openFileDescriptor(a.uri, "r") }.getOrNull()
             if (pfd == null) { up = Progress(a.name, 0, a.size, false, "파일을 열지 못했어요."); return@execute }
-            pfd.use {
+            // 읽는 중 파일이 사라지거나 되감기가 안 되는 저장소면 예외가 난다: 앱이 꺼지지 않게 문구로 알린다.
+            runCatching { pfd.use {
                 val ch = java.io.FileInputStream(it.fileDescriptor).channel
                 val source = BigTransfer.Source { off, len ->
                     val bb = java.nio.ByteBuffer.allocate(len)
@@ -100,7 +101,7 @@ object BigFiles {
                     r.status == "no_answer" -> Progress(a.name, up?.done ?: 0, a.size, false, "연결이 끊겼어요. [이어 보내기]를 누르면 받은 곳부터 이어 가요.", resumable = true)
                     else -> Progress(a.name, 0, a.size, false, r.message ?: QuickMessages.easy(r.status))
                 }
-            }
+            } }.onFailure { up = Progress(a.name, 0, a.size, false, "파일을 읽지 못해 보내기를 멈췄어요. 파일을 다시 골라 주세요.") }
         }
     }
 
@@ -121,7 +122,8 @@ object BigFiles {
         val rate = TransferRate()
         io.execute {
             val part = File(app.cacheDir, "bigpush").apply { mkdirs() }.let { File(it, offer.id + ".part") }
-            val raf = RandomAccessFile(part, "rw")
+            val raf = runCatching { RandomAccessFile(part, "rw") }.getOrNull()
+            if (raf == null) { down = Progress(offer.name, 0, offer.size, false, "폰에 임시 파일을 만들지 못했어요."); return@execute }
             val sink = object : BigTransfer.Sink {
                 override val written: Long get() = raf.length()
                 override fun write(data: ByteArray) { raf.seek(raf.length()); raf.write(data) }

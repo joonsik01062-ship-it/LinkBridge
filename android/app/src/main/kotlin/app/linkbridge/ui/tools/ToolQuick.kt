@@ -34,6 +34,9 @@ private fun QClip() {
             },
             enabled = t != null && t.clip && !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(if (busy) "보내는 중…" else "복사한 글 보내기", maxLines = 1) }
+        // 버튼이 꺼져 있는 이유를 보인다.
+        if (t == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 있어야 보낼 수 있어요.", style = MaterialTheme.typography.bodySmall)
+        else if (!t.clip) Text("이 노트북은 클립보드로 받기를 지원하지 않아요(노트북 앱을 최신으로 바꿔 주세요).", style = MaterialTheme.typography.bodySmall)
         if (msg != null) Text(msg!!, style = MaterialTheme.typography.bodySmall)
     }
 }

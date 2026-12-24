@@ -71,7 +71,18 @@ fun MacroSafeCard() {
             else msg = if (rep == null) "노트북이 답하지 않아요." else MacroSafe.easy(rep.status)
         }
     }
-    fun simple(body: ByteArray) { val r = mreq(); call(body, r) { rep, _ -> if (rep != null && !rep.ok) msg = MacroSafe.easy(rep.status) } }
+    fun simple(body: ByteArray, r: String) {
+        call(body, r) { rep, _ -> if (rep == null) msg = "노트북이 답하지 않아요." else if (!rep.ok) msg = rep.message ?: MacroSafe.easy(rep.status) }
+    }
+    /** 지우기의 답은 새 목록이다: 목록을 받았을 때만 화면에서 지운다. */
+    fun remove(id: String) {
+        val r = mreq()
+        call(MacroSafe.delete(r, id), r) { rep, b ->
+            val nl = b?.let { MacroSafe.parseListing(it) }
+            if (nl != null) { listing = nl; msg = "지웠어요." }
+            else msg = if (rep == null) "노트북이 답하지 않아 지우지 못했어요." else rep.message ?: MacroSafe.easy(rep.status)
+        }
+    }
 
     DisposableEffect(peer?.deviceId) {
         FinClient.stateListener = { t, b ->
@@ -92,10 +103,10 @@ fun MacroSafeCard() {
                 progress?.let { p -> Text(p.message.ifEmpty { "실행 중…" }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (progress?.state == "asking") {
-                        Button(onClick = { simple(MacroSafe.answer(mreq(), true)) }) { Text("실행") }
-                        OutlinedButton(onClick = { simple(MacroSafe.answer(mreq(), false)) }) { Text("건너뛰기") }
+                        Button(onClick = { mreq().let { simple(MacroSafe.answer(it, true), it) } }) { Text("실행") }
+                        OutlinedButton(onClick = { mreq().let { simple(MacroSafe.answer(it, false), it) } }) { Text("건너뛰기") }
                     }
-                    Button(onClick = { simple(MacroSafe.stop(mreq())) }) { Text("비상 정지") }
+                    Button(onClick = { mreq().let { simple(MacroSafe.stop(it), it) } }) { Text("비상 정지") }
                 }
             } else progress?.takeIf { it.final }?.let { Text(it.message, style = MaterialTheme.typography.bodyMedium) }
             if (editId != null) {
@@ -150,7 +161,7 @@ fun MacroSafeCard() {
                                 call(MacroSafe.run(r, m.id, askEach), r) { rep, _ -> if (rep == null || !rep.ok) { runReq = null; msg = if (rep == null) "노트북이 답하지 않아요." else MacroSafe.easy(rep.status) } }
                             }, enabled = !busy && !running && l.enabled) { Text("실행") }
                             OutlinedButton(onClick = { editId = m.id; editName = m.name; steps.clear(); steps.addAll(m.steps) }, enabled = !running) { Text("고치기") }
-                            ConfirmButton("동작 묶음 지우기", "'${m.name}' 동작 묶음을 지울까요?", "노트북에 저장된 이 묶음이 사라지고 되돌릴 수 없어요.", enabled = !running, outlined = true) { simple(MacroSafe.delete(mreq(), m.id)); listing = l.copy(macros = l.macros.filter { it.id != m.id }) }
+                            ConfirmButton("동작 묶음 지우기", "'${m.name}' 동작 묶음을 지울까요?", "노트북에 저장된 이 묶음이 사라지고 되돌릴 수 없어요.", enabled = !running, outlined = true) { remove(m.id) }
                         }
                     }
                 }
