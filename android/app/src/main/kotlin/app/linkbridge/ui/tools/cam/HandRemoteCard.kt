@@ -33,7 +33,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.linkbridge.core.HandOut
 import app.linkbridge.core.HandRemote
-import app.linkbridge.core.HandRemoteMap
 import app.linkbridge.core.HandShape
 import app.linkbridge.ui.minTouch
 
@@ -49,11 +48,7 @@ fun HandRemoteCard() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("손짓 리모컨", style = MaterialTheme.typography.titleMedium)
             Text("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 손짓으로 노트북을 조작해요.", style = MaterialTheme.typography.bodyMedium)
-            for (s in listOf(HandShape.POINT, HandShape.PINCH, HandShape.OPEN_PALM, HandShape.FIST, HandShape.THUMBS_UP, HandShape.VICTORY)) {
-                Text("• ${s.label}: ${HandRemoteMap.label(s)}", style = MaterialTheme.typography.bodySmall)
-            }
-            Text("• 손바닥을 편 채 좌우로 휘두르기: 뒤로 / 앞으로(브라우저 Alt+←/→)", style = MaterialTheme.typography.bodySmall)
-            Text("멈춤·Esc·스페이스·F11 같은 한 번짜리 동작은 같은 손 모양을 약 1초 유지해야 실행돼요. 노트북이 막는 키(Win, Ctrl+Alt, Alt+F4 등)는 쓰지 않아요.", style = MaterialTheme.typography.bodySmall)
+            Text("이 화면은 손이 잘 인식되는지만 보는 시험이에요. 실제 조작(카메라 손짓): 검지 = 커서, 엄지-검지 집기 = 클릭·끌기, 엄지-중지 = 오른쪽 클릭, 검지+중지(브이) 위아래 = 스크롤, 손 펴기·주먹 = 멈춤.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("손 인식 시험(아무것도 보내지 않음)") }
             Text("실제 조작: 핸드폰 마우스 화면 → 링 > 미래 제스처 > 링 > 미래 허공·음성 > [카메라 손짓]. 켜면 안내와 빨간 표시가 항상 보이고 화면을 떠나면 꺼져요.", style = MaterialTheme.typography.bodySmall)
             CameraNotice()
@@ -88,7 +83,7 @@ private fun HandTestDialog(onClose: () -> Unit) {
         val w = bmp.width; val h = bmp.height; bmp.recycle()
         val shape = remote.shape; val prog = remote.progress; val paused = remote.paused
         main.post {
-            val label = (if (paused) "일시정지 · " else "") + (if (r == null) "손을 보여 주세요" else shape.label) + (r?.cannedName?.let { " (MediaPipe: $it)" } ?: "")
+            val label = (if (paused) "일시정지 · " else "") + (if (r == null) "손을 보여 주세요" else shape.label)
             shapeText = label
             overlay.set(r?.landmarks, w, h, "", if (shape == HandShape.OPEN_PALM || shape == HandShape.FIST || shape == HandShape.THUMBS_UP || shape == HandShape.VICTORY) prog else 0f)
             for (o in outs) last = when (o) {
@@ -114,7 +109,7 @@ private fun HandTestDialog(onClose: () -> Unit) {
                 }
                 Text(shapeText, style = MaterialTheme.typography.titleSmall)
                 Text("마지막으로 알아본 동작: $last (시험이라 노트북에는 아무것도 보내지 않아요)", style = MaterialTheme.typography.bodySmall)
-                modelErr?.let { Text("$it — 이 폰에서는 손가락 인식을 쓸 수 없어요. 미래 터치의 카메라 손짓은 간이 움직임 방향 모드로만 동작해요.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                modelErr?.let { Text("$it — 이 폰에서는 손가락 인식을 쓸 수 없어요. 미래 터치의 카메라 손짓도 켜지지 않아요.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 CameraNotice()
                 OutlinedButton(onClick = onClose, modifier = Modifier.minTouch()) { Text("닫기(카메라 끄기)") }

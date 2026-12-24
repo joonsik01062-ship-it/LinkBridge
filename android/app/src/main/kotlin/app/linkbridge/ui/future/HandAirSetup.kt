@@ -10,14 +10,13 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import app.linkbridge.core.AirCalib
-import app.linkbridge.core.AirMode
 
-/** 허공 포인터 설정값(SharedPreferences). 기본값은 '여유 있는 쪽': 감도 3, 집게 3(살짝 닿아도), 영역 3(가장자리까지), 끌기 고정·2초 정지 자동 일시정지 켬. */
+/** 허공 포인터 설정값(SharedPreferences). 기본값은 '여유 있는 쪽': 감도 3, 집게 3(살짝 닿아도), 영역 3(가장자리까지), 끌기 고정·2초 정지 자동 일시정지는 끔(켜면 클릭이 눌린 채 남거나 커서가 갑자기 멈춰 헷갈렸다). */
 object AirPrefs {
     fun pinch(p: SharedPreferences) = p.getInt("air_pinch", 3)
     fun area(p: SharedPreferences) = p.getInt("air_area", 3)
-    fun latch(p: SharedPreferences) = p.getBoolean("air_latch", true)
-    fun rest(p: SharedPreferences) = p.getBoolean("air_rest", true)
+    fun latch(p: SharedPreferences) = p.getBoolean("air_latch", false)
+    fun rest(p: SharedPreferences) = p.getBoolean("air_rest", false)
     /** 손이 3초 안 보이면 미래 터치를 잠근다(손이 한 번 보인 뒤부터). 기본 꺼짐. */
     fun autoLock(p: SharedPreferences) = p.getBoolean("air_autolock", false)
     fun calibrated(p: SharedPreferences) = p.getBoolean("air_calib_done", false)
@@ -79,7 +78,7 @@ class HandAirSetup(
         val next = dlg.getButton(AlertDialog.BUTTON_POSITIVE).also { it.isEnabled = false }
         val poll = object : Runnable { override fun run() {
             if (!dlg.isShowing) return
-            val seen = (cam()?.engine?.mode ?: AirMode.IDLE) != AirMode.IDLE
+            val seen = cam()?.engine?.mode?.handSeen == true
             next.isEnabled = seen
             msg.text = "1/3 편한 위치\n책상에 팔꿈치를 대고, 팔을 들지 않아도 되는 편한 높이에 손을 두세요.\n" + (if (seen) "✓ 손이 보여요. 이 높이가 편하면 [다음]" else "손이 아직 안 보여요(카메라를 향해 손을 펴 보세요)")
             main.postDelayed(this, 200)
