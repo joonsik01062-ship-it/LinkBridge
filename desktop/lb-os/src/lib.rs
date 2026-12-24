@@ -22,6 +22,8 @@ pub struct Probe {
     pub screen: Rect,
 }
 
+/// 폰 [지금 가져오기]: 브라우저 주소창을 UI Automation 으로 읽는다.
+pub mod browser_url;
 /// 캡처가 새 화면을 못 줄 때 GDI로 강제 한 장을 찍을 때를 정하는 순수 상태기계.
 pub mod capwatch;
 /// DPI 인식(모니터별 v2): 캡처·좌표가 실제 픽셀이 되게.

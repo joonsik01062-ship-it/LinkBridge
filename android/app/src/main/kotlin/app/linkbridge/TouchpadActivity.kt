@@ -66,6 +66,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private var pointerHub: app.linkbridge.ui.future.PointerHub? = null
     private var device: String? = null
 
+    /** 폰 움직임을 지금 이 화면의 기능이 쓰는 중(휙·눕히기 판정을 쉰다). */
+    fun motionBusy() = airOn || (::wand.isInitialized && wand.wanted) || (::future.isInitialized && future.cameraOn)
+    fun cameraBusy() = ::future.isInitialized && future.cameraOn
+
     private var ended = false
     private var duplicate = false
     /** 감도 단계(0.5~4.0, 정밀~빠름): 느린 손놀림은 이 값 그대로 1:1에 가깝고, 빠른 손놀림만 [app.linkbridge.core.PadMotion] 곡선으로 더 간다. */

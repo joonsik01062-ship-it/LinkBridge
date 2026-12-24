@@ -21,4 +21,6 @@ windows = { version = "0.58", features = [
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
     "Win32_System_Variant",
+    # 브라우저 주소창 읽기(UI Automation). 쓰는 곳은 browser_url.rs 하나다.
+    "Win32_UI_Accessibility",
 ] }

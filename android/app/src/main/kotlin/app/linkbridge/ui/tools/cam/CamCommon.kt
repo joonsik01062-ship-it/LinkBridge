@@ -99,6 +99,12 @@ fun CameraView(
     val onBoundNow by androidx.compose.runtime.rememberUpdatedState(onBound)
     val onErrorNow by androidx.compose.runtime.rememberUpdatedState(onError)
     val hasAnalyze = analyze != null
+    // 이 미리보기가 떠 있는 동안 자리 지킴이 카메라는 놓는다(카메라는 한 번에 하나).
+    DisposableEffect(Unit) {
+        val who = Any()
+        app.linkbridge.ui.future.FxRuntime.holdCamera(who, true)
+        onDispose { app.linkbridge.ui.future.FxRuntime.holdCamera(who, false) }
+    }
     DisposableEffect(owner, front, withCapture, hasAnalyze) {
         var provider: ProcessCameraProvider? = null
         var disposed = false

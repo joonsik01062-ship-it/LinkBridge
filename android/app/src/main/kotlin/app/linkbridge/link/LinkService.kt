@@ -16,6 +16,7 @@ import app.linkbridge.MainActivity
 import app.linkbridge.R
 import app.linkbridge.core.link.LinkSnapshot
 import app.linkbridge.core.link.LinkState
+import app.linkbridge.ui.future.FxRuntime
 
 /**
  * 상시 연결 포그라운드 서비스(유형 connectedDevice). 알림은 1개이고 연결 상태를 보여주며 '끄기' 버튼이 있다.
@@ -48,6 +49,10 @@ class LinkService : Service() {
             LinkRuntime.setAlwaysOn(this, false)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_FX_OFF) {
+            FxRuntime.allOff()
+            return START_STICKY
+        }
         // 시스템이 서비스를 다시 만들며 intent 없이 부른 경우(START_STICKY)에도 같은 경로로 시작한다.
         val text = getString(R.string.link_notif_starting)
         try {
@@ -59,6 +64,8 @@ class LinkService : Service() {
             return START_NOT_STICKY
         }
         lastText = text
+        FxRuntime.onLabelsChanged = { lastText?.let { runCatching { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, build(it)) } } }
+        FxRuntime.serviceRunning(true)
         HandleOverlay.sync(this)
         val g = LinkRuntime.newGeneration()
         gen = g
@@ -123,11 +130,17 @@ class LinkService : Service() {
             this, 1, Intent(this, LinkService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val fx = FxRuntime.labels()
+        val fxLine = if (fx.isEmpty()) "" else "\n켜 둔 폰 동작: " + fx.joinToString("·") + " (화면이 꺼지면 쉬고, 박수·자리 지킴이는 앱 화면에서만)"
+        val fxOff = PendingIntent.getService(
+            this, 2, Intent(this, LinkService::class.java).setAction(ACTION_FX_OFF),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_link)
             .setContentTitle(getString(R.string.link_notif_title))
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\n" + getString(R.string.link_notif_stop_hint)))
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text + fxLine + "\n" + getString(R.string.link_notif_stop_hint)))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -136,10 +149,13 @@ class LinkService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, getString(R.string.link_notif_stop), stop)
+            .apply { if (fx.isNotEmpty()) addAction(0, "폰 동작 끄기", fxOff) }
             .build()
     }
 
     override fun onDestroy() {
+        FxRuntime.onLabelsChanged = null
+        FxRuntime.serviceRunning(false)
         HandleOverlay.stop(this)
         // 소켓·BYE 정리는 작업 스레드가 한다. 이 인스턴스가 아직 최신 세대일 때만 엔진을 끈다.
         val g = gen
@@ -154,5 +170,6 @@ class LinkService : Service() {
         const val CHANNEL = "link_status"
         const val NOTIF_ID = 1
         const val ACTION_STOP = "app.linkbridge.action.STOP"
+        const val ACTION_FX_OFF = "app.linkbridge.action.FX_OFF"
     }
 }

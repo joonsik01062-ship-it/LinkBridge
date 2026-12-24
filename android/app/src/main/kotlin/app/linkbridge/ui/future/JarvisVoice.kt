@@ -180,13 +180,16 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         listening = true
+        FxRuntime.holdMic(this, true) // 박수 듣기가 마이크를 잡고 있으면 음성 인식이 실패한다
         show(if (pending != null) "‘실행’ 또는 ‘취소’라고 말해 주세요" else "듣는 중… 예: " + JarvisCommand.EXAMPLES.take(3).joinToString(" / "), null, null, confirm = pending != null)
         main.removeCallbacks(giveUp); main.postDelayed(giveUp, 9000)
-        runCatching { r.startListening(i) }.onFailure { finishListening(); show("음성 인식을 시작하지 못했어요.", null) }
+        // 박수 듣기가 마이크를 놓을 틈을 준다.
+        main.postDelayed({ if (listening && rec === r) runCatching { r.startListening(i) }.onFailure { finishListening(); show("음성 인식을 시작하지 못했어요.", null) } }, 150)
     }
 
     private fun finishListening() {
         listening = false
+        FxRuntime.holdMic(this, false)
         main.removeCallbacks(giveUp)
         runCatching { rec?.stopListening() }
         runCatching { rec?.cancel() }

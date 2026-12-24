@@ -270,6 +270,8 @@ pub struct WebControlService {
     inflight: AtomicUsize,
     handled: AtomicU64,
     last: Mutex<String>,
+    /// 확장 없이 주소를 읽는 길(Windows). 있으면 `web_pull` 을 알리고 `pull_url` 명령을 받는다.
+    reader: std::sync::OnceLock<Arc<dyn crate::page_pull::PageReader>>,
 }
 
 /// 읽은 요청 한 건(검사 전).
@@ -545,7 +547,21 @@ impl WebControlService {
             inflight: AtomicUsize::new(0),
             handled: AtomicU64::new(0),
             last: Mutex::new(String::new()),
+            reader: std::sync::OnceLock::new(),
         })
+    }
+
+    /// 확장 없이 읽는 길을 붙인다(시작할 때 한 번).
+    pub fn set_reader(&self, r: Arc<dyn crate::page_pull::PageReader>) {
+        let _ = self.reader.set(r);
+    }
+
+    fn feature_names(&self) -> Vec<String> {
+        let mut f = vec!["web".to_string()];
+        if self.reader.get().is_some() {
+            f.push("web_pull".to_string());
+        }
+        f
     }
 
     pub fn set_enabled(&self, on: bool) {
@@ -649,6 +665,19 @@ impl WebControlService {
                 "rate_limited",
                 "너무 빨리 눌렀어요. 잠시 뒤에 다시 해 보세요.",
             );
+        }
+        // 확장·전용 창 없이 노트북의 주소(없으면 클립보드 글)를 가져온다. 브라우저 다리를 거치지 않는다.
+        if t == MsgType::WebCmd && v.get("cmd").and_then(Value::as_str) == Some("pull_url") {
+            let Some(reader) = self.reader.get() else {
+                return fail("unsupported", "이 노트북에서는 지원하지 않아요.");
+            };
+            let (status, msg, data) = crate::page_pull::reply(reader.pull());
+            let mut m = json!({"req": req, "status": status, "message": msg, "cmd": "pull_url",
+                "enabled": true, "extension": false});
+            if !data.is_null() {
+                m["data"] = data;
+            }
+            return (reply_type, m);
         }
         let parsed = match Self::parse(t, v) {
             Ok(p) => p,
@@ -841,7 +870,7 @@ impl FrameHandler for WebControlService {
     }
 
     fn features(&self) -> Vec<String> {
-        vec!["web".to_string()]
+        self.feature_names()
     }
 }
 
@@ -956,6 +985,33 @@ mod tests {
             (MsgType::WebTabs, Some("disabled"), Some(0))
         );
         assert!(lock(&b.seen).is_empty());
+    }
+
+    #[test]
+    fn pull_url_needs_the_switch_and_a_reader_and_skips_the_browser_bridge() {
+        use crate::page_pull::{PageReader, Pulled};
+        struct R;
+        impl PageReader for R {
+            fn pull(&self) -> Pulled {
+                Pulled::Address {
+                    address: "a.com/x".into(),
+                    title: "t".into(),
+                }
+            }
+        }
+        let req = json!({"req":"r1","cmd":"pull_url","args":{}});
+        let (s, b, _) = svc(true, true, Ok(json!({"status":"ok"})));
+        assert_eq!(cmd(&s, req.clone())["status"], "unsupported");
+        s.set_reader(Arc::new(R));
+        let r = cmd(&s, req.clone());
+        assert_eq!(
+            (r["status"].as_str(), r["data"]["url"].as_str()),
+            (Some("ok"), Some("https://a.com/x"))
+        );
+        assert!(lock(&b.seen).is_empty());
+        let (off, _, _) = svc(false, true, Ok(json!({"status":"ok"})));
+        off.set_reader(Arc::new(R));
+        assert_eq!(cmd(&off, req)["status"], "disabled");
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub mod mdns;
 pub mod netsel;
 pub mod notify_mirror;
 pub mod page_handoff;
+pub mod page_pull;
 pub mod pair;
 pub mod peer;
 pub mod place;

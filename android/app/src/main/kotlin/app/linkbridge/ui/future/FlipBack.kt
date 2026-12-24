@@ -29,7 +29,7 @@ class FlipBack(private val act: Activity, private val busy: () -> Boolean, priva
         chip = TextView(act).apply {
             text = "눕히면 마우스 켜짐 · 세우면 돌아가요 · 눌러서 끄기"; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setPadding((12 * d).toInt(), (10 * d).toInt(), (12 * d).toInt(), (10 * d).toInt()); setBackgroundColor(0xDD1A3A5C.toInt())
-            setOnClickListener { prefs.remember("auto", false); stop(); visibility = View.GONE }
+            setOnClickListener { FxRuntime.userOff("auto"); stop(); visibility = View.GONE }
         }
         root.addView(chip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (120 * d).toInt() })
     }

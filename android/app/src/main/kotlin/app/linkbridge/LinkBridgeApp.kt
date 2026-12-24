@@ -10,5 +10,6 @@ class LinkBridgeApp : Application() {
         LbConscrypt.install()
         AppVisibility.install(this)
         app.linkbridge.ui.DialReturn.install(this)
+        app.linkbridge.ui.future.FxRuntime.install(this)
     }
 }

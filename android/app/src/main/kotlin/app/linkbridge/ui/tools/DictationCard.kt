@@ -69,6 +69,12 @@ fun DictationCard() {
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
     DisposableEffect(Unit) { onDispose { recognizer?.destroy(); recognizer = null } }
+    // 음성 인식 중에는 박수 듣기가 마이크를 놓는다.
+    DisposableEffect(listening) {
+        val who = Any()
+        if (listening) app.linkbridge.ui.future.FxRuntime.holdMic(who, true)
+        onDispose { if (listening) app.linkbridge.ui.future.FxRuntime.holdMic(who, false) }
+    }
 
     fun setState(s: Dictation.State) { state = s; text = s.text }
 

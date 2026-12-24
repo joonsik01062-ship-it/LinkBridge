@@ -28,7 +28,8 @@ pub enum Verdict {
 pub struct StaleGate {
     /// 지금까지 본 "도착 시각 - ts"의 (천천히 올라가는) 최소값(ms).
     min_off: Option<i64>,
-    last_arrival_ms: u64,
+    /// 최소값을 마지막으로 올린 때(올린 만큼만 앞으로 간다: 묶음이 1초보다 자주 와도 올라가게).
+    raised_ms: u64,
     last_seq: Option<u64>,
 }
 
@@ -49,7 +50,9 @@ impl StaleGate {
         if let Some(ts) = ts {
             let off = arrival_ms as i64 - ts as i64;
             // 시계가 서로 조금씩 어긋나는 것(드리프트)을 따라가도록 최소값을 초당 1ms씩 올린다.
-            let secs = (arrival_ms.saturating_sub(self.last_arrival_ms) / 1000) as i64;
+            // (전에는 '직전 묶음과의 간격'을 초로 잘라, 묶음이 계속 오는 동안에는 한 번도 안 올랐다 → 시간이 지나면 이동이 모두 버려졌다.)
+            let secs = (arrival_ms.saturating_sub(self.raised_ms) / 1000) as i64;
+            self.raised_ms += secs as u64 * 1000;
             let base = self.min_off.map(|m| m + secs);
             let m = base.map_or(off, |b| b.min(off));
             self.min_off = Some(m);
@@ -57,7 +60,6 @@ impl StaleGate {
                 v = Verdict::Stale;
             }
         }
-        self.last_arrival_ms = arrival_ms;
         v
     }
 }
@@ -191,6 +193,20 @@ mod tests {
             }
         }
         assert!(!stale);
+    }
+
+    #[test]
+    fn clock_drift_is_followed_while_batches_stream_continuously() {
+        let mut g = StaleGate::new();
+        // 8ms 마다 계속 오는 지휘봉, 시계가 1000ms 에 0.4ms 씩 벌어진다(30분이면 720ms).
+        let mut stale = 0;
+        for i in 0..(30 * 60 * 125u64) {
+            let t = i * 8;
+            if g.admit(t + t / 2500, Some(t), Some(i + 1)) == Verdict::Stale {
+                stale += 1;
+            }
+        }
+        assert_eq!(stale, 0);
     }
 
     #[test]
