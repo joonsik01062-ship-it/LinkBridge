@@ -92,8 +92,9 @@ pub struct OsBackend {
     /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
     fg_checked_ms: std::sync::atomic::AtomicU64,
     unstick_ms: std::sync::atomic::AtomicU64,
-    /// 다음에 '막힘 풀기'를 시도해도 되는 시각(ms).
-    escape_after_ms: std::sync::atomic::AtomicU64,
+    /// '막힘 풀기'와 '내려간 창 넘기기'를 다시 시도해도 되는 때(거듭 흔들면 깜빡이고 끊긴다).
+    escape_backoff: Mutex<lb_os::held::Backoff>,
+    unstick_backoff: Mutex<lb_os::held::Backoff>,
     /// 커서 도착 확인을 마지막으로 한 때(이동마다 확인하면 입력이 끊긴다).
     reach_ms: std::sync::atomic::AtomicU64,
     /// 떼기가 실패해 다시 시도해야 하는가.
@@ -122,7 +123,8 @@ impl OsBackend {
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
             video: std::sync::atomic::AtomicBool::new(false),
             unstick_ms: std::sync::atomic::AtomicU64::new(0),
-            escape_after_ms: std::sync::atomic::AtomicU64::new(0),
+            escape_backoff: Mutex::new(lb_os::held::Backoff::new(300, 2_000, 2_000, 10_000)),
+            unstick_backoff: Mutex::new(lb_os::held::Backoff::new(300, 2_000, 1_000, 8_000)),
             reach_ms: std::sync::atomic::AtomicU64::new(0),
             release_pending: std::sync::atomic::AtomicBool::new(false),
         }
@@ -510,8 +512,14 @@ impl OsBackend {
             return;
         }
         self.unstick_ms.store(now, Relaxed);
+        if self.unstick_backoff.lock().is_ok_and(|b| !b.ready(now)) {
+            return;
+        }
         let before = lb_os::input_context();
         if let Some(ok) = lb_os::focus_desktop_if_stuck() {
+            if let Ok(mut b) = self.unstick_backoff.lock() {
+                b.done(ok, now);
+            }
             diag(|d, now| {
                 d.unstick(ok);
                 if !ok {
@@ -569,7 +577,6 @@ impl OsBackend {
         what: &'static str,
         retry: &dyn Fn(),
     ) {
-        use std::sync::atomic::Ordering::Relaxed;
         let there = || {
             let at = lb_os::cursor_state().map(|c| (c.x, c.y));
             lb_os::held::cursor_arrived(at, want)
@@ -610,16 +617,16 @@ impl OsBackend {
             .as_ref()
             .map_or("앞 창 없음".to_string(), |f| f.describe());
         let mut escaped = None;
-        // 거듭 흔들지 않게: 풀렸으면 2초, 못 풀었으면 10초 뒤에 다시.
+        // 거듭 흔들지 않게 간격을 둔다([`lb_os::held::Backoff`]): 풀렸으면 0.3초(곧바로 또 막히면 2초까지), 못 풀었으면 2~10초 뒤에 다시.
         // 사용자가 그 창을 쓰는 중(커서가 그 위)이면 안내만 하고 앞 창을 바꾸지 않는다.
-        if now >= self.escape_after_ms.load(Relaxed) && !lb_os::front_in_use() {
+        if self.escape_backoff.lock().is_ok_and(|b| b.ready(now)) && !lb_os::front_in_use() {
             let e = lb_os::escape_blocker(&mut || {
                 retry();
                 there()
             });
-            let wait = if e.worked.is_some() { 2_000 } else { 10_000 };
-            self.escape_after_ms
-                .store(lb_os::grab::now_ms() + wait, Relaxed);
+            if let Ok(mut b) = self.escape_backoff.lock() {
+                b.done(e.worked.is_some(), lb_os::grab::now_ms());
+            }
             escaped = Some(e);
         }
         let solved = escaped.as_ref().is_some_and(|e| e.worked.is_some());
@@ -737,7 +744,8 @@ impl Backend for OsBackend {
             &self.input,
             &self.fg_checked_ms,
             &self.unstick_ms,
-            &self.escape_after_ms,
+            &self.escape_backoff,
+            &self.unstick_backoff,
             &self.reach_ms,
             &self.release_pending,
             &self.video,
@@ -1010,8 +1018,9 @@ fn run_selfdiag(app: &AppHandle) -> SelfDiag {
     r.under = lb_os::under_cursor_info();
     // 시험 중에는 곧바로 '막힘 풀기'를 시도하게 하고, 그 결과만 읽는다.
     if let Some(b) = BACKEND.get() {
-        b.escape_after_ms
-            .store(0, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(mut b) = b.escape_backoff.lock() {
+            b.reset();
+        }
     }
     let _ = DIAG.lock().map(|mut d| d.take_escape());
     r.desktop = lb_os::input_desktop();

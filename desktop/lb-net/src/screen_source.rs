@@ -1725,18 +1725,22 @@ mod tests {
         wait(|| lock(&s.data).len() >= 3);
         h.0.stop_current("user");
         // 새 상대: 정지 화면은 첫 장만 가고, 1초 유지 신호 때 한 장이 더 간다.
-        let (h, _b, s) = rig(true, true);
+        let (h, b, s) = rig(true, true);
         let mut req = start_req(false);
         req["screen_ack"] = json!(true);
+        let started = Instant::now();
         send(&h, MsgType::ScreenStartRequest, req);
         assert_eq!(lock(&s.ctl)[0].1["screen_ack"], true);
         // 첫 장(움직이는 중 화질) 뒤 같은 화면이 멎으면 선명한 한 장이 한 번 더 간다(4:4:4·높은 화질). 그 뒤로는 건너뛴다.
         wait(|| lock(&s.data).len() >= 2);
-        std::thread::sleep(Duration::from_millis(400));
-        assert_eq!(
-            lock(&s.data).len(),
-            2,
-            "멎은 뒤 선명한 한 장 뒤에는 같은 장을 건너뛴다"
+        // 같은 화면을 여러 번 더 읽는 동안 늘 수 있는 것은 1초 유지 신호뿐이다(느린 실행기에서도 맞도록 지난 시간만큼 허용).
+        let grabbed = *lock(&b.grabs);
+        wait(|| *lock(&b.grabs) >= grabbed + 8);
+        let n = lock(&s.data).len();
+        let keepalives = (started.elapsed().as_millis() as u64 / screen_ack::KEEPALIVE_MS) as usize;
+        assert!(
+            n <= 2 + keepalives,
+            "멎은 뒤 선명한 한 장 뒤에는 같은 장을 건너뛴다: {n}장"
         );
         // (느린 실행기에서는 첫 장이 이미 멎은 뒤에 찍혀 같은 값일 수 있어 두 장의 같고 다름은 따지지 않는다.)
         // 1초 유지 신호: 정지 화면이어도 한 장이 더 간다.

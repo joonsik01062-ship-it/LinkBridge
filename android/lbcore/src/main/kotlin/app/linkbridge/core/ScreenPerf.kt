@@ -284,6 +284,8 @@ object ScreenPerf {
                 val nl = at(cnt - 1)
                 val arrived = !touching && haveRemote && cnt > 0 && lastArrival >= lAt && kotlin.math.abs(xs[nl] - lx) < 400 && kotlin.math.abs(ys[nl] - ly) < 400
                 if (!arrived) return Pos(lx.roundToInt(), ly.roundToInt(), if (haveRemote) shape else 0, true, true)
+                // 넘길 때는 가장 새 표본을 그린다: 늦춰 그리면 옛 자리로 되돌아갔다가 다시 온다.
+                return Pos(xs[nl].roundToInt(), ys[nl].roundToInt(), shape, visible, false)
             }
             if (!haveRemote || cnt == 0) return null
             val rt = renderT(nowMs)

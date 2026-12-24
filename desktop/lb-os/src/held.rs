@@ -156,6 +156,69 @@ impl InputTracker {
     }
 }
 
+/// 앞 창 풀기(바탕화면을 앞으로) 시도의 간격 조절. 거듭 흔들면 화면·작업 표시줄이 깜빡이고 커서가 끊긴다:
+/// 거절되면 간격을 두 배씩 늘리고, 풀렸는데 곧바로 다시 막히는(주고받는) 때도 늘린다. 한동안 조용했으면 처음 간격으로.
+#[derive(Debug, Clone, Copy)]
+pub struct Backoff {
+    ok_min: u64,
+    ok_max: u64,
+    fail_min: u64,
+    fail_max: u64,
+    oks: u32,
+    fails: u32,
+    last_ms: u64,
+    next_ms: u64,
+}
+
+/// 이 시간(ms) 동안 시도가 없었으면 연속 횟수를 잊는다.
+pub const BACKOFF_FORGET_MS: u64 = 15_000;
+
+impl Backoff {
+    pub const fn new(ok_min: u64, ok_max: u64, fail_min: u64, fail_max: u64) -> Self {
+        Backoff {
+            ok_min,
+            ok_max,
+            fail_min,
+            fail_max,
+            oks: 0,
+            fails: 0,
+            last_ms: 0,
+            next_ms: 0,
+        }
+    }
+
+    /// 기록을 비워 지금 바로 시도할 수 있게 한다(자가 진단 시험).
+    pub fn reset(&mut self) {
+        *self = Backoff::new(self.ok_min, self.ok_max, self.fail_min, self.fail_max);
+    }
+
+    /// 지금 시도해도 되나.
+    pub fn ready(&self, now_ms: u64) -> bool {
+        now_ms >= self.next_ms
+    }
+
+    /// 시도한 결과를 적고 다음에 시도할 때를 정한다.
+    pub fn done(&mut self, ok: bool, now_ms: u64) {
+        if now_ms.saturating_sub(self.last_ms) > BACKOFF_FORGET_MS {
+            self.oks = 0;
+            self.fails = 0;
+        }
+        self.last_ms = now_ms;
+        let wait = if ok {
+            self.fails = 0;
+            let w = (self.ok_min << self.oks.min(16)).min(self.ok_max);
+            self.oks = self.oks.saturating_add(1);
+            w
+        } else {
+            self.oks = 0;
+            let w = (self.fail_min << self.fails.min(16)).min(self.fail_max);
+            self.fails = self.fails.saturating_add(1);
+            w
+        };
+        self.next_ms = now_ms.saturating_add(wait);
+    }
+}
+
 /// 조종할 영역: 모니터 안으로 가둘지(`confine`)에 따라 모니터 또는 가상 데스크톱 전체. 모니터 크기를 모르면(0 이하) 가상 데스크톱.
 pub fn move_area(
     mon: (i32, i32, i32, i32),
@@ -427,6 +490,29 @@ mod tests {
         // 읽기에 실패하면 낡은 값을 쓰지 않고 비운다.
         let got = refresh_mon(&mut mon, || None);
         assert_eq!(got, (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn backoff_grows_while_refused_or_ping_ponging_and_resets_when_quiet() {
+        let mut b = Backoff::new(300, 2_000, 1_000, 8_000);
+        assert!(b.ready(0));
+        // 거절: 1초, 2초, 4초, 8초, 8초.
+        let mut now = 100_000;
+        for wait in [1_000, 2_000, 4_000, 8_000, 8_000] {
+            b.done(false, now);
+            assert!(!b.ready(now + wait - 1) && b.ready(now + wait), "{wait}");
+            now += wait;
+        }
+        // 풀림: 처음에는 짧게(커서가 2초씩 멎지 않게), 곧바로 다시 막히면 늘린다.
+        for wait in [300, 600, 1_200, 2_000, 2_000] {
+            b.done(true, now);
+            assert!(!b.ready(now + wait - 1) && b.ready(now + wait), "{wait}");
+            now += wait;
+        }
+        // 한동안 조용했으면 처음부터.
+        now += BACKOFF_FORGET_MS + 1;
+        b.done(true, now);
+        assert!(b.ready(now + 300));
     }
 
     #[test]

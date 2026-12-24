@@ -596,7 +596,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                     } else if (mode == 0 && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) {
                         main.removeCallbacks(longPress)
                         if (scrollMode) { mode = 4; scrollAcc = 0f; lastAvgY = downY }
-                        else {
+                        // 짧은 탭의 손 미끄러짐은 끌기로 치지 않는다(뗄 때 누른 자리를 클릭).
+                        else if (app.linkbridge.core.TouchRules.startsDrag(e.eventTime - e.downTime, max(abs(e.x - downX), abs(e.y - downY)), slop)) {
                             mode = 1
                             norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", x, y))) }
                         }
