@@ -40,6 +40,8 @@ pub mod selfdiag;
 pub mod timeline;
 /// 화면 공유 중 타이머 해상도 1ms(윈도만).
 mod timer;
+/// 폰 요청으로 띄우는 프로그램을 보통 권한으로(앱이 관리자일 때).
+pub mod userproc;
 pub use timer::TimerRes;
 
 /// 노트북 소리 가로채기(WASAPI loopback, Windows만).

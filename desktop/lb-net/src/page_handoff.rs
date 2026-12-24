@@ -98,19 +98,10 @@ impl Opener for SystemOpener {
         // 마지막 방어선: 어떤 경로로 와도 검증을 통과한 http/https만 연다.
         validate_url(url).map_err(|_| "열 수 없는 주소예요.".to_string())?;
         let (prog, args) = open_command(current_os(), url);
-        let mut child = std::process::Command::new(prog)
-            .args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|_| "기본 브라우저를 열지 못했어요.".to_string())?;
-        // 좀비 프로세스가 남지 않게 기다리는 일은 따로 맡긴다(브라우저가 오래 걸려도 막히지 않는다).
-        let _ = std::thread::Builder::new()
-            .name("lb-open-wait".into())
-            .spawn(move || {
-                let _ = child.wait();
-            });
+        // 앱이 관리자 권한이어도 브라우저는 보통 권한으로 연다.
+        if !lb_os::userproc::spawn_detached(prog, &args) {
+            return Err("기본 브라우저를 열지 못했어요.".into());
+        }
         Ok(())
     }
 }

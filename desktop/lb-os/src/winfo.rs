@@ -141,3 +141,9 @@ pub fn integrity_of(pid: u32) -> (Option<u32>, bool) {
 pub fn own_integrity() -> Option<u32> {
     integrity_of(std::process::id()).0
 }
+
+/// 앱이 관리자 권한일 때, 대상이 보통 권한보다 높거나 읽을 수 없는가. 폰의 '닫기·강제 종료'가 관리자 실행 때문에
+/// 더 넓어지지 않게 하는 데 쓴다(앱이 보통 권한이면 윈도가 스스로 막으므로 항상 `false`).
+pub fn beyond_user(pid: u32) -> bool {
+    crate::cmdrun::self_is_elevated() && integrity_of(pid).0.is_none_or(|r| r >= 0x3000)
+}
