@@ -2,10 +2,11 @@
 //! 응답 없는 창에 걸리면 입력뿐 아니라 화면·커서·핑까지 전부 멈췄다. 순서는 그대로(한 줄), 놓기(`release_all`)도 같은 줄에 선다.
 use crate::screen_perf::CursorSample;
 use crate::screen_source::{Backend, Grabber, VideoEncoder};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Sender, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// 밀린 일이 이만큼 넘으면 버려도 되는 이동·스크롤은 버린다(멈췄다 풀릴 때 몰아서 튀지 않게).
@@ -20,56 +21,118 @@ enum Job {
     Retry,
 }
 
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Shared {
+    q: Mutex<Queue>,
+    wake: Condvar,
+    pending: AtomicUsize,
+}
+
+impl Shared {
+    fn q(&self) -> MutexGuard<'_, Queue> {
+        self.q.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+fn is_plain_move(ev: &Value) -> bool {
+    ev["k"] == "ptr" && ev["a"] == "move" && ev.get("hold").is_none()
+}
+
+/// 아직 안 넣은 마지막 이동 `last` 에 새 이동 `ev` 를 합친다. 합칠 수 있으면 참.
+/// 절대 좌표는 **최신 위치만** 남기고, 상대 이동은 더한다(주입이 느려도 옛 위치를 하나씩 따라가며 점점 늦어지지 않게).
+fn merge(last: &mut Value, ev: &Value) -> bool {
+    if is_plain_move(last) && is_plain_move(ev) {
+        *last = ev.clone();
+        return true;
+    }
+    if last["k"] == "rel" && ev["k"] == "rel" {
+        let max = crate::input_gate::MAX_REL_BATCH;
+        let sum = |k: &str| {
+            (last[k].as_i64().unwrap_or(0) + ev[k].as_i64().unwrap_or(0)).clamp(-max, max)
+        };
+        *last = json!({"k": "rel", "dx": sum("dx"), "dy": sum("dy")});
+        return true;
+    }
+    false
+}
+
 /// [`Backend`] 를 감싸 `inject`·`begin_input`·`release_all` 을 전용 스레드로 보낸다. 나머지는 그대로 넘긴다.
 pub struct QueuedBackend {
     inner: Arc<dyn Backend>,
-    tx: Mutex<Sender<Job>>,
-    pending: Arc<AtomicUsize>,
+    shared: Arc<Shared>,
 }
 
 impl QueuedBackend {
     pub fn new(inner: Arc<dyn Backend>) -> Self {
-        let (tx, rx) = channel::<Job>();
-        let pending = Arc::new(AtomicUsize::new(0));
-        let (worker, left) = (inner.clone(), pending.clone());
-        // 스레드를 못 만들면 `rx` 가 버려져 보내기가 실패하고, 그때는 부른 스레드에서 바로 처리한다.
-        let _ = std::thread::Builder::new()
+        let shared = Arc::new(Shared::default());
+        let (worker, s) = (inner.clone(), shared.clone());
+        let spawned = std::thread::Builder::new()
             .name("lb-input".into())
-            .spawn(move || {
-                while let Ok(job) = rx.recv() {
-                    match job {
-                        Job::Inject(ev) => worker.inject(&ev),
-                        Job::Begin => worker.begin_input(),
-                        Job::Release(done) => {
-                            worker.release_all();
-                            if let Some(done) = done {
-                                let _ = done.send(());
-                            }
+            .spawn(move || loop {
+                let job = {
+                    let mut q = s.q();
+                    loop {
+                        if let Some(j) = q.jobs.pop_front() {
+                            break j;
                         }
-                        Job::Retry => worker.retry_release(),
+                        if q.closed {
+                            return;
+                        }
+                        q = s.wake.wait(q).unwrap_or_else(|e| e.into_inner());
                     }
-                    left.fetch_sub(1, Ordering::SeqCst);
+                };
+                match job {
+                    Job::Inject(ev) => worker.inject(&ev),
+                    Job::Begin => worker.begin_input(),
+                    Job::Release(done) => {
+                        worker.release_all();
+                        if let Some(done) = done {
+                            let _ = done.send(());
+                        }
+                    }
+                    Job::Retry => worker.retry_release(),
                 }
+                s.pending.fetch_sub(1, Ordering::SeqCst);
             });
-        QueuedBackend {
-            inner,
-            tx: Mutex::new(tx),
-            pending,
+        // 스레드를 못 만들면 닫힌 것으로 두고, 그때는 부른 스레드에서 바로 처리한다.
+        if spawned.is_err() {
+            shared.q().closed = true;
         }
+        QueuedBackend { inner, shared }
     }
 
     /// 아직 끝나지 않은 일의 수(진단: 계속 남아 있으면 주입이 멈춘 것).
     pub fn pending(&self) -> usize {
-        self.pending.load(Ordering::SeqCst)
+        self.shared.pending.load(Ordering::SeqCst)
     }
 
     fn push(&self, job: Job) -> Result<(), Job> {
-        self.pending.fetch_add(1, Ordering::SeqCst);
-        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
-        tx.send(job).map_err(|e| {
-            self.pending.fetch_sub(1, Ordering::SeqCst);
-            e.0
-        })
+        let mut q = self.shared.q();
+        if q.closed {
+            return Err(job);
+        }
+        if let (Job::Inject(ev), Some(Job::Inject(last))) = (&job, q.jobs.back_mut()) {
+            if merge(last, ev) {
+                return Ok(());
+            }
+        }
+        self.shared.pending.fetch_add(1, Ordering::SeqCst);
+        q.jobs.push_back(job);
+        self.shared.wake.notify_one();
+        Ok(())
+    }
+}
+
+impl Drop for QueuedBackend {
+    fn drop(&mut self) {
+        self.shared.q().closed = true;
+        self.shared.wake.notify_all();
     }
 }
 
@@ -126,7 +189,7 @@ impl Backend for QueuedBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use std::sync::mpsc::channel;
     use std::time::Instant;
 
     /// 감싸는 층이 영상 인코더를 넘기지 않으면 H.264 가 조용히 꺼진다(실제로 있었던 병합 오류).
@@ -156,6 +219,52 @@ mod tests {
             q.video_encoder(64, 36, 30, 1).err().as_deref(),
             Some("forwarded")
         );
+    }
+
+    #[test]
+    fn slow_injection_keeps_only_the_latest_pointer_position() {
+        struct Slow(Mutex<Vec<i64>>);
+        impl Backend for Slow {
+            fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+                Err("no".into())
+            }
+            fn can_inject(&self) -> bool {
+                true
+            }
+            fn inject(&self, ev: &Value) {
+                std::thread::sleep(Duration::from_millis(5));
+                self.0.lock().unwrap().push(ev["x"].as_i64().unwrap_or(-1));
+            }
+        }
+        let inner = Arc::new(Slow(Mutex::new(vec![])));
+        let q = QueuedBackend::new(inner.clone());
+        for x in 0..1000 {
+            q.inject(&json!({"k": "ptr", "a": "move", "x": x, "y": 0}));
+            assert!(q.pending() <= 2, "옛 위치가 쌓이면 안 된다");
+        }
+        let end = Instant::now() + Duration::from_secs(10);
+        while q.pending() > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let log = inner.0.lock().unwrap();
+        assert_eq!(log.last(), Some(&999), "마지막 위치는 반드시 간다");
+    }
+
+    #[test]
+    fn moves_are_merged_but_never_across_a_button() {
+        let mut a = json!({"k": "rel", "dx": 400, "dy": 1});
+        assert!(merge(&mut a, &json!({"k": "rel", "dx": 400, "dy": 1})));
+        assert_eq!(a, json!({"k": "rel", "dx": 600, "dy": 2}));
+        let mut b = json!({"k": "btn", "b": "l", "a": "down"});
+        assert!(!merge(
+            &mut b,
+            &json!({"k": "ptr", "a": "move", "x": 1, "y": 1})
+        ));
+        let mut h = json!({"k": "ptr", "a": "move", "x": 1, "y": 1, "hold": true});
+        assert!(!merge(
+            &mut h,
+            &json!({"k": "ptr", "a": "move", "x": 2, "y": 2})
+        ));
     }
 
     /// 첫 주입이 문(`gate`)이 열릴 때까지 멈추는 가짜(응답 없는 창에 걸린 상황).

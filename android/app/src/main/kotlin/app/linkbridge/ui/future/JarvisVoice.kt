@@ -209,7 +209,9 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
             }
         })
         main.removeCallbacks(giveUp); main.postDelayed(giveUp, 9000)
-        runCatching { r.startListening(intent()) }.onFailure { failed() }
+        FxRuntime.holdMic(this, true) // 박수 듣기가 마이크를 잡고 있으면 음성 인식이 실패한다
+        // 박수 듣기가 마이크를 놓을 틈을 준다.
+        main.postDelayed({ if (g == gen && listening) runCatching { r.startListening(intent()) }.onFailure { failed() } }, 150)
     }
 
     /** 서비스 쪽 실패: 새 인식기로 한 번 더, 그래도 안 되면 시스템 음성 입력 창. */
@@ -226,10 +228,12 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
         show(if (pending != null) "음성 입력 창에 ‘실행’ 또는 ‘취소’라고 말해 주세요" else "음성 입력 창에 말해 주세요", null, confirm = pending != null)
         main.removeCallbacks(hide)
         dialogOpen = true
+        FxRuntime.holdMic(this, true)
         host.beforePermission() // 창이 뜬 동안 잠그지 않는다
         val i = intent().putExtra(RecognizerIntent.EXTRA_PROMPT, if (pending != null) "‘실행’ 또는 ‘취소’" else "예: " + JarvisCommand.EXAMPLES.take(3).joinToString(" / "))
         runCatching { @Suppress("DEPRECATION") act.startActivityForResult(i, REQ_SPEECH) }.onFailure {
             dialogOpen = false; onDialogClosed()
+            FxRuntime.holdMic(this, false)
             val st = flow.error("이 폰에서 음성 입력을 열 수 없어요. Play 스토어에서 ‘Google’ 앱을 켜고 업데이트한 뒤, 설정 > 앱 > 기본 앱 > 음성 입력을 확인해 주세요.") as JarvisFlow.Step.Say
             pendingBox = null
             show(st.text, null)
@@ -240,6 +244,7 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     fun onActivityResult(code: Int, resultCode: Int, data: Intent?) {
         if (code != REQ_SPEECH || !dialogOpen) return
         dialogOpen = false; onDialogClosed()
+        FxRuntime.holdMic(this, false)
         dialogHeard = if (resultCode == Activity.RESULT_OK) data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty() else ""
         deliverTries = 0
         main.removeCallbacks(deliver); main.postDelayed(deliver, 100)
@@ -269,6 +274,7 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
 
     private fun finishListening() {
         listening = false
+        FxRuntime.holdMic(this, false)
         main.removeCallbacks(giveUp); main.removeCallbacks(retry)
         destroyRecognizer()
     }

@@ -1,6 +1,8 @@
 //! 폰이 노트북 브라우저 "안쪽"을 조작(웹 조작). 로직은 `lb-net::web_control`, 여기는 서비스 생성·설정 저장·화면 명령.
 //! 스위치는 기본 꺼짐. 확장과 앱이 쓰는 설치 토큰(`web_token`)은 처음 한 번 만들어 설정 파일에 저장하고, 화면에서 복사해 확장 옵션에 붙여 넣는다.
 use lb_net::cdp::CdpBackend;
+#[cfg(windows)]
+use lb_net::page_pull::{omnibox_url, PageReader, Pulled};
 use lb_net::tab_bridge::{new_token, TabBridge};
 use lb_net::web_control::{BrowserEntry, WebBridge, WebControlHandler, WebControlService};
 use lb_net::web_router::Router;
@@ -43,14 +45,54 @@ pub fn new_service(
     // 전용 창은 별도 스위치 없이 '웹 조작 허용'을 따른다: 켜면 확장이 없을 때 자동으로 전용 창을 쓴다.
     cdp.set_allowed(enabled);
     let svc_bridge: Arc<dyn WebBridge> = Arc::new(Router::new(bridge, cdp.clone()));
-    (
-        WebControlService::new(
-            svc_bridge,
-            Arc::new(crate::screen::EngineSink(handle)),
-            enabled,
-        ),
-        cdp,
-    )
+    let svc = WebControlService::new(
+        svc_bridge,
+        Arc::new(crate::screen::EngineSink(handle)),
+        enabled,
+    );
+    #[cfg(windows)]
+    svc.set_reader(Arc::new(OsPageReader(std::sync::Mutex::new(()))));
+    (svc, cdp)
+}
+
+/// 폰 [지금 가져오기](확장 없이): 앞 브라우저 주소창을 UI Automation 으로 읽고, 안 되면 그 창을 앞에 두고 Ctrl+L → Ctrl+C(클립보드 원복).
+/// 브라우저 창이 없으면 클립보드 글. 키를 누르는 길이 겹치지 않게 한 번에 하나만.
+#[cfg(windows)]
+struct OsPageReader(std::sync::Mutex<()>);
+
+#[cfg(windows)]
+impl PageReader for OsPageReader {
+    fn pull(&self) -> Pulled {
+        let _one = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(win) = lb_os::browser_url::front_browser() else {
+            if lb_os::clipboard_is_protected() {
+                return Pulled::Protected;
+            }
+            return lb_os::clipboard_text()
+                .filter(|t| !t.trim().is_empty())
+                .map_or(Pulled::Nothing, Pulled::Clipboard);
+        };
+        let title = win.title.clone();
+        let found = |address: String| Pulled::Address {
+            address,
+            title: title.clone(),
+        };
+        if let Some(a) =
+            lb_os::browser_url::read_address_bar(win.id).filter(|a| omnibox_url(a).is_some())
+        {
+            return found(a);
+        }
+        // 보호 표시가 있는 클립보드는 비우고 되돌리면 표시를 잃는다: 키 방법을 쓰지 않는다.
+        if lb_os::clipboard_is_protected() || !lb_os::focus_window(win.id) {
+            return Pulled::Unreadable;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let front = lb_os::input_context().window.and_then(|w| w.exe);
+        if !front.is_some_and(|e| lb_os::is_browser_exe(&e)) {
+            return Pulled::Unreadable;
+        }
+        crate::edge::read_url_by_keys().map_or(Pulled::Unreadable, found)
+    }
 }
 
 /// 확장 파일을 풀어 놓는 폴더(앱 데이터 안). 브라우저에서 "압축해제된 확장 프로그램을 로드합니다"로 이 폴더를 고른다.

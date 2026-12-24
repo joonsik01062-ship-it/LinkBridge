@@ -150,7 +150,8 @@ object ScreenViewer {
         // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
         cursor.reset(); lastPokeAt = Long.MIN_VALUE / 2; acceptedAt = 0L
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
-        synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
+        synchronized(relLock) { rel.clear(); relQueued = false }
+        ptrLatest.drop()
         inputRtt.clear()
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
@@ -186,7 +187,8 @@ object ScreenViewer {
         timeout?.let { main.removeCallbacks(it) }; timeout = null
         pending.set(null); cursorOn = false
         synchronized(videoLock) { video?.close(); video = null }
-        synchronized(relLock) { rel.clear(); relQueued = false; ptrMove = null; ptrQueued = false }
+        synchronized(relLock) { rel.clear(); relQueued = false }
+        ptrLatest.drop()
         // 정지 알림이 한 번 실패해도 노트북이 세션(과 눌린 버튼)을 붙잡지 않게 몇 번 더 보낸다.
         if (notifyPeer && dev != null) io.execute {
             for (attempt in 1..3) {
@@ -377,14 +379,13 @@ object ScreenViewer {
     private var relQueued = false
 
     // 끌기 중 절대 위치 이동(ptr move)도 같은 원리: 보내는 스레드가 바쁘면 최신 위치 하나만 남긴다(순서대로 줄줄이 보내 늦게 따라오지 않게).
-    private var ptrMove: Json.Obj? = null
-    private var ptrQueued = false
+    private val ptrLatest = app.linkbridge.core.LatestPointer<Json.Obj>()
 
     private fun isPtrMove(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "ptr" && (e["a"] as? Json.Str)?.v == "move" && e["hold"] == null
     private fun isPtr(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "ptr"
 
     /** 전송 스레드에서: 모인 마지막 위치 이동을 꺼낸다(없으면 null). */
-    private fun takePtrMove(): Json.Obj? = synchronized(relLock) { ptrQueued = false; ptrMove.also { ptrMove = null } }
+    private fun takePtrMove(): Json.Obj? = ptrLatest.take(android.os.SystemClock.uptimeMillis())
 
     private fun isRel(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "rel"
     private fun num(e: Json.Obj, k: String) = ((e[k] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0).toInt()
@@ -418,11 +419,12 @@ object ScreenViewer {
             return
         }
         if (events.size == 1 && isPtrMove(events[0])) {
-            val schedule = synchronized(relLock) {
-                ptrMove = events[0]
-                if (ptrQueued) false else { ptrQueued = true; true }
+            // 지휘봉(초당 125번)처럼 잦아도 최신 위치만, 16ms 보다 자주는 안 보낸다(기다리는 동안 온 위치가 덮어쓴다).
+            if (ptrLatest.offer(events[0])) io.execute {
+                val wait = ptrLatest.waitMs(android.os.SystemClock.uptimeMillis())
+                if (wait > 0) SystemClock.sleep(wait)
+                takePtrMove()?.let { sendNow(sid, dev, listOf(it)) }
             }
-            if (schedule) io.execute { takePtrMove()?.let { sendNow(sid, dev, listOf(it)) } }
             return
         }
         // 버튼·휠·키: 앞서 모인 이동이 먼저 나가야 '이동 -> 누름' 순서가 지켜진다. 포인터 이벤트(눌러/놓기)는 자기 위치를 담고 있어 모인 위치 이동은 버린다.

@@ -387,7 +387,7 @@ fn finish_move(st: &EdgeState, plan: Option<handoff_move::ClosePlan>) {
 
 /// 앞 브라우저의 주소창을 Ctrl+L → Ctrl+C로 복사해 읽고, 클립보드는 원래대로 돌려 놓는다. 주소(http/https)가 아니면 None.
 #[cfg(windows)]
-fn read_url_by_keys() -> Option<String> {
+pub(crate) fn read_url_by_keys() -> Option<String> {
     // 이 방법은 클립보드를 비우고 글자만 되돌린다: 그림·파일이 들어 있으면 잃으므로 쓰지 않는다(확장 연결을 안내한다).
     if lb_os::clipboard_has_non_text() {
         return None;
@@ -415,7 +415,7 @@ fn read_url_by_keys() -> Option<String> {
 }
 
 #[cfg(not(windows))]
-fn read_url_by_keys() -> Option<String> {
+pub(crate) fn read_url_by_keys() -> Option<String> {
     None
 }
 

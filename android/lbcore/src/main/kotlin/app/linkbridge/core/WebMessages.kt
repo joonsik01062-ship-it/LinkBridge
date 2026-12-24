@@ -31,6 +31,21 @@ object WebMessages {
         return Json.Obj(m).toBytes()
     }
 
+    /** 확장 없이 노트북의 앞 브라우저 주소(없으면 클립보드 글)를 달라고 한다. 노트북이 [FEATURE_PULL] 을 알릴 때만. */
+    fun pullUrl(req: String) = cmd(req, "pull_url", null)
+
+    class Pull(val url: String?, val title: String, val text: String?)
+
+    const val FEATURE_PULL = "web_pull"
+
+    /** 노트북이 준 값도 다시 검사한다: 주소는 http/https·길이 제한, 글은 4000자. */
+    internal fun parsePull(d: Json.Obj): Pull? {
+        val url = (d["url"] as? Json.Str)?.v?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.length <= 2048 && it.none { c -> c.isWhitespace() || c.isISOControl() } }
+        val text = (d["text"] as? Json.Str)?.v?.takeIf { it.isNotBlank() && it.length <= 2 * QuickMessages.MAX_TEXT }
+        if (url == null && text == null) return null
+        return Pull(url, (d["title"] as? Json.Str)?.v.orEmpty().take(80), text)
+    }
+
     fun snapshot(req: String, tab: Long) = cmd(req, "snapshot", tab)
 
     /** 요소 누르기. [trusted]가 참이면 브라우저가 만든 진짜 마우스 클릭으로 누른다(확장은 노트북에서 '진짜 클릭 허용'을 켠 경우만). */
@@ -141,6 +156,8 @@ object WebMessages {
         val snapshot: Snapshot?, val newTabId: Long?, val shot: Shot?,
         val why: String = "", val dedicated: Boolean = false,
         val whyDetail: String = "", val dedicatedMode: String = "",
+        /** [pullUrl] 의 답: 노트북 브라우저의 주소 또는 (브라우저가 없을 때) 클립보드 글. */
+        val pull: Pull? = null,
     ) {
         val ok get() = status == "ok"
     }
@@ -186,6 +203,7 @@ object WebMessages {
             str(o, "req") ?: return null, cmd, str(o, "status") ?: return null, str(o, "message"), bool(o, "enabled"), bool(o, "extension"),
             snap, newTab, shot, str(o, "why").orEmpty(), bool(o, "dedicated"),
             detailWithStep(str(o, "why"), str(o, "why_detail"), str(o, "why_step")), str(o, "dedicated_mode").orEmpty().take(16),
+            if (cmd == "pull_url" && data != null) parsePull(data) else null,
         )
     }.getOrNull()
 
