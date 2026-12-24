@@ -8,7 +8,7 @@ import kotlin.math.hypot
  * 카메라·모델·화면은 app 모듈이 맡는다. 여기서는 모양 분류, 1초 유지 판정, 휘두르기, 포인터 부드럽게 하기, 노트북 입력으로 바꾸기를 JVM 시험으로 확인한다.
  * 랜드마크 번호: 0 손목 / 1~4 엄지(CMC,MCP,IP,TIP) / 5~8 검지 / 9~12 중지 / 13~16 약지 / 17~20 새끼.
  */
-data class HandPt(val x: Float, val y: Float)
+data class HandPt(val x: Float, val y: Float, val z: Float = 0f)
 
 enum class HandShape(val label: String) {
     NONE("인식 안 됨"), OPEN_PALM("손바닥 펴기"), FIST("주먹"), POINT("검지 가리키기"), PINCH("집기(엄지+검지)"), THUMBS_UP("엄지 척"), VICTORY("브이");

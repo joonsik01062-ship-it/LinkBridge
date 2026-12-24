@@ -1,34 +1,31 @@
 package app.linkbridge.ui.future
 
 import android.app.Activity
-import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import app.linkbridge.core.AirEngine
-import app.linkbridge.core.AirMode
 import app.linkbridge.core.AirOut
 import app.linkbridge.core.CamLifecycleModel
+import app.linkbridge.core.HandFrame
 import app.linkbridge.core.HandIdleLock
-import app.linkbridge.core.HandPt
+import app.linkbridge.ui.tools.cam.HandTracker
 import app.linkbridge.ui.tools.cam.camBg
 import app.linkbridge.ui.tools.cam.uprightBitmap
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 
 /** 카메라를 못 켠 이유(사용자에게 한국어로 그대로 보여 준다). */
 enum class AirFail(val msg: String) {
@@ -36,35 +33,8 @@ enum class AirFail(val msg: String) {
     IN_USE("다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 켜 주세요."),
     DISABLED("카메라가 꺼져 있어요(기기 정책·방해 금지·개인정보 보호 설정일 수 있어요)."),
     UNSUPPORTED("이 폰에는 쓸 수 있는 앞 카메라가 없어요."),
-    MODEL("손 인식 모델을 불러오지 못했어요. 앱을 다시 켜 보세요."),
+    MODEL("손 인식 모델을 불러오지 못해 카메라 손짓을 켤 수 없어요. 앱을 다시 켜 보세요."),
     OTHER("카메라를 시작하지 못했어요. 잠시 뒤 다시 시도해 주세요."),
-}
-
-/** MediaPipe Gesture Recognizer 번들(assets/models/gesture_recognizer.task)로 **최대 두 손**의 랜드마크 21개씩을 읽는다. 분석 스레드 하나에서만 부른다. */
-class HandAirTracker(ctx: Context) : AutoCloseable {
-    private var rec: GestureRecognizer? = null
-    var error: String? = null; private set
-    private var lastTs = 0L
-    val ready: Boolean get() = rec != null
-
-    init {
-        try {
-            val o = GestureRecognizer.GestureRecognizerOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/gesture_recognizer.task").build())
-                .setRunningMode(RunningMode.VIDEO).setNumHands(2)
-                .setMinHandDetectionConfidence(0.5f).setMinHandPresenceConfidence(0.5f).setMinTrackingConfidence(0.5f).build()
-            rec = GestureRecognizer.createFromOptions(ctx.applicationContext, o)
-        } catch (t: Throwable) { error = "손 인식 모델을 불러오지 못했어요(${t.javaClass.simpleName})" }
-    }
-
-    /** 똑바로 선 비트맵 → 손마다 랜드마크. 실패하면 빈 목록. */
-    fun process(bmp: Bitmap): List<List<HandPt>> {
-        val r = rec ?: return emptyList()
-        val ts = maxOf(SystemClock.uptimeMillis(), lastTs + 1).also { lastTs = it }
-        return try { r.recognizeForVideo(BitmapImageBuilder(bmp).build(), ts).landmarks().map { l -> l.map { HandPt(it.x(), it.y()) } } } catch (t: Throwable) { emptyList() }
-    }
-
-    override fun close() { runCatching { rec?.close() }; rec = null }
 }
 
 /**
@@ -85,11 +55,11 @@ private class AirLifecycle : LifecycleOwner {
 }
 
 /**
- * 미래 터치의 허공 포인터용 카메라: CameraX(앞 카메라, **미리보기 없이 분석만**) + [HandAirTracker] + lbcore [AirEngine].
+ * 미래 터치의 허공 포인터용 카메라: CameraX(앞 카메라, 미리보기 + 분석) + [HandTracker] + lbcore [AirEngine].
  * - 분석 약 25fps, 손이 1.5초 이상 안 보이면 5fps 로 낮춤(전력·발열). 켜 있는 동안만 돌고 [stop] 이 카메라를 풀고 눌린 버튼을 뗀다.
- * - 영상은 저장·전송하지 않는다(프레임은 분석 뒤 버림). 화면에는 [HandAirOverlay] 의 골격만 그린다.
+ * - 영상은 저장·전송하지 않는다(프레임은 분석 뒤 버림). 화면 아래에 [HandPanel](미리보기·관절 점·큰 상태 글)을 띄운다.
  * - 엔진은 메인 스레드에서만 만진다(분석 스레드는 랜드마크만 넘김). [onOut] 은 메인 스레드, 잠금 중에도 버튼 떼기는 반드시 전달돼야 한다.
- * - 실패는 [AirFail] 이유로 [onFail] 에 알린다. [AirFail.MODEL] 이면 호출 쪽이 간이 Camera2 모드로 바꾼다.
+ * - 실패는 [AirFail] 이유로 [onFail] 에 알린다.
  */
 class HandAirCamera(
     private val act: Activity,
@@ -98,12 +68,12 @@ class HandAirCamera(
     private val onSeen: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
-    val overlay = HandAirOverlay(act)
+    private val panel = HandPanel(act)
     val engine = AirEngine(3)
     private var life: AirLifecycle? = null
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
-    private var tracker: HandAirTracker? = null
+    private var tracker: HandTracker? = null
     @Volatile private var gen = 0
     @Volatile private var lastAnalyze = 0L
     @Volatile private var lastHandAt = 0L
@@ -120,7 +90,7 @@ class HandAirCamera(
         main.postDelayed(this, 250)
     } } }
 
-    fun attach(root: FrameLayout) { root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)) }
+    fun attach(root: FrameLayout) = panel.attach(root)
 
     fun setSensitivity(level: Int) = engine.setSensitivity(level)
     /** 분석 스레드 밖(메인)에서만 부른다. */
@@ -137,7 +107,7 @@ class HandAirCamera(
         val my = ++gen
         val lo = AirLifecycle().also { life = it }
         camBg.execute {
-            val t = tracker ?: HandAirTracker(act).also { tracker = it }
+            val t = tracker ?: HandTracker(act).also { tracker = it }
             if (!t.ready) { main.post { if (my == gen) { running = false; dropLife(); onFail(AirFail.MODEL) } }; return@execute }
             main.post { if (my == gen) bind(lo, my) }
         }
@@ -150,13 +120,17 @@ class HandAirCamera(
             runCatching {
                 val p = fut.get(); provider = p
                 if (!p.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) { running = false; dropLife(); onFail(AirFail.UNSUPPORTED); return@addListener }
-                val an = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                // 미리보기와 분석을 같은 4:3 으로 맞춰 관절 점이 영상 위 손에 겹치게 한다.
+                val ratio = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
+                val prev = Preview.Builder().setResolutionSelector(ratio).setTargetRotation(display()).build().also { it.surfaceProvider = panel.preview.surfaceProvider }
+                val an = ImageAnalysis.Builder().setResolutionSelector(ratio).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetRotation(display()).build()
                 an.setAnalyzer(camBg) { img -> try { analyze(img.uprightBitmap(), my) } catch (_: Throwable) { } finally { img.close() } }
                 analysis = an
                 p.unbindAll()
                 lo.start()
-                val cam = p.bindToLifecycle(lo, CameraSelector.DEFAULT_FRONT_CAMERA, an)
+                panel.show() // 미리보기 표면이 만들어지려면 먼저 보여야 한다
+                val cam = p.bindToLifecycle(lo, CameraSelector.DEFAULT_FRONT_CAMERA, prev, an)
                 engine.release()
                 main.removeCallbacks(tickRun); main.postDelayed(tickRun, 250)
                 cam.cameraInfo.cameraState.observe(lo) { st ->
@@ -170,7 +144,7 @@ class HandAirCamera(
                     }
                     if (e.code != CameraState.ERROR_OTHER_RECOVERABLE_ERROR) { stop(); onFail(why) } // 복구 가능한 오류는 CameraX 가 스스로 다시 시도
                 }
-            }.onFailure { running = false; dropLife(); onFail(if (it is SecurityException) AirFail.PERMISSION else AirFail.OTHER) }
+            }.onFailure { running = false; panel.hide(); dropLife(); onFail(if (it is SecurityException) AirFail.PERMISSION else AirFail.OTHER) }
         }, ContextCompat.getMainExecutor(act))
     }
 
@@ -184,16 +158,15 @@ class HandAirCamera(
             lastAnalyze = now
             if (now - lastRotCheck > 1000) { lastRotCheck = now; val r = display(); analysis?.let { if (it.targetRotation != r) it.targetRotation = r } }
             val t = tracker ?: return
-            val hs = t.process(bmp)
-            if (hs.isNotEmpty()) lastHandAt = now
+            val r = t.process(bmp)
+            if (r != null) lastHandAt = now
             val w = bmp.width; val h = bmp.height
             main.post {
                 if (my != gen) return@post
-                val outs = engine.feed(now, hs)
+                val outs = engine.feed(now, r?.let { HandFrame(it.landmarks, it.world, it.score, w.toFloat() / h) })
                 val mode = engine.mode
-                overlay.set(hs, w, h, mode, engine.progress, (if (hs.isEmpty()) AirMode.IDLE.label else mode.label))
-                if (hs.isNotEmpty()) { idleLock.seen(SystemClock.uptimeMillis()); onSeen() }
-                if (outs.any { it is AirOut.Button && it.action != "up" || it is AirOut.Key }) overlay.burst()
+                panel.set(r?.landmarks, w, h, mode)
+                if (mode.handSeen) { idleLock.seen(SystemClock.uptimeMillis()); onSeen() }
                 send(outs)
             }
         } finally { bmp.recycle() }
@@ -210,7 +183,7 @@ class HandAirCamera(
         main.removeCallbacks(tickRun)
         runCatching { provider?.unbindAll() }
         dropLife(); analysis = null
-        overlay.clear()
+        panel.hide()
         val rel = engine.release()
         if (was || rel.isNotEmpty()) send(rel)
     }
