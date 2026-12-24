@@ -528,6 +528,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         /** 이 거리(px) 넘게 움직이면 커서가 따라가기 시작한다(탭 판정 [slop]보다 훨씬 작다: 작은 손 움직임도 사라지지 않게). */
         private val followStart = max(3f, slop * 0.35f)
         private var lastSend = 0L
+        /** 탭 판정 안에서 이미 커서를 움직이기 시작했다(그 뒤에는 출발점으로 되감지 않는다: 같은 거리를 두 번 보내지 않게). */
+        private var followed = false
         private val trailing = Runnable { flushMove(true) }
         private var twoAt = 0L; private var twoMoved = false; private var avgY = 0f; private var scrollAcc = 0f; private var twoStartAvgY = 0f
         private var dragging = false
@@ -600,10 +602,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     if (e.getTouchMajor(0) > palm) { mode = M.IGNORE; return true }
+                    followed = false
                     mode = M.ONE; downX = e.x; downY = e.y; lastX = e.x; lastY = e.y; downAt = e.eventTime
                     motion.reset(); main.removeCallbacks(trailing)
                     oneAcc = 0f
-                    if (!scrollMode) main.postDelayed(longPress, 380)
+                    if (!scrollMode) main.postDelayed(longPress, app.linkbridge.core.TouchRules.PAD_LONG_PRESS_MS)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     if (mode == M.IGNORE) return true
@@ -624,8 +627,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                                 if (scrollMode) { lastX = e.x; lastY = e.y } else moveEvent(e, false)
                             } else if (!scrollMode && dist > followStart) {
                                 // 탭 판정 안이지만 이미 손가락이 움직였다: 커서는 바로 따라간다(데드존 없음). 클릭은 손을 뗄 때 거리가 [slop] 안이면 그대로 나간다.
+                                followed = true
                                 moveEvent(e, false)
-                            } else if (!scrollMode) {
+                            } else if (!scrollMode && !followed) {
                                 lastX = downX; lastY = downY // 아직 움직이지 않은 것으로 본다(다음에 넘으면 출발점부터 이어 간다)
                             }
                         } else if (scrollMode) moveOrScroll(e.x, e.y) else moveEvent(e, false)
@@ -650,7 +654,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                         M.ONE -> {
                             flushMove(true)
                             // 거의 안 움직이고 짧게 눌렀다 뗐으면 클릭.
-                            if (downAt != 0L && e.eventTime - downAt < 300 && hypot(e.x - downX, e.y - downY) <= slop) {
+                            if (downAt != 0L && app.linkbridge.core.TouchRules.isPadTap(e.eventTime - downAt, hypot(e.x - downX, e.y - downY), slop)) {
                                 send(ScreenMessages.btn('l', "click")); tap(HapticFeedbackConstants.KEYBOARD_TAP)
                             }
                         }
