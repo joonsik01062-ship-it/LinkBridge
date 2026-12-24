@@ -20,7 +20,7 @@ class PointerHub(private val ctx: Context) {
         val c = model.claim(kind)
         val d = c.displaced ?: return
         runCatching { offHandlers[d]?.invoke() }
-        c.reason?.let { Toast.makeText(ctx, it, Toast.LENGTH_LONG).show() }
+        c.reason?.let { app.linkbridge.ui.Notice.show(ctx, it) }
     }
 
     fun release(kind: PointerKind) = model.release(kind)

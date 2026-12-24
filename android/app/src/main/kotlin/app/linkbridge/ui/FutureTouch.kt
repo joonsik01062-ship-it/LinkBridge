@@ -103,7 +103,7 @@ class FutureTouch(
     }
 
     private fun makeCam(): MotionCamera = MotionCamera(act, { when (rotation()) { 1 -> 90; 2 -> 180; 3 -> 270; else -> 0 } }, { dir -> apply(engine.onHandSwipe(dir)) }) { msg ->
-        camWanted = false; Toast.makeText(act, msg, Toast.LENGTH_LONG).show(); updateUi(); onChanged()
+        camWanted = false; app.linkbridge.ui.Notice.show(act, msg); updateUi(); onChanged()
     }.also { cam = it }
 
     private fun makeHand(): app.linkbridge.ui.future.HandAirCamera = app.linkbridge.ui.future.HandAirCamera(act,
@@ -120,11 +120,11 @@ class FutureTouch(
         hub?.release(app.linkbridge.core.PointerKind.HAND)
         if (why == app.linkbridge.ui.future.AirFail.MODEL) {
             handFailed = true
-            Toast.makeText(act, why.msg + " 대신 간이 손 움직임(손가락 인식 아님)으로 켜요", Toast.LENGTH_LONG).show()
+            app.linkbridge.ui.Notice.show(act, why.msg + " 대신 간이 손 움직임(손가락 인식 아님)으로 켜요")
             camWanted = true; updateCamera(); return // 간이 모드는 커서를 움직이지 않는다(방향 제스처만) → 커서 소유는 놓은 채
         }
         if (why == app.linkbridge.ui.future.AirFail.PERMISSION) showPermissionDenied()
-        else Toast.makeText(act, why.msg, Toast.LENGTH_LONG).show()
+        else app.linkbridge.ui.Notice.show(act, why.msg)
         updateUi(); onChanged()
     }
 
@@ -144,6 +144,7 @@ class FutureTouch(
                 is app.linkbridge.core.AirOut.Swipe -> apply(engine.onHandSwipe(o.dir))
                 is app.linkbridge.core.AirOut.Paused -> overlay.showLabel(if (o.paused) "허공 포인터 일시정지(손바닥 0.8초로 재개)" else "허공 포인터 재개")
                 is app.linkbridge.core.AirOut.Key -> { val ev = app.linkbridge.core.AirMap.events(o); if (ev.isNotEmpty()) { send(ev); overlay.showLabel(o.label); if (hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) } }
+                is app.linkbridge.core.AirOut.Zoom -> { send(app.linkbridge.core.AirMap.events(o)); overlay.showLabel(app.linkbridge.core.FtZoom.label(o.steps)); if (hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
                 is app.linkbridge.core.AirOut.Button -> { send(app.linkbridge.core.AirMap.events(o)); if (o.action != "up" && hapticOn) overlay.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
                 else -> { val ev = app.linkbridge.core.AirMap.events(o); if (ev.isNotEmpty()) send(ev) }
             }
@@ -206,6 +207,11 @@ class FutureTouch(
 
     /** 권한창이 떠 있는 동안은 잠그지 않는다. [onPermissionResult] 가 푼다. */
     fun holdForDialog() { ownDialog = true }
+
+    /** 음성 입력 창이 떠 있는 동안: 잠그지는 않되 카메라 손짓은 멈춘다. */
+    private var speechDialog = false
+    fun holdForSpeech() { ownDialog = true; speechDialog = true; updateCamera() }
+    fun speechClosed() { speechDialog = false; ownDialog = false; keepAlive() }
 
     fun setEnabled(on: Boolean) {
         if (on == engine.enabled) return
@@ -290,7 +296,7 @@ class FutureTouch(
     private fun updateLegend() {
         val sens = "미래 민감도 ${engine.sensitivity}/5(둥근 [기능] 버튼(링) > 미래 제스처 > [미래 민감도]에서 바꿈)"
         legendText.text = "미래 터치 · " + (if (engine.locked) "잠김" else "켜짐") + " · $sens\n\n" +
-            "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+= / Ctrl+-)\n" +
+            "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+휠: 커서 아래 창, 많이 벌릴수록 여러 칸)\n" +
             "• 세 손가락 좌우 밀기: " + (if (engine.swipe3 == FtSwipe3Map.HISTORY) "뒤로 / 앞으로 (Alt+←/→)" else "이전 / 다음 탭 (Ctrl+Shift+Tab / Ctrl+Tab)") + "\n" +
             "• 네 손가락 모으기: 원래 크기(Ctrl+0) — 바탕화면 보기(Win+D)는 노트북이 막아서 못 써요\n" +
             "• 네 손가락 펼치기: 전체 화면 (F11)\n" +
@@ -298,7 +304,7 @@ class FutureTouch(
             "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
             "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
             "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
-            "• 카메라 손짓(허공 포인터): " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서(상대 이동), 엄지-검지 집기 = 클릭 · 집은 채 이동 = 끌기, 엄지-중지 = 오른쪽 클릭, 주먹 + 위아래 = 스크롤, 두 손 벌리기/모으기 = 확대/축소, 손바닥 빠른 좌우 = 뒤로/앞으로, 손바닥 0.8초 = 일시정지/재개") + (lastCamError?.let { "\n  ⚠ 마지막 카메라 문제: $it" } ?: "") + "\n" +
+            "• 카메라 손짓(허공 포인터): " + (if (handFailed) "모델을 못 불러와 간이 모드(손 움직임 방향만, 손가락 인식 아님)" else "검지 = 커서(상대 이동), 엄지-검지 집기 = 클릭 · 집은 채 이동 = 끌기, 엄지-중지 = 오른쪽 클릭, 주먹 + 위아래 = 스크롤, 두 손 벌리기/모으기 = 커서 아래 창 확대/축소, 손바닥 빠른 좌우 = 뒤로/앞으로, 손바닥 0.8초 = 일시정지/재개") + (lastCamError?.let { "\n  ⚠ 마지막 카메라 문제: $it" } ?: "") + "\n" +
             "• 1분 동안 안 만지면 자동 잠김. 끄기: 링 > 미래 제스처 > [미래 터치]"
         swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
         shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
@@ -334,7 +340,7 @@ class FutureTouch(
     fun setCamera(on: Boolean) {
         if (!on) { if (engine.enabled) prefs.edit().putBoolean("ft_cam_on", false).apply(); camWanted = false; hub?.release(app.linkbridge.core.PointerKind.HAND); cam?.stop(); hand?.stop(); updateUi(); onChanged(); return }
         if (camWanted) { ready(); updateCamera(); onChanged(); return } // 잠긴 뒤 다시 눌러도 아무 일 없던 것
-        if (!cameraSupported) { Toast.makeText(act, "이 폰에서 쓸 수 있는 카메라가 없어요", Toast.LENGTH_LONG).show(); return }
+        if (!cameraSupported) { app.linkbridge.ui.Notice.show(act, "이 폰에서 쓸 수 있는 카메라가 없어요"); return }
         val start = {
             camWanted = true; lastCamError = null
             ready(); prefs.edit().putBoolean("ft_cam_on", true).apply()
@@ -346,7 +352,7 @@ class FutureTouch(
         if (prefs.getBoolean("ft_cam_explained", false)) { start(); return }
         AlertDialog.Builder(act)
             .setTitle("카메라 손짓 리모컨")
-            .setMessage("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 허공에서 노트북을 조종해요.\n\n• 검지만 펴고 움직이면 커서가 따라가요(손이 화면 밖이면 멈춰요)\n• 엄지-검지 집기 = 클릭, 집은 채 움직이면 끌기, 엄지-중지 = 오른쪽 클릭\n• 주먹을 쥐고 위아래 = 스크롤, 두 손을 벌리고/모으면 확대/축소, 손바닥을 빠르게 좌우로 = 뒤로/앞으로\n• 손바닥을 0.8초 펴면 일시정지(다시 펴면 재개). 손이 사라지면 눌린 버튼은 자동으로 놓아요\n• 영상은 저장·전송하지 않고 화면에는 손 골격만 그려요. 켜 있는 동안 배터리를 더 쓰고 아래에 빨간 표시가 떠요(손이 안 보이면 분석을 줄여요)\n• 손이 안 보일 때 자동으로 잠그려면 [허공 포인터 설정]에서 켜세요(기본 꺼짐)\n• 지휘봉·기울기 커서·공중 마우스와는 동시에 못 써요: 하나를 켜면 먼저 켠 것이 꺼져요\n• [켜기]를 누르면 잠금도 풀려요. 이 화면을 나가거나 잠기면 자동으로 꺼져요\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 방향 모드로 바뀌고 그렇게 표시해요")
+            .setMessage("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 허공에서 노트북을 조종해요.\n\n• 검지만 펴고 움직이면 커서가 따라가요(손이 화면 밖이면 멈춰요)\n• 엄지-검지 집기 = 클릭, 집은 채 움직이면 끌기, 엄지-중지 = 오른쪽 클릭\n• 주먹을 쥐고 위아래 = 스크롤, 두 손을 벌리고/모으면 커서 아래 창 확대/축소, 손바닥을 빠르게 좌우로 = 뒤로/앞으로\n• 손바닥을 0.8초 펴면 일시정지(다시 펴면 재개). 손이 사라지면 눌린 버튼은 자동으로 놓아요\n• 영상은 저장·전송하지 않고 화면에는 손 골격만 그려요. 켜 있는 동안 배터리를 더 쓰고 아래에 빨간 표시가 떠요(손이 안 보이면 분석을 줄여요)\n• 손이 안 보일 때 자동으로 잠그려면 [허공 포인터 설정]에서 켜세요(기본 꺼짐)\n• 지휘봉·기울기 커서·공중 마우스와는 동시에 못 써요: 하나를 켜면 먼저 켠 것이 꺼져요\n• [켜기]를 누르면 잠금도 풀려요. 이 화면을 나가거나 잠기면 자동으로 꺼져요\n• 모델을 못 불러오면 손가락 인식이 아닌 간이 방향 모드로 바뀌고 그렇게 표시해요")
             .setPositiveButton("켜기") { _, _ -> prefs.edit().putBoolean("ft_cam_explained", true).apply(); start() }
             .setNegativeButton("취소", null).setOnDismissListener { if (!camWanted) ownDialog = false }.also { ownDialog = true }.show()
     }
@@ -361,7 +367,7 @@ class FutureTouch(
 
     /** 카메라는 켜기를 원했고, 잠금이 풀렸고, 창이 앞에 있고, 권한이 있을 때만 돈다. */
     private fun updateCamera() {
-        val ok = camWanted && engine.enabled && !engine.locked && (focused || ownDialog) && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val ok = camWanted && engine.enabled && !engine.locked && (focused || ownDialog) && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED && !speechDialog
         if (!ok) { cam?.stop(); hand?.stop(); updateUi(); return }
         if (!handFailed) {
             cam?.takeIf { it.running }?.stop()
@@ -386,7 +392,7 @@ class FutureTouch(
     }
 
     fun release() {
-        focused = false; ownDialog = false
+        focused = false; ownDialog = false; speechDialog = false
         camWanted = false
         hub?.release(app.linkbridge.core.PointerKind.HAND); hub?.release(app.linkbridge.core.PointerKind.TILT)
         main.removeCallbacks(tickRun)

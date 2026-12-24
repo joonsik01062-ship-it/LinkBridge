@@ -21,7 +21,8 @@ class FutureOverlayView(ctx: Context) : View(ctx) {
     private class Ripple(val x: Float, val y: Float, val t: Long, val color: Int, val inward: Boolean)
     private val trails = HashMap<Int, ArrayDeque<Pt>>()
     private val ripples = ArrayList<Ripple>()
-    private var label: String? = null; private var labelT = 0L
+    private var label: String? = null; private var labelT = 0L; private var labelMs = 1100L
+    private val labelWrap = WrapText(); private val radialWrap = HashMap<Int, WrapText>()
     private var radial: List<FtRadialItem> = emptyList(); private var rcx = 0f; private var rcy = 0f; private var rhover = -1
     var locked = true
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
@@ -46,7 +47,7 @@ class FutureOverlayView(ctx: Context) : View(ctx) {
         postInvalidateOnAnimation()
     }
 
-    fun showLabel(s: String) { label = s; labelT = SystemClock.uptimeMillis(); postInvalidateOnAnimation() }
+    fun showLabel(s: String) { label = s; labelT = SystemClock.uptimeMillis(); labelMs = WrapText.showMs(s, 1100L); postInvalidateOnAnimation() }
     fun openRadial(cx: Float, cy: Float, items: List<FtRadialItem>) { rcx = cx; rcy = cy; radial = items; rhover = -1; postInvalidateOnAnimation() }
     fun hover(i: Int) { rhover = i; postInvalidateOnAnimation() }
     fun closeRadial() { radial = emptyList(); rhover = -1; postInvalidateOnAnimation() }
@@ -77,10 +78,10 @@ class FutureOverlayView(ctx: Context) : View(ctx) {
             c.drawCircle(r.x, r.y, rad, line); c.drawCircle(r.x, r.y, rad * 0.62f, line)
         }
         label?.let { s ->
-            val p = (now - labelT) / 1100f
+            val p = (now - labelT) / labelMs.toFloat()
             if (p >= 1f) label = null else {
-                alive = true; text.textSize = 26f * d; text.alpha = ((1f - p) * 255).toInt()
-                c.drawText(s, width / 2f, height * 0.3f - p * 30f * d, text)
+                alive = true; text.textSize = (if (s.length > 14) 19f else 26f) * d; text.alpha = (((1f - p) * 4f).coerceAtMost(1f) * 255).toInt() // 읽는 동안은 또렷하게, 끝에서만 흐려진다
+                labelWrap.draw(c, s, width / 2f, height * 0.26f - p * 30f * d, width - 32f * d, text, height)
             }
         }
         if (radial.isNotEmpty()) {
@@ -93,7 +94,9 @@ class FutureOverlayView(ctx: Context) : View(ctx) {
                 val x = rcx + (rad * cos(a)).toFloat(); val y = rcy + (rad * sin(a)).toFloat()
                 fill.color = if (i == rhover) 0xEE00B8D4.toInt() else 0xCC102A43.toInt(); c.drawCircle(x, y, 34f * d, fill)
                 line.color = if (i == rhover) 0xFFFFFFFF.toInt() else 0xFF00E5FF.toInt(); c.drawCircle(x, y, 34f * d, line)
-                text.alpha = 255; text.textSize = 11f * d; c.drawText(radial[i].label, x, y + 4f * d, text)
+                text.alpha = 255; text.textSize = 11f * d
+                val w = radialWrap.getOrPut(i) { WrapText() }
+                w.draw(c, radial[i].label, x, y - w.measure(radial[i].label, 62f * d, text).height / 2f, 62f * d, text, height)
             }
         }
         if (alive) postInvalidateOnAnimation()

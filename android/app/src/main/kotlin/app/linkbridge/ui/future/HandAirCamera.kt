@@ -193,7 +193,7 @@ class HandAirCamera(
                 val mode = engine.mode
                 overlay.set(hs, w, h, mode, engine.progress, (if (hs.isEmpty()) AirMode.IDLE.label else mode.label))
                 if (hs.isNotEmpty()) { idleLock.seen(SystemClock.uptimeMillis()); onSeen() }
-                if (outs.any { it is AirOut.Button && it.action != "up" || it is AirOut.Key }) overlay.burst()
+                if (outs.any { it is AirOut.Button && it.action != "up" || it is AirOut.Key || it is AirOut.Zoom }) overlay.burst()
                 send(outs)
             }
         } finally { bmp.recycle() }

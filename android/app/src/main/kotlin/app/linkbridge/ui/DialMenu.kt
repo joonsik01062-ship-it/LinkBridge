@@ -103,6 +103,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         setOnClickListener { hideLegend() }
         contentDescription = "링 사용 안내. 누르면 닫혀요."
     }
+    /** 가로 화면·큰 글꼴에서 안내가 화면보다 길면 스크롤한다. */
+    private val legendBox = android.widget.ScrollView(ctx).apply { visibility = View.GONE; elevation = dp(5f) }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0xB3101820.toInt() }
     private val ringEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = 0x66FFFFFF }
     private val arc = RectF()
@@ -132,7 +134,10 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         addView(fab, LayoutParams(fabPx, fabPx))
         addView(hintView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(crumbView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(legendView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        legendBox.addView(legendView)
+        addView(legendBox, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = (margin * 2 + dp(32f)).toInt(); bottomMargin = (margin * 2).toInt() // 아래 relayoutGeometry 의 잰 크기와 같은 한도
+        })
     }
 
     override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets {
@@ -167,7 +172,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         keepAfterAction = !keepAfterAction
         legendPrefs.edit().putBoolean("keep_after_action", keepAfterAction).apply()
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        android.widget.Toast.makeText(context, if (keepAfterAction) "동작 후에도 링을 열어 둬요 (기능 버튼 길게 눌러 끄기)" else "동작 후 링이 닫혀요 (기능 버튼 길게 눌러 열어 두기)", android.widget.Toast.LENGTH_LONG).show()
+        Notice.show(context, if (keepAfterAction) "동작 후에도 링을 열어 둬요 (기능 버튼 길게 눌러 끄기)" else "동작 후 링이 닫혀요 (기능 버튼 길게 눌러 열어 두기)")
     }
 
     private fun toggleFavorite(a: DialAction) {
@@ -175,7 +180,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         favs = DialModel.toggleFav(favs, a.id)
         legendPrefs.edit().putStringSet("favs", favs).apply()
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        android.widget.Toast.makeText(context, a.label().replace("\n", " ") + if (a.id in favs) " — 즐겨찾기: 이 단계 맨 앞에 둬요 (길게 누르면 해제)" else " — 즐겨찾기 해제", android.widget.Toast.LENGTH_SHORT).show()
+        Notice.show(context, a.label().replace("\n", " ") + if (a.id in favs) " — 즐겨찾기: 이 단계 맨 앞에 둬요 (길게 누르면 해제)" else " — 즐겨찾기 해제")
         showLevel(levelOf(group), offsetTo = 0f)
     }
 
@@ -261,8 +266,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     }
 
     /** 처음 한 번(또는 [도움말]에서) 링 사용 안내를 보인다. */
-    fun showLegend() { legendView.visibility = View.VISIBLE; legendView.bringToFront(); relayoutGeometry() }
-    private fun hideLegend() { legendView.visibility = View.GONE; legendPrefs.edit().putBoolean("legend_seen", true).apply() }
+    fun showLegend() { legendView.visibility = View.VISIBLE; legendBox.visibility = View.VISIBLE; legendBox.scrollTo(0, 0); legendBox.bringToFront(); relayoutGeometry() }
+    private fun hideLegend() { legendView.visibility = View.GONE; legendBox.visibility = View.GONE; legendPrefs.edit().putBoolean("legend_seen", true).apply() }
 
     /** 뒤로 가기: 열려 있으면 닫고 true(화면은 그대로), 닫혀 있으면 false. */
     fun handleBack(): Boolean {
@@ -296,7 +301,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         nav.close(SystemClock.uptimeMillis(), offset)
         open = false; dragging = false
         fab.contentDescription = "기능 메뉴 열기"; fab.text = LABEL_CLOSED; fab.alpha = 0.78f
-        hintView.visibility = View.GONE; crumbView.visibility = View.GONE; legendView.visibility = View.GONE
+        hintView.visibility = View.GONE; crumbView.visibility = View.GONE; legendView.visibility = View.GONE; legendBox.visibility = View.GONE
         if (group != null) { group = null; showLevel(levelOf(null), offsetTo = nav.offsetOf(null)) }
         animateProgress(0f)
         onOpenChanged?.invoke(false)
@@ -325,7 +330,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             ClickOutcome.EXPLAIN -> {
                 // 못 쓰는 항목: 이유를 말해 준다(조용히 무시하지 않는다).
                 val d = a as DialAction.Disabled
-                android.widget.Toast.makeText(context, RingWhy.explain(d.id, d.label(), d.reason, d.desc), android.widget.Toast.LENGTH_LONG).show()
+                Notice.show(context, RingWhy.explain(d.id, d.label(), d.reason, d.desc))
                 return
             }
             ClickOutcome.RUN_CLOSE -> close()
@@ -365,9 +370,10 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         crumbView.translationX = (cx - cw / 2f).coerceIn(margin, (w - cw - margin).coerceAtLeast(margin))
         crumbView.translationY = (cy - fabPx / 2f - dp(10f) - crumbView.measuredHeight).coerceAtLeast(margin)
         crumbView.visibility = if (open && group != null) View.VISIBLE else View.GONE
-        legendView.measure(MeasureSpec.makeMeasureSpec((w - 2 * margin.toInt() - dp(32f).toInt()).coerceAtLeast(dp(160f).toInt()), MeasureSpec.AT_MOST), unspec)
-        legendView.translationX = ((w - legendView.measuredWidth) / 2f).coerceAtLeast(margin)
-        legendView.translationY = (h - legendView.measuredHeight) / 2f
+        legendBox.measure(MeasureSpec.makeMeasureSpec((w - 2 * margin.toInt() - dp(32f).toInt()).coerceAtLeast(dp(160f).toInt()), MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec((h - 2 * margin.toInt()).coerceAtLeast(1), MeasureSpec.AT_MOST))
+        legendBox.translationX = ((w - legendBox.measuredWidth) / 2f).coerceAtLeast(margin)
+        legendBox.translationY = ((h - legendBox.measuredHeight) / 2f).coerceAtLeast(0f)
         updatePositions()
         invalidate()
     }
@@ -416,7 +422,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     private fun maybeBeginDrag(e: MotionEvent): Boolean {
         if (dragging) return true
-        if (!open || !downFar || items.size <= visible) return false
+        if (!open || !downFar || items.size <= visible || legendView.visibility == View.VISIBLE) return false // 안내를 스크롤하는 중에는 링을 돌리지 않는다
         if (hypot(e.x - downX, e.y - downY) <= slop) return false
         dragging = true
         lastTheta = theta(e.x, e.y); vel = 0f; lastMoveAt = SystemClock.uptimeMillis()

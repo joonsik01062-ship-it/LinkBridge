@@ -41,6 +41,7 @@ class HandAirOverlay(ctx: Context) : View(ctx) {
     private var mode = AirMode.IDLE
     private var progress = 0f
     private var label = ""
+    private val labelWrap = app.linkbridge.ui.WrapText()
 
     // 검지 끝 꼬리(고리 버퍼)
     private val trail = FloatArray(TRAIL * 2)
@@ -144,7 +145,7 @@ class HandAirOverlay(ctx: Context) : View(ctx) {
         if (burstT != 0L && bt < 400) {
             ring.alpha = (255 * (1f - bt / 400f)).toInt(); c.drawCircle(burstX, burstY, (10f + 60f * bt / 400f) * d, ring); ring.alpha = 255; again = true
         }
-        if (label.isNotEmpty()) c.drawText(label, width / 2f, 28f * d, txt)
+        if (label.isNotEmpty()) labelWrap.draw(c, label, width / 2f, 28f * d + txt.ascent(), width - 24f * d, txt, height)
         if (again) postInvalidateOnAnimation() else lastDraw = 0L
     }
 

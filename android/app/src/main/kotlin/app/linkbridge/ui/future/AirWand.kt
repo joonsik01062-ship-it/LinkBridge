@@ -76,6 +76,8 @@ class AirWand(
     /** 화면 쪽 연결: 누르면 미래 터치를 켜고 잠금을 푼다 / 권한창 동안 잠그지 않는다. */
     var makeReady: () -> Unit = {}
     var holdForDialog: () -> Unit = {}
+    var dialogClosed: () -> Unit = {}
+    var holdForSpeech: () -> Unit = {}
     private lateinit var chips: LinearLayout
     private lateinit var modeChip: TextView
     private lateinit var micChip: TextView
@@ -111,6 +113,7 @@ class AirWand(
         engine.mode = WandMode.values()[prefs.getInt("wand_mode", 0).coerceIn(0, 1)]
         engine.aim.axis = AirAxis.values()[prefs.getInt("wand_axis", 0).coerceIn(0, 1)]
         engine.sensitivity = prefs.getInt("ft_sens", 3)
+        voice.onDialogClosed = { dialogClosed() }
     }
 
     // ── 화면 ──
@@ -167,13 +170,13 @@ class AirWand(
     // ── 켜고 끄기·모드 ──
     fun setWanted(on: Boolean) {
         if (on == wanted) return
-        if (on && rot == null) { Toast.makeText(act, "이 폰에는 회전 센서(자이로)가 없어 가리키기를 쓸 수 없어요.", Toast.LENGTH_LONG).show(); return }
+        if (on && rot == null) { app.linkbridge.ui.Notice.show(act, "이 폰에는 회전 센서(자이로)가 없어 가리키기를 쓸 수 없어요."); return }
         wanted = on
         if (on) makeReady()
         if (on) hub?.claim(app.linkbridge.core.PointerKind.WAND) else hub?.release(app.linkbridge.core.PointerKind.WAND)
         if (!on) { voice.cancel(); jarvisOn = false }
         refresh(); onChanged()
-        if (on && !canRun()) Toast.makeText(act, "노트북과 연결 중이에요. 연결되면 가리키기가 시작돼요.", Toast.LENGTH_LONG).show()
+        if (on && !canRun()) app.linkbridge.ui.Notice.show(act, "노트북과 연결 중이에요. 연결되면 가리키기가 시작돼요.")
     }
 
     /** 발표 시작 한 번에: 모드를 발표로 바꾸고 지휘봉을 켠다(이미 있는 두 동작을 묶었을 뿐이다). */
@@ -198,7 +201,7 @@ class AirWand(
         if (on == jarvisOn) return
         if (on) {
             val why = voice.reason()
-            if (why != null) { Toast.makeText(act, why, Toast.LENGTH_LONG).show(); return }
+            if (why != null) { app.linkbridge.ui.Notice.show(act, why); return }
             if (!wanted) setWanted(true)
             if (!wanted) return
         } else voice.cancel()
@@ -256,7 +259,7 @@ class AirWand(
         running = false; counting = false
         runCatching { sm?.unregisterListener(this) }
         main.removeCallbacks(listTick); main.removeCallbacksAndMessages(COUNT)
-        voice.cancel()
+        voice.pause()
         if (LayoutClient.listener === this) LayoutClient.clear(this)
         overlay.countdown = 0
     }
@@ -272,6 +275,9 @@ class AirWand(
     }
 
     fun onPermissionResult(code: Int, granted: Boolean) = voice.onPermissionResult(code, granted)
+    /** 음성 입력 창(시스템)이 떠 있는가: 그동안 화면이 가려져도 세션을 끝내지 않는다. */
+    val voiceDialogOpen: Boolean get() = voice.dialogOpen
+    fun onActivityResult(code: Int, resultCode: Int, data: android.content.Intent?) = voice.onActivityResult(code, resultCode, data)
 
     // ── 센서 이벤트 ──
     override fun onSensorChanged(e: SensorEvent) {
@@ -390,7 +396,7 @@ class AirWand(
     // ── 자비스 ──
     override fun target(): WinBox? = target
     override fun allowed(): Boolean = running && !counting
-    override fun beforePermission() = holdForDialog()
+    override fun beforePermission() = if (voice.dialogOpen) holdForSpeech() else holdForDialog()
 
     override fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String {
         if (!allowed()) return app.linkbridge.core.JarvisFlow.LOCKED // 실행 직전 재확인(잠금·꺼짐·기준 맞추는 중)

@@ -1,5 +1,6 @@
 package app.linkbridge.core
 
+import kotlin.math.ln
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -56,6 +57,8 @@ sealed class AirOut {
     /** [action] 은 "click"/"down"/"up". */
     data class Button(val b: Char, val action: String) : AirOut()
     data class Key(val key: FtKey, val label: String) : AirOut()
+    /** 확대(+)·축소(-) 칸 수. */
+    data class Zoom(val steps: Int) : AirOut()
     data class Swipe(val dir: FtDir) : AirOut()
     data class Paused(val paused: Boolean) : AirOut()
 }
@@ -67,6 +70,7 @@ object AirMap {
         is AirOut.Scroll -> listOf(ScreenMessages.wheel(o.dy.coerceIn(-40, 40)))
         is AirOut.Button -> listOf(ScreenMessages.btn(o.b, o.action))
         is AirOut.Key -> if (FtKeyRule.blocked(o.key)) emptyList() else listOf(o.key.event())
+        is AirOut.Zoom -> FtZoom.events(o.steps)
         is AirOut.Swipe, is AirOut.Paused -> emptyList()
     }
 }
@@ -76,7 +80,7 @@ object AirMap {
  * - 한 손 검지만 폄: 커서 이동(상대 이동·One-Euro·가속). 프레임 가장자리 밖이면 정지하고 기준을 다시 잡는다.
  * - 엄지-검지 집게: 가만히 떼면 왼쪽 클릭, 집은 채 움직이면 끌기(Down→Move→Up), 움직임 없이 0.7초 이상 집으면 누른 채 유지.
  * - 엄지-중지 맞닿음: 오른쪽 클릭 한 번. 주먹 + 위아래 이동: 스크롤. 손바닥 0.8초 유지: 일시정지/재개. 손바닥 빠른 좌우: 뒤로/앞으로.
- * - 두 손: 두 손바닥 사이 거리가 12~18% 변할 때마다 Ctrl+= / Ctrl+- 한 번(기준 다시 잡음).
+ * - 두 손: 두 손바닥 사이 거리가 12~18% 변할 때마다 Ctrl+휠(변한 만큼 여러 칸, 기준 다시 잡음).
  * 안전: 손이 [LOST_MS] 사라지면, 화면 밖 정지·일시정지·[release]·[tick] 의 [WATCHDOG_MS] 무입력이면 눌린 버튼을 반드시 뗀다.
  */
 class AirEngine(sens: Int = 3, palmHoldMs: Long = 800L) {
@@ -229,8 +233,9 @@ class AirEngine(sens: Int = 3, palmHoldMs: Long = 800L) {
             if (zoomAnchor < 0) { zoomAnchor = dist; return out }
             val ratio = dist / zoomAnchor
             if (tMs - lastZoomT >= 250) {
-                if (ratio > 1.18f) { out += AirOut.Key(FtAction.ZOOM_IN.key, "확대"); zoomAnchor = dist; lastZoomT = tMs }
-                else if (ratio < 0.85f) { out += AirOut.Key(FtAction.ZOOM_OUT.key, "축소"); zoomAnchor = dist; lastZoomT = tMs }
+                val k = (abs(ln(ratio)) / ln(1.15f)).toInt().coerceIn(1, FtZoom.MAX_STEPS) // 많이 벌릴수록 여러 칸
+                if (ratio > 1.18f) { out += AirOut.Zoom(k); zoomAnchor = dist; lastZoomT = tMs }
+                else if (ratio < 0.85f) { out += AirOut.Zoom(-k); zoomAnchor = dist; lastZoomT = tMs }
             }
             return out
         }

@@ -119,6 +119,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         wand.onUse = { future.keepAlive() }
         wand.makeReady = { future.ready() }
         wand.holdForDialog = { future.holdForDialog() }
+        wand.holdForSpeech = { future.holdForSpeech() }
+        wand.dialogClosed = { future.speechClosed() }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.suppressTwo = { future.suppressTwoFinger }
         pad.onManual = { wand.manualUse() }
@@ -128,6 +130,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
         hint = TextView(this).apply {
             setTextColor(0xCCFFFFFF.toInt()); textSize = 15f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_hint); visibility = View.GONE
+            setAutoSizeTextTypeUniformWithConfiguration(9, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP) // 가로·큰 글꼴에서도 다 보이게
             setPadding(dp(32f).toInt(), 0, dp(32f).toInt(), 0)
         }
         // [가운데]: 노트북 커서를 화면 가운데로 옮기고 포인터 상태(눌린 버튼·남은 이동)를 초기화한다. 커서를 잃었을 때 쓴다.
@@ -316,7 +319,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         return DialModel.resolve(RingCatalog.build(RingMode.PAD, host), RingEnvs.env(this, device, hasGyro = air.available))
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = app.linkbridge.ui.Notice.show(this, s)
 
     /** 자비스 "확대": 홀로그램 화면의 확대 스캔으로 간다(세션을 끝낸 뒤 이동). */
     private fun openZoom(windowId: String) {
@@ -345,6 +348,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStart() {
         super.onStart()
+        main.removeCallbacks(voiceAbandoned)
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
     }
 
@@ -374,7 +378,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         // 링 이동에서 돌아온 경우(복귀 안내 토스트가 뜨는 경우)에는 사용법 겹침 안내를 짧게/건너뛴다: 두 안내가 겹쳐 읽히지 않게.
         val returned = intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false)
         val offNotice = app.linkbridge.ui.DialReturn.futureOffNotice(returned, future.enabled)
-        if (offNotice) Toast.makeText(this, R.string.touchpad_future_off_notice, Toast.LENGTH_LONG).show()
+        if (offNotice) toast(getString(R.string.touchpad_future_off_notice))
         else if (!returned) showHint(if (prefs.getBoolean("hint_seen", false)) 4500 else 9000)
         prefs.edit().putBoolean("hint_seen", true).apply()
     }
@@ -402,12 +406,26 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onStop() {
         super.onStop()
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
+        // 우리가 연 음성 입력 창이 화면을 덮은 것은 떠난 것이 아니다. 창을 둔 채 홈으로 나간 경우를 위해 1분 뒤에는 끝낸다.
+        if (::wand.isInitialized && wand.voiceDialogOpen && !isFinishing) { pad.cancelDrag(); air.stop(); main.postDelayed(voiceAbandoned, 60_000); return }
         // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
         air.stop(); future.release(); wand.release()
         if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
     }
 
+    private val voiceAbandoned = Runnable {
+        air.stop(); future.release(); wand.release()
+        if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        if (::wand.isInitialized) wand.onActivityResult(requestCode, resultCode, data)
+    }
+
     override fun onDestroy() {
+        main.removeCallbacks(voiceAbandoned)
         wifiLock.release()
         hintFade?.let { main.removeCallbacks(it) }
         future.release(); wand.release()

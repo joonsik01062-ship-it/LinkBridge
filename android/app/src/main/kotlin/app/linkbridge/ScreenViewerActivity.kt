@@ -193,7 +193,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         // 허락은 났지만 첫 화면이 올 때까지는 안내를 유지한다(검은 화면으로 보이지 않게). 첫 장이 오면 onFrame 이 지운다.
         if (!gotFirstFrame) status.text = getString(R.string.screen_waiting_frame)
         lastFrameAt = SystemClock.elapsedRealtime()
-        if (!controlGranted) Toast.makeText(this, R.string.screen_view_only, Toast.LENGTH_LONG).show()
+        if (!controlGranted) app.linkbridge.ui.Notice.show(this, getString(R.string.screen_view_only))
     }
 
     private var gotFirstFrame = false
@@ -338,7 +338,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 val ids = app.linkbridge.core.ScreenQuality.ids
                 val next = ids[(ids.indexOf(ScreenPerfPrefs.quality(this@ScreenViewerActivity)) + 1) % ids.size]
                 ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
-                android.widget.Toast.makeText(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)", android.widget.Toast.LENGTH_LONG).show()
+                app.linkbridge.ui.Notice.show(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)")
             }
             override fun quit() = ScreenViewer.stop()
             override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))

@@ -142,7 +142,11 @@ fun VoiceRuleCard() {
     val requestPerm = rememberPermissionRequester()
     val t = directTarget(ToolsBMessages.F_SCHED)
     DisposableEffect(Unit) { onDispose { rec?.destroy(); rec = null } }
-    fun listen() {
+    fun heard(best: String) { text = best; parsed = VoiceRule.parse(best); msg = null }
+    val openDialog = rememberSpeechDialog(::heard) { msg = it }
+    var stopping by remember { mutableStateOf(false) }
+    fun listen(retried: Boolean = false) {
+        stopping = false
         rec?.destroy()
         val r = SpeechRecognizer.createSpeechRecognizer(ctx); rec = r
         r.setRecognitionListener(object : RecognitionListener {
@@ -153,16 +157,22 @@ fun VoiceRuleCard() {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onError(error: Int) { listening = false; msg = speechError(error) }
+            override fun onError(error: Int) {
+                if (rec !== r) return
+                listening = false
+                if (stopping || !speechRetryable(error)) { msg = speechError(error); return }
+                r.destroy(); rec = null
+                if (!retried) listen(true) else openDialog()
+            }
             override fun onResults(results: Bundle?) {
                 listening = false
                 val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (best.isBlank()) { msg = "알아듣지 못했어요."; return }
-                text = best; parsed = VoiceRule.parse(best); msg = null
+                heard(best)
             }
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR").putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         listening = true
         runCatching { r.startListening(i) }.onFailure { listening = false; msg = "음성 인식을 시작하지 못했어요." }
     }
@@ -172,7 +182,7 @@ fun VoiceRuleCard() {
         OutlinedTextField(text, { text = it.take(120); parsed = null }, label = { Text("말한 내용(고쳐도 돼요)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (available) Button(onClick = {
-                if (listening) { rec?.stopListening(); return@Button }
+                if (listening) { stopping = true; rec?.stopListening(); return@Button }
                 if (ctx.hasPermissions(listOf(Manifest.permission.RECORD_AUDIO))) listen()
                 else requestPerm(listOf(Manifest.permission.RECORD_AUDIO)) { ok -> if (ok) listen() else msg = "마이크 권한이 없어요." }
             }, modifier = Modifier.minTouch()) { Text(if (listening) "말 끝내기" else "말하기") }

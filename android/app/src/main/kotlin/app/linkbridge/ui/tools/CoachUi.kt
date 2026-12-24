@@ -103,12 +103,14 @@ fun PresentationCoachCard() {
         prefs(ctx).edit().putString("history", PracticeHistory.encode(history)).apply()
         spoken.setLength(0)
     }
-    fun startRec() {
-        val r = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
+    fun startRec(fails: Int = 0) {
+        rec?.destroy()
+        // 기기 안 인식이 실패하면 폰의 기본 인식 서비스로 바꿔 본다.
+        val r = if (onDevice && fails == 0) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
         rec = r
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        fun again() { if (alive) h.postDelayed({ if (alive && rec === r) runCatching { r.startListening(intent) } }, 200) }
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        fun again(n: Int = fails) { if (alive) h.postDelayed({ if (alive && rec === r) startRec(n) }, 300) } // 말마다 새 인식기
         fun feed(partial: String) { if (follower.onText(spoken.toString() + " " + partial)) cur = follower.current }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
@@ -120,7 +122,8 @@ fun PresentationCoachCard() {
             override fun onPartialResults(b: Bundle?) { b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(::feed) }
             override fun onError(error: Int) {
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) again()
-                else { note = "음성 인식이 멈춰서(오류 $error) 대본 따라가기를 손으로 바꿨어요. 시간 기록은 계속돼요."; useMic = false }
+                else if (fails < 2) again(fails + 1)
+                else { note = "음성 인식 서비스가 응답하지 않아 대본 따라가기를 손으로 바꿨어요. 시간 기록은 계속돼요. (‘Google’ 앱을 켜고 업데이트해 보세요.)"; useMic = false }
             }
             override fun onResults(b: Bundle?) {
                 b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { spoken.append(it).append(' '); feed("") }

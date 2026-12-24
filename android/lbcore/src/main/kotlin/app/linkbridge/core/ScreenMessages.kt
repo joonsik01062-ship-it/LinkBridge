@@ -62,6 +62,8 @@ object ScreenMessages {
     fun btn(button: Char, action: String) = obj("k" to Json.Str("btn"), "b" to Json.Str(button.toString()), "a" to Json.Str(action))
     /** 위치 없는 휠(위로 = 양수). */
     fun wheel(dy: Int) = obj("k" to Json.Str("scroll"), "dx" to n(0), "dy" to n(dy))
+    /** 확대(+1)·축소(-1) 한 칸 = Ctrl+휠. 커서 아래 창이 받는다(노트북과 같은 규약). */
+    fun zoomWheel(dir: Int) = obj("k" to Json.Str("scroll"), "dx" to n(0), "dy" to n(if (dir > 0) 1 else -1), "mods" to Json.Arr(listOf(Json.Str("ctrl"))))
     fun key(name: String, mods: List<String> = emptyList()) = obj(
         "k" to Json.Str("key"), "key" to Json.Str(name), "mods" to Json.Arr(mods.map { Json.Str(it) }), "a" to Json.Str("press"),
     )

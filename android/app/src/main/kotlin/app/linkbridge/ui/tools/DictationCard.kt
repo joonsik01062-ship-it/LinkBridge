@@ -1,5 +1,8 @@
 package app.linkbridge.ui.tools
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import app.linkbridge.ui.HubDesc
 import app.linkbridge.ui.HubTitle
 
@@ -44,7 +47,26 @@ internal fun speechError(code: Int): String = when (code) {
     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 필요해요."
     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "음성 인식기가 바빠요. 잠시 뒤에 다시 해 주세요."
     SpeechRecognizer.ERROR_AUDIO -> "마이크를 쓸 수 없어요."
-    else -> "음성 인식에 실패했어요. 다시 해 주세요."
+    else -> "폰의 음성 인식 서비스가 응답하지 않아요. ‘Google’ 앱을 켜고 업데이트한 뒤 다시 눌러 주세요."
+}
+
+/** 서비스 쪽 오류(새 인식기로 다시, 그래도 안 되면 시스템 음성 입력 창). 못 알아들음·무음은 아니다. */
+internal fun speechRetryable(code: Int) = code != SpeechRecognizer.ERROR_NO_MATCH && code != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+
+/** 시스템 음성 입력 창을 여는 함수를 돌려준다. */
+@Composable
+internal fun rememberSpeechDialog(onText: (String) -> Unit, onFail: (String) -> Unit): () -> Unit {
+    val text by rememberUpdatedState(onText); val fail by rememberUpdatedState(onFail)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val best = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
+        if (best.isBlank()) fail("말소리를 못 받았어요. 다시 눌러 말해 주세요.") else text(best)
+    }
+    return {
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+        runCatching { launcher.launch(i) }.onFailure { fail("이 폰에서 음성 입력을 열 수 없어요. ‘Google’ 앱을 켜고 업데이트해 주세요.") }
+    }
 }
 
 /**
@@ -72,7 +94,16 @@ fun DictationCard() {
 
     fun setState(s: Dictation.State) { state = s; text = s.text }
 
-    fun startListening() {
+    fun heard(best: String) {
+        // 사용자가 글을 직접 고쳤으면 고친 글을 기준으로 이어 붙인다.
+        val base = if (text != state.text) Dictation.edited(text) else state
+        setState(Dictation.feed(base, best)); msg = null
+    }
+    val openDialog = rememberSpeechDialog(::heard) { msg = it }
+    var stopping by remember { mutableStateOf(false) }
+
+    fun startListening(retried: Boolean = false) {
+        stopping = false
         recognizer?.destroy()
         val r = SpeechRecognizer.createSpeechRecognizer(ctx)
         recognizer = r
@@ -86,21 +117,24 @@ fun DictationCard() {
             override fun onPartialResults(partialResults: Bundle?) {
                 partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             }
-            override fun onError(error: Int) { listening = false; partial = ""; msg = speechError(error) }
+            override fun onError(error: Int) {
+                if (recognizer !== r) return
+                listening = false; partial = ""
+                if (stopping || !speechRetryable(error)) { msg = speechError(error); return }
+                r.destroy(); recognizer = null
+                if (!retried) startListening(true) else openDialog()
+            }
             override fun onResults(results: Bundle?) {
                 listening = false; partial = ""
                 val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (best.isBlank()) { msg = "알아듣지 못했어요. 다시 말해 주세요."; return }
-                // 사용자가 글을 직접 고쳤으면 고친 글을 기준으로 이어 붙인다.
-                val base = if (text != state.text) Dictation.edited(text) else state
-                setState(Dictation.feed(base, best)); msg = null
+                heard(best)
             }
         })
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         listening = true
         runCatching { r.startListening(i) }.onFailure { listening = false; msg = "음성 인식을 시작하지 못했어요." }
@@ -115,11 +149,11 @@ fun DictationCard() {
             } else {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
-                        if (listening) { recognizer?.stopListening(); return@Button }
+                        if (listening) { stopping = true; recognizer?.stopListening(); return@Button }
                         if (ctx.hasPermissions(listOf(Manifest.permission.RECORD_AUDIO))) startListening()
                         else requestPerm(listOf(Manifest.permission.RECORD_AUDIO)) { ok -> if (ok) startListening() else msg = "마이크 권한이 없어서 쓸 수 없어요. 설정에서 허용해 주세요." }
                     }, enabled = !sending, modifier = Modifier.minTouch()) { Text(if (listening) "말 끝내기" else "말하기") }
-                    OutlinedButton(onClick = { recognizer?.cancel(); listening = false; partial = ""; setState(Dictation.State()); msg = null }, modifier = Modifier.minTouch()) { Text("모두 지우기") }
+                    OutlinedButton(onClick = { recognizer?.destroy(); recognizer = null; listening = false; partial = ""; setState(Dictation.State()); msg = null }, modifier = Modifier.minTouch()) { Text("모두 지우기") }
                 }
                 if (listening && partial.isNotBlank()) Text("듣는 중: $partial", style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(

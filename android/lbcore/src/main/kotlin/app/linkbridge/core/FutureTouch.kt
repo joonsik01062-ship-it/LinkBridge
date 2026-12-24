@@ -33,8 +33,6 @@ object FtKeyRule {
 
 /** 제스처가 부르는 동작. 모두 [FtKeyRule] 을 통과하는 키 조합이다(시험 있음). */
 enum class FtAction(val label: String, val key: FtKey) {
-    ZOOM_IN("확대", FtKey("=", listOf("ctrl"))),
-    ZOOM_OUT("축소", FtKey("-", listOf("ctrl"))),
     ZOOM_RESET("원래 크기", FtKey("0", listOf("ctrl"))),
     BACK("뒤로", FtKey("ArrowLeft", listOf("alt"))),
     FORWARD("앞으로", FtKey("ArrowRight", listOf("alt"))),
@@ -42,6 +40,13 @@ enum class FtAction(val label: String, val key: FtKey) {
     TAB_NEXT("다음 탭", FtKey("Tab", listOf("ctrl"))),
     FULLSCREEN("전체 화면", FtKey("F11")),
     UNDO("실행 취소", FtKey("z", listOf("ctrl"))),
+}
+
+/** 확대·축소: 단축키(Ctrl+=)보다 널리 먹는 Ctrl+휠. 벌린 정도만큼 여러 칸을 잇달아 보낸다. */
+object FtZoom {
+    const val MAX_STEPS = 4
+    fun events(steps: Int): List<Json.Obj> = List(abs(steps).coerceAtMost(MAX_STEPS)) { ScreenMessages.zoomWheel(steps) }
+    fun label(steps: Int): String = (if (steps > 0) "확대" else "축소") + " · 커서 아래 창"
 }
 
 enum class FtTiltMode(val label: String) { OFF("끔"), SCROLL("스크롤"), CURSOR("커서");
@@ -187,7 +192,8 @@ class FtTouch(private val slopPx: Float) {
     private var moved = false
 
     sealed class Ev {
-        data class Pinch(val zoomIn: Boolean, val cx: Float, val cy: Float) : Ev()
+        /** [steps] 확대 칸 수(+ 확대, - 축소). */
+        data class Pinch(val steps: Int, val cx: Float, val cy: Float) : Ev()
         data class Swipe3(val dir: FtDir, val cx: Float, val cy: Float) : Ev()
         data class Four(val gather: Boolean, val cx: Float, val cy: Float) : Ev()
         data class RadialOpen(val cx: Float, val cy: Float) : Ev()
@@ -234,11 +240,13 @@ class FtTouch(private val slopPx: Float) {
                     out += Ev.RadialOpen(c.first, c.second); return out
                 }
                 val logR = ln((sp / baseSpread).toDouble())
-                val th = ln(1.0 + 0.25 * tf)
+                val th = ln(1.0 + 0.15 * tf) // 확대 한 칸
                 // 두 손가락이 같은 방향으로 움직이는 스크롤과 구분: 간격 변화가 중심 이동보다 클 때만 확대·축소로 본다.
                 if (!pinchLocked && abs(dSpread) > slopPx * 1.5f && abs(dSpread) > travel * 1.2f) pinchLocked = true
-                if (pinchLocked && abs(logR) >= th && tMs - lastStepT >= 120) {
-                    out += Ev.Pinch(logR > 0, c.first, c.second)
+                if (pinchLocked && abs(logR) >= th && tMs - lastStepT >= 60) {
+                    val k = (abs(logR) / th).toInt().coerceAtMost(FtZoom.MAX_STEPS)
+                    val dir = if (logR > 0) 1 else -1
+                    out += Ev.Pinch(dir * k, c.first, c.second)
                     baseSpread = sp; lastStepT = tMs
                 }
             }
@@ -338,7 +346,10 @@ class FtEngine(slopPx: Float = 16f) {
             is FtTouch.Ev.RadialOpen -> { out += FtOut.RadialOpen(e.cx, e.cy, radialItems); out += FtOut.Haptic(true) }
             is FtTouch.Ev.RadialHover -> { out += FtOut.RadialHover(e.index); if (e.index >= 0) out += FtOut.Haptic(false) }
             is FtTouch.Ev.RadialEnd -> { out += FtOut.RadialClose; radialItems.getOrNull(e.index)?.let { out += pick(it, tMs) } }
-            is FtTouch.Ev.Pinch -> if (!locked) out += act(if (e.zoomIn) FtAction.ZOOM_IN else FtAction.ZOOM_OUT, if (e.zoomIn) FtFx.PINCH_OUT else FtFx.PINCH_IN, e.cx, e.cy)
+            is FtTouch.Ev.Pinch -> if (!locked) {
+                val label = FtZoom.label(e.steps)
+                out += listOf(FtOut.Send(FtZoom.events(e.steps), label), FtOut.Fx(if (e.steps > 0) FtFx.PINCH_OUT else FtFx.PINCH_IN, e.cx, e.cy, label), FtOut.Haptic(false))
+            }
             is FtTouch.Ev.Swipe3 -> if (!locked) {
                 val left = e.dir == FtDir.LEFT
                 val a = if (swipe3 == FtSwipe3Map.HISTORY) (if (left) FtAction.BACK else FtAction.FORWARD) else (if (left) FtAction.TAB_PREV else FtAction.TAB_NEXT)

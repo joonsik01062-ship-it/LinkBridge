@@ -35,6 +35,8 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
     private var trailN = 0; private var trailHead = 0
     private var flashText: String? = null; private var flashT = 0L; private var flashDir: AirDir? = null
     private var pulseT = 0L
+    private val headWrap = app.linkbridge.ui.WrapText(); private val statusWrap = app.linkbridge.ui.WrapText(); private val targetWrap = app.linkbridge.ui.WrapText()
+    private val countWrap = app.linkbridge.ui.WrapText(); private val flashWrap = app.linkbridge.ui.WrapText()
 
     private val map = RectF(); private val rr = RectF()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -133,11 +135,12 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
         // 위쪽 상태 줄
         text.textSize = 14f * d; text.color = if (locked) 0xFFFF8A80.toInt() else 0xFFE0F7FF.toInt(); text.alpha = 255
         val head = (if (mode == WandMode.PRESENT) "발표 모드" else "지휘봉") + (if (locked) " · 잠김" else "")
-        c.drawText(head, width / 2f, map.top - 14f * d, text)
-        if (status.isNotEmpty()) { text.textSize = 13f * d; text.color = 0xFFFFE082.toInt(); c.drawText(status, width / 2f, map.bottom + 24f * d, text) }
+        headWrap.draw(c, head, width / 2f, map.top - 14f * d + text.ascent(), width - 24f * d, text, height)
+        var below = map.bottom + 8f * d // 아래 안내는 줄 수만큼 밀려 내려간다
+        if (status.isNotEmpty()) { text.textSize = 13f * d; text.color = 0xFFFFE082.toInt(); below += statusWrap.draw(c, status, width / 2f, below, width - 24f * d, text, height) + 6f * d }
         targetId?.let { id -> boxes.firstOrNull { it.id == id }?.let { b ->
             text.textSize = 15f * d; text.color = 0xFFFFFFFF.toInt()
-            c.drawText("가리킨 창: " + b.name.take(28), width / 2f, map.bottom + 48f * d, text)
+            targetWrap.draw(c, "가리킨 창: " + b.name.take(60), width / 2f, below, width - 24f * d, text, height)
         } }
 
         // 기준 맞추기 카운트다운
@@ -146,17 +149,18 @@ class AirWandOverlay(ctx: Context) : View(ctx) {
             text.textSize = 72f * d; text.color = 0xFFFFFFFF.toInt(); text.alpha = 230
             c.drawText(countdown.toString(), width / 2f, map.centerY() + 24f * d, text)
             text.textSize = 15f * d; text.alpha = 255
-            c.drawText("노트북 화면 가운데를 폰으로 겨누고 가만히", width / 2f, map.top - 38f * d, text)
+            val guide = "노트북 화면 가운데를 폰으로 겨누고 가만히"
+            countWrap.draw(c, guide, width / 2f, map.top - 34f * d - countWrap.measure(guide, width - 24f * d, text).height, width - 24f * d, text, height)
         }
 
         // 휘두르기 확인 글자(방향 화살표 포함)
         flashText?.let { s ->
-            val p = (now - flashT) / 1200f
+            val p = (now - flashT) / app.linkbridge.ui.WrapText.showMs(s, 1200L).toFloat()
             if (p >= 1f) flashText = null else {
                 alive = true
                 val arrow = when (flashDir) { AirDir.UP -> "⬆ "; AirDir.DOWN -> "⬇ "; AirDir.LEFT -> "⬅ "; AirDir.RIGHT -> "➡ "; null -> "" }
-                text.textSize = 26f * d; text.color = 0xFFFFFFFF.toInt(); text.alpha = ((1f - p) * 255).toInt()
-                c.drawText(arrow + s, width / 2f, height * 0.72f - p * 30f * d, text)
+                text.textSize = (if (s.length > 14) 18f else 26f) * d; text.color = 0xFFFFFFFF.toInt(); text.alpha = (((1f - p) * 4f).coerceAtMost(1f) * 255).toInt()
+                flashWrap.draw(c, arrow + s, width / 2f, height * 0.68f - p * 30f * d, width - 32f * d, text, height - (64f * d).toInt()) // 아래 칩 줄 위까지만
             }
         }
         if (alive) postInvalidateOnAnimation()

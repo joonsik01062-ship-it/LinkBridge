@@ -178,12 +178,11 @@ class HandAirTest {
         val r = Run()
         // 두 손 거리: 0.3 → 0.6 (확대), 그 뒤 0.6 → 0.25 (축소)
         for (i in 0 until 60) r.step(listOf(open(dx = -0.15f - 0.005f * i), open(dx = 0.15f + 0.005f * i)))
-        val ins = r.all.filterIsInstance<AirOut.Key>().filter { it.key == FtAction.ZOOM_IN.key }
-        assertTrue(ins.isNotEmpty(), "확대 키가 나와야 함")
+        val ins = r.all.filterIsInstance<AirOut.Zoom>().filter { it.steps > 0 }
+        assertTrue(ins.isNotEmpty(), "확대가 나와야 함")
         assertTrue(ins.size <= 6)
         for (i in 0 until 60) r.step(listOf(open(dx = -0.45f + 0.005f * i), open(dx = 0.45f - 0.005f * i)))
-        assertTrue(r.all.filterIsInstance<AirOut.Key>().any { it.key == FtAction.ZOOM_OUT.key })
-        assertTrue(r.all.filterIsInstance<AirOut.Key>().none { FtKeyRule.blocked(it.key) })
+        assertTrue(r.all.filterIsInstance<AirOut.Zoom>().any { it.steps < 0 })
         assertEquals(AirMode.ZOOM, r.e.mode)
     }
 
@@ -238,9 +237,9 @@ class HandAirTest {
     @Test fun airMapUsesOnlyExistingInputEventsAndRespectsKeyRule() {
         val ks = listOf(
             AirMap.events(AirOut.Move(3, -2)), AirMap.events(AirOut.Scroll(2)), AirMap.events(AirOut.Button('l', "click")),
-            AirMap.events(AirOut.Button('r', "click")), AirMap.events(AirOut.Key(FtAction.ZOOM_IN.key, "확대")),
+            AirMap.events(AirOut.Button('r', "click")), AirMap.events(AirOut.Zoom(1)),
         ).flatten().map { (it.map["k"] as Json.Str).v }
-        assertEquals(listOf("rel", "scroll", "btn", "btn", "key"), ks)
+        assertEquals(listOf("rel", "scroll", "btn", "btn", "scroll"), ks)
         assertTrue(AirMap.events(AirOut.Key(FtKey("d", listOf("meta")), "x")).isEmpty())
         assertTrue(AirMap.events(AirOut.Swipe(FtDir.LEFT)).isEmpty())
     }

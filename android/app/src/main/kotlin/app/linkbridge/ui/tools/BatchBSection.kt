@@ -295,11 +295,12 @@ private fun SpeechCoachCard() {
         prefs(ctx).edit().putString("coach_last", SpeechCoach.encode(r)).apply()
     }
 
-    fun startRec() {
+    fun startRec(fails: Int = 0) {
         stopRec()
-        val r = if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
+        // 기기 안 인식이 실패하면 폰의 기본 인식 서비스로 바꿔 본다.
+        val r = if (onDevice && fails == 0) SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
         rec = r
-        fun again() { if (runningRef) mainHandler.postDelayed({ if (runningRef && rec === r) runCatching { r.startListening(recIntent()) } }, 200) }
+        fun again(n: Int = fails) { if (runningRef) mainHandler.postDelayed({ if (runningRef && rec === r) startRec(n) }, 300) } // 말마다 새 인식기
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -311,7 +312,7 @@ private fun SpeechCoachCard() {
             override fun onError(error: Int) {
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> again()
-                    else -> { recognizerOk = false; recNote = "음성 인식이 중간에 멈춰서(오류 $error) 이후는 시간만 쟀어요." }
+                    else -> if (fails < 2) again(fails + 1) else { recognizerOk = false; recNote = "음성 인식 서비스가 응답하지 않아 이후는 시간만 쟀어요. (‘Google’ 앱을 켜고 업데이트해 보세요.)" }
                 }
             }
             override fun onResults(results: Bundle?) {
@@ -376,7 +377,6 @@ private fun SpeechCoachCard() {
 private fun recIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
     .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-    .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
 
 // ───────────────────────── 14 휙 던지기 ─────────────────────────

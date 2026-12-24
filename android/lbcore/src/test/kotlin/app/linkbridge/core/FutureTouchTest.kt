@@ -38,10 +38,13 @@ class FutureTouchTest {
     @Test fun `두 손가락 벌리면 확대 모으면 축소`() {
         val e = engine()
         e.onTouch(10, two(100f)); e.onTouch(20, two(100f))
-        val up = sends(e.onTouch(200, two(160f)))
-        assertEquals(1, up.size); assertEquals(FtKey("=", listOf("ctrl")), keyOf(up[0]))
-        val down = sends(e.onTouch(400, two(90f)))
-        assertEquals(FtKey("-", listOf("ctrl")), keyOf(down.single()))
+        val up = sends(e.onTouch(200, two(160f))).single()
+        assertEquals(FtZoom.events(3), up.events) // 100→160 = 15%짜리 세 칸
+        assertEquals("확대 · 커서 아래 창", up.label)
+        val down = sends(e.onTouch(400, two(135f))).single()
+        assertEquals(listOf(ScreenMessages.zoomWheel(-1)), down.events)
+        assertEquals("""{"k":"scroll","dx":0,"dy":-1,"mods":["ctrl"]}""", down.events.single().toBytes().decodeToString())
+        assertEquals(FtZoom.MAX_STEPS, sends(e.onTouch(600, two(600f))).single().events.size)
         assertTrue(e.touch.pinchLocked)
     }
 
