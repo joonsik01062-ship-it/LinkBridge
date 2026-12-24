@@ -65,6 +65,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private var futureWasOn = false
     private var pointerHub: app.linkbridge.ui.future.PointerHub? = null
     private var device: String? = null
+    /** 손가락이 터치패드를 만지는 동안은 센서·카메라·지휘봉·공중 마우스가 커서를 양보한다. */
+    private val fingerYield = app.linkbridge.core.FingerYield()
+    private fun cursorBlocked() = fingerYield.blocked(SystemClock.uptimeMillis())
+    /** 켜 둔 커서 기능을 크게 알리고 한 번에 끄는 줄. */
+    private lateinit var moverBar: LinearLayout
+    private lateinit var moverText: TextView
 
     /** 폰 움직임을 지금 이 화면의 기능이 쓰는 중(휙·눕히기 판정을 쉰다). */
     fun motionBusy() = airOn || (::wand.isInitialized && wand.wanted) || (::future.isInitialized && future.cameraOn)
@@ -109,9 +115,12 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         future = app.linkbridge.ui.FutureTouch(this, prefs, { currentRotation() }, { ev -> if (pad.ready) { if (::wand.isInitialized) wand.manualUse(); ScreenViewer.sendInput(ev) } }) {
             if (::dial.isInitialized) { futureWasOn = future.enabled; dial.refresh() } // 묶음 안 항목은 refresh 가 다시 읽는다
             if (::wand.isInitialized) wand.refresh() // 잠금이 바뀌면 지휘봉 센서도 같이 켜고 푼다
+            updateMovers()
         }.apply { hapticOn = pad.hapticOn }
         wand = app.linkbridge.ui.future.AirWand(this, prefs, device, { pad.ready && future.enabled && !future.locked },
-            { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }, { if (::dial.isInitialized) dial.refresh() }) { id -> openZoom(id) }
+            { ev -> if (pad.ready) ScreenViewer.sendInput(ev) }, { if (::dial.isInitialized) dial.refresh(); updateMovers() }) { id -> openZoom(id) }
+        wand.fingerBlocked = { cursorBlocked() }
+        future.fingerBlocked = { cursorBlocked() }
         // 커서 소유자: 지휘봉·카메라 허공 포인터·기울기 커서·공중 마우스는 하나만 켜진다(새로 켜면 먼저 켠 것을 끄고 이유 토스트)
         pointerHub = app.linkbridge.ui.future.PointerHub(this).also { h ->
             future.hub = h; wand.hub = h
@@ -128,7 +137,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.suppressTwo = { future.suppressTwoFinger }
         pad.onManual = { wand.manualUse() }
-        air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready) { wand.manualUse(); ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) } }
+        pad.onFinger = { down ->
+            if (down) { fingerYield.fingerDown(); future.onFingerDown() } else fingerYield.fingerUp(SystemClock.uptimeMillis())
+            wand.manualUse() // 손을 뗀 직후 지휘봉이 커서를 겨눈 곳으로 되끌지 않게
+        }
+        air = AirMouse(this, { currentRotation() }) { dx, dy -> if (pad.ready && !cursorBlocked()) { wand.manualUse(); ScreenViewer.sendInput(listOf(ScreenMessages.rel(dx, dy))) } }
         air.gain = speeds[airSpeedIdx()]
         air.invertY = prefs.getBoolean("air_invert_y", false)
         status = TextView(this).apply { setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; text = getString(R.string.touchpad_connecting); setPadding(dp(24f).toInt(), 0, dp(24f).toInt(), 0) }
@@ -172,9 +185,16 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             }
             rightSide = prefs.getBoolean("lefty", false)
             // 링을 열 때 눌려 있던 끌기(마우스 버튼)·공중 마우스를 놓는다: 링이 열려 있는 동안 커서·클릭이 새지 않게.
-            onOpenChanged = { opened -> if (opened) { pad.cancelDrag(); air.stop() } }
+            onOpenChanged = { opened -> fingerYield.menuOpen = opened; if (opened) { pad.cancelDrag(); air.stop() } }
             onActivity = { future.keepAlive() }
             setItems(buildDialItems())
+        }
+        moverText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
+        moverBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
+            setBackgroundColor(0xF2E65100.toInt()); setPadding(dp(12f).toInt(), dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt())
+            addView(moverText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(this@TouchpadActivity).apply { text = "모두 끄기"; textSize = 17f; minimumHeight = dp(56f).toInt(); setOnClickListener { stopAllMovers() } })
         }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -186,6 +206,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
             future.attach(this)
             wand.attach(this)
+            addView(moverBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), dp(8f).toInt(), 0) })
             if (intent.getBooleanExtra(app.linkbridge.ui.future.FxController.EXTRA_AUTO_FLIP, false)) {
                 flip = app.linkbridge.ui.future.FlipBack(this@TouchpadActivity, { airOn || wand.wanted || future.cameraOn }) { endSession(); finish() }.also { it.attach(this) }
             }
@@ -254,6 +275,27 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         airArea.visibility = if (airOn) View.VISIBLE else View.GONE
         if (!airOn) air.stop()
         if (::dial.isInitialized) dial.refresh()
+        updateMovers()
+    }
+
+    private fun updateMovers() {
+        if (!::moverBar.isInitialized) return
+        val on = app.linkbridge.core.CursorMovers.active(
+            wand = wand.wanted, hand = future.cameraWanted,
+            tilt = future.enabled && future.tiltMode == app.linkbridge.core.FtTiltMode.CURSOR, airMouse = airOn,
+        )
+        moverBar.visibility = if (on.isEmpty()) View.GONE else View.VISIBLE
+        if (on.isNotEmpty()) moverText.text = app.linkbridge.core.CursorMovers.label(on)
+    }
+
+    /** 커서를 움직이는 기능을 한 번에 끈다(손가락 터치패드만 남는다). 저장된 켜짐 값도 끈다. */
+    private fun stopAllMovers() {
+        setAir(false)
+        wand.setWanted(false)
+        future.setCamera(false)
+        if (future.tiltMode == app.linkbridge.core.FtTiltMode.CURSOR) future.setTiltOff()
+        updateMovers()
+        toast("커서 기능을 모두 껐어요. 손가락으로만 움직여요.")
     }
 
     /**
@@ -379,6 +421,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             future.ready(); dial.openGroup(if (which == "future_air") "g_future_air" else "g_future")
         }
         wand.refresh()
+        updateMovers()
         // 링 이동에서 돌아온 경우(복귀 안내 토스트가 뜨는 경우)에는 사용법 겹침 안내를 짧게/건너뛴다: 두 안내가 겹쳐 읽히지 않게.
         val returned = intent.getBooleanExtra(app.linkbridge.ui.DialReturn.EXTRA_RETURNED, false)
         val offNotice = app.linkbridge.ui.DialReturn.futureOffNotice(returned, future.enabled)
@@ -463,6 +506,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         var ready = false
         /** 손가락으로 무언가 보낼 때마다(지휘봉이 그동안 커서를 양보하게). */
         var onManual: () -> Unit = {}
+        /** 손가락이 닿음(true)·모두 뗌(false). */
+        var onFinger: (Boolean) -> Unit = {}
         /** 켜면 한 손가락 밀기가 커서 이동 대신 스크롤이 된다(길게 눌러 끌기는 꺼진다). */
         var scrollMode = false
         var hapticOn = true
@@ -546,6 +591,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> onFinger(true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onFinger(false)
+            }
             touchHook?.invoke(e)
             if (frozen()) { cancelDrag(); mode = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) M.IDLE else M.IGNORE; return true }
             when (e.actionMasked) {

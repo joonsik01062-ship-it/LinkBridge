@@ -71,6 +71,12 @@ class FutureTouch(
     /** 허공 포인터 설정창(감도·집게·영역·끌기 고정·자동 일시정지). */
     fun showAirSettings() = airSetup.showSettings()
     private var camWanted = false
+    /** 카메라 손짓을 켜 둔 상태인가(잠겨 쉬는 중이어도 켜 둔 것). */
+    val cameraWanted: Boolean get() = camWanted
+    /** 손가락이 터치패드를 만지는 중인가(핸드폰 마우스 화면이 넣어 준다). 그동안 카메라·기울기는 커서를 건드리지 않는다. */
+    var fingerBlocked: () -> Boolean = { false }
+    /** 손가락이 닿았다: 카메라가 누르고 있던 버튼을 놓는다(손가락 이동이 끌기가 되지 않게). */
+    fun onFingerDown() { hand?.let { if (it.running) onAirOuts(it.engine.release()) } }
     /** 커서 소유자 연결(핸드폰 마우스 화면이 넣어 준다). 카메라 허공 포인터·기울기 커서가 켜질 때 서로 배제한다. */
     var hub: app.linkbridge.ui.future.PointerHub? = null
     private var focused = true
@@ -121,9 +127,9 @@ class FutureTouch(
             .setNegativeButton("닫기", null).setOnDismissListener { ownDialog = false }.show()
     }
 
-    /** 허공 포인터 결과를 노트북 입력으로 보낸다. 잠금 중에는 **버튼 떼기(Up)만** 통과시킨다(눌린 채 남지 않게).  */
+    /** 허공 포인터 결과를 노트북 입력으로 보낸다. 잠금 중이거나 손가락이 터치패드에 닿아 있으면 **버튼 떼기(Up)만** 통과시킨다(눌린 채 남지 않게).  */
     private fun onAirOuts(outs: List<app.linkbridge.core.AirOut>) {
-        val live = engine.enabled && !engine.locked
+        val live = engine.enabled && !engine.locked && !fingerBlocked()
         for (o in outs) {
             if (!live && !(o is app.linkbridge.core.AirOut.Button && o.action == "up")) continue
             when (o) {
@@ -145,7 +151,7 @@ class FutureTouch(
             setOnClickListener { apply(engine.unlock(SystemClock.uptimeMillis())) }
         }
         (hand ?: makeHand()).attach(root)
-        root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(64f).toInt() }) // 우상단(또는 좌상단) [⌖ 가운데][✕ 종료] 줄 아래에 둬서 가리지 않게
+        root.addView(lockBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(144f).toInt() }) // 위쪽 커서 기능 표시와 우상단(또는 좌상단) [⌖ 가운데][✕ 종료] 줄 아래에 둬서 가리지 않게
         camChip = TextView(act).apply {
             textSize = 13f; setTextColor(Color.WHITE); visibility = View.GONE; gravity = Gravity.CENTER
             setPadding(dp(12f).toInt(), dp(8f).toInt(), dp(12f).toInt(), dp(8f).toInt()); setBackgroundColor(0xDDB71C1C.toInt())
@@ -222,6 +228,7 @@ class FutureTouch(
     fun setTiltOff() {
         engine.tilt.mode = FtTiltMode.OFF; engine.tilt.reset()
         prefs.edit().putInt("ft_tilt", engine.tilt.mode.ordinal).apply()
+        syncTiltOwner()
         updateSensors(); onChanged()
     }
 
@@ -308,7 +315,7 @@ class FutureTouch(
         if (!sensing) return
         when (e.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> if (e.values.size >= 3) {
-                val outs = engine.onAccel(e.timestamp / 1_000_000, e.values[0], e.values[1], e.values[2], rotation())
+                val outs = engine.onAccel(e.timestamp / 1_000_000, e.values[0], e.values[1], e.values[2], rotation(), fingerBlocked())
                 if (outs.any { it is FtOut.Send }) engine.keepAlive(SystemClock.uptimeMillis()) // 기울기로 쓰는 중에는 1분 자동 잠금이 걸리지 않게
                 apply(outs)
             }

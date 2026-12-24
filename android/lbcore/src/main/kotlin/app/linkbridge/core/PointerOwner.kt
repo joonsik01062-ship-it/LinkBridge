@@ -40,3 +40,29 @@ class PointerOwnerModel {
 
     fun reset() { owner = PointerKind.TOUCH }
 }
+
+/**
+ * 손가락이 우선: 터치패드에 손가락이 닿아 있거나(링이 열려 있거나) 막 뗀 직후에는 센서·카메라·지휘봉이 커서를 움직이지 않는다.
+ * 손가락과 센서가 동시에 끌면 커서가 지직거리며 왔다갔다 한다.
+ */
+class FingerYield(private val graceMs: Long = GRACE_MS) {
+    private var down = false
+    private var upAt = Long.MIN_VALUE / 2
+    /** 링(기능 메뉴)이 열려 있다. */
+    var menuOpen = false
+
+    fun fingerDown() { down = true }
+    fun fingerUp(nowMs: Long) { if (down) { down = false; upAt = nowMs } }
+    fun blocked(nowMs: Long): Boolean = down || menuOpen || nowMs - upAt < graceMs
+
+    companion object { const val GRACE_MS = 350L }
+}
+
+/** 지금 켜져 있는 커서 기능(조종 화면의 큰 표시와 [모두 끄기]용). */
+object CursorMovers {
+    fun active(wand: Boolean, hand: Boolean, tilt: Boolean, airMouse: Boolean): List<PointerKind> = listOfNotNull(
+        PointerKind.WAND.takeIf { wand }, PointerKind.HAND.takeIf { hand }, PointerKind.TILT.takeIf { tilt }, PointerKind.AIR_MOUSE.takeIf { airMouse },
+    )
+
+    fun label(on: List<PointerKind>): String = "커서 기능 켜짐: " + on.joinToString(" · ") { it.label } + "\n손가락으로 만지는 동안은 멈춰요"
+}
