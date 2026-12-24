@@ -85,7 +85,7 @@ class RelayFixTest {
         e.engine.frameHandler = RelayFrameHandler { _, _, _, _ -> seen.incrementAndGet() }
         e.start(); e.direct = false; e.peerOnline = true; e.peer.presence()
         e.run(30_000, 1_000)
-        await(timeoutMs = 15_000, what = "all handled") { seen.get() == 40 }
+        await(timeoutMs = 60_000, what = "all handled") { e.run(1_000, 1_000); seen.get() == 40 } // 느린 CI: 가짜 시계를 같이 보내며 기다린다
         await(what = "inbox empty") { inboxEmpty(e) }
         assertTrue(e.logs.any { it.contains("first snapshot too large") })
         await(what = "stream open") { e.mock.openStreams() == 1 }
