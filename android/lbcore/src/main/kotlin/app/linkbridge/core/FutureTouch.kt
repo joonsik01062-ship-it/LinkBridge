@@ -369,8 +369,11 @@ class FtEngine(slopPx: Float = 16f) {
         FtRadialItem.OFF -> listOf(FtOut.RequestOff)
     }
 
-    /** 가속도 한 번. [rotation] 은 화면 회전(0~3). */
-    fun onAccel(tMs: Long, ax: Float, ay: Float, az: Float, rotation: Int): List<FtOut> {
+    /**
+     * 가속도 한 번. [rotation] 은 화면 회전(0~3). [pointerBlocked] = 손가락이 터치패드를 만지는 중: 기울기는 아무것도 보내지 않고,
+     * 손을 뗀 뒤에는 그때 자세를 새 기준으로 삼는다(만지는 동안 바뀐 자세 때문에 커서가 흘러가지 않게).
+     */
+    fun onAccel(tMs: Long, ax: Float, ay: Float, az: Float, rotation: Int, pointerBlocked: Boolean = false): List<FtOut> {
         if (!enabled || locked) return emptyList()
         val out = ArrayList<FtOut>()
         if (shake.feed(tMs, ax, ay, az)) {
@@ -378,6 +381,7 @@ class FtEngine(slopPx: Float = 16f) {
             else { out += FtOut.Send(listOf(FtAction.UNDO.key.event()), FtAction.UNDO.label); out += FtOut.Fx(FtFx.SHAKE, 0f, 0f, FtAction.UNDO.label); out += FtOut.Haptic(true) }
             return out
         }
+        if (pointerBlocked) { tilt.reset(); return out }
         tilt.feed(tMs, ax, ay, az, rotation)?.let {
             val ev = ArrayList<Json.Obj>()
             if (it.dx != 0 || it.dy != 0) ev += ScreenMessages.rel(it.dx, it.dy)
