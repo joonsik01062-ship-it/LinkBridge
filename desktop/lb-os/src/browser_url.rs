@@ -43,7 +43,7 @@ unsafe fn read_once(id: u64) -> Option<String> {
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ControlTypePropertyId,
-        UIA_EditControlTypeId, UIA_ValueValuePropertyId,
+        UIA_EditControlTypeId, UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
     };
     // SAFETY: (호출한 쪽이 COM을 연 상태) 형이 있는 COM 호출뿐이다. 창 번호가 이미 닫혔으면 호출이 오류를 돌려준다.
     unsafe {
@@ -58,7 +58,20 @@ unsafe fn read_once(id: u64) -> Option<String> {
                 &VARIANT::from(UIA_EditControlTypeId.0),
             )
             .ok()?;
-        let bar = win.FindFirst(TreeScope_Descendants, &edit).ok()?;
+        // 도구 모음(주소창이 있는 곳) 안의 입력칸만 본다: 전체화면·앱 창에서 본문 입력칸을 주소로 읽지 않게.
+        let tool = uia
+            .CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ToolBarControlTypeId.0),
+            )
+            .ok()?;
+        let bars = win.FindAll(TreeScope_Descendants, &tool).ok()?;
+        let bar = (0..bars.Length().ok()?.min(8)).find_map(|i| {
+            bars.GetElement(i)
+                .ok()?
+                .FindFirst(TreeScope_Descendants, &edit)
+                .ok()
+        })?;
         let v = bar.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok()?;
         let s = BSTR::try_from(&v).ok()?.to_string();
         (!s.trim().is_empty() && s.len() <= 4096).then_some(s)

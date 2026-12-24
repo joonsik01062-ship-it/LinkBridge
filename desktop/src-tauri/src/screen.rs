@@ -562,7 +562,14 @@ impl OsBackend {
             arrived = there();
         }
         let now = lb_os::grab::now_ms();
+        // 잠금 화면·UAC(보안 데스크톱)는 원래 입력이 안 들어간다: 막힌 창으로 세거나 탈출을 시도하지 않는다.
+        if lb_os::input_desktop().is_some_and(|d| d != "Default") {
+            return;
+        }
         if arrived {
+            if let Ok(mut b) = BLOCKER.lock() {
+                *b = None;
+            }
             // 원래 그 자리였으면 '갔다'는 증거가 아니다(연속 기록을 끊지 않는다).
             if !lb_os::held::cursor_arrived(Some(at), want) {
                 if let Ok(mut t) = self.input.lock() {
@@ -585,7 +592,8 @@ impl OsBackend {
             .map_or("앞 창 없음".to_string(), |f| f.describe());
         let mut escaped = None;
         // 거듭 흔들지 않게: 풀렸으면 2초, 못 풀었으면 10초 뒤에 다시.
-        if now >= self.escape_after_ms.load(Relaxed) {
+        // 사용자가 그 창을 쓰는 중(커서가 그 위)이면 안내만 하고 앞 창을 바꾸지 않는다.
+        if now >= self.escape_after_ms.load(Relaxed) && !lb_os::front_in_use() {
             let e = lb_os::escape_blocker(&mut || {
                 retry();
                 there()
@@ -1044,19 +1052,31 @@ fn run_selfdiag(app: &AppHandle) -> SelfDiag {
         ),
     });
 
-    let done = send(serde_json::json!({"k": "btn", "b": "l", "a": "down"}));
-    let down = lb_os::key_down(0x01);
-    send(serde_json::json!({"k": "btn", "b": "l", "a": "up"}));
-    let up = !lb_os::key_down(0x01);
-    r.steps.push(Step {
-        name: "왼쪽 버튼 누르고 떼기",
-        ok: done && down && up,
-        detail: format!(
-            "누름 {} · 뗌 {}",
-            if down { "보임" } else { "안 보임" },
-            if up { "보임" } else { "안 보임" }
-        ),
-    });
+    // 누르기 시험은 커서 밑이 바탕화면일 때만 한다(그 자리에 버튼이 있으면 눌리므로).
+    let on_desktop = lb_os::under_cursor_info()
+        .and_then(|f| f.class)
+        .is_some_and(|c| c == "Progman" || c == "WorkerW");
+    if on_desktop {
+        let done = send(serde_json::json!({"k": "btn", "b": "l", "a": "down"}));
+        let down = lb_os::key_down(0x01);
+        send(serde_json::json!({"k": "btn", "b": "l", "a": "up"}));
+        let up = !lb_os::key_down(0x01);
+        r.steps.push(Step {
+            name: "왼쪽 버튼 누르고 떼기",
+            ok: done && down && up,
+            detail: format!(
+                "누름 {} · 뗌 {}",
+                if down { "보임" } else { "안 보임" },
+                if up { "보임" } else { "안 보임" }
+            ),
+        });
+    } else {
+        r.steps.push(Step {
+            name: "왼쪽 버튼 누르고 떼기",
+            ok: true,
+            detail: "커서 밑이 바탕화면이 아니라서 누르지 않음(시험 안 함)".into(),
+        });
+    }
 
     r.after = lb_os::front_info();
     r.escape = DIAG.lock().ok().and_then(|mut d| d.take_escape());

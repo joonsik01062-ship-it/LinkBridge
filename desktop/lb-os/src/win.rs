@@ -726,9 +726,9 @@ pub fn focus_desktop_if_stuck() -> Option<bool> {
     // SAFETY: 창 핸들과 스레드 id 값만 넘긴다. 붙인 입력 큐는 같은 함수에서 반드시 뗀다.
     unsafe {
         let fg = GetForegroundWindow();
-        // 내려간 창뿐 아니라 '안 보이는 창'(트레이로 숨은 프로그램 등)이 앞 창으로 남은 경우도 막힌 것으로 본다.
-        let gone = |h: Hwnd| IsIconic(h) != 0 || IsWindowVisible(h) == 0;
-        if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && gone(fg)) {
+        // 숨은 창은 여기서 보지 않는다: 트레이 우클릭 메뉴는 숨은 창을 앞 창으로 두고 띄워서, 손대면 메뉴가 닫힌다.
+        // 숨은 창이 입력을 막는 경우는 커서가 실제로 안 움직였을 때(screen.rs check_reach)만 푼다.
+        if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && IsIconic(fg) != 0) {
             return None;
         }
         let shell = GetShellWindow();
@@ -882,6 +882,29 @@ pub fn under_cursor_info() -> Option<crate::selfdiag::Front> {
             return None;
         }
         window_info(GetAncestor(h, 2))
+    }
+}
+
+/// 사용자가 앞 창을 **지금 쓰고 있나**: 보이고 내려가지 않았고 충분히 크며 커서가 그 창 위에 있다.
+/// 이럴 때(관리자 권한 게임·작업 관리자 등)는 포커스를 뺏지 않는다.
+pub fn front_in_use() -> bool {
+    let mut p = Point::default();
+    // SAFETY: 지역 변수 포인터와 창 핸들 값만 넘기는 조회(WinRect 는 0 으로 채워도 유효한 정수 4개).
+    let mut r: WinRect = unsafe { std::mem::zeroed() };
+    // SAFETY: 위와 같다.
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() || IsIconic(fg) != 0 || IsWindowVisible(fg) == 0 {
+            return false;
+        }
+        if GetWindowRect(fg, &mut r) == 0 || r.right - r.left < 200 || r.bottom - r.top < 150 {
+            return false;
+        }
+        if GetCursorPos(&mut p) == 0 {
+            return false;
+        }
+        let h = WindowFromPoint(p);
+        !h.is_null() && GetAncestor(h, 2) == fg
     }
 }
 

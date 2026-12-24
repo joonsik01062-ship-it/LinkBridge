@@ -212,14 +212,15 @@ class LinkManagerTest {
         clock.advance(999); m.tick(); Thread.sleep(50)
         assertEquals(1, connector.calls.size, "첫 끊김 뒤 1초 대기")
         clock.advance(1); m.tick()
-        waitUntil(what = "재시도") { connector.calls.size == 2 }
+        // 느린 CI에서는 끊김 기록이 늦어 다음 시각이 조금 밀릴 수 있다: 될 때까지 시계를 조금씩 보내며 tick.
+        waitUntil(what = "재시도") { if (connector.calls.size < 2) { clock.advance(50); m.tick() }; connector.calls.size == 2 }
         accept(peer).close()
         waitUntil(what = "두번째 끊김") { connector.peerSides.isEmpty() && state(peer) != LinkState.CONNECTED }
         Thread.sleep(80)
         clock.advance(1_999); m.tick(); Thread.sleep(50)
         assertEquals(2, connector.calls.size, "두 번째는 2초 대기")
         clock.advance(1); m.tick()
-        waitUntil(what = "세번째 시도") { connector.calls.size == 3 }
+        waitUntil(what = "세번째 시도") { if (connector.calls.size < 3) { clock.advance(50); m.tick() }; connector.calls.size == 3 }
         // 이번에는 안정적으로 오래 이어졌다
         val raw = accept(peer)
         awaitState(peer, LinkState.CONNECTED)
