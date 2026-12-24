@@ -149,6 +149,7 @@ class TlsLinkTest {
         waitUntil(what = "연결") { phone.state(laptop) == LinkState.CONNECTED && laptop.state(phone) == LinkState.CONNECTED }
         assertEquals(UnpairOutcome.DELIVERED, phone.manager.unpair(laptop.deviceId))
         waitUntil(what = "노트북 쪽 삭제") { laptop.ts.store.list().isEmpty() }
+        waitUntil(what = "화면 알림") { laptop.removed.isNotEmpty() } // 저장소 반영과 알림은 다른 순간이다
         assertEquals(listOf("phone"), laptop.removed.toList())
         assertTrue(phone.ts.store.list().isEmpty())
         assertTrue(phone.ts.store.pendingUnpairs().isEmpty())
