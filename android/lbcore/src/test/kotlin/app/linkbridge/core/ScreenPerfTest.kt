@@ -274,6 +274,8 @@ class ScreenPerfTest {
         assertNull(p("").blocked)
         assertEquals("elevated", p(""","blocked":"elevated"""").blocked)
         assertEquals("failed", p(""","blocked":"failed"""").blocked)
+        assertEquals("ahnlab", p(""","blocked":"ahnlab"""").blocked)
+        assertTrue(ScreenPerf.BlockNotice.message("ahnlab")!!.contains("AhnLab Safe Transaction"))
         assertNull(p(""","blocked":"something_new"""").blocked)
         assertNull(p(""","blocked":5""").blocked)
     }

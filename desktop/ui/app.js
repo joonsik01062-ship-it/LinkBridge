@@ -708,12 +708,64 @@
     refreshConfine();
   });
   refreshConfine();
+  $("screen-diag-copy").addEventListener("click", async (e) => {
+    try { await navigator.clipboard.writeText($("screen-diag").textContent); e.target.textContent = "복사했어요"; }
+    catch (_) { e.target.textContent = "글을 끌어서 Ctrl+C를 눌러 주세요"; }
+    setTimeout(() => { e.target.textContent = "진단 복사"; }, 3000);
+  });
   async function refreshInputDiag() {
+    // 글을 끌어 고르는 중에는 바꾸지 않는다(선택이 풀리지 않게).
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && $("screen-diag").parentElement.contains(sel.anchorNode)) return;
     try { $("screen-diag").textContent = await invoke("screen_input_diag"); }
     catch (_) { $("screen-diag").textContent = ""; }
   }
   setInterval(refreshInputDiag, 2000);
   refreshInputDiag();
+  // ── 마우스 자가 진단·관리자 권한으로 다시 시작 ──
+  $("mouse-diag-run").addEventListener("click", async () => {
+    const run = $("mouse-diag-run"), state = $("mouse-diag-state");
+    run.disabled = true;
+    state.textContent = "3초 뒤 창이 내려가요. 마우스를 만지지 말고 기다려 주세요…";
+    try {
+      const r = await invoke("mouse_selfdiag");
+      $("mouse-diag-out").value = r.text;
+      $("mouse-diag-out").hidden = false;
+      $("mouse-diag-copy").hidden = false;
+      $("mouse-admin-run").classList.toggle("secondary", !r.need_admin);
+      state.textContent = "끝났어요. [복사]를 누르고 그대로 붙여 넣어 보내 주세요.";
+    } catch (_) { state.textContent = "진단을 하지 못했어요."; }
+    run.disabled = false;
+  });
+  $("mouse-diag-copy").addEventListener("click", async () => {
+    const out = $("mouse-diag-out");
+    let ok = false;
+    try { await navigator.clipboard.writeText(out.value); ok = true; }
+    catch (_) { out.select(); ok = document.execCommand("copy"); }
+    $("mouse-diag-state").textContent = ok ? "복사했어요." : "복사하지 못했어요. 글상자를 눌러 Ctrl+A, Ctrl+C를 눌러 주세요.";
+  });
+  async function refreshAdmin() {
+    try {
+      const elevated = await invoke("app_is_elevated");
+      const win = (await invoke("app_os")) === "windows";
+      $("mouse-admin").hidden = elevated || !win;
+      if (elevated) $("mouse-diag-state").textContent = "지금 관리자 권한으로 켜져 있어요.";
+    } catch (_) { $("mouse-admin").hidden = true; }
+  }
+  refreshAdmin();
+  async function refreshBlocker() {
+    try {
+      const t = await invoke("screen_blocker");
+      $("mouse-blocker").textContent = t || "";
+      $("mouse-blocker").hidden = !t;
+    } catch (_) { $("mouse-blocker").hidden = true; }
+  }
+  setInterval(refreshBlocker, 2000);
+  $("mouse-admin-run").addEventListener("click", async () => {
+    $("mouse-admin-state").textContent = "윈도 확인 창에서 [예]를 눌러 주세요…";
+    try { await invoke("restart_as_admin"); }
+    catch (e) { $("mouse-admin-state").textContent = String(e); }
+  });
   $("screen-stop").addEventListener("click", async () => { try { await invoke("screen_stop"); } catch (_) {} refreshScreen(); });
   refreshScreen();
   setInterval(refreshScreen, 1000);

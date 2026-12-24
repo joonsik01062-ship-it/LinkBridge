@@ -1121,7 +1121,22 @@ fn shutdown_all(handle: &AppHandle) {
     }
 }
 
+/// '관리자 권한으로 다시 시작'이 새 앱에 붙이는 인자: 뒤에 이전 앱의 프로세스 번호.
+pub(crate) const WAIT_PID_ARG: &str = "--wait-pid";
+
+fn wait_pid(args: impl Iterator<Item = String>) -> Option<u32> {
+    let mut args = args.skip_while(|a| a != WAIT_PID_ARG);
+    args.next()?;
+    args.next()?.parse().ok()
+}
+
 pub fn run() {
+    // 이전(보통 권한) 앱이 끝나기를 기다린다: 먼저 뜨면 단일 인스턴스 검사에 걸려 새 앱이 바로 꺼진다.
+    if let Some(pid) = wait_pid(std::env::args()) {
+        lb_os::elevate::wait_exit(pid, 15_000);
+        // WebView2 보조 프로세스가 마저 끝날 시간.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
     // 화면 크기·마우스 좌표가 배율만큼 줄지 않게 어떤 창·화면 호출보다 먼저 켠다(1920×1080·125%가 1536×864로 보이는 것 방지).
     lb_os::dpi::make_process_aware();
     // 창을 닫아 트레이로 숨겨도 Windows 11 효율 모드(EcoQoS)로 느려지지 않게 한다.
@@ -1436,6 +1451,10 @@ pub fn run() {
         screen::screen_confine_state,
         screen::screen_set_confine,
         screen::screen_input_diag,
+        screen::mouse_selfdiag,
+        screen::screen_blocker,
+        screen::app_is_elevated,
+        screen::restart_as_admin,
         viewer::viewer_peers,
         viewer::viewer_start,
         viewer::viewer_state,
@@ -1564,6 +1583,10 @@ pub fn run() {
         screen::screen_confine_state,
         screen::screen_set_confine,
         screen::screen_input_diag,
+        screen::mouse_selfdiag,
+        screen::screen_blocker,
+        screen::app_is_elevated,
+        screen::restart_as_admin,
         viewer::viewer_peers,
         viewer::viewer_start,
         viewer::viewer_state,
@@ -1704,6 +1727,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wait_pid_is_read_only_after_its_flag() {
+        let a = |v: &[&str]| wait_pid(v.iter().map(|s| s.to_string()));
+        assert_eq!(a(&["app", "--wait-pid", "42"]), Some(42));
+        assert_eq!(a(&["app", "--hidden"]), None);
+        assert_eq!(a(&["app", "--wait-pid"]), None);
+    }
 
     #[test]
     fn old_settings_files_default_to_confining_the_phone_mouse() {

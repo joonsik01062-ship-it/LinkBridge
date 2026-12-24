@@ -92,6 +92,8 @@ pub trait Backend: Send + Sync {
     fn input_blocked(&self) -> Option<&'static str> {
         None
     }
+    /// 폰의 조작 묶음이 도착했다(진단 이력용): 상대 이동·절대 좌표 수와, 거른 뒤 넣기로 한 이벤트 수.
+    fn note_batch(&self, _rel: u64, _abs: u64, _passed: u64) {}
     /// 지금 커서(캡처 중인 모니터 안의 정규화 위치·모양). 모르면 `None`(그러면 커서 메시지를 보내지 않는다).
     fn cursor(&self) -> Option<CursorSample> {
         None
@@ -1346,6 +1348,7 @@ impl ScreenSourceService {
             d.abs_dropped += abs_dropped;
             d.last_input = Some(now);
         }
+        self.backend.note_batch(rel, abs, pass.len() as u64);
         let in_ack = s.in_ack.clone();
         let stop = s.stop.clone();
         let my_id = s.id;
@@ -1789,6 +1792,30 @@ mod tests {
                 .iter()
                 .any(|(t, v)| *t == MsgType::ScreenCursor && v["ia"] == 42)
         });
+        h.0.stop_current("user");
+    }
+
+    #[test]
+    fn ctrl_scroll_keeps_its_mods_with_and_without_a_position() {
+        let (h, b, _s) = rig(true, true);
+        let mut req = start_req(true);
+        req["video"] = json!(false);
+        send(&h, MsgType::ScreenStartRequest, req);
+        let evs = json!([
+            {"k": "scroll", "dy": 1, "mods": ["ctrl"]},
+            {"k": "scroll", "dy": -1, "mods": ["ctrl"], "x": 5000, "y": 5000},
+        ]);
+        send(
+            &h,
+            MsgType::InputEvent,
+            json!({"session_id": SID, "seq": 1, "events": evs}),
+        );
+        let got = lock(&b.injected).clone();
+        assert_eq!(
+            got,
+            evs.as_array().unwrap().clone(),
+            "mods 가 버려지면 안 된다"
+        );
         h.0.stop_current("user");
     }
 

@@ -158,6 +158,52 @@ fn input_and_capture_after_minimizing_every_window() {
     }
     warn("관리자 권한 창(UIPI)에 입력이 버려지는 경우는 이 시험이 만들지 못함");
 
+    // 내려간 창이 앞 창으로 '남는' 상황 재현: 앞 창으로 만든 뒤 활성화를 넘기지 않고 내린다(SW_SHOWMINNOACTIVE).
+    // 전환은 폰 입력처럼 다른 스레드에서 하고, 이 스레드는 창 메시지를 돌린다.
+    // SAFETY: 위에서 만든 창.
+    unsafe {
+        ShowWindow(win, 9); // SW_RESTORE
+        SetForegroundWindow(win);
+        pump(500);
+        ShowWindow(win, 7);
+        pump(500);
+    }
+    let stuck = lb_os::input_context();
+    println!("최소화 창이 앞에 남게 만들기: {stuck:?}");
+    if stuck.window.as_ref().is_some_and(|w| w.minimized) {
+        let t = std::thread::spawn(lb_os::focus_desktop_if_stuck);
+        while !t.is_finished() {
+            pump(50);
+        }
+        let ok = t.join().expect("전환 스레드");
+        pump(300);
+        let now = lb_os::input_context();
+        println!("남은 창 전환: {ok:?} → {now:?}");
+        if ok != Some(true) {
+            warn("내려간 창이 앞에 남은 상태에서 전환이 거절됨");
+        } else {
+            assert!(now.window.as_ref().is_none_or(|w| !w.minimized));
+        }
+    } else {
+        warn("이 러너에서는 내려간 창이 앞 창으로 남지 않아 재현 못 함");
+    }
+    warn("다른 프로그램·관리자 권한 창이 남는 경우(윈도가 전환을 거절하는 경우)는 재현 못 함");
+
+    // Ctrl+휠 뒤에 Ctrl 이 남지 않는가.
+    assert!(lb_os::key_vk(0x11, true));
+    let wheel = lb_os::mouse_wheel(1);
+    assert!(lb_os::key_vk(0x11, false));
+    pump(100);
+    assert!(wheel && !lb_os::key_down(0x11), "Ctrl 이 눌린 채 남음");
+
+    // 자가 진단이 쓰는 조회.
+    println!(
+        "앞 창 {:?} · 가두기 {:?}",
+        lb_os::front_info(),
+        lb_os::clip_rect()
+    );
+    assert!(lb_os::clip_rect().is_some());
+
     // 1) 절대 좌표 이동(SendInput)
     let virt = lb_os::virtual_desktop();
     let mon = (s.left, s.top, w, h);
@@ -249,6 +295,91 @@ fn input_and_capture_after_minimizing_every_window() {
         warn("DXGI 를 못 써(GDI) 다시 만들기 경로를 확인 못 함");
     }
 
+    // 6) 입력이 버려지는 상황 재현: 이 시험(높은 권한) 창이 앞에 있을 때 '낮은 무결성' 프로세스가 주입한다(UIPI).
+    unsafe {
+        ShowWindow(win, 9);
+        SetForegroundWindow(win);
+        pump(500);
+    }
+    low_integrity_parent();
+
     // SAFETY: 위에서 만든 창.
     unsafe { DestroyWindow(win) };
+}
+
+const CHILD_ENV: &str = "LB_LIVE_LOW_CHILD";
+
+fn low_integrity_parent() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("lb-low-{}", std::process::id()));
+    let exe = dir.join("low.exe");
+    let made = std::fs::create_dir_all(&dir).is_ok()
+        && std::env::current_exe().is_ok_and(|me| std::fs::copy(me, &exe).is_ok())
+        && Command::new("icacls")
+            .arg(&exe)
+            .args(["/setintegritylevel", "Low"])
+            .status()
+            .is_ok_and(|s| s.success());
+    if !made {
+        warn("낮은 무결성 실행 파일을 만들지 못함");
+        return;
+    }
+    let child = Command::new(&exe)
+        .args(["--exact", "low_integrity_child", "--nocapture"])
+        .env(CHILD_ENV, "1")
+        .stdout(std::process::Stdio::piped())
+        .spawn();
+    let Ok(mut child) = child else {
+        warn("낮은 무결성 프로세스를 켜지 못함");
+        return;
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while child.try_wait().is_ok_and(|s| s.is_none()) && Instant::now() < end {
+        pump(50);
+    }
+    if child.try_wait().is_ok_and(|s| s.is_none()) {
+        let _ = child.kill();
+        warn("낮은 무결성 프로세스가 끝나지 않음");
+    }
+    match child.wait_with_output() {
+        Ok(o) => println!("{}", String::from_utf8_lossy(&o.stdout)),
+        Err(e) => warn(&format!("결과를 못 읽음: {e}")),
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 위 시험이 낮은 무결성으로 다시 띄운 경우에만 일한다.
+#[test]
+fn low_integrity_child() {
+    if std::env::var_os(CHILD_ENV).is_none() {
+        return;
+    }
+    let own = lb_os::own_integrity();
+    let front = lb_os::front_info();
+    println!("내 권한 {own:?} · 앞 창 {front:?}");
+    println!("커서 밑 창 {:?}", lb_os::under_cursor_info());
+    let Some((x, y)) = cursor() else {
+        warn("낮은 무결성: 커서를 읽지 못함");
+        return;
+    };
+    let want = if x > 200 { (x - 100, y) } else { (x + 100, y) };
+    let mut go = || {
+        let now = cursor().unwrap_or((x, y));
+        lb_os::mouse_move_by(want.0 - now.0, want.1 - now.1, None);
+        pump(50);
+        lb_os::held::cursor_arrived(cursor(), want)
+    };
+    if go() {
+        warn("낮은 무결성에서도 커서가 움직여 UIPI 를 재현 못 함");
+        return;
+    }
+    println!(
+        "재현됨: 낮은 무결성 입력이 버려짐 · 막는 창 판정 {:?}",
+        front.as_ref().map(|f| f.blocks(own))
+    );
+    let e = lb_os::escape_blocker(&mut go);
+    println!("{} · {:?}", e.line(), e.tries);
+    if e.worked.is_none() {
+        warn("낮은 무결성에서는 어떤 방법으로도 앞 창을 못 넘김");
+    }
 }

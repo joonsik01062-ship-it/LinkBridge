@@ -67,14 +67,14 @@ fn exe_name(hwnd: Hwnd) -> Option<String> {
         }
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return None;
+            return crate::winfo::process_name(pid);
         }
         let mut buf = [0u16; 520];
         let mut len = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
         CloseHandle(h);
         if ok == 0 {
-            return None;
+            return crate::winfo::process_name(pid);
         }
         let path = String::from_utf16_lossy(&buf[..len as usize]);
         path.rsplit(['\\', '/'])
@@ -713,6 +713,7 @@ pub fn input_context() -> crate::held::InputContext {
         let fg = GetForegroundWindow();
         let window = (!fg.is_null()).then(|| crate::held::FrontWindow {
             exe: exe_name(fg),
+            class: class_name(fg),
             minimized: IsIconic(fg) != 0,
         });
         crate::held::InputContext { cursor, window }
@@ -725,7 +726,9 @@ pub fn focus_desktop_if_stuck() -> Option<bool> {
     // SAFETY: 창 핸들과 스레드 id 값만 넘긴다. 붙인 입력 큐는 같은 함수에서 반드시 뗀다.
     unsafe {
         let fg = GetForegroundWindow();
-        if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && IsIconic(fg) != 0) {
+        // 내려간 창뿐 아니라 '안 보이는 창'(트레이로 숨은 프로그램 등)이 앞 창으로 남은 경우도 막힌 것으로 본다.
+        let gone = |h: Hwnd| IsIconic(h) != 0 || IsWindowVisible(h) == 0;
+        if !crate::held::foreground_is_stuck(!fg.is_null(), !fg.is_null() && gone(fg)) {
             return None;
         }
         let shell = GetShellWindow();
@@ -740,12 +743,212 @@ pub fn focus_desktop_if_stuck() -> Option<bool> {
             let mut pid = 0u32;
             GetWindowThreadProcessId(fg, &mut pid)
         };
-        let attached = other != 0 && other != me && AttachThreadInput(me, other, 1) != 0;
-        let ok = SetForegroundWindow(shell) != 0;
+        // 금융 보안 프로그램의 창에는 손대지 않는다: 입력 큐를 붙이거나 우리 창으로 우회하지 않고 평범한 요청만 한다.
+        let guarded = security_front(fg);
+        let attached =
+            !guarded && other != 0 && other != me && AttachThreadInput(me, other, 1) != 0;
+        let mut ok = SetForegroundWindow(shell) != 0;
         if attached {
             AttachThreadInput(me, other, 0);
         }
+        // 윈도는 뒤에 있는 프로그램의 '앞 창 바꾸기'를 거절할 수 있다(포그라운드 잠금). 특히 내려간 창이 관리자 권한이면
+        // 우리 입력이 버려져 '마지막 입력을 받은 프로그램' 자격도 못 얻는다. 그때는 우리 창을 잠깐 만들어 앞으로 가져온 뒤 넘긴다.
+        if !guarded && (!ok || GetForegroundWindow() == fg) {
+            ok = take_foreground_then(shell, fg);
+        }
         Some(ok)
+    }
+}
+
+/// 보이지 않게 작은 창을 만들어 '내렸다 올리기'와 `SwitchToThisWindow`로 앞 창 자격을 얻은 뒤 `shell`로 넘긴다.
+/// 앞 창이 `stuck`에서 바뀌었으면 `true`. 윈도 버전·설정에 따라 거절될 수 있다(그때는 `false`).
+///
+/// # Safety
+/// `shell`·`stuck`은 창 핸들 값(없으면 null)이어야 한다. 만든 창은 같은 스레드에서 없앤다.
+unsafe fn take_foreground_then(shell: Hwnd, stuck: Hwnd) -> bool {
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    const WS_EX_TOOLWINDOW: u32 = 0x80;
+    const WS_POPUP_VISIBLE: u32 = 0x9000_0000;
+    let own = CreateWindowExW(
+        WS_EX_TOOLWINDOW,
+        class.as_ptr(),
+        std::ptr::null(),
+        WS_POPUP_VISIBLE,
+        0,
+        0,
+        1,
+        1,
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+        std::ptr::null_mut(),
+    );
+    if own.is_null() {
+        return false;
+    }
+    ShowWindow(own, 6); // SW_MINIMIZE
+    ShowWindow(own, 9); // SW_RESTORE
+    SetForegroundWindow(own);
+    if GetForegroundWindow() != own {
+        SwitchToThisWindow(own, 1);
+    }
+    SetForegroundWindow(shell);
+    DestroyWindow(own);
+    let now = GetForegroundWindow();
+    !now.is_null() && now != stuck && IsIconic(now) == 0
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn IsWindowVisible(h: Hwnd) -> i32;
+    fn CreateWindowExW(
+        ex: u32,
+        class: *const u16,
+        name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        parent: Hwnd,
+        menu: Handle,
+        inst: Handle,
+        param: *mut c_void,
+    ) -> Hwnd;
+    fn DestroyWindow(h: Hwnd) -> i32;
+    fn ShowWindow(h: Hwnd, cmd: i32) -> i32;
+    fn SwitchToThisWindow(h: Hwnd, alt_tab: i32);
+    fn GetClipCursor(r: *mut WinRect) -> i32;
+    fn GetClassNameW(h: Hwnd, buf: *mut u16, len: i32) -> i32;
+    fn FindWindowW(class: *const u16, name: *const u16) -> Hwnd;
+    fn PostMessageW(h: Hwnd, msg: u32, wp: usize, lp: isize) -> i32;
+    fn GetWindowTextW(h: Hwnd, buf: *mut u16, len: i32) -> i32;
+    fn WindowFromPoint(p: Point) -> Hwnd;
+    fn GetAncestor(h: Hwnd, flags: u32) -> Hwnd;
+}
+
+fn class_name(h: Hwnd) -> Option<String> {
+    let mut buf = [0u16; 128];
+    // SAFETY: 버퍼 길이를 함께 넘긴다.
+    let n = unsafe { GetClassNameW(h, buf.as_mut_ptr(), buf.len() as i32) };
+    (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+}
+
+/// 창 하나의 정보(진단용). 프로세스를 못 여는 창(시스템·보호 프로세스)도 이름·PID 는 읽는다.
+fn window_info(h: Hwnd) -> Option<crate::selfdiag::Front> {
+    if h.is_null() {
+        return None;
+    }
+    // SAFETY: 조회 호출뿐이고 포인터는 지역 변수다. 다른 프로세스의 제목 읽기는 메시지를 보내지 않는다.
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, &mut pid);
+        let mut title = [0u16; 64];
+        let n = GetWindowTextW(h, title.as_mut_ptr(), title.len() as i32).max(0) as usize;
+        let (integrity, denied) = crate::winfo::integrity_of(pid);
+        Some(crate::selfdiag::Front {
+            exe: exe_name(h),
+            class: class_name(h),
+            title: String::from_utf16_lossy(&title[..n])
+                .chars()
+                .take(20)
+                .collect(),
+            pid,
+            integrity,
+            denied,
+            minimized: IsIconic(h) != 0,
+            visible: IsWindowVisible(h) != 0,
+            ours: pid == std::process::id(),
+        })
+    }
+}
+
+/// 지금 앞 창. 앞 창이 없으면 `None`.
+pub fn front_info() -> Option<crate::selfdiag::Front> {
+    // SAFETY: 조회 호출.
+    window_info(unsafe { GetForegroundWindow() })
+}
+
+/// 커서 바로 밑 창(가장 바깥 창).
+pub fn under_cursor_info() -> Option<crate::selfdiag::Front> {
+    let mut p = Point::default();
+    // SAFETY: 지역 변수 포인터와 값만 넘긴다.
+    unsafe {
+        if GetCursorPos(&mut p) == 0 {
+            return None;
+        }
+        let h = WindowFromPoint(p);
+        if h.is_null() {
+            return None;
+        }
+        window_info(GetAncestor(h, 2))
+    }
+}
+
+fn security_front(h: Hwnd) -> bool {
+    !h.is_null()
+        && exe_name(h)
+            .as_deref()
+            .and_then(crate::selfdiag::security_product)
+            .is_some()
+}
+
+/// 앞 창이 입력을 막고 있을 때, 평범한 '바탕화면을 앞으로' 방법만 차례로 시도한다. 방법마다 `arrived`(커서를 다시 옮겨
+/// 도착했는지 확인)를 부르고, 처음으로 참이 된 방법에서 멈춘다. 윈도가 어느 것도 허락하지 않을 수 있다(`worked` 는 `None`).
+/// 막는 창을 숨기거나 내리지 않고, 그 프로세스를 건드리지 않고, 시스템 설정도 바꾸지 않는다.
+/// 금융 보안 프로그램이 앞 창이면 표준 요청 두 가지에서 그친다.
+pub fn escape_blocker(arrived: &mut dyn FnMut() -> bool) -> crate::selfdiag::Escape {
+    let mut out = crate::selfdiag::Escape::default();
+    // SAFETY: 창 핸들·값만 넘긴다.
+    unsafe {
+        let culprit = GetForegroundWindow();
+        let shell = GetShellWindow();
+        if shell.is_null() {
+            return out;
+        }
+        let mut attempt = |name: &'static str, act: &mut dyn FnMut()| -> bool {
+            act();
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let ok = arrived();
+            out.tries.push((name, ok));
+            if ok {
+                out.worked = Some(name);
+            }
+            ok
+        };
+        if attempt("바탕화면을 앞으로", &mut || {
+            SetForegroundWindow(shell);
+        }) {
+            return out;
+        }
+        if attempt("SwitchToThisWindow", &mut || SwitchToThisWindow(shell, 1)) {
+            return out;
+        }
+        if !security_front(culprit) {
+            attempt("LinkBridge 작은 창을 거쳐 바탕화면", &mut || {
+                take_foreground_then(shell, culprit);
+            });
+        }
+    }
+    out
+}
+
+/// 마우스가 갇힌 영역(ClipCursor): 왼쪽·위·너비·높이.
+pub fn clip_rect() -> Option<(i32, i32, i32, i32)> {
+    let mut r = WinRect::default();
+    // SAFETY: 지역 변수 포인터 하나를 넘긴다.
+    (unsafe { GetClipCursor(&mut r) } != 0)
+        .then(|| (r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+/// 작업 표시줄에 '모두 최소화'(`undo = false`) 또는 '되돌리기'를 요청한다. 작업 표시줄이 없으면 `false`.
+pub fn shell_minimize_all(undo: bool) -> bool {
+    let class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+    // SAFETY: NUL 로 끝나는 이름으로 창을 찾아 값만 보낸다.
+    unsafe {
+        let tray = FindWindowW(class.as_ptr(), std::ptr::null());
+        // WM_COMMAND 419 = 모두 최소화, 416 = 되돌리기.
+        !tray.is_null() && PostMessageW(tray, 0x0111, if undo { 416 } else { 419 }, 0) != 0
     }
 }
 

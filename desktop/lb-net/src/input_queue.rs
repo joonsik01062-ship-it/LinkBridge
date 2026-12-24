@@ -109,6 +109,10 @@ impl Backend for QueuedBackend {
     fn input_blocked(&self) -> Option<&'static str> {
         self.inner.input_blocked()
     }
+    // 줄을 세우지 않는다: 주입 스레드가 멈춰 있어도 '도착했다'는 기록은 남아야 한다.
+    fn note_batch(&self, rel: u64, abs: u64, passed: u64) {
+        self.inner.note_batch(rel, abs, passed);
+    }
     fn cursor(&self) -> Option<CursorSample> {
         self.inner.cursor()
     }
@@ -141,6 +145,10 @@ mod tests {
             fn can_inject(&self) -> bool {
                 false
             }
+            fn note_batch(&self, rel: u64, _abs: u64, _passed: u64) {
+                assert_eq!(rel, 7, "forwarded");
+                panic!("note_batch");
+            }
             fn video_encoder(
                 &self,
                 _w: u32,
@@ -152,6 +160,8 @@ mod tests {
             }
         }
         let q = QueuedBackend::new(Arc::new(Enc));
+        let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| q.note_batch(7, 0, 0)));
+        assert!(told.is_err(), "note_batch 도 넘겨야 한다");
         assert_eq!(
             q.video_encoder(64, 36, 30, 1).err().as_deref(),
             Some("forwarded")
