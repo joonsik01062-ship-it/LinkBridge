@@ -548,11 +548,11 @@ impl OsBackend {
         );
     }
 
-    /// 이번 이동에서 도착을 확인할 차례인가(0.15초에 한 번). 확인은 창·데스크톱을 물어봐 느려서 이동마다 하지 않는다.
+    /// 이번 이동에서 도착을 확인할 차례인가(0.08초에 한 번). 확인은 창·데스크톱을 물어봐 느려서 이동마다 하지 않는다.
     fn reach_due(&self) -> bool {
         use std::sync::atomic::Ordering::Relaxed;
         let now = lb_os::grab::now_ms();
-        if now.saturating_sub(self.reach_ms.load(Relaxed)) < 150 {
+        if now.saturating_sub(self.reach_ms.load(Relaxed)) < 80 {
             return false;
         }
         self.reach_ms.store(now, Relaxed);
