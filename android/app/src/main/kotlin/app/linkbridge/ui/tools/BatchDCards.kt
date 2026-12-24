@@ -136,6 +136,7 @@ fun VoiceRuleCard() {
     val available = remember { SpeechRecognizer.isRecognitionAvailable(ctx) }
     var text by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
+    HoldMicWhile(listening)
     var msg by remember { mutableStateOf<String?>(null) }
     var parsed by remember { mutableStateOf<VoiceRule.Parsed?>(null) }
     var rec by remember { mutableStateOf<SpeechRecognizer?>(null) }

@@ -284,6 +284,8 @@ private fun SpeechCoachCard() {
     val onDevice = remember { Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }
     var runningRef by remember { mutableStateOf(false) }
 
+    HoldMicWhile(running && useMic)
+
     fun stopRec() { rec?.destroy(); rec = null }
 
     fun finish() {
@@ -317,7 +319,7 @@ private fun SpeechCoachCard() {
             }
             override fun onResults(results: Bundle?) {
                 results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { text.append(it).append(' ') }
-                again()
+                again(minOf(fails, 1)) // 성공했으면 실패 횟수를 되돌린다(기기 안 인식 포기는 유지)
             }
         })
         runCatching { r.startListening(recIntent()) }.onFailure { recognizerOk = false; recNote = "음성 인식을 시작하지 못해 시간만 재요." }

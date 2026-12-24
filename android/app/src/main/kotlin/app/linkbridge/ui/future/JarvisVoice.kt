@@ -315,6 +315,7 @@ class JarvisVoice(private val act: Activity, private val host: Host) {
     /** 가리키기가 잠깐 멈췄다: 음성 입력 창 때문이면 가리킨 창·확인 대기를 남긴다. */
     fun pause() {
         if (dialogOpen || dialogHeard != null) finishListening() else cancel()
+        if (dialogOpen) FxRuntime.holdMic(this, true) // 음성 입력 창이 떠 있는 동안에는 박수 듣기가 마이크를 잡지 않는다
     }
 
     fun release() {

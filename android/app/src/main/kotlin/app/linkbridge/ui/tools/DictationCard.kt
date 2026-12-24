@@ -69,6 +69,16 @@ internal fun rememberSpeechDialog(onText: (String) -> Unit, onFail: (String) -> 
     }
 }
 
+/** [active]인 동안 박수 듣기가 마이크를 놓는다. 켤 때의 값을 기억해야 꺼질 때 반드시 풀린다. */
+@Composable
+internal fun HoldMicWhile(active: Boolean) {
+    DisposableEffect(active) {
+        val who = Any()
+        if (active) app.linkbridge.ui.future.FxRuntime.holdMic(who, true)
+        onDispose { if (active) app.linkbridge.ui.future.FxRuntime.holdMic(who, false) }
+    }
+}
+
 /**
  * 도구 탭 카드 "속삭임 받아쓰기": 폰의 음성 인식(SpeechRecognizer)으로 받아쓴 글을 확인·고친 뒤 노트북 커서 위치에 입력한다(QUICK_SEND type_text).
  * 앱은 인식된 **글만** 노트북에 보내고 소리는 저장·전송하지 않는다(인식은 폰의 음성 인식 서비스가 하며, 그 서비스가 소리를 인터넷으로 보낼 수 있다).
@@ -92,11 +102,7 @@ fun DictationCard() {
 
     DisposableEffect(Unit) { onDispose { recognizer?.destroy(); recognizer = null } }
     // 음성 인식 중에는 박수 듣기가 마이크를 놓는다.
-    DisposableEffect(listening) {
-        val who = Any()
-        if (listening) app.linkbridge.ui.future.FxRuntime.holdMic(who, true)
-        onDispose { if (listening) app.linkbridge.ui.future.FxRuntime.holdMic(who, false) }
-    }
+    HoldMicWhile(listening)
 
     fun setState(s: Dictation.State) { state = s; text = s.text }
 

@@ -88,6 +88,7 @@ fun PresentationCoachCard() {
     fun mark() {
         if (running && times.mark(SystemClock.elapsedRealtime())) { slideNo = times.slide; warned = -1; buzz(ctx, 80) }
     }
+    HoldMicWhile(running && useMic)
     fun stopAll() { alive = false; rec?.destroy(); rec = null; pad?.stop(); pad = null }
     fun finish() {
         if (!running) return
@@ -127,7 +128,7 @@ fun PresentationCoachCard() {
             }
             override fun onResults(b: Bundle?) {
                 b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { spoken.append(it).append(' '); feed("") }
-                again()
+                again(minOf(fails, 1)) // 성공했으면 실패 횟수를 되돌린다(기기 안 인식 포기는 유지)
             }
         })
         runCatching { r.startListening(intent) }.onFailure { note = "음성 인식을 시작하지 못해 손으로 따라가요."; useMic = false }
