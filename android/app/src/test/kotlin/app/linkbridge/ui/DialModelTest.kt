@@ -1,6 +1,7 @@
 package app.linkbridge.ui
 
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -9,101 +10,40 @@ import kotlin.test.assertTrue
 class DialModelTest {
     private fun near(a: Float, b: Float, eps: Float = 0.01f) = assertTrue(abs(a - b) <= eps, "$a != $b")
 
+    /** 화면(dp; density 1)마다 12칸·가운데·나가기가 겹치지 않고 48dp 이상으로 화면 안에 들어가는지 좌표로 확인한다. */
     @Test
-    fun `각도 변화는 경계를 넘어도 짧은 쪽으로 계산한다`() {
-        near(DialModel.deltaDeg(170f, -170f), 20f)
-        near(DialModel.deltaDeg(-170f, 170f), -20f)
-        near(DialModel.deltaDeg(10f, 40f), 30f)
-        near(DialModel.angleDeg(10f, 0f, 0f, 0f), 0f)
-        near(DialModel.angleDeg(0f, 10f, 0f, 0f), 90f) // 화면 좌표: 아래쪽이 +90°
-        near(DialModel.angleDeg(0f, -10f, 0f, 0f), -90f)
-    }
-
-    @Test
-    fun `항목이 보이는 개수는 최대 6개이고 간격이 넓으면 줄어든다`() {
-        val step = DialModel.stepDeg(radiusPx = 400f, itemPx = 140f, gapPx = 16f)
-        near(step, 30f) // 넓은 링은 150/5 = 30° 로 6개
-        assertEquals(6, DialModel.visibleCount(16, step))
-        assertEquals(3, DialModel.visibleCount(3, step)) // 항목이 적으면 그만큼만
-        val tight = DialModel.stepDeg(radiusPx = 200f, itemPx = 140f, gapPx = 16f) // 좁은 링: 겹치지 않으려면 더 벌려야
-        assertTrue(tight > 30f)
-        assertTrue(DialModel.visibleCount(16, tight) in 4..5)
-        assertEquals(90f, DialModel.stepDeg(50f, 140f, 16f)) // 아예 못 들어가면 90°
-        assertEquals(0, DialModel.visibleCount(0, 30f))
-    }
-
-    @Test
-    fun `offset 이 정수면 그 항목이 첫 슬롯에 오고 한 칸씩 돌면 한 칸 밀린다`() {
-        val n = 12; val step = 30f; val vis = 6
-        near(DialModel.itemAngle(0, 0f, n, step, vis), -75f)
-        near(DialModel.itemAngle(5, 0f, n, step, vis), 75f)
-        near(DialModel.itemAngle(1, 1f, n, step, vis), -75f)
-        near(DialModel.itemAngle(5, 1f, n, step, vis), 45f)
-        // 돌아 이어짐: 0번 항목은 한 칸 돌면 첫 슬롯 바로 앞(-105°)이며 보이지 않는다
-        val prev = DialModel.itemAngle(0, 1f, n, step, vis)
-        near(prev, -105f)
-        assertFalse(DialModel.isVisible(prev, step))
-        // 끝까지 돌면 맨 끝 항목이 앞에서 다시 나온다
-        val a = DialModel.itemAngle(11, 0f, n, step, vis)
-        assertFalse(DialModel.isVisible(a, step)) // 11번은 슬롯 밖(-105°)
-        near(a, -105f)
-        // 항목 6개가 보이는 상태는 항상 정확히 6개(+가장자리 흐린 것 제외)
-        for (k in 0 until n) {
-            val shown = (0 until n).count { abs(DialModel.itemAngle(it, k.toFloat(), n, step, vis)) <= 75.01f }
-            assertEquals(6, shown, "offset=$k")
+    fun `12칸 링은 세로·가로 화면에서 겹치지 않고 손가락 크기이며 화면 안에 있다`() {
+        // 작은 폰 ~ Galaxy Ultra(글자·화면 크게 설정 포함), 세로와 가로
+        val screens = listOf(360 to 640, 384 to 854, 412 to 915, 480 to 1040, 640 to 360, 800 to 360, 854 to 384, 915 to 412)
+        for ((w, h) in screens) for (inset in listOf(0f, 24f)) {
+            val where = "${w}x$h 여백 $inset"
+            // 노치: 세로는 위, 가로는 왼쪽
+            val top = if (h > w) inset else 0f
+            val left = if (h > w) 0f else inset
+            val g = DialModel.ringLayout(w, h, 1f, left = left, top = top)
+            assertTrue(g.item >= 48f, "$where 항목 ${g.item}")
+            assertTrue(g.center >= 48f && g.exitH >= 48f, "$where 가운데 ${g.center}")
+            val slots = (0 until DialModel.SLOTS).map { g.slot(it, DialModel.SLOTS) }
+            for ((i, p) in slots.withIndex()) {
+                assertTrue(p.first - g.item / 2 >= left && p.first + g.item / 2 <= w, "$where ${i}번 가로")
+                assertTrue(p.second - g.item / 2 >= top && p.second + g.item / 2 <= h, "$where ${i}번 세로")
+                for (j in i + 1 until slots.size) {
+                    assertTrue(hypot(p.first - slots[j].first, p.second - slots[j].second) >= g.item, "$where $i-$j 겹침")
+                }
+                assertTrue(hypot(p.first - g.cx, p.second - g.cy) >= (g.item + g.center) / 2, "$where ${i}번이 가운데 단추와 겹침")
+                assertTrue(p.second + g.item / 2 <= g.exitTop, "$where ${i}번이 나가기와 겹침")
+            }
+            assertTrue(g.exitTop + g.exitH <= h, "$where 나가기가 화면 밖: ${g.exitTop + g.exitH}")
         }
     }
 
     @Test
-    fun `항목이 한 화면에 다 들어가면 가운데에 모아 두고 돌지 않는다`() {
-        val a0 = DialModel.itemAngle(0, 0f, 3, 30f, 3)
-        val a2 = DialModel.itemAngle(2, 7f, 3, 30f, 3)
-        near(a0, -30f); near(a2, 30f)
-    }
-
-    @Test
-    fun `오른쪽 배치는 링 각도를 좌우 거울로 뒤집고 위아래는 그대로 둔다`() {
-        near(DialModel.screenAngle(30f, false), 30f)
-        near(DialModel.screenAngle(0f, true), 180f)
-        near(DialModel.screenAngle(-75f, true), -105f) // 위쪽(−)은 위쪽에 남는다
-        near(DialModel.screenAngle(75f, true), 105f)
-        near(DialModel.fabCenterX(1000, true, 44f), 956f)
-        near(DialModel.fabCenterX(1000, false, 44f), 44f)
-    }
-
-    @Test
-    fun `돌린 방향으로 항목이 따라오고 offset 은 항목 수 안으로 감긴다`() {
-        near(DialModel.offsetAfterDrag(0f, 30f, 30f), -1f) // 손가락이 아래로 30° 돌면 항목이 한 칸 아래로(offset 감소)
-        near(DialModel.wrapOffset(-1f, 12), 11f)
-        near(DialModel.wrapOffset(13.5f, 12), 1.5f)
-        near(DialModel.wrapOffset(5f, 0), 0f)
-        assertEquals(3, DialModel.snapTarget(2.6f, 0f))
-        assertEquals(2, DialModel.snapTarget(2.4f, 0f))
-        assertEquals(5, DialModel.snapTarget(2.4f, 12f)) // 빠르게 던지면 더 간다(최대 4칸까지 반영)
-        assertEquals(-2, DialModel.snapTarget(2.0f, -100f)) // 상한 4칸
-    }
-
-    @Test
-    fun `가장자리 항목은 흐려진다`() {
-        near(DialModel.alphaFor(0f, 30f), 1f)
-        near(DialModel.alphaFor(75f, 30f), 1f)
-        near(DialModel.alphaFor(82.5f, 30f), 0.5f)
-        near(DialModel.alphaFor(-90f, 30f), 0f)
-    }
-
-    @Test
-    fun `링 반지름은 화면 밖으로 안 나가고 너무 좁으면 null`() {
-        // 세로 폰 1080x2200 px, 중심 x=130, 항목 140px, 여백 24px
-        val p = DialModel.ringRadius(1080, 2200, 130f, 140f, 24f, 450f, 220f)!!
-        near(p, 450f) // 최대값
-        // 가로 폰 2200x1080: 세로가 제약(1080/2 - 70 - 24 = 446, sin75 로 나눔 → 약 462 > 450)
-        val l = DialModel.ringRadius(2200, 1080, 130f, 140f, 24f, 600f, 220f)!!
-        assertTrue(l * kotlin.math.sin(Math.toRadians(75.0)).toFloat() + 70f + 24f <= 540f + 0.5f)
-        // 가장 위 항목이 화면 안에 있다
-        assertEquals(null, DialModel.ringRadius(1080, 400, 130f, 140f, 24f, 450f, 220f))
-        // 가로 폭이 좁으면 오른쪽 제약
-        val n = DialModel.ringRadius(500, 2200, 130f, 140f, 24f, 450f, 100f)!!
-        assertTrue(130f + n + 70f + 24f <= 500f + 0.5f)
+    fun `0번 칸은 12시이고 시계 방향으로 돈다`() {
+        val g = DialModel.ringLayout(412, 915, 1f)
+        near(g.slot(0, 12).first, g.cx); near(g.slot(0, 12).second, g.cy - g.radius)
+        near(g.slot(3, 12).first, g.cx + g.radius); near(g.slot(3, 12).second, g.cy)
+        near(g.slot(6, 12).second, g.cy + g.radius)
+        near(g.slot(9, 12).first, g.cx - g.radius)
     }
 
     @Test

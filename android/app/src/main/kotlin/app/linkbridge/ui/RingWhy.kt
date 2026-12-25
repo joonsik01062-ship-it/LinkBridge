@@ -32,8 +32,8 @@ object RingWhy {
         DialModel.WHY_UNSUPPORTED -> "이 폰 앱에서는 아직 쓸 수 없어요."
         DialModel.WHY_WINDOWS_ONLY -> "맥 노트북에서는 창 목록을 읽을 수 없어요(Windows 노트북에서만 돼요)."
         DialModel.WHY_NO_SENSOR -> "이 폰에 필요한 센서가 없어요."
-        RingCatalog.WHY_FUTURE_OFF -> "미래 터치가 꺼져 있어요. 링 > 미래 제스처 > [미래 터치]를 먼저 켜세요."
-        RingCatalog.WHY_WAND_OFF -> "허공 지휘봉이 꺼져 있어요. 먼저 [허공 지휘봉]을 켜세요."
+        RingCatalog.WHY_FUTURE_OFF -> "미래 터치가 꺼져 있어요. 링 > 기울기·흔들기 > [미래 터치]를 먼저 켜세요."
+        RingCatalog.WHY_WAND_OFF -> "폰으로 가리키기가 꺼져 있어요. 먼저 [폰으로 가리키기]를 켜세요."
         else -> "($reason)"
     }
 

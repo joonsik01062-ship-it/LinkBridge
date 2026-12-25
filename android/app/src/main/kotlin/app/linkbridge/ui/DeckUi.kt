@@ -193,7 +193,7 @@ fun MoreToggle(open: Boolean, onClick: () -> Unit) {
 fun ZonePage(zone: ToolDeck.Zone, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onBack, modifier = Modifier.minTouch().semantics { contentDescription = "뒤로" }) { Text("←", style = MaterialTheme.typography.titleLarge) }
+            ExitButton(onClick = onBack, label = ExitLabels.BACK)
             Text(zone.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(LB.Line))

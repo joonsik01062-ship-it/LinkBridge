@@ -1,5 +1,7 @@
 package app.linkbridge.ui.future
 
+import app.linkbridge.ui.ExitLabels
+import app.linkbridge.ui.ExitViews
 import android.Manifest
 import android.app.Activity
 import android.app.Application
@@ -188,7 +190,7 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
             })
             setOnClickListener { root.removeView(this) }
         }
-        root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(a, 12f), dp(a, 40f), dp(a, 12f), 0) })
+        root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(a, 12f), dp(a, 64f), dp(a, 12f), 0) })
         main.postDelayed({ root.removeView(row) }, 4500)
     }
 
@@ -237,10 +239,14 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
             override fun onViewDetachedFromWindow(v: View) { controller?.detachPen(pen) }
         })
         panel.addView(
-            TextView(a).apply { text = "✕ 닫기"; textSize = 14f; setTextColor(Color.WHITE); minHeight = dp(a, 44f); gravity = Gravity.CENTER; setPadding(dp(a, 12f), 0, dp(a, 12f), 0); setOnClickListener { closePen(a) } },
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END),
+            ExitViews.button(a, ExitLabels.CLOSE) { closePen(a) },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START),
         )
+        // 시스템 뒤로도 [✕ 닫기]와 같다.
+        panel.isFocusableInTouchMode = true
+        panel.setOnKeyListener { _, code, e -> if (code == android.view.KeyEvent.KEYCODE_BACK) { if (e.action == android.view.KeyEvent.ACTION_UP) closePen(a); true } else false }
         root.addView(panel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(a, 280f), Gravity.BOTTOM).apply { setMargins(dp(a, 8f), 0, dp(a, 8f), dp(a, 56f)) })
+        panel.requestFocus()
     }
 
     private fun closePen(a: Activity) { val root = root(a) ?: return; root.findViewWithTag<View>(TAG_PEN_PANEL)?.let { root.removeView(it) } }

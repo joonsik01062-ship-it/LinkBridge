@@ -9,7 +9,7 @@ class RingRegistryTest {
     private val stub = object : RingHost { override fun tiltOn() = true }
     private val allOk = DialModel.Env({ null }, hasGyro = true)
 
-    private fun ring(mode: RingMode) = DialModel.resolve(RingCatalog.build(mode, stub), allOk)
+    private fun ring(mode: RingMode) = DialModel.resolve(RingCatalog.build(mode, stub), allOk) + RingCatalog.exit(stub)
 
     private fun leaves(list: List<DialAction>): List<DialAction> = list.flatMap { if (it is DialAction.Group) leaves(it.children()) else listOf(it) }
 
@@ -26,7 +26,6 @@ class RingRegistryTest {
         val known = ControlFeatures.ALL.map { it.id }.toSet()
         for (mode in RingMode.values()) {
             for (a in leaves(ring(mode))) {
-                if (a is DialAction.Back) continue
                 assertTrue(a.id in known, "[$mode] 링 항목 '${a.id}' 가 ControlFeatures 에 없어요")
             }
         }
@@ -43,21 +42,35 @@ class RingRegistryTest {
     }
 
     @Test
-    fun `링은 두 단계까지이고 막힌 키 조합은 없다`() {
+    fun `링은 두 단계까지이고 1단계는 12칸, 묶음도 12개 이하이고 막힌 키 조합은 없다`() {
         for (mode in RingMode.values()) {
-            val r = ring(mode)
-            for (g in r.filterIsInstance<DialAction.Group>()) assertTrue(g.children().none { it is DialAction.Group })
+            val r = DialModel.resolve(RingCatalog.build(mode, stub), allOk)
+            assertEquals(DialModel.SLOTS, r.size, "[$mode] 1단계")
+            for (g in r.filterIsInstance<DialAction.Group>()) {
+                val kids = g.children()
+                assertTrue(kids.none { it is DialAction.Group })
+                assertTrue(kids.size in 2..DialModel.SLOTS, "[$mode] ${g.id}: ${kids.size}개 (하나뿐이면 묶지 않고 바로 실행)")
+            }
             for (k in leaves(r).filterIsInstance<DialAction.Keys>()) assertTrue(k.keys.none { DialModel.keyBlocked(it) })
-            assertTrue(r.size <= 10, "1단계가 너무 길어요: ${r.size}")
         }
     }
 
     @Test
-    fun `창 목록 소리 폰 이동은 두 링 모두에서 한 번에 닿는다`() {
-        for (mode in RingMode.values()) {
-            val top = ring(mode).map { it.id }
-            assertTrue("g_sound" in top && "g_remote" in top && "g_window" in top, "[$mode] $top")
-        }
+    fun `12칸의 순서는 위에서부터 시계 방향으로 자주 쓰는 것이 먼저이고 두 화면의 자리가 같다`() {
+        assertEquals(
+            listOf("view", "g_window", "g_future_air", "g_future", "g_future_tools", "g_sound", "g_keys", "g_edit", "g_mouse", "web", "g_remote", "g_settings"),
+            ring(RingMode.PAD).dropLast(1).map { it.id },
+        )
+        assertEquals(
+            listOf("quality", "g_window", "future", "touchpad", "g_future_tools", "g_sound", "g_keys", "g_edit", "scroll", "web", "g_remote", "g_settings"),
+            ring(RingMode.VIEWER).dropLast(1).map { it.id },
+        )
+    }
+
+    @Test
+    fun `끝내기는 12칸에 없고 링 밖의 나가기 단추다`() {
+        for (mode in RingMode.values()) assertTrue("quit" !in DialModel.allIds(DialModel.resolve(RingCatalog.build(mode, stub), allOk)))
+        assertEquals(ExitLabels.EXIT, RingCatalog.exit(stub).label())
     }
 
     @Test
@@ -65,7 +78,7 @@ class RingRegistryTest {
         val env = DialModel.Env({ DialModel.WHY_NOT_ALLOWED }, hasGyro = false)
         val host = object : RingHost { override fun tiltOn() = true; override fun audioReason() = DialModel.WHY_NO_LINK }
         for (mode in RingMode.values()) {
-            val r = DialModel.resolve(RingCatalog.build(mode, host), env)
+            val r = DialModel.resolve(RingCatalog.build(mode, host), env) + RingCatalog.exit(host)
             val ids = DialModel.allIds(r).toSet()
             for (f in ControlFeatures.ALL.filter { mode in it.modes }) assertTrue(f.id in ids, "[$mode] 회색일 때 '${f.id}' 사라짐")
             val audio = leaves(r).first { it.id == "audio" }

@@ -68,8 +68,9 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; minimumHeight = dp(44f); setOnClickListener { f() } }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), dp(8f), dp(12f), 0)
+            addView(app.linkbridge.ui.ExitViews.button(this@HoloActivity) { onBackPressed() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10f) })
             addView(TextView(this@HoloActivity).apply { text = "창 카드"; setTextColor(0xFF80DEEA.toInt()); textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(btn("새로고침") { requestList() }); addView(stackBtn); addView(btn("닫기") { finish() })
+            addView(btn("새로고침") { requestList() }); addView(stackBtn)
         }
         val hint = TextView(this).apply {
             setTextColor(0xCCB2EBF2.toInt()); textSize = 13f; gravity = Gravity.CENTER; setPadding(dp(16f), dp(8f), dp(16f), dp(14f))
@@ -78,12 +79,12 @@ class HoloActivity : Activity(), LayoutClient.Listener, HoloCardsView.Callback, 
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(bar); addView(status) }
         zoom = HoloZoomView(this)
         zoomLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; setBackgroundColor(0x99000000.toInt()); setPadding(dp(12f), dp(8f), dp(12f), dp(8f)) }
-        val back = Button(this).apply { text = "‹ 카드로"; isAllCaps = false; minimumHeight = dp(44f); setOnClickListener { leaveZoom() } }
+        val back = app.linkbridge.ui.ExitViews.button(this, app.linkbridge.ui.ExitLabels.BACK) { leaveZoom() }
         zoomLayer = FrameLayout(this).apply {
             visibility = View.GONE; setBackgroundColor(Color.BLACK)
             addView(zoom, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(zoomLabel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f), dp(8f), 0, 0) })
-            addView(back, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8f), dp(8f), 0) })
+            addView(zoomLabel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f), dp(64f), 0, 0) })
+            addView(back, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f), dp(8f), 0, 0) })
             addView(TextView(this@HoloActivity).apply { text = "두 손가락 = 확대·축소 · 한 손가락 = 초점 이동 · 두 번 탭 = 처음 모습"; setTextColor(0xCCFFFFFF.toInt()); textSize = 12f; setBackgroundColor(0x77000000) ; gravity = Gravity.CENTER; setPadding(dp(8f), dp(6f), dp(8f), dp(6f)) },
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         }

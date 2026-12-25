@@ -101,7 +101,7 @@ internal fun buildToolEntries(): List<HubEntry> = listOf(
     HubEntry("noise", "소음 알림", "주변 소리 크기만 재서 시끄러우면 알려 줘요.", "소리 크기 마이크 데시벨 소음 감지 안내") { NoiseTool() },
     HubEntry("textcap", "사진에서 글자 가져오기", "카메라로 비춘 글자를 골라 고친 뒤 노트북에 입력해요.", "글자 인식 ocr 복사 붙여넣기 교과서 칠판 현실 복붙 글자 인식", QUICK) { app.linkbridge.ui.tools.cam.TextCaptureCard() },
     HubEntry("posture", "자세 알림", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭 자세 지킴이") { app.linkbridge.ui.tools.cam.PostureCard() },
-    HubEntry("handremote", "손짓 인식 시험", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 화면의 링 > 미래 허공·음성 > 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래 손짓 리모컨") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
+    HubEntry("handremote", "손짓 인식 시험", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 화면의 [기능] 링 > 손짓·카메라 > 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래 손짓 리모컨") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
 )
 
 private const val TOOLS_HELP = "• 위 6칸은 바로 쓰기예요(고정한 것, 최근에 쓴 것 순서). 누르면 바로 열려요.\n" +
