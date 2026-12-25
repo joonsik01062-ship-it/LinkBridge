@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,7 +109,17 @@ fun DevicesScreen(onOpenBattery: () -> Unit = {}) {
     }
 }
 
-/** 눌러야 하는 작은 버튼의 최소 터치 영역(48dp). */
+/** 연결 탭 첫 화면의 덩어리(위에서부터). */
+internal enum class PairSection { MINE, PENDING, ADD_TOGGLE, REGISTER }
+
+/** 등록한 노트북이 있으면 '내 노트북'이 맨 위이고 등록은 접는다. 하나도 없으면 등록이 먼저다. */
+internal fun pairHomeSections(devices: Int, pending: Int, addOpen: Boolean): List<PairSection> = buildList {
+    if (devices > 0) add(PairSection.MINE)
+    if (devices > 0 && pending > 0) add(PairSection.PENDING)
+    if (devices > 0) add(PairSection.ADD_TOGGLE)
+    if (devices == 0 || addOpen) add(PairSection.REGISTER)
+    if (devices == 0 && pending > 0) add(PairSection.PENDING)
+}
 
 private fun platformLabel(p: Platform): Int = when (p) {
     Platform.ANDROID -> R.string.pair_platform_android
@@ -121,6 +133,7 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
     val request = rememberPermissionRequester()
     var nearbyDenied by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<PairedDevice?>(null) }
+    var addOpen by rememberSaveable { mutableStateOf(false) } // 등록돼 있으면 등록 카드는 접어 둔다
 
     fun scan() {
         val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
@@ -168,80 +181,83 @@ private fun PairHome(vm: PairViewModel, onOpenBattery: () -> Unit) {
             }
         }
 
-        item { SectionTitle("노트북 등록") }
-        // 눈에 띄는 '기기 등록' 카드
-        item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.pair_card_title), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.pair_card_desc), style = MaterialTheme.typography.bodyMedium)
-                    Button(onClick = { vm.notice = null; scan() }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-                        Text(stringResource(R.string.pair_btn_qr), style = MaterialTheme.typography.titleMedium)
-                    }
-                    OutlinedButton(onClick = { vm.notice = null; vm.openManual() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                        Text(stringResource(R.string.pair_btn_code), style = MaterialTheme.typography.titleMedium)
-                    }
-                    vm.notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                }
-            }
-        }
-
-        // 주변에서 찾기(mDNS m=pairing)
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.pair_nearby_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.pair_nearby_desc), style = MaterialTheme.typography.bodySmall)
-                    if (vm.discovering) {
-                        OutlinedButton(onClick = { vm.stopDiscovery() }) { Text(stringResource(R.string.pair_nearby_stop)) }
-                        if (vm.nearby.isEmpty()) Text(stringResource(R.string.pair_nearby_searching), style = MaterialTheme.typography.bodyMedium)
-                        for (n in vm.nearby) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(n.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${n.host}:${n.port}", style = MaterialTheme.typography.bodySmall)
-                                }
-                                Button(onClick = {
-                                    vm.stopDiscovery()
-                                    vm.codeInput = ""
-                                    vm.openManual(HostPort(n.host, n.port))
-                                }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_nearby_pick)) }
-                            }
-                        }
-                    } else {
-                        Button(onClick = {
-                            nearbyDenied = false
-                            val perms = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES) else emptyList()
-                            request(perms) { granted -> if (granted) vm.startDiscovery() else nearbyDenied = true }
-                        }) { Text(stringResource(R.string.pair_nearby_start)) }
-                    }
-                    if (nearbyDenied) {
-                        Text(stringResource(R.string.pair_nearby_denied), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        OutlinedButton(onClick = { ctx.openAppSettings() }) { Text(stringResource(R.string.perm_open_settings)) }
-                    }
-                }
-            }
-        }
-
-        item { SectionTitle(stringResource(R.string.pair_registered_title), "등록된 노트북과 지금 연결 상태예요.") }
-        if (vm.devices.isEmpty()) {
-            item { Text(stringResource(R.string.pair_registered_empty), style = MaterialTheme.typography.bodyMedium) }
-        } else {
-            items(vm.devices, key = { it.deviceId }) { d ->
-                val snap = LinkRuntime.snapshot
-                val view = snap.peers.firstOrNull { it.deviceId.equals(d.deviceId, ignoreCase = true) }
-                DeviceStatusCard(
-                    d, view, snap.networkAvailable, d.deviceId in vm.removing,
-                    stringResource(platformLabel(d.platform)), onDelete = { deleting = d },
-                    relay = RelayRuntime.status.peers[d.deviceId.lowercase()],
-                )
-            }
-            item { Text(stringResource(R.string.pair_registered_note), style = MaterialTheme.typography.bodySmall) }
-        }
         // 지웠지만 상대에게 아직 못 알린 기기(보류됨). 엔진이 돌면 엔진의 값, 아니면 저장소의 값.
         val pend = if (LinkRuntime.snapshot.running) LinkRuntime.snapshot.pending else vm.pending
-        if (pend.isNotEmpty()) {
-            items(pend, key = { "pending-" + it.deviceId }) { p -> PendingUnpairRow(p.name) }
+        for (section in pairHomeSections(vm.devices.size, pend.size, addOpen)) when (section) {
+            PairSection.MINE -> {
+                item { SectionTitle(stringResource(R.string.pair_registered_title)) }
+                items(vm.devices, key = { it.deviceId }) { d ->
+                    val snap = LinkRuntime.snapshot
+                    val view = snap.peers.firstOrNull { it.deviceId.equals(d.deviceId, ignoreCase = true) }
+                    DeviceStatusCard(
+                        d, view, snap.networkAvailable, d.deviceId in vm.removing,
+                        stringResource(platformLabel(d.platform)), onDelete = { deleting = d },
+                        relay = RelayRuntime.status.peers[d.deviceId.lowercase()],
+                    )
+                }
+                item { Text(stringResource(R.string.pair_registered_note), style = MaterialTheme.typography.bodySmall) }
+            }
+            PairSection.PENDING -> items(pend, key = { "pending-" + it.deviceId }) { p -> PendingUnpairRow(p.name) }
+            PairSection.ADD_TOGGLE -> item {
+                OutlinedButton(onClick = { addOpen = !addOpen; if (!addOpen) vm.stopDiscovery() }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+                    Text(stringResource(if (addOpen) R.string.pair_add_close else R.string.pair_add_open), style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            PairSection.REGISTER -> {
+                // 눈에 띄는 '기기 등록' 카드
+                item {
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(stringResource(R.string.pair_card_title), style = MaterialTheme.typography.titleLarge)
+                            Text(stringResource(R.string.pair_card_desc), style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = { vm.notice = null; scan() }, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+                                Text(stringResource(R.string.pair_btn_qr), style = MaterialTheme.typography.titleMedium)
+                            }
+                            OutlinedButton(onClick = { vm.notice = null; vm.openManual() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                                Text(stringResource(R.string.pair_btn_code), style = MaterialTheme.typography.titleMedium)
+                            }
+                            vm.notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                }
+
+                // 주변에서 찾기(mDNS m=pairing)
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.pair_nearby_title), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.pair_nearby_desc), style = MaterialTheme.typography.bodySmall)
+                            if (vm.discovering) {
+                                OutlinedButton(onClick = { vm.stopDiscovery() }) { Text(stringResource(R.string.pair_nearby_stop)) }
+                                if (vm.nearby.isEmpty()) Text(stringResource(R.string.pair_nearby_searching), style = MaterialTheme.typography.bodyMedium)
+                                for (n in vm.nearby) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(n.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${n.host}:${n.port}", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                        Button(onClick = {
+                                            vm.stopDiscovery()
+                                            vm.codeInput = ""
+                                            vm.openManual(HostPort(n.host, n.port))
+                                        }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.pair_nearby_pick)) }
+                                    }
+                                }
+                            } else {
+                                Button(onClick = {
+                                    nearbyDenied = false
+                                    val perms = if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.NEARBY_WIFI_DEVICES) else emptyList()
+                                    request(perms) { granted -> if (granted) vm.startDiscovery() else nearbyDenied = true }
+                                }) { Text(stringResource(R.string.pair_nearby_start)) }
+                            }
+                            if (nearbyDenied) {
+                                Text(stringResource(R.string.pair_nearby_denied), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = { ctx.openAppSettings() }) { Text(stringResource(R.string.perm_open_settings)) }
+                            }
+                        }
+                    }
+                }
+            }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }

@@ -246,6 +246,7 @@ fun DeviceStatusCard(
                         color = if (authBad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (!removing && state != LinkState.CONNECTED && !relayUp) Text(stringResource(R.string.link_wake_hint), style = MaterialTheme.typography.bodySmall)
                 WakeRuntime.texts[d.deviceId.lowercase()]?.let { // "노트북 깨우는 중…" / "깨우지 못했어요(이유)"
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = if (it.startsWith("깨우지")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 }
@@ -262,7 +263,7 @@ fun DeviceStatusCard(
                 Column(horizontalAlignment = Alignment.End) {
                     if (state != LinkState.CONNECTED && !relayUp) {
                         val ctx = LocalContext.current
-                        Button(onClick = { WakeRuntime.wake(ctx, d.deviceId) }, modifier = Modifier.minTouch()) { Text("연결") }
+                        Button(onClick = { WakeRuntime.wake(ctx, d.deviceId) }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.link_wake), maxLines = 1, softWrap = false) }
                     } else if (state == LinkState.CONNECTED) {
                         // 노트북에서 허용 스위치를 바꾼 뒤 새 허용 상태를 다시 받고 싶을 때: 연결을 끊고 바로 다시 연결한다.
                         androidx.compose.material3.OutlinedButton(onClick = { LinkRuntime.reconnect(d.deviceId) }, modifier = Modifier.minTouch()) { Text("다시 연결", maxLines = 1, softWrap = false) }

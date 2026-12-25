@@ -30,7 +30,7 @@ object NavTargets {
     const val SETTINGS = "settings"
 
     val ALL: List<Target> = listOf(
-        Target("open_screen", "화면 열기", "조종 탭", CONTROL, "노트북 화면 보기 마우스 터치패드 조종 링"),
+        Target("open_screen", "노트북 화면", "조종 탭", CONTROL, "화면 열기 노트북 화면 보기 마우스 터치패드 조종 링"),
         Target("dev_pair", "노트북 등록·기기 변경", "연결 탭", DEVICES, "페어링 등록 기기 추가 바꾸기 연결 상시 목록"),
         Target("dev_always", "상시 연결·배터리 설정", "설정 탭 > 연결", SETTINGS, "상시 백그라운드 배터리 절약 끊김"),
         Target("set_perm", "권한 점검", "설정 탭 > 연결", SETTINGS, "허용 권한 알림 접근성 카메라 마이크"),

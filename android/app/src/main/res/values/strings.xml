@@ -10,15 +10,15 @@
 
     <!-- 기기 탭 -->
     <string name="devices_title">연결</string>
-    <string name="devices_connect_phone">QR 스캔하기</string>
+    <string name="devices_connect_phone">QR 찍기</string>
     <string name="devices_connect_hint">노트북 앱의 [연결·기기] 탭에서 [폰 등록 시작]을 누르면 QR이 나와요. 폰에서 그 QR을 스캔해 등록해요.</string>
 
     <!-- 기기 등록(페어링, 새 기기 역할) -->
-    <string name="pair_card_title">기기 등록</string>
-    <string name="pair_card_desc">노트북 앱의 [연결·기기] 탭에서 [폰 등록 시작]을 누르면 QR과 코드가 나와요(코드는 2분 동안만 돼요). 같은 Wi-Fi에서 아래 방법 중 하나로 등록해요. 노트북에는 폰을 8대까지 등록할 수 있어요.</string>
+    <string name="pair_card_title">노트북 등록</string>
+    <string name="pair_card_desc">노트북에서 [연결·기기] → [폰 등록 시작]을 누른 뒤, 2분 안에 아래에서 골라 주세요(같은 Wi-Fi).</string>
     <string name="pair_btn_qr">QR로 등록</string>
     <string name="pair_btn_code">코드로 등록</string>
-    <string name="pair_scan_unavailable">QR 스캐너를 열지 못했어요. Google Play 서비스가 없는 폰일 수 있어요. \'코드로 등록\'을 눌러 노트북 화면의 주소(IP:포트)와 코드를 직접 입력해 주세요.</string>
+    <string name="pair_scan_unavailable">QR 스캐너를 열지 못했어요. Google Play 서비스가 없는 폰일 수 있어요. \'코드로 등록\'을 눌러 노트북 화면의 주소(숫자와 : 로 된 것)와 코드를 직접 입력해 주세요.</string>
     <string name="pair_nearby_title">주변에서 찾기</string>
     <string name="pair_nearby_desc">노트북 앱의 [연결·기기] 탭에서 [폰 등록 시작]을 눌러 두면 여기에 나타나요. 고른 뒤 코드를 입력해요.</string>
     <string name="pair_nearby_start">주변 기기 찾기</string>
@@ -27,9 +27,11 @@
     <string name="pair_nearby_pick">선택</string>
     <string name="pair_nearby_denied">\'근처 Wi-Fi 기기\' 권한이 꺼져 있어서 찾을 수 없어요. 앱 설정에서 켜거나, \'코드로 등록\'에서 직접 입력해 주세요.</string>
     <string name="pair_nearby_fail">주변 기기 찾기를 시작하지 못했어요. \'코드로 등록\'에서 직접 입력해 주세요.</string>
-    <string name="pair_registered_title">등록된 기기</string>
+    <string name="pair_registered_title">내 노트북</string>
+    <string name="pair_add_open">노트북 더 등록하기</string>
+    <string name="pair_add_close">등록 접기</string>
     <string name="pair_registered_empty">아직 등록된 기기가 없어요.</string>
-    <string name="pair_registered_note">등록된 기기와는 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭의 \'보내기\'에서 할 수 있어요.</string>
+    <string name="pair_registered_note">등록한 노트북과는 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭의 \'보내기\'에서 할 수 있어요.</string>
     <string name="pair_registered_row">%1$s · 기기 확인 번호 %2$s · %3$s 등록</string>
     <string name="pair_delete">지우기</string>
     <string name="pair_delete_title">이 폰에서 지울까요?</string>
@@ -43,10 +45,10 @@
     <string name="pair_platform_windows">Windows</string>
 
     <string name="pair_manual_title">코드로 등록</string>
-    <string name="pair_manual_desc">노트북 화면에 나온 주소(IP:포트)와 코드 16글자를 입력해요. QR이 안 될 때 쓰는 방법이에요. 코드는 2분 동안만 쓸 수 있어요.</string>
+    <string name="pair_manual_desc">노트북 화면에 나온 주소(숫자와 : 로 된 것)와 코드 16글자를 입력해요. QR이 안 될 때 쓰는 방법이에요. 코드는 2분 동안만 쓸 수 있어요.</string>
     <string name="pair_addr_label">주소 (예: 192.168.0.12:47810)</string>
     <string name="pair_code_label">코드 16글자 (예: Q7K2-9XMD-4P8R-ZT3V)</string>
-    <string name="pair_err_addr">주소 모양이 맞지 않아요. 같은 Wi-Fi의 IP와 포트를 \'192.168.0.12:47810\'처럼 입력해 주세요.</string>
+    <string name="pair_err_addr">주소 모양이 맞지 않아요. 노트북 화면에 나온 주소를 \'192.168.0.12:47810\'처럼 입력해 주세요.</string>
     <string name="pair_err_code">코드가 16글자가 아니거나 쓸 수 없는 글자가 있어요. 노트북 화면의 코드를 다시 확인해 주세요.</string>
     <string name="pair_manual_connect">연결하기</string>
     <string name="pair_manual_warn">QR 없이 연결하면 다음 화면의 숫자 비교가 더 중요해요. 숫자가 다르면 꼭 \'달라요\'를 누르세요.</string>
@@ -78,8 +80,8 @@
     <string name="pair_sas_waiting">노트북 화면에서도 [같아요]를 눌러 주세요. 둘 다 눌러야 등록이 끝나요. 누르는 순서는 상관없어요.</string>
 
     <string name="pair_ok_title">등록했어요</string>
-    <string name="pair_ok_msg">이 폰에 노트북 정보를 저장했어요. 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭에서 할 수 있어요.</string>
-    <string name="pair_ok_msg_noack">이 폰에는 저장했지만 마지막 응답을 보내기 전에 연결이 끊겼어요. 상대 기기에 등록돼 있는지 확인해 주세요.</string>
+    <string name="pair_ok_msg">마우스·화면을 쓰려면 노트북 앱의 [조종 허용]에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요.\n그다음 폰의 [조종] 탭에서 [마우스]를 눌러요.</string>
+    <string name="pair_ok_msg_noack">이 폰에는 저장했지만 마지막 응답을 보내기 전에 연결이 끊겼어요. 상대 기기에 등록돼 있는지 확인해 주세요. 마우스·화면을 쓰려면 노트북 앱의 [조종 허용]에서 \'폰이 화면 보기·조작 허용\'을 켜 주세요.</string>
     <string name="pair_fail_title">등록하지 못했어요</string>
     <string name="pair_fail_hint">코드는 한 번만, 2분 동안만 쓸 수 있어요. 노트북 화면에 새 코드가 아직 나와 있는지 확인하고, 없으면 노트북 앱의 [연결·기기] 탭에서 [다시 등록하기]를 눌러 새 코드로 시작해 주세요. 노트북에는 폰을 8대까지 등록할 수 있어요. 안 쓰는 폰은 노트북에서 삭제해 주세요.</string>
     <string name="pair_done">확인</string>
@@ -90,6 +92,10 @@
     <string name="transfer_title">조종</string>
     <string name="transfer_empty">폰으로 노트북을 움직이거나, 노트북으로 폰을 움직이는 기능이에요. 기능을 눌러 펼쳐 쓰세요.</string>
     <string name="transfer_send_file">파일 보내기</string>
+
+    <string name="control_btn_mouse">마우스</string>
+    <string name="control_no_view">이 노트북은 화면 보기를 못 해요. [마우스]를 눌러 주세요.</string>
+    <string name="control_ring_hint">열리면 둥근 [기능] 버튼에서 창 정리·글자 쓰기·미래 기능(손짓·기울기) 등을 골라요.</string>
 
     <!-- 설정 탭 -->
     <string name="settings_title">설정</string>
@@ -118,7 +124,7 @@
     <string name="feature_screen_desc">폰 화면을 노트북에서 보기만 해요. 시작할 때마다 허용 창이 떠요.</string>
     <string name="feature_photo">사진 동기화</string>
     <string name="feature_photo_desc">노트북이 연결되면 사진을 원본 그대로 모아서 보내요.</string>
-    <string name="feature_relay">인터넷으로 보내기</string>
+    <string name="feature_relay">인터넷으로 연결</string>
 
 
     <!-- 상시 연결 -->
@@ -134,6 +140,8 @@
     <string name="link_notif_stop_hint">[끄기]를 누르면 상시 연결이 꺼져요. 설정에서 다시 켤 수 있어요.</string>
     <string name="link_notif_no_wifi">Wi-Fi에 연결되어 있지 않아요</string>
     <string name="link_notif_stop">끄기</string>
+    <string name="link_wake">깨워서 연결</string>
+    <string name="link_wake_hint">노트북이 자고 있으면 깨워 봐요. 완전히 꺼진 노트북은 안 켜질 수 있어요.</string>
     <string name="link_state_connected">🟢 연결됨</string>
     <string name="link_state_connecting">🟡 연결 중</string>
     <string name="link_state_notfound">⚪ 연결 안 됨</string>
@@ -147,7 +155,7 @@
     <string name="link_hint_notfound">노트북 앱이 꺼져 있거나 다른 Wi-Fi에 있을 수 있어요.</string>
     <string name="link_help_show">찾지 못할 때 해 볼 것</string>
     <string name="link_help_hide">접기</string>
-    <string name="link_help_body">같은 Wi-Fi에 연결돼 있는지 확인해 주세요. 학교·회사 Wi-Fi나 게스트 Wi-Fi는 기기끼리 연결을 막는 경우가 있어요(기기 간 격리). 이럴 때는 폰의 핫스팟을 켜고 노트북을 그 핫스팟에 연결해 보세요.</string>
+    <string name="link_help_body">같은 Wi-Fi에 연결돼 있는지 확인해 주세요. 학교·회사 Wi-Fi나 게스트 Wi-Fi는 기기끼리 연결을 막는 경우가 있어요. 이럴 때는 폰의 핫스팟을 켜고 노트북을 그 핫스팟에 연결해 보세요.</string>
     <string name="link_hint_wrong_identity">같은 Wi-Fi가 맞는지 먼저 확인해 보세요. 그래도 안 되면 노트북에서 이 폰을 지우고 다시 등록해 주세요.</string>
     <string name="link_hint_rejects">노트북이 이 폰을 해제했거나 확인할 수 없어요 — 다시 등록이 필요해요.</string>
     <string name="link_hint_off">상시 연결이 꺼져 있어요. 아래에서 켤 수 있어요.</string>
@@ -362,9 +370,9 @@
     <string name="relay_state_ready">로그인됨 · 같은 Wi-Fi로 연결이 안 될 때만 연결해요.</string>
     <string name="relay_state_connecting">인터넷으로 연결하는 중이에요.</string>
     <string name="relay_state_running">인터넷으로 연결 중이에요.</string>
-    <string name="relay_state_relogin">인터넷으로 보내기에 다시 로그인해 주세요. 바뀐 비밀번호를 넣고 [확인하고 저장]을 눌러 주세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
+    <string name="relay_state_relogin">인터넷 연결에 다시 로그인해 주세요. 바뀐 비밀번호를 넣고 [확인하고 저장]을 눌러 주세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
     <string name="relay_state_quota">이 앱이 정한 이번 달 인터넷 사용 한도예요. 같은 Wi-Fi 직접 연결은 계속 돼요. 다음 달 1일(한국 시간)에 다시 시작해요.</string>
-    <string name="relay_state_nonet">인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 Firebase를 막았을 수 있어요. 모바일 데이터나 다른 Wi-Fi로 바꿔 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
+    <string name="relay_state_nonet">인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 인터넷 연결 서비스(Firebase)를 막았을 수 있어요. 모바일 데이터나 다른 Wi-Fi로 바꿔 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
     <string name="relay_state_server">인터넷 서버가 응답하지 않아요. 잠시 뒤 다시 시도해요.</string>
     <string name="relay_state_denied">이 계정으로는 인터넷 연결용 데이터를 읽거나 쓸 수 없어요. Firebase 콘솔에 설정한 계정과 같은지 확인해 주세요.</string>
     <string name="relay_enable_switch">인터넷 연결 사용</string>
@@ -378,12 +386,12 @@
     <string name="link_hint_relay_connecting">같은 Wi-Fi에서 찾지 못해서 인터넷으로 연결하는 중이에요.</string>
     <string name="link_hint_relay_peer_offline">노트북 앱이 꺼져 있거나 인터넷에 연결돼 있지 않은 것 같아요.</string>
     <string name="link_hint_relay_exchanging">노트북과 정보를 주고받는 중이에요.</string>
-    <string name="link_hint_relay_relogin">인터넷으로 보내기에 다시 로그인해 주세요. (설정 > 인터넷으로 연결에서 바뀐 비밀번호를 넣고 [확인하고 저장])</string>
+    <string name="link_hint_relay_relogin">인터넷 연결에 다시 로그인해 주세요. (설정 > 인터넷으로 연결에서 바뀐 비밀번호를 넣고 [확인하고 저장])</string>
     <string name="link_hint_relay_quota">이 앱이 정한 이번 달 인터넷 사용 한도예요. 같은 Wi-Fi 직접 연결은 계속 돼요. 다음 달 1일(한국 시간)에 다시 시작해요.</string>
-    <string name="link_hint_relay_nonet">인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 Firebase를 막았을 수 있어요. 모바일 데이터나 다른 Wi-Fi로 바꿔 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
+    <string name="link_hint_relay_nonet">인터넷에 닿지 않아요. 다른 사이트가 열린다면 이 Wi-Fi(학교·회사)가 인터넷 연결 서비스(Firebase)를 막았을 수 있어요. 모바일 데이터나 다른 Wi-Fi로 바꿔 보세요. 같은 Wi-Fi 직접 연결에는 영향이 없어요.</string>
     <string name="link_hint_relay_server">인터넷 서버가 응답하지 않아요. 잠시 뒤 다시 시도해요.</string>
     <string name="link_hint_relay_denied">이 계정으로는 인터넷 연결용 데이터를 쓸 수 없어요. 설정 > 인터넷으로 연결을 확인해 주세요.</string>
-    <string name="link_hint_relay_key">인터넷으로 보내는 데 쓸 보안 키가 맞지 않아요. 두 기기를 같은 Wi-Fi에서 다시 폰 연결해 주세요.</string>
+    <string name="link_hint_relay_key">인터넷으로 보내는 데 쓸 보안 키가 맞지 않아요. 두 기기를 같은 Wi-Fi에서 다시 등록해 주세요.</string>
     <string name="link_notif_connected_relay">연결됨(인터넷) · %1$s</string>
     <string name="pagehandoff_access_on">켜져 있어요. 손잡이를 당기면 브라우저의 주소를 읽어요(주소창 글 한 줄만, 저장하지 않아요).</string>
     <string name="pagehandoff_access_off">꺼져 있어요. [접근성 설정 열기]에서 "LinkBridge 주소 읽기"를 켜 주세요. 켜기 전엔 공유 메뉴로 보낼 수 있어요.</string>
@@ -409,7 +417,7 @@
     <string name="onb_done">확인</string>
     <string name="incoming_channel">노트북에서 넘어온 페이지</string>
     <string name="incoming_title">노트북에서 넘어온 페이지 · 탭하면 열기</string>
-    <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창·뒤로가기가 막혀요.</string>
+    <string name="screen_pin_hint">설정 → 보안 및 개인정보 보호 → 기타 보안 설정 → "앱 고정"을 켜면 화면을 보는 동안 알림창과 뒤로 가기가 막혀요.</string>
     <string name="screen_bg_ended">화면 보기를 끝냈어요(노트북 연결은 그대로).</string>
     <string name="screen_request_channel">화면 공유 요청</string>
     <string name="screen_request_title">노트북이 폰 화면 보기를 요청했어요</string>
@@ -456,8 +464,8 @@
     <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
-    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 터치가 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 기울기·흔들기 > [미래 터치]를 켜세요.</string>
-    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n둥근 [기능] 버튼(링): 자판은 [글자 쓰기], 복사는 [복사·붙이기], 미래 터치·공중 마우스는 [기울기·흔들기], 카메라 손짓은 [손짓·카메라]</string>
+    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 기능(미래 터치)이 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 기울기·흔들기 > [미래 터치]를 켜세요.</string>
+    <string name="touchpad_hint">밀기=커서 · 톡=클릭 · 두 손가락 톡=오른쪽 클릭\n두 손가락 밀기=위아래 · 길게 눌렀다 밀기=끌기\n더 보기: [기능] 버튼(미래 기능은 [손짓·카메라]·[기울기·흔들기])</string>
     <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
     <string name="dial_hint_line">[기능] 버튼: 자판·복사·붙여넣기·다른 기능 이동 (왼손이면 [기능] → [마우스 설정] → [왼손 모드])</string>

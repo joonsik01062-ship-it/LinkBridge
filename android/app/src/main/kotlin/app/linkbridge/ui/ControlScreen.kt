@@ -40,14 +40,15 @@ import app.linkbridge.link.LinkRuntime
 
 private const val SCREEN_SWITCH = LaptopLabels.SCREEN
 
-private const val CONTROL_HELP = "• [화면 열기]를 누르면 노트북 화면(또는 터치패드)이 열리고, 화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요.\n" +
+private const val CONTROL_HELP = "• [마우스]는 폰을 터치패드로, [노트북 화면]은 노트북 화면을 보면서, [파일 보내기]는 사진·파일을 골라 노트북으로 보내요.\n" +
+    "• 마우스·화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요. 미래 기능은 [손짓·카메라]·[기울기·흔들기] 안에 있어요.\n" +
     "• 링 12칸(12시부터): 노트북 화면 / 창 정리 / 손짓·카메라 / 기울기·흔들기 / 말·자동 / 소리 / 글자 쓰기 / 복사·붙이기 / 마우스 설정 / 웹 페이지 / 노트북으로 폰 쓰기 / 도움말.\n" +
     "• 링 가운데는 [✕ 닫기](묶음 안에서는 [← 뒤로]), 화면을 끝내는 [← 나가기]는 링 아래와 화면 왼쪽 위에 있어요.\n" +
     "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
 /**
- * "조종" 탭: 연결 상태 한 줄 + 큰 [화면 열기] 버튼 하나(와 동작 중 배너)만 둔다.
+ * "조종" 탭: 연결 상태 한 줄 + 큰 버튼 셋([마우스]·[노트북 화면]·[파일 보내기])과 동작 중 배너만 둔다.
  * 마우스·키보드·화면 나누기·창 목록·웹·명령, 미래(미래 터치·공중 마우스·폰으로 가리키기·카메라 손짓·미래 도구), 소리·통합 입력(폰 이동)·내 폰 보여 주기는 모두 화면 안의 링에 있다([ControlFeatures]).
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -60,6 +61,14 @@ fun ControlScreen() {
     val viewer = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).first }
     val pad = reach.firstOrNull { !it.viaRelay && LinkRuntime.screenSupport(it.deviceId).second }
     val target = viewer ?: pad
+    fun offReason(deviceId: String?) = FeatureAvailability.offText(
+        SCREEN_SWITCH, LaptopLabels.TAB_CONTROL,
+        when (deviceId?.let { LinkRuntime.peerPlatform(it) }) {
+            app.linkbridge.core.Platform.MACOS -> "맥"
+            app.linkbridge.core.Platform.WINDOWS -> "윈도"
+            else -> ""
+        },
+    )
     val status = when {
         direct != null -> "같은 Wi-Fi로 직접 연결됨" // 노트북 이름은 위쪽 머리줄(DeviceHeader)에 있다
         reach.isNotEmpty() -> "인터넷으로만 연결됨"
@@ -67,7 +76,7 @@ fun ControlScreen() {
     }
     val reason: String? = when {
         target != null -> null
-        direct != null -> FeatureAvailability.offText(SCREEN_SWITCH, LaptopLabels.TAB_CONTROL, LinkRuntime.peerPlatform(direct.deviceId)?.let { if (it == app.linkbridge.core.Platform.MACOS) "맥" else if (it == app.linkbridge.core.Platform.WINDOWS) "윈도" else "" }.orEmpty())
+        direct != null -> offReason(direct.deviceId)
         reach.isNotEmpty() -> "조종은 같은 Wi-Fi에서만 돼요. 노트북과 같은 Wi-Fi에 연결해 주세요."
         else -> "먼저 [연결] 탭에서 노트북을 연결해 주세요."
     }
@@ -78,29 +87,44 @@ fun ControlScreen() {
             Text(status, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         }
         val viewerOn = rememberViewerActive() // 상태로 읽어 세션이 끝나면 글자·활성이 바로 돌아온다
-        Button(
-            onClick = {
-                // 눌린 순간의 세션 상태로 정한다(낡은 값으로 돌아가기를 보내 첫 클릭이 먹통이 되지 않게).
-                when (ControlTools.screenAction(app.linkbridge.link.ScreenViewer.active, viewer != null, target != null)) {
-                    ControlTools.ScreenAction.RESUME -> ctx.startActivity(app.linkbridge.ScreenViewerActivity.resumeIntent(ctx))
-                    ControlTools.ScreenAction.NONE -> android.widget.Toast.makeText(ctx, reason ?: "지금은 화면을 열 수 없어요.", android.widget.Toast.LENGTH_LONG).show()
-                    else -> if (busyNow()) android.widget.Toast.makeText(ctx, R.string.screenview_busy, android.widget.Toast.LENGTH_LONG).show()
-                    else if (viewer != null) ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, viewer.deviceId, true))
-                    else target?.let { ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, it.deviceId)) }
-                }
-            },
-            // 연결돼 있으면 항상 누를 수 있다: 열 수 없으면 눌렀을 때 이유를 한 문장으로 보여 준다(허용 스위치를 켠 직후 회색으로 막히지 않게).
-            enabled = ControlTools.screenButtonEnabled(viewerOn, target != null || reach.isNotEmpty()),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
-        ) { Text(ControlTools.screenButtonLabel(viewerOn), style = MaterialTheme.typography.titleLarge, maxLines = 1) }
+        fun tell(text: String) = android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show()
+        fun busy() = tell(ctx.getString(R.string.screenview_busy))
+        // 연결돼 있으면 항상 누를 수 있다: 열 수 없으면 눌렀을 때 이유를 한 문장으로 보여 준다(허용 스위치를 켠 직후 회색으로 막히지 않게).
+        BigButton(stringResource(R.string.control_btn_mouse), enabled = reach.isNotEmpty()) {
+            val d = pad
+            if (busyNow()) busy()
+            else if (d != null) ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, d.deviceId))
+            else tell(reason ?: offReason(direct?.deviceId))
+        }
+        BigButton(ControlTools.screenButtonLabel(viewerOn), enabled = ControlTools.screenButtonEnabled(viewerOn, reach.isNotEmpty())) {
+            // 눌린 순간의 세션 상태로 정한다(낡은 값으로 돌아가기를 보내 첫 클릭이 먹통이 되지 않게).
+            when (ControlTools.screenAction(app.linkbridge.link.ScreenViewer.active, viewer != null)) {
+                ControlTools.ScreenAction.RESUME -> ctx.startActivity(app.linkbridge.ScreenViewerActivity.resumeIntent(ctx))
+                ControlTools.ScreenAction.START_VIEWER ->
+                    if (busyNow()) busy() else viewer?.let { ctx.startActivity(app.linkbridge.ScreenViewerActivity.intent(ctx, it.deviceId, true)) }
+                ControlTools.ScreenAction.NONE -> tell(reason ?: if (pad != null) ctx.getString(R.string.control_no_view) else offReason(direct?.deviceId))
+            }
+        }
+        // 파일은 화면 세션과 무관하다. 연결 안 됨 같은 이유는 보내기 창이 알려 준다.
+        BigButton(stringResource(R.string.transfer_send_file), enabled = true) {
+            if (!app.linkbridge.link.LinkPrefs.hasPeers(ctx)) tell(ctx.getString(R.string.handoff_no_peers))
+            else ctx.startActivity(android.content.Intent(ctx, app.linkbridge.ShareReceiverActivity::class.java).setAction(app.linkbridge.ShareReceiverActivity.ACTION_PICK_FILES))
+        }
         if (reason != null) Text(reason, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-        else Text("열리면 [기능] 버튼(링)에서 창 정리·손짓·기울기·소리·글자 쓰기·웹 페이지 등 12칸 중에서 골라요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text(stringResource(R.string.control_ring_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // 방금 화면 보기가 왜 끝났는지 한 줄(유예 만료·와이파이 끊김·노트북이 끝냄 등). 사용자가 직접 닫은 경우는 없다.
         val endNote = if (!viewerOn && System.currentTimeMillis() - app.linkbridge.link.ScreenViewer.lastEndAtMs < 10 * 60_000L) app.linkbridge.core.ScreenGrace.endText(app.linkbridge.link.ScreenViewer.lastEndReason) else null
         if (endNote != null) Text(endNote, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // 화면 열기가 안 되는 노트북이어도 바로가기 칩은 두지 않는다. 쓸 수 있는 조종 기능은 도구 탭 '조종' 구역에 있다.
         if (target == null && direct != null) TextButton(onClick = { AppNav.openTools(app.linkbridge.core.ToolDeck.zoneTarget(app.linkbridge.core.ToolDeck.Zone.CONTROL)) }, modifier = Modifier.minTouch()) { Text("도구 탭 > 조종에서 쓸 수 있는 기능 보기", maxLines = 2) }
         RunningBanner()
+    }
+}
+
+@Composable
+private fun BigButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
+        Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 2)
     }
 }
 
