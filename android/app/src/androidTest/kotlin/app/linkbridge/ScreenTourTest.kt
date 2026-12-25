@@ -60,6 +60,10 @@ class ScreenTourTest {
         assertTrue(false, "'$text' 이(가) 화면에 없어요: $where")
     }
 
+    /** 첫 실행 인트로가 화면 순회를 가리지 않게 '봤음'으로 둔다. */
+    @org.junit.Before
+    fun skipIntro() = IntroPrefs.markSeen(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+
     private fun main(block: (ActivityScenario<MainActivity>) -> Unit) =
         ActivityScenario.launch(MainActivity::class.java).use { settle(); block(it) }
 

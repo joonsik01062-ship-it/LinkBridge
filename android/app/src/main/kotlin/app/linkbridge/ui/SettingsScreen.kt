@@ -77,6 +77,10 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         item {
+            val ctx = LocalContext.current
+            androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.IntroActivity.start(ctx) }) { Text("인트로 다시 보기") }
+        }
+        item {
             Text(
                 stringResource(R.string.about_line, app.linkbridge.BuildConfig.BUILD_ID),
                 style = MaterialTheme.typography.bodySmall,

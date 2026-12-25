@@ -9,7 +9,7 @@
 <body data-os="other">
 <div class="app">
   <nav class="list" aria-label="메뉴">
-    <h1><svg viewBox="0 0 48 48" role="img" aria-label="LinkBridge 로고(다리)"><path d="M15,12 L15,35 M33,12 L33,35 M5,35 L43,35 M15,12 Q24,34 33,12 M15,12 L7,33 M33,12 L41,33" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--acc)"/></svg><span class="wm">Link<b>Bridge</b></span></h1>
+    <h1><img src="logo.png" alt=""><span class="wm">Link<b>Bridge</b></span></h1>
     <button class="nav active" data-view="devices">연결·기기</button>
     <button class="nav" data-view="control">조종 허용</button>
     <button class="nav" data-view="tools">도구 허용</button>
@@ -414,6 +414,7 @@
     <section id="settings" class="view" hidden>
       <h2>설정·고급</h2>
       <p class="page-sub">기본 설정과 개발용 시험 도구예요.</p>
+      <p><button id="intro-replay" class="secondary">인트로 다시 보기</button></p>
       <label class="row"><span>테마</span>
         <select id="theme">
           <option value="auto">시스템 설정 따름</option>
@@ -542,5 +543,6 @@
 <script src="fin.js"></script>
 <script src="layout.js"></script>
 <script src="findbox.js"></script>
+<script src="intro.js"></script>
 </body>
 </html>

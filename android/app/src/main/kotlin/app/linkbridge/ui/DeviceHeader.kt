@@ -44,10 +44,10 @@ import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.ScreenViewer
 import app.linkbridge.link.UniInput
 
-/** 다리 모양 로고(벡터 한 장). 앱 아이콘과 같은 그림이다. */
+/** LinkBridge 로고. 앱 아이콘과 같은 그림이다. */
 @Composable
 fun LbLogo(size: androidx.compose.ui.unit.Dp = 32.dp) {
-    androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo_bridge), contentDescription = null, modifier = Modifier.size(size))
+    androidx.compose.foundation.Image(painterResource(R.drawable.lb_logo), contentDescription = null, modifier = Modifier.size(size))
 }
 
 /** 지금 끊어야 하는 세션 이름들(화면 보기·폰 이동·소리 받기). 비어 있으면 기기를 바로 바꿔도 된다. */

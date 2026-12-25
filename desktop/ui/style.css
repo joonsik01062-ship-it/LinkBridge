@@ -209,3 +209,14 @@ details.card > summary { margin:0; } details.card > summary h3 { display:inline;
 .find-none { padding:8px 10px; color:var(--mut); }
 .find-flash { outline:2px solid var(--acc); outline-offset:2px; transition:outline-color .6s; }
 @media (max-width:760px) { .findbox { flex-basis:100%; max-width:none; margin-left:0; } }
+
+/* 시작 장면 */
+.intro { position:fixed; inset:0; z-index:1000; background:#01030c; display:flex; flex-direction:column; align-items:center; justify-content:center; cursor:pointer; outline:none; transition:opacity .25s; }
+.intro.out { opacity:0; pointer-events:none; }
+.intro video { width:100%; height:100%; object-fit:contain; }
+.intro.brief { animation:intro-in .3s; }
+.intro.brief img { width:168px; height:168px; }
+.intro.brief strong { margin-top:18px; color:#F4F8FF; font-size:30px; font-weight:600; letter-spacing:1px; }
+.intro.brief span { color:#B9CAE8; font-size:14px; letter-spacing:2px; }
+@keyframes intro-in { from { opacity:0; } to { opacity:1; } }
+.list h1 img { width:28px; height:28px; }

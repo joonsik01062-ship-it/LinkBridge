@@ -11,6 +11,6 @@
         <item name="android:colorAccent">@color/lb_accent</item>
         <item name="android:textColorPrimary">#E6ECF5</item>
         <item name="android:windowSplashScreenBackground">@color/lb_bg</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_art</item>
     </style>
 </resources>
