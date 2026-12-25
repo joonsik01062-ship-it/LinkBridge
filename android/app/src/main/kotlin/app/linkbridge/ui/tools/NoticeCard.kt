@@ -43,7 +43,7 @@ fun NoticeCard() {
     var drafts by remember { mutableStateOf<List<NoticeParser.Draft>?>(null) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubTitle("공지 자동 일정", style = MaterialTheme.typography.titleMedium)
+            HubTitle("공지 일정", style = MaterialTheme.typography.titleMedium)
             HubDesc(
                 "학교 공지나 단체방 글을 붙여 넣으면 날짜·시간·준비물을 찾아 일정 초안으로 보여 줘요. 정해진 규칙으로 찾는 것이라 틀릴 수 있으니 꼭 확인하고 고치세요. 확인하고 [달력에 넣기]를 눌러야 달력 앱이 열리고, 달력에서 저장을 눌러야 등록돼요.",
                 style = MaterialTheme.typography.bodyMedium,

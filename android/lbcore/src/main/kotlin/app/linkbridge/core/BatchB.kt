@@ -258,7 +258,7 @@ object ConnectionDoctor {
     fun diagnose(s: Snapshot): List<Finding> {
         val out = mutableListOf<Finding>()
         if (s.registeredCount == 0) {
-            out += Finding(Level.PROBLEM, "등록된 노트북이 없어요", "아직 노트북과 짝을 맺지 않았어요. [연결] 탭에서 노트북 화면의 QR을 읽어 등록해 주세요.", Fix.NONE, null)
+            out += Finding(Level.PROBLEM, "등록된 노트북이 없어요", "아직 노트북을 등록하지 않았어요. [연결] 탭에서 노트북 화면의 QR을 읽어 등록해 주세요.", Fix.NONE, null)
         }
         if (!s.wifiRadioOn) {
             out += Finding(Level.PROBLEM, "Wi-Fi가 꺼져 있어요", "같은 Wi-Fi에 있어야 노트북을 바로 찾을 수 있어요. Wi-Fi를 켜 주세요.", Fix.WIFI, "Wi-Fi 설정 열기")

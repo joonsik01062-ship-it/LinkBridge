@@ -155,7 +155,7 @@ fun PresentationCoachCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("발표 코치(슬라이드별 시간·대본 따라가기)", style = MaterialTheme.typography.titleMedium)
+            Text("발표 연습(슬라이드별 시간·대본 따라가기)", style = MaterialTheme.typography.titleMedium)
             if (!running) {
                 OutlinedTextField(value = script, onValueChange = { script = it.take(30_000); prefs(ctx).edit().putString("script", script).apply() }, label = { Text("대본 붙여넣기(폰에만 저장돼요, 비워도 돼요)") }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

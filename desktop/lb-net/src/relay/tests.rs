@@ -1202,7 +1202,7 @@ fn three_decrypt_failures_in_a_row_ask_for_repairing_but_success_resets() {
     pump(&[&a], "3연속 실패", || {
         a.phase(&b) == PeerPhase::KeyMissing
     });
-    assert_eq!(a.view(&b).text, "다시 폰 연결 등록이 필요해요");
+    assert_eq!(a.view(&b).text, "다시 등록이 필요해요");
     assert!(a
         .engine
         .status()

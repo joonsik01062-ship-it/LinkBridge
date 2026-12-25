@@ -64,10 +64,10 @@ fun PostureCard() {
     val start = rememberCameraStarter()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("자세 지킴이", style = MaterialTheme.typography.titleMedium)
+            Text("자세 알림", style = MaterialTheme.typography.titleMedium)
             Text("폰을 책상에 세워 앞 카메라로 상체를 비추면 어깨 기울기, 고개가 앞으로 나온 정도, 화면과의 거리를 대략 재고, 나쁜 자세가 한참 이어지면 부드럽게 알려 줘요. 먼저 바른 자세로 [기준 자세 맞추기]를 해 두면 더 정확해요.", style = MaterialTheme.typography.bodyMedium)
             Text("의학적 진단이 아니에요. 카메라 각도·옷·체형에 따라 달라지는 어림값이고, 통증이 있으면 전문가와 상담하세요. 영상은 저장·전송하지 않고 폰 안에서만 처리해요.", style = MaterialTheme.typography.bodySmall)
-            Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("자세 지킴이 켜기") }
+            Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("자세 알림 켜기") }
             Text("화면을 켜 둔 채 이 앱이 앞에 있을 때만 봐요(앱이 뒤로 가면 카메라가 자동으로 꺼져요).", style = MaterialTheme.typography.bodySmall)
             CameraNotice()
         }
@@ -142,7 +142,7 @@ private fun PostureDialog(onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.padding(12.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("자세 지킴이", style = MaterialTheme.typography.titleMedium)
+                Text("자세 알림", style = MaterialTheme.typography.titleMedium)
                 CameraOnBadge("자세 인식 중") { onClose() }
                 Box(Modifier.width(200.dp).aspectRatio(3f / 4f).background(Color.Black).align(Alignment.CenterHorizontally)) {
                     CameraView(Modifier.fillMaxSize(), front = true, analyze = { analyze(it) }, onError = { err = it })

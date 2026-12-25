@@ -21,7 +21,7 @@ import app.linkbridge.ui.minTouch
 @Composable
 fun WatchCard() {
     ToolsBCard(
-        "끝나면 불러 주기",
+        "끝나면 알림",
         "오래 걸리는 프로그램(빌드·변환 등)이 끝나거나, 다운로드 폴더에 새 파일이 다 받아지면 폰에 알려 드려요. 걸린 시간은 지정한 때부터 잰 시간이고, 오류로 끝났는지는 알 수 없어요.",
         directTarget(ToolsBMessages.F_WATCH), ToolsBMessages.F_WATCH,
     ) { t ->

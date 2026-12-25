@@ -349,7 +349,7 @@ impl RestoreError {
     }
     fn message(&self) -> &'static str {
         match self {
-            RestoreError::Disabled => "노트북에서 안전 금고를 켜지 않았어요.",
+            RestoreError::Disabled => "노트북에서 과제 금고를 켜지 않았어요.",
             RestoreError::NoFolder => "노트북에서 지킬 폴더를 아직 고르지 않았어요.",
             RestoreError::Invalid => "복원할 파일 이름이나 내용이 올바르지 않아요.",
             RestoreError::TooLarge => "파일이 너무 커요.",
@@ -990,7 +990,7 @@ impl VaultService {
     fn admin(self: &Arc<Self>, op: &str, v: &Value, device: &str, req: &str) -> Option<Value> {
         if !self.enabled() {
             return Some(
-                json!({"status":"disabled","message":"노트북에서 안전 금고를 켜지 않았어요."}),
+                json!({"status":"disabled","message":"노트북에서 과제 금고를 켜지 않았어요."}),
             );
         }
         let Some(store) = lock(&self.st).store.clone() else {

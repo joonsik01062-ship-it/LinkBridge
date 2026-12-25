@@ -296,7 +296,7 @@ fn peer_text(p: PeerPhase) -> &'static str {
         PeerPhase::PeerOffline => "상대 기기가 꺼져 있거나 앱이 닫혀 있어요",
         PeerPhase::Exchanging => "인터넷으로 연결하는 중",
         PeerPhase::Connected => "연결됨 · 인터넷으로(느릴 수 있어요)",
-        PeerPhase::KeyMissing => "다시 폰 연결 등록이 필요해요",
+        PeerPhase::KeyMissing => "다시 등록이 필요해요",
         PeerPhase::VersionMismatch => "앱 버전이 맞지 않아요. 두 기기를 모두 최신으로 바꿔 주세요",
         PeerPhase::LoginNeeded => "인터넷으로 보내기에 다시 로그인해 주세요",
         PeerPhase::Quota => "월 사용량 한도로 인터넷 연결이 멈췄어요(다음 달 1일 한국 시간 초기화)",

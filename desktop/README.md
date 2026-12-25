@@ -107,7 +107,7 @@ npx @tauri-apps/cli@2.13.0 dev            # 맥/Windows에서 앱 실행
 - SmartScreen 경고: "추가 정보" > "실행".
 - 방화벽: 앱 첫 실행 때 뜨는 팝업에서 "개인 네트워크"를 허용하되, **팝업만으로는 폰→노트북 접속이 안 될 수 있습니다**(실기기에서 시간 초과 확인). 그럴 때 관리자 권한 명령 프롬프트(cmd)에서 규칙을 직접 추가하세요.
   ```
-  netsh advfirewall firewall add rule name="LinkBridge test" dir=in action=allow protocol=TCP localport=5962 profile=private remoteip=localsubnet
+  netsh advfirewall firewall add rule name="LinkBridge test" dir=in action=allow protocol=TCP localport=47810 profile=private remoteip=localsubnet
   netsh advfirewall firewall add rule name="LinkBridge mDNS" dir=in action=allow protocol=UDP localport=5353 profile=private remoteip=localsubnet
   ```
   되돌리기:

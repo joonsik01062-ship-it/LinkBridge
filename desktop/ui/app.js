@@ -981,7 +981,7 @@
     refreshVault();
   });
   $("vault-clear").addEventListener("click", async () => {
-    if (!confirm("지킬 폴더 선택을 해제하고 안전 금고를 끌까요?\n(폴더의 파일은 지워지지 않고, 폰에 쌓인 버전도 그대로예요. 다시 쓰려면 폴더를 다시 정해야 해요.)")) return;
+    if (!confirm("지킬 폴더 선택을 해제하고 과제 금고를 끌까요?\n(폴더의 파일은 지워지지 않고, 폰에 쌓인 버전도 그대로예요. 다시 쓰려면 폴더를 다시 정해야 해요.)")) return;
     try { await invoke("vault_clear_root"); $("vault-path").value = ""; $("vault-msg").textContent = "폴더 선택을 해제하고 금고를 껐어요(폰에 쌓인 버전은 그대로예요)."; } catch (e) { $("vault-msg").textContent = "폴더 선택을 해제하지 못했어요: " + String(e); }
     refreshVault();
   });

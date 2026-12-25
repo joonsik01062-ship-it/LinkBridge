@@ -169,9 +169,9 @@ object RingCatalog {
             )
         }
         // ⑦ 글자 쓰기
-        val write = DialAction.Group("g_keys", "⌨\n글자\n쓰기", "자판으로 쓰기, 글 보내기·명령") {
+        val write = DialAction.Group("g_keys", "⌨\n글자\n쓰기", "키보드로 쓰기, 글 보내기·명령") {
             listOf(
-                DialAction.Toggle("kb", { "자판\n열기" }, "폰 자판으로 노트북에 글 쓰기", h::kbOn, h::toggleKb, keepOpen = false),
+                DialAction.Toggle("kb", { "키보드\n열기" }, "폰 키보드로 노트북에 글 쓰기", h::kbOn, h::toggleKb, keepOpen = false),
                 DialAction.Open("cmd", "글·명령\n보내기", "긴 글 보내기와 명령 실행", CLS_CMD),
             )
         }
@@ -189,20 +189,20 @@ object RingCatalog {
             )
         } else scrollItem(h)
         // ⑩ 웹 페이지
-        val web = DialAction.Open("web", "🌐\n웹\n페이지", "노트북에 열린 웹 페이지 조작", CLS_WEB)
+        val web = DialAction.Open("web", "🌐\n웹\n페이지", "노트북에 열린 웹 페이지 조종", CLS_WEB)
         // ⑪ 노트북으로 폰 쓰기
-        val remote = DialAction.Group("g_remote", "🤝\n노트북으로\n폰 쓰기", "노트북으로 이 폰 조작하기, 내 폰 화면 보여 주기") {
+        val remote = DialAction.Group("g_remote", "🤝\n노트북으로\n폰 쓰기", "노트북으로 이 폰 조종하기, 내 폰 화면 보여 주기") {
             buildList {
-                add(DialAction.Toggle("uni_allow", { "노트북이\n폰 조작" }, "노트북 키보드·마우스로 이 폰을 조작하도록 허용(시작은 노트북 앱에서)", h::uniAllowOn, h::toggleUniAllow))
+                add(DialAction.Toggle("uni_allow", { "노트북이\n폰 조종" }, "노트북 키보드·마우스로 이 폰을 조종하도록 허용(시작은 노트북 앱에서)", h::uniAllowOn, h::toggleUniAllow))
                 if (h.uniConsentPending()) {
-                    add(DialAction.Run("uni_yes", "넘기기\n허용", "노트북이 이 폰을 조작하려고 해요: 허용") { h.uniConsent(true) })
-                    add(DialAction.Run("uni_no", "넘기기\n거절", "노트북이 이 폰을 조작하려고 해요: 거절") { h.uniConsent(false) })
+                    add(DialAction.Run("uni_yes", "조종\n허용", "노트북이 이 폰을 조종하려고 해요: 허용") { h.uniConsent(true) })
+                    add(DialAction.Run("uni_no", "조종\n거절", "노트북이 이 폰을 조종하려고 해요: 거절") { h.uniConsent(false) })
                 }
-                add(DialAction.Toggle("uni_stop", { "조작\n끝내기" }, "노트북이 폰을 조작 중이면 끝내기(켜져 있으면 조작 중)", h::uniActive, h::uniStop))
-                add(DialAction.Toggle("share_allow", { "내 폰\n보여주기" }, "노트북이 내 폰 화면을 보고 조작해도 되게 허용", h::shareAllowOn, h::toggleShareAllow))
+                add(DialAction.Toggle("uni_stop", { "조종\n끝내기" }, "노트북이 폰을 조종 중이면 끝내기(켜져 있으면 조종 중)", h::uniActive, h::uniStop))
+                add(DialAction.Toggle("share_allow", { "폰 화면\n보여주기" }, "노트북이 내 폰 화면을 보고 조종해도 되게 허용", h::shareAllowOn, h::toggleShareAllow))
                 add(DialAction.Toggle("share_stop", { "보여주기\n끝내기" }, "내 폰 화면을 노트북에 보여 주는 중이면 끝내기(켜져 있으면 보여 주는 중)", h::shareActive, h::shareStop))
                 add(DialAction.Run("remote_more", "자세한\n설정", "항상 허용 목록·접근성·안 되는 것 등 자세한 설정") { h.openCards("remote") })
-                if (h.a11yMissing()) add(DialAction.Run("a11y", "접근성\n켜기", "폰 조작에 필요한 접근성 서비스(LinkBridge)를 켜러 가기") { h.openA11y() })
+                if (h.a11yMissing()) add(DialAction.Run("a11y", "접근성\n켜기", "폰 조종에 필요한 접근성 서비스(LinkBridge)를 켜러 가기") { h.openA11y() })
             }
         }
         // ⑫ 도움말
@@ -238,7 +238,7 @@ object RingCatalog {
         DialAction.Run("fx_fling", "던져서\n보내기", "휙 밀면 → 복사한 글·주소가 노트북으로, 당기면 노트북 지금 탭이 폰으로") { h.openFx("fling") },
         DialAction.Run("fx_pen", "허공에\n그려 명령", "허공에 ✓ ✗ ○ 나 선을 그리면 → 노트북에서 저장·취소·새로고침·음량") { h.openFx("pen") },
         DialAction.Run("fx_clap", "박수\n명령", "(실험) 박수 두 번 → 노트북 음소거 또는 잠금") { h.openFx("clap") },
-        DialAction.Run("fx_presence", "자리 비우면\n잠금", "(실험) 앞 카메라에서 얼굴이 사라지면 → 노트북을 잠글지 물어요") { h.openFx("presence") },
+        DialAction.Run("fx_presence", "자리 뜨면\n잠금", "(실험) 앞 카메라에서 얼굴이 사라지면 → 노트북을 잠글지 물어요") { h.openFx("presence") },
     )
 
     /**
@@ -262,7 +262,7 @@ object RingCatalog {
     /** 공중 마우스(센서: 폰을 기울여 커서 이동). 미래 터치가 꺼져 있어도 켤 수 있다(켜면 미래 터치 잠금 규칙을 따른다). 감도는 터치 커서 속도와 따로 저장한다. */
     fun airItems(h: RingHost): List<DialAction> = listOf(
         DialAction.Toggle(DialModel.ID_AIR, { "공중\n마우스" }, "공중 마우스: 켜면 아래에 기울이기 영역이 생겨요. 누른 채 폰을 기울이면 커서가 움직여요", h::airOn, h::toggleAir),
-        DialAction.Toggle("air_speed", { "공중\n빠르기 " + h.airSpeedLabel() }, "공중 마우스 빠르기 바꾸기(손가락 커서 속도와는 따로 저장돼요)", { false }, h::cycleAirSpeed),
+        DialAction.Toggle("air_speed", { "공중빠르기\n×" + h.airSpeedLabel() }, "공중 마우스 빠르기 바꾸기(손가락 커서 속도와는 따로 저장돼요)", { false }, h::cycleAirSpeed),
         DialAction.Toggle("air_inv", { "위아래\n뒤집기" }, "공중 마우스 위아래 방향 뒤집기(가로로 쓸 때 반대로 움직이면 켜세요)", h::airInvertOn, h::toggleAirInvert),
     )
 

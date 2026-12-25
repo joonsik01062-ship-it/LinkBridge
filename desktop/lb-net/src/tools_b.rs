@@ -141,7 +141,7 @@ impl ApprovalAction {
         match self {
             ApprovalAction::Test => "승인 시험",
             ApprovalAction::Kill => "폰의 프로그램 종료 요청",
-            ApprovalAction::VaultRestore => "안전 금고 복원",
+            ApprovalAction::VaultRestore => "과제 금고 복원",
             ApprovalAction::UniStart => "통합 입력 시작",
             ApprovalAction::QuickReceive => "폰이 보낸 글·서명 받기",
             ApprovalAction::GuardOff => "노트북 지킴이 해제",
