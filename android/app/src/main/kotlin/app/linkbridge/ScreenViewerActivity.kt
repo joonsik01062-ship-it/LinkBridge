@@ -139,6 +139,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), 0, 0) })
             addView(app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { onBackPressed() },
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
+            addView(app.linkbridge.ui.RttBadge(this@ScreenViewerActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(14f).toInt() })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -570,6 +571,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val am = e.actionMasked
+            // 터치·펜을 화면 박자에 묶지 않고 오는 대로 받는다.
+            if (am == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e)
             if (penTracker.active) return penTouch(e)
             if (penOn && (am == MotionEvent.ACTION_DOWN || am == MotionEvent.ACTION_POINTER_DOWN) && e.getToolType(e.actionIndex) == MotionEvent.TOOL_TYPE_STYLUS) {
                 if (penTouch(e) && penTracker.active) return true

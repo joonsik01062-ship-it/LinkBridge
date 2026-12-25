@@ -60,13 +60,13 @@ class LinkManagerTest {
 
     private fun manager(
         rule: DialRule = DialRule { _, _, _ -> true }, store: TestStore = ts, backoff: BackoffPolicy = BackoffPolicy(jitter = 0.0),
-        policy: PingPolicy = PingPolicy.ACTIVE,
+        policy: PingPolicy = PingPolicy.ACTIVE, eager: Boolean = false,
     ): LinkManager = LinkManager(
         deviceId = store.deviceId, store = store.store, state = store.store, requestIds = store.counter(),
         localInfo = { LinkManager.deviceInfo(store.deviceId, "내 폰", app.linkbridge.core.Platform.ANDROID, "14", "0.1.0") },
         connector = connector, listener = events, clock = clock, wallClock = { 1_700_000_000_000L + clock.nowMs() }, pingPolicy = { policy },
         timeouts = LinkTimeouts(preAuthHeaderMs = 800, preAuthBodyMs = 800, frameMs = 1500, unpairAckMs = 600, pollMaxMs = 15),
-        dialRule = rule, backoff = backoff,
+        dialRule = rule, backoff = backoff, eagerOnDiscovery = eager,
     ).also { managers += it }
 
     @AfterTest
@@ -142,6 +142,46 @@ class LinkManagerTest {
         clock.advance(60_000); m.tick()
         Thread.sleep(100)
         assertEquals(0, connector.calls.size)
+    }
+
+    @Test
+    fun openingTheAppDialsOnceWithoutWaitingForGrace() {
+        val peer = addPeer(uuidWith(smallerThan = me))
+        connector.defaultFailure = ConnectFailure.UNREACHABLE
+        val m = manager(DialRule.smallerIdFirst(10_000))
+        m.start(autoTick = false)
+        m.onEndpoint(idPrefix(peer), null, "10.0.0.5", 47810)
+        Thread.sleep(100)
+        assertEquals(0, connector.calls.size)
+        m.connectNowOnce()
+        waitUntil(what = "바로 발신") { connector.calls.size == 1 }
+        clock.advance(5_000); m.tick()
+        Thread.sleep(100)
+        assertEquals(1, connector.calls.size, "한 번만")
+    }
+
+    @Test
+    fun openingTheAppBeforeTheAddressIsKnownDialsWhenItIsFound() {
+        val peer = addPeer(uuidWith(smallerThan = me))
+        val m = manager(DialRule.smallerIdFirst(10_000))
+        m.start(autoTick = false)
+        m.connectNowOnce()
+        m.onEndpoint(idPrefix(peer), null, "10.0.0.5", 47810)
+        waitUntil(what = "발견 즉시 발신") { connector.calls.size == 1 }
+    }
+
+    @Test
+    fun discoveryDialsAtOnceOnlyTheFirstTime() {
+        val peer = addPeer(uuidWith(smallerThan = me))
+        connector.defaultFailure = ConnectFailure.UNREACHABLE
+        val m = manager(DialRule.smallerIdFirst(10_000), eager = true)
+        m.start(autoTick = false)
+        m.onEndpoint(idPrefix(peer), null, "10.0.0.5", 47810)
+        waitUntil(what = "발견 즉시 발신") { connector.calls.size == 1 }
+        Thread.sleep(100)
+        m.onEndpoint(idPrefix(peer), null, "10.0.0.6", 47810)
+        Thread.sleep(100)
+        assertEquals(1, connector.calls.size, "그 뒤는 유예를 지킨다")
     }
 
     // ───────────────────────── 연결·재연결 ─────────────────────────

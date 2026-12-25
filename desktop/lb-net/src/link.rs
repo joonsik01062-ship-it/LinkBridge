@@ -1146,6 +1146,8 @@ struct Shared {
     audio_pending: AtomicUsize,
     /// 소리 보내기 중이면 true(영상과 같이 연결 스레드가 짧게 읽는다).
     audio_fast: AtomicBool,
+    /// 통합 입력(노트북 마우스→폰) 중. 화면·소리와 따로 둔다(한쪽이 끝나며 끄는 것에 영향받지 않게).
+    input_fast: AtomicBool,
     store: Arc<AppStore>,
     id: Arc<Identity>,
     my_id: [u8; 16],
@@ -2375,12 +2377,10 @@ fn session_main(
                 Err(e) => return e,
             }
         }
-        io.slice = if sh.fast_poll.load(Ordering::Relaxed) || sh.audio_fast.load(Ordering::Relaxed)
-        {
-            FAST_SLICE
-        } else {
-            SLICE
-        };
+        let fast = sh.fast_poll.load(Ordering::Relaxed)
+            || sh.audio_fast.load(Ordering::Relaxed)
+            || sh.input_fast.load(Ordering::Relaxed);
+        io.slice = if fast { FAST_SLICE } else { SLICE };
         let (h, payload) = match io.poll(ConnState::Authenticated) {
             Err(e) => return e,
             Ok(Got::Nothing) => continue,
@@ -3212,6 +3212,7 @@ impl LinkEngine {
             data_pending: AtomicUsize::new(0),
             audio_pending: AtomicUsize::new(0),
             audio_fast: AtomicBool::new(false),
+            input_fast: AtomicBool::new(false),
             store,
             id,
             my_id,
@@ -3405,6 +3406,11 @@ impl LinkEngine {
     pub fn set_audio_fast(&self, on: bool) {
         self.sh.audio_pending.store(0, Ordering::SeqCst);
         self.sh.audio_fast.store(on, Ordering::Relaxed);
+    }
+
+    /// 통합 입력 중에 켠다: 노트북이 폰으로 보내는 입력이 읽기 대기(최대 `SLICE`)에 묶이지 않게.
+    pub fn set_input_fast(&self, on: bool) {
+        self.sh.input_fast.store(on, Ordering::Relaxed);
     }
 
     /// 대기 모드를 켜고 끈다. 켜면 탐색(mDNS browse)·먼저 걸기·재시도가 멈추고(광고와 받기는 그대로),

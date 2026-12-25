@@ -40,7 +40,7 @@ object ScreenViewer {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-screen-io").apply { isDaemon = true } }
+    private val io = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lb-screen-io").apply { isDaemon = true } }
     private val decoder = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-screen-dec").apply { isDaemon = true } }
     private val pending = AtomicReference<ByteArray?>(null)
     /** H.264 풀기(세션마다 새로). 이 폰에서 한 번 실패하면 앱이 떠 있는 동안 JPEG만 청한다. */
@@ -84,6 +84,9 @@ object ScreenViewer {
     @Volatile private var captureKind = ""
     val cursor = ScreenPerf.CursorPredictor()
     private val clock = ScreenPerf.ClockSync()
+    private val rtt = app.linkbridge.core.RttMeter()
+    /** 노트북까지 왕복(ms). 세션이 없거나 한동안 답이 없으면 null. */
+    fun rttMs(): Long? = if (sessionId == null) null else rtt.medianMs(SystemClock.elapsedRealtime())
     private val stats = ScreenPerf.Stats()
     /** 터치 → 노트북이 입력을 넣음 → 커서 메시지까지의 왕복 어림(규격 2.40.4). */
     private val inputRtt = ScreenPerf.InputRtt()
@@ -100,10 +103,11 @@ object ScreenViewer {
         override fun run() {
             val sid = sessionId ?: return
             val dev = deviceId ?: return
-            if (!accepted || !cursorOn) return
+            if (!accepted) return
+            // 영상 없는 세션(핸드폰 마우스)도 왕복 표시를 위해 묻는다.
             io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_CLOCK_PING, ScreenPerf.pingBody(sid, nowUs())) }
             n++
-            main.postDelayed(this, if (n < 8) 200L else 5_000L)
+            main.postDelayed(this, if (cursorOn && n < 8) 200L else 2_000L)
         }
     }
     /** 커서 감시(규격 2.40 필드만 사용): 노트북은 안 움직여도 250ms마다 커서를 보낸다. 1.5초 넘게 안 오면 시계 핑으로 '다시 보내 줘'를 요청한다(옛 노트북은 핑에 퐁만 한다). */
@@ -152,7 +156,7 @@ object ScreenViewer {
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
         synchronized(relLock) { rel.clear(); relQueued = false }
         ptrLatest.drop()
-        inputRtt.clear()
+        inputRtt.clear(); rtt.clear()
         timeout = Runnable { if (!accepted && sessionId == sid) end("timeout", notifyPeer = true) }.also { main.postDelayed(it, 8_000) }
         io.execute {
             // 화질 단계(규격 2.40.3): 영상 없는 세션(핸드폰 마우스)은 보내지 않는다. 옛 노트북은 모르는 필드를 무시한다.
@@ -221,7 +225,8 @@ object ScreenViewer {
                 blockThrottle.reset(); accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 cursorOn = a.cursor; captureKind = a.capture ?: ""
                 acceptedAt = SystemClock.elapsedRealtime()
-                if (a.cursor) { main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 }); main.removeCallbacks(cursorWatch); main.postDelayed(cursorWatch, 1_000L) }
+                main.removeCallbacks(pingTick); main.post(pingTick.also { it.n = 0 })
+                if (a.cursor) { main.removeCallbacks(cursorWatch); main.postDelayed(cursorWatch, 1_000L) }
                 timeout?.let { main.removeCallbacks(it) }
                 val l = listener
                 main.post { l?.onAccepted(a.width, a.height, a.controlGranted) }
@@ -245,7 +250,7 @@ object ScreenViewer {
             MsgType.SCREEN_CLOCK_PONG -> {
                 val c3 = nowUs()
                 val p = ScreenPerf.parsePong(body) ?: return
-                if (p.sessionId.equals(sid, true)) clock.add(p.c0, p.s1, p.s2, c3)
+                if (p.sessionId.equals(sid, true) && clock.add(p.c0, p.s1, p.s2, c3)) rtt.add(((c3 - p.c0) - (p.s2 - p.s1)) / 1_000, SystemClock.elapsedRealtime())
             }
             MsgType.SCREEN_FRAME_TIMING -> {
                 val t = ScreenPerf.parseTiming(body) ?: return
@@ -384,9 +389,6 @@ object ScreenViewer {
     private fun isPtrMove(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "ptr" && (e["a"] as? Json.Str)?.v == "move" && e["hold"] == null
     private fun isPtr(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "ptr"
 
-    /** 전송 스레드에서: 모인 마지막 위치 이동을 꺼낸다(없으면 null). */
-    private fun takePtrMove(): Json.Obj? = ptrLatest.take(android.os.SystemClock.uptimeMillis())
-
     private fun isRel(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "rel"
     private fun num(e: Json.Obj, k: String) = ((e[k] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0).toInt()
 
@@ -409,7 +411,10 @@ object ScreenViewer {
         val sid = sessionId
         val dev = deviceId
         if (sid == null || dev == null || !accepted || !controlGranted) { main.post(onFail); return }
+        // 모아 둔 위치 이동이 아직 안 나갔으면 글자보다 먼저 보낸다.
+        val pm = ptrLatest.flush(SystemClock.uptimeMillis())
         io.execute {
+            pm?.let { sendNow(sid, dev, listOf(it)) }
             for (b in batches) {
                 val n = ++seq
                 inputRtt.sent(n, System.nanoTime())
@@ -435,18 +440,18 @@ object ScreenViewer {
             return
         }
         if (events.size == 1 && isPtrMove(events[0])) {
-            // 지휘봉(초당 125번)처럼 잦아도 최신 위치만, 16ms 보다 자주는 안 보낸다(기다리는 동안 온 위치가 덮어쓴다).
-            if (ptrLatest.offer(events[0])) io.execute {
-                val wait = ptrLatest.waitMs(android.os.SystemClock.uptimeMillis())
-                if (wait > 0) SystemClock.sleep(wait)
-                takePtrMove()?.let { sendNow(sid, dev, listOf(it)) }
-            }
+            // 지휘봉(초당 125번)처럼 잦아도 최신 위치만, 8ms 보다 자주는 안 보낸다(기다리는 동안 온 위치가 덮어쓴다).
+            // 전송 스레드는 재우지 않고 예약한다: 그동안 수신확인·시계 핑·상대 이동이 막히지 않게.
+            val ticket = ptrLatest.offer(events[0]) ?: return
+            val task = Runnable { ptrLatest.take(ticket, SystemClock.uptimeMillis())?.let { sendNow(sid, dev, listOf(it)) } }
+            val wait = ptrLatest.waitMs(SystemClock.uptimeMillis())
+            if (wait > 0) io.schedule(task, wait, java.util.concurrent.TimeUnit.MILLISECONDS) else io.execute(task)
             return
         }
         // 버튼·휠·키: 앞서 모인 이동이 먼저 나가야 '이동 -> 누름' 순서가 지켜진다. 포인터 이벤트(눌러/놓기)는 자기 위치를 담고 있어 모인 위치 이동은 버린다.
-        io.execute {
-            val pm = if (events.any { isPtr(it) }) { takePtrMove(); null } else takePtrMove()
-            sendNow(sid, dev, listOfNotNull(takeRel(), pm) + events)
-        }
+        // 모인 위치는 부른 자리에서 꺼낸다: 뒤에 오는 새 위치가 이 누름보다 앞서 나가지 않게.
+        val pending = ptrLatest.flush(SystemClock.uptimeMillis())
+        val pm = if (events.any { isPtr(it) }) null else pending
+        io.execute { sendNow(sid, dev, listOfNotNull(takeRel(), pm) + events) }
     }
 }

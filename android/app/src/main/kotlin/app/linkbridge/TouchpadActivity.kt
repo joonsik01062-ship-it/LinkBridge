@@ -203,6 +203,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(app.linkbridge.ui.RttBadge(this@TouchpadActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(14f).toInt() })
             addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
@@ -568,9 +569,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
         private fun flushMove(force: Boolean) {
             val now = SystemClock.uptimeMillis()
-            if (!force && now - lastSend < 4) {
-                // 4ms 간격으로 묶어 보내되, 손가락이 멈춰 더 이벤트가 없어도 남은 이동은 곧 나가게 한 번 더 예약한다(끝에 모자라게 멈추지 않게).
-                main.removeCallbacks(trailing); main.postDelayed(trailing, 4 - (now - lastSend))
+            if (!force && now - lastSend < 8) {
+                // 8ms(초당 125번: 노트북의 초당 240개 한도 안) 간격으로 묶어 보내되, 손가락이 멈춰 더 이벤트가 없어도 남은 이동은 곧 나가게 한 번 더 예약한다(끝에 모자라게 멈추지 않게).
+                main.removeCallbacks(trailing); main.postDelayed(trailing, 8 - (now - lastSend))
                 return
             }
             main.removeCallbacks(trailing)
@@ -599,6 +600,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            // 터치를 화면 박자에 묶지 않고 오는 대로 받는다(평균 수 ms 빠름; 보내는 간격은 [flushMove]가 묶는다).
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e)
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> onFinger(true)
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onFinger(false)
