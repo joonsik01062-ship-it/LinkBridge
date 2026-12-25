@@ -31,7 +31,7 @@
       <div class="card" id="link-card">
         <label class="switch-row">
           <input type="checkbox" id="link-switch" role="switch" disabled>
-          <span class="switch-label"><b>상시 연결</b> <span id="link-state" class="note">확인하는 중…</span></span>
+          <span class="switch-label"><b>상시 연결</b> (항상 연결해 두기) <span id="link-state" class="note">확인하는 중…</span></span>
         </label>
         <p class="note" id="link-text">등록한 폰을 같은 Wi-Fi에서 자동으로 찾아 연결해요.</p>
         <p class="note warn" id="link-error" role="status" hidden></p>
@@ -56,6 +56,7 @@
       </div>
       <div class="card" id="pair-card">
         <h3>폰 등록하기</h3>
+        <button id="pair-more" class="secondary" aria-expanded="false" hidden>＋ 폰 더 등록하기</button>
         <p class="note">같은 Wi-Fi에 있는 폰을 이 노트북에 등록해요. 폰은 최대 8대까지 등록할 수 있어요. 등록하는 동안에만 노트북이 폰을 기다려요.</p>
         <p class="note" id="pair-pre">등록한 뒤 자동으로 연결되려면 <b>상시 연결</b>이 켜져 있어야 해요.</p>
         <p class="note warn" id="pair-needlink" hidden>위쪽 <b>[상시 연결]</b>을 켜면 등록할 수 있어요. (꺼져 있으면 등록해도 폰과 연결되지 않아요)</p>
@@ -125,8 +126,8 @@
           </ul>
         </details>
       </div>
-      <div class="card">
-        <h3>등록된 기기 <span class="note" id="dev-count"></span></h3>
+      <div class="card" id="dev-card">
+        <h3>내 폰 <span class="note" id="dev-count"></span></h3>
         <p class="note">🟢 연결됨 · 🟡 연결 중 · ⚪ 연결 안 됨(이유가 아래에 한 줄로 나와요).</p>
         <details id="check-box" class="fw help" hidden>
           <summary>확인할 것 (⚪ 연결 안 됨일 때)</summary>
@@ -156,7 +157,7 @@
           <span class="switch-label"><b>대기 모드 사용</b> <span id="standby-state" class="note"></span></span>
         </label>
         <p class="note" id="standby-wol" role="status"></p>
-        <p class="note">노트북이 <b>완전히 잠들었을 때</b>는 폰이 Wake-on-LAN(깨우기 신호)을 시도해요. 이건 <b>노트북 하드웨어·BIOS 설정·Windows 설정(네트워크 어댑터의 "매직 패킷으로 깨우기")·유선/무선 여부</b>에 따라 안 될 수 있고 <b>보장되지 않아요</b>(특히 무선 Wi-Fi는 대부분 안 돼요). 깨우지 못하면 폰에 이유가 보여요. 깨우기용 MAC 주소는 같은 Wi-Fi로 연결된 내 폰에게만 알려요.</p>
+        <p class="note">노트북이 <b>완전히 잠들었을 때</b>는 폰이 깨우기 신호를 보내 봐요. 이건 <b>노트북 하드웨어·BIOS 설정·Windows 설정(네트워크 어댑터의 "매직 패킷으로 깨우기")·유선/무선 여부</b>에 따라 안 될 수 있고 <b>보장되지 않아요</b>(특히 무선 Wi-Fi는 대부분 안 돼요). 깨우지 못하면 폰에 이유가 보여요. 깨우기용 MAC 주소는 같은 Wi-Fi로 연결된 내 폰에게만 알려요.</p>
       </div>
     </section>
 
@@ -166,20 +167,14 @@
     <section id="control" class="view" hidden>
       <h2>조종 허용</h2>
       <p class="page-sub">조종 허락 스위치예요. <b>처음에는 모두 꺼져 있어요.</b> 쓰지 않을 때는 꺼 두세요.</p>
-      <div class="card" id="mouse-diag-card">
-        <h3>폰 마우스가 안 될 때: 마우스 자가 진단</h3>
-        <p class="warn" id="mouse-blocker" role="alert" style="font-size:20px;font-weight:bold" hidden></p>
-        <p class="note">버튼을 누르면 <b>3초 뒤 모든 창이 잠깐 내려가고</b> 마우스가 저절로 움직인 뒤 창이 돌아와요(약 7초). 그동안 터치패드·마우스는 만지지 마세요. 결과는 바로 아래 글상자에 나와요. [복사]를 눌러 그대로 보내 주세요.</p>
-        <div class="row">
-          <button id="mouse-diag-run">마우스 자가 진단</button>
-          <button id="mouse-diag-copy" class="secondary" hidden>복사</button>
-          <span class="note" id="mouse-diag-state" role="status"></span>
-        </div>
-        <textarea id="mouse-diag-out" rows="16" readonly hidden style="width:100%;box-sizing:border-box" aria-label="자가 진단 결과"></textarea>
-        <div id="mouse-admin" hidden>
-          <div class="row"><button id="mouse-admin-run" class="secondary">관리자 권한으로 다시 시작</button> <span class="note" id="mouse-admin-state" role="status"></span></div>
-          <p class="note warn">윈도는 관리자 권한 창 위에서는 보통 프로그램의 마우스를 막아요. 관리자로 켜면 관리자 창은 풀리지만 시스템 권한 창(일부 제조사·보안 프로그램)은 안 풀릴 수 있어요. 그리고 <b>내 폰이 관리자 창까지 조종할 수 있게 돼요</b>(앱을 끄고 다시 켜면 원래대로). 관리자 상태에서는 '글과 명령 실행'의 명령·프로그램 실행이 안 돼요(화면 잠금·음량은 돼요). 폰이 시켜서 여는 주소·파일·등록 프로그램·전용 창은 보통 권한으로 열어요. 창은 트레이 아이콘으로 여세요. 필요 없어지면 앱을 끝내고 다시 켜세요. 지금 윈도 계정이 관리자 계정일 때만 눌러 주세요.</p>
-        </div>
+      <div id="mouse-blocker-box" hidden>
+        <p class="warn" id="mouse-blocker" role="alert" style="font-size:20px;font-weight:bold"></p>
+        <button id="mouse-help-go" class="secondary">해결 방법 보기</button>
+      </div>
+      <div class="card bulk">
+        <div class="row"><button class="bulk-on">모두 켜기</button><button class="bulk-off secondary">모두 끄기</button></div>
+        <p class="note">두 [허용] 화면의 스위치를 한 번에 바꿔요. 켜기 전에 무엇이 허용되는지 보여 주고, <b>화면 조작·명령 실행 같은 위험한 항목은 켜지 않아요</b>(아래에서 하나씩). 끄기는 위험한 항목까지 모두 꺼요.</p>
+        <p class="note bulk-msg" role="status"></p>
       </div>
       <div class="card sum" id="control-summary" role="status" aria-live="polite"></div>
       <div class="grp" id="grp-ctl-phone">
@@ -238,7 +233,7 @@
         <h3 class="grp-t">노트북이 폰을 조종</h3>
         <p class="grp-d">이 노트북의 키보드·마우스로 폰을 움직이거나, 폰 화면을 이 창에서 봐요.</p>
       <div class="card" id="uni-card">
-        <h3>노트북 키보드·마우스로 폰 조작 (통합 입력)</h3>
+        <h3>노트북 키보드·마우스로 폰 쓰기 (통합 입력)</h3>
         <p class="note">노트북 마우스를 화면 가장자리 밖으로 밀면 폰 화면에 가상 커서가 나타나고, 클릭·끌기·스크롤·영문·한글 입력이 폰으로 가요. 같은 Wi-Fi로 연결된 등록한 폰만 되고, <b>폰에서 허용해야</b> 시작돼요. Windows 노트북만 지원해요.</p>
         <p class="note warn"><b>긴급 복귀: <span id="uni-chord">Ctrl+Alt+Shift+F12</span></b> — 넘어가 있는 동안 노트북 키보드·마우스는 폰으로만 가요. 이 키를 누르면 바로 돌아와요. 폰 연결이 끊겨도 2초 안에 자동으로 돌아와요.</p>
         <label class="switch-row">
@@ -274,7 +269,7 @@
         <p class="grp-d">노트북에서 나는 소리를 폰으로 보내요.</p>
       <div class="card" id="audio-card">
         <h3>소리 넘겨받기 (노트북 소리를 폰으로)</h3>
-        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 둥근 <b>[기능]</b> 버튼(링)의 <b>[소리] → [소리 받기]</b>(또는 <b>도구 탭 &gt; 조종</b>의 <b>[소리 받기]</b>)에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
+        <p class="note">이 노트북에서 나는 소리를 폰의 이어폰·스피커로 들을 수 있어요. 폰 앱의 <b>[소리 받기]</b>(둥근 [기능] 버튼 안, 또는 [도구] 탭 &gt; 조종)에서 켜요. 같은 Wi-Fi나 핫스팟에서만 돼요. 노트북 스피커 소리는 <b>그대로 나요</b>(노트북을 음소거하지 않아요). 조용히 하려면 노트북 음량을 직접 줄이세요.</p>
         <p class="note">보호된 영상(일부 스트리밍 서비스)은 소리를 가져오지 못할 수 있어요. 지연 시간은 실기기에서 확인이 필요해요.</p>
         <label class="switch-row">
           <input type="checkbox" id="audio-switch" role="switch" disabled>
@@ -285,10 +280,29 @@
         <button id="audio-stop" class="secondary" hidden>지금 멈추기</button>
       </div>
       </div>
+      <details class="card" id="mouse-diag-card">
+        <summary><h3>문제 해결: 폰 마우스가 안 될 때 (마우스 자가 진단)</h3></summary>
+        <p class="note">버튼을 누르면 <b>3초 뒤 모든 창이 잠깐 내려가고</b> 마우스가 저절로 움직인 뒤 창이 돌아와요(약 7초). 그동안 터치패드·마우스는 만지지 마세요. 결과는 바로 아래 글상자에 나와요. [복사]를 눌러 그대로 보내 주세요.</p>
+        <div class="row">
+          <button id="mouse-diag-run">마우스 자가 진단</button>
+          <button id="mouse-diag-copy" class="secondary" hidden>복사</button>
+          <span class="note" id="mouse-diag-state" role="status"></span>
+        </div>
+        <textarea id="mouse-diag-out" rows="16" readonly hidden style="width:100%;box-sizing:border-box" aria-label="자가 진단 결과"></textarea>
+        <div id="mouse-admin" hidden>
+          <div class="row"><button id="mouse-admin-run" class="secondary">관리자 권한으로 다시 시작</button> <span class="note" id="mouse-admin-state" role="status"></span></div>
+          <p class="note warn">윈도는 관리자 권한 창 위에서는 보통 프로그램의 마우스를 막아요. 관리자로 켜면 관리자 창은 풀리지만 시스템 권한 창(일부 제조사·보안 프로그램)은 안 풀릴 수 있어요. 그리고 <b>내 폰이 관리자 창까지 조종할 수 있게 돼요</b>(앱을 끄고 다시 켜면 원래대로). 관리자 상태에서는 '글과 명령 실행'의 명령·프로그램 실행이 안 돼요(화면 잠금·음량은 돼요). 폰이 시켜서 여는 주소·파일·등록 프로그램·전용 창은 보통 권한으로 열어요. 창은 트레이 아이콘으로 여세요. 필요 없어지면 앱을 끝내고 다시 켜세요. 지금 윈도 계정이 관리자 계정일 때만 눌러 주세요.</p>
+        </div>
+      </details>
     </section>
     <section id="tools" class="view" hidden>
       <h2>도구 허용</h2>
       <p class="page-sub">폰 [도구] 탭이 시키는 일의 허락이에요. <b>처음에는 모두 꺼져 있어요.</b></p>
+      <div class="card bulk">
+        <div class="row"><button class="bulk-on">모두 켜기</button><button class="bulk-off secondary">모두 끄기</button></div>
+        <p class="note">두 [허용] 화면의 스위치를 한 번에 바꿔요. 켜기 전에 무엇이 허용되는지 보여 주고, <b>화면 조작·명령 실행 같은 위험한 항목은 켜지 않아요</b>(아래에서 하나씩). 끄기는 위험한 항목까지 모두 꺼요.</p>
+        <p class="note bulk-msg" role="status"></p>
+      </div>
       <div class="grp" id="grp-tool-state">
         <h3 class="grp-t">노트북 지키기·상태</h3>
         <p class="grp-d">지킴이·알림·진단·배터리·집중 모드·지문으로 승인 허용을 한눈에 보고 켜고 꺼요.</p>
@@ -297,7 +311,7 @@
         <h3 class="grp-t">폰과 주고받기</h3>
         <p class="grp-d">웹 페이지·글·그림·알림을 폰과 주고받아요.</p>
       <div class="card" id="edge-card">
-        <h3>웹 페이지를 폰으로 보내기</h3>
+        <h3>보던 웹 페이지를 폰으로 보내기</h3>
         <p class="note">Chrome·Edge 창을 마우스로 끌어 <b>화면 오른쪽 끝</b>에 닿게 하고(창이 20% 이상 나가게) 놓으면, 보던 탭의 주소를 폰으로 보내요. 끝에 닿으면 오른쪽에 파란 띠가 보여요. 주소만 보내고 본문·쿠키는 보내지 않아요.</p>
         <label class="switch-row">
           <input type="checkbox" id="edge-switch" role="switch" disabled>
@@ -366,9 +380,9 @@
         <h3 class="grp-t">파일·찾기·보호</h3>
         <p class="grp-d">내 폴더를 찾고, 과제 버전을 지키고, 임시로 파일을 받아요.</p>
       <div class="card" id="vault-card">
-        <h3>과제 안전 금고 (폰에 이전 버전 보관)</h3>
-        <p class="note">내가 고른 <b>폴더 하나</b>의 파일(<b>20 MiB 이하</b>)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>이 노트북의 앱 데이터 폴더(고른 폴더 밖)</b>와 <b>폰 앱 안</b>에 보관해요(파일마다 최대 30개, 오래된 것부터 지우고 폰에서 [고정]한 버전은 남겨요). 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 폰이 모두 받아 가요. 폰의 [도구] 탭 &gt; 찾기·보관 &gt; 과제 안전 금고에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
-        <p class="note warn"><b>알아 둘 것:</b> 20 MiB를 넘는 파일은 보관하지 않아요. 큰 파일은 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 중간 버전은 보관되지 않아요. 바로 가기(링크) 폴더·파일은 따라가지 않아요. 노트북에 쌓는 보관본은 AES-256-GCM으로 암호화해 저장해요(키는 이 컴퓨터의 보안 저장소에 있어요).</p>
+        <h3>과제 금고 (폰에 이전 버전 보관)</h3>
+        <p class="note">내가 고른 <b>폴더 하나</b>의 파일(<b>20 MiB 이하</b>)이 저장되어 내용이 바뀔 때마다, 그 버전을 <b>이 노트북의 앱 데이터 폴더(고른 폴더 밖)</b>와 <b>폰 앱 안</b>에 보관해요(파일마다 최대 30개, 오래된 것부터 지우고 폰에서 [고정]한 버전은 남겨요). 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 폰이 모두 받아 가요. 폰의 [도구] 탭 &gt; 내 파일 &gt; 과제 금고에서 시간순으로 보고, 골라서 이 폴더의 <b>'복원본'</b> 폴더에 <b>새 파일</b>로 되살릴 수 있어요. 원래 파일은 절대 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 동작해요(인터넷 중계 안 됨).</p>
+        <p class="note warn"><b>알아 둘 것:</b> 20 MiB를 넘는 파일은 보관하지 않아요. 큰 파일은 전송 중 끊기면 이어받지 않고 처음부터 다시 받아요. 노트북 앱이 꺼져 있던 동안 바뀐 중간 버전은 보관되지 않아요. 바로 가기(링크) 폴더·파일은 따라가지 않아요. 노트북에 쌓는 보관본은 암호화해 저장해요(키는 이 컴퓨터의 보안 저장소에 있어요).</p>
         <p class="note">지킬 폴더 전체 경로: <input type="text" id="vault-path" size="40" placeholder="예: C:\과제  또는  /Users/나/과제" aria-label="지킬 폴더 경로" autocomplete="off"> <button id="vault-set" class="secondary">이 폴더로 정하기</button> <button id="vault-clear" class="secondary">폴더 선택 해제</button></p>
         <label class="switch-row">
           <input type="checkbox" id="vault-switch" role="switch" disabled>

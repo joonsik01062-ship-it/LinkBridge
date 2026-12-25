@@ -45,7 +45,8 @@
 
   // 허용 스위치 목록은 따로 적어 두지 않고 화면(DOM)에서 뽑는다: [조종 허용]·[도구 허용] 탭 안의 스위치 중 "지문 승인 필요"(toolsb-need_*)가 아닌 것.
   // 위험(빨강)·개인정보(노랑) 표시는 카드 META(danger/caution)나 스위치의 data-risk(tools_b.js)에서 온다. 새 기능은 스위치만 만들면 요약에 자동으로 들어온다.
-  const switches = (sectionId) => Array.from(document.querySelectorAll("#" + sectionId + " .switch-row input[type=checkbox]")).filter((i) => i.id.indexOf("toolsb-need_") !== 0);
+  // "지문 승인 필요"(toolsb-need_*)와 "조종을 보는 모니터 안에 가두기"(screen-confine)는 허용이 아니라 제한이라 뺀다(한꺼번에 끄면 보안이 약해진다).
+  const switches = (sectionId) => Array.from(document.querySelectorAll("#" + sectionId + " .switch-row input[type=checkbox]")).filter((i) => i.id.indexOf("toolsb-need_") !== 0 && i.id !== "screen-confine-switch");
   const labelOf = (input) => {
     const row = input.closest("label.switch-row");
     const b = row && row.querySelector(".switch-label b");
@@ -195,6 +196,40 @@
     targets.forEach((i) => i.click());
     setTimeout(update, 300);
   });
+
+  // [모두 켜기]는 여기 적은 것만 켠다(적지 않은 것과 새 기능은 위험한 것으로 보고 하나씩 켜게 한다). 값은 확인 창에 보여 줄 설명.
+  const BULK_SAFE = {
+    "handoff-switch": "폰에서 넘긴 웹 페이지를 이 노트북 브라우저로 열어요(처음 보는 사이트는 물어봐요)",
+    "edge-switch": "창을 화면 오른쪽 끝으로 끌면 그 페이지 주소를 폰으로 보내요",
+    "notify-switch": "폰 알림을 이 노트북에 보여 줘요",
+    "toolsb-guard": "폰에서 지킴이를 켜면 경보를 보내고 노트북을 잠글 수 있어요",
+    "toolsb-watch": "프로그램 종료·다운로드 완료를 폰에 알려요",
+    "toolsb-perf": "CPU·메모리를 많이 쓰는 프로그램 이름을 폰에 보여 줘요",
+    "toolsb-power": "배터리 %와 충전 여부를 폰에 알려 줘요",
+    "toolsb-sched": "폰이 정한 조건이 맞으면 폰에 알려요",
+    "toolsb-focus": "폰을 엎으면 이 앱의 폰 알림 표시를 멈춰요",
+    "toolsb-approve": "위험한 동작을 폰 지문으로 승인받을 수 있어요",
+  };
+  const lines = (list, f) => list.map((i) => "- " + f(i)).join("\n");
+  const bulkSay = (text) => document.querySelectorAll(".bulk-msg").forEach((p) => { p.textContent = text; });
+  function bulk(on) {
+    bulkSay("");
+    // 켤 수 없는 상태(연결 전·이 컴퓨터에서 안 됨)의 스위치는 건드리지 않는다.
+    const usable = allSwitches().filter((i) => !i.disabled);
+    const targets = usable.filter((i) => i.checked !== on && (!on || BULK_SAFE[i.id]));
+    if (!targets.length) { bulkSay(on ? "한꺼번에 켤 수 있는 것은 더 없어요. 나머지는 하나씩 켜 주세요." : "켜져 있는 것이 없어요."); return; }
+    let ask = targets.length + "개를 " + (on ? "켤까요? 켜면 이렇게 돼요:" : "모두 끌까요?") + "\n\n" + lines(targets, (i) => labelOf(i) + (on ? ": " + BULK_SAFE[i.id] : ""));
+    if (on) {
+      const rest = usable.filter((i) => !i.checked && !BULK_SAFE[i.id]);
+      if (rest.length) ask += "\n\n위험하거나 개인 정보를 읽을 수 있어 여기서는 켜지 않아요(필요하면 하나씩):\n" + lines(rest, labelOf);
+    } else if (targets.some((i) => i.id === "toolsb-guard")) ask += "\n\n노트북 지킴이도 꺼져요.";
+    if (!confirm(ask)) return;
+    targets.forEach((i) => i.click()); // 사람이 누른 것과 같은 처리
+    bulkSay(targets.length + "개를 " + (on ? "켰어요." : "껐어요.") + " 스위치 상태를 확인해 주세요.");
+    setTimeout(update, 300);
+  }
+  document.querySelectorAll(".bulk-on").forEach((b) => b.addEventListener("click", () => bulk(true)));
+  document.querySelectorAll(".bulk-off").forEach((b) => b.addEventListener("click", () => bulk(false)));
 
   document.addEventListener("change", () => setTimeout(update, 50));
   setInterval(update, 1000);

@@ -93,7 +93,7 @@
   const sAudit = el("pre", { className: "note" });
   sAudit.style.cssText = "max-height:140px;overflow:auto;white-space:pre-wrap;font-size:12px";
   const sCard = el("div", { className: "card", id: "fin-summon-card" }, [
-    el("h3", {}, ["잊은 파일 소환 (밖에서 폰으로)"]),
+    el("h3", {}, ["밖에서 파일 찾아 받기 (잊은 파일 소환)"]),
     el("p", { className: "note" }, ["밖에서 폰으로 아래 허용 폴더 안의 파일 이름을 찾고, 2 MB 이하 파일 하나를 받을 수 있어요. 요청마다 폰에서 지문 확인이 필요하고, 허용 폴더 밖·실행 파일·숨김 파일은 절대 보내지 않아요. 기본은 꺼짐이에요."]),
     el("label", { className: "switch-row" }, [sOn, el("span", { className: "switch-label" }, [el("b", { textContent: "잊은 파일 소환 허용" })])]),
     el("p", { className: "note" }, ["허용 폴더(한 줄에 하나, 구체적인 폴더만):"]),

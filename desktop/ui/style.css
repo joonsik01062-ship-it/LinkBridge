@@ -192,6 +192,11 @@ input:focus-visible, select:focus-visible { outline:2px solid var(--acc); outlin
 /* 스위치 변경 실패 한 줄 안내(common.js) */
 .lb-err { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); z-index:20; max-width:min(560px,calc(100vw - 32px)); padding:10px 16px; border-radius:12px; background:var(--bg3); color:var(--fg); border:1px solid var(--danger); box-shadow:0 8px 24px rgba(0,0,0,.4); }
 
+.card.folded > :not(h3):not(#pair-more) { display:none !important; }
+#pair-card.folded h3 { margin-bottom:8px; }
+details.card > summary { margin:0; } details.card > summary h3 { display:inline; }
+.bulk .row button { min-height:44px; }
+
 /* ── 기능 찾기(findbox.js) ── */
 .findbox { position:relative; flex:1 1 240px; min-width:180px; max-width:360px; margin-left:auto; }
 .findbox input { width:100%; box-sizing:border-box; padding:6px 12px; border-radius:999px; }

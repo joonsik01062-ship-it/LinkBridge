@@ -64,11 +64,13 @@
     $("pair-start").disabled = false;
     $("pair-start").textContent = "폰 등록 시작";
     if (!silent) { setMsg(""); }
+    arrangeDevices();
   }
 
   const showStartMsg = (text) => {
     $("pair-startmsg").textContent = text || "";
     $("pair-startmsg").hidden = !text;
+    arrangeDevices();
   };
 
   document.querySelectorAll(".nav").forEach((b) =>
@@ -167,6 +169,7 @@
       const r = await invoke("identity_status");
       $("id-broken").hidden = r !== "broken";
       $("pair-startbox").hidden = r === "broken" || pairRunning || pairStarting;
+      arrangeDevices();
       return r;
     } catch (_) { return null; }
   }
@@ -246,6 +249,27 @@
   });
   checkIdentity();
 
+  // 등록한 폰이 있으면 [내 폰]을 맨 위에 두고 등록 카드는 아래에 접는다. 0대면 원래 순서(등록이 먼저).
+  // 등록을 진행하는 중(#pair-run이 보임)에는 카드를 움직이거나 접지 않는다.
+  let devCount = 0;
+  let pairOpen = false;
+  function arrangeDevices() {
+    const pair = $("pair-card"), link = $("link-card"), dev = $("dev-card");
+    if ($("pair-run").hidden) {
+      const order = devCount > 0 ? [dev, link, pair] : [link, pair, dev];
+      let after = $("web-line");
+      order.forEach((c) => { if (after.nextElementSibling !== c) after.after(c); after = c; });
+    }
+    const mustOpen = !$("pair-run").hidden || !$("id-broken").hidden || !$("pair-startmsg").hidden || pairStarting;
+    const fold = devCount > 0 && !pairOpen && !mustOpen;
+    pair.classList.toggle("folded", fold);
+    const more = $("pair-more");
+    more.hidden = devCount === 0 || mustOpen;
+    more.textContent = fold ? "＋ 폰 더 등록하기" : "접기";
+    more.setAttribute("aria-expanded", String(!fold));
+  }
+  $("pair-more").addEventListener("click", () => { pairOpen = $("pair-card").classList.contains("folded"); arrangeDevices(); });
+
   async function loadDevices() {
     const ul = $("dev-list");
     try {
@@ -253,6 +277,8 @@
       ul.replaceChildren();
       $("dev-empty").hidden = list.length > 0;
       $("dev-count").textContent = list.length ? "(" + list.length + "/8대)" : "";
+      devCount = list.length;
+      arrangeDevices();
       list.forEach((d) => {
         const li = document.createElement("li");
         const left = document.createElement("div");
@@ -757,10 +783,15 @@
     try {
       const t = await invoke("screen_blocker");
       $("mouse-blocker").textContent = t || "";
-      $("mouse-blocker").hidden = !t;
-    } catch (_) { $("mouse-blocker").hidden = true; }
+      $("mouse-blocker-box").hidden = !t;
+    } catch (_) { $("mouse-blocker-box").hidden = true; }
   }
   setInterval(refreshBlocker, 2000);
+  $("mouse-help-go").addEventListener("click", () => {
+    const d = $("mouse-diag-card");
+    d.open = true;
+    d.scrollIntoView({ block: "start" });
+  });
   $("mouse-admin-run").addEventListener("click", async () => {
     $("mouse-admin-state").textContent = "윈도 확인 창에서 [예]를 눌러 주세요…";
     try { await invoke("restart_as_admin"); }
