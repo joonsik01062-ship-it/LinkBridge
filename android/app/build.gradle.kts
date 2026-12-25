@@ -12,14 +12,16 @@ android {
         applicationId = "app.linkbridge"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI는 빌드마다 번호를 올린다(GitHub 실행 번호). 내 컴퓨터에서 만들면 1.
+        val buildNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+        versionCode = buildNumber
+        versionName = "0.1.$buildNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 어느 빌드가 깔려 있는지 화면에서 구별하기 위한 짧은 커밋 번호(git이 없으면 "local").
         val buildId = runCatching {
             providers.exec { commandLine("git", "rev-parse", "--short", "HEAD") }.standardOutput.asText.get().trim()
         }.getOrDefault("local").ifEmpty { "local" }
-        buildConfigField("String", "BUILD_ID", "\"$buildId\"")
+        buildConfigField("String", "BUILD_ID", "\"0.1.$buildNumber · $buildId\"")
     }
 
     // 시험 빌드의 서명 키를 저장소에 고정한다. CI가 빌드마다 새 키를 만들면 설치된 앱 위에 덮어쓰기가 거부되기 때문이다.
