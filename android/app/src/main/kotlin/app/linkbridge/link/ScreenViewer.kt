@@ -149,6 +149,7 @@ object ScreenViewer {
         main.removeCallbacks(pingTick) // 앞 세션의 박자가 남아 있으면 두 갈래로 돈다
         lastEndReason = null
         videoSession = video
+        inputHeld = false
         listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
         cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false; videoPaused = false
         // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
@@ -167,6 +168,9 @@ object ScreenViewer {
         }
         return true
     }
+
+    /** 핸드폰 마우스·화면 보기를 떠나(홈·전원 버튼) 유예 중이다: 누른 것을 놓는 것 말고는 보내지 않는다. */
+    @Volatile var inputHeld = false
 
     /** 사용자가 종료(우측 상단 버튼·뒤로 가기·앱을 떠남). */
     fun stop() = end("user", notifyPeer = true)
@@ -221,7 +225,7 @@ object ScreenViewer {
             MsgType.SCREEN_START_ACCEPT -> {
                 val a = ScreenMessages.parseAccept(body) ?: return
                 if (!a.sessionId.equals(sid, true)) return
-                if (!a.accept) { end(a.reason ?: "denied", notifyPeer = false); return }
+                if (!a.accept) { end(a.reason?.takeUnless { app.linkbridge.core.ResumePolicy.retryable(it) } ?: "denied", notifyPeer = false); return }
                 blockThrottle.reset(); accepted = true; ackOn = a.screenAck; imgW = a.width; imgH = a.height; controlGranted = a.controlGranted
                 cursorOn = a.cursor; captureKind = a.capture ?: ""
                 acceptedAt = SystemClock.elapsedRealtime()
@@ -233,7 +237,7 @@ object ScreenViewer {
             }
             MsgType.SCREEN_STOP -> {
                 val s = ScreenMessages.parseStop(body) ?: return
-                if (s.sessionId.equals(sid, true)) end(s.reason ?: "peer_stop", notifyPeer = false)
+                if (s.sessionId.equals(sid, true)) end(app.linkbridge.core.ResumePolicy.fromPeer(s.reason), notifyPeer = false)
             }
             MsgType.SCREEN_CURSOR -> {
                 if (!accepted || !cursorOn) return
@@ -430,6 +434,7 @@ object ScreenViewer {
         val sid = sessionId ?: return
         val dev = deviceId ?: return
         if (!accepted || !controlGranted || events.isEmpty()) return
+        if (inputHeld && !app.linkbridge.AppVisibility.visible && events.any { (it["a"] as? Json.Str)?.v != "up" }) return
         if (events.all { isRel(it) }) {
             val now = android.os.SystemClock.uptimeMillis()
             val schedule = synchronized(relLock) {

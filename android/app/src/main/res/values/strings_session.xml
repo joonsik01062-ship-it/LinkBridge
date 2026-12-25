@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_reconnecting">연결이 끊겼어요. 다시 연결 중… (%1$d/%2$d)</string>
+    <string name="session_gave_up">다시 연결하지 못했어요. %1$s</string>
+    <string name="session_why_link">같은 Wi-Fi인지, 노트북 앱이 켜져 있는지 확인하세요.</string>
+    <string name="session_why_silent">노트북 화면이 오지 않아요. 노트북이 잠겨 있지 않은지 확인하세요.</string>
+    <string name="session_retry">다시 시도</string>
+    <string name="session_stalled">화면이 멈췄어요. 연결이 끊겼을 수 있어요.</string>
+    <string name="session_left_ended">끊긴 채 화면을 떠나 있어서 끝냈어요.</string>
+    <string name="session_bg_ended">화면을 떠나 있어서 핸드폰 마우스를 끝냈어요.</string>
+</resources>

@@ -49,6 +49,7 @@ import kotlin.math.min
  * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 세션은 링의 [화면 닫기] 또는 뒤로가기 두 번으로 끝낸다(우상단 버튼은 누르기 어려워 뺐다).
  * 조작: 한 번 탭 = 클릭, 길게 누름 = 우클릭, 한 손가락 끌기 = 드래그, 두 손가락 위아래 = 스크롤, ⌨ 버튼 = 글자·단축키.
  * 앱 고정(화면 고정)은 설정에서 켠 사람에게만 건다(기본 꺼짐, [ScreenLockPrefs]).
+ * 연결이 끊기면 화면을 둔 채 다시 잇는다([app.linkbridge.ui.ResumeDriver]). 화면 왼쪽 위 [← 나가기]는 한 번에 끝낸다.
  * 화면을 떠나면: 링에서 다른 조종 화면(화면 나누기·웹·명령·창 목록·세부 설정·도구 탭)으로 갈 때는 세션을 유지하고(최대 [KEEP_MS]),
  * 홈·최근 앱 등으로 나가면 [GRACE_MS] 안에 돌아오지 않을 때 세션을 끝낸다(영상 전송이 계속 돌지 않게). 돌아오면 [도구] 탭 배너로 다시 열 수 있다.
  */
@@ -73,7 +74,19 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private var keepOnStop = false
     private var hintShown = false
     private val graceEnd = Runnable {
-        if (!ended) ScreenViewer.stopBecause("bg_grace")
+        if (ended) return@Runnable
+        if (ScreenViewer.active && resume?.ownsSession != false) ScreenViewer.stopBecause("bg_grace")
+        else { Toast.makeText(applicationContext, R.string.session_left_ended, Toast.LENGTH_LONG).show(); exit() }
+    }
+    private var resume: app.linkbridge.ui.ResumeDriver? = null
+
+    /** 사용자가 나간다: 다시 잇기를 버리고 바로 닫는다. */
+    private fun exit() {
+        val mine = resume?.ownsSession != false
+        ended = true; resume?.cancel()
+        if (::view.isInitialized) view.cancelDrag() // 끌던 버튼은 끝내기 전에 놓는다
+        if (mine) ScreenViewer.stop()
+        finish()
     }
     private fun lockOn() = app.linkbridge.link.ScreenLockPrefs.enabled(this)
     /** 우리가 건 앱 고정만 푼다(설정이 고정 중에 꺼져도 풀리고, 사용자가 직접 건 고정은 건드리지 않는다). */
@@ -87,10 +100,14 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private var ended = false
     private val watchdog = object : Runnable {
         override fun run() {
-            if (!ended && lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > app.linkbridge.core.ScreenGrace.FRAME_SILENCE_MS) {
-                ScreenViewer.stopBecause("wifi_lost"); return
+            if (!ended && lastFrameAt != 0L) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastFrameAt > app.linkbridge.core.ScreenGrace.FRAME_SILENCE_MS) {
+                    view.cancelDrag(); lastFrameAt = 0L
+                    ScreenViewer.stopBecause("wifi_lost")
+                } else if (gotFirstFrame) resume?.stalled(app.linkbridge.core.ResumePolicy.stalled(now, lastFrameAt))
             }
-            main.postDelayed(this, 1_000)
+            main.postDelayed(this, 500)
         }
     }
 
@@ -121,7 +138,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             host = object : DialMenuView.Host {
                 override fun onKeys(keys: List<KeySpec>) {
                     // 연결 전·보기 전용(조작 거절)이면 보내지지 않는다: 이유를 알린다.
-                    if (!ScreenViewer.controlGranted) { Toast.makeText(this@ScreenViewerActivity, "아직 연결 중이거나 보기 전용이라 키를 보내지 못했어요.", Toast.LENGTH_SHORT).show(); return }
+                    if (!ScreenViewer.active || !ScreenViewer.controlGranted) { Toast.makeText(this@ScreenViewerActivity, "아직 연결 중이거나 보기 전용이라 키를 보내지 못했어요.", Toast.LENGTH_SHORT).show(); return }
                     ScreenViewer.sendInput(keys.map { it.event() })
                     Toast.makeText(this@ScreenViewerActivity, "보냄: " + keys.joinToString(" ") { k -> (k.mods + k.key).joinToString("+") }, Toast.LENGTH_SHORT).show()
                 }
@@ -137,11 +154,15 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), 0, 0) })
-            addView(app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { onBackPressed() },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
             addView(app.linkbridge.ui.RttBadge(this@ScreenViewerActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(14f).toInt() })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val d = app.linkbridge.ui.ResumeDriver(this@ScreenViewerActivity, device, { startSession(device, control) }) { exit() }
+            resume = d
+            addView(d.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16f).toInt(), dp(64f).toInt(), dp(16f).toInt(), 0) })
+            // 맨 위: 링·키보드가 열려 있어도, 연결 중에도 한 번에 나간다. 다른 손가락이 끌기 중이면 무시한다.
+            addView(app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { if (!view.isDragging) exit() },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
         }
         setContentView(root)
         // H.264 영상은 그림 화면([FrameView]) 뒤의 TextureView에 디코더가 바로 그린다(FrameView는 커서·터치를 맡는다).
@@ -156,12 +177,15 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
         // 이 화면은 한 번 시작에만 쓴다. 시작 요청은 백그라운드 스레드가 보낸다.
         val perf = ScreenPerfPrefs.overlay(this)
-        ScreenViewer.start(device, control, this, perf = perf, quality = ScreenPerfPrefs.quality(this), h264 = true)
+        startSession(device, control)
         main.postDelayed(watchdog, 1_000)
         if (perf) main.post(perfTick)
     }
 
     private fun hideBars() = ImmersiveBars.apply(window)
+
+    private fun startSession(device: String, control: Boolean): Boolean =
+        ScreenViewer.start(device, control, this, perf = ScreenPerfPrefs.overlay(this), quality = ScreenPerfPrefs.quality(this), h264 = true)
 
     /** 화면(그림·영상)의 아래를 [space]px 비운다. */
     private fun liftAbove(space: Int) {
@@ -178,6 +202,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
         main.removeCallbacks(graceEnd); keepOnStop = false
         if (!ended && !duplicate) {
+            ScreenViewer.inputHeld = false; resume?.setVisible(true)
             // 가려져 있던 동안은 장을 안 받았을 수 있으니 '영상 끊김' 감시는 지금부터 다시 센다.
             if (lastFrameAt != 0L) lastFrameAt = SystemClock.elapsedRealtime()
             ScreenViewer.setVideoPaused(false)
@@ -205,7 +230,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onAccepted(width: Int, height: Int, controlGranted: Boolean) {
         // 허락은 났지만 첫 화면이 올 때까지는 안내를 유지한다(검은 화면으로 보이지 않게). 첫 장이 오면 onFrame 이 지운다.
-        if (!gotFirstFrame) status.text = getString(R.string.screen_waiting_frame)
+        if (!gotFirstFrame && resume?.down != true) status.text = getString(R.string.screen_waiting_frame)
         lastFrameAt = SystemClock.elapsedRealtime()
         if (!controlGranted) app.linkbridge.ui.Notice.show(this, getString(R.string.screen_view_only))
     }
@@ -245,7 +270,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     override fun onVideoHidden() { lastFrameAt = SystemClock.elapsedRealtime() }
 
     override fun onVideoFrame(width: Int, height: Int) {
-        if (!gotFirstFrame) { gotFirstFrame = true; status.visibility = View.GONE }
+        if (!gotFirstFrame) firstFrame()
         lastFrameAt = SystemClock.elapsedRealtime()
         videoW = width; videoH = height
         video?.alpha = 1f
@@ -254,10 +279,16 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     override fun onFrame(bmp: Bitmap) {
-        if (!gotFirstFrame) { gotFirstFrame = true; status.visibility = View.GONE }
+        if (!gotFirstFrame) firstFrame()
         lastFrameAt = SystemClock.elapsedRealtime()
         video?.alpha = 0f // 노트북이 JPEG로 보낸다: 남은 옛 영상은 가린다
         view.setFrame(bmp)
+    }
+
+    private fun firstFrame() {
+        gotFirstFrame = true; status.visibility = View.GONE
+        view.held = false
+        resume?.live()
     }
 
     override fun onCursor() { view.postInvalidateOnAnimation() }
@@ -268,6 +299,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     override fun onEnded(reason: String) {
         if (ended) return
+        // 끌기·누르고 있던 손가락은 버린다: 다시 이어진 뒤 옛 손짓이 클릭·끌기가 되지 않게.
+        view.cancelDrag(); view.held = true; backConfirm.reset()
+        if (resume?.lost(reason) == true) { gotFirstFrame = false; lastFrameAt = 0L; status.visibility = View.GONE; return }
         ended = true
         val msg = when (reason) {
             "user" -> null
@@ -288,7 +322,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
     /** 앱 전체가 뒤로 갔다(홈 등): 이 화면이 멈춰 있는 동안이면 유예를 60초로 줄인다(도구 탭에서 홈으로 나간 경우 10분을 기다리지 않게). */
     private val onAppHidden: () -> Unit = {
-        if (!ended && !duplicate) { main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.GRACE_MS) }
+        if (!ended && !duplicate) { ScreenViewer.inputHeld = true; main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.GRACE_MS) }
     }
 
     override fun onPause() {
@@ -303,6 +337,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         // 가는 화면(터치패드 등)이 자기 잠금을 잡고, 도구 탭처럼 잠금이 필요 없는 곳에서는 최대 10분 동안 배터리를 쓰지 않게 하려는 것이다.
         // 돌아오면 onStart 가 다시 잡는다. 실기기에서 전환 직후 지연이 튀는지는 확인하지 못했다.
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
+        resume?.setVisible(false)
+        // 링에서 간 화면은 이 세션으로 키를 보낼 수 있다. 홈·전원 버튼으로 벗어난 것이면 입력을 막는다.
+        if (!ended && !duplicate && !keepOnStop) ScreenViewer.inputHeld = true
         // 안 보이는 동안 영상이 연결을 차지해 다른 기능이 밀리지 않게 쉰다.
         if (!ended && !duplicate) { main.removeCallbacks(watchdog); ScreenViewer.setVideoPaused(true) }
         // 앱을 떠나도 바로 끊지 않는다(도구 탭을 쓰고 돌아올 수 있게). 돌아오지 않으면 시간이 지난 뒤 끝낸다(영상이 계속 오지 않게).
@@ -315,8 +352,10 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         main.removeCallbacks(watchdog); main.removeCallbacks(perfTick); main.removeCallbacks(graceEnd)
         // 이미 떠 있는 다른 화면이 세션을 쥐고 있으면(이 화면은 중복으로 곧바로 닫힌 것) 건드리지 않는다.
         if (!duplicate) {
+            val mine = resume?.ownsSession != false
+            resume?.cancel()
             // 화면이 사라졌는데 세션이 남아 있으면(화면이 시스템에 의해 닫힘 등) 끝낸다.
-            if (!ended) ScreenViewer.stop()
+            if (!ended && mine) ScreenViewer.stop()
             ScreenViewer.detach(this)
             releaseLock()
             // 다른 화면으로 이동 중이면(새 세션이 이미 시작됐으면) 손잡이를 다시 띄우지 않는다.
@@ -330,7 +369,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         if (dial.handleBack()) { backConfirm.reset(); return } // 링을 닫는 뒤로가기는 '한 번 더' 시간에 넣지 않는다
         if (kbPanel.visibility == View.VISIBLE) { KeyboardPanel.toggle(kbPanel); backConfirm.reset(); return }
         // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 나가기.
-        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = gotFirstFrame)) ScreenViewer.stop()
+        if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = gotFirstFrame)) exit()
         else { backToast?.cancel(); backToast = android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     }
     private val backConfirm = app.linkbridge.core.BackConfirm()
@@ -355,7 +394,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
                 app.linkbridge.ui.Notice.show(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)")
             }
-            override fun quit() = ScreenViewer.stop()
+            override fun quit() = exit()
             override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
             override fun openFx(page: String) { val d = device ?: return; openKeeping(app.linkbridge.ui.future.FxActivity.intent(this@ScreenViewerActivity, d, page)) }
             override fun openTools() = openKeeping(
@@ -376,6 +415,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     private fun openClass(className: String) {
         if (className == RingCatalog.CLS_PAD || className == RingCatalog.CLS_VIEW || className == RingCatalog.CLS_HOLO) { // 창 카드의 확대는 화면 세션을 직접 쓴다
             app.linkbridge.ui.DialNav.go(this, main, className, device) { releaseLock() }
+            // 끊긴 동안에는 끝날 세션이 없어 종료 알림이 오지 않는다: 여기서 닫는다.
+            if (resume?.down == true) exit()
             return
         }
         val dev = device
@@ -407,6 +448,11 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         private var lastMoveSent = 0L
         private var lastTapAt = 0L; private var lastTapX = 0f; private var lastTapY = 0f
         private var scrollAcc = 0f; private var lastAvgY = 0f
+        /** 끊긴 동안과 그때 닿아 있던 손가락은 무시한다. */
+        var held = false
+            set(v) { field = v; if (v) swallow = true }
+        private var swallow = false
+        val isDragging get() = mode == 1 || penTracker.active
         /** 켜면 한 손가락 끌기가 드래그 대신 스크롤이 된다(다이얼 [스크롤 모드]). */
         var scrollMode = false
         private val longPress = Runnable {
@@ -497,7 +543,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-            if (!penOn || e.pointerCount < 1 || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onGenericMotionEvent(e)
+            if (held || !penOn || e.pointerCount < 1 || e.getToolType(0) != MotionEvent.TOOL_TYPE_STYLUS) return super.onGenericMotionEvent(e)
             // 손가락으로 끄는 중(mode != 0)에는 펜 호버가 손가락 경로의 이동·커서를 덮어쓰지 않게 무시한다.
             if (!app.linkbridge.core.PenGuard.hoverAllowed(mode)) return super.onGenericMotionEvent(e)
             when (e.actionMasked) {
@@ -571,6 +617,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
             val am = e.actionMasked
+            if (am == MotionEvent.ACTION_DOWN && !held) swallow = false
+            if (swallow) return true
             // 터치·펜을 화면 박자에 묶지 않고 오는 대로 받는다.
             if (am == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(e)
             if (penTracker.active) return penTouch(e)

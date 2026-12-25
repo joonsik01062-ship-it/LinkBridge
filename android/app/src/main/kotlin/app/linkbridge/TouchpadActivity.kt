@@ -45,7 +45,8 @@ import kotlin.math.roundToInt
 /**
  * 핸드폰 마우스: 화면을 검게 하고 폰을 터치패드로 쓴다. 영상은 받지 않고(노트북도 캡처하지 않는다) 조작만 보낸다.
  * 한 손가락 밀기 = 커서 이동, 탭 = 클릭, 두 손가락 탭 = 우클릭, 두 손가락 위아래 = 스크롤, 길게 누른 뒤 밀기 = 끌기.
- * 세로가 기본이고 [↻] 버튼으로 가로와 바꾼다. 화면을 떠나면(홈·다른 앱·전화) 세션을 끝내고 눌린 버튼은 노트북이 놓는다.
+ * 세로가 기본이고 [↻] 버튼으로 가로와 바꾼다. 화면을 떠나면(홈·다른 앱·전화) 눌린 버튼을 놓고, [app.linkbridge.core.ScreenGrace.GRACE_MS] 안에 안 돌아오면 끝낸다.
+ * 연결이 끊기면 화면을 둔 채 다시 잇는다([app.linkbridge.ui.ResumeDriver]).
  */
 class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private val main = Handler(Looper.getMainLooper())
@@ -96,9 +97,23 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private val prefs by lazy { getSharedPreferences("touchpad", Context.MODE_PRIVATE) }
 
     /** 다른 화면으로 가기 직전: 지금 미래 터치가 켜져 있었는지 기록한다(돌아오면 꺼졌다고 알린다). */
-    private fun markLeaving() { app.linkbridge.ui.DialReturn.futureWasOn = future.enabled }
+    private fun markLeaving() {
+        app.linkbridge.ui.DialReturn.futureWasOn = future.enabled
+        // 끊긴 동안에는 끝날 세션이 없어 종료 알림이 오지 않는다: 여기서 닫는다.
+        if (resume?.down == true) { ended = true; resume?.cancel(); finish() }
+    }
     /** 세션을 정말 끝낼 때: 낡은 값이 다음에 '꺼졌어요'로 잘못 보이지 않게 지운다. */
-    private fun endSession() { app.linkbridge.ui.DialReturn.futureWasOn = false; ScreenViewer.stop() }
+    private fun endSession() {
+        app.linkbridge.ui.DialReturn.futureWasOn = false
+        val mine = resume?.ownsSession != false
+        ended = true; resume?.cancel()
+        if (::pad.isInitialized) { pad.cancelDrag(); pad.ready = false } // 끌던 버튼은 끝내기 전에 놓는다
+        if (mine) ScreenViewer.stop()
+        finish()
+    }
+    private var resume: app.linkbridge.ui.ResumeDriver? = null
+    /** 커서를 움직이는 센서·카메라를 끄고 미래 터치를 잠근다(저장한 설정은 그대로). 떠났다 오거나 다시 연결되면 직접 켜야 한다. */
+    private fun holdSensors() { setAir(false); wand.pause(); future.holdLocked(); updateMovers() }
     private var accepted = false
     private var backToast: Toast? = null
     /** '눕히면 마우스'로 열렸을 때만: 세우면 이 화면을 닫아 미래 도구 화면으로 돌아간다. */
@@ -207,8 +222,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-            addView(app.linkbridge.ui.ExitViews.button(this@TouchpadActivity) { onBackPressed() },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
             future.attach(this)
             wand.attach(this)
             addView(moverBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), dp(8f).toInt(), 0) })
@@ -216,6 +229,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
                 flip = app.linkbridge.ui.future.FlipBack(this@TouchpadActivity, { airOn || wand.wanted || future.cameraOn }) { endSession(); finish() }.also { it.attach(this) }
             }
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (device != null) {
+                val d = app.linkbridge.ui.ResumeDriver(this@TouchpadActivity, device, { ScreenViewer.start(device, true, this@TouchpadActivity, video = false) }) { endSession() }
+                resume = d
+                addView(d.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16f).toInt(), dp(72f).toInt(), dp(16f).toInt(), 0) })
+            }
+            // 맨 위: 링·키보드가 열려 있어도, 연결 중에도 한 번에 나간다. 다른 손가락이 끌기 중이면 무시한다.
+            addView(app.linkbridge.ui.ExitViews.button(this@TouchpadActivity) { if (!pad.isDragging) endSession() },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
         }
         applyBarSide()
         // 공중 마우스 영역은 화면 높이의 약 40%(가로에서는 더 낮게 보이도록 비율로 맞춘다).
@@ -399,8 +420,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStart() {
         super.onStart()
-        main.removeCallbacks(voiceAbandoned)
+        main.removeCallbacks(voiceAbandoned); main.removeCallbacks(graceEnd)
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
+        if (!duplicate) { ScreenViewer.inputHeld = false; resume?.setVisible(true) }
     }
 
     override fun onResume() { super.onResume(); flip?.start() }
@@ -416,8 +438,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             Toast.makeText(this, R.string.touchpad_no_control, Toast.LENGTH_LONG).show()
             ScreenViewer.stop(); return
         }
+        val resumed = resume?.live() == true
         accepted = true
         status.visibility = View.GONE
+        // 다시 이어진 세션은 손가락 터치패드만 바로 쓴다. 센서·카메라는 잠근 채 두고 저절로 되살리지 않는다.
+        if (resumed) { holdSensors(); pad.resetPointer(); pad.ready = true; return }
         pad.ready = true
         // 지난번에 켜 둔 미래 터치·카메라를 되살린다(이 화면에 있을 때만 동작). 가리키기는 커서를 폰이 겨눈 곳으로 계속 끌고 가므로 저절로 켜지 않는다.
         future.restore()
@@ -439,9 +464,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onEnded(reason: String) {
         if (ended) return
+        pad.ready = false; accepted = false
+        pad.cancelDrag(); holdSensors(); backConfirm.reset()
+        if (resume?.lost(reason) == true) { status.visibility = View.GONE; return }
         ended = true
-        pad.ready = false
-        air.stop(); future.release(); wand.release()
+        future.release(); wand.release()
         val msg = when (reason) {
             "user" -> null
             "busy" -> R.string.screen_end_busy
@@ -449,6 +476,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             "unsupported" -> R.string.screen_end_unsupported
             "timeout" -> R.string.screen_end_timeout
             "send_failed" -> R.string.screen_end_send
+            "bg_grace" -> R.string.session_bg_ended
             else -> R.string.touchpad_end_other
         }
         msg?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
@@ -458,16 +486,27 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onStop() {
         super.onStop()
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
+        resume?.setVisible(false)
         // 우리가 연 음성 입력 창이 화면을 덮은 것은 떠난 것이 아니다. 창을 둔 채 홈으로 나간 경우를 위해 1분 뒤에는 끝낸다.
         if (::wand.isInitialized && wand.voiceDialogOpen && !isFinishing) { pad.cancelDrag(); air.stop(); main.postDelayed(voiceAbandoned, 60_000); return }
-        // 앱을 떠나면 세션을 끝낸다. 끌기 중이던 버튼은 노트북이 세션 종료 때 놓는다.
-        air.stop(); future.release(); wand.release()
-        if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
+        if (::wand.isInitialized) holdSensors()
+        if (ended || duplicate) return
+        pad.cancelDrag()
+        // 전화·알림·전원 버튼으로 잠깐 벗어난 것은 기다려 준다. 그동안에는 아무 입력도 나가지 않는다. 연결 중에 떠나면 바로 끝낸다.
+        if (isFinishing || (!accepted && resume?.down != true)) { endSession(); return }
+        ScreenViewer.inputHeld = true
+        main.removeCallbacks(graceEnd); main.postDelayed(graceEnd, app.linkbridge.core.ScreenGrace.GRACE_MS)
+    }
+
+    private val graceEnd = Runnable {
+        if (ended) return@Runnable
+        if (ScreenViewer.active && resume?.ownsSession != false) ScreenViewer.stopBecause("bg_grace")
+        else { Toast.makeText(applicationContext, R.string.session_left_ended, Toast.LENGTH_LONG).show(); endSession() }
     }
 
     private val voiceAbandoned = Runnable {
         air.stop(); future.release(); wand.release()
-        if (!ended && !duplicate) { pad.cancelDrag(); ScreenViewer.stop() }
+        if (!ended && !duplicate) endSession()
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
@@ -477,12 +516,15 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(voiceAbandoned)
+        main.removeCallbacks(voiceAbandoned); main.removeCallbacks(graceEnd)
+        val mine = resume?.ownsSession != false
+        resume?.cancel()
         wifiLock.release()
         hintFade?.let { main.removeCallbacks(it) }
         future.release(); wand.release()
         if (!duplicate) {
             air.stop()
+            if (!ended && mine) ScreenViewer.stop() // 시스템이 화면을 없앴다: 세션을 남기지 않는다
             ScreenViewer.detach(this)
             // 다른 기능 화면으로 이동 중이면(새 세션이 이미 시작됐으면) 손잡이를 다시 띄우지 않는다.
             if (!ScreenViewer.active) app.linkbridge.link.HandleOverlay.sync(this)
@@ -511,6 +553,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private class PadView(ctx: Context) : View(ctx) {
         var gain = 1.0f
         var ready = false
+        val isDragging get() = dragging
         /** 손가락으로 무언가 보낼 때마다(지휘봉이 그동안 커서를 양보하게). */
         var onManual: () -> Unit = {}
         /** 손가락이 닿음(true)·모두 뗌(false). */

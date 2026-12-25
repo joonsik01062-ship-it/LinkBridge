@@ -268,6 +268,12 @@ class AirWand(
 
     fun onFocus(has: Boolean) { focused = has; refresh() }
 
+    /** 지휘봉·음성을 끈다. [release] 와 달리 다시 켤 수 있다. */
+    fun pause() {
+        if (wanted) setWanted(false)
+        stop(); overlay.clear(); updateUi()
+    }
+
     fun release() {
         released = true; wanted = false; jarvisOn = false
         hub?.release(app.linkbridge.core.PointerKind.WAND)

@@ -387,6 +387,14 @@ class FutureTouch(
         updateSensors(); updateCamera()
     }
 
+    /** 떠났다 왔거나 다시 연결된 뒤: 카메라를 끄고 잠근 채 둔다(저장한 설정은 그대로). 저절로 풀리지 않는다. */
+    fun holdLocked() {
+        relockOnReturn = false; camWanted = false
+        hub?.release(app.linkbridge.core.PointerKind.HAND); hub?.release(app.linkbridge.core.PointerKind.TILT)
+        apply(engine.suspend("화면을 떠나서"))
+        hand?.stop(); updateSensors(); overlay.clear()
+    }
+
     fun release() {
         focused = false; ownDialog = false; speechDialog = false
         camWanted = false
