@@ -24,10 +24,12 @@ class HandPanel(ctx: Context) {
     private val state = TextView(ctx).apply { textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = android.graphics.Typeface.DEFAULT_BOLD }
     private val hint = TextView(ctx).apply { textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(dp(8), 0, dp(8), dp(4)); minLines = 2; maxLines = 2 }
     private val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(state, -1, -2); addView(hint, -1, -2) }
+    private val diag = TextView(ctx).apply { textSize = 12f; setTextColor(0xFFB3E5FC.toInt()); gravity = Gravity.CENTER; setPadding(dp(6), dp(3), dp(6), dp(3)) }
     private val box = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL; visibility = View.GONE; gravity = Gravity.CENTER_HORIZONTAL; setBackgroundColor(Color.BLACK)
         addView(head, -1, -2)
         addView(FrameLayout(ctx).apply { addView(preview, -1, -1); addView(skeleton, -1, -1) }, LinearLayout.LayoutParams(dp(VIEW_W), dp(VIEW_W * 4 / 3)))
+        addView(diag, -1, -2)
     }
     private var shown: AirMode? = null
 
@@ -35,7 +37,10 @@ class HandPanel(ctx: Context) {
         root.addView(box, FrameLayout.LayoutParams(dp(VIEW_W + 40), -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(60) })
     }
 
-    fun show() { apply(AirMode.NO_HAND); box.visibility = View.VISIBLE }
+    fun show() { apply(AirMode.NO_HAND); diag.text = ""; box.visibility = View.VISIBLE }
+
+    /** 인식 상태 줄([app.linkbridge.core.AirDiag]). */
+    fun stats(s: String) { if (diag.text.toString() != s) diag.text = s }
 
     fun hide() { box.visibility = View.GONE; skeleton.set(null, 0, 0, "", 0f) }
 

@@ -25,7 +25,7 @@ class AirMouse(ctx: Context, private val rotation: () -> Int, private val send: 
     fun start() {
         if (running || gyro == null) return
         lastTs = 0L; remX = 0f; remY = 0f
-        running = sm?.registerListener(this, gyro, SensorManager.SENSOR_DELAY_GAME) == true
+        running = sm?.registerListener(this, gyro, 10_000, 0) == true // 약 100Hz: 화면 60Hz 보다 촘촘하게
     }
 
     /** 남은 소수 이동을 버린다([가운데]·화면 복귀 때). */

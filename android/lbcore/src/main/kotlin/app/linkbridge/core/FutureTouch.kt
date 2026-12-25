@@ -7,6 +7,7 @@ import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -104,6 +105,7 @@ class FtTilt {
     private var haveFilter = false
     private var baseX = 0f; private var baseY = 0f; private var needBase = true
     private var lastT = 0L
+    private var sampleT = 0L
     private var remX = 0f; private var remY = 0f; private var remW = 0f
     data class Out(val dx: Int, val dy: Int, val wheel: Int)
 
@@ -122,7 +124,12 @@ class FtTilt {
     /** 가속도 한 번 → 이번 프레임에 보낼 이동량(없으면 null). 모드가 꺼져 있으면 항상 null. */
     fun feed(tMs: Long, ax: Float, ay: Float, az: Float, rotation: Int): Out? {
         if (mode == FtTiltMode.OFF) return null
-        if (!haveFilter) { fx = ax; fy = ay; fz = az; haveFilter = true } else { fx += 0.2f * (ax - fx); fy += 0.2f * (ay - fy); fz += 0.2f * (az - fz) }
+        if (!haveFilter) { fx = ax; fy = ay; fz = az; haveFilter = true } else {
+            // 20ms 표본에서 0.2 이던 세기를 표본 간격에 맞춘다(센서가 빨라도 같은 부드러움).
+            val k = 1f - 0.8f.pow((tMs - sampleT).coerceIn(1L, 100L) / 20f)
+            fx += k * (ax - fx); fy += k * (ay - fy); fz += k * (az - fz)
+        }
+        sampleT = tMs
         val (tx, ty) = angles(fx, fy, fz, rotation)
         if (needBase) { baseX = tx; baseY = ty; needBase = false; lastT = tMs; return null }
         val dt = (tMs - lastT) / 1000f

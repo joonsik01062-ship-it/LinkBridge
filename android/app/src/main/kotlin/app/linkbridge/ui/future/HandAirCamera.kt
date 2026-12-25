@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Size
 import android.widget.FrameLayout
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
@@ -13,16 +14,19 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import app.linkbridge.core.AirDiag
 import app.linkbridge.core.AirEngine
 import app.linkbridge.core.AirOut
 import app.linkbridge.core.CamLifecycleModel
 import app.linkbridge.core.HandFrame
 import app.linkbridge.core.HandIdleLock
+import app.linkbridge.core.MoveSmoother
 import app.linkbridge.ui.tools.cam.HandTracker
 import app.linkbridge.ui.tools.cam.camBg
 import app.linkbridge.ui.tools.cam.uprightBitmap
@@ -56,7 +60,7 @@ private class AirLifecycle : LifecycleOwner {
 
 /**
  * 미래 터치의 허공 포인터용 카메라: CameraX(앞 카메라, 미리보기 + 분석) + [HandTracker] + lbcore [AirEngine].
- * - 분석 약 25fps, 손이 1.5초 이상 안 보이면 5fps 로 낮춤(전력·발열). 켜 있는 동안만 돌고 [stop] 이 카메라를 풀고 눌린 버튼을 뗀다.
+ * - 손이 보이면 카메라가 주는 프레임을 모두(최대 약 30fps) 분석, 1.5초 이상 안 보이면 약 6fps 로 낮춤(전력·발열). 커서 이동은 [MoveSmoother] 로 약 60Hz 로 나눠 보낸다. 켜 있는 동안만 돌고 [stop] 이 카메라를 풀고 눌린 버튼을 뗀다.
  * - 영상은 저장·전송하지 않는다(프레임은 분석 뒤 버림). 화면 아래에 [HandPanel](미리보기·관절 점·큰 상태 글)을 띄운다.
  * - 엔진은 메인 스레드에서만 만진다(분석 스레드는 랜드마크만 넘김). [onOut] 은 메인 스레드, 잠금 중에도 버튼 떼기는 반드시 전달돼야 한다.
  * - 실패는 [AirFail] 이유로 [onFail] 에 알린다.
@@ -78,6 +82,18 @@ class HandAirCamera(
     @Volatile private var lastAnalyze = 0L
     @Volatile private var lastHandAt = 0L
     private var lastRotCheck = 0L
+    private var lastLightAt = 0L
+    /** 메인 스레드에서만. */
+    private val smooth = MoveSmoother()
+    private val diag = AirDiag()
+    private var smoothPosted = false
+    private val smoothRun = object : Runnable { override fun run() {
+        smoothPosted = false
+        smooth.tick(SystemClock.uptimeMillis())?.let { onOut(listOf(AirOut.Move(it.first, it.second))) }
+        postSmooth()
+    } }
+    private fun postSmooth() { if (!smoothPosted && smooth.pending) { smoothPosted = true; main.postDelayed(smoothRun, MoveSmoother.STEP_MS) } }
+    @Volatile private var gpu = false
     var running = false; private set
     /** 손이 [HandIdleLock.afterMs] 동안 안 보이면(옵션) 호출 쪽이 미래 터치를 잠그게 알린다. 손이 한 번 보인 뒤부터만 센다. */
     val idleLock = HandIdleLock(3000L)
@@ -86,6 +102,7 @@ class HandAirCamera(
     private val tickRun = object : Runnable { override fun run() { if (running) {
         val now = SystemClock.uptimeMillis()
         send(engine.tick(now))
+        panel.stats(diag.line(now, engine.mode, gpu))
         if (idleLock.shouldLock(now, autoLockOnIdle)) { onIdleLock(); if (!running) return }
         main.postDelayed(this, 250)
     } } }
@@ -95,7 +112,25 @@ class HandAirCamera(
     fun setSensitivity(level: Int) = engine.setSensitivity(level)
     /** 분석 스레드 밖(메인)에서만 부른다. */
 
-    private fun send(o: List<AirOut>) { if (o.isNotEmpty()) onOut(o) }
+    /** 이동은 잘게 나눠, 버튼·휠은 앞선 이동을 마저 보낸 뒤 바로. */
+    private fun send(o: List<AirOut>) {
+        for (e in o) {
+            if (e is AirOut.Move) {
+                val now = SystemClock.uptimeMillis()
+                smooth.offer(now, e.dx, e.dy)
+                smooth.tick(now)?.let { onOut(listOf(AirOut.Move(it.first, it.second))) }
+                postSmooth()
+            } else {
+                smooth.flush()?.let { onOut(listOf(AirOut.Move(it.first, it.second))) }
+                onOut(listOf(e))
+            }
+        }
+    }
+
+    private fun stopSmooth() { main.removeCallbacks(smoothRun); smoothPosted = false; smooth.clear() }
+
+    /** 손가락이 닿는 등 지금 바로 멈춰야 할 때: 남은 이동은 버리고, 눌린 버튼을 떼는 출력만 돌려준다. */
+    fun releaseNow(): List<AirOut> { stopSmooth(); return engine.release() }
 
     private fun display(): Int = act.window.decorView.display?.rotation ?: android.view.Surface.ROTATION_0
 
@@ -107,7 +142,8 @@ class HandAirCamera(
         val my = ++gen
         val lo = AirLifecycle().also { life = it }
         camBg.execute {
-            val t = tracker ?: HandTracker(act).also { tracker = it }
+            val t = tracker ?: HandTracker(act, CONFIDENCE, tryGpu = true).also { tracker = it }
+            gpu = t.gpu
             if (!t.ready) { main.post { if (my == gen) { running = false; dropLife(); onFail(AirFail.MODEL) } }; return@execute }
             main.post { if (my == gen) bind(lo, my) }
         }
@@ -123,15 +159,18 @@ class HandAirCamera(
                 // 미리보기와 분석을 같은 4:3 으로 맞춰 관절 점이 영상 위 손에 겹치게 한다.
                 val ratio = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY).build()
                 val prev = Preview.Builder().setResolutionSelector(ratio).setTargetRotation(display()).build().also { it.surfaceProvider = panel.preview.surfaceProvider }
-                val an = ImageAnalysis.Builder().setResolutionSelector(ratio).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                // 손 모델 입력은 작아서 640×480 이면 충분하다. 더 크면 변환·회전만 느려진다.
+                val small = ResolutionSelector.Builder().setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build()
+                val an = ImageAnalysis.Builder().setResolutionSelector(small).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888).setTargetRotation(display()).build()
-                an.setAnalyzer(camBg) { img -> try { analyze(img.uprightBitmap(), my) } catch (_: Throwable) { } finally { img.close() } }
+                an.setAnalyzer(camBg) { img -> try { if (due(my)) analyze(img.uprightBitmap(), my) } catch (_: Throwable) { } finally { img.close() } }
                 analysis = an
                 p.unbindAll()
                 lo.start()
                 panel.show() // 미리보기 표면이 만들어지려면 먼저 보여야 한다
                 val cam = p.bindToLifecycle(lo, CameraSelector.DEFAULT_FRONT_CAMERA, prev, an)
-                engine.release()
+                engine.release(); stopSmooth(); diag.reset()
                 main.removeCallbacks(tickRun); main.postDelayed(tickRun, 250)
                 cam.cameraInfo.cameraState.observe(lo) { st ->
                     val e = st.error ?: return@observe
@@ -148,28 +187,51 @@ class HandAirCamera(
         }, ContextCompat.getMainExecutor(act))
     }
 
-    /** 분석 스레드. 간격 25fps(손이 보이면) / 5fps(한동안 안 보이면). */
+    /** 분석 스레드. 이번 프레임을 볼 차례인가: 비트맵 변환·회전 **전에** 거른다. */
+    private fun due(my: Int): Boolean {
+        if (my != gen) return false
+        val now = SystemClock.uptimeMillis()
+        // 30fps 프레임(33ms 간격)은 모두 통과시킨다. 문턱을 33ms 보다 크게 잡으면 절반이 버려진다.
+        val gap = if (now - lastHandAt < 1500) 25L else 150L
+        if (now - lastAnalyze < gap) return false
+        lastAnalyze = now
+        return true
+    }
+
+    /** 분석 스레드. */
     private fun analyze(bmp: Bitmap, my: Int) {
         try {
-            if (my != gen) return
-            val now = SystemClock.uptimeMillis()
-            val gap = if (now - lastHandAt < 1500) 38L else 190L
-            if (now - lastAnalyze < gap) return
-            lastAnalyze = now
+            val now = lastAnalyze
             if (now - lastRotCheck > 1000) { lastRotCheck = now; val r = display(); analysis?.let { if (it.targetRotation != r) it.targetRotation = r } }
+            val light = if (now - lastLightAt > 500) { lastLightAt = now; luma(bmp) } else -1
             val t = tracker ?: return
             val r = t.process(bmp)
+            gpu = t.gpu
+            val done = SystemClock.uptimeMillis()
             if (r != null) lastHandAt = now
             val w = bmp.width; val h = bmp.height
             main.post {
                 if (my != gen) return@post
-                val outs = engine.feed(now, r?.let { HandFrame(it.landmarks, it.world, it.score, w.toFloat() / h) })
+                // 손이 있는지는 모델의 존재·추적 문턱이 이미 거른다. 결과의 score 는 '왼손/오른손' 확신도라서 여기서 쓰면 보이는 손을 버리게 된다.
+                val outs = engine.feed(now, r?.let { HandFrame(it.landmarks, it.world, 1f, w.toFloat() / h) })
+                diag.ran(done, done - now, r != null)
+                if (light >= 0) diag.light(light)
                 val mode = engine.mode
                 panel.set(r?.landmarks, w, h, mode)
                 if (mode.handSeen) { idleLock.seen(SystemClock.uptimeMillis()); onSeen() }
                 send(outs)
             }
         } finally { bmp.recycle() }
+    }
+
+    /** 화면 평균 밝기(0~255): 16×12 점만 뽑는다. */
+    private fun luma(b: Bitmap): Int {
+        var sum = 0
+        for (j in 0 until 12) for (i in 0 until 16) {
+            val c = b.getPixel((2 * i + 1) * b.width / 32, (2 * j + 1) * b.height / 24)
+            sum += (((c shr 16) and 255) * 3 + ((c shr 8) and 255) * 6 + (c and 255)) / 10
+        }
+        return sum / 192
     }
 
     /** 시작하다 만 수명주기를 안전하게 정리한다(INITIALIZED 상태여도 크래시하지 않는다). */
@@ -181,6 +243,7 @@ class HandAirCamera(
         val was = running
         running = false
         main.removeCallbacks(tickRun)
+        stopSmooth()
         runCatching { provider?.unbindAll() }
         dropLife(); analysis = null
         panel.hide()
@@ -190,4 +253,6 @@ class HandAirCamera(
 
     /** 모델·네이티브 자원까지 놓는다(화면을 완전히 떠날 때). */
     fun release() { stop(); camBg.execute { tracker?.close(); tracker = null } }
+
+    private companion object { const val CONFIDENCE = 0.5f }
 }

@@ -276,7 +276,7 @@ class HandAirTest {
         assertTrue(r.e.buttonDown); assertEquals(AirMode.LATCH, r.e.mode)
         r.hold(null, 8) { pinchI(0.1f) }; r.hold(point(), 6)
         assertEquals(1, r.count { it == AirOut.Button('l', "up") }); assertEquals(0, r.count { it == AirOut.Button('l', "click") })
-        val v = latched(); v.hold(null, 8)
+        val v = latched(); v.hold(null, 10) // LOST_MS 보다 길게
         assertEquals(1, v.count { it == AirOut.Button('l', "up") })
     }
 

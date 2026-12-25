@@ -13,6 +13,7 @@ import app.linkbridge.core.FillCenter
 import app.linkbridge.core.HandPt
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 
@@ -21,25 +22,39 @@ import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
  * 전부 기기 안에서 돌고 영상은 저장·전송하지 않는다. 모양 판정은 lbcore 가 한다(시험 가능).
  * 모델을 못 불러오면 [error] 에 이유가 남고 [process] 는 null 만 준다. 분석 스레드 하나에서만 부른다.
  */
-class HandTracker(ctx: Context) : AutoCloseable {
+class HandTracker(ctx: Context, private val confidence: Float = 0.6f, tryGpu: Boolean = false) : AutoCloseable {
     class Result(val landmarks: List<HandPt>, val world: List<HandPt>?, val score: Float)
 
+    private val app = ctx.applicationContext
+    // GPU 는 기기에 따라 앱째 죽을 수 있어, 시도 중 표시를 남기고 첫 인식이 끝나면 지운다. 남아 있으면 다음부터 CPU.
+    private val guard = app.getSharedPreferences("hand_gpu", Context.MODE_PRIVATE)
     private var rec: HandLandmarker? = null
+    var gpu = false; private set
     var error: String? = null; private set
     private var lastTs = 0L
 
     init {
-        try {
-            val opts = HandLandmarker.HandLandmarkerOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
-                .setRunningMode(RunningMode.VIDEO)
-                .setNumHands(1)
-                .setMinHandDetectionConfidence(0.6f).setMinHandPresenceConfidence(0.6f).setMinTrackingConfidence(0.6f)
-                .build()
-            rec = HandLandmarker.createFromOptions(ctx.applicationContext, opts)
-        } catch (t: Throwable) {
-            error = "손 인식 모델을 불러오지 못했어요(${t.javaClass.simpleName})"
+        if (tryGpu && !guard.getBoolean("trying", false) && !guard.getBoolean("bad", false)) {
+            guard.edit().putBoolean("trying", true).commit()
+            rec = runCatching { create(Delegate.GPU) }.getOrNull()
+            gpu = rec != null
+            if (!gpu) guard.edit().putBoolean("trying", false).putBoolean("bad", true).apply()
         }
+        if (rec == null) createCpu()
+    }
+
+    private fun create(delegate: Delegate): HandLandmarker = HandLandmarker.createFromOptions(
+        app,
+        HandLandmarker.HandLandmarkerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).setDelegate(delegate).build())
+            .setRunningMode(RunningMode.VIDEO)
+            .setNumHands(1)
+            .setMinHandDetectionConfidence(confidence).setMinHandPresenceConfidence(confidence).setMinTrackingConfidence(confidence)
+            .build(),
+    )
+
+    private fun createCpu() {
+        try { rec = create(Delegate.CPU) } catch (t: Throwable) { error = "손 인식 모델을 불러오지 못했어요(${t.javaClass.simpleName})" }
     }
 
     val ready: Boolean get() = rec != null
@@ -50,16 +65,26 @@ class HandTracker(ctx: Context) : AutoCloseable {
         val ts = maxOf(SystemClock.uptimeMillis(), lastTs + 1).also { lastTs = it }
         return try {
             val res = r.detectForVideo(BitmapImageBuilder(bmp).build(), ts)
+            if (gpu && guard.getBoolean("trying", false)) guard.edit().putBoolean("trying", false).apply()
             val lm = res.landmarks().firstOrNull() ?: return null
             Result(
                 lm.map { HandPt(it.x(), it.y(), it.z()) },
                 res.worldLandmarks().firstOrNull()?.map { HandPt(it.x(), it.y(), it.z()) },
                 res.handedness().firstOrNull()?.firstOrNull()?.score() ?: 0f,
             )
-        } catch (t: Throwable) { null }
+        } catch (t: Throwable) {
+            if (gpu) { // GPU 에서 실패하면 같은 스레드에서 CPU 로 다시 만든다.
+                gpu = false; guard.edit().putBoolean("trying", false).putBoolean("bad", true).apply()
+                runCatching { r.close() }; rec = null; createCpu()
+            }
+            null
+        }
     }
 
-    override fun close() { runCatching { rec?.close() }; rec = null }
+    override fun close() {
+        if (gpu && guard.getBoolean("trying", false)) guard.edit().putBoolean("trying", false).apply()
+        runCatching { rec?.close() }; rec = null
+    }
 
     companion object { const val MODEL = "models/hand_landmarker.task" }
 }

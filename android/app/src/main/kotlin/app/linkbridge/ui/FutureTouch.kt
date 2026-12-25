@@ -55,6 +55,7 @@ class FutureTouch(
     private val accel: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val prox: Sensor? = sm?.getDefaultSensor(Sensor.TYPE_PROXIMITY)
     private var sensing = false
+    private var sensingPeriod = 0
     val overlay = FutureOverlayView(act)
     private lateinit var lockBtn: TextView
     private lateinit var camChip: TextView
@@ -76,7 +77,7 @@ class FutureTouch(
     /** 손가락이 터치패드를 만지는 중인가(핸드폰 마우스 화면이 넣어 준다). 그동안 카메라·기울기는 커서를 건드리지 않는다. */
     var fingerBlocked: () -> Boolean = { false }
     /** 손가락이 닿았다: 카메라가 누르고 있던 버튼을 놓는다(손가락 이동이 끌기가 되지 않게). */
-    fun onFingerDown() { hand?.let { if (it.running) onAirOuts(it.engine.release()) } }
+    fun onFingerDown() { hand?.let { if (it.running) onAirOuts(it.releaseNow()) } }
     /** 커서 소유자 연결(핸드폰 마우스 화면이 넣어 준다). 카메라 허공 포인터·기울기 커서가 켜질 때 서로 배제한다. */
     var hub: app.linkbridge.ui.future.PointerHub? = null
     private var focused = true
@@ -303,10 +304,13 @@ class FutureTouch(
     // ── 센서: 잠금이 풀리고 창이 앞에 있을 때만 ──
     private fun updateSensors() {
         val want = engine.enabled && !engine.locked && focused
-        if (want == sensing) return
+        // 기울기 커서는 약 100Hz(화면 60Hz 보다 촘촘하게), 그 밖에는 약 50Hz.
+        val period = if (engine.tilt.mode == FtTiltMode.CURSOR) 10_000 else SensorManager.SENSOR_DELAY_GAME
+        if (want == sensing && (!want || period == sensingPeriod)) return
         if (want) {
-            sensing = true
-            accel?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+            if (sensing) runCatching { sm?.unregisterListener(this) }
+            sensing = true; sensingPeriod = period
+            accel?.let { sm?.registerListener(this, it, period, 0) }
             if (engine.proximityLock) prox?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         } else { sensing = false; runCatching { sm?.unregisterListener(this) } }
     }

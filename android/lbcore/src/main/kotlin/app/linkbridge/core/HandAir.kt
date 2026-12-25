@@ -217,11 +217,11 @@ class AirEngine(sens: Int = 3) {
         }
     }
 
-    /** 손을 못 믿는 프레임: 아무것도 움직이지 않고, 오래가면 버튼을 뗀다. */
+    /** 손을 못 믿는 프레임: 아무것도 움직이지 않고, [LOST_MS] 넘게 이어지면 버튼을 뗀다. 그보다 짧은 끊김은 추적(필터·기준점)을 유지한다. */
     private fun lost(tMs: Long, why: AirMode): List<AirOut> {
         if (lostSince < 0) lostSince = tMs
         val out = if (tMs - lostSince >= LOST_MS) release() else emptyList()
-        resetTrack(); candN = 0; lastPinchRatio = -1f
+        candN = 0; lastPinchRatio = -1f
         if (lostSince < 0) lostSince = tMs - LOST_MS
         mode = why
         return out
@@ -240,6 +240,8 @@ class AirEngine(sens: Int = 3) {
         if (d(shape[0], shape[9]) <= 0f) return lost(tMs, AirMode.UNSURE)
 
         val out = ArrayList<AirOut>()
+        // 잠깐 놓쳤다 다시 보임: 제자리 근처면 이어서 움직이고, 다른 자리면 새 기준을 잡는다(점프 방지).
+        if (lostSince >= 0) lastWrist?.let { if (d(it, img[0]) > REGRAB) resetTrack() }
         lostSince = -1L
         // 손목이 한 프레임에 크게 튀면 다른 손·오인식: 처음부터 다시 확인한다.
         val prevWrist = lastWrist
@@ -319,7 +321,10 @@ class AirEngine(sens: Int = 3) {
         const val JUMP = 0.25f
         const val DEAD = 0.0035f
         const val ARM_FRAMES = 3
-        const val LOST_MS = 150L
+        /** 이보다 짧게 놓친 것은 끊김으로 보고 이어 간다(30fps 에서 약 7프레임). */
+        const val LOST_MS = 250L
+        /** 다시 보인 손목이 놓치기 전에서 이 거리 안이면 같은 손의 같은 자리로 본다. */
+        const val REGRAB = 0.08f
         const val WATCHDOG_MS = 1000L
         const val CLICK_MAX_MS = 1200L
         const val HOLD_DOWN_MS = 700L
