@@ -32,9 +32,9 @@ class ControlCardsActivity : ComponentActivity() {
                 Scaffold { pad ->
                     Box(androidx.compose.ui.Modifier.padding(pad)) {
                         when (page) {
-                            PAGE_REMOTE -> SubScreen("폰 이동 · 내 폰 보여 주기", onBack = { finish() }) { UniInputCard(); ScreenShareCard() }
-                            PAGE_FUTURE -> SubScreen("미래 · 제스처·센서 설정", onBack = { finish() }) { FutureTouchGuideCard() }
-                            else -> SubScreen("소리 세부 설정", onBack = { finish() }) { AudioCastCard() }
+                            PAGE_REMOTE -> SubScreen("노트북으로 폰 쓰기 · 내 폰 보여 주기", onBack = { finish() }, exitLabel = app.linkbridge.ui.ExitLabels.EXIT) { UniInputCard(); ScreenShareCard() }
+                            PAGE_FUTURE -> SubScreen("미래 · 기울기·흔들기 설정", onBack = { finish() }, exitLabel = app.linkbridge.ui.ExitLabels.EXIT) { FutureTouchGuideCard() }
+                            else -> SubScreen("소리 세부 설정", onBack = { finish() }, exitLabel = app.linkbridge.ui.ExitLabels.EXIT) { AudioCastCard() }
                         }
                     }
                 }

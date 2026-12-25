@@ -67,6 +67,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
     private lateinit var kbPanel: LinearLayout
     private lateinit var dial: DialMenuView
+    private lateinit var ringHost: app.linkbridge.ui.RingHost
     private var device: String? = null
     /** 링에서 다른 화면으로 가는 중이라 onStop 에서 세션을 유지할지. */
     private var keepOnStop = false
@@ -113,7 +114,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             typeface = android.graphics.Typeface.MONOSPACE; setPadding(dp(6f).toInt(), dp(2f).toInt(), dp(6f).toInt(), dp(2f).toInt())
             visibility = if (ScreenPerfPrefs.overlay(this@ScreenViewerActivity)) View.VISIBLE else View.GONE
         }
-        kbPanel = KeyboardPanel.build(this)
+        ImmersiveBars.fitKeyboard(window)
+        // 키보드 패널·자판이 올라오면 노트북 화면을 그 위 남는 자리에 맞춘다.
+        kbPanel = KeyboardPanel.build(this) { space -> liftAbove(space) }
         dial = DialMenuView(this).apply {
             host = object : DialMenuView.Host {
                 override fun onKeys(keys: List<KeySpec>) {
@@ -126,14 +129,16 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                     openClass(className)
                 }
             }
-            setItems(buildDialItems())
+            setItems(buildDialItems(), RingCatalog.exit(ringHost))
             onOpenChanged = { opened -> if (opened) view.cancelDrag() }
         }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
+            addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), 0, 0) })
+            addView(app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { onBackPressed() },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
@@ -156,6 +161,14 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     private fun hideBars() = ImmersiveBars.apply(window)
+
+    /** 화면(그림·영상)의 아래를 [space]px 비운다. */
+    private fun liftAbove(space: Int) {
+        for (v in listOfNotNull(if (::view.isInitialized) view else null, video)) {
+            val lp = v.layoutParams as? FrameLayout.LayoutParams ?: continue
+            if (lp.bottomMargin != space) { view.cancelDrag(); lp.bottomMargin = space; v.layoutParams = lp }
+        }
+    }
 
     private val wifiLock by lazy { app.linkbridge.link.LinkWifiLock(this, "linkbridge:viewer") }
 
@@ -314,7 +327,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (dial.handleBack()) { backConfirm.reset(); return } // 링을 닫는 뒤로가기는 '한 번 더' 시간에 넣지 않는다
-        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 화면 보기 종료.
+        if (kbPanel.visibility == View.VISIBLE) { KeyboardPanel.toggle(kbPanel); backConfirm.reset(); return }
+        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 나가기.
         if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = gotFirstFrame)) ScreenViewer.stop()
         else { backToast?.cancel(); backToast = android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     }
@@ -350,6 +364,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             )
         }
         // 노트북이 받지 않는 키 조합은 뺀다. 아직 없는 화면·노트북이 안 받는 기능으로 가는 항목은 회색으로 남긴다.
+        ringHost = host
         return DialModel.resolve(RingCatalog.build(RingMode.VIEWER, host), RingEnvs.env(this, device, hasGyro = false))
     }
 

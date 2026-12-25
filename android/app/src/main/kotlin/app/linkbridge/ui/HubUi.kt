@@ -211,11 +211,11 @@ fun HelpDialog(title: String, text: String, onDismiss: () -> Unit) {
  * 뒤로 가기 키도 같은 동작이다. [actions] 는 제목 줄 오른쪽(고정 별 등).
  */
 @Composable
-fun SubScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
+fun SubScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, exitLabel: String = ExitLabels.BACK, content: @Composable ColumnScope.() -> Unit) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.minTouch()) { Text("‹ 뒤로") }
+            ExitButton(onClick = onBack, label = exitLabel)
             Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2)
             actions()
         }

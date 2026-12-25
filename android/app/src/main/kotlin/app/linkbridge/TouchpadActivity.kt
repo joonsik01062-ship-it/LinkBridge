@@ -54,6 +54,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var hint: TextView
     private var hintFade: Runnable? = null
     private lateinit var dial: DialMenuView
+    private lateinit var ringHost: app.linkbridge.ui.RingHost
     private lateinit var kbPanel: LinearLayout
     private lateinit var airArea: TextView
     private lateinit var bar: LinearLayout
@@ -157,6 +158,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             setOnClickListener { centerCursor() }
         }
         bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(center) }
+        ImmersiveBars.fitKeyboard(window)
         kbPanel = KeyboardPanel.build(this)
         airArea = TextView(this).apply {
             text = getString(R.string.touchpad_air_area); setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER; visibility = View.GONE
@@ -187,7 +189,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             // 링을 열 때 눌려 있던 끌기(마우스 버튼)·공중 마우스를 놓는다: 링이 열려 있는 동안 커서·클릭이 새지 않게.
             onOpenChanged = { opened -> fingerYield.menuOpen = opened; if (opened) { pad.cancelDrag(); air.stop() } }
             onActivity = { future.keepAlive() }
-            setItems(buildDialItems())
+            setItems(buildDialItems(), RingCatalog.exit(ringHost))
         }
         moverText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
         moverBar = LinearLayout(this).apply {
@@ -204,6 +206,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+            addView(app.linkbridge.ui.ExitViews.button(this@TouchpadActivity) { onBackPressed() },
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
             future.attach(this)
             wand.attach(this)
             addView(moverBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), dp(8f).toInt(), 0) })
@@ -234,11 +238,10 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private fun currentRotation(): Int = if (android.os.Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0)
         else @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation
 
-    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼이 오른쪽 가운데로 가고 위쪽 [⌖ 가운데]는 반대편(왼쪽 위)으로 간다. */
+    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼이 오른쪽 가운데로 간다. 위쪽은 왼쪽 [← 나가기], 오른쪽 [⌖ 가운데]로 늘 같다. */
     private fun applyBarSide() {
-        val fabRight = prefs.getBoolean("lefty", false)
-        if (::dial.isInitialized) dial.rightSide = fabRight
-        bar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or (if (fabRight) Gravity.START else Gravity.END))
+        if (::dial.isInitialized) dial.rightSide = prefs.getBoolean("lefty", false)
+        bar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
             .apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0) }
     }
 
@@ -362,6 +365,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleCamera() = future.setCamera(!future.cameraOn)
             override fun showAirSettings() = future.showAirSettings()
         }
+        ringHost = host
         return DialModel.resolve(RingCatalog.build(RingMode.PAD, host), RingEnvs.env(this, device, hasGyro = air.available))
     }
 
@@ -494,7 +498,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (dial.handleBack()) { backConfirm.reset(); return } // 링을 닫는 뒤로가기는 '한 번 더' 시간에 넣지 않는다
-        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 화면 보기 종료.
+        if (kbPanel.visibility == View.VISIBLE) { KeyboardPanel.toggle(kbPanel); backConfirm.reset(); return }
+        if (future.hideLegend()) { backConfirm.reset(); return }
+        // 연결 중·화면을 기다리는 중에는 확인 없이 바로 끝낸다. 링이 닫혀 있을 때는 첫 번째는 안내, 2초 안에 다시 누르면 나가기.
         if (backConfirm.shouldExit(android.os.SystemClock.elapsedRealtime(), connected = accepted)) endSession()
         else { backToast?.cancel(); backToast = android.widget.Toast.makeText(this, app.linkbridge.core.BackConfirm.HINT, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     }

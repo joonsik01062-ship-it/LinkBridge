@@ -404,6 +404,22 @@ object ScreenViewer {
         LinkRuntime.sendScreenFrame(dev, MsgType.INPUT_EVENT, ScreenMessages.inputEvent(sid, n, events, android.os.SystemClock.uptimeMillis()))
     }
 
+    /** 글자처럼 빠지면 안 되는 입력: 순서대로 보내고, 못 보냈으면 [onFail] 을 주 스레드에서 부른다(키보드 패널). */
+    fun sendChecked(batches: List<List<Json.Obj>>, onFail: () -> Unit) {
+        val sid = sessionId
+        val dev = deviceId
+        if (sid == null || dev == null || !accepted || !controlGranted) { main.post(onFail); return }
+        io.execute {
+            for (b in batches) {
+                val n = ++seq
+                inputRtt.sent(n, System.nanoTime())
+                if (sessionId != sid || !LinkRuntime.sendScreenFrame(dev, MsgType.INPUT_EVENT, ScreenMessages.inputEvent(sid, n, b, android.os.SystemClock.uptimeMillis()))) {
+                    main.post(onFail); break
+                }
+            }
+        }
+    }
+
     /** 조작을 보낸다(조작이 허용된 세션에서만). 이동만 담긴 호출은 합쳐서, 그 밖의 호출은 앞서 모인 이동 뒤에 순서대로 보낸다. */
     fun sendInput(events: List<Json.Obj>) {
         val sid = sessionId ?: return

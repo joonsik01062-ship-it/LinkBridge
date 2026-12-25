@@ -123,12 +123,14 @@ private fun FxScreen(c: FxController, hudView: FxHudView, penView: FxPenView, fo
     if (landscape && c.hudOn && !c.presenceOn) { // 자리 지킴이가 켜져 있으면 카메라 칸이 빠지지 않게 목록 화면을 둔다
         Box(Modifier.fillMaxSize().systemBarsPadding()) {
             AndroidView(factory = { reuse(hudView) }, modifier = Modifier.fillMaxSize())
+            app.linkbridge.ui.ExitButton(onClick = onClose, modifier = Modifier.align(Alignment.TopStart).padding(8.dp))
             TextButton(onClick = { c.userSet("hud", false) }, modifier = Modifier.align(Alignment.TopEnd).minTouch()) { Text("상태판 끄기 ✕") }
             if (c.hudNote.isNotEmpty()) Text(c.hudNote, color = LB.Danger, modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp))
         }
     } else {
-        Column(Modifier.systemBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = LB.PagePad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = onClose, modifier = Modifier.minTouch()) { Text("← 돌아가기") }
+        Column(Modifier.systemBarsPadding()) {
+        app.linkbridge.ui.ExitButton(onClick = onClose, modifier = Modifier.padding(start = 8.dp, top = 8.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = LB.PagePad, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("미래 도구", style = MaterialTheme.typography.headlineMedium)
             Text("폰의 센서·마이크·카메라로 노트북에 명령해요. 켜 두면 이 화면을 나가도 계속 동작해요. 화면이 꺼지면 쉬고, 박수·자리 지킴이는 앱이 화면에 있을 때만 돼요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (device.isBlank()) Text("연결된 노트북이 없어요. 같은 Wi-Fi로 연결한 뒤 열어 주세요.", color = LB.Danger)
@@ -227,6 +229,7 @@ private fun FxScreen(c: FxController, hudView: FxHudView, penView: FxPenView, fo
             }
             }
             Box(Modifier.height(24.dp))
+        }
         }
     }
 

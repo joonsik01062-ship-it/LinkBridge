@@ -12,7 +12,7 @@ class BackConfirm(private val windowMs: Long = 2_000L) {
     }
     /** 링을 닫는 뒤로가기처럼 '종료 의사'가 아닌 눌림 뒤에 시간을 처음으로 돌린다. */
     fun reset() { last = Long.MIN_VALUE }
-    companion object { const val HINT = "한 번 더 누르면 화면 보기를 끝내요" }
+    companion object { const val HINT = "한 번 더 누르면 나가요" }
 }
 
 /** 링 소리 항목의 상태별 라벨. 멈춘 상태(전화·이어폰 빠짐)에서 '소리 끄기'로 보이지 않게 한다. */

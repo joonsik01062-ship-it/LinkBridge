@@ -164,10 +164,11 @@ class FutureTouch(
         swipeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.swipe3 = engine.swipe3.next(); prefs.edit().putInt("ft_swipe3", engine.swipe3.ordinal).apply(); updateLegend() } }
         shakeBtn = Button(act).apply { isAllCaps = false; setOnClickListener { engine.shakeMap = engine.shakeMap.next(); prefs.edit().putInt("ft_shake", engine.shakeMap.ordinal).apply(); updateLegend() } }
         val airBtn = Button(act).apply { text = "허공 포인터 설정·보정"; isAllCaps = false; setOnClickListener { legend.visibility = View.GONE; showAirSettings() } }
-        val close = Button(act).apply { text = "닫기"; setOnClickListener { legend.visibility = View.GONE } }
+        val close = ExitViews.button(act, ExitLabels.CLOSE) { legend.visibility = View.GONE }
         legend = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(0xEE06121F.toInt()); visibility = View.GONE
-            addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(airBtn); addView(close)
+            addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(legendText); addView(swipeBtn); addView(shakeBtn); addView(airBtn)
         }
         // 글자를 키우거나 가로 화면이면 도움말이 화면보다 길어져 [닫기]가 잘리므로 스크롤되게 한다(최대 높이 = 화면의 85%).
         val maxH = (act.resources.displayMetrics.heightPixels * 0.85f).toInt()
@@ -207,11 +208,11 @@ class FutureTouch(
         if (!on) { setCamera(false); legend.visibility = View.GONE; overlay.clear() }
         apply(engine.setEnabled(on, SystemClock.uptimeMillis()))
         syncTiltOwner()
-        if (on) { main.removeCallbacks(tickRun); main.postDelayed(tickRun, 5000); overlay.showLabel("미래 터치 켜짐 · 제스처 설명은 링 > 미래 제스처 > [제스처 도움말]") } else main.removeCallbacks(tickRun)
+        if (on) { main.removeCallbacks(tickRun); main.postDelayed(tickRun, 5000); overlay.showLabel("미래 터치 켜짐 · 제스처 설명은 링 > 기울기·흔들기 > [동작 도움말]") } else main.removeCallbacks(tickRun)
         updateUi(); onChanged()
     }
 
-    fun cycleSensitivity() { engine.sensitivity = engine.sensitivity % 5 + 1; prefs.edit().putInt("ft_sens", engine.sensitivity).apply(); hand?.let { app.linkbridge.ui.future.AirPrefs.apply(prefs, it, engine.sensitivity) }; overlay.showLabel("미래 민감도 ${engine.sensitivity}/5 (미래 터치·지휘봉·카메라 손짓)"); onChanged() }
+    fun cycleSensitivity() { engine.sensitivity = engine.sensitivity % 5 + 1; prefs.edit().putInt("ft_sens", engine.sensitivity).apply(); hand?.let { app.linkbridge.ui.future.AirPrefs.apply(prefs, it, engine.sensitivity) }; overlay.showLabel("예민함 ${engine.sensitivity}/5 (미래 터치·가리키기·카메라 손짓)"); onChanged() }
 
     fun cycleTilt() {
         engine.tilt.mode = engine.tilt.mode.next(); engine.tilt.reset()
@@ -245,6 +246,15 @@ class FutureTouch(
 
     /** 링을 쓰는 동안은 1분 무조작 자동 잠김을 늦춘다(링이 열려 있으면 터치패드가 터치를 못 받아 잠겨 버리던 것). */
     fun keepAlive() = engine.keepAlive(SystemClock.uptimeMillis())
+
+    /** 도움말이 떠 있으면 닫고 true(시스템 뒤로). */
+    fun hideLegend(): Boolean {
+        if (!::legend.isInitialized) return false
+        val box = legend.parent as? View
+        if (legend.visibility != View.VISIBLE || box?.visibility == View.GONE) return false
+        legend.visibility = View.GONE
+        return true
+    }
 
     fun showLegend() { updateLegend(); legend.visibility = View.VISIBLE }
 
@@ -283,18 +293,18 @@ class FutureTouch(
     }
 
     private fun updateLegend() {
-        val sens = "미래 민감도 ${engine.sensitivity}/5(둥근 [기능] 버튼(링) > 미래 제스처 > [미래 민감도]에서 바꿈)"
+        val sens = "예민함 ${engine.sensitivity}/5(둥근 [기능] 버튼(링) > 기울기·흔들기 > [예민함]에서 바꿈)"
         legendText.text = "미래 터치 · " + (if (engine.locked) "잠김" else "켜짐") + " · $sens\n\n" +
             "• 두 손가락 벌리기 / 모으기: 확대 / 축소 (Ctrl+휠: 커서 아래 창, 많이 벌릴수록 여러 칸)\n" +
             "• 세 손가락 좌우 밀기: " + (if (engine.swipe3 == FtSwipe3Map.HISTORY) "뒤로 / 앞으로 (Alt+←/→)" else "이전 / 다음 탭 (Ctrl+Shift+Tab / Ctrl+Tab)") + "\n" +
             "• 네 손가락 모으기: 원래 크기(Ctrl+0) — 바탕화면 보기(Win+D)는 노트북이 막아서 못 써요\n" +
             "• 네 손가락 펼치기: 전체 화면 (F11)\n" +
-            "• 기울기: " + (if (accel == null) "이 폰에는 가속도 센서가 없어요" else engine.tilt.mode.label + " (링 > 미래 제스처 > [기울기]·방사형 메뉴에서 바꿈, [기울기 맞추기]로 기준 자세 설정)") + "\n" +
+            "• 기울기: " + (if (accel == null) "이 폰에는 가속도 센서가 없어요" else engine.tilt.mode.label + " (링 > 기울기·흔들기 > [기울기]·방사형 메뉴에서 바꿈, [기울기 맞추기]로 기준 자세 설정)") + "\n" +
             "• 흔들기: " + (if (accel == null) "센서 없음" else engine.shakeMap.label) + "\n" +
             "• 폰 가리기: " + (if (prox == null) "근접 센서가 없어 안 돼요" else "잠금(풀기는 직접)") + "\n" +
             "• 두 손가락 길게 누르기: 방사형 메뉴(해제·기울기 맞추기·끄기)\n" +
             "• 카메라 손짓(허공 포인터): 검지 = 커서(마우스처럼 상대 이동), 엄지-검지 집기 = 클릭 · 집은 채 이동 = 끌기, 엄지-중지 = 오른쪽 클릭, 브이(검지+중지) 위아래 = 스크롤, 손 펴기·주먹 = 잠깐 멈춤(손 옮기기)" + (lastCamError?.let { "\n  ⚠ 마지막 카메라 문제: $it" } ?: "") + "\n" +
-            "• 1분 동안 안 만지면 자동 잠김. 끄기: 링 > 미래 제스처 > [미래 터치]"
+            "• 1분 동안 안 만지면 자동 잠김. 끄기: 링 > 기울기·흔들기 > [미래 터치]"
         swipeBtn.text = "세 손가락: " + engine.swipe3.label + " (눌러서 바꾸기)"
         shakeBtn.text = if (accel == null) "흔들기: 센서 없음" else "흔들기: " + engine.shakeMap.label + " (눌러서 바꾸기)"
         shakeBtn.isEnabled = accel != null
@@ -360,7 +370,7 @@ class FutureTouch(
         if (!ok) { hand?.stop(); updateUi(); return }
         val h = hand ?: makeHand()
         if (!h.running) h.start()
-        if (!calibAsked && !app.linkbridge.ui.future.AirPrefs.calibrated(prefs)) { calibAsked = true; overlay.showLabel("손을 카메라에 보여 주세요 · 잘 안 맞으면 링 > 미래 허공·음성 > 설정에서 보정") }
+        if (!calibAsked && !app.linkbridge.ui.future.AirPrefs.calibrated(prefs)) { calibAsked = true; overlay.showLabel("손을 카메라에 보여 주세요 · 잘 안 맞으면 링 > 손짓·카메라 > [손짓 설정]에서 보정") }
         updateUi()
     }
 

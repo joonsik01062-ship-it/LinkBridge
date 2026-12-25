@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** 미래 도구 항목이 '미래' 묶음에만 있고 마우스 묶음과 섞이지 않는지, 눌렀을 때 맞는 화면 이름으로 연결되는지 본다. */
+/** 자동 도구 항목이 [말·자동] 묶음에 있는지, 눌렀을 때 맞는 화면 이름으로 연결되는지 본다. */
 class FxRingTest {
     private val ids = listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")
     private val env = DialModel.Env({ null }, hasGyro = true)
@@ -13,13 +13,12 @@ class FxRingTest {
         DialModel.resolve(RingCatalog.build(mode, h), env).filterIsInstance<DialAction.Group>().first { it.id == id }
 
     @Test
-    fun `미래 도구는 두 링의 미래 도구 묶음에 있고 마우스 묶음에는 없다`() {
+    fun `자동 도구는 두 링의 말·자동 묶음에 있고 창 카드는 창 정리에 있다`() {
         for (mode in RingMode.values()) {
             val fut = group(mode, "g_future_tools").children().map { it.id }
             for (i in ids) assertTrue(i in fut, "[$mode] $i")
-            val mouse = group(mode, "g_mouse").children().map { it.id }
-            for (i in ids) assertTrue(i !in mouse, "[$mode] 마우스 묶음에 $i")
-            assertTrue("holo" in fut && "holo" !in DialModel.allIds(listOf(group(mode, "g_window"))), "[$mode] 홀로그램 창은 미래 도구 묶음에만")
+            val window = group(mode, "g_window").children().map { it.id }
+            assertTrue("holo" in window && "holo" !in fut, "[$mode] 창 카드는 [창 정리]에")
         }
     }
 

@@ -37,7 +37,7 @@ class RingHostWiringTest {
 
     private val allOk = DialModel.Env({ null }, hasGyro = true)
 
-    private fun ring(mode: RingMode, rec: Recorder) = DialModel.resolve(RingCatalog.build(mode, host(rec)), allOk)
+    private fun ring(mode: RingMode, rec: Recorder) = DialModel.resolve(RingCatalog.build(mode, host(rec)), allOk) + RingCatalog.exit(host(rec))
 
     @Test
     fun `링의 모든 실행 항목은 눌렀을 때 실제로 무언가를 한다`() {

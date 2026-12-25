@@ -29,7 +29,7 @@
     <string name="pair_nearby_fail">주변 기기 찾기를 시작하지 못했어요. \'코드로 등록\'에서 직접 입력해 주세요.</string>
     <string name="pair_registered_title">등록된 기기</string>
     <string name="pair_registered_empty">아직 등록된 기기가 없어요.</string>
-    <string name="pair_registered_note">등록된 기기와는 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭의 빠른 전달에서 할 수 있어요.</string>
+    <string name="pair_registered_note">등록된 기기와는 같은 Wi-Fi에서 자동으로 연결돼요. 글·그림·서명 보내기는 \'도구\' 탭의 \'보내기\'에서 할 수 있어요.</string>
     <string name="pair_registered_row">%1$s · 기기 확인 번호 %2$s · %3$s 등록</string>
     <string name="pair_delete">지우기</string>
     <string name="pair_delete_title">이 폰에서 지울까요?</string>
@@ -459,11 +459,11 @@
     <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
-    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 터치가 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 미래 제스처 > [미래 터치]를 켜세요.</string>
-    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n둥근 [기능] 버튼(링): 키보드·복사·붙여넣기 등은 [마우스]·[키보드·단축키], 미래 터치·공중 마우스는 [미래 제스처], 지휘봉·카메라 손짓은 [미래 허공·음성]</string>
+    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 터치가 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 기울기·흔들기 > [미래 터치]를 켜세요.</string>
+    <string name="touchpad_hint">한 손가락 밀기: 커서 이동\n탭: 클릭 · 두 손가락 탭: 우클릭\n두 손가락 위아래: 스크롤\n길게 누른 뒤 밀기: 끌기(드래그)\n둥근 [기능] 버튼(링): 자판은 [글자 쓰기], 복사는 [복사·붙이기], 미래 터치·공중 마우스는 [기울기·흔들기], 카메라 손짓은 [손짓·카메라]</string>
     <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
-    <string name="dial_hint_line">[기능] 버튼: 키보드·복사·붙여넣기·다른 기능 이동 (왼손이면 [기능] → [보기·설정] → [버튼 위치])</string>
+    <string name="dial_hint_line">[기능] 버튼: 자판·복사·붙여넣기·다른 기능 이동 (왼손이면 [기능] → [마우스 설정] → [왼손 모드])</string>
     <string name="touchpad_air_area">누른 채 기울이기\n(손을 떼면 멈춰요)</string>
     <string name="touchpad_air_no_gyro">이 폰에는 자이로 센서가 없어요.</string>
     <string name="touchpad_end_other">핸드폰 마우스가 끝났어요.</string>
@@ -478,8 +478,6 @@
     <string name="layout_open_count_min">열린 창 %1$d개 (최소화 %2$d개 포함)</string>
     <string name="layout_loading">열린 창을 가져오는 중…</string>
     <string name="layout_hint_draw">화면을 손가락으로 끌어 네모(칸)를 그려요.\n그린 순서가 칸 번호예요.\n칸을 길게 눌러 두 칸을 차례로 고르면 번호가 서로 바뀌어요.</string>
-    <string name="layout_btn_close">✕ 종료</string>
-    <string name="layout_btn_close_plain">닫기</string>
     <string name="layout_btn_undo_cell">마지막 칸 지우기</string>
     <string name="layout_btn_clear">모두 지우기</string>
     <string name="layout_btn_split">%1$d분할</string>
@@ -581,7 +579,6 @@
     <string name="web_not_supported">연결된 노트북 앱이 웹 조작을 지원하지 않아요. 노트북 앱을 최신 버전으로 바꿔 주세요.</string>
     <string name="web_card_warn">켜 두는 동안 내 폰은 브라우저에 로그인된 사이트(메일·은행 포함)도 조작하고 화면 사진을 볼 수 있어요. 쓰지 않을 때는 꺼 두세요.</string>
     <string name="web_shot_close">닫기</string>
-    <string name="web_close">← 나가기</string>
     <string name="web_refresh_tabs">탭 목록 다시 확인</string>
     <string name="web_tabs_heading">탭 고르기</string>
     <string name="web_tabs_empty">열려 있는 탭이 없어요.</string>

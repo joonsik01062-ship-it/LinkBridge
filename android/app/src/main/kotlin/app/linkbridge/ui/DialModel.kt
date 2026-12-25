@@ -3,12 +3,8 @@ package app.linkbridge.ui
 import app.linkbridge.core.Json
 import app.linkbridge.core.ScreenMessages
 import kotlin.math.PI
-import kotlin.math.asin
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /** 키 한 번(이름 + 수정 키). 이름·수정 키는 규격 2.7 의 것(`Escape`, `c`, `ctrl` …). */
 data class KeySpec(val key: String, val mods: List<String> = emptyList()) {
@@ -38,101 +34,48 @@ sealed class DialAction(val id: String, val label: () -> String, val desc: Strin
 
     /** 지금은 못 쓰는 항목. 회색으로 보이고, 누르면 [reason](한 단어)과 설명을 알려 준다(조용히 사라지지 않는다). */
     class Disabled(id: String, label: String, desc: String, val reason: String) : DialAction(id, { label }, desc, keepOpen = true)
-
-    /** 묶음에서 위(첫 단계)로 돌아가는 항목. 링이 직접 처리한다. */
-    class Back : DialAction("back", { "‹\n위로" }, "위 단계로 돌아가기", keepOpen = true)
 }
 
-/** 다이얼 계산(그림·터치와 분리한 순수 계산이라 JVM 에서 시험한다). 각도는 도(°), 화면 좌표 기준(오른쪽 0°, 아래쪽 +90°). */
+/** 다이얼 계산(그림·터치와 분리한 순수 계산이라 JVM 에서 시험한다). */
 object DialModel {
-    /** 링에 보이는 호의 펼침(°): 가운데를 0°로 위아래 반쪽씩. */
-    const val SPAN_DEG = 150f
-    const val MAX_VISIBLE = 6
-
-    /** 링 위 각도(가운데 0°)를 화면 각도로. 기능 버튼이 오른쪽이면 좌우를 거울로 뒤집는다(0° → 180°, 위·아래는 그대로). */
-    fun screenAngle(ringAngle: Float, rightSide: Boolean): Float = if (rightSide) norm180(180f - ringAngle) else ringAngle
-
-    /** 기능 버튼의 가운데 x 좌표: 왼쪽이면 [edgePx] 안쪽, 오른쪽이면 오른쪽 끝에서 [edgePx] 안쪽. */
-    fun fabCenterX(viewW: Int, rightSide: Boolean, edgePx: Float): Float = if (rightSide) viewW - edgePx else edgePx
-
-    /** 각도를 (-180, 180] 로. */
-    fun norm180(a: Float): Float {
-        var r = a % 360f
-        if (r > 180f) r -= 360f
-        if (r <= -180f) r += 360f
-        return r
-    }
-
-    /** 손가락이 중심 주위를 돈 각도 변화(°). 경계(±180°)를 넘어도 짧은 쪽으로. */
-    fun deltaDeg(prev: Float, cur: Float): Float = norm180(cur - prev)
-
-    /** 점 (x, y) 의 중심 (cx, cy) 기준 각도(°). */
-    fun angleDeg(x: Float, y: Float, cx: Float, cy: Float): Float = (Math.toDegrees(kotlin.math.atan2((y - cy).toDouble(), (x - cx).toDouble()))).toFloat()
+    /** 1단계 칸 수. 묶음 안의 항목도 이 수를 넘지 않는다(돌리지 않고 한 번에 다 보인다). */
+    const val SLOTS = 12
 
     /**
-     * 항목 사이 각도(°). 지름 [itemPx] + 틈 [gapPx] 만큼 겹치지 않으려면 필요한 각도와 `SPAN/(MAX-1)` 중 큰 쪽.
-     * 반지름이 너무 작아 어떤 각도로도 안 겹칠 수 없으면 90°.
+     * 링 배치(px). [cx]·[cy] 는 가운데 [닫기]/[뒤로] 단추, [radius] 는 항목 중심까지의 거리, [item] 은 항목 지름,
+     * [center] 는 가운데 단추 지름, 고정 [나가기] 단추는 링 바깥 아래에 [exitTop] 부터 [exitW]×[exitH].
      */
-    fun stepDeg(radiusPx: Float, itemPx: Float, gapPx: Float): Float {
-        val half = (itemPx + gapPx) / (2f * radiusPx)
-        val need = if (half >= 1f) 90f else (2.0 * asin(half.toDouble()) * 180.0 / PI).toFloat()
-        return max(need, SPAN_DEG / (MAX_VISIBLE - 1))
-    }
+    data class RingLayout(val cx: Float, val cy: Float, val radius: Float, val item: Float, val center: Float, val exitTop: Float, val exitW: Float, val exitH: Float) {
+        /** [count] 개 중 [index] 번째의 중심. 0 번이 맨 위(12시)이고 시계 방향. */
+        fun slot(index: Int, count: Int): Pair<Float, Float> {
+            val a = Math.toRadians(-90.0 + index * 360.0 / count.coerceAtLeast(1))
+            return (cx + radius * kotlin.math.cos(a)).toFloat() to (cy + radius * kotlin.math.sin(a)).toFloat()
+        }
 
-    /** 한 번에 보이는 개수(최대 [MAX_VISIBLE]). */
-    fun visibleCount(total: Int, stepDeg: Float): Int = min(total, min(MAX_VISIBLE, floor(SPAN_DEG / stepDeg).toInt() + 1)).coerceAtLeast(0)
+        /** 링 띠 바깥 끝까지의 거리. 이 밖을 누르면 닫는다. */
+        val outer: Float get() = radius + item / 2f
+    }
 
     /**
-     * 항목 [index] 의 링 위 각도(°, 가운데 0°). [offset] 은 "맨 위(−) 쪽에 오는 항목 번호"(소수 가능).
-     * 항목이 [total] 개로 돌아 이어지므로 결과는 `[-total*step/2, total*step/2)` 로 접어 넣는다.
-     * [offset] 이 정수 k 이면 항목 k 는 첫 슬롯(−SPAN/2)에 놓인다.
+     * 화면([w]×[h]px, 안쪽 여백 [left]·[top]·[right]·[bottom])에 [SLOTS] 칸 링과 그 아래 [나가기]가 겹치지 않게 들어가는 배치.
+     * 항목 지름은 48dp(손가락 크기) 이상 72dp 이하에서 화면에 맞춘다. [density] 는 dp→px.
      */
-    fun itemAngle(index: Int, offset: Float, total: Int, stepDeg: Float, visible: Int): Float {
-        // 전부 한 번에 보이면 돌지 않고 가운데에 모아 둔다.
-        if (total <= visible) return (index - (total - 1) / 2f) * stepDeg
-        val first = -(visible - 1) * stepDeg / 2f
-        val ring = total * stepDeg
-        var a = first + (index - offset) * stepDeg
-        // 가운데 0° 를 기준으로 [-ring/2, ring/2) 로 접는다.
-        a %= ring
-        if (a >= ring / 2f) a -= ring
-        if (a < -ring / 2f) a += ring
-        return a
-    }
-
-    /** 이 각도의 항목이 보이는가(호 안). 가장자리 반 칸은 흐리게 보이므로 반 칸 여유를 둔다. */
-    fun isVisible(angle: Float, stepDeg: Float): Boolean = kotlin.math.abs(angle) <= SPAN_DEG / 2f + stepDeg / 2f
-
-    /** 가장자리로 갈수록 흐려지는 투명도(0..1). */
-    fun alphaFor(angle: Float, stepDeg: Float): Float {
-        val edge = SPAN_DEG / 2f
-        val a = kotlin.math.abs(angle)
-        if (a <= edge) return 1f
-        return (1f - (a - edge) / (stepDeg / 2f)).coerceIn(0f, 1f)
-    }
-
-    /** 손가락 각도 변화 [deltaDeg] 만큼 링을 돌렸을 때의 새 offset(손가락 방향으로 항목이 따라온다). */
-    fun offsetAfterDrag(offset: Float, deltaDeg: Float, stepDeg: Float): Float = offset - deltaDeg / stepDeg
-
-    /** offset 을 [0, total) 로. */
-    fun wrapOffset(offset: Float, total: Int): Float {
-        if (total <= 0) return 0f
-        var o = offset % total
-        if (o < 0) o += total
-        return o
-    }
-
-    /** 손을 뗄 때 멈출 곳: 속도(항목/초)를 조금 반영해 가장 가까운 정수 칸. */
-    fun snapTarget(offset: Float, velocityItemsPerSec: Float): Int = (offset + (velocityItemsPerSec * 0.25f).coerceIn(-4f, 4f)).roundToInt()
-
-    /** 보이게 할 반지름(px): 위·아래·오른쪽이 화면 밖으로 안 잘리게 맞춘 값, 너무 작으면 null(링을 못 그림). */
-    fun ringRadius(viewW: Int, viewH: Int, centerX: Float, itemPx: Float, marginPx: Float, maxPx: Float, minPx: Float): Float? {
-        val vertical = viewH / 2f - itemPx / 2f - marginPx
-        val horizontal = viewW - centerX - itemPx / 2f - marginPx
-        // 호는 위·아래로 SPAN/2 까지만 퍼지므로 세로 제약은 sin 만큼 느슨하지만, 가장자리 항목 크기까지 고려해 보수적으로 둔다.
-        val half = Math.toRadians((SPAN_DEG / 2f).toDouble())
-        val r = min(maxPx, min(horizontal, (vertical / kotlin.math.sin(half)).toFloat()))
-        return if (r < minPx) null else r
+    fun ringLayout(w: Int, h: Int, density: Float, left: Float = 0f, top: Float = 0f, right: Float = 0f, bottom: Float = 0f): RingLayout {
+        val margin = 8f * density
+        val gap = 6f * density
+        val exitH = 48f * density
+        val exitGap = 8f * density
+        val aw = w - left - right
+        val ah = h - top - bottom
+        val k = (1.0 / kotlin.math.sin(PI / SLOTS)).toFloat() // 지름 = (item + gap) * k + item
+        val byWidth = (aw - 2 * margin - gap * k) / (k + 1f)
+        val byHeight = (ah - 2 * margin - exitGap - exitH - gap * k) / (k + 1f)
+        val item = min(byWidth, byHeight).coerceIn(48f * density, 72f * density)
+        val radius = (item + gap) * k / 2f
+        val block = 2f * radius + item + exitGap + exitH
+        val cy = top + max(margin, (ah - block) / 2f) + radius + item / 2f
+        val center = min(88f * density, 2f * (radius - item / 2f - gap))
+        return RingLayout(left + aw / 2f, cy, radius, item, center, cy + radius + item / 2f + exitGap, min(160f * density, aw - 2 * margin), exitH)
     }
 
     /**
@@ -159,6 +102,16 @@ object DialModel {
         }
     }
 
+    /** 링 항목 색: 같은 종류끼리 같은 색(파랑=화면·웹, 보라=손짓·기울기·말, 청록=소리, 갈색=글·복사, 남색=마우스, 회색=폰·도움말). [id] 는 1단계 칸(묶음 안 항목은 그 묶음). */
+    fun kindColor(id: String): Int = when (id) {
+        "view", "quality", "g_window", "web" -> 0xF01565C0.toInt()
+        "g_future_air", "g_future", "g_future_tools", "future", "touchpad" -> 0xF06A1B9A.toInt()
+        "g_sound" -> 0xF000695C.toInt()
+        "g_keys", "g_edit" -> 0xF08D4E1F.toInt()
+        "g_mouse", "scroll" -> 0xF0283593.toInt()
+        else -> 0xF0455A64.toInt()
+    }
+
     const val ID_AIR = "air"
 
     /** 한 단어 이유(회색 항목에 붙는다). */
@@ -180,7 +133,7 @@ object DialModel {
             is DialAction.Keys -> if (a.keys.any { keyBlocked(it) }) null else a
             is DialAction.Open -> env.openReason(a.className)?.let { DialAction.Disabled(a.id, a.label(), a.desc, it) } ?: a
             is DialAction.Group -> if (resolve(a.children(), env).isEmpty()) null else DialAction.Group(a.id, a.label(), a.desc) { resolve(a.children(), env) }
-            is DialAction.Disabled, is DialAction.Back -> a
+            is DialAction.Disabled -> a
             else -> if (a.id in env.needsGyro && !env.hasGyro) DialAction.Disabled(a.id, a.label(), a.desc, WHY_NO_SENSOR) else a
         }
     }
@@ -197,33 +150,21 @@ object DialModel {
 
     private val KEEPABLE_RUN = setOf("center", "ft_cal", "uni_yes", "uni_no")
 
-    /** 즐겨찾기를 앞으로 보낸다(안 겹치는 순서는 그대로). 묶음 안의 [위로] 는 늘 맨 앞. */
+    /** 즐겨찾기를 앞으로 보낸다(그 밖의 순서는 그대로). 묶음 안에서만 쓴다(1단계 12칸의 자리는 늘 같다). */
     fun orderFavorites(list: List<DialAction>, favs: Set<String>): List<DialAction> {
         if (favs.isEmpty()) return list
-        val back = list.filter { it is DialAction.Back }
-        val rest = list.filter { it !is DialAction.Back }
-        return back + rest.filter { it.id in favs } + rest.filter { it.id !in favs }
+        return list.filter { it.id in favs } + list.filter { it.id !in favs }
     }
 
     /** 즐겨찾기 켜고 끄기. */
     fun toggleFav(favs: Set<String>, id: String): Set<String> = if (id in favs) favs - id else favs + id
 
-    /** 점 (x, y) 가 링 띠(항목이 늘어선 호) 위인가. [slackPx] 는 띠 두께 여유. 오른쪽 배치는 거울이다. */
-    fun onRingBand(x: Float, y: Float, cx: Float, cy: Float, radius: Float, itemPx: Float, slackPx: Float, stepDeg: Float, rightSide: Boolean): Boolean {
-        val r = kotlin.math.hypot(x - cx, y - cy)
-        if (kotlin.math.abs(r - radius) > itemPx / 2f + slackPx) return false
-        val ringAngle = screenAngle(angleDeg(x, y, cx, cy), rightSide) // 거울 변환은 자기 자신의 역변환이다
-        return kotlin.math.abs(ringAngle) <= SPAN_DEG / 2f + stepDeg
-    }
-
     /**
-     * 손가락을 뗐을 때 "링 밖을 눌렀다"로 보고 닫을지: 거의 안 움직인 탭([movedPx] ≤ 2×[slopPx])이고 링 띠 위가 아닐 때만.
-     * (돌릴 수 없는 짧은 목록에서 끌었다 떼거나, 띠의 빈틈을 눌렀다고 닫히지 않는다.)
+     * 손가락을 뗐을 때 "링 밖을 눌렀다"로 보고 닫을지: 거의 안 움직인 탭([movedPx] ≤ 2×[slopPx])이고 링 안([onBand])이 아닐 때만.
+     * (끌었다 떼거나 링의 빈틈을 눌렀다고 닫히지 않는다.)
      */
     fun tapOutsideCloses(movedPx: Float, slopPx: Float, onBand: Boolean): Boolean = movedPx <= slopPx * 2f && !onBand
 
-    /** 올림 나눗셈(링 총 각도 계산 등에 쓴다). */
-    fun ceilDiv(a: Int, b: Int): Int = ceil(a.toFloat() / b).toInt()
 }
 
 /** 공중 마우스: 각속도(rad/s) → 화면 픽셀 이동. 폰을 화면이 위로 가게 들고 리모컨처럼 노트북을 가리킨다고 본다. */

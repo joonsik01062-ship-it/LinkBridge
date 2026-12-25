@@ -90,6 +90,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
     private lateinit var btnUndoCell: Button
     private lateinit var btnClear: Button
     private lateinit var btnMonitor: Button
+    private lateinit var exitBtn: TextView
     private lateinit var btnSave: Button
     private lateinit var btnLoad: Button
     private lateinit var btnNext: Button
@@ -174,7 +175,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
 
     private fun page(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.BLACK)
-        setPadding(dpi(16f), dpi(12f), dpi(16f), dpi(12f)); visibility = View.GONE
+        setPadding(dpi(16f), dpi(64f), dpi(16f), dpi(12f)); visibility = View.GONE
     }
 
     private fun buildUi() {
@@ -194,7 +195,6 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
             addView(stepText); addView(countText); addView(statusText); addView(swapHint)
         }
         hintText = label(getString(R.string.layout_hint_draw), 15f, 0x99FFFFFF.toInt()).apply { gravity = Gravity.CENTER; setPadding(dpi(40f), 0, dpi(40f), 0) }
-        val close = btn(getString(R.string.layout_btn_close)) { tryExit() }.apply { alpha = 0.7f }
         btnUndoCell = cell(getString(R.string.layout_btn_undo_cell)) {
             if (board.removeLast()) boardChanged()
         }
@@ -219,9 +219,8 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
             setBackgroundColor(Color.BLACK)
             addView(boardView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(hintText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
-            addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dpi(96f), dpi(10f), dpi(96f), 0) })
-            addView(btnMonitor, FrameLayout.LayoutParams(dpi(88f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dpi(6f), dpi(6f), 0, 0) })
-            addView(close, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(6f), dpi(6f), 0) })
+            addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dpi(112f), dpi(10f), dpi(112f), 0) })
+            addView(btnMonitor, FrameLayout.LayoutParams(dpi(88f), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { setMargins(0, dpi(6f), dpi(6f), 0) })
             addView(scroller, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         }
         if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -269,7 +268,6 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
         val resBtns = row(
             btnResultUndo to 1f,
             cell(getString(R.string.layout_btn_again)) { picker = WindowPicker(max(1, board.size)); show(Page.BOARD); requestList(force = true) } to 1f,
-            cell(getString(R.string.layout_btn_close_plain)) { tryExit() } to 1f,
         )
         resultPage = page().apply {
             addView(ScrollView(this@LayoutActivity).apply { addView(resultText) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -282,7 +280,6 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
         blockedPage = page().apply {
             gravity = Gravity.CENTER
             addView(blockedText); addView(blockedRecheck)
-            addView(btn(getString(R.string.layout_btn_close_plain)) { finish() })
         }
 
         root = FrameLayout(this).apply {
@@ -291,6 +288,9 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
                 addView(p, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
         }
+        // 모든 쪽에서 같은 자리(왼쪽 위): 시스템 뒤로와 같은 동작. 앞 단계가 있는 쪽에서는 [← 뒤로].
+        exitBtn = app.linkbridge.ui.ExitViews.button(this) { onBackPressed() }
+        root.addView(exitBtn, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dpi(6f), dpi(6f), 0, 0) })
         updateButtons()
     }
 
@@ -300,6 +300,7 @@ class LayoutActivity : Activity(), LayoutClient.Listener {
 
     private fun show(p: Page) {
         page = p
+        exitBtn.text = if (p == Page.PICK || p == Page.PREVIEW) app.linkbridge.ui.ExitLabels.BACK else app.linkbridge.ui.ExitLabels.EXIT
         boardPage.visibility = if (p == Page.BOARD) View.VISIBLE else View.GONE
         pickPage.visibility = if (p == Page.PICK) View.VISIBLE else View.GONE
         previewPage.visibility = if (p == Page.PREVIEW) View.VISIBLE else View.GONE

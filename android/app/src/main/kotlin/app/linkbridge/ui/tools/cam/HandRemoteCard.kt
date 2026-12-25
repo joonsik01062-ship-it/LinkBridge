@@ -50,7 +50,7 @@ fun HandRemoteCard() {
             Text("앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 손짓으로 노트북을 조작해요.", style = MaterialTheme.typography.bodyMedium)
             Text("이 화면은 손이 잘 인식되는지만 보는 시험이에요. 실제 조작(카메라 손짓): 검지 = 커서, 엄지-검지 집기 = 클릭·끌기, 엄지-중지 = 오른쪽 클릭, 검지+중지(브이) 위아래 = 스크롤, 손 펴기·주먹 = 멈춤.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("손 인식 시험(아무것도 보내지 않음)") }
-            Text("실제 조작: 핸드폰 마우스 화면 → 링 > 미래 제스처 > 링 > 미래 허공·음성 > [카메라 손짓]. 켜면 안내와 빨간 표시가 항상 보이고 화면을 떠나면 꺼져요.", style = MaterialTheme.typography.bodySmall)
+            Text("실제 조작: 핸드폰 마우스 화면 → [기능] 링 > 손짓·카메라 > [카메라 손짓]. 켜면 안내와 빨간 표시가 항상 보이고 화면을 떠나면 꺼져요.", style = MaterialTheme.typography.bodySmall)
             CameraNotice()
         }
     }

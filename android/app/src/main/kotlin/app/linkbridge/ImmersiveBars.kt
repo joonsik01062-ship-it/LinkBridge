@@ -22,6 +22,15 @@ object ImmersiveBars {
     private const val TOUCH_RETRY_MS = 500L
     private val installed: MutableSet<View> = Collections.newSetFromMap(Collections.synchronizedMap(WeakHashMap()))
 
+    /** 자판이 올라오면 창을 밀거나 줄이지 않고, 패널이 자판 높이를 직접 읽어 그 위에 앉게 한다(키보드 패널). */
+    fun fitKeyboard(window: Window) {
+        @Suppress("DEPRECATION")
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        } else window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+
     fun apply(window: Window) {
         val decor = window.decorView
         if (android.os.Build.VERSION.SDK_INT >= 30) {

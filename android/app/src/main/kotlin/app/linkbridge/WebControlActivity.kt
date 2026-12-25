@@ -169,9 +169,14 @@ private fun WebScreen(device: String, resumed: Boolean, onExit: () -> Unit) {
 
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            // 제목이 길거나 글자가 커져도 [나가기] 단추가 밀려 잘리지 않게 제목이 남는 폭만 쓴다.
-            Text(stringResource(R.string.web_title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, modifier = Modifier.weight(1f).padding(end = 8.dp))
-            OutlinedButton(onClick = onExit, modifier = Modifier.height(48.dp)) { Text(stringResource(R.string.web_close)) }
+            // 왼쪽 위는 다른 화면과 같은 나가기 자리. 요소 보기에서는 시스템 뒤로와 같이 탭 목록으로 돌아간다.
+            val inElements = mode == Mode.ELEMENTS
+            app.linkbridge.ui.ExitButton(
+                onClick = { if (inElements) mode = Mode.TABS else onExit() },
+                modifier = Modifier.padding(end = 10.dp),
+                label = if (inElements) app.linkbridge.ui.ExitLabels.BACK else app.linkbridge.ui.ExitLabels.EXIT,
+            )
+            Text(stringResource(R.string.web_title), style = MaterialTheme.typography.headlineSmall, maxLines = 2, modifier = Modifier.weight(1f))
         }
         val linked = !notSupported && WebControlClient.direct(device)
         val okReply = reply?.takeIf { it.status != "no_link" && it.status != "no_answer" && it.status != "send_failed" }
