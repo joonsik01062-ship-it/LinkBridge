@@ -14,7 +14,7 @@ jobs:
           - os: macos-latest   # Apple Silicon
             bundles: app,dmg
           - os: windows-latest
-            bundles: msi,nsis
+            bundles: nsis
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4.2.2
@@ -71,6 +71,21 @@ jobs:
           cargo check -p linkbridge-desktop --features dev-tools
         working-directory: desktop
       # 코드 서명 키는 쓰지 않는다. 맥은 ad-hoc 서명("-", tauri.conf.json의 signingIdentity)만 한다(Apple Silicon은 서명이 없으면 실행 거부).
+      # 빌드마다 버전을 올린다(0.1.<실행 번호>). 설치기가 새 버전으로 알아보고, 창 제목에서 눈으로 확인할 수 있다.
+      - name: set build version
+        shell: bash
+        run: |
+          node -e '
+          const fs = require("fs");
+          const v = "0.1." + process.env.GITHUB_RUN_NUMBER;
+          const c = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+          c.version = v;
+          c.app.windows[0].title = "LinkBridge " + v;
+          fs.writeFileSync("src-tauri/tauri.conf.json", JSON.stringify(c, null, 2));
+          console.log("version " + v);
+          '
+        working-directory: desktop
+      # Windows는 NSIS(.exe)만 낸다: MSI는 설치 위치가 달라(Program Files) 둘을 섞으면 앱이 두 벌 깔린다.
       - name: Tauri build (ad-hoc signed on macOS, no notarization)
         run: npx --yes @tauri-apps/cli@2.13.0 build --bundles ${{ matrix.bundles }}
         working-directory: desktop
@@ -100,7 +115,6 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          cp target/release/bundle/msi/*.msi out/
           cp target/release/bundle/nsis/*.exe out/
         working-directory: desktop
       # 산출물 SHA-256 체크섬(내려받은 파일이 그대로인지 확인하는 용도; 서명이 아니다).
