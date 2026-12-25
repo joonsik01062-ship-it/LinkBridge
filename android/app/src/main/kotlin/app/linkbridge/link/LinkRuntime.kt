@@ -164,6 +164,7 @@ object LinkRuntime {
         startFailure = null
         startBlocked = false
         applyHints(e)
+        if (openedAt != 0L && android.os.SystemClock.elapsedRealtime() - openedAt < 15_000) e.manager.connectNowOnce()
     }
 
     /** 목록에 이미 있는 기기의 주소 힌트만 넣고 지운다(아직 목록에 없으면 다음 [applyHints]까지 남긴다). */
@@ -255,6 +256,14 @@ object LinkRuntime {
     fun reconnect(deviceId: String) { ops.execute { engine?.manager?.reconnectNow(deviceId) } }
 
     fun retryNow(deviceId: String) { ops.execute { engine?.manager?.retryNow(deviceId) } }
+
+    @Volatile private var openedAt = 0L
+
+    /** 사용자가 앱을 앞으로 가져왔다: 끊겨 있는 기기에 한 번 바로 건다. 엔진이 아직 시작 중이면 시작하자마자 건다. */
+    fun appOpened() {
+        openedAt = android.os.SystemClock.elapsedRealtime()
+        ops.execute { engine?.manager?.connectNowOnce() }
+    }
 
     /** 등록(페어링) 직후 알게 된 상대 주소(host:port)를 연결 후보로 넣는다. mDNS를 기다리지 않고 바로 걸어 본다. */
     fun hintAddress(deviceId: String, host: String, port: Int) {
@@ -466,6 +475,7 @@ object LinkRuntime {
                 clock = LinkClock { android.os.SystemClock.elapsedRealtime() },
                 // 화면이 꺼졌거나 Doze면 PING 간격을 늘린다(규격: 60초 이상). 화면이 켜져 있으면 15초/45초.
                 pingPolicy = { if (pm.isInteractive && !pm.isDeviceIdleMode) PingPolicy.ACTIVE else PingPolicy.IDLE },
+                eagerOnDiscovery = true,
             )
             val srv = LinkServer(identity, store, store, manager).also { server = it }
             nsd = NsdLink(

@@ -390,6 +390,8 @@ impl Inner {
         // 2) 가장자리 넘김 대기.
         let mut det = EdgeDetector::new(t.dwell_ms);
         let mut next_beat = 0u64;
+        // 가장자리에 닿아 있는 동안(머무름 시간)부터 빠른 읽기를 켜 둔다: 넘긴 첫 입력부터 안 늦게, 평소에는 노트북이 쉬게.
+        let mut fast = false;
         loop {
             let now = self.now();
             if s.stop.load(Ordering::SeqCst) {
@@ -407,6 +409,10 @@ impl Inner {
                 .os
                 .cursor_pos()
                 .and_then(|c| edge_hit(s.side, self.os.bounds(), c));
+            if hit.is_some() != fast {
+                fast = hit.is_some();
+                self.sink.set_input_fast(fast);
+            }
             if let Some(pos) = det.update(now, hit) {
                 match self.grabbing(&s, pos, &mut det) {
                     Exit::Armed => {}
@@ -414,6 +420,8 @@ impl Inner {
                 }
                 self.set_phase(&s, PH_ARMED);
                 next_beat = 0;
+                fast = false;
+                self.sink.set_input_fast(false);
             }
             std::thread::sleep(Duration::from_millis(t.poll_ms));
         }
@@ -448,6 +456,7 @@ impl Inner {
             }
         };
         self.set_phase(s, PH_GRABBING);
+        self.sink.set_input_fast(true);
         self.say(&format!(
             "폰을 조작하는 중이에요. 노트북으로 돌아오기: {}",
             self.chord.label()
@@ -668,6 +677,7 @@ impl Inner {
             }
         };
         s.stop.store(true, Ordering::SeqCst);
+        self.sink.set_input_fast(false);
         if !s.peer_stop.load(Ordering::SeqCst) {
             self.send(s, MsgType::UniStop, json!({"reason": reason}));
         }

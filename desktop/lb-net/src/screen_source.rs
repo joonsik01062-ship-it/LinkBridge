@@ -14,7 +14,7 @@ use lb_core::message::Message;
 use lb_core::util::{uuid_to_bytes, uuid_to_string};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
@@ -154,6 +154,8 @@ pub trait Sink: Send + Sync {
     fn send_data(&self, device_id: &str, body: Vec<u8>) -> bool;
     /// 화면 공유 중 연결 스레드를 짧게 읽게 한다.
     fn set_fast(&self, on: bool);
+    /// 통합 입력 중 연결 스레드를 짧게 읽게 한다([`Sink::set_fast`]와 따로 세어, 화면 세션이 끝나도 꺼지지 않는다).
+    fn set_input_fast(&self, _on: bool) {}
     /// 아직 못 나간 영상 장 수(밀리면 화질을 낮춰 지연이 쌓이지 않게 한다). 모르면 0.
     fn backlog(&self) -> usize {
         0
@@ -338,6 +340,17 @@ pub struct ScreenSourceService {
     diag: Mutex<Diag>,
     /// 지금(또는 막 멈춘) 캡처 스레드.
     capture: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// 화면을 여는 시작 요청을 처리하는 스레드([`ScreenSourceService::start_in_background`]). 없으면 부른 스레드에서 한다.
+    starter: OnceLock<mpsc::Sender<StartJob>>,
+    /// 준비 중인 시작을 취소하는 표시: 노트북 쪽 종료 횟수, 폰이 (아직 없는 세션에) 정지를 보낸 마지막 세션 번호.
+    stop_gen: AtomicU64,
+    stop_early: Mutex<Option<[u8; 16]>>,
+}
+
+struct StartJob {
+    device: String,
+    request: Value,
+    stop_gen: u64,
 }
 
 impl ScreenSourceService {
@@ -349,7 +362,48 @@ impl ScreenSourceService {
             cur: Mutex::new(None),
             diag: Mutex::new(Diag::default()),
             capture: Mutex::new(None),
+            starter: OnceLock::new(),
+            stop_gen: AtomicU64::new(0),
+            stop_early: Mutex::new(None),
         })
+    }
+
+    /// 화면을 여는 시작(옛 캡처 기다리기·캡처 열기·인코더 시험, 최대 1.5초 넘게)을 전용 스레드에서 한다:
+    /// 부른 연결 스레드가 그동안 입력·핑·송신을 멈추지 않게. 영상 없는 세션은 가벼워 그대로 바로 한다.
+    pub fn start_in_background(self: &Arc<Self>) {
+        let (tx, rx) = mpsc::channel::<StartJob>();
+        if self.starter.set(tx).is_err() {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("lb-screen-start".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let Some(me) = me.upgrade() else { break };
+                    // 연결 스레드가 수락 답장을 바로 내보내게 먼저 빠른 읽기를 켠다.
+                    me.sink.set_fast(true);
+                    me.start(&job.device, &job.request, job.stop_gen);
+                    if lock(&me.cur).is_none() {
+                        me.sink.set_fast(false);
+                    }
+                }
+            });
+    }
+
+    fn request_start(self: &Arc<Self>, device: &str, v: &Value) {
+        let stop_gen = self.stop_gen.load(Ordering::SeqCst);
+        let video = v.get("video").and_then(Value::as_bool).unwrap_or(true);
+        match self.starter.get().filter(|_| video) {
+            Some(tx) => {
+                let _ = tx.send(StartJob {
+                    device: device.to_string(),
+                    request: v.clone(),
+                    stop_gen,
+                });
+            }
+            None => self.start(device, v, stop_gen),
+        }
     }
 
     /// 화면 보내기·조작 받기 상태 두 줄(개인 정보 없음: 수와 시각만).
@@ -414,6 +468,7 @@ impl ScreenSourceService {
 
     /// 사용자(트레이·창의 종료 버튼)나 끄기 스위치로 세션을 끝낸다. 폰에 `SCREEN_STOP`을 보낸다.
     pub fn stop_current(&self, reason: &str) {
+        self.stop_gen.fetch_add(1, Ordering::SeqCst);
         let taken = lock(&self.cur).take();
         if let Some(s) = taken {
             s.stop.store(true, Ordering::Relaxed);
@@ -471,7 +526,7 @@ impl ScreenSourceService {
         );
     }
 
-    fn start(self: &Arc<Self>, device: &str, v: &Value) {
+    fn start(self: &Arc<Self>, device: &str, v: &Value, stop_gen: u64) {
         let sid_s = v
             .get("session_id")
             .and_then(Value::as_str)
@@ -539,6 +594,8 @@ impl ScreenSourceService {
             drop(g);
             return self.reject(device, &sid_s, "busy");
         }
+        // 화면을 여는 동안에는 `cur`를 잡지 않는다(입력·수신확인이 이 잠금을 쓴다).
+        drop(g);
         // 영상 없이 조작만 받는 세션(핸드폰 마우스): 화면을 캡처하지 않는다.
         let video = v.get("video").and_then(Value::as_bool).unwrap_or(true);
         let opened = if video {
@@ -546,7 +603,6 @@ impl ScreenSourceService {
             match self.backend.open() {
                 Ok(x) => Some(x),
                 Err(_) => {
-                    drop(g);
                     return self.reject(device, &sid_s, "unsupported");
                 }
             }
@@ -593,6 +649,21 @@ impl ScreenSourceService {
         let touched = Arc::new(AtomicU64::new(0));
         let in_ack = Arc::new(AtomicU64::new(0));
         let poke = Arc::new(AtomicU64::new(0));
+        let connected = self.sink.connected(device);
+        let mut g = lock(&self.cur);
+        // 여는 동안 생긴 일: 폰이 정지를 보냈거나 끊겼으면 조용히, 노트북에서 껐으면 거절로 알린다.
+        if *lock(&self.stop_early) == Some(id) || !connected {
+            return;
+        }
+        if !self.enabled.load(Ordering::Relaxed) || self.stop_gen.load(Ordering::SeqCst) != stop_gen
+        {
+            drop(g);
+            return self.reject(device, &sid_s, "disabled");
+        }
+        if g.is_some() {
+            drop(g);
+            return self.reject(device, &sid_s, "busy");
+        }
         *g = Some(Session {
             id,
             device_id: device.to_string(),
@@ -1430,6 +1501,9 @@ impl FrameHandler for ScreenSourceService {
                         drop(g);
                         self.backend.release_all();
                         self.sink.set_fast(false);
+                    } else {
+                        // 아직 여는 중인 세션의 정지일 수 있다.
+                        *lock(&self.stop_early) = Some(id);
                     }
                 }
                 true
@@ -1533,7 +1607,7 @@ impl FrameHandler for ScreenSourceHandler {
     fn on_frame(&self, device_id: &str, t: MsgType, f: Flags, rid: u64, m: &Message) -> bool {
         if t == MsgType::ScreenStartRequest {
             if let Message::Other(_, v) = m {
-                self.0.start(device_id, v);
+                self.0.request_start(device_id, v);
             }
             return true;
         }
@@ -1585,7 +1659,7 @@ mod tests {
             if let Some(svc) = svc {
                 svc.stop_current("test");
                 if let Some(svc2) = lock(&self.restart_in_inject).take() {
-                    svc2.start(
+                    svc2.request_start(
                         DEV,
                         &json!({"session_id": "1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22", "control": true, "video": false}),
                     );
@@ -1682,6 +1756,48 @@ mod tests {
     }
     fn start_req(control: bool) -> Value {
         json!({"session_id": SID, "max_width": 1280, "max_height": 720, "max_fps": 30, "codecs": ["h264", "mjpeg"], "control": control})
+    }
+
+    /// 화면 열기가 느려도 배경 시작이면 부른(연결) 스레드는 바로 돌아오고, 여는 중에 온 정지는 세션을 만들지 않는다.
+    #[test]
+    fn background_start_does_not_block_the_caller_and_honors_an_early_stop() {
+        struct SlowOpen;
+        impl Backend for SlowOpen {
+            fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+                std::thread::sleep(Duration::from_millis(1500));
+                Ok((Box::new(FakeGrab(Arc::new(Mutex::new(0)))), 1))
+            }
+            fn inject(&self, _ev: &Value) {}
+            fn can_inject(&self) -> bool {
+                true
+            }
+        }
+        let s = Arc::new(FakeSink::default());
+        let svc = ScreenSourceService::new(Arc::new(SlowOpen), s.clone(), true);
+        svc.start_in_background();
+        let h = ScreenSourceHandler(svc);
+        let accepted = |s: &FakeSink| {
+            lock(&s.ctl)
+                .iter()
+                .any(|(t, _)| *t == MsgType::ScreenStartAccept)
+        };
+        let at = Instant::now();
+        send(&h, MsgType::ScreenStartRequest, start_req(true));
+        assert!(
+            at.elapsed() < Duration::from_millis(1000),
+            "{:?}",
+            at.elapsed()
+        );
+        send(&h, MsgType::ScreenStop, json!({"session_id": SID}));
+        std::thread::sleep(Duration::from_millis(2200));
+        assert!(!accepted(&s) && !h.0.view().active);
+        assert_eq!(lock(&s.fast).last(), Some(&false));
+        // 정지가 없으면 평소대로 열린다.
+        let mut req = start_req(true);
+        req["session_id"] = json!("1c7d2f1f-9b4c-4b63-8e1f-4d2a6b8e3c22");
+        send(&h, MsgType::ScreenStartRequest, req);
+        wait(|| accepted(&s) && h.0.view().active);
+        h.0.stop_current("user");
     }
 
     #[test]

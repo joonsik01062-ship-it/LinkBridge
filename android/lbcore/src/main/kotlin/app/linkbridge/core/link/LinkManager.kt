@@ -98,6 +98,8 @@ class LinkManager(
     private val workers: Executor = Executors.newCachedThreadPool { r -> Thread(r, "lb-link").apply { isDaemon = true } },
     /** 두 연결이 사실상 동시에 생겼다고 보는 시간(4.6-5 동시 연결 규칙). */
     private val duplicateWindowMs: Long = 10_000,
+    /** 참이면 상대를 새로 발견했을 때 [dialRule]의 유예를 건너뛰고 한 번 바로 건다(동시에 걸리면 4.6-5 규칙이 하나만 남긴다). */
+    private val eagerOnDiscovery: Boolean = false,
 ) {
     private class Ctl(var device: PairedDevice) {
         val cands = ArrayList<Endpoint>()
@@ -107,6 +109,8 @@ class LinkManager(
         var dialing = false
         var userReconnect = false // [다시 연결]을 눌렀다: 이번 끊김은 백오프 없이 바로 다시 건다
         var failures = 0
+        var eager = false // 다음 한 번은 [dialRule]을 묻지 않고 건다
+        var discoveryEagerSpent = false // 발견으로 바로 거는 것은 한 번만(연결이 성립하거나 네트워크가 바뀌면 다시)
         var nextAttemptAt = 0L
         var waitingSince: Long? = null
         var establishedAt = 0L
@@ -235,6 +239,21 @@ class LinkManager(
     }
 
     /**
+     * 사용자가 앱을 열었다: 연결이 없는 기기마다 누가 먼저 거는지와 상관없이 백오프 없이 **한 번** 바로 건다.
+     * 주소를 아직 모르면 알게 되는 즉시 건다.
+     */
+    fun connectNowOnce() {
+        synchronized(lock) {
+            val now = clock.nowMs()
+            for (c in ctls.values) {
+                if (c.session != null || c.dialing || c.live.isNotEmpty()) continue
+                c.failures = 0; c.nextAttemptAt = now; c.eager = true
+            }
+        }
+        tick()
+    }
+
+    /**
      * [다시 연결]: 지금 열린 연결을 닫고(BYE) 백오프 없이 바로 다시 건다. 사용자가 눌렀을 때만 부른다. 연결이 없으면 [retryNow]와 같다.
      * (노트북 쪽 허용 스위치를 켠 뒤 폰이 새 허용 상태를 다시 받아야 할 때 쓴다.)
      */
@@ -297,7 +316,10 @@ class LinkManager(
             }
             if (c != null) {
                 if (c.addCandidate(ep)) {
-                    if (c.session == null) { c.nextAttemptAt = clock.nowMs(); if (c.waitingSince == null) c.waitingSince = clock.nowMs() }
+                    if (c.session == null) {
+                        c.nextAttemptAt = clock.nowMs(); if (c.waitingSince == null) c.waitingSince = clock.nowMs()
+                        if (eagerOnDiscovery && !c.discoveryEagerSpent) { c.eager = true; c.discoveryEagerSpent = true }
+                    }
                     changed = true
                 }
             }
@@ -324,7 +346,7 @@ class LinkManager(
             toClose = ctls.values.flatMap { it.live } + pendings.values.mapNotNull { it.live }
             val now = clock.nowMs()
             for (c in ctls.values) {
-                c.session = null; c.cands.clear(); c.lastGood = null; c.failures = 0; c.nextAttemptAt = now; c.waitingSince = now
+                c.session = null; c.cands.clear(); c.lastGood = null; c.failures = 0; c.discoveryEagerSpent = false; c.nextAttemptAt = now; c.waitingSince = now
             }
             for (p in pendings.values) { p.cands.clear(); p.live = null; p.failures = 0; p.nextAttemptAt = now }
         }
@@ -361,7 +383,8 @@ class LinkManager(
                 if (c.dialing || c.live.isNotEmpty()) continue
                 val since = c.waitingSince ?: now.also { c.waitingSince = it }
                 if (now < c.nextAttemptAt) continue
-                if (!dialRule.shouldDial(deviceId, c.device.deviceId, now - since)) continue
+                if (!c.eager && !dialRule.shouldDial(deviceId, c.device.deviceId, now - since)) continue
+                c.eager = false
                 c.dialing = true
                 jobs += Job(c, null, c.cands.toList(), c.device)
             }
@@ -646,6 +669,7 @@ class LinkManager(
                 }
                 if (loser == null) {
                     c.session = session
+                    c.eager = false; c.discoveryEagerSpent = false
                     c.establishedAt = now
                     c.establishedWall = wallClock()
                     c.peerAppVersion = info.appVersion

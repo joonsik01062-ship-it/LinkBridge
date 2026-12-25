@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import app.linkbridge.link.LinkRuntime
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -14,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 object AppVisibility {
     @Volatile var visible = true; private set
     private var started = 0
+    private var shownOnce = false
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val hideCheck = Runnable {
@@ -25,7 +27,13 @@ object AppVisibility {
 
     fun install(app: Application) {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityStarted(activity: Activity) { started++; main.removeCallbacks(hideCheck); visible = true }
+            override fun onActivityStarted(activity: Activity) {
+                // 처음 뜨거나 뒤에 있다가 앞으로 온 때(화면 사이 이동·회전은 아니다).
+                val opened = !shownOnce || !visible
+                shownOnce = true
+                started++; main.removeCallbacks(hideCheck); visible = true
+                if (opened) runCatching { LinkRuntime.appOpened() }
+            }
             override fun onActivityStopped(activity: Activity) { started--; if (started <= 0) main.postDelayed(hideCheck, 700) }
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
             override fun onActivityResumed(activity: Activity) {}

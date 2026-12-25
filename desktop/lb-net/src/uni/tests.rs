@@ -143,16 +143,35 @@ impl UniOs for FakeOs {
     }
 }
 
+/// 기본 시험 시간: 만료류(허용 대기·신호 끊김·다시 넘김 대기)는 부하가 커도 저절로 일어나지 않게 아주 길게 둔다.
+/// 만료 자체를 보는 시험만 [`silent`]·[`unanswered`]를 쓴다.
 fn fast() -> UniTiming {
     UniTiming {
-        accept_wait_ms: 600,
+        accept_wait_ms: 60_000,
         beat_ms: 20,
-        dead_ms: 300,
-        renew_stale_ms: 150,
+        dead_ms: 60_000,
+        renew_stale_ms: 60_000,
         dwell_ms: 40,
         poll_ms: 2,
-        cooldown_ms: 100,
+        cooldown_ms: 60_000,
         frame_ms: 2,
+    }
+}
+
+/// 폰 신호 끊김을 보는 시험: 넘기기까지(수십 ms) 여유가 충분한 만료 시간.
+fn silent() -> UniTiming {
+    UniTiming {
+        renew_stale_ms: 2_000,
+        dead_ms: 2_500,
+        ..fast()
+    }
+}
+
+/// 폰이 허용에 답하지 않는 시험.
+fn unanswered() -> UniTiming {
+    UniTiming {
+        accept_wait_ms: 100,
+        ..fast()
     }
 }
 
@@ -165,13 +184,17 @@ struct Rig {
 }
 
 fn rig(enabled: bool) -> Rig {
+    rig_with(enabled, fast())
+}
+
+fn rig_with(enabled: bool, timing: UniTiming) -> Rig {
     let sink = Arc::new(FakeSink::default());
     let os = FakeOs::new();
     let svc = Arc::new(UniService::with_timing(
         sink.clone(),
         os.clone(),
         enabled,
-        fast(),
+        timing,
     ));
     Rig { svc, sink, os }
 }
@@ -288,7 +311,7 @@ fn phone_denial_ends_session_with_reason_and_never_grabs() {
 
 #[test]
 fn no_answer_times_out_and_stops() {
-    let r = rig(true);
+    let r = rig_with(true, unanswered());
     r.svc.start(DEV, Side::Right).unwrap();
     assert!(wait(|| r.phase() == "idle"));
     assert!(r.svc.view().message.contains("응답하지"));
@@ -380,7 +403,7 @@ fn edge_dwell_grabs_sends_focus_and_forwards_inputs_then_phone_returns() {
 
 #[test]
 fn phone_silence_releases_grab_quickly_and_stops_session() {
-    let r = rig(true);
+    let r = rig_with(true, silent());
     r.svc.start(DEV, Side::Right).unwrap();
     r.accept();
     let beat = r.keep_beating();
@@ -402,7 +425,7 @@ fn phone_silence_releases_grab_quickly_and_stops_session() {
 #[test]
 fn lease_renewal_stops_when_beats_stop_even_if_session_thread_is_alive() {
     // 갱신 스레드는 세션 스레드와 따로 폰의 마지막 신호만 본다.
-    let r = rig(true);
+    let r = rig_with(true, silent());
     r.svc.start(DEV, Side::Right).unwrap();
     r.accept();
     let beat = r.keep_beating();
@@ -410,7 +433,7 @@ fn lease_renewal_stops_when_beats_stop_even_if_session_thread_is_alive() {
     go_to_edge(&r);
     assert!(wait(|| r.phase() == "grabbing"));
     beat.store(true, Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(250));
+    std::thread::sleep(Duration::from_millis(2_300));
     let a = r.os.renews.load(Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(250));
     let b = r.os.renews.load(Ordering::SeqCst);
@@ -497,13 +520,12 @@ fn phone_password_field_blocks_keys_but_not_mouse() {
         repeat: false,
     });
     r.os.push(GrabEvent::MouseRel { dx: 1, dy: 1 });
-    // 느린 실행기(맥)에서는 마우스 이벤트가 늦게 오므로 도착할 때까지 기다린 뒤 검사한다.
+    // 키를 마우스보다 먼저 넣었으므로, 마우스가 도착했으면 키는 이미 처리(버림)됐다.
     assert!(wait(|| r
         .sink
         .input_events()
         .iter()
         .any(|e| e["k"] == "rel")));
-    std::thread::sleep(Duration::from_millis(100));
     let ev = r.sink.input_events();
     assert!(
         ev.iter().all(|e| e["k"] != "key"),
@@ -591,7 +613,7 @@ fn badge_opens_at_start_and_always_closes_on_every_exit() {
     assert!(wait(|| r.phase() == "idle"));
     assert!(!badge_open(&r));
     // 응답 없음(시간 초과)
-    let r = rig(true);
+    let r = rig_with(true, unanswered());
     r.svc.start(DEV, Side::Right).unwrap();
     assert!(wait(|| r.phase() == "idle"));
     assert!(!badge_open(&r));
@@ -614,7 +636,7 @@ fn badge_opens_at_start_and_always_closes_on_every_exit() {
 #[test]
 fn badge_shows_grabbing_and_closes_on_emergency_silence_and_switch_off() {
     for how in ["emergency", "silence", "switch", "user"] {
-        let r = rig(true);
+        let r = rig_with(true, if how == "silence" { silent() } else { fast() });
         r.svc.start(DEV, Side::Right).unwrap();
         r.accept();
         let beat = r.keep_beating();
@@ -666,7 +688,7 @@ fn dropping_the_service_closes_badge_and_stops_the_session() {
 #[test]
 fn held_left_button_and_nav_keys_are_released_on_every_end() {
     for how in ["emergency", "silence", "switch"] {
-        let r = rig(true);
+        let r = rig_with(true, if how == "silence" { silent() } else { fast() });
         r.svc.start(DEV, Side::Right).unwrap();
         r.accept();
         let beat = r.keep_beating();

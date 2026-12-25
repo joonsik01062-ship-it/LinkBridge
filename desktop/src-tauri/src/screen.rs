@@ -68,6 +68,11 @@ impl Sink for EngineSink {
             e.set_fast_poll(on);
         }
     }
+    fn set_input_fast(&self, on: bool) {
+        if let Some(e) = self.0.try_state::<PairApp>().and_then(|p| p.link.engine()) {
+            e.set_input_fast(on);
+        }
+    }
     fn backlog(&self) -> usize {
         self.0
             .try_state::<PairApp>()
@@ -770,6 +775,8 @@ pub fn new_service(handle: AppHandle, enabled: bool, confine: bool) -> Arc<Scree
     let _ = INPUT_QUEUE.set(queued.clone());
     let watch_app = handle.clone();
     let svc = ScreenSourceService::new(queued, Arc::new(EngineSink(handle)), enabled);
+    // 화면 열기(최대 1.5초 넘게)가 폰 연결 스레드의 입력·핑·송신을 멈추지 않게.
+    svc.start_in_background();
     // 폰과 연결이 끊겼는데 세션이 남아 다음 시작이 '사용 중'으로 막히거나 버튼이 눌린 채 남는 일을 막는다(창이 숨겨져 있어도 도는 스레드).
     let weak = Arc::downgrade(&svc);
     let _ = std::thread::Builder::new()

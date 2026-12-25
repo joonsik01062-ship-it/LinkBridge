@@ -1047,6 +1047,47 @@ fn input_is_served_while_a_big_video_frame_is_being_written() {
     assert_eq!(p, big);
 }
 
+/// 노트북이 폰으로 보내는 제어 메시지(통합 입력)는 빠른 읽기를 켜면 읽기 대기 조각(100ms)에 묶이지 않는다.
+#[test]
+fn input_fast_sends_laptop_messages_without_waiting_for_the_read_slice() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let mut w = connected(&env, &phone);
+    let mut median = |on: bool| {
+        env.engine.set_input_fast(on);
+        std::thread::sleep(Duration::from_millis(250));
+        let mut ms: Vec<f64> = (0..60u64)
+            .map(|i| {
+                std::thread::sleep(Duration::from_millis(3 + (i * 37) % 101));
+                let at = Instant::now();
+                env.engine
+                    .send(
+                        &phone.id_str,
+                        MsgType::InputEvent,
+                        Message::Other(MsgType::InputEvent, serde_json::json!({"n": i})),
+                    )
+                    .unwrap();
+                w.recv_until(
+                    5,
+                    |m| matches!(m, Message::Other(MsgType::InputEvent, v) if v["n"] == i),
+                )
+                .unwrap();
+                at.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "input_fast={on}: p50 {:.1}ms p95 {:.1}ms max {:.1}ms",
+            ms[30], ms[57], ms[59]
+        );
+        ms[30]
+    };
+    let slow = median(false);
+    let fast = median(true);
+    assert!(fast < slow * 0.6, "p50 {slow:.1} -> {fast:.1}ms");
+}
+
 /// 페이지 넘기기: 직접 연결로 도착한 PAGE_HANDOFF가 서비스까지 가고, 신뢰 사이트는 열리고(가짜 브라우저),
 /// ACK는 같은 연결로 폰에 돌아간다. 쓰레기 본문은 연결을 끊지 않는다.
 #[test]
