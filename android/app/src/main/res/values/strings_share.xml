@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_pad">핸드폰 마우스</string>
+    <string name="shortcut_screen">노트북 화면</string>
+    <string name="shortcut_send">파일 보내기</string>
+</resources>

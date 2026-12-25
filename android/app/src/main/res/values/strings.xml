@@ -205,10 +205,8 @@
     <string name="battery_failed">시스템 설정을 열지 못했어요. 폰 설정에서 직접 찾아 주세요.</string>
 
     <!-- 웹 페이지 넘기기(폰→노트북): 공유 메뉴·전송 탭·설정 -->
-    <string name="share_target_label">노트북에서 열기 (LinkBridge)</string>
+    <string name="share_target_label">노트북으로 보내기 (LinkBridge)</string>
     <string name="share_no_url">주소가 없어요</string>
-    <string name="share_sending">노트북으로 보내는 중이에요</string>
-    <string name="share_pick_title">어느 노트북으로 보낼까요?</string>
     <string name="share_via_internet">%1$s (인터넷으로)</string>
     <string name="handoff_opened">노트북에서 열었어요</string>
     <string name="handoff_moved_card">노트북으로 넘어갔어요. 이 칸은 비웠어요.</string>
@@ -223,7 +221,6 @@
     <string name="handoff_reason_bad_url">노트북이 주소를 읽지 못했어요</string>
     <string name="handoff_sent_no_ack">보냈어요. 노트북이 열었는지는 확인하지 못했어요. 노트북이 켜지면 열릴 수 있어요</string>
     <string name="handoff_connecting">노트북과 연결하는 중이에요(최대 약 15초). 잠시 뒤 다시 보내 주세요</string>
-    <string name="share_connecting_wait">연결하는 중이에요. 연결되면 바로 보낼게요</string>
     <string name="handoff_connect_timeout">연결하지 못했어요. 노트북에서 LinkBridge가 켜져 있는지 확인해 주세요</string>
     <string name="handoff_no_peers">먼저 노트북을 등록해 주세요</string>
     <string name="handoff_not_connected">노트북과 연결되어 있지 않아요</string>

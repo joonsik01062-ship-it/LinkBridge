@@ -40,7 +40,10 @@ object BigFiles {
     @Volatile private var downCancel = false
     private var lastUp: UpArgs? = null
 
-    private class UpArgs(val deviceId: String, val uri: Uri, val name: String, val size: Long, val xfer: String)
+    /** 한 파일이 끝났을 때 한 번 알림: [status]는 `ok`·`cancelled`·`no_answer`·`disabled`·`failed` 등. 어느 스레드인지는 정해져 있지 않다. */
+    fun interface Done { fun done(ok: Boolean, status: String, message: String) }
+
+    private class UpArgs(val deviceId: String, val uri: Uri, val name: String, val size: Long, val xfer: String, val onDone: Done? = null)
 
     fun cancelUpload() { upCancel = true }
     fun cancelDownload() { downCancel = true }
@@ -59,15 +62,16 @@ object BigFiles {
     }
 
     /** 노트북이 `quick_big`을 광고할 때만 쓴다(아니면 안내). 같은 파일을 다시 고르면 같은 번호라 이어 보내진다. */
-    fun startUpload(ctx: Context, deviceId: String, uri: Uri, name: String, size: Long, stamp: Long) {
-        if (up?.running == true) { up = Progress(name, 0, size, true, "다른 파일을 보내는 중이에요."); return }
+    fun startUpload(ctx: Context, deviceId: String, uri: Uri, name: String, size: Long, stamp: Long, onDone: Done? = null) {
+        if (up?.running == true) { up = Progress(name, 0, size, true, "다른 파일을 보내는 중이에요."); onDone?.done(false, "busy", "다른 파일을 보내는 중이에요."); return }
         val p = BigTransfer.problem(name, size)
-        if (p != null) { up = Progress(name, 0, size, false, p); return }
+        if (p != null) { up = Progress(name, 0, size, false, p); onDone?.done(false, "invalid", p); return }
         if (!FinClient.supports(deviceId, BigTransfer.FEATURE)) {
             up = Progress(name, 0, size, false, "노트북 앱이 큰 파일을 아직 못 받아요(앱을 최신으로 바꿔 주세요). 20 MB 이하만 예전 방식으로 보낼 수 있어요.")
+            onDone?.done(false, "unsupported", "노트북 앱이 큰 파일을 아직 못 받아요(앱을 최신으로 바꿔 주세요).")
             return
         }
-        runUpload(ctx.applicationContext, UpArgs(deviceId, uri, name, size, BigTransfer.xferId(name, size, stamp, uri.toString())))
+        runUpload(ctx.applicationContext, UpArgs(deviceId, uri, name, size, BigTransfer.xferId(name, size, stamp, uri.toString()), onDone))
     }
 
     fun resumeUpload(ctx: Context) { lastUp?.let { if (up?.running != true) runUpload(ctx.applicationContext, it) } }
@@ -79,7 +83,7 @@ object BigFiles {
         val rate = TransferRate()
         io.execute {
             val pfd = runCatching { app.contentResolver.openFileDescriptor(a.uri, "r") }.getOrNull()
-            if (pfd == null) { up = Progress(a.name, 0, a.size, false, "파일을 열지 못했어요."); return@execute }
+            if (pfd == null) { up = Progress(a.name, 0, a.size, false, "파일을 열지 못했어요."); a.onDone?.done(false, "failed", "파일을 열지 못했어요."); return@execute }
             // 읽는 중 파일이 사라지거나 되감기가 안 되는 저장소면 예외가 난다: 앱이 꺼지지 않게 문구로 알린다.
             runCatching { pfd.use {
                 val ch = java.io.FileInputStream(it.fileDescriptor).channel
@@ -95,13 +99,19 @@ object BigFiles {
                     progress = { d, t -> rate.add(android.os.SystemClock.elapsedRealtime(), d); up = Progress(a.name, d, t, true, null, rate = rate.describe(d, t)) },
                     cancelled = { upCancel },
                 )
-                up = when {
+                val end = when {
                     r.ok -> Progress(a.name, a.size, a.size, false, "노트북에 보냈어요(다운로드\\LinkBridge/${r.savedAs ?: a.name}).")
                     r.status == "cancelled" -> Progress(a.name, 0, a.size, false, "취소했어요.")
                     r.status == "no_answer" -> Progress(a.name, up?.done ?: 0, a.size, false, "연결이 끊겼어요. [이어 보내기]를 누르면 받은 곳부터 이어 가요.", resumable = true)
                     else -> Progress(a.name, 0, a.size, false, r.message ?: QuickMessages.easy(r.status))
                 }
-            } }.onFailure { up = Progress(a.name, 0, a.size, false, "파일을 읽지 못해 보내기를 멈췄어요. 파일을 다시 골라 주세요.") }
+                up = end
+                a.onDone?.done(r.ok, r.status, end.message.orEmpty())
+            } }.onFailure {
+                val m = "파일을 읽지 못해 보내기를 멈췄어요. 파일을 다시 골라 주세요."
+                up = Progress(a.name, 0, a.size, false, m)
+                a.onDone?.done(false, "failed", m)
+            }
         }
     }
 
