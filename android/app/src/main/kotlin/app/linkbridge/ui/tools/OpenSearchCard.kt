@@ -121,7 +121,7 @@ fun OpenSearchCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubTitle("노트북에서 열기·검색", style = MaterialTheme.typography.titleMedium)
+            HubTitle("주소·검색 보내기", style = MaterialTheme.typography.titleMedium)
             HubDesc("주소나 검색어를 쓰면 노트북 브라우저에 새 탭으로 열려요. 다른 앱에서는 [공유 → LinkBridge]로도 보낼 수 있어요.", style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 value = input, onValueChange = { input = it; error = null; result = null },

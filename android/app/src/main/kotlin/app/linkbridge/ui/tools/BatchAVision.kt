@@ -106,7 +106,7 @@ fun CutoutCard() {
     val target = rememberQuickTarget()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("현실 오려 붙이기", style = MaterialTheme.typography.titleMedium)
+            Text("사진 오려 붙이기", style = MaterialTheme.typography.titleMedium)
             Text("사진 속 물건을 자동으로 찾아 배경을 투명하게 만들어 노트북에 보내요(폰 안의 AI 모델, 인터넷 없음). 잘 안 맞으면 손가락으로 윤곽을 그려 직접 오리거나, 윤곽 안에서만 자동으로 다듬을 수 있어요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { open = true }, modifier = Modifier.minTouch()) { Text("오리기 시작") }
             Text(
@@ -254,7 +254,7 @@ fun ColorPickCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("현실 색 뽑기(사진에서)", style = MaterialTheme.typography.titleMedium)
+            Text("색 뽑기(사진)", style = MaterialTheme.typography.titleMedium)
             Text("사진을 찍거나 고르고 색을 알고 싶은 곳을 누르면 그 둘레 작은 영역의 평균 색을 색 코드로 알려 줘요. 조명에 따라 실제 색과 다르게 찍힐 수 있어요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             PhotoSourceButtons(enabled = !busy, max = 800) { b ->
                 if (b == null) { msg = "사진을 읽지 못했어요." } else { bmp = b; px = b.pixels(); mark = null; color = null; msg = null }

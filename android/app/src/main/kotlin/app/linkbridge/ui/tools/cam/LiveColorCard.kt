@@ -65,7 +65,7 @@ fun LiveColorCard() {
     val start = rememberCameraStarter()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("현실 색 뽑기(카메라)", style = MaterialTheme.typography.titleMedium)
+            Text("색 뽑기(카메라)", style = MaterialTheme.typography.titleMedium)
             Text("카메라를 물건에 대면 가운데 십자 둘레의 평균 색을 #코드와 색 이름으로 실시간 보여 줘요. 누르면 그 자리의 색을 봐요. 조명에 따라 실제와 다르게 찍힐 수 있어요. 사진은 저장하지 않아요.", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = { start { open = true } }, modifier = Modifier.minTouch()) { Text("카메라로 색 뽑기") }
             CameraNotice()

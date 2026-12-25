@@ -185,10 +185,12 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         for ((index, a) in list.withIndex()) {
             val tv = TextView(context).apply {
                 setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 3
-                // 글자가 길면 칸에 맞게 줄여 잘리지 않게 한다.
-                setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP)
-                isClickable = true; isFocusable = true; contentDescription = a.desc; visibility = View.GONE
+                gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 3; includeFontPadding = false
+                // 글자는 11보다 작아지지 않는다. 안 들어가면 글자가 아니라 이름을 줄인다(줄당 5자, 시험이 지킨다).
+                // dp 로 재는 것은 큰 글꼴에서 최소 크기까지 커져 동그라미 밖으로 잘리지 않게 하려는 것이다. 큰 글꼴이면 칸이 허락하는 만큼 16까지 커진다.
+                val maxDp = (13f * resources.configuration.fontScale).toInt().coerceIn(13, 16)
+                setAutoSizeTextTypeUniformWithConfiguration(11, maxDp, 1, TypedValue.COMPLEX_UNIT_DIP)
+                isClickable = true; isFocusable = true; visibility = View.GONE
                 elevation = dp(3f)
                 // 만들 때의 항목을 붙잡지 않는다: refresh 가 items 를 새 것(회색→눌리는 것)으로 바꾸므로 누른 순간의 것을 읽는다.
                 setOnClickListener { RingNav.current(items, index)?.let(::click) }
@@ -237,23 +239,14 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             val a = items[i]; val tv = itemViews[i]
             val on = (a as? DialAction.Toggle)?.checked?.invoke() == true
             val off = a is DialAction.Disabled
-            tv.text = when (a) {
-                is DialAction.Group -> a.label() + " ›"
-                is DialAction.Disabled -> a.label().replace("\n", " ") + "\n" + a.reason
-                else -> a.label()
-            }
+            tv.text = DialModel.tileText(a, on)
             tv.background = when {
                 off -> circle(0xB0424242.toInt(), 0x55FFFFFF)
                 on -> circle(0xF02E7D32.toInt(), 0xFFFFFFFF.toInt())
                 else -> circle(DialModel.kindColor(group?.id ?: a.id), 0x99FFFFFF.toInt())
             }
             tv.setTextColor(if (off) 0xFFBDBDBD.toInt() else Color.WHITE)
-            tv.contentDescription = when (a) {
-                is DialAction.Toggle -> a.desc + if (on) ", 켜짐" else ", 꺼짐"
-                is DialAction.Disabled -> a.desc + ", 지금은 쓸 수 없어요: " + a.reason
-                is DialAction.Group -> a.desc + ", 묶음. 누르면 안쪽 항목이 나와요"
-                else -> a.desc
-            }
+            tv.contentDescription = DialModel.spoken(a, on)
         }
     }
 
@@ -411,7 +404,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             "• 링 아래 [← 나가기] = 이 화면 끝내기.\n" +
             "• › 표시 = 누르면 안에 더 있어요.\n" +
             "• 색: 파랑 = 화면·웹, 보라 = 손짓·기울기·말, 청록 = 소리, 갈색 = 글·복사, 남색 = 마우스, 회색 = 폰·도움말.\n" +
-            "• 초록 = 켜져 있음. 흐린 회색 = 지금은 못 써요(누르면 이유).\n\n" +
+            "• 초록과 ✓ = 켜져 있음. 흐린 회색 = 지금은 못 써요(누르면 이유).\n" +
+            "• 미래 기능은 [손짓·카메라]·[기울기·흔들기]·[말·자동]에 있어요.\n\n" +
             "손동작: 한 번 톡 = 클릭, 두 번 톡 = 더블클릭, 길게 누르기 = 오른쪽 클릭, 한 손가락 끌기 = 옮기기, 두 손가락 위아래 = 스크롤."
 
         /** [className] 화면의 `companion` 에 `intent(Context, String)` 이 있고 매니페스트에 등록돼 있는지(없으면 항목을 숨긴다). */

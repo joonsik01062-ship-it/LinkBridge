@@ -72,13 +72,13 @@
    "code": 2001,
    "name": "ERR_AUTH_FAILED",
    "fatal": true,
-   "user_message": "상대 기기를 확인하지 못했어요. 설정에서 이 기기를 지우고 다시 폰 연결을 해 주세요."
+   "user_message": "상대 기기를 확인하지 못했어요. 설정에서 이 기기를 지우고 다시 등록해 주세요."
   },
   {
    "code": 2002,
    "name": "ERR_NOT_PAIRED",
    "fatal": true,
-   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 폰 연결을 해 주세요."
+   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 등록해 주세요."
   },
   {
    "code": 2003,
@@ -102,13 +102,13 @@
    "code": 2006,
    "name": "ERR_PAIR_TIMEOUT",
    "fatal": true,
-   "user_message": "시간이 지나 폰 연결이 끝났어요. 맥에서 '폰 연결'을 다시 눌러 새로 시작해 주세요."
+   "user_message": "시간이 지나 폰 등록이 끝났어요. 노트북 앱에서 [폰 등록 시작]을 다시 눌러 주세요."
   },
   {
    "code": 2007,
    "name": "ERR_PAIR_NOT_IN_MODE",
    "fatal": true,
-   "user_message": "상대가 아직 폰 연결을 기다리고 있지 않아요. 상대 기기에서 '폰 연결'을 먼저 눌러 주세요."
+   "user_message": "노트북이 아직 폰 등록을 기다리고 있지 않아요. 노트북 앱에서 [폰 등록 시작]을 먼저 눌러 주세요."
   },
   {
    "code": 2008,
@@ -228,13 +228,13 @@
    "code": 4006,
    "name": "ERR_RELAY_KEY_MISSING",
    "fatal": false,
-   "user_message": "인터넷으로 보내는 데 쓸 보안 키가 없어요. 두 기기를 같은 Wi-Fi에서 다시 폰 연결해 주세요."
+   "user_message": "인터넷으로 보내는 데 쓸 보안 키가 없어요. 두 기기를 같은 Wi-Fi에서 다시 등록해 주세요."
   },
   {
    "code": 4007,
    "name": "ERR_PEER_REVOKED",
    "fatal": false,
-   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 폰 연결을 해 주세요."
+   "user_message": "상대가 연결을 해제했어요. 계속 쓰려면 다시 등록해 주세요."
   },
   {
    "code": 5001,

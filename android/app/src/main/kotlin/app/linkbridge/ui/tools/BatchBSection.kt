@@ -242,7 +242,7 @@ private fun DoctorCard() {
     fun check() { findings = ConnectionDoctor.diagnose(readSnapshot(ctx)) }
     // 설정 화면에서 돌아오면 이미 검사한 적이 있을 때 다시 검사한다.
     LifecycleEffect(onResume = { if (findings != null) check() })
-    Section("연결 주치의", "연결이 안 될 때 Wi-Fi·권한·배터리 절약 설정을 검사해 원인을 쉬운 말로 알려 드려요. 설정은 읽기만 하고 바꾸지 않아요. 바꾸려면 설정 화면으로 안내해요.") {
+    Section("연결 문제 찾기", "연결이 안 될 때 Wi-Fi·권한·배터리 절약 설정을 검사해 원인을 쉬운 말로 알려 드려요. 설정은 읽기만 하고 바꾸지 않아요. 바꾸려면 설정 화면으로 안내해요.") {
         Button(onClick = { msg = null; check() }, modifier = Modifier.minTouch()) { Text(if (findings == null) "검사하기" else "다시 검사하기") }
         findings?.forEach { f ->
             Surface(tonalElevation = 2.dp, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
@@ -342,7 +342,7 @@ private fun SpeechCoachCard() {
     DisposableEffect(Unit) { onDispose { runningRef = false; rec?.destroy(); rec = null } }
     LifecycleEffect(onStop = { if (running) { finish() } })
 
-    Section("발표 코치", "목표 시간을 정하고 연습하면 걸린 시간을 재고, 목표 시간이 되면 진동해요. '음성 인식도 쓰기'를 켜면 말 속도와 '음·어' 횟수도 세요(켜지 않으면 시간만 재요).") {
+    Section("발표 연습", "목표 시간을 정하고 연습하면 걸린 시간을 재고, 목표 시간이 되면 진동해요. '음성 인식도 쓰기'를 켜면 말 속도와 '음·어' 횟수도 세요(켜지 않으면 시간만 재요).") {
         Text("목표 시간 ${goalMin.toInt()}분", style = MaterialTheme.typography.bodyMedium)
         Slider(value = goalMin, onValueChange = { goalMin = it.toInt().toFloat(); prefs(ctx).edit().putInt("coach_goal", goalMin.toInt()).apply() }, valueRange = 1f..30f, steps = 28, enabled = !running)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -748,7 +748,7 @@ private fun NoiseCard() {
     }
     LifecycleEffect(onStop = { on = false })
 
-    Section("소음 감지 안내", "마이크로 주변 소리의 '크기 숫자'만 읽어요. 소리를 녹음하거나 저장하거나 보내지 않아요. 시끄러운 상태가 5초 이어지면 자막을 켜 보라고 안내해요(자동으로 켜지 않아요).") {
+    Section("소음 알림", "마이크로 주변 소리의 '크기 숫자'만 읽어요. 소리를 녹음하거나 저장하거나 보내지 않아요. 시끄러운 상태가 5초 이어지면 자막을 켜 보라고 안내해요(자동으로 켜지 않아요).") {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = on, onCheckedChange = { want ->
                 if (!want) { on = false; suggest = false }

@@ -53,7 +53,7 @@ fun LbLogo(size: androidx.compose.ui.unit.Dp = 32.dp) {
 /** 지금 끊어야 하는 세션 이름들(화면 보기·폰 이동·소리 받기). 비어 있으면 기기를 바로 바꿔도 된다. */
 private fun activeSessions(): List<String> = buildList {
     if (ScreenViewer.active) add("노트북 화면 보기")
-    if ((UniInput.ui.phase != UniInput.Phase.IDLE)) add("폰 이동(통합 입력)")
+    if ((UniInput.ui.phase != UniInput.Phase.IDLE)) add("노트북 키보드로 폰 쓰기")
     if (AudioCastPlayer.ui.phase != AudioCastPlayer.Phase.IDLE) add("소리 받기")
 }
 

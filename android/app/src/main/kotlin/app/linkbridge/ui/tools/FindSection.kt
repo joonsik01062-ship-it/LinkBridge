@@ -165,7 +165,7 @@ fun FindCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubTitle("내 자료 찾기·질문", style = MaterialTheme.typography.titleMedium)
+            HubTitle("파일 찾기", style = MaterialTheme.typography.titleMedium)
             HubDesc("노트북에서 고른 폴더만 찾아요. 먼저 노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_TOOLS}] 탭의 [${app.linkbridge.ui.LaptopLabels.FIND}] 스위치를 켜 주세요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요. AI가 아니라 글자가 같은 것을 찾는 방식이라, 뜻이 같아도 다른 낱말이면 못 찾아요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             else if (!supported) Text("이 노트북 앱은 이 기능을 아직 지원하지 않아요. 노트북 앱을 최신으로 바꿔 주세요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -285,10 +285,10 @@ fun SnapCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubTitle("화면 조준해서 가져오기", style = MaterialTheme.typography.titleMedium)
+            HubTitle("노트북 화면 사진 가져오기", style = MaterialTheme.typography.titleMedium)
             HubDesc("노트북의 창 하나(또는 전체 화면)와 그 안의 영역을 골라 원본 사진(PNG)으로 가져와요. 창을 고르면 그 창만 담겨요. 전체 화면·영역은 보이는 그대로라 겹친 다른 창도 같이 찍혀요. Windows 노트북만 되고, 노트북 앱의 [폰이 창·화면 사진을 가져가도록 허용]을 켜야 해요.", style = MaterialTheme.typography.bodyMedium)
             if (peer == null) Text("같은 Wi-Fi로 직접 연결된 노트북이 없어요.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            else if (!supported) Text("이 노트북은 화면 가져오기를 지원하지 않아요(Windows 노트북 앱에서만 돼요).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            else if (!supported) Text("이 노트북은 화면 사진 가져오기를 지원하지 않아요(Windows 노트북 앱에서만 돼요).", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             OutlinedButton(onClick = { list() }, enabled = supported && !busy, modifier = Modifier.minTouch()) { Text("창 목록 받기") }
             FilterChip(selected = target == null, onClick = { target = null }, label = { Text("전체 화면") })
             for (w in windows) FilterChip(selected = target == w.id, onClick = { target = w.id }, label = { Text("${w.title.take(28)} (${w.exe})") })

@@ -47,7 +47,7 @@ fun BatonCard() {
     var next by remember { mutableStateOf("") }
     val fmt = remember { SimpleDateFormat("M월 d일 HH:mm", Locale.KOREA) }
     ToolsBCard(
-        "작업 바통", "자리를 뜨기 전에 [지금 상태 모으기]를 누르면 노트북에 열려 있는 창 제목과 사이트 주소(브라우저 확장이 연결된 경우)를 목록으로 보여 줘요. 한 줄 메모를 붙여 폰에 저장하고, 팀 과제용 인수인계 글로 복사할 수 있어요. AI가 요약하지 않고 목록과 메모만 보여 줘요.",
+        "타임캡슐 · 할 일 목록", "자리를 뜨기 전에 [지금 상태 모으기]를 누르면 노트북에 열려 있는 창 제목과 사이트 주소(브라우저 확장이 연결된 경우)를 목록으로 보여 줘요. 한 줄 메모를 붙여 폰에 저장하고, 팀 과제용 인수인계 글로 복사할 수 있어요. AI가 요약하지 않고 목록과 메모만 보여 줘요.",
         t, CapsuleMessages.FEATURE,
     ) {
         BatonBody(t, saved, memo, next, { memo = it }, { next = it }, fmt) { saved = it; batonPrefs(ctx).edit().putString("list", Baton.encode(it)).apply() }
@@ -98,7 +98,7 @@ private fun BatonBody(
 fun CapsuleCard() {
     val t = directTarget(CapsuleMessages.FEATURE)
     ToolsBCard(
-        "작업 타임캡슐·동작 녹화",
+        "타임캡슐",
         "열어 둔 사이트와 창 위치를 이름 붙여 노트북에 저장했다가 다음에 한 번에 복원해요. 동작 녹화는 같은 저장에 단계를 고치고(삭제·주소 추가·확인받기 추가) 반복 실행하는 용도예요. 마우스·키보드 조작은 기록하지 않아요. 복원은 사이트를 새 탭으로 열고, 이미 열려 있는 창의 위치를 맞춰요(프로그램을 새로 실행하지는 않아요). 화면이 다르면 멈추고 물어봐요.",
         t, CapsuleMessages.FEATURE,
     ) { tg ->

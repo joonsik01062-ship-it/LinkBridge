@@ -67,7 +67,7 @@ fun VaultCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HubTitle("과제 안전 금고 · 실수 되돌리기", style = MaterialTheme.typography.titleMedium)
+            HubTitle("과제 금고", style = MaterialTheme.typography.titleMedium)
             HubDesc(
                 "노트북에서 내가 고른 폴더의 파일(20MB 이하: 글·코드·워드·한글 등)이 저장될 때마다 그 버전을 이 폰 안에 보관해요. 노트북 앱도 자기 앱 데이터 폴더에 버전을 따로 쌓아 두어서, 폰이 꺼져 있던 동안 생긴 중간 버전도 연결되면 모두 받아 와요. 아래 시간순 기록에서 골라 노트북의 '복원본' 폴더에 새 파일로 되살릴 수 있고, 원래 파일은 덮어쓰지 않아요. 같은 Wi-Fi로 직접 연결됐을 때만 돼요.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -82,7 +82,7 @@ fun VaultCard() {
             }
             val state = when {
                 !on -> "꺼져 있어요. 켜면 노트북이 알려 주는 새 버전을 보관해요."
-                capable.isEmpty() -> "같은 Wi-Fi로 직접 연결된 노트북이 없거나, 노트북 앱이 안전 금고를 지원하지 않아요."
+                capable.isEmpty() -> "같은 Wi-Fi로 직접 연결된 노트북이 없거나, 노트북 앱이 과제 금고를 지원하지 않아요."
                 st == null -> "노트북 상태를 확인하는 중이에요…"
                 !st.enabled -> "노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_TOOLS}] 탭의 [${app.linkbridge.ui.LaptopLabels.VAULT}] 스위치를 켜 주세요."
                 !st.ready -> "노트북 앱에서 지킬 폴더를 먼저 골라 주세요."

@@ -89,7 +89,7 @@ fun PushInboxCard() {
     val offers = FinClient.pushOffers()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("노트북이 보내는 파일", style = MaterialTheme.typography.titleMedium)
+            Text("받은 파일", style = MaterialTheme.typography.titleMedium)
             Text("노트북 앱에서 파일을 끌어다 놓거나 [폰으로 보내기]를 누르면 여기에 나타나요. 받기를 누르기 전에는 아무것도 저장되지 않고, 받은 파일은 다운로드/LinkBridge에 저장돼요. (손가락이 화면 위에 '올려 두기'만 하는 호버는 터치 화면에 없어서 지원하지 않아요.)", style = MaterialTheme.typography.bodyMedium)
             if (offers.isEmpty()) Text("지금 도착한 제안이 없어요.", style = MaterialTheme.typography.bodyMedium)
             for ((dev, o) in offers) {

@@ -38,6 +38,41 @@ sealed class DialAction(val id: String, val label: () -> String, val desc: Strin
 
 /** 다이얼 계산(그림·터치와 분리한 순수 계산이라 JVM 에서 시험한다). */
 object DialModel {
+    /** 읽어 주기(TalkBack)용 이름: 그림 문자와 줄바꿈을 뺀 글. */
+    fun spokenName(label: String): String {
+        val plain = StringBuilder()
+        label.replace("·\n", "·").codePoints().forEach { c ->
+            val type = Character.getType(c).toByte()
+            if (type != Character.OTHER_SYMBOL && type != Character.NON_SPACING_MARK && type != Character.FORMAT) plain.appendCodePoint(c)
+        }
+        return plain.toString().split(' ', '\n').filter { it.isNotEmpty() }.joinToString(" ")
+    }
+
+    /** TalkBack 이 읽는 글: 이름이 먼저, 그다음 상태, 그다음 설명. */
+    fun spoken(a: DialAction, on: Boolean): String {
+        val name = spokenName(a.label())
+        return when (a) {
+            is DialAction.Toggle -> "$name, ${if (on) "켜짐" else "꺼짐"}. ${a.desc}"
+            is DialAction.Disabled -> "$name, 지금은 쓸 수 없어요: ${a.reason}. ${a.desc}"
+            is DialAction.Group -> "$name, 묶음. ${a.desc}. 누르면 안쪽 항목이 나와요"
+            else -> "$name. ${a.desc}"
+        }
+    }
+
+    /**
+     * 링 칸에 그릴 글. 그림 한 줄 + 이름 두 줄까지(세 줄). 켜진 항목은 색을 못 가려도 알 수 있게 ✓ 를 붙이고,
+     * 못 쓰는 항목은 그림 줄을 빼고 이유를 적는다.
+     */
+    fun tileText(a: DialAction, on: Boolean): String {
+        val label = a.label()
+        return when {
+            a is DialAction.Disabled -> label.split("\n").takeLast(2).joinToString("\n") + "\n" + a.reason
+            a is DialAction.Group -> "$label ›"
+            on -> if (label.count { it == '\n' } < 2) "✓\n$label" else "✓ $label"
+            else -> label
+        }
+    }
+
     /** 1단계 칸 수. 묶음 안의 항목도 이 수를 넘지 않는다(돌리지 않고 한 번에 다 보인다). */
     const val SLOTS = 12
 
