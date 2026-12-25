@@ -78,26 +78,48 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
         <!--
-          공유 메뉴(브라우저·유튜브 등의 [공유])에 "노트북에서 열기 (LinkBridge)"가 나오게 한다. 화면 없이 곧 끝나는 투명 창이고,
-          공유한 글에서 http/https 주소 하나를 뽑아 연결된 노트북으로 보낸다. 최근 앱 목록에는 남기지 않는다.
+          공유 메뉴(갤러리·브라우저·파일 앱 등의 [공유])에 "LinkBridge"가 나온다: 주소=노트북에서 열기, 글=클립보드, 사진·파일=파일 보내기.
+          외부 앱이 부르므로 exported. 넘어온 값은 믿지 않고(content:// 만, 크기 제한), 확인 버튼을 누르기 전에는 아무것도 보내지 않는다.
+          파일 읽기 허락은 이 창이 살아 있는 동안 유효해서 noHistory를 쓰지 않는다.
         -->
         <activity
             android:name=".ShareReceiverActivity"
             android:label="@string/share_target_label"
             android:theme="@style/Theme.LinkBridge.Share"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:taskAffinity=""
-            android:noHistory="true">
+            android:taskAffinity="">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- 바로가기(아이콘 길게 누르기)·빠른 설정 타일이 여는 징검다리 창: 노트북을 골라 해당 화면으로 넘긴다. -->
+        <activity
+            android:name=".QuickLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- 빠른 설정 타일 [핸드폰 마우스]. 시스템만 묶을 수 있게 권한을 건다. -->
+        <service
+            android:name=".link.PadTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_sc_mouse"
+            android:label="@string/shortcut_pad"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- 접근성 서비스: 손잡이를 당길 때 브라우저 주소창 글만 읽는다(사용자가 설정에서 직접 켠다). -->
         <service

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="pad"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_mouse"
+        android:shortcutShortLabel="@string/shortcut_pad"
+        android:shortcutLongLabel="@string/shortcut_pad">
+        <intent android:action="app.linkbridge.action.PAD" android:targetPackage="app.linkbridge" android:targetClass="app.linkbridge.QuickLaunchActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="screen"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_screen"
+        android:shortcutShortLabel="@string/shortcut_screen"
+        android:shortcutLongLabel="@string/shortcut_screen">
+        <intent android:action="app.linkbridge.action.SCREEN" android:targetPackage="app.linkbridge" android:targetClass="app.linkbridge.QuickLaunchActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_send"
+        android:shortcutShortLabel="@string/shortcut_send"
+        android:shortcutLongLabel="@string/shortcut_send">
+        <intent android:action="app.linkbridge.action.PICK_FILES" android:targetPackage="app.linkbridge" android:targetClass="app.linkbridge.ShareReceiverActivity" />
+    </shortcut>
+</shortcuts>
