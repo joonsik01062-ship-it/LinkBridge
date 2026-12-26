@@ -81,10 +81,10 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- 첫 실행 인트로 영상(가로 전체 화면). 앱 안에서만 연다. -->
+        <!-- 시작 인트로 영상(세로 전체 화면). 앱 안에서만 연다. -->
         <activity
             android:name=".IntroActivity"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
             android:theme="@style/Theme.LinkBridge"
             android:exported="false" />

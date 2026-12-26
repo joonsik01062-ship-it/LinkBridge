@@ -1,10 +1,6 @@
-// 시작 장면. 처음 한 번은 긴 영상(15.5초), 그 뒤로는 로고만 약 1.5초. 누르거나 Esc로 건너뛴다. 설정에서 다시 볼 수 있다.
+// 시작 장면. 켤 때마다 인트로 영상(15.5초). 누르거나 Esc로 건너뛴다. 설정에서 다시 볼 수 있다.
 (function () {
   "use strict";
-  var KEY = "lb-intro-seen";
-  function seen() { try { return localStorage.getItem(KEY) === "1"; } catch (_) { return true; } }
-  function mark() { try { localStorage.setItem(KEY, "1"); } catch (_) { /* 저장이 막혀 있으면 다음에 다시 나온다 */ } }
-
   function overlay() {
     var box = document.createElement("div");
     box.id = "intro"; box.className = "intro";
@@ -30,18 +26,7 @@
     build(box, close, function (u) { url = u; if (done) URL.revokeObjectURL(u); });
   }
 
-  function short() {
-    show(function (box, close) {
-      box.classList.add("brief");
-      var img = document.createElement("img"); img.src = "logo.png"; img.alt = "";
-      var name = document.createElement("strong"); name.textContent = "LinkBridge";
-      var tag = document.createElement("span"); tag.textContent = "두 기기를 하나처럼";
-      box.append(img, name, tag);
-      setTimeout(close, 1250);
-    });
-  }
   function full() {
-    mark(); // 재생에 문제가 생겨도 켤 때마다 되풀이하지 않는다
     show(function (box, close, keep) {
       var v = document.createElement("video");
       v.playsInline = true;
@@ -63,7 +48,7 @@
     if (started) return;
     started = true;
     window.removeEventListener("focus", start);
-    if (seen()) short(); else full();
+    full();
   }
   if (document.hasFocus()) start(); else window.addEventListener("focus", start);
 

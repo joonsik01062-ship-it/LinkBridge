@@ -15,15 +15,15 @@ import android.widget.FrameLayout
 import android.widget.VideoView
 import androidx.activity.ComponentActivity
 
-/** 첫 실행 인트로(긴 영상)를 이미 봤는지. 값 하나만 저장한다. */
+/** 켤 때 인트로를 자동으로 틀지. 기본은 켤 때마다 튼다(누르면 건너뜀). 화면 시험에서만 끈다. */
 object IntroPrefs {
     private fun prefs(c: Context) = c.getSharedPreferences("lb_intro", Context.MODE_PRIVATE)
-    fun seen(c: Context): Boolean = prefs(c).getBoolean("seen", false)
-    fun markSeen(c: Context) = prefs(c).edit().putBoolean("seen", true).apply()
+    fun autoPlay(c: Context): Boolean = prefs(c).getBoolean("auto", true)
+    fun setAutoPlay(c: Context, on: Boolean) = prefs(c).edit().putBoolean("auto", on).apply()
 }
 
 /**
- * 긴 인트로(16:9, 18초)를 가로 화면 전체로 한 번 튼다. 잘라내지 않고 비율 그대로 맞춘다.
+ * 인트로(1440×3120, 15.5초)를 세로 화면 전체로 튼다. 잘라내지 않고 비율 그대로 맞춘다.
  * 화면을 누르면 건너뛰고, 끝나거나 재생에 실패하면 바로 닫힌다. 벨소리가 무음·진동이면 소리 없이, 듣던 음악은 끊지 않는다.
  */
 class IntroActivity : ComponentActivity() {
@@ -32,7 +32,6 @@ class IntroActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        IntroPrefs.markSeen(this) // 재생 도중 문제가 생겨도 켤 때마다 되풀이하지 않는다(설정에서 다시 볼 수 있다)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
