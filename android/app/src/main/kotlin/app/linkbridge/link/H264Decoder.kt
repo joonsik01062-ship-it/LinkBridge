@@ -34,6 +34,7 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
     private var bound: Surface? = null
     private var waitingKey = true
     private var askedKey = false
+    private var askedAtNs = 0L
     private var errors = 0
     private var dead = false
     /** 넣었지만 아직 그림이 안 나온 첫 장의 시각(ns, 없으면 0). */
@@ -95,7 +96,9 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
     private fun feed(f: ScreenMessages.Frame, s: Surface) {
         if (waitingKey && f.flags and ScreenMessages.FLAG_KEY == 0) {
             cb.consumed(f.seq)
-            if (!askedKey) { askedKey = true; cb.needKey(f.seq) }
+            // 부탁이 가다가 사라질 수 있으니 올 때까지 0.5초마다 다시 부탁한다.
+            val now = System.nanoTime()
+            if (!askedKey || now - askedAtNs > 500_000_000L) { askedKey = true; askedAtNs = now; cb.needKey(f.seq) }
             return
         }
         val c = codec ?: open(s).also { codec = it }

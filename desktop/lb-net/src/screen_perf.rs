@@ -474,16 +474,23 @@ impl RateAdapt {
         }
     }
 
+    pub fn current(&self) -> u32 {
+        self.cur
+    }
+
     /// 한 장을 압축하기 전에 `blocked_us` 동안 막혀 있었다. 비트레이트를 바꿔야 하면 새 값.
     pub fn observe(&mut self, now_ms: u64, blocked_us: u64) -> Option<u32> {
         let old = self.cur;
         if blocked_us > self.frame_us {
-            self.clean_since = now_ms;
             if self.blocks == 0 || now_ms.saturating_sub(self.window) > 1_000 {
                 self.window = now_ms;
                 self.blocks = 0;
             }
             self.blocks += 1;
+            // 어쩌다 한 번 막힌 것은 회복을 미루지 않는다(와이파이는 몇 초마다 한 번쯤 튄다: 그때마다 미루면 영영 낮은 화질에 머문다).
+            if self.blocks >= 2 {
+                self.clean_since = now_ms;
+            }
             let rested = self
                 .last_cut
                 .is_none_or(|t| now_ms.saturating_sub(t) >= 1_000);
@@ -510,6 +517,25 @@ pub fn scaled_size(w: u32, h: u32, pct: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bitrate_comes_back_even_when_wifi_blips_once_every_two_seconds() {
+        let mut r = RateAdapt::new(16_000_000, 60);
+        let mut now = 0;
+        for _ in 0..20 {
+            for _ in 0..4 {
+                r.observe(now, 40_000);
+                now += 50;
+            }
+            now += 1_000;
+        }
+        assert_eq!(r.current(), 4_000_000);
+        for i in 0..90 * 60u64 {
+            now += 17;
+            r.observe(now, if i % 120 == 0 { 40_000 } else { 0 });
+        }
+        assert_eq!(r.current(), 16_000_000);
+    }
 
     #[test]
     fn steady_pace_falls_to_an_even_30_only_when_the_laptop_cannot_keep_up() {

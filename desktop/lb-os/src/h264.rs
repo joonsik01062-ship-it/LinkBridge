@@ -395,7 +395,7 @@ mod tests {
             for y in 0..h {
                 for x in 0..w {
                     let v = (x + i * 6) ^ (y + i * 2);
-                    frame[y * w + x] = ((v >> 2) + (x * y >> 9)) as u8;
+                    frame[y * w + x] = ((v >> 2) + ((x * y) >> 9)) as u8;
                 }
             }
             let s = std::time::Instant::now();

@@ -373,6 +373,24 @@ impl Latest {
     }
 }
 
+/// 키프레임을 부탁한 채 이만큼 압축해도 안 나오면 인코더를 새로 만든다.
+const H264_KEY_TRIES: u32 = 30;
+
+/// 인코더를 새로 만들어도 되는가: 30초에 한 번까지(거듭 고장 나면 JPEG로 되돌아가야 한다).
+#[derive(Default)]
+struct Rebuild(Option<Instant>);
+impl Rebuild {
+    fn allow(&mut self) -> bool {
+        let ok = self
+            .0
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
+        if ok {
+            self.0 = Some(Instant::now());
+        }
+        ok
+    }
+}
+
 /// 어느 쪽이 먼저 끝나든(오류로 끝나도) 자리를 닫아 상대가 영원히 기다리지 않게 한다.
 struct CloseOnDrop<'a>(&'a Latest);
 impl Drop for CloseOnDrop<'_> {
@@ -936,11 +954,23 @@ impl ScreenSourceService {
                 let mut cache: Option<SharpCache> = None;
                 let mut last_sent_at = Instant::now();
                 // H.264 인코더는 이 스레드에서 만들고 쓴다. 못 만들면 JPEG로 보낸다(폰은 장의 앞머리로 가린다).
-                let mut encoder = if video.h264.load(Ordering::Relaxed) {
-                    let e = self
+                let make_encoder = |bps: u32| {
+                    let start = h264_bitrate(dst.0, dst.1, max_fps);
+                    let mut e = self
                         .backend
-                        .video_encoder(dst.0, dst.1, max_fps, h264_bitrate(dst.0, dst.1, max_fps))
-                        .ok();
+                        .video_encoder(dst.0, dst.1, max_fps, start)
+                        .ok()?;
+                    if bps != start {
+                        e.set_bitrate(bps);
+                    }
+                    Some(e)
+                };
+                let mut rate = screen_perf::RateAdapt::new(
+                    h264_bitrate(dst.0, dst.1, max_fps),
+                    max_fps,
+                );
+                let mut encoder = if video.h264.load(Ordering::Relaxed) {
+                    let e = make_encoder(rate.current());
                     if e.is_none() {
                         video.fall_back(flow.as_ref());
                     }
@@ -949,11 +979,9 @@ impl ScreenSourceService {
                     None
                 };
                 let mut empty = 0u32;
+                let mut key_tries = 0u32;
+                let mut rebuild = Rebuild::default();
                 let mut refine = 0u32;
-                let mut rate = screen_perf::RateAdapt::new(
-                    h264_bitrate(dst.0, dst.1, max_fps),
-                    max_fps,
-                );
                 loop {
                     let gate_t = Instant::now();
                     // 폰이 아직 못 받은 장이 많으면 여기서 기다렸다가 **그때의 가장 새 장**을 압축한다(먼저 꺼내 놓고 버리면 그 장이 빠진다).
@@ -1009,7 +1037,20 @@ impl ScreenSourceService {
                                 refine -= 1;
                             }
                         }
-                        let key = video.need_key.swap(false, Ordering::Relaxed);
+                        // 부탁은 키프레임이 **실제로 나간 뒤에** 지운다: 먼저 지우면 한 번 어긋났을 때 폰이 까만 화면에 갇힌다.
+                        let key = video.need_key.load(Ordering::Relaxed);
+                        if !key {
+                            key_tries = 0;
+                        } else {
+                            key_tries += 1;
+                            if key_tries > H264_KEY_TRIES && rebuild.allow() {
+                                // 인코더가 부탁을 듣지 않는다: 새로 만들면 첫 장이 키프레임이다.
+                                key_tries = 0;
+                                if let Some(e) = make_encoder(rate.current()) {
+                                    *enc = e;
+                                }
+                            }
+                        }
                         let enc_t = Instant::now();
                         let units = enc.encode(&st.rgb, t0.elapsed().as_micros() as u64, key);
                         let enc_us = enc_t.elapsed().as_micros() as u64;
@@ -1017,16 +1058,22 @@ impl ScreenSourceService {
                         let units = match units {
                             Ok(u) => u,
                             Err(_) => {
-                                video.fall_back(flow.as_ref());
-                                encoder = None;
+                                // 한 번은 새로 만들어 이어 간다. 곧 또 나면 JPEG로 되돌아간다.
+                                encoder = if rebuild.allow() { make_encoder(rate.current()) } else { None };
+                                if encoder.is_none() {
+                                    video.fall_back(flow.as_ref());
+                                }
                                 continue;
                             }
                         };
                         if units.is_empty() {
                             empty += 1;
                             if empty >= H264_MAX_EMPTY {
-                                video.fall_back(flow.as_ref());
-                                encoder = None;
+                                empty = 0;
+                                encoder = if rebuild.allow() { make_encoder(rate.current()) } else { None };
+                                if encoder.is_none() {
+                                    video.fall_back(flow.as_ref());
+                                }
                             }
                             continue;
                         }
@@ -1051,6 +1098,9 @@ impl ScreenSourceService {
                                     MsgType::ScreenFrameTiming,
                                     Message::Other(MsgType::ScreenFrameTiming, j),
                                 );
+                            }
+                            if u.key {
+                                video.need_key.store(false, Ordering::Relaxed);
                             }
                             if let Some(fl) = &flow {
                                 lock(fl).on_sent_sized(
@@ -1495,6 +1545,15 @@ impl ScreenSourceService {
         let verdict = s.gate.admit(arrival, ts, seq);
         // 늦은 묶음의 이동·스크롤은 버리고(커서가 뒤늦게 튀지 않게), 남은 상대 이동은 합쳐 한도 안으로 자른다.
         let all: Vec<Value> = events.iter().take(MAX_EVENTS).cloned().collect();
+        // 늦어서 버려지는 상대 이동도 '마우스를 쓰는 중'이라는 증거다: 안 적으면 같이 밀려온 지휘봉의 옛 자리로 커서가 튄다.
+        if all.iter().any(|e| {
+            e["k"] == "rel"
+                && ["dx", "dy"]
+                    .iter()
+                    .any(|k| e[*k].as_i64().unwrap_or(0) != 0)
+        }) {
+            s.last_rel = Some(now);
+        }
         let events = input_gate::filter_batch(&all, verdict);
         s.recent
             .retain(|t| now.duration_since(*t) < Duration::from_secs(1));
@@ -2268,6 +2327,25 @@ mod tests {
         let inj = lock(&b.injected).clone();
         assert_eq!(inj.len(), 2, "늦은 이동은 버리고 떼기만 넣는다: {inj:?}");
         assert_eq!(inj[1]["k"], "btn");
+    }
+
+    /// 마우스를 쓰는 중에 와이파이가 멈췄다 풀리면, 같이 밀려온 지휘봉의 옛 자리로 커서가 튀면 안 된다.
+    #[test]
+    fn a_late_batch_with_mouse_moves_still_blocks_the_old_wand_position() {
+        let (h, b, _s) = rig(true, true);
+        send(&h, MsgType::ScreenStartRequest, video_less(SID));
+        let mv = json!({"k": "rel", "dx": 9, "dy": 9});
+        let wand = json!({"k": "ptr", "a": "move", "x": 1, "y": 1});
+        for (seq, evs) in [(1, json!([mv])), (2, json!([mv, wand]))] {
+            send(
+                &h,
+                MsgType::InputEvent,
+                json!({"session_id": SID, "seq": seq, "ts": 1000 + seq, "events": evs}),
+            );
+            std::thread::sleep(ABS_YIELD + Duration::from_millis(50));
+        }
+        let inj = lock(&b.injected).clone();
+        assert!(inj.iter().all(|e| e["k"] == "rel"), "{inj:?}");
     }
 
     #[test]
@@ -3314,6 +3392,74 @@ mod tests {
         pump(&h, &s, |d| d.iter().any(|b| is_jpeg(b)));
         assert!(!is_jpeg(&lock(&s.data)[0]));
         h.0.stop_current("user");
+    }
+
+    /// 첫 인코더만 말썽(키프레임 부탁을 못 듣거나, 두 장 뒤 실패)이고 새로 만든 것은 멀쩡한 노트북.
+    struct FlakyBackend {
+        made: std::sync::atomic::AtomicU32,
+        deaf: bool,
+    }
+    struct DeafEnc(FakeEnc);
+    impl VideoEncoder for DeafEnc {
+        fn encode(&mut self, n: &[u8], t: u64, _k: bool) -> Result<Vec<VideoUnit>, String> {
+            self.0.encode(n, t, false)
+        }
+    }
+    impl Backend for FlakyBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(FakeGrab(Arc::new(Mutex::new(0)))), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            false
+        }
+        fn video_encoder(
+            &self,
+            _w: u32,
+            _h: u32,
+            _fps: u32,
+            _bitrate: u32,
+        ) -> Result<Box<dyn VideoEncoder>, String> {
+            let first = self.made.fetch_add(1, Ordering::SeqCst) == 0;
+            let fail_after = if first && !self.deaf { 2 } else { u32::MAX };
+            let e = FakeEnc { n: 0, fail_after };
+            Ok(if first && self.deaf {
+                Box::new(DeafEnc(e))
+            } else {
+                Box::new(e)
+            })
+        }
+    }
+
+    /// 인코더가 한 번 고장 나거나 부탁을 못 들어도, 새로 만들어 H.264로 이어 간다(폰이 까만 화면에 갇히지 않는다).
+    #[test]
+    fn a_flaky_encoder_is_rebuilt_once_and_the_phone_still_gets_its_keyframe() {
+        for deaf in [true, false] {
+            let s = Arc::new(FakeSink::default());
+            let b = Arc::new(FlakyBackend {
+                made: std::sync::atomic::AtomicU32::new(0),
+                deaf,
+            });
+            let h = ScreenSourceHandler(ScreenSourceService::new(b.clone(), s.clone(), true));
+            let mut req = start_req(false);
+            req["screen_ack"] = json!(true);
+            assert!(send(&h, MsgType::ScreenStartRequest, req));
+            pump(&h, &s, |d| !d.is_empty());
+            let n = lock(&s.data).len();
+            send(
+                &h,
+                MsgType::ScreenAck,
+                json!({"session_id": SID, "seq": 0, "need_key": true}),
+            );
+            pump(&h, &s, |d| {
+                b.made.load(Ordering::SeqCst) == 2
+                    && d.iter()
+                        .skip(n)
+                        .any(|x| codec::unpack(x).unwrap().flags == codec::FLAG_KEY)
+            });
+            assert!(lock(&s.data).iter().all(|x| !is_jpeg(x)), "deaf={deaf}");
+            h.0.stop_current("user");
+        }
     }
 
     #[test]
