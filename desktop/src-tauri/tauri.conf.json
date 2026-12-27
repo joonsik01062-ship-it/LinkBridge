@@ -20,6 +20,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
         "languages": ["Korean", "English"],
         "installerHooks": "windows/hooks.nsh"
       }

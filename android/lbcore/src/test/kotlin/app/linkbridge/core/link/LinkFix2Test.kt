@@ -208,8 +208,11 @@ class LinkFix2Test {
         waitUntil(what = "첫 시도") { connector.calls.isNotEmpty() }
         val raw = run {
             m.onEndpoint(idPrefix(peer), null, "10.0.0.5", 47810)
-            waitUntil(what = "연결기 소켓") { connector.peerSides.isNotEmpty() || connector.calls.size >= 2 }
-            if (connector.peerSides.isEmpty()) { clock.advance(5_000); m.tick() }
+            // 첫 시도가 둘째 알림보다 먼저 실패로 끝나면 재시도 대기에 들어간다. 시험 시계는 저절로 흐르지 않으므로 직접 넘긴다.
+            waitUntil(what = "연결기 소켓") {
+                if (connector.peerSides.isEmpty()) { clock.advance(1_000); m.tick() }
+                connector.peerSides.isNotEmpty()
+            }
             accept(peer)
         }
         awaitState(peer, LinkState.CONNECTED)

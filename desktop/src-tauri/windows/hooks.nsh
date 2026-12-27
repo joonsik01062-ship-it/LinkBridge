@@ -27,3 +27,8 @@ Function LbCloseRunningApp
 
   lb_done:
 FunctionEnd
+
+; 새 아이콘이 바로 보이도록, 설치가 끝나면 Windows에 아이콘을 다시 읽으라고 알린다(SHCNE_ASSOCCHANGED).
+!macro NSIS_HOOK_POSTINSTALL
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0x1000, p 0, p 0)'
+!macroend
