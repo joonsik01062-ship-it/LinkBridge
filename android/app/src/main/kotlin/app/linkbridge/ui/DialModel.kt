@@ -2,7 +2,6 @@ package app.linkbridge.ui
 
 import app.linkbridge.core.Json
 import app.linkbridge.core.ScreenMessages
-import kotlin.math.PI
 import kotlin.math.max
 
 /** 키 한 번(이름 + 수정 키). 이름·수정 키는 규격 2.7 의 것(`Escape`, `c`, `ctrl` …). */
@@ -74,42 +73,97 @@ object DialModel {
 
     /** 1단계 칸 수(큰 기능 6개). 작은 기능은 모두 이 안에 있다. */
     const val ROOT_SLOTS = 6
-    /** 한 단계의 최대 칸 수(돌리지 않고 한 번에 다 보인다). */
+    /** 한 단계의 최대 칸 수. */
     const val SLOTS = 8
+    /** 한눈에 보이는 칸 수. 이보다 많으면 다이얼을 돌려서 본다. */
+    const val VISIBLE = 5
+    /** 이웃한 칸 사이의 각도(°). 다섯 칸이 반원(180°)을 채운다. */
+    const val STEP_DEG = 180f / (VISIBLE - 1)
+    /** 처음 위치: 0 번 칸이 맨 위에 온다([offset] = 한가운데에 놓인 칸 번호, 소수 가능). */
+    const val HOME = (VISIBLE - 1) / 2f
+
+    /** 칸이 [count] 개면 돌릴 수 있는가(다 보이면 돌릴 필요가 없다). */
+    fun rotates(count: Int): Boolean = count > VISIBLE
+
+    /** 칸 [index] 의 각도(°). 0=화면 안쪽 한가운데, −90=맨 위, +90=맨 아래. 돌리면 끝없이 이어진다. 적으면 가운데에 모인다. */
+    fun angle(index: Int, count: Int, offset: Float): Float {
+        if (!rotates(count)) return (index - (count - 1) / 2f) * STEP_DEG
+        var k = (index - offset) % count
+        if (k > count / 2f) k -= count else if (k < -count / 2f) k += count
+        return k * STEP_DEG
+    }
+
+    /** 반원 밖(화면 가장자리)으로 나가는 칸은 흐려지다가 사라진다. */
+    fun alphaAt(angle: Float): Float = (1f - (kotlin.math.abs(angle) - 90f) / (STEP_DEG / 2f)).coerceIn(0f, 1f)
+
+    /** 손가락이 링 위에서 [deltaDeg] 만큼 움직였을 때의 새 위치. 칸이 손가락을 따라온다. */
+    fun dragged(offset: Float, deltaDeg: Float, count: Int): Float = wrap(offset - shortDeg(deltaDeg) / STEP_DEG, count)
+
+    fun wrap(offset: Float, count: Int): Float = if (count <= 0) HOME else ((offset % count) + count) % count
+
+    /** 놓았을 때 멈출 칸. 세게 밀면 [perSec](초당 칸)만큼 더 가되 네 칸을 넘지 않는다. */
+    fun snap(offset: Float, perSec: Float): Float = kotlin.math.round(offset + (perSec * 0.25f).coerceIn(-4f, 4f))
+
+    private fun shortDeg(d: Float): Float { var x = d % 360f; if (x > 180f) x -= 360f else if (x < -180f) x += 360f; return x }
 
     /**
-     * 화면 옆에 붙은 반원 링의 배치(px). [cx]·[cy] 는 가장자리의 [닫기]/[뒤로] 단추, [radius] 는 항목 중심까지의 거리, [item] 은 항목 지름,
+     * 동그라미 칸(지름 [diameter]) 안에 줄들이 잘리지 않고 들어가는 가장 큰 글자 크기. [ems] 는 글자 크기 1 일 때의 줄 너비들.
+     * 위·아래 줄은 동그라미가 좁아지는 만큼 덜 넓게 쓸 수 있다.
+     */
+    fun fitText(ems: List<Float>, diameter: Float, min: Float, max: Float, lineHeight: Float = 1.2f): Float {
+        val r = diameter * 0.47
+        var size = max
+        while (size > min) {
+            val top = ems.size * lineHeight * size / 2
+            val ok = ems.withIndex().all { (i, em) ->
+                val y = kotlin.math.max(kotlin.math.abs(-top + i * lineHeight * size), kotlin.math.abs(-top + (i + 1) * lineHeight * size)) - 0.15 * size
+                y < r && em * size <= 2 * kotlin.math.sqrt(r * r - y * y)
+            }
+            if (ok) return size
+            size -= 0.5f
+        }
+        return min
+    }
+
+    /**
+     * 화면 옆에 붙은 반원 다이얼의 배치(px). [cx]·[cy] 는 가장자리의 [닫기]/[뒤로] 단추, [radius] 는 칸 중심까지의 거리, [item] 은 칸 지름,
      * [center] 는 가운데 단추 지름. [rightSide] 면 좌우를 뒤집는다(왼손 모드).
      */
     data class RingLayout(val cx: Float, val cy: Float, val radius: Float, val item: Float, val center: Float, val rightSide: Boolean) {
-        /** [count] 개 중 [index] 번째의 중심. 0 번이 맨 위이고 아래로 내려간다. 항목이 적으면 엄지 높이(가운데)에 모인다. */
-        fun slot(index: Int, count: Int): Pair<Float, Float> {
-            val a = (index - (count - 1) / 2.0) * PI / (max(count, ROOT_SLOTS) - 1)
+        /** [count] 개 중 [index] 번째의 중심. [offset] 은 다이얼을 돌린 위치. */
+        fun slot(index: Int, count: Int, offset: Float = HOME): Pair<Float, Float> {
+            val a = Math.toRadians(angle(index, count, offset).toDouble())
             val dx = (radius * kotlin.math.cos(a)).toFloat()
             return (if (rightSide) cx - dx else cx + dx) to (cy + radius * kotlin.math.sin(a)).toFloat()
         }
+
+        /** 손가락 위치의 각도(°). 왼손 모드에서도 아래로 갈수록 커진다. */
+        fun fingerAngle(x: Float, y: Float): Float =
+            Math.toDegrees(kotlin.math.atan2((y - cy).toDouble(), (if (rightSide) cx - x else x - cx).toDouble())).toFloat()
 
         /** 링 띠 바깥 끝까지의 거리. 이 밖을 누르면 닫는다. */
         val outer: Float get() = radius + item / 2f
     }
 
     /**
-     * 화면([w]×[h]px, 안쪽 여백 [left]·[top]·[right]·[bottom])의 옆 가장자리에 [count] 칸 반원 링이 들어가는 배치. 화면 가운데와 반대쪽은 가리지 않는다.
-     * 항목 지름은 48dp(손가락 크기) 이상 60dp 이하에서 높이에 맞춘다. 높이가 모자라지 않으면 링은 화면 높이의 가운데에 온다. [density] 는 dp→px.
+     * 화면([w]×[h]px, 안쪽 여백 [left]·[top]·[right]·[bottom])의 옆 가장자리에 반원 다이얼이 들어가는 배치. 화면 반대쪽은 가리지 않는다.
+     * 칸 지름은 48dp(손가락 크기) 이상 80dp 이하에서 화면이 허락하는 만큼 크게 한다. [density] 는 dp→px.
      */
-    fun ringLayout(w: Int, h: Int, density: Float, count: Int = ROOT_SLOTS, rightSide: Boolean = false, left: Float = 0f, top: Float = 0f, right: Float = 0f, bottom: Float = 0f): RingLayout {
+    fun ringLayout(w: Int, h: Int, density: Float, rightSide: Boolean = false, left: Float = 0f, top: Float = 0f, right: Float = 0f, bottom: Float = 0f): RingLayout {
         val margin = 8f * density
         val center = 60f * density
-        val ah = h - top - bottom - 2 * margin
-        val k = (1.0 / (2.0 * kotlin.math.sin(PI / 2 / (max(count, ROOT_SLOTS) - 1)))).toFloat() // 반지름 = (item + gap) * k
-        fun fit(gap: Float) = (ah - 2 * k * gap) / (2 * k + 1f)
-        val gap = if (fit(6f * density) >= 48f * density) 6f * density else 2f * density
-        val item = fit(gap).coerceIn(48f * density, 60f * density)
+        val gap = 6f * density
+        val edge = 2f * density
+        val k = (1.0 / (2.0 * kotlin.math.sin(Math.toRadians(STEP_DEG / 2.0)))).toFloat() // 반지름 = (item + gap) * k
+        val byHeight = (h - top - bottom - 2 * margin - 2 * k * gap) / (2 * k + 1f)
+        val byWidth = (w / 2f - edge - k * gap) / (k + 1f) // 링이 화면 절반을 넘지 않게
+        val item = minOf(byHeight, byWidth).coerceIn(48f * density, 80f * density)
         val radius = (item + gap) * k
         val half = radius + item / 2f
         val lo = top + margin + half
         val cy = (h / 2f).coerceIn(lo, max(lo, h - bottom - margin - half))
-        val cx = if (rightSide) w - right - margin - center / 2f else left + margin + center / 2f
+        val fromEdge = max(margin + center / 2f, edge + item / 2f)
+        val cx = if (rightSide) w - right - fromEdge else left + fromEdge
         return RingLayout(cx, cy, radius, item, center, rightSide)
     }
 

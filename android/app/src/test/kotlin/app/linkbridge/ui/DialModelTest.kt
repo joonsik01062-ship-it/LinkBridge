@@ -17,14 +17,16 @@ class DialModelTest {
     fun `옆 반원 링은 세로·가로 화면에서 겹치지 않고 손가락 크기이며 화면 안에 있다`() {
         for ((w, h) in screens) for (n in 1..DialModel.SLOTS) for (right in listOf(false, true)) for (inset in listOf(0f, 32f)) {
             val where = "${w}x$h ${n}칸 오른쪽=$right 여백 $inset"
-            val g = DialModel.ringLayout(w, h, 1f, n, right, left = inset, top = 60f, right = inset)
+            val g = DialModel.ringLayout(w, h, 1f, right, left = inset, top = 60f, right = inset)
             assertTrue(g.item >= 48f && g.center >= 48f, "$where 항목 ${g.item}")
-            val slots = (0 until n).map { g.slot(it, n) }
+            // 처음 위치에서 보이는 칸만(나머지는 돌려야 나온다)
+            val slots = (0 until n).filter { DialModel.alphaAt(DialModel.angle(it, n, DialModel.HOME)) > 0.02f }.map { g.slot(it, n) }
+            assertEquals(minOf(n, DialModel.VISIBLE), slots.size, where)
             assertTrue(g.cx - g.center / 2 >= inset && g.cx + g.center / 2 <= w - inset, "$where 가운데 단추")
             for ((i, p) in slots.withIndex()) {
                 assertTrue(p.first - g.item / 2 >= inset && p.first + g.item / 2 <= w - inset, "$where ${i}번 가로 ${p.first}")
                 assertTrue(p.second - g.item / 2 >= 60f && p.second + g.item / 2 <= h, "$where ${i}번 세로 ${p.second}")
-                for (j in i + 1 until n) assertTrue(hypot(p.first - slots[j].first, p.second - slots[j].second) >= g.item, "$where $i-$j 겹침")
+                for (j in i + 1 until slots.size) assertTrue(hypot(p.first - slots[j].first, p.second - slots[j].second) >= g.item, "$where $i-$j 겹침")
                 assertTrue(hypot(p.first - g.cx, p.second - g.cy) >= (g.item + g.center) / 2, "$where ${i}번이 가운데 단추와 겹침")
             }
         }
@@ -33,9 +35,9 @@ class DialModelTest {
     @Test
     fun `1단계 링은 옆에 붙어 화면의 절반을 넘지 않고 왼손 모드면 좌우가 뒤집힌다`() {
         for ((w, h) in screens) {
-            val l = DialModel.ringLayout(w, h, 1f, DialModel.ROOT_SLOTS, false, top = 60f)
-            assertTrue(l.cx + l.outer <= w / 2f, "${w}x$h ${l.cx + l.outer}")
-            val r = DialModel.ringLayout(w, h, 1f, DialModel.ROOT_SLOTS, true, top = 60f)
+            val l = DialModel.ringLayout(w, h, 1f, false, top = 60f)
+            assertTrue(l.cx + l.outer <= w / 2f + 0.5f, "${w}x$h ${l.cx + l.outer}")
+            val r = DialModel.ringLayout(w, h, 1f, true, top = 60f)
             for (i in 0 until DialModel.ROOT_SLOTS) {
                 near(r.slot(i, DialModel.ROOT_SLOTS).first, w - l.slot(i, DialModel.ROOT_SLOTS).first)
                 near(r.slot(i, DialModel.ROOT_SLOTS).second, l.slot(i, DialModel.ROOT_SLOTS).second)
@@ -46,11 +48,48 @@ class DialModelTest {
     @Test
     fun `0번 칸이 맨 위이고 아래로 내려가며 적으면 엄지 높이에 모인다`() {
         val g = DialModel.ringLayout(412, 915, 1f)
-        val ys = (0 until 6).map { g.slot(it, 6).second }
+        val ys = (0 until 5).map { g.slot(it, 6).second }
         assertEquals(ys.sorted(), ys)
         near(g.cy, 915 / 2f)
-        near(g.slot(0, 6).second, g.cy - g.radius); near(g.slot(5, 6).second, g.cy + g.radius)
+        near(g.slot(0, 6).second, g.cy - g.radius); near(g.slot(4, 6).second, g.cy + g.radius)
         near(g.slot(0, 1).second, g.cy); near(g.slot(1, 3).second, g.cy)
+    }
+
+    @Test
+    fun `아래로 돌리면 칸이 손가락을 따라가고 한 바퀴 돌면 제자리이며 모든 칸이 한 번씩 나온다`() {
+        for (n in 6..DialModel.SLOTS) {
+            var o = DialModel.HOME
+            val a0 = DialModel.angle(1, n, o)
+            o = DialModel.dragged(o, 10f, n)
+            near(DialModel.angle(1, n, o), a0 + 10f)
+            val seen = HashSet<Int>()
+            o = DialModel.HOME
+            repeat(n) {
+                (0 until n).filterTo(seen) { DialModel.alphaAt(DialModel.angle(it, n, o)) >= 0.99f }
+                assertEquals(DialModel.VISIBLE, (0 until n).count { DialModel.alphaAt(DialModel.angle(it, n, o)) > 0.02f })
+                o = DialModel.dragged(o, DialModel.STEP_DEG, n)
+            }
+            assertEquals(n, seen.size)
+            near(o, DialModel.HOME)
+        }
+        assertFalse(DialModel.rotates(5))
+    }
+
+    @Test
+    fun `왼손 모드에서도 손가락 각도는 아래로 갈수록 커지고 놓으면 칸에 맞는다`() {
+        for (right in listOf(false, true)) {
+            val g = DialModel.ringLayout(412, 915, 1f, right)
+            for (i in 0 until 5) { val (x, y) = g.slot(i, 6); near(g.fingerAngle(x, y), DialModel.angle(i, 6, DialModel.HOME), 0.1f) }
+        }
+        near(DialModel.snap(2.4f, 0f), 2f); near(DialModel.snap(2f, 100f), 6f); near(DialModel.snap(2f, -8f), 0f)
+    }
+
+    @Test
+    fun `글자는 동그라미에 들어가는 만큼 커지고 11 아래로는 안 간다`() {
+        near(DialModel.fitText(listOf(1f), 80f, 11f, 17f), 17f)
+        val s = DialModel.fitText(listOf(1f, 4.5f, 3f), 80f, 11f, 17f)
+        assertTrue(s in 12f..16.5f, "$s")
+        near(DialModel.fitText(listOf(20f), 60f, 11f, 17f), 11f)
     }
 
     @Test

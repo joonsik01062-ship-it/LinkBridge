@@ -125,7 +125,7 @@ class ScreenTourTest {
             fun check(name: String) {
                 settle(600)
                 s.onActivity {
-                    val shown = views(dial).filter { it.visibility == android.view.View.VISIBLE && it.isClickable && it.isShown }
+                    val shown = views(dial).filter { it.visibility == android.view.View.VISIBLE && it.isClickable && it.isShown && it.width == it.height }
                     val r = shown.map { android.graphics.RectF(it.translationX, it.translationY, it.translationX + it.width, it.translationY + it.height) }
                     assertTrue(r.size >= 3, "$name 칸 ${r.size}개")
                     for ((i, x) in r.withIndex()) {
@@ -147,6 +147,25 @@ class ScreenTourTest {
             }
             settle(600)
             tap("기능 메뉴"); check("root")
+            // 손가락으로 링을 따라 돌린다: 처음에 안 보이던 [더 보기]가 나와야 한다.
+            fun visible(desc: String): Boolean { var ok = false; inst.runOnMainSync { ok = views(dial).any { it.visibility == android.view.View.VISIBLE && it.contentDescription?.startsWith(desc) == true } }; return ok }
+            assertTrue(!visible("더 보기"), "처음부터 여섯 칸이 보여요")
+            inst.runOnMainSync {
+                val (d, w, h) = Triple(dial.resources.displayMetrics.density, dial.width.toFloat(), dial.height.toFloat())
+                val x = if (right) w - 150 * d else 150 * d
+                val t = android.os.SystemClock.uptimeMillis()
+                fun send(a: Int, y: Float, at: Long) = android.view.MotionEvent.obtain(t, at, a, x, y, 0).let { dial.dispatchTouchEvent(it); it.recycle() }
+                send(android.view.MotionEvent.ACTION_DOWN, h / 2 + 50 * d, t)
+                for (k in 1..10) send(android.view.MotionEvent.ACTION_MOVE, h / 2 + (50 - 10 * k) * d, t + 16L * k)
+                send(android.view.MotionEvent.ACTION_UP, h / 2 - 50 * d, t + 176)
+            }
+            check("turned")
+            assertTrue(visible("더 보기"), "돌려도 [더 보기]가 안 나와요")
+            tap("더 보기"); check("more"); tap("뒤로")
+            assertTrue(visible("더 보기"), "뒤로 오면 보던 자리가 아니에요")
+            inst.runOnMainSync { dial.close() }
+            settle(20_500) // 20초 뒤에는 처음 자리부터
+            tap("기능 메뉴")
             tap("글자·복사"); check("keys"); tap("뒤로")
             tap("미래"); check("future"); tap("기울기·흔들기"); check("tilt"); tap("뒤로"); check("future_back")
             s.onActivity { assertTrue(dial.handleBack() && dial.handleBack() && !dial.isOpen, "뒤로 가기로 링이 닫히지 않아요"); (dial.parent as android.view.ViewGroup).removeView(dial) }

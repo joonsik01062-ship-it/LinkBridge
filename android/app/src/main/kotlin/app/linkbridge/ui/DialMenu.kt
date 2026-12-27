@@ -22,7 +22,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * 도넛 다이얼 메뉴: 화면 옆의 둥근 [기능] 버튼을 누르면 그 자리에서 반원 링이 펼쳐진다(돌리지 않는다. 화면 가운데와 반대쪽은 가리지 않는다).
+ * 도넛 다이얼 메뉴: 화면 옆의 둥근 [기능] 버튼을 누르면 그 자리에서 반원 다이얼이 펼쳐진다. 칸이 다섯을 넘으면 손가락으로 돌려서 본다(화면 반대쪽은 가리지 않는다).
  * 1단계는 큰 기능 6개이고, 누르면 그 안의 작은 기능으로 들어간다. [기능]이 있던 자리는 1단계에서 [✕ 닫기], 안에서는 [← 뒤로](한 단계씩)가 된다.
  * 화면을 끝내는 [← 나가기]는 화면 왼쪽 위에 늘 있는 단추가 맡는다.
  * 항목을 누르면 실행하고 링은 닫힌다(옵션 항목은 열려 있다). 링 밖을 눌러도 닫힌다.
@@ -90,12 +90,12 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         elevation = dp(4f)
         setOnClickListener { if (group != null) leaveGroup() else close() }
     }
-    /** 묶음 안에 있을 때 지금 어느 묶음인지(링 바깥 옆). */
+    /** 링 바깥 옆: 지금 어느 묶음인지와, 돌릴 수 있으면 [↕ 돌리기]. */
     private val crumbView = TextView(ctx).apply {
         setTextColor(Color.WHITE); textSize = 13f; typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; visibility = View.GONE
         maxLines = 1; setPadding(dp(10f).toInt(), dp(4f).toInt(), dp(10f).toInt(), dp(4f).toInt())
         background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(0xD9101820.toInt()) }
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        setOnClickListener { spinTo(kotlin.math.round(offset) + 1f) } // 끌기가 어려우면 눌러서 한 칸씩 돌린다
     }
     /** 처음 쓸 때(와 [링 안내]) 보이는 설명. 아무 데나 누르면 닫힌다. */
     private val legendView = TextView(ctx).apply {
@@ -116,6 +116,15 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private var progress = 0f
     private var anim: ValueAnimator? = null
     private var downX = 0f; private var downY = 0f
+    /** 다이얼을 돌린 위치([DialModel.angle])와, 묶음마다 보던 위치. */
+    private var offset = DialModel.HOME
+    private val offsets = HashMap<List<String>, Float>()
+    private var closedAt = 0L
+    private var spin: ValueAnimator? = null
+    private var dragging = false
+    private var downOnRing = false
+    private var lastAngle = 0f; private var speed = 0f; private var lastMoveAt = 0L
+    private val textPaint = Paint().apply { textSize = 100f; typeface = android.graphics.Typeface.DEFAULT_BOLD }
 
     init {
         setWillNotDraw(false)
@@ -180,17 +189,15 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     }
 
     private fun showLevel(list: List<DialAction>) {
+        spin?.cancel(); dragging = false
+        offset = if (DialModel.rotates(list.size)) DialModel.wrap(offsets[trail.map { it.id }] ?: DialModel.HOME, list.size) else DialModel.HOME
         itemViews.forEach { removeView(it) }
         itemViews.clear()
         items = list
         for ((index, a) in list.withIndex()) {
             val tv = TextView(context).apply {
-                setTextColor(Color.WHITE); textSize = 12f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE); typeface = android.graphics.Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER; setPadding(dp(2f).toInt(), 0, dp(2f).toInt(), 0); maxLines = 3; includeFontPadding = false
-                // 글자는 11보다 작아지지 않는다. 안 들어가면 글자가 아니라 이름을 줄인다(줄당 5자, 시험이 지킨다).
-                // dp 로 재는 것은 큰 글꼴에서 최소 크기까지 커져 동그라미 밖으로 잘리지 않게 하려는 것이다. 큰 글꼴이면 칸이 허락하는 만큼 16까지 커진다.
-                val maxDp = (13f * resources.configuration.fontScale).toInt().coerceIn(13, 16)
-                setAutoSizeTextTypeUniformWithConfiguration(11, maxDp, 1, TypedValue.COMPLEX_UNIT_DIP)
                 isClickable = true; isFocusable = true; visibility = View.GONE
                 elevation = dp(3f)
                 // 만들 때의 항목을 붙잡지 않는다: refresh 가 items 를 새 것(회색→눌리는 것)으로 바꾸므로 누른 순간의 것을 읽는다.
@@ -201,7 +208,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             addView(tv, LayoutParams(geo.item.toInt(), geo.item.toInt()))
         }
         val g = group
-        crumbView.text = trail.joinToString(" › ") { DialModel.spokenName(it.label()) }
+        val turn = DialModel.rotates(list.size)
+        crumbView.text = (trail.map { DialModel.spokenName(it.label()) }.joinToString(" › ") + if (turn) "  ↕ 돌리기" else "").trim()
+        crumbView.isClickable = turn
+        crumbView.contentDescription = "다음 항목 보기"
+        crumbView.importantForAccessibility = if (turn) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         centerView.text = if (g == null) "✕\n닫기" else "←\n뒤로"
         centerView.contentDescription = if (g == null) "링 닫기" else "뒤로: 한 단계 위로"
         legendBox.bringToFront()
@@ -250,7 +261,15 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             }
             tv.setTextColor(if (off) 0xFFBDBDBD.toInt() else Color.WHITE)
             tv.contentDescription = DialModel.spoken(a, on)
+            fitText(tv)
         }
+    }
+
+    /** 줄을 나누지 않고 동그라미에 들어가는 만큼 크게. 11dp 보다 작아지지 않는다(이름은 줄당 5자, 시험이 지킨다). */
+    private fun fitText(tv: TextView) {
+        val max = (17f * resources.configuration.fontScale).coerceIn(17f, 20f)
+        val ems = tv.text.split("\n").map { textPaint.measureText(it) / 100f }
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, DialModel.fitText(ems, geo.item / d, 11f, max))
     }
 
     /** 처음 한 번(또는 [링 안내]에서) 링 사용 안내를 보인다. */
@@ -269,6 +288,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         if (rootItems.isEmpty()) return
         // 방금 닫은 것이면 그 묶음으로 다시 연다(실수로 닫았을 때 두 번 열면 직전 단계).
         val again = nav.open(SystemClock.uptimeMillis()) { p -> DialModel.walk(rootItems, p).size == p.size }
+        if (SystemClock.uptimeMillis() - closedAt > RingNav.RESTORE_MS) offsets.clear() // 한참 뒤에 열면 처음 자리부터
         trail = DialModel.walk(rootItems, again)
         open = true
         fab.visibility = View.GONE
@@ -282,6 +302,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     fun close() {
         if (!open) return
         nav.close(SystemClock.uptimeMillis())
+        closedAt = SystemClock.uptimeMillis()
         open = false
         fab.visibility = View.VISIBLE
         legendBox.visibility = View.GONE
@@ -338,11 +359,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun relayoutGeometry() {
         val w = width; val h = height
         if (w <= 0 || h <= 0) return
-        geo = DialModel.ringLayout(w, h, d, items.size, rightSide, safe[0].toFloat(), maxOf(safe[1].toFloat(), topBar), safe[2].toFloat(), safe[3].toFloat())
+        geo = DialModel.ringLayout(w, h, d, rightSide, safe[0].toFloat(), maxOf(safe[1].toFloat(), topBar), safe[2].toFloat(), safe[3].toFloat())
         val fx = if (rightSide) w - safe[2] - margin - fabPx / 2f else safe[0] + margin + fabPx / 2f
         fab.translationX = fx - fabPx / 2f; fab.translationY = h / 2f - fabPx / 2f
         fun size(v: View, s: Int) { val lp = v.layoutParams; if (lp.width != s || lp.height != s) { lp.width = s; lp.height = s; v.layoutParams = lp } }
-        for (v in itemViews) size(v, geo.item.toInt())
+        for (v in itemViews) { size(v, geo.item.toInt()); fitText(v) }
         size(centerView, geo.center.toInt())
         centerView.translationX = geo.cx - geo.center / 2f; centerView.translationY = geo.cy - geo.center / 2f
         val unspec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
@@ -362,14 +383,16 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun updatePositions() {
         val shown = open && progress > 0f
         centerView.visibility = if (shown) View.VISIBLE else View.GONE
-        crumbView.visibility = if (shown && group != null) View.VISIBLE else View.GONE
+        crumbView.visibility = if (shown && crumbView.text.isNotEmpty()) View.VISIBLE else View.GONE
         for (i in items.indices) {
             val v = itemViews[i]
             if (!shown) { v.visibility = View.GONE; continue }
-            val (x, y) = geo.slot(i, items.size)
+            val alpha = DialModel.alphaAt(DialModel.angle(i, items.size, offset))
+            if (alpha <= 0.02f) { v.visibility = View.GONE; continue }
+            val (x, y) = geo.slot(i, items.size, offset)
             v.translationX = geo.cx + (x - geo.cx) * progress - geo.item / 2f
             v.translationY = geo.cy + (y - geo.cy) * progress - geo.item / 2f
-            v.alpha = progress
+            v.alpha = alpha * progress
             v.visibility = View.VISIBLE
         }
     }
@@ -381,27 +404,95 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         c.drawCircle(geo.cx, geo.cy, (geo.outer + dp(8f)) * progress, backing)
     }
 
-    // ───────── 터치: 링 밖을 누르면 닫는다 ─────────
+    // ───────── 터치: 링 위에서 끌면 돌고, 링 밖을 누르면 닫는다 ─────────
+    private fun fromCenter(e: MotionEvent) = hypot(e.x - geo.cx, e.y - geo.cy)
+
+    private fun touchDown(e: MotionEvent) {
+        downX = e.x; downY = e.y
+        downOnRing = fromCenter(e) in geo.center / 2f..geo.outer + dp(16f)
+        dragging = false
+        if (spin?.isRunning == true) { spin?.cancel(); offsets[trail.map { it.id }] = offset } // 도는 중에 누르면 그 자리에서 멈춘다
+    }
+
+    private fun beginDrag(e: MotionEvent): Boolean {
+        if (dragging) return true
+        if (!downOnRing || !DialModel.rotates(items.size) || legendBox.visibility == View.VISIBLE) return false
+        if (hypot(e.x - downX, e.y - downY) <= slop) return false
+        dragging = true
+        lastAngle = geo.fingerAngle(e.x, e.y); speed = 0f; lastMoveAt = SystemClock.uptimeMillis()
+        return true
+    }
+
+    override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (!open) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> touchDown(e)
+            MotionEvent.ACTION_MOVE -> return beginDrag(e)
+        }
+        return false
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!open) return false // 닫혀 있으면 아래 화면에 넘긴다.
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+            MotionEvent.ACTION_DOWN -> touchDown(e)
+            MotionEvent.ACTION_MOVE -> if (beginDrag(e)) rotate(e)
             MotionEvent.ACTION_UP -> {
-                val inRing = hypot(e.x - geo.cx, e.y - geo.cy) <= geo.outer + dp(8f)
-                if (DialModel.tapOutsideCloses(hypot(e.x - downX, e.y - downY), slop, inRing)) close()
+                val inRing = fromCenter(e) <= geo.outer + dp(8f)
+                if (dragging) endDrag()
+                else if (DialModel.tapOutsideCloses(hypot(e.x - downX, e.y - downY), slop, inRing)) close()
+                else settle()
             }
+            MotionEvent.ACTION_CANCEL -> if (dragging) endDrag()
         }
         return true
     }
 
+    private fun rotate(e: MotionEvent) {
+        if (fromCenter(e) < geo.center / 2f) { lastAngle = geo.fingerAngle(e.x, e.y); return } // 가운데 가까이는 각도가 튄다
+        val a = geo.fingerAngle(e.x, e.y)
+        val n = items.size
+        val before = offset
+        offset = DialModel.dragged(offset, a - lastAngle, n)
+        lastAngle = a
+        var moved = offset - before
+        if (moved > n / 2f) moved -= n else if (moved < -n / 2f) moved += n
+        val now = SystemClock.uptimeMillis()
+        speed = 0.6f * speed + 0.4f * (moved / ((now - lastMoveAt).coerceAtLeast(1) / 1000f))
+        lastMoveAt = now
+        if (kotlin.math.round(before) != kotlin.math.round(offset)) { performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK); onActivity?.invoke() }
+        updatePositions()
+    }
+
+    private fun endDrag() {
+        dragging = false
+        val still = SystemClock.uptimeMillis() - lastMoveAt > 80 // 멈췄다가 놓으면 더 돌지 않는다
+        spinTo(DialModel.snap(offset, if (still) 0f else speed))
+    }
+
+    /** 칸 사이에 어중간하게 멈춰 있으면 가까운 칸에 맞춘다. */
+    private fun settle() { if (DialModel.rotates(items.size) && offset != kotlin.math.round(offset)) spinTo(kotlin.math.round(offset)) }
+
+    private fun spinTo(target: Float) {
+        if (!DialModel.rotates(items.size)) return
+        spin?.cancel()
+        offsets[trail.map { it.id }] = target
+        spin = ValueAnimator.ofFloat(offset, target).apply {
+            duration = 260; interpolator = DecelerateInterpolator()
+            addUpdateListener { offset = it.animatedValue as Float; updatePositions() }
+            start()
+        }
+    }
+
     override fun onDetachedFromWindow() {
-        anim?.cancel()
+        anim?.cancel(); spin?.cancel()
         super.onDetachedFromWindow()
     }
 
     companion object {
         private const val LEGEND = "링 쓰는 법\n\n" +
             "• 옆의 둥근 [기능]을 누르면 큰 기능 6개가 펼쳐지고, 누르면 그 안의 작은 기능이 나와요.\n" +
+            "• 링에 손가락을 대고 위아래로 돌리면 나머지가 나와요. [↕ 돌리기]를 누르면 한 칸씩 돌아요.\n" +
             "• [기능]이 있던 자리의 [✕ 닫기] = 링 닫기. 안쪽에서는 [← 뒤로]. 링 밖을 눌러도 닫혀요.\n" +
             "• 화면 왼쪽 위 [← 나가기] = 이 화면 끝내기.\n" +
             "• › 표시 = 누르면 안에 더 있어요.\n" +
