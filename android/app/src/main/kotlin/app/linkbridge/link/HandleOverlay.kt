@@ -25,7 +25,7 @@ import app.linkbridge.ShareReceiverActivity
 import app.linkbridge.core.HandleGesture
 
 /**
- * 화면 옆 손잡이(다른 앱 위에 뜨는 얇은 세로 막대). 가장자리에서 안쪽으로 기준(기본 화면 너비의 1/3)만큼 당기고 놓으면
+ * 화면 옆 손잡이(다른 앱 위에 뜨는 얇은 세로 막대). 가장자리에서 안쪽으로 기준(기본 화면 너비의 1/3)만큼 당겨서 잠깐 멈췄다가(진동) 놓으면
  * 지금 앞에 있는 브라우저의 주소([UrlReaderService])를 노트북으로 보낸다(보내기·기기 고르기는 공유 창 [ShareReceiverActivity]를 그대로 쓴다).
  * 연결 서비스([LinkService])가 돌 때만 떠 있다. 터치 영역은 막대(1mm)보다 넓은 12dp.
  */
@@ -116,12 +116,25 @@ object HandleOverlay {
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> g.down(e.rawX, right)
-                MotionEvent.ACTION_MOVE -> { g.move(e.rawX); if (g.justArmed) buzz(app, 20); showProgress() }
-                MotionEvent.ACTION_UP -> { val send = g.up(); clearProgress(); if (send) fire(app) }
-                MotionEvent.ACTION_CANCEL -> { g.cancel(); clearProgress() }
+                MotionEvent.ACTION_DOWN -> { removeCallbacks(armCheck); g.down(e.rawX, e.rawY, right) }
+                MotionEvent.ACTION_MOVE -> {
+                    val was = g.state
+                    g.move(e.rawX, e.rawY, e.eventTime)
+                    if (was != HandleGesture.State.HOLDING && g.state == HandleGesture.State.HOLDING) postDelayed(armCheck, HandleGesture.HOLD_MS + 1)
+                    afterChange()
+                }
+                MotionEvent.ACTION_UP -> { removeCallbacks(armCheck); val send = g.up(); clearProgress(); if (send) fire(app) }
+                MotionEvent.ACTION_CANCEL -> { removeCallbacks(armCheck); g.cancel(); clearProgress() }
             }
             return true
+        }
+
+        /** 손가락이 가만히 있으면 움직임이 안 오므로 시간이 되면 스스로 확인한다. */
+        private val armCheck = Runnable { g.tick(android.os.SystemClock.uptimeMillis()); if (g.state != HandleGesture.State.IDLE) afterChange() }
+
+        private fun afterChange() {
+            if (g.justArmed) buzz(app, 20)
+            if (g.state == HandleGesture.State.IDLE) clearProgress() else showProgress()
         }
 
         // 당기는 동안 막대가 안쪽으로 따라 늘어나는 느낌은 이 창이 12dp뿐이라 그리지 못한다: 색으로만 알린다(파랑 -> 초록).

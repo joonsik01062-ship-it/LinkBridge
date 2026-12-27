@@ -397,7 +397,7 @@
     <string name="pagehandoff_access_off">꺼져 있어요. [접근성 설정 열기]에서 "LinkBridge 주소 읽기"를 켜 주세요. 켜기 전엔 공유 메뉴로 보낼 수 있어요.</string>
     <string name="pagehandoff_access_open">접근성 설정 열기</string>
     <string name="handle_need_accessibility">주소를 읽으려면 설정의 "접근성 설정 열기"에서 LinkBridge 주소 읽기를 켜 주세요.</string>
-    <string name="handle_desc">화면 가장자리에 얇은 투명 막대를 두고, 안쪽으로 당기면 지금 보는 웹 페이지를 노트북으로 보내요. 연결 서비스가 켜져 있는 동안만 떠 있어요.</string>
+    <string name="handle_desc">화면 가장자리에 얇은 투명 막대를 두고, 안쪽으로 당긴 채 잠깐 멈췄다가 진동이 오면 놓으세요. 지금 보는 웹 페이지를 노트북으로 보내요. 휙 쓸거나 위아래로 스크롤하면 보내지 않아요. 연결 서비스가 켜져 있는 동안만 떠 있어요.</string>
     <string name="handle_need_overlay">"다른 앱 위에 표시" 허용이 필요해요. 허용하고 돌아오면 손잡이가 나타나요.</string>
     <string name="handle_open_overlay">허용 화면 열기</string>
     <string name="handle_side">손잡이 위치</string>
