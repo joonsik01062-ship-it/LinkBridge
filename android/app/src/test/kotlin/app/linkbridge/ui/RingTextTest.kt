@@ -15,12 +15,12 @@ class RingTextTest {
 
     private fun levels(): List<List<DialAction>> = stubs.flatMap { h ->
         RingMode.entries.flatMap { m ->
-            val root = RingCatalog.build(m, h)
-            listOf(root) + root.filterIsInstance<DialAction.Group>().map { it.children() }
+            fun all(l: List<DialAction>): List<List<DialAction>> = listOf(l) + l.filterIsInstance<DialAction.Group>().flatMap { all(it.children()) }
+            all(RingCatalog.build(m, h))
         }
     }
 
-    @Test fun `어느 단계든 12칸을 넘지 않는다`() {
+    @Test fun `어느 단계든 8칸을 넘지 않는다`() {
         for (l in levels()) assertTrue(l.size <= DialModel.SLOTS, l.map { it.id }.toString())
     }
 

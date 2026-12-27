@@ -1047,6 +1047,77 @@ fn input_is_served_while_a_big_video_frame_is_being_written() {
     assert_eq!(p, big);
 }
 
+/// 받는 쪽이 오래 못 읽어 쓰기가 **완전히 막혀 있는 동안**에도 조작은 바로 처리되고, 다시 읽기 시작하면 밀린 장이 하나도 깨지지 않고 이어진다.
+/// (예전에는 막힌 쓰기가 끝나야 조작을 읽었고, Windows에서는 제한 시간이 지난 쓰기를 이어 쓰다가 암호화 흐름이 깨져 연결이 끊겼다.)
+#[test]
+fn input_is_served_while_writes_are_fully_blocked_and_the_stream_survives() {
+    let store = new_store("stall");
+    store.load_or_create_identity("LinkBridge-PC-01").unwrap();
+    let env = env_with(
+        store,
+        LinkTiming {
+            write: Duration::from_secs(20),
+            ..fast()
+        },
+    );
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let h = Arc::new(InputCollect(Mutex::new(vec![])));
+    env.engine.set_handler(Some(h.clone()));
+    env.engine.set_fast_poll(true);
+    let mut w = connected(&env, &phone);
+    let big =
+        |k: usize| -> Vec<u8> { (0..1_000_000usize).map(|i| ((i + k) % 253) as u8).collect() };
+    // 앞 장이 나가야 다음 장을 받으므로(밀리면 버린다), 더는 나가지 않을 때까지 한 장씩 넣어 운영체제 버퍼(수 MB)를 채운다.
+    let mut n = 0;
+    loop {
+        assert!(n < 64, "쓰기가 막히지 않는다");
+        env.engine
+            .send_data(&phone.id_str, MsgType::ScreenData, big(n))
+            .unwrap();
+        n += 1;
+        let end = Instant::now() + Duration::from_millis(1500);
+        while env.engine.sh.data_pending.load(Ordering::SeqCst) > 0 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if env.engine.sh.data_pending.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+    }
+    // 막힌 채로 조작 여러 개를 띄엄띄엄 보낸다: 하나하나가 곧바로 처리돼야 한다(첫 하나는 우연히 틈이 나 통과할 수 있다).
+    let mut worst = Duration::ZERO;
+    for k in 1..=12usize {
+        std::thread::sleep(Duration::from_millis(60));
+        let sent = Instant::now();
+        w.send(
+            MsgType::InputEvent,
+            &Message::Other(
+                MsgType::InputEvent,
+                serde_json::json!({"session_id": "x", "events": []}),
+            ),
+        );
+        while lock(&h.0).len() < k {
+            assert!(
+                sent.elapsed() < Duration::from_secs(3),
+                "쓰기가 막힌 동안 {k}번째 조작이 처리되지 않았다"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        worst = worst.max(sent.elapsed());
+    }
+    assert_eq!(
+        env.engine.sh.data_pending.load(Ordering::SeqCst),
+        1,
+        "막혀 있어야 하는 시험인데 쓰기가 끝났다"
+    );
+    println!("{n}장째에서 막힘, 조작 처리 최대 {worst:?}");
+    for k in 0..n {
+        let (hd, p) = w.recv_data(15).unwrap();
+        assert_eq!(hd.msg_type, MsgType::ScreenData as u16);
+        assert!(p == big(k), "{k}번째 장이 깨졌다");
+    }
+}
+
 /// 노트북이 폰으로 보내는 제어 메시지(통합 입력)는 빠른 읽기를 켜면 읽기 대기 조각(100ms)에 묶이지 않는다.
 #[test]
 fn input_fast_sends_laptop_messages_without_waiting_for_the_read_slice() {

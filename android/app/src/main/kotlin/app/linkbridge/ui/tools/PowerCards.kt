@@ -181,9 +181,18 @@ private fun SchedForm(device: String, caps: SchedMessages.Caps) {
         FilterChip(selected = repeat == SchedMessages.Repeat.EVERY, onClick = { repeat = SchedMessages.Repeat.EVERY }, label = { Text("매번") })
     }
     val d = SchedMessages.Draft(draft.toList(), join, repeat)
+    // 노트북이 받았다고 답한 뒤에만 입력을 비운다(실패하면 고른 조건이 그대로 남아 다시 누를 수 있다).
+    var waiting by remember { mutableStateOf(false) }
+    val sending = "sched" in ToolsBHub.busy
+    LaunchedEffect(waiting, sending) {
+        if (waiting && !sending) {
+            if (ToolsBHub.status["sched"].isNullOrEmpty()) draft.clear()
+            waiting = false
+        }
+    }
     Button(
-        onClick = { ToolsBHub.schedAdd(device, d); draft.clear() },
-        enabled = draft.isNotEmpty() && d.valid() && "sched" !in ToolsBHub.busy,
+        onClick = { ToolsBHub.schedAdd(device, d); waiting = true },
+        enabled = draft.isNotEmpty() && d.valid() && !sending,
         modifier = Modifier.fillMaxWidth().minTouch(),
     ) { Text(if (draft.isEmpty()) "조건을 먼저 넣어 주세요" else "예약하기: " + d.label()) }
 }

@@ -55,17 +55,6 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         val v = AudioCastPlayer.setVolume(ctx, (AudioCastPlayer.volume(ctx) + delta).coerceIn(0, max))
         android.widget.Toast.makeText(ctx.applicationContext, "폰 음량 $v / $max", android.widget.Toast.LENGTH_SHORT).show()
     }
-    private val limits = intArrayOf(PcmQueue.MIN_LIMIT_MS, 150, 250, 400).distinct().sorted()
-    override fun latencyLabel() = AudioCastPrefs.limitMs(ctx).toString() + "ms"
-    override fun cycleLatency() {
-        val cur = AudioCastPrefs.limitMs(ctx)
-        AudioCastPlayer.setLimit(ctx, limits.firstOrNull { it > cur } ?: limits.first())
-    }
-    override fun nightOn() = AudioCastPrefs.nightOn(ctx)
-    override fun toggleNight() {
-        AudioCastPrefs.setNightOn(ctx, !AudioCastPrefs.nightOn(ctx))
-        AudioCastPlayer.setVolume(ctx, AudioCastPlayer.volume(ctx))
-    }
 
     override fun uniAllowOn() = UniInputPrefs.enabled(ctx)
     override fun toggleUniAllow() {

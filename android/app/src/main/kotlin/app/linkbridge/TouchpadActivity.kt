@@ -112,6 +112,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         finish()
     }
     private var resume: app.linkbridge.ui.ResumeDriver? = null
+    private lateinit var rttBadge: app.linkbridge.ui.RttBadge
     /** 커서를 움직이는 센서·카메라를 끄고 미래 터치를 잠근다(저장한 설정은 그대로). 떠났다 오거나 다시 연결되면 직접 켜야 한다. */
     private fun holdSensors() { setAir(false); wand.pause(); future.holdLocked(); updateMovers() }
     private var accepted = false
@@ -204,7 +205,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             // 링을 열 때 눌려 있던 끌기(마우스 버튼)·공중 마우스를 놓는다: 링이 열려 있는 동안 커서·클릭이 새지 않게.
             onOpenChanged = { opened -> fingerYield.menuOpen = opened; if (opened) { pad.cancelDrag(); air.stop() } }
             onActivity = { future.keepAlive() }
-            setItems(buildDialItems(), RingCatalog.exit(ringHost))
+            setItems(buildDialItems())
         }
         moverText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
         moverBar = LinearLayout(this).apply {
@@ -213,12 +214,13 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             addView(moverText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(Button(this@TouchpadActivity).apply { text = "모두 끄기"; textSize = 17f; minimumHeight = dp(56f).toInt(); setOnClickListener { stopAllMovers() } })
         }
+        rttBadge = app.linkbridge.ui.RttBadge(this)
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(pad, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            addView(app.linkbridge.ui.RttBadge(this@TouchpadActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(14f).toInt() })
+            addView(rttBadge)
             addView(airArea, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200f).toInt(), Gravity.BOTTOM))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
@@ -260,9 +262,11 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private fun currentRotation(): Int = if (android.os.Build.VERSION.SDK_INT >= 30) (display?.rotation ?: 0)
         else @Suppress("DEPRECATION") windowManager.defaultDisplay.rotation
 
-    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼이 오른쪽 가운데로 간다. 위쪽은 왼쪽 [← 나가기], 오른쪽 [⌖ 가운데]로 늘 같다. */
+    /** 버튼 위치(왼손 모드): 켜면 [기능] 버튼과 링이 오른쪽으로, 속도 표시는 왼쪽 아래로 간다. 위쪽은 왼쪽 [← 나가기], 오른쪽 [⌖ 가운데]로 늘 같다. */
     private fun applyBarSide() {
-        if (::dial.isInitialized) dial.rightSide = prefs.getBoolean("lefty", false)
+        val lefty = prefs.getBoolean("lefty", false)
+        if (::dial.isInitialized) dial.rightSide = lefty
+        rttBadge.layoutParams = app.linkbridge.ui.RttBadge.place(resources.displayMetrics.density, lefty)
         bar.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
             .apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), dp(8f).toInt(), 0) }
     }
@@ -349,7 +353,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun toggleLefty() { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }
             override fun showHint() = this@TouchpadActivity.showHint(6000)
             override fun showLegend() = dial.showLegend()
-            override fun quit() = endSession()
             override fun openCards(page: String) { markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device) }
             override fun openFx(page: String) { val d = this@TouchpadActivity.device ?: return; markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, app.linkbridge.ui.future.FxActivity.intent(this@TouchpadActivity, d, page), { setAir(false) }, device = d) }
             override fun futureOn() = future.enabled
@@ -361,10 +364,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun tiltOn() = future.tiltMode != app.linkbridge.core.FtTiltMode.OFF
             override fun cycleTilt() { future.ready(); future.cycleTilt() }
             override fun calibrate() { future.ready(); future.calibrate() }
-            override fun swipeLabel() = future.swipe3Label
-            override fun cycleSwipe() = future.cycleSwipe3()
-            override fun shakeLabel() = if (future.hasShakeSensor) future.shakeLabel else "센서없음"
-            override fun cycleShake() { if (future.hasShakeSensor) future.cycleShake() else toast("이 폰에는 흔들림 센서가 없어요.") }
             override fun showFutureLegend() = future.showLegend()
             override fun wandReason() = wand.sensorReason
             override fun wandOn() = wand.wanted
@@ -446,9 +445,9 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         pad.ready = true
         // 지난번에 켜 둔 미래 터치·카메라를 되살린다(이 화면에 있을 때만 동작). 가리키기는 커서를 폰이 겨눈 곳으로 계속 끌고 가므로 저절로 켜지 않는다.
         future.restore()
-        intent.getStringExtra(EXTRA_FUTURE)?.let { which -> // 도구 탭의 미래 줄에서 왔다: 안내만 하지 않고 켠 채로 연다
+        intent.getStringExtra(EXTRA_FUTURE)?.let { // 도구 탭의 미래 줄에서 왔다: 안내만 하지 않고 켠 채로 연다
             intent.removeExtra(EXTRA_FUTURE)
-            future.ready(); dial.openGroup(if (which == "future_air") "g_future_air" else "g_future")
+            future.ready(); dial.openGroup("g_fut")
         }
         wand.refresh()
         updateMovers()

@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 
 /** 링 상태 전이(열기·들어가기·뒤로·닫기·항목 누름 결과)를 고정한다. 사용자 보고: 링이 이전(루트)으로 가 버려 연속 사용이 어렵다. */
 class RingNavTest {
-    private val exists = { id: String -> id == "g_keys" || id == "g_future" }
+    private val exists = { _: List<String> -> true }
 
     private fun toggle(keepOpen: Boolean = true) = DialAction.Toggle("t", { "t" }, "d", { false }, {}, keepOpen)
     private val keys = DialAction.Keys("copy", "복사", "d", listOf(KeySpec("c", listOf("ctrl"))))
@@ -47,25 +47,27 @@ class RingNavTest {
         n.enter("g_keys")
         n.close(5_000)
         assertFalse(n.isOpen)
-        assertEquals("g_keys", n.open(5_000 + 3_000, exists)) // 두 번 열면 직전 단계
+        assertEquals(listOf("g_keys"), n.open(5_000 + 3_000, exists)) // 두 번 열면 직전 단계
     }
 
     @Test
     fun `가운데 뒤로를 누른 뒤 닫으면 1단계로 열린다`() {
         val n = RingNav()
-        n.open(0, exists); n.enter("g_future"); n.back()
-        assertNull(n.groupId)
+        n.open(0, exists); n.enter("g_fut"); n.enter("g_future"); n.back()
+        assertEquals(listOf("g_fut"), n.path) // 한 단계씩
+        n.back()
+        assertEquals(emptyList(), n.path)
         n.close(10)
-        assertNull(n.open(20, exists))
+        assertEquals(emptyList(), n.open(20, exists))
     }
 
     @Test
     fun `오래 뒤에 열거나 묶음이 사라졌으면 1단계로 열린다`() {
         val n = RingNav()
         n.open(0, exists); n.enter("g_keys"); n.close(1_000)
-        assertNull(n.open(1_000 + RingNav.RESTORE_MS + 1, exists))
+        assertEquals(emptyList(), n.open(1_000 + RingNav.RESTORE_MS + 1, exists))
         n.enter("g_keys"); n.close(100_000)
-        assertNull(n.open(100_500) { false }) // 묶음이 없어졌다
+        assertEquals(emptyList(), n.open(100_500) { false }) // 묶음이 없어졌다
     }
 
     @Test
@@ -73,7 +75,7 @@ class RingNavTest {
         val n = RingNav()
         n.open(0, exists); n.enter("g_keys"); n.close(100)
         n.close(200) // 이미 닫힘
-        assertEquals("g_keys", n.open(300, exists))
+        assertEquals(listOf("g_keys"), n.open(300, exists))
     }
 
     @Test

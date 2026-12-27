@@ -41,9 +41,9 @@ import app.linkbridge.link.LinkRuntime
 private const val SCREEN_SWITCH = LaptopLabels.SCREEN
 
 private const val CONTROL_HELP = "• [마우스]는 폰을 터치패드로, [노트북 화면]은 노트북 화면을 보면서, [파일 보내기]는 사진·파일을 골라 노트북으로 보내요.\n" +
-    "• 마우스·화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요. 미래 기능은 [손짓·카메라]·[기울기·흔들기] 안에 있어요.\n" +
-    "• 링 12칸(12시부터): 노트북 화면 / 창 정리 / 손짓·카메라 / 기울기·흔들기 / 말·자동 / 소리 / 글자 쓰기 / 복사·붙이기 / 마우스 설정 / 웹 페이지 / 노트북으로 폰 쓰기 / 도움말.\n" +
-    "• 링 가운데는 [✕ 닫기](묶음 안에서는 [← 뒤로]), 화면을 끝내는 [← 나가기]는 링 아래와 화면 왼쪽 위에 있어요.\n" +
+    "• 마우스·화면 안의 둥근 [기능] 버튼(링)에서 모든 조종 기능을 골라요. 미래 기능은 모두 [미래] 안에 있어요.\n" +
+    "• 링은 화면 옆에 펼쳐져요. 큰 기능 6개: 화면·창 / 글자·복사 / 마우스 / 미래 / 소리 / 더 보기. 누르면 그 안의 작은 기능이 나와요.\n" +
+    "• [기능]이 있던 자리는 [✕ 닫기](안쪽에서는 [← 뒤로]), 화면을 끝내는 [← 나가기]는 화면 왼쪽 위에 있어요. 아래 구석의 ● 숫자는 노트북까지 왕복 시간이에요.\n" +
     "• 회색 항목은 지금 못 쓴다는 뜻이고 누르면 이유가 나와요. 처음에는 노트북 앱에서 허용 스위치가 모두 꺼져 있어요.\n" +
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
@@ -172,7 +172,7 @@ fun FutureTouchGuideCard() {
     val shakes = app.linkbridge.core.FtShakeMap.values()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("미래 터치는 여러 손가락 제스처·기울기·흔들기로 조종하는 미래 모드예요(손가락 커서 이동·속도는 마우스 쪽이에요). 켜는 곳은 핸드폰 마우스 화면의 둥근 [기능] 버튼(링) > 미래 제스처 > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
+            Text("미래 터치는 여러 손가락 제스처·기울기·흔들기로 조종하는 미래 모드예요(손가락 커서 이동·속도는 마우스 쪽이에요). 켜는 곳은 핸드폰 마우스 화면의 둥근 [기능] 버튼(링) > 미래 > 기울기·흔들기 > [미래 터치]이고, 켜면 항상 잠금으로 시작해요. 아래 값은 다음에 마우스 화면을 열 때 적용돼요.", style = MaterialTheme.typography.bodyMedium)
             Text("미래 민감도 (1 낮음 ~ 5 높음, 커서 속도와는 별개)", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (v in 1..5) androidx.compose.material3.FilterChip(selected = sens == v, onClick = { sens = v; prefs.edit().putInt("ft_sens", v).apply() }, label = { Text("$v") }, modifier = Modifier.minTouch())
@@ -191,8 +191,8 @@ fun FutureTouchGuideCard() {
             }
             HubDesc(
                 "• 두 손가락 벌리기/모으기: 커서 아래 창 확대/축소\n• 세 손가락 좌우 밀기: 위에서 고른 동작\n• 네 손가락 모으기: 원래 크기, 펼치기: 전체 화면\n" +
-                    "• 기울기: 끔·스크롤·커서 (링 > 기울기·흔들기 > [기울기 맞추기]로 기준 자세 설정)\n• 흔들기: 위에서 고른 동작\n• 폰 가리기(근접 센서): 잠금\n• 두 손가락 길게 누르기: 방사형 메뉴\n" +
-                    "• 1분 동안 안 만지면 자동 잠김\n\n[카메라 손짓]은 앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 검지=커서, 집기=클릭, 손 펴기·주먹=멈춤으로 조종해요. 화면 아래 미리보기에 관절 점과 상태가 보여요. 카메라를 쓰므로 마우스 화면의 링 > 손짓·카메라 > [카메라 손짓]에서 켤 때마다 확인창이 떠요.",
+                    "• 기울기: 끔·스크롤·커서 (링 > 미래 > 기울기·흔들기 > [기울기 맞추기]로 기준 자세 설정)\n• 흔들기: 위에서 고른 동작\n• 폰 가리기(근접 센서): 잠금\n• 두 손가락 길게 누르기: 방사형 메뉴\n" +
+                    "• 1분 동안 안 만지면 자동 잠김\n\n[카메라 손짓]은 앞 카메라로 손가락 관절 21곳을 읽어(MediaPipe, 폰 안에서만) 검지=커서, 집기=클릭, 손 펴기·주먹=멈춤으로 조종해요. 화면 아래 미리보기에 관절 점과 상태가 보여요. 카메라를 쓰므로 마우스 화면의 링 > 미래 > 손짓·카메라 > [카메라 손짓]에서 켤 때마다 확인창이 떠요.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(

@@ -16,8 +16,9 @@ class ToolsCatalogTest {
     }
 
     @Test fun `모든 기능 카드는 정확히 한 구역에 있고 구역표에 없는 카드가 없다`() {
-        assertEquals(ToolDeck.ITEMS.values.flatten().toSet(), ids.toSet())
-        assertEquals(ToolDeck.ITEMS.values.sumOf { it.size }, ids.size)
+        val placed = ToolDeck.ITEMS.values.flatten().flatMap(ToolDeck::partsOf)
+        assertEquals(placed.toSet(), ids.toSet())
+        assertEquals(placed.size, ids.size)
     }
 
     @Test fun `더 보기의 조종 아이디는 실제 조종 도구이고 조종 첫 줄은 짧다`() {
@@ -40,6 +41,10 @@ class ToolsCatalogTest {
 
     @Test fun `구역 이름과 줄 제목은 짧다`() {
         for (z in ToolDeck.Zone.entries) assertTrue(z.title.length <= 8, z.title)
-        for (e in entries) assertTrue(e.title.length <= 20, "줄 제목이 길어요: ${e.title}")
+        for (e in entries) assertTrue(e.title.length <= 20 && bigTitle(e).length <= 20, "줄 제목이 길어요: ${e.title}")
+    }
+
+    @Test fun `작은 기능을 품은 줄은 따로 지은 큰 이름을 쓴다`() {
+        for (big in ToolDeck.PARTS.keys) entries.first { it.id == big }.let { assertTrue(bigTitle(it) != it.title && bigPurpose(it) != it.purpose, big) }
     }
 }

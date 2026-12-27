@@ -20,11 +20,14 @@ class ToolDeckTest {
         assertEquals(all.size, all.toSet().size)
         for (id in legacy) assertEquals(1, ToolDeck.ITEMS.values.count { ToolDeck.canonical(id) in it }, id)
         assertEquals(legacy.map(ToolDeck::canonical).toSet(), all.toSet())
+        // 합쳐도 사라진 카드가 없다: 큰 기능 안에서 모두 고를 수 있다.
+        assertEquals(legacy.map(ToolDeck::part).toSet(), all.flatMap(ToolDeck::partsOf).toSet())
+        assertTrue(all.size <= 23, "줄이 다시 늘었어요: ${all.size}")
         assertEquals(6, ToolDeck.Zone.entries.size)
     }
 
     @Test fun mergedIdsAreCarriedOver() {
-        assertEquals(listOf("color", "object", "sched", "vault"), ToolDeck.migrate(listOf("livecolor", "color", "objimg", "voicerule", "vaultadmin", "vault")))
+        assertEquals(listOf("textcap", "sched", "vault"), ToolDeck.migrate(listOf("livecolor", "color", "objimg", "voicerule", "vaultadmin", "vault")))
         for ((old, new) in ToolDeck.MERGED) {
             assertTrue(ToolDeck.ITEMS.values.none { old in it }, old)
             assertEquals(ToolDeck.zoneOf(new), ToolDeck.zoneOf(old))
@@ -32,6 +35,7 @@ class ToolDeckTest {
     }
 
     @Test fun lessUsedItemsAreUnderMoreAndEachZoneFrontStaysShort() {
+        for ((big, l) in ToolDeck.PARTS) { assertEquals(big, l.first()); assertTrue(l.size in 2..4, big) }
         for (id in ToolDeck.MORE) assertTrue(id.startsWith(ToolDeck.CONTROL_PREFIX) || ToolDeck.ITEMS.values.any { id in it }, id)
         for ((z, ids) in ToolDeck.ITEMS) if (z != ToolDeck.Zone.CONTROL) assertTrue(ids.count { !ToolDeck.isMore(it) } in 3..6, z.id)
         for (id in ToolDeck.DEFAULTS) assertTrue(!ToolDeck.isMore(id), id)
@@ -47,9 +51,9 @@ class ToolDeckTest {
     }
 
     @Test fun quickPutsPinsThenRecentsThenDefaults() {
-        val known = setOf("color", "quiz", "bigsend", "pagesend", "pocket", "find", "guard", "ctl:web", "ctl:touchpad")
+        val known = setOf("textcap", "quiz", "bigsend", "pagesend", "pocket", "find", "guard", "ctl:web", "ctl:touchpad")
         assertEquals(
-            listOf("color", "quiz", "ctl:web", "bigsend", "pagesend", "pocket"),
+            listOf("textcap", "quiz", "ctl:web", "bigsend", "pagesend", "pocket"),
             ToolDeck.quick(listOf("livecolor", "gone"), listOf("quiz", "color", "ctl:web"), known),
         )
         assertEquals(ToolDeck.SLOTS, ToolDeck.quick(known.toList(), emptyList(), known).size)
@@ -64,7 +68,7 @@ class ToolDeckTest {
     }
 
     @Test fun routesToZoneAndExpandedItem() {
-        assertEquals(ToolDeck.Route(ToolDeck.Zone.SEND, "pushinbox"), ToolDeck.route("pushinbox"))
+        assertEquals(ToolDeck.Route(ToolDeck.Zone.SEND, "bigsend", "pushinbox"), ToolDeck.route("pushinbox"))
         assertEquals(ToolDeck.Route(ToolDeck.Zone.FIND, "vault"), ToolDeck.route("vaultadmin"))
         assertEquals(ToolDeck.Route(ToolDeck.Zone.CONTROL, null), ToolDeck.route(ToolDeck.zoneTarget(ToolDeck.Zone.CONTROL)))
         assertEquals(ToolDeck.Route(null, null), ToolDeck.route(""))

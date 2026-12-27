@@ -146,7 +146,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                     openClass(className)
                 }
             }
-            setItems(buildDialItems(), RingCatalog.exit(ringHost))
+            rightSide = getSharedPreferences("touchpad", MODE_PRIVATE).getBoolean("lefty", false) // 핸드폰 마우스의 왼손 모드를 따른다
+            setItems(buildDialItems())
             onOpenChanged = { opened -> if (opened) view.cancelDrag() }
         }
         val root = FrameLayout(this).apply {
@@ -154,7 +155,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(perfText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(64f).toInt(), 0, 0) })
-            addView(app.linkbridge.ui.RttBadge(this@ScreenViewerActivity), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(14f).toInt() })
+            addView(app.linkbridge.ui.RttBadge(this@ScreenViewerActivity), app.linkbridge.ui.RttBadge.place(resources.displayMetrics.density, dial.rightSide))
             addView(kbPanel, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
             addView(dial, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             val d = app.linkbridge.ui.ResumeDriver(this@ScreenViewerActivity, device, { startSession(device, control) }) { exit() }
@@ -394,7 +395,6 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
                 app.linkbridge.ui.Notice.show(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)")
             }
-            override fun quit() = exit()
             override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
             override fun openFx(page: String) { val d = device ?: return; openKeeping(app.linkbridge.ui.future.FxActivity.intent(this@ScreenViewerActivity, d, page)) }
             override fun openTools() = openKeeping(

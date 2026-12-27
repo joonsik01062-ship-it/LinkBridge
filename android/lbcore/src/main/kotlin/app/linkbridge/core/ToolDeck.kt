@@ -1,7 +1,7 @@
 package app.linkbridge.core
 
 /**
- * 도구 탭의 '덱' 구조(순수 규칙, 시험 대상): 목적별 구역 6개, 기능 아이디가 어느 구역에 있는지, 합친 기능의 옛 아이디 잇기,
+ * 도구 탭의 '덱' 구조(순수 규칙, 시험 대상): 목적별 구역 6개, 큰 기능이 품은 작은 기능, 옛 아이디 잇기,
  * '바로 쓰기' 6칸 고르기, 다른 화면에서 특정 기능으로 바로 갈 때의 목적지.
  */
 object ToolDeck {
@@ -15,34 +15,40 @@ object ToolDeck {
         CONTROL("control", "조종"),
     }
 
-    /** '보내기' 구역의 '더 보기'에서 소제목 아래에 모이는 것. */
-    const val CAMERA_TITLE = "카메라로"
-    val CAMERA: List<String> = listOf("cutout", "color", "object")
+    /**
+     * 큰 기능이 품은 작은 기능(작은 것은 큰 것 안에서 고른다): 줄에 보이는 큰 기능 아이디 → 안에서 고르는 순서. 첫째는 늘 큰 기능 자신이다.
+     */
+    val PARTS: Map<String, List<String>> = mapOf(
+        "bigsend" to listOf("bigsend", "pushinbox", "preflight"),
+        "pocket" to listOf("pocket", "clipsend", "throw"),
+        "textcap" to listOf("textcap", "cutout", "color", "object"),
+        "perf" to listOf("perf", "rescue"),
+        "focus" to listOf("focus", "situation", "noise", "posture"),
+        "sched" to listOf("sched", "watch"),
+        "sticker" to listOf("sticker", "knock"),
+    )
+    private val PARENT: Map<String, String> = PARTS.flatMap { (big, l) -> l.map { it to big } }.toMap()
 
-    private val SEND_MAIN = listOf("bigsend", "pushinbox", "pagesend", "pocket", "textcap", "dictation", "clipsend", "signature", "preflight", "throw")
-
-    /** 구역별 기능 아이디(화면에 나오는 순서). 조종 도구 줄("ctl:…")은 모두 '조종' 구역이라 여기 적지 않는다. */
+    /** 구역별 큰 기능 아이디(화면에 나오는 순서). 조종 도구 줄("ctl:…")은 모두 '조종' 구역이라 여기 적지 않는다. */
     val ITEMS: Map<Zone, List<String>> = mapOf(
-        Zone.SEND to SEND_MAIN + CAMERA,
+        Zone.SEND to listOf("bigsend", "pagesend", "pocket", "textcap", "dictation", "signature"),
         Zone.FIND to listOf("find", "snap", "vault"),
-        Zone.GUARD to listOf("guard", "watch", "perf", "rescue", "focus", "posture", "noise", "approve", "doctor"),
-        Zone.AUTO to listOf("sched", "capsule", "macro", "sticker", "situation", "knock"),
+        Zone.GUARD to listOf("guard", "perf", "focus", "approve", "doctor"),
+        Zone.AUTO to listOf("sched", "capsule", "macro", "sticker"),
         Zone.STUDY to listOf("coach", "quiz", "notice", "errorhelper"),
         Zone.CONTROL to listOf("handremote"),
     )
 
-    /** 자주 안 써서 구역의 '더 보기' 아래에 두는 것(조종 도구 줄 포함). */
-    val MORE: Set<String> = setOf(
-        "clipsend", "signature", "preflight", "throw", "cutout", "color", "object",
-        "posture", "noise", "approve", "doctor", "situation", "knock", "errorhelper", "handremote",
-    ) + listOf("layout", "keys", "remote", "holo", "future", "future_air", "fx").map { "ctl:$it" }
+    /** 자주 안 써서 '조종' 구역의 '더 보기' 아래에 두는 것. */
+    val MORE: Set<String> = setOf("handremote") + listOf("layout", "keys", "remote", "holo", "future", "fx").map { CONTROL_PREFIX + it }
 
     fun isMore(id: String): Boolean = canonical(id) in MORE
 
-    /** 다른 줄과 합친 기능: 옛 아이디 → 지금 아이디. 저장돼 있던 고정·최근 값이 이어진다. */
+    /** 이름이 바뀌거나 합쳐져 카드 자체가 없어진 옛 아이디 → 지금 아이디. 저장돼 있던 고정·최근 값이 이어진다. */
     val MERGED: Map<String, String> = mapOf(
         "livecolor" to "color", "objimg" to "object", "voicerule" to "sched", "vaultadmin" to "vault",
         "opensearch" to "pagesend", "baton" to "capsule", "speech" to "coach", "summon" to "find",
+        CONTROL_PREFIX + "future_air" to CONTROL_PREFIX + "future",
     )
 
     const val CONTROL_PREFIX = "ctl:"
@@ -53,7 +59,14 @@ object ToolDeck {
     /** 아직 고정·사용 기록이 적을 때 빈칸을 채우는 자주 쓸 기능. */
     val DEFAULTS: List<String> = listOf("bigsend", "pagesend", "pocket", "find", "guard", CONTROL_PREFIX + "touchpad")
 
-    fun canonical(id: String): String = MERGED[id] ?: id
+    /** 실제 카드 아이디(옛 이름만 바꾼다). 큰 기능 안의 작은 기능은 그대로 작은 기능이다. */
+    fun part(id: String): String = MERGED[id] ?: id
+
+    /** 줄에 보이는 큰 기능 아이디. */
+    fun canonical(id: String): String = part(id).let { PARENT[it] ?: it }
+
+    /** 큰 기능 [id] 안에서 고를 것들. 합친 것이 없으면 자기 하나. */
+    fun partsOf(id: String): List<String> = PARTS[canonical(id)] ?: listOf(canonical(id))
 
     fun migrate(ids: List<String>): List<String> = ids.map(::canonical).distinct()
 
@@ -78,14 +91,14 @@ object ToolDeck {
         }
     }
 
-    /** 다른 화면에서 온 목적지: 구역(없으면 덱 첫 화면)과 그 안에서 펼칠 기능. */
-    data class Route(val zone: Zone?, val expanded: String?)
+    /** 다른 화면에서 온 목적지: 구역(없으면 덱 첫 화면)과 그 안에서 펼칠 큰 기능, 그 안에서 고를 작은 기능([part], 합친 것이 없으면 null). */
+    data class Route(val zone: Zone?, val expanded: String?, val part: String? = null)
 
     /** [target]은 기능 아이디(옛 것도), 구역 아이디에 "zone:"을 붙인 것, 또는 빈 값(덱). 모르는 값은 덱. */
     fun route(target: String): Route {
         if (target.startsWith(ZONE_PREFIX)) return Route(Zone.entries.firstOrNull { it.id == target.removePrefix(ZONE_PREFIX) }, null)
         val z = zoneOf(target) ?: return Route(null, null)
-        return Route(z, canonical(target))
+        return Route(z, canonical(target), part(target).takeIf { partsOf(target).size > 1 })
     }
 
     const val ZONE_PREFIX = "zone:"

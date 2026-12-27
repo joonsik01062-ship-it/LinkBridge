@@ -1,5 +1,7 @@
 package app.linkbridge.core.link
 
+import app.linkbridge.core.PairChannel
+import java.util.concurrent.atomic.AtomicBoolean
 import app.linkbridge.core.Bytes
 import app.linkbridge.core.DeviceInfo
 import app.linkbridge.core.Json
@@ -443,6 +445,36 @@ class LinkManagerTest {
         assertEquals(LinkState.CONNECTED, state(peer))
         raw2.sendJson(MsgType.PING, obj("nonce" to jstr("y")))
         raw2.readUntil(MsgType.PONG)
+    }
+
+    /** BYE를 쓰는 데 시간이 걸려도 읽기 스레드가 먼저 소켓을 닫아 BYE를 버리지 않는다. */
+    @Test
+    fun byeIsDeliveredEvenWhenTheWriteIsSlow() {
+        val peer = addPeer()
+        val m = manager(DialRule { _, _, _ -> false })
+        m.start(autoTick = false)
+        val (a, b) = socketPair()
+        val raw = Raw(b, Bytes.uuidToBytes(peer.deviceId)).also { raws += it }
+        val slow = AtomicBoolean(false)
+        val inner = PlainChannel(a)
+        val ch = object : PairChannel by inner {
+            override val output = object : java.io.OutputStream() {
+                override fun write(v: Int) = write(byteArrayOf(v.toByte()), 0, 1)
+                override fun write(x: ByteArray, off: Int, len: Int) {
+                    if (slow.get()) Thread.sleep(150)
+                    inner.output.write(x, off, len)
+                }
+                override fun flush() = inner.output.flush()
+            }
+        }
+        Thread { m.onInbound(ch, peer.fingerprintHex) }.apply { isDaemon = true }.start()
+        raw.readUntil(MsgType.DEVICE_INFO)
+        raw.sendDeviceInfo(defaultInfo(peer.deviceId))
+        awaitState(peer, LinkState.CONNECTED)
+        raw.readUntil(MsgType.PING)
+        slow.set(true)
+        m.stop("bg_off")
+        assertEquals("bg_off", raw.readUntil(MsgType.BYE).str("reason"))
     }
 
     @Test

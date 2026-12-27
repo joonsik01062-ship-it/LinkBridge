@@ -22,8 +22,9 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * 도넛 다이얼 메뉴: 화면 옆의 둥근 [기능] 버튼을 누르면 화면 가운데에 12칸 링이 펼쳐진다(0번 칸이 12시, 시계 방향. 돌리지 않는다).
- * 링 가운데는 어느 단계에서나 같은 자리·같은 모양이다: 1단계는 [✕ 닫기], 묶음 안은 [← 뒤로]. 화면을 끝내는 [← 나가기]는 링 밖 아래의 고정 단추다.
+ * 도넛 다이얼 메뉴: 화면 옆의 둥근 [기능] 버튼을 누르면 그 자리에서 반원 링이 펼쳐진다(돌리지 않는다. 화면 가운데와 반대쪽은 가리지 않는다).
+ * 1단계는 큰 기능 6개이고, 누르면 그 안의 작은 기능으로 들어간다. [기능]이 있던 자리는 1단계에서 [✕ 닫기], 안에서는 [← 뒤로](한 단계씩)가 된다.
+ * 화면을 끝내는 [← 나가기]는 화면 왼쪽 위에 늘 있는 단추가 맡는다.
  * 항목을 누르면 실행하고 링은 닫힌다(옵션 항목은 열려 있다). 링 밖을 눌러도 닫힌다.
  * 닫혀 있을 때는 [기능] 버튼 말고는 터치를 가로채지 않아 아래 화면이 그대로 조작된다.
  * 일반 View 로 만들어 FrameLayout 기반 화면 어디에나 위에 얹을 수 있다(전체 크기로 넣는다).
@@ -42,20 +43,20 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     /** 링을 쓰는 동안(열기·항목 누르기) 불린다. 미래 터치의 '한동안 안 만져서 잠김' 타이머를 늦추는 데 쓴다. */
     var onActivity: (() -> Unit)? = null
 
-    /** true 면 닫혀 있을 때의 기능 버튼을 오른쪽 가운데에 둔다(왼손용). 기본은 왼쪽. */
+    /** true 면 닫혀 있을 때의 기능 버튼과 링을 오른쪽 가장자리에 둔다(왼손용). 기본은 왼쪽. */
     var rightSide: Boolean = false
         set(v) { if (field != v) { field = v; relayoutGeometry(); requestApplyInsets() } }
     val isOpen: Boolean get() = open
 
     private var items: List<DialAction> = emptyList()
-    /** 처음(1단계) 목록과, 묶음 안에 들어와 있을 때 그 묶음(2단계). 링은 2단계까지만 있다. */
+    /** 처음(1단계) 목록과, 지금 들어와 있는 묶음들(큰 것부터). */
     private var rootItems: List<DialAction> = emptyList()
-    private var group: DialAction.Group? = null
-    private var exitAction: DialAction.Run? = null
+    private var trail: List<DialAction.Group> = emptyList()
+    private val group: DialAction.Group? get() = trail.lastOrNull()
     /** 열기·들어가기·뒤로·닫기 상태(순수 모델, 시험 대상). */
     private val nav = RingNav()
     private val legendPrefs by lazy { context.getSharedPreferences("dial_ui", Context.MODE_PRIVATE) }
-    /** 즐겨찾기 아이디(묶음 안 항목을 길게 누르면 켜고 끈다). 그 묶음의 맨 앞(12시)에 놓인다. */
+    /** 즐겨찾기 아이디(묶음 안 항목을 길게 누르면 켜고 끈다). 그 묶음의 맨 위에 놓인다. */
     private var favs: Set<String> = emptySet()
     /** 일회성 동작(복사·붙여넣기 등) 뒤에도 링을 닫지 않기(기능 버튼을 길게 눌러 켜고 끈다). */
     private var keepAfterAction = false
@@ -66,6 +67,9 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private val margin = dp(8f)
     private val slop = ViewConfiguration.get(ctx).scaledTouchSlop.toFloat()
     private var geo = DialModel.ringLayout(0, 0, d)
+    /** 화면 왼쪽 위 [← 나가기](와 오른쪽 위 단추)를 링이 덮지 않게 비워 두는 높이. */
+    private val topBar = dp(60f)
+    private val backing = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xD9101820.toInt() }
     /** 화면 가장자리의 노치·시스템 바(px): 왼·위·오른·아래. */
     private val safe = IntArray(4)
 
@@ -86,11 +90,11 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         elevation = dp(4f)
         setOnClickListener { if (group != null) leaveGroup() else close() }
     }
-    private val exitView = ExitViews.button(ctx) { exitAction?.let { close(); it.run() } }.apply { visibility = View.GONE }
-    /** 묶음 안에 있을 때 지금 어느 묶음인지(가운데 버튼 위). */
+    /** 묶음 안에 있을 때 지금 어느 묶음인지(링 바깥 옆). */
     private val crumbView = TextView(ctx).apply {
         setTextColor(Color.WHITE); textSize = 13f; typeface = android.graphics.Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; visibility = View.GONE
-        maxLines = 1
+        maxLines = 1; setPadding(dp(10f).toInt(), dp(4f).toInt(), dp(10f).toInt(), dp(4f).toInt())
+        background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(0xD9101820.toInt()) }
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     /** 처음 쓸 때(와 [링 안내]) 보이는 설명. 아무 데나 누르면 닫힌다. */
@@ -119,7 +123,6 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         addView(fab, LayoutParams(fabPx, fabPx))
         addView(crumbView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(centerView, LayoutParams(fabPx, fabPx))
-        addView(exitView, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val box = android.widget.LinearLayout(ctx).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             addView(ExitViews.button(ctx, ExitLabels.CLOSE) { hideLegend() }, android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -146,15 +149,13 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     private fun circle(fill: Int, stroke: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill); setStroke(dp(1.5f).toInt(), stroke) }
 
-    /** 처음(1단계) 항목 목록과 링 밖의 [나가기]를 바꾼다(거르기는 부르는 쪽이 [DialModel.resolve] 로 미리 한다). 보던 묶음은 있으면 그대로 둔다. */
-    fun setItems(list: List<DialAction>, exit: DialAction.Run) {
+    /** 처음(1단계) 항목 목록을 바꾼다(거르기는 부르는 쪽이 [DialModel.resolve] 로 미리 한다). 보던 묶음은 있으면 그대로 둔다. */
+    fun setItems(list: List<DialAction>) {
         favs = legendPrefs.getStringSet("favs", emptySet())?.toSet() ?: emptySet()
         keepAfterAction = legendPrefs.getBoolean("keep_after_action", false)
         rootItems = list
-        exitAction = exit
-        exitView.contentDescription = exit.desc
-        val gid = group?.id
-        group = gid?.let { id -> list.firstOrNull { it.id == id } as? DialAction.Group }
+        trail = DialModel.walk(list, trail.map { it.id })
+        nav.jump(trail.map { it.id })
         showLevel(levelOf(group))
     }
 
@@ -170,7 +171,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     }
 
     private fun toggleFavorite(a: DialAction) {
-        if (group == null) return // 1단계 12칸의 자리는 바꾸지 않는다
+        if (group == null) return // 1단계의 자리는 바꾸지 않는다
         favs = DialModel.toggleFav(favs, a.id)
         legendPrefs.edit().putStringSet("favs", favs).apply()
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -200,9 +201,9 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             addView(tv, LayoutParams(geo.item.toInt(), geo.item.toInt()))
         }
         val g = group
-        crumbView.text = g?.label()?.replace("\n", " ") ?: ""
+        crumbView.text = trail.joinToString(" › ") { DialModel.spokenName(it.label()) }
         centerView.text = if (g == null) "✕\n닫기" else "←\n뒤로"
-        centerView.contentDescription = if (g == null) "링 닫기" else "뒤로: 처음 12칸으로"
+        centerView.contentDescription = if (g == null) "링 닫기" else "뒤로: 한 단계 위로"
         legendBox.bringToFront()
         refresh()
         relayoutGeometry()
@@ -211,20 +212,22 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     /** 묶음 안으로 들어간다. */
     private fun enter(g: DialAction.Group) {
         nav.enter(g.id)
-        group = g
+        trail = trail + g
         showLevel(levelOf(g))
     }
 
     /** 링을 펼치고 [id] 묶음까지 바로 들어간다(도구 탭의 미래 줄에서 왔을 때). */
     fun openGroup(id: String) {
         if (!open) openMenu()
-        (rootItems.firstOrNull { it.id == id } as? DialAction.Group)?.let { enter(it) }
+        trail = DialModel.walk(rootItems, DialModel.pathTo(rootItems, id))
+        nav.jump(trail.map { it.id })
+        showLevel(levelOf(group))
     }
 
     private fun leaveGroup() {
         nav.back()
-        group = null
-        showLevel(levelOf(null))
+        trail = trail.dropLast(1)
+        showLevel(levelOf(group))
     }
 
     /** 항목 글자·켜짐 표시를 다시 그린다. 묶음 안이면 그 묶음의 항목이 바뀌었는지(예: 미래 터치를 켜면 세부 항목이 생김)도 다시 읽는다. */
@@ -243,7 +246,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
             tv.background = when {
                 off -> circle(0xB0424242.toInt(), 0x55FFFFFF)
                 on -> circle(0xF02E7D32.toInt(), 0xFFFFFFFF.toInt())
-                else -> circle(DialModel.kindColor(group?.id ?: a.id), 0x99FFFFFF.toInt())
+                else -> circle(DialModel.kindColor(trail.firstOrNull()?.id ?: a.id), 0x99FFFFFF.toInt())
             }
             tv.setTextColor(if (off) 0xFFBDBDBD.toInt() else Color.WHITE)
             tv.contentDescription = DialModel.spoken(a, on)
@@ -265,8 +268,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun openMenu() {
         if (rootItems.isEmpty()) return
         // 방금 닫은 것이면 그 묶음으로 다시 연다(실수로 닫았을 때 두 번 열면 직전 단계).
-        val again = nav.open(SystemClock.uptimeMillis()) { id -> rootItems.any { it.id == id && it is DialAction.Group } }
-        group = again?.let { id -> rootItems.firstOrNull { it.id == id } as? DialAction.Group }
+        val again = nav.open(SystemClock.uptimeMillis()) { p -> DialModel.walk(rootItems, p).size == p.size }
+        trail = DialModel.walk(rootItems, again)
         open = true
         fab.visibility = View.GONE
         showLevel(levelOf(group))
@@ -282,7 +285,7 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
         open = false
         fab.visibility = View.VISIBLE
         legendBox.visibility = View.GONE
-        if (group != null) { group = null; showLevel(levelOf(null)) }
+        if (trail.isNotEmpty()) { trail = emptyList(); showLevel(levelOf(null)) }
         anim?.cancel(); progress = 0f
         updatePositions(); invalidate()
         onOpenChanged?.invoke(false)
@@ -335,20 +338,19 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun relayoutGeometry() {
         val w = width; val h = height
         if (w <= 0 || h <= 0) return
-        geo = DialModel.ringLayout(w, h, d, safe[0].toFloat(), safe[1].toFloat(), safe[2].toFloat(), safe[3].toFloat())
+        geo = DialModel.ringLayout(w, h, d, items.size, rightSide, safe[0].toFloat(), maxOf(safe[1].toFloat(), topBar), safe[2].toFloat(), safe[3].toFloat())
         val fx = if (rightSide) w - safe[2] - margin - fabPx / 2f else safe[0] + margin + fabPx / 2f
         fab.translationX = fx - fabPx / 2f; fab.translationY = h / 2f - fabPx / 2f
         fun size(v: View, s: Int) { val lp = v.layoutParams; if (lp.width != s || lp.height != s) { lp.width = s; lp.height = s; v.layoutParams = lp } }
         for (v in itemViews) size(v, geo.item.toInt())
         size(centerView, geo.center.toInt())
         centerView.translationX = geo.cx - geo.center / 2f; centerView.translationY = geo.cy - geo.center / 2f
-        exitView.minimumWidth = geo.exitW.toInt(); exitView.minWidth = geo.exitW.toInt(); exitView.minHeight = geo.exitH.toInt()
         val unspec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
-        exitView.measure(unspec, unspec)
-        exitView.translationX = geo.cx - exitView.measuredWidth / 2f; exitView.translationY = geo.exitTop
         crumbView.measure(unspec, unspec)
-        crumbView.translationX = geo.cx - crumbView.measuredWidth / 2f
-        crumbView.translationY = geo.cy - geo.center / 2f - crumbView.measuredHeight
+        // 링 바깥 옆. 자리가 모자라면 화면 안으로 당긴다.
+        val cw = crumbView.measuredWidth
+        crumbView.translationX = if (rightSide) maxOf(margin, geo.cx - geo.outer - margin * 2 - cw) else minOf(w - margin - cw, geo.cx + geo.outer + margin * 2)
+        crumbView.translationY = geo.cy - crumbView.measuredHeight / 2f
         legendBox.measure(MeasureSpec.makeMeasureSpec((w - 2 * margin.toInt() - dp(16f).toInt()).coerceAtLeast(1), MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec((h - 2 * margin.toInt()).coerceAtLeast(1), MeasureSpec.AT_MOST))
         legendBox.translationX = ((w - legendBox.measuredWidth) / 2f).coerceAtLeast(margin)
@@ -360,7 +362,6 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     private fun updatePositions() {
         val shown = open && progress > 0f
         centerView.visibility = if (shown) View.VISIBLE else View.GONE
-        exitView.visibility = if (shown) View.VISIBLE else View.GONE
         crumbView.visibility = if (shown && group != null) View.VISIBLE else View.GONE
         for (i in items.indices) {
             val v = itemViews[i]
@@ -376,7 +377,8 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
         if (!open) return
-        c.drawColor(Color.argb((0x99 * progress).toInt(), 0, 0, 0))
+        // 화면 전체를 어둡게 하지 않는다: 링 뒤의 반원만 깔아 나머지 화면은 그대로 보인다.
+        c.drawCircle(geo.cx, geo.cy, (geo.outer + dp(8f)) * progress, backing)
     }
 
     // ───────── 터치: 링 밖을 누르면 닫는다 ─────────
@@ -399,13 +401,13 @@ class DialMenuView(ctx: Context) : FrameLayout(ctx) {
 
     companion object {
         private const val LEGEND = "링 쓰는 법\n\n" +
-            "• 둥근 [기능]을 누르면 링이 열려요.\n" +
-            "• 가운데 [✕ 닫기] = 링 닫기. 묶음 안에서는 [← 뒤로].\n" +
-            "• 링 아래 [← 나가기] = 이 화면 끝내기.\n" +
+            "• 옆의 둥근 [기능]을 누르면 큰 기능 6개가 펼쳐지고, 누르면 그 안의 작은 기능이 나와요.\n" +
+            "• [기능]이 있던 자리의 [✕ 닫기] = 링 닫기. 안쪽에서는 [← 뒤로]. 링 밖을 눌러도 닫혀요.\n" +
+            "• 화면 왼쪽 위 [← 나가기] = 이 화면 끝내기.\n" +
             "• › 표시 = 누르면 안에 더 있어요.\n" +
-            "• 색: 파랑 = 화면·웹, 보라 = 손짓·기울기·말, 청록 = 소리, 갈색 = 글·복사, 남색 = 마우스, 회색 = 폰·도움말.\n" +
+            "• 색: 파랑 = 화면·창, 갈색 = 글자·복사, 남색 = 마우스, 보라 = 미래, 청록 = 소리, 회색 = 더 보기.\n" +
             "• 초록과 ✓ = 켜져 있음. 흐린 회색 = 지금은 못 써요(누르면 이유).\n" +
-            "• 미래 기능은 [손짓·카메라]·[기울기·흔들기]·[말·자동]에 있어요.\n\n" +
+            "• 손짓·기울기·공중 마우스·말로 조작은 모두 [미래] 안에 있어요. 왼손잡이는 [마우스] → [왼손 모드].\n\n" +
             "손동작: 한 번 톡 = 클릭, 두 번 톡 = 더블클릭, 길게 누르기 = 오른쪽 클릭, 한 손가락 끌기 = 옮기기, 두 손가락 위아래 = 스크롤."
 
         /** [className] 화면의 `companion` 에 `intent(Context, String)` 이 있고 매니페스트에 등록돼 있는지(없으면 항목을 숨긴다). */

@@ -64,7 +64,33 @@ private fun allowChips(entries: List<HubEntry>): List<Pair<String, List<String>>
     return (named + EXTRA_NEEDS).distinctBy { it.second }
 }
 
-/** 도구 탭의 기능 카드 전부. 어느 구역에 어떤 순서로 나오는지는 [ToolDeck.ITEMS]. */
+/** 작은 기능을 품은 큰 기능의 줄 이름과 설명([ToolDeck.PARTS]). */
+private val BIG: Map<String, Pair<String, String>> = mapOf(
+    "bigsend" to ("파일 주고받기" to "파일을 노트북에 보내고, 받은 파일을 저장하고, 내기 전에 검사해요."),
+    "pocket" to ("복사·주머니" to "복사한 글을 바로 보내거나, 글·링크·그림을 모아 두고 보내요. 폰을 흔들어 보낼 수도 있어요."),
+    "textcap" to ("카메라로 보내기" to "카메라나 사진에서 글자·물건·색을 뽑아 노트북으로 보내요."),
+    "perf" to ("노트북 상태" to "느린 까닭을 찾고, 배터리가 바닥나기 전에 하던 것을 지켜요."),
+    "focus" to ("집중" to "폰을 엎어 집중하고, 소음과 자세도 알려 줘요."),
+    "sched" to ("알림 예약" to "시각·배터리 조건이 맞거나 작업이 끝나면 폰이 알려 줘요."),
+    "sticker" to ("스티커·두드리기" to "스티커에 폰을 대거나 책상을 두드려 정해 둔 동작을 해요."),
+)
+internal fun bigTitle(e: HubEntry): String = BIG[e.id]?.first ?: e.title
+internal fun bigPurpose(e: HubEntry): String = BIG[e.id]?.second ?: e.purpose
+
+/** 큰 기능 안에서 작은 기능을 고르는 단추 줄. 고른 것의 설명과 노트북 허용 상태를 그 아래에 보인다. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PartPicker(parts: List<HubEntry>, selected: String, onPick: (String) -> Unit) {
+    if (parts.size < 2) return
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (p in parts) androidx.compose.material3.FilterChip(selected = p.id == selected, onClick = { onPick(p.id) }, label = { Text(p.title) }, modifier = Modifier.minTouch())
+    }
+    val now = parts.first { it.id == selected }
+    Text(now.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    StatusLine(rememberAvailability(now.need))
+}
+
+/** 도구 탭의 기능 카드 전부(작은 기능 포함). 어느 구역에 어떤 순서로 나오는지는 [ToolDeck.ITEMS], 무엇이 무엇 안에 있는지는 [ToolDeck.PARTS]. */
 internal fun buildToolEntries(): List<HubEntry> = listOf(
     HubEntry("pagesend", "주소·검색 보내기", "보던 페이지 주소나 검색어를 노트북 브라우저로 열어요.", "링크 url 이어보기 핸드오프 웹 페이지 주소 열기 검색 브라우저", HANDOFF) { PageWithSearch() },
     HubEntry("clipsend", "복사한 글 보내기", "폰에 복사해 둔 글을 노트북 클립보드로 보내요.", "클립보드 복사 붙여넣기 글", QUICK) { QuickClipDetail() },
@@ -101,11 +127,17 @@ internal fun buildToolEntries(): List<HubEntry> = listOf(
     HubEntry("noise", "소음 알림", "주변 소리 크기만 재서 시끄러우면 알려 줘요.", "소리 크기 마이크 데시벨 소음 감지 안내") { NoiseTool() },
     HubEntry("textcap", "사진에서 글자 가져오기", "카메라로 비춘 글자를 골라 고친 뒤 노트북에 입력해요.", "글자 인식 ocr 복사 붙여넣기 교과서 칠판 현실 복붙 글자 인식", QUICK) { app.linkbridge.ui.tools.cam.TextCaptureCard() },
     HubEntry("posture", "자세 알림", "카메라로 앉은 자세를 보고 부드럽게 알려 줘요(진단 아님).", "자세 거북목 어깨 스트레칭 자세 지킴이") { app.linkbridge.ui.tools.cam.PostureCard() },
-    HubEntry("handremote", "손짓 인식 시험", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 화면의 [기능] 링 > 손짓·카메라 > 카메라 손짓에서 해요.", "손 제스처 핸드 트래킹 카메라 미래 손짓 리모컨") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
+    HubEntry("handremote", "손짓 인식 시험", "손 인식을 시험해요. 실제 조작은 핸드폰 마우스 화면의 [기능] 링 > 미래 > 손짓·카메라에서 해요.", "손 제스처 핸드 트래킹 카메라 미래 손짓 리모컨") { app.linkbridge.ui.tools.cam.HandRemoteCard() },
 )
 
+/** 찾기 결과의 작은 글씨: 어느 구역의 어느 큰 기능 안에 있는지. */
+private fun foundIn(e: HubEntry, z: ToolDeck.Zone, byId: Map<String, HubEntry>): String {
+    val big = ToolDeck.canonical(e.id)
+    return if (ToolDeck.partsOf(big).size == 1) z.title else z.title + " › " + bigTitle(byId.getValue(big))
+}
+
 private const val TOOLS_HELP = "• 위 6칸은 바로 쓰기예요(고정한 것, 최근에 쓴 것 순서). 누르면 바로 열려요.\n" +
-    "• 아래 6개 그림을 누르면 그 종류만 보여요. 줄을 누르면 설명과 버튼이 펼쳐지고, 덜 쓰는 것은 맨 아래 '더 보기'에 있어요.\n" +
+    "• 아래 6개 그림을 누르면 그 종류만 보여요. 줄을 누르면 펼쳐지고, 비슷한 작은 기능은 그 안의 단추로 골라요(예: [파일 주고받기] 안에 받은 파일·보내기 전 검사).\n" +
     "• 길게 누르면 바로 쓰기에 고정·해제해요(6개까지). 펼친 줄의 ☆ 로도 돼요.\n" +
     "• 찾기 상자: 기능 이름·비슷한 말·초성(ㅈㅋㅇ)으로 찾아요. 다른 탭(화면 열기·설정 등)에 있는 것은 [이동]으로 가요.\n" +
     "• 줄 끝의 빨간 점은 지금 못 쓴다는 뜻이에요(펼치거나 누르면 이유가 나와요). 처음에는 노트북 허용이 모두 꺼져 있어요.\n" +
@@ -113,7 +145,7 @@ private const val TOOLS_HELP = "• 위 6칸은 바로 쓰기예요(고정한 �
     "• 센서·마이크를 쓰는 기능은 접어도 계속 돌고, 맨 위 '지금 동작 중' 줄에서 끌 수 있어요."
 
 /**
- * "도구" 탭(덱). 첫 화면: 찾기 상자 · 바로 쓰기 6칸 · 구역 타일 6개. 타일을 누르면 그 구역의 줄(아이콘+이름)만 보이고, 덜 쓰는 것은 '더 보기' 아래.
+ * "도구" 탭(덱). 첫 화면: 찾기 상자 · 바로 쓰기 6칸 · 구역 타일 6개. 타일을 누르면 그 구역의 큰 기능 줄만 보이고, 작은 기능은 줄을 펼친 뒤 [PartPicker] 로 고른다.
  * 바로 쓰기·찾기 결과에서 누른 기능은 구역을 거치지 않고 화면 가득 열린다.
  */
 @Composable
@@ -141,9 +173,17 @@ fun ToolsScreen(visible: Boolean = true) {
         val src = byId.getValue(id)
         remember(id) { movableContentOf { CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides id) { src.content() } } }
     }
-    val body: @Composable (HubEntry) -> Unit = { e ->
-        val move = movers[e.id]
-        if (move != null) move() else CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides e.id) { e.content() }
+    // 큰 기능마다 안에서 고른 작은 기능("큰 아이디=작은 아이디"). 고른 적이 없으면 첫째.
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    fun partOf(big: String): String = picked.firstOrNull { it.startsWith("$big=") }?.substringAfter('=') ?: big
+    fun pick(id: String) { val big = ToolDeck.canonical(id); picked = picked.filterNot { it.startsWith("$big=") } + "$big=${ToolDeck.part(id)}" }
+    val body: @Composable (HubEntry) -> Unit = { big ->
+        val now = partOf(big.id)
+        PartPicker(ToolDeck.partsOf(big.id).map(byId::getValue), now) { pick(it) }
+        key(now) {
+            val move = movers[now]
+            if (move != null) move() else CompositionLocalProvider(LocalHubEmbedded provides true, LocalEntryId provides now) { byId.getValue(now).content() }
+        }
     }
     fun open(id: String) { openEntry = ToolDeck.canonical(id); HubPrefs.pushRecent(ctx, id); refreshRecents() }
     fun toggle(id: String) {
@@ -156,13 +196,14 @@ fun ToolsScreen(visible: Boolean = true) {
         val target = AppNav.toolsTarget ?: return@LaunchedEffect
         val r = ToolDeck.route(target)
         show(r.zone, r.expanded)
+        r.part?.let(::pick)
         AppNav.toolsTarget = null
     }
 
     val current = openEntry?.let { byId[it] }
     val q = query.trim()
     // 지금 화면에 실제로 그려지는 기능(나머지 센서 기능은 화면 밖에서 돈다).
-    val shownId = current?.id ?: expanded.takeIf { q.isEmpty() && zone != null && it != null && ToolDeck.zoneOf(it) == zone }
+    val shownId = (current?.id ?: expanded.takeIf { q.isEmpty() && zone != null && it != null && ToolDeck.zoneOf(it) == zone })?.let(::partOf)
 
     // 다른 탭에 있는 동안: 화면은 그리지 않고 켜 둔 센서·마이크 기능만 이어 돌린다(맨 위 띠에 보인다).
     // '집중 모드 추천'은 도구 탭을 보고 있을 때만 묻는 것이라 뺀다.
@@ -176,14 +217,14 @@ fun ToolsScreen(visible: Boolean = true) {
     Box(Modifier.fillMaxSize()) {
         if (current != null) {
             SubScreen(
-                current.title, onBack = { openEntry = null },
+                bigTitle(current), onBack = { openEntry = null },
                 actions = { PinStar(current.id in pins) { pin(current.id) } },
             ) {
                 PhoneTimerBar()
                 // 알림으로 알려 주는 기능은 알림이 꺼져 있으면 여기서도 알려 준다(바로 쓰기에서 구역을 거치지 않고 열 수 있다).
                 if (ToolDeck.zoneOf(current.id).let { it == ToolDeck.Zone.GUARD || it == ToolDeck.Zone.AUTO }) ToolsBNotifyNotice()
-                Text(current.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                StatusLine(rememberAvailability(current.need))
+                Text(bigPurpose(current), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (ToolDeck.partsOf(current.id).size == 1) StatusLine(rememberAvailability(current.need))
                 body(current)
             }
         } else key(zoneName) {
@@ -191,7 +232,7 @@ fun ToolsScreen(visible: Boolean = true) {
                 BackHandler { show(null) }
                 ZonePage(zone, onBack = { show(null) }) {
                     PhoneTimerBar()
-                    LiveStrip(onOpen = { open(it) })
+                    LiveStrip(onOpen = { pick(it); open(it) })
                     ScreenOpenBanner()
                     if (zone == ToolDeck.Zone.GUARD || zone == ToolDeck.Zone.AUTO) ToolsBNotifyNotice()
                     // 펼칠 목적지가 '더 보기' 안에 있으면 열어 둔다.
@@ -200,7 +241,6 @@ fun ToolsScreen(visible: Boolean = true) {
                     fun rows(more: Boolean) {
                         if (zone == ToolDeck.Zone.CONTROL) ControlToolsSection(pins, ::pin, ::refreshRecents) { ToolDeck.isMore(ToolDeck.CONTROL_PREFIX + it.id) == more }
                         for (id in ToolDeck.ITEMS.getValue(zone).filter { ToolDeck.isMore(it) == more }) {
-                            if (zone == ToolDeck.Zone.SEND && id == ToolDeck.CAMERA.first()) HubSectionTitle(ToolDeck.CAMERA_TITLE)
                             val e = byId.getValue(id)
                             key(id) { DeckRow(e, expanded = expanded == id, pinned = id in pins, onToggle = { toggle(id) }, onPin = { pin(id) }) { body(e) } }
                         }
@@ -219,7 +259,7 @@ fun ToolsScreen(visible: Boolean = true) {
                 }
             } else HubPage("도구", help = TOOLS_HELP) {
                 PhoneTimerBar()
-                LiveStrip(onOpen = { open(it) })
+                LiveStrip(onOpen = { pick(it); open(it) })
                 ScreenOpenBanner()
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -232,7 +272,7 @@ fun ToolsScreen(visible: Boolean = true) {
                     QuickGrid(
                         ToolDeck.quick(pins, recents, byId.keys + ctl.keys).map { id ->
                             val t = ctl[id]
-                            QuickItem(id, t?.title ?: byId.getValue(id).title, onPin = { pin(id) }) {
+                            QuickItem(id, t?.title ?: bigTitle(byId.getValue(id)), onPin = { pin(id) }) {
                                 if (t == null) open(id)
                                 else {
                                     val st = ControlTools.status(t, viewerActive)
@@ -244,13 +284,13 @@ fun ToolsScreen(visible: Boolean = true) {
                     )
                     ZoneGrid(onOpen = { show(it) })
                 } else {
-                    val order = ToolDeck.Zone.entries.flatMap { z -> ToolDeck.ITEMS.getValue(z).map { byId.getValue(it) to z } }
-                    val hits = order.filter { (e, z) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, z.title) }
+                    val order = ToolDeck.Zone.entries.flatMap { z -> ToolDeck.ITEMS.getValue(z).flatMap(ToolDeck::partsOf).map { byId.getValue(it) to z } }
+                    val hits = order.filter { (e, z) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, z.title, bigTitle(byId.getValue(ToolDeck.canonical(e.id)))) }
                     val ctlHit: (ControlTools.Tool) -> Boolean = { ToolFilter.matches(q, it.title, it.purpose, "조종", "조종 도구") }
                     val ctlHits = ControlTools.ALL.count(ctlHit)
                     val navHits = NavTargets.search(q)
                     if (hits.isNotEmpty() || ctlHits > 0) Text("${hits.size + ctlHits}개 찾았어요", style = MaterialTheme.typography.titleMedium)
-                    for ((e, z) in hits) DeckRow(e, expanded = false, pinned = e.id in pins, onToggle = { open(e.id) }, onPin = { pin(e.id) }, zoneLabel = z.title) {}
+                    for ((e, z) in hits) DeckRow(e, expanded = false, pinned = ToolDeck.canonical(e.id) in pins, onToggle = { pick(e.id); open(e.id) }, onPin = { pin(e.id) }, zoneLabel = foundIn(e, z, byId)) {}
                     if (ctlHits > 0) ControlToolsSection(pins, ::pin, ::refreshRecents, ctlHit)
                     if (navHits.isNotEmpty()) {
                         HubSectionTitle("다른 탭에 있어요")

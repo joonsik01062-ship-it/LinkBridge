@@ -95,7 +95,7 @@
 
     <string name="control_btn_mouse">마우스</string>
     <string name="control_no_view">이 노트북은 화면 보기를 못 해요. [마우스]를 눌러 주세요.</string>
-    <string name="control_ring_hint">열리면 둥근 [기능] 버튼에서 창 정리·글자 쓰기·미래 기능(손짓·기울기) 등을 골라요.</string>
+    <string name="control_ring_hint">열리면 둥근 [기능] 버튼에서 화면·창, 글자·복사, 마우스, 미래, 소리 등을 골라요.</string>
 
     <!-- 설정 탭 -->
     <string name="settings_title">설정</string>
@@ -464,11 +464,11 @@
     <string name="touchpad_desc">마우스가 없을 때 폰 화면을 터치패드로 써요. 화면이 검어지고, 손가락이 움직인 만큼 노트북 커서가 움직여요.</string>
     <string name="touchpad_start">핸드폰 마우스 켜기</string>
     <string name="touchpad_connecting">노트북에 연결하는 중…</string>
-    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 기능(미래 터치)이 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 기울기·흔들기 > [미래 터치]를 켜세요.</string>
-    <string name="touchpad_hint">밀기=커서 · 톡=클릭 · 두 손가락 톡=오른쪽 클릭\n두 손가락 밀기=위아래 · 길게 눌렀다 밀기=끌기\n더 보기: [기능] 버튼(미래 기능은 [손짓·카메라]·[기울기·흔들기])</string>
+    <string name="touchpad_future_off_notice">핸드폰 마우스를 새로 열어서 미래 기능(미래 터치)이 꺼졌어요. 다시 쓰려면 둥근 [기능] 버튼(링) > 미래 > 기울기·흔들기 > [미래 터치]를 켜세요.</string>
+    <string name="touchpad_hint">밀기=커서 · 톡=클릭 · 두 손가락 톡=오른쪽 클릭\n두 손가락 밀기=위아래 · 길게 눌렀다 밀기=끌기\n더 보기: [기능] 버튼(손짓·기울기는 [미래] 안)</string>
     <string name="touchpad_no_control">노트북에서 폰의 조작을 허용하지 않았어요. 노트북 앱의 [조종 허용]에서 \"폰이 화면 보기·조작 허용\"을 켜 주세요.</string>
     <string name="dial_open_failed">그 화면을 열 수 없어요.</string>
-    <string name="dial_hint_line">[기능] 버튼: 자판·복사·붙여넣기·다른 기능 이동 (왼손이면 [기능] → [마우스 설정] → [왼손 모드])</string>
+    <string name="dial_hint_line">[기능] 버튼: 자판·복사·붙여넣기·다른 기능 이동 (왼손이면 [기능] → [마우스] → [왼손 모드])</string>
     <string name="touchpad_air_area">누른 채 기울이기\n(손을 떼면 멈춰요)</string>
     <string name="touchpad_air_no_gyro">이 폰에는 자이로 센서가 없어요.</string>
     <string name="touchpad_end_other">핸드폰 마우스가 끝났어요.</string>

@@ -18,6 +18,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.security.SecureRandom
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -241,20 +242,27 @@ class LinkSession(
     fun close(reason: String? = null) {
         if (!closeRequested.compareAndSet(false, true)) return
         closeReason = reason ?: "local"
-        if (reason != null && writeLock.tryLock(200, TimeUnit.MILLISECONDS)) {
-            try {
-                runCatching {
-                    val rid = requestIds.next()
-                    val body = reasonBody(reason)
-                    channel.output.write(Header(0, MsgType.BYE.value, myId, rid, body.size.toLong()).encode() + body)
-                    channel.output.flush()
+        try {
+            if (reason != null && writeLock.tryLock(200, TimeUnit.MILLISECONDS)) {
+                try {
+                    runCatching {
+                        val rid = requestIds.next()
+                        val body = reasonBody(reason)
+                        channel.output.write(Header(0, MsgType.BYE.value, myId, rid, body.size.toLong()).encode() + body)
+                        channel.output.flush()
+                    }
+                } finally {
+                    writeLock.unlock()
                 }
-            } finally {
-                writeLock.unlock()
             }
+        } finally {
+            byeDone.countDown()
         }
         runCatching { channel.close() }
     }
+
+    /** [close]가 BYE 보내기를 마쳤다(보냈거나 포기했다). 읽기 스레드가 그 전에 채널을 닫아 BYE가 사라지는 것을 막는다. */
+    private val byeDone = CountDownLatch(1)
 
     /**
      * UNPAIR를 보낸다(4.7.2). DEVICE_INFO 교환이 끝난 연결에서만 쓴다. 상대의 ACK(`ok:true`)가 오면 true로 끝나고,
@@ -393,6 +401,7 @@ class LinkSession(
             // 메시지에 비밀이 섞일 수 있어 종류만 남긴다.
             return if (closeRequested.get()) LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason) else LinkEnd(EndKind.IO, ErrorCode.ERR_INTERNAL, detail = e.javaClass.simpleName)
         } finally {
+            if (closeRequested.get()) runCatching { byeDone.await(BYE_WAIT_MS, TimeUnit.MILLISECONDS) }
             runCatching { channel.close() }
             for ((_, w) in ackWaits) w.future.complete(false)
             ackWaits.clear()
@@ -603,6 +612,9 @@ class LinkSession(
 
         /** 끊김으로 판정하기 전에 소켓에 쌓인 프레임을 확인하는 최대 횟수. */
         const val DRAIN_MAX = 32
+
+        /** 닫을 때 BYE가 나갈 때까지 읽기 스레드가 기다리는 최대 시간. */
+        const val BYE_WAIT_MS = 500L
 
         /** 버전 협상(8장 1항). 겹치는 가장 높은 값, 없으면 null. */
         fun negotiate(aMin: Long, aMax: Long, bMin: Long, bMax: Long): Long? {

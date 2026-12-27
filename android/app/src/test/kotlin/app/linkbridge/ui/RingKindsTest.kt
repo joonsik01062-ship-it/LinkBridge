@@ -13,6 +13,7 @@ class RingKindsTest {
     private val allOk = DialModel.Env({ null }, hasGyro = true)
     private val stub = object : RingHost { override fun tiltOn() = true }
     private fun ring(mode: RingMode, h: RingHost = stub) = DialModel.resolve(RingCatalog.build(mode, h), allOk)
+    private fun sub(r: List<DialAction>, id: String) = DialModel.walk(r, DialModel.pathTo(r, id)).last()
     private fun leaves(list: List<DialAction>): List<DialAction> = list.flatMap { if (it is DialAction.Group) leaves(it.children()) else listOf(it) }
 
     @Test
@@ -30,8 +31,8 @@ class RingKindsTest {
     @Test
     fun `공중 마우스 감도는 터치 속도와 항목이 따로다`() {
         val r = ring(RingMode.PAD)
-        val mouse = DialModel.allIds(listOf(r.first { it.id == "g_mouse" }))
-        val tilt = DialModel.allIds(listOf(r.first { it.id == "g_future" }))
+        val mouse = DialModel.allIds(listOf(sub(r, "g_mouse")))
+        val tilt = DialModel.allIds(listOf(sub(r, "g_air")))
         for (id in listOf(DialModel.ID_AIR, "air_speed", "air_inv")) assertTrue(id !in mouse && id in tilt, id)
         assertTrue("speed" in mouse && "speed" !in tilt)
         // 두 값은 서로 다른 호스트 함수를 부른다.
@@ -52,8 +53,7 @@ class RingKindsTest {
             override fun toggleJarvis() { got += "voice" }
             override fun toggleCamera() { got += "cam" }
         }
-        val air = leaves(listOf(ring(RingMode.PAD, h).first { it.id == "g_future_air" }))
-        val all = air + leaves(listOf(ring(RingMode.PAD, h).first { it.id == "g_future_tools" }))
+        val all = leaves(listOf(sub(ring(RingMode.PAD, h), "g_fut")))
         for (id in listOf("ft_wand", "ft_voice", "ft_cam")) (all.first { it.id == id } as DialAction.Toggle).onToggle()
         assertEquals(listOf("wand", "voice", "cam"), got)
     }

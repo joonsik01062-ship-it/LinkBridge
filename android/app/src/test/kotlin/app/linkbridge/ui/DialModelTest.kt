@@ -10,40 +10,56 @@ import kotlin.test.assertTrue
 class DialModelTest {
     private fun near(a: Float, b: Float, eps: Float = 0.01f) = assertTrue(abs(a - b) <= eps, "$a != $b")
 
-    /** 화면(dp; density 1)마다 12칸·가운데·나가기가 겹치지 않고 48dp 이상으로 화면 안에 들어가는지 좌표로 확인한다. */
+    private val screens = listOf(360 to 640, 384 to 854, 412 to 915, 480 to 1040, 640 to 360, 800 to 360, 854 to 384, 915 to 412)
+
+    /** 화면(dp; density 1)마다 모든 칸 수·왼손 모드에서 겹치지 않고 48dp 이상으로 화면 안에 들어가는지 좌표로 확인한다. 위 60dp 는 [나가기] 자리다. */
     @Test
-    fun `12칸 링은 세로·가로 화면에서 겹치지 않고 손가락 크기이며 화면 안에 있다`() {
-        // 작은 폰 ~ Galaxy Ultra(글자·화면 크게 설정 포함), 세로와 가로
-        val screens = listOf(360 to 640, 384 to 854, 412 to 915, 480 to 1040, 640 to 360, 800 to 360, 854 to 384, 915 to 412)
-        for ((w, h) in screens) for (inset in listOf(0f, 24f)) {
-            val where = "${w}x$h 여백 $inset"
-            // 노치: 세로는 위, 가로는 왼쪽
-            val top = if (h > w) inset else 0f
-            val left = if (h > w) 0f else inset
-            val g = DialModel.ringLayout(w, h, 1f, left = left, top = top)
-            assertTrue(g.item >= 48f, "$where 항목 ${g.item}")
-            assertTrue(g.center >= 48f && g.exitH >= 48f, "$where 가운데 ${g.center}")
-            val slots = (0 until DialModel.SLOTS).map { g.slot(it, DialModel.SLOTS) }
+    fun `옆 반원 링은 세로·가로 화면에서 겹치지 않고 손가락 크기이며 화면 안에 있다`() {
+        for ((w, h) in screens) for (n in 1..DialModel.SLOTS) for (right in listOf(false, true)) for (inset in listOf(0f, 32f)) {
+            val where = "${w}x$h ${n}칸 오른쪽=$right 여백 $inset"
+            val g = DialModel.ringLayout(w, h, 1f, n, right, left = inset, top = 60f, right = inset)
+            assertTrue(g.item >= 48f && g.center >= 48f, "$where 항목 ${g.item}")
+            val slots = (0 until n).map { g.slot(it, n) }
+            assertTrue(g.cx - g.center / 2 >= inset && g.cx + g.center / 2 <= w - inset, "$where 가운데 단추")
             for ((i, p) in slots.withIndex()) {
-                assertTrue(p.first - g.item / 2 >= left && p.first + g.item / 2 <= w, "$where ${i}번 가로")
-                assertTrue(p.second - g.item / 2 >= top && p.second + g.item / 2 <= h, "$where ${i}번 세로")
-                for (j in i + 1 until slots.size) {
-                    assertTrue(hypot(p.first - slots[j].first, p.second - slots[j].second) >= g.item, "$where $i-$j 겹침")
-                }
+                assertTrue(p.first - g.item / 2 >= inset && p.first + g.item / 2 <= w - inset, "$where ${i}번 가로 ${p.first}")
+                assertTrue(p.second - g.item / 2 >= 60f && p.second + g.item / 2 <= h, "$where ${i}번 세로 ${p.second}")
+                for (j in i + 1 until n) assertTrue(hypot(p.first - slots[j].first, p.second - slots[j].second) >= g.item, "$where $i-$j 겹침")
                 assertTrue(hypot(p.first - g.cx, p.second - g.cy) >= (g.item + g.center) / 2, "$where ${i}번이 가운데 단추와 겹침")
-                assertTrue(p.second + g.item / 2 <= g.exitTop, "$where ${i}번이 나가기와 겹침")
             }
-            assertTrue(g.exitTop + g.exitH <= h, "$where 나가기가 화면 밖: ${g.exitTop + g.exitH}")
         }
     }
 
     @Test
-    fun `0번 칸은 12시이고 시계 방향으로 돈다`() {
+    fun `1단계 링은 옆에 붙어 화면의 절반을 넘지 않고 왼손 모드면 좌우가 뒤집힌다`() {
+        for ((w, h) in screens) {
+            val l = DialModel.ringLayout(w, h, 1f, DialModel.ROOT_SLOTS, false, top = 60f)
+            assertTrue(l.cx + l.outer <= w / 2f, "${w}x$h ${l.cx + l.outer}")
+            val r = DialModel.ringLayout(w, h, 1f, DialModel.ROOT_SLOTS, true, top = 60f)
+            for (i in 0 until DialModel.ROOT_SLOTS) {
+                near(r.slot(i, DialModel.ROOT_SLOTS).first, w - l.slot(i, DialModel.ROOT_SLOTS).first)
+                near(r.slot(i, DialModel.ROOT_SLOTS).second, l.slot(i, DialModel.ROOT_SLOTS).second)
+            }
+        }
+    }
+
+    @Test
+    fun `0번 칸이 맨 위이고 아래로 내려가며 적으면 엄지 높이에 모인다`() {
         val g = DialModel.ringLayout(412, 915, 1f)
-        near(g.slot(0, 12).first, g.cx); near(g.slot(0, 12).second, g.cy - g.radius)
-        near(g.slot(3, 12).first, g.cx + g.radius); near(g.slot(3, 12).second, g.cy)
-        near(g.slot(6, 12).second, g.cy + g.radius)
-        near(g.slot(9, 12).first, g.cx - g.radius)
+        val ys = (0 until 6).map { g.slot(it, 6).second }
+        assertEquals(ys.sorted(), ys)
+        near(g.cy, 915 / 2f)
+        near(g.slot(0, 6).second, g.cy - g.radius); near(g.slot(5, 6).second, g.cy + g.radius)
+        near(g.slot(0, 1).second, g.cy); near(g.slot(1, 3).second, g.cy)
+    }
+
+    @Test
+    fun `큰 기능에서 작은 기능까지 가는 길을 찾고 없어진 묶음에서는 멈춘다`() {
+        val tree = listOf(DialAction.Group("a", "a", "") { listOf(DialAction.Group("b", "b", "") { listOf(DialAction.Run("c", "c", "") {}) }) })
+        assertEquals(listOf("a", "b"), DialModel.pathTo(tree, "b"))
+        assertEquals(emptyList(), DialModel.pathTo(tree, "none"))
+        assertEquals(listOf("a", "b"), DialModel.walk(tree, listOf("a", "b")).map { it.id })
+        assertEquals(listOf("a"), DialModel.walk(tree, listOf("a", "gone")).map { it.id })
     }
 
     @Test

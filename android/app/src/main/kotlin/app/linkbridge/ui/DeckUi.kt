@@ -94,7 +94,7 @@ private val ToolDeck.Zone.icon: ImageVector
     }
 
 /** 줄·바로 쓰기의 아이콘(기능 아이디, 조종 도구는 "ctl:…"). */
-internal fun featureIcon(id: String): ImageVector = when (ToolDeck.canonical(id)) {
+internal fun featureIcon(id: String): ImageVector = when (ToolDeck.part(id)) {
     "bigsend", "pagesend", "ctl:cmd" -> Icons.AutoMirrored.Filled.Send
     "pushinbox" -> Icons.Filled.MailOutline
     "pocket", "clipsend" -> Icons.AutoMirrored.Filled.List
@@ -121,7 +121,7 @@ internal fun featureIcon(id: String): ImageVector = when (ToolDeck.canonical(id)
     "errorhelper" -> Icons.Filled.Info
     "ctl:web" -> Icons.Filled.Share
     "ctl:keys" -> Icons.Filled.Menu
-    "handremote", "knock", "ctl:future", "ctl:future_air" -> Icons.Filled.ThumbUp
+    "handremote", "knock", "ctl:future" -> Icons.Filled.ThumbUp
     "ctl:holo" -> Icons.Filled.AccountBox
     else -> Icons.Filled.Settings
 }
@@ -227,7 +227,7 @@ fun DeckRow(
         ) {
             Icon(featureIcon(e.id), contentDescription = null, modifier = Modifier.size(26.dp), tint = if (expanded) LB.Accent else LB.TextMuted)
             Column(Modifier.weight(1f)) {
-                Text(e.title, style = MaterialTheme.typography.titleMedium)
+                Text(if (zoneLabel == null) bigTitle(e) else e.title, style = MaterialTheme.typography.titleMedium)
                 if (zoneLabel != null) Text(zoneLabel, style = MaterialTheme.typography.labelSmall, color = LB.TextMuted)
             }
             if (!a.ready) Box(
@@ -237,8 +237,9 @@ fun DeckRow(
             if (expanded) PinStar(pinned, onPin) else if (pinned) Text("★", style = MaterialTheme.typography.labelMedium, color = LB.TextMuted)
         }
         if (expanded) {
-            Text(e.purpose, style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
-            if (!a.ready) StatusLine(a)
+            Text(bigPurpose(e), style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
+            // 작은 기능을 품은 줄은 고른 것의 상태를 [content] 안에서 보인다.
+            if (!a.ready && ToolDeck.partsOf(e.id).size == 1) StatusLine(a)
             content()
         }
     }

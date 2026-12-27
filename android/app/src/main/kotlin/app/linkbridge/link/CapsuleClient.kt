@@ -25,14 +25,16 @@ object CapsuleClient {
     var capsules by mutableStateOf<List<CapsuleMessages.Capsule>>(emptyList()); private set
     var run by mutableStateOf<CapsuleMessages.RunEvent?>(null); private set
     var status by mutableStateOf(""); private set
+    /** [status] 가 잘 됐다는 말인지(빨간 글씨로 보이지 않게). */
+    var statusOk by mutableStateOf(false); private set
     var busy by mutableStateOf(false); private set
 
     fun clearSnap() { snap = null }
 
     /** [body]는 [req]를 담은 [CapsuleMessages] 본문. null이면 보내지 않는다. */
     fun send(device: String, req: String, body: ByteArray?) {
-        if (body == null) { status = "입력을 확인해 주세요."; return }
-        busy = true; status = ""
+        if (body == null) { statusOk = false; status = "입력을 확인해 주세요."; return }
+        busy = true; status = ""; statusOk = false
         val t = Runnable { if (pending.remove(req) != null) { busy = false; status = "노트북이 응답하지 않아요. 같은 Wi-Fi 연결과 노트북 앱 버전을 확인해 주세요." } }
         pending[req] = t
         main.postDelayed(t, TIMEOUT_MS)
@@ -49,10 +51,11 @@ object CapsuleClient {
             if (st.run != null) { run = st.run; return@post }
             st.req?.let { r -> pending.remove(r)?.let { main.removeCallbacks(it) } }
             busy = false
-            if (!st.ok) { status = CapsuleMessages.errorText(st.error); return@post }
+            if (!st.ok) { statusOk = false; status = CapsuleMessages.errorText(st.error); return@post }
             st.capsules?.let { capsules = it }
             if (st.cmd == "baton" || st.cmd == "snapshot") snap = st
             if (st.cmd == "save") snap = null
+            statusOk = true
             status = when (st.cmd) { "save" -> "저장했어요."; "delete" -> "지웠어요."; "edit" -> "고쳤어요."; "stop" -> "정지했어요."; else -> "" }
         }
     }

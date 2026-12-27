@@ -65,7 +65,7 @@ private fun BatonBody(
     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { val r = CapsuleMessages.newReq(); CapsuleClient.send(t.id, r, CapsuleMessages.baton(r)) }, enabled = !CapsuleClient.busy, modifier = Modifier.fillMaxWidth().minTouch()) { Text(if (CapsuleClient.busy) "모으는 중..." else "지금 상태 모으기") }
         val s = CapsuleClient.snap?.takeIf { it.cmd == "baton" }
-        if (CapsuleClient.status.isNotEmpty()) Text(CapsuleClient.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (CapsuleClient.status.isNotEmpty()) Text(CapsuleClient.status, style = MaterialTheme.typography.bodySmall, color = if (CapsuleClient.statusOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         if (s != null) {
             Text("모은 목록(제외한 앱은 없어요)", style = MaterialTheme.typography.titleSmall)
             s.items.orEmpty().forEach { Text("- " + Baton.lineOf(it), style = MaterialTheme.typography.bodyMedium) }
@@ -113,7 +113,7 @@ fun CapsuleCard() {
             Button(onClick = { drop.clear(); val r = CapsuleMessages.newReq(); CapsuleClient.send(dev, r, CapsuleMessages.snapshot(r)) }, enabled = !CapsuleClient.busy, modifier = Modifier.minTouch()) { Text("지금 화면 찍기") }
             OutlinedButton(onClick = { val r = CapsuleMessages.newReq(); CapsuleClient.send(dev, r, CapsuleMessages.list(r)) }, enabled = !CapsuleClient.busy, modifier = Modifier.minTouch()) { Text("저장 목록 새로고침") }
         }
-        if (CapsuleClient.status.isNotEmpty()) Text(CapsuleClient.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (CapsuleClient.status.isNotEmpty()) Text(CapsuleClient.status, style = MaterialTheme.typography.bodySmall, color = if (CapsuleClient.statusOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         val s = CapsuleClient.snap?.takeIf { it.cmd == "snapshot" }
         if (s != null) {
             Text("찍은 단계(저장하고 싶지 않은 것은 체크를 풀어요)", style = MaterialTheme.typography.titleSmall)

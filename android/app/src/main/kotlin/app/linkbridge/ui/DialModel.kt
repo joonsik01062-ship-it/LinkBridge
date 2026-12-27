@@ -4,7 +4,6 @@ import app.linkbridge.core.Json
 import app.linkbridge.core.ScreenMessages
 import kotlin.math.PI
 import kotlin.math.max
-import kotlin.math.min
 
 /** 키 한 번(이름 + 수정 키). 이름·수정 키는 규격 2.7 의 것(`Escape`, `c`, `ctrl` …). */
 data class KeySpec(val key: String, val mods: List<String> = emptyList()) {
@@ -29,7 +28,7 @@ sealed class DialAction(val id: String, val label: () -> String, val desc: Strin
     /** 다른 기능 화면으로 이동. [className] 은 전체 이름. 클래스가 없거나 노트북이 지원하지 않으면 [DialModel.resolve] 가 [Disabled] 로 바꾼다. */
     class Open(id: String, label: String, desc: String, val className: String) : DialAction(id, { label }, desc)
 
-    /** 묶음(링 2단계). 누르면 링이 [children] 으로 바뀐다. [children] 은 누를 때마다 다시 불러 켜짐 상태에 맞는 목록을 받는다. */
+    /** 묶음(링 안쪽 단계). 누르면 링이 [children] 으로 바뀐다. [children] 은 누를 때마다 다시 불러 켜짐 상태에 맞는 목록을 받는다. */
     class Group(id: String, label: String, desc: String, val children: () -> List<DialAction>) : DialAction(id, { label }, desc, keepOpen = true)
 
     /** 지금은 못 쓰는 항목. 회색으로 보이고, 누르면 [reason](한 단어)과 설명을 알려 준다(조용히 사라지지 않는다). */
@@ -73,18 +72,21 @@ object DialModel {
         }
     }
 
-    /** 1단계 칸 수. 묶음 안의 항목도 이 수를 넘지 않는다(돌리지 않고 한 번에 다 보인다). */
-    const val SLOTS = 12
+    /** 1단계 칸 수(큰 기능 6개). 작은 기능은 모두 이 안에 있다. */
+    const val ROOT_SLOTS = 6
+    /** 한 단계의 최대 칸 수(돌리지 않고 한 번에 다 보인다). */
+    const val SLOTS = 8
 
     /**
-     * 링 배치(px). [cx]·[cy] 는 가운데 [닫기]/[뒤로] 단추, [radius] 는 항목 중심까지의 거리, [item] 은 항목 지름,
-     * [center] 는 가운데 단추 지름, 고정 [나가기] 단추는 링 바깥 아래에 [exitTop] 부터 [exitW]×[exitH].
+     * 화면 옆에 붙은 반원 링의 배치(px). [cx]·[cy] 는 가장자리의 [닫기]/[뒤로] 단추, [radius] 는 항목 중심까지의 거리, [item] 은 항목 지름,
+     * [center] 는 가운데 단추 지름. [rightSide] 면 좌우를 뒤집는다(왼손 모드).
      */
-    data class RingLayout(val cx: Float, val cy: Float, val radius: Float, val item: Float, val center: Float, val exitTop: Float, val exitW: Float, val exitH: Float) {
-        /** [count] 개 중 [index] 번째의 중심. 0 번이 맨 위(12시)이고 시계 방향. */
+    data class RingLayout(val cx: Float, val cy: Float, val radius: Float, val item: Float, val center: Float, val rightSide: Boolean) {
+        /** [count] 개 중 [index] 번째의 중심. 0 번이 맨 위이고 아래로 내려간다. 항목이 적으면 엄지 높이(가운데)에 모인다. */
         fun slot(index: Int, count: Int): Pair<Float, Float> {
-            val a = Math.toRadians(-90.0 + index * 360.0 / count.coerceAtLeast(1))
-            return (cx + radius * kotlin.math.cos(a)).toFloat() to (cy + radius * kotlin.math.sin(a)).toFloat()
+            val a = (index - (count - 1) / 2.0) * PI / (max(count, ROOT_SLOTS) - 1)
+            val dx = (radius * kotlin.math.cos(a)).toFloat()
+            return (if (rightSide) cx - dx else cx + dx) to (cy + radius * kotlin.math.sin(a)).toFloat()
         }
 
         /** 링 띠 바깥 끝까지의 거리. 이 밖을 누르면 닫는다. */
@@ -92,25 +94,23 @@ object DialModel {
     }
 
     /**
-     * 화면([w]×[h]px, 안쪽 여백 [left]·[top]·[right]·[bottom])에 [SLOTS] 칸 링과 그 아래 [나가기]가 겹치지 않게 들어가는 배치.
-     * 항목 지름은 48dp(손가락 크기) 이상 72dp 이하에서 화면에 맞춘다. [density] 는 dp→px.
+     * 화면([w]×[h]px, 안쪽 여백 [left]·[top]·[right]·[bottom])의 옆 가장자리에 [count] 칸 반원 링이 들어가는 배치. 화면 가운데와 반대쪽은 가리지 않는다.
+     * 항목 지름은 48dp(손가락 크기) 이상 60dp 이하에서 높이에 맞춘다. 높이가 모자라지 않으면 링은 화면 높이의 가운데에 온다. [density] 는 dp→px.
      */
-    fun ringLayout(w: Int, h: Int, density: Float, left: Float = 0f, top: Float = 0f, right: Float = 0f, bottom: Float = 0f): RingLayout {
+    fun ringLayout(w: Int, h: Int, density: Float, count: Int = ROOT_SLOTS, rightSide: Boolean = false, left: Float = 0f, top: Float = 0f, right: Float = 0f, bottom: Float = 0f): RingLayout {
         val margin = 8f * density
-        val gap = 6f * density
-        val exitH = 48f * density
-        val exitGap = 8f * density
-        val aw = w - left - right
-        val ah = h - top - bottom
-        val k = (1.0 / kotlin.math.sin(PI / SLOTS)).toFloat() // 지름 = (item + gap) * k + item
-        val byWidth = (aw - 2 * margin - gap * k) / (k + 1f)
-        val byHeight = (ah - 2 * margin - exitGap - exitH - gap * k) / (k + 1f)
-        val item = min(byWidth, byHeight).coerceIn(48f * density, 72f * density)
-        val radius = (item + gap) * k / 2f
-        val block = 2f * radius + item + exitGap + exitH
-        val cy = top + max(margin, (ah - block) / 2f) + radius + item / 2f
-        val center = min(88f * density, 2f * (radius - item / 2f - gap))
-        return RingLayout(left + aw / 2f, cy, radius, item, center, cy + radius + item / 2f + exitGap, min(160f * density, aw - 2 * margin), exitH)
+        val center = 60f * density
+        val ah = h - top - bottom - 2 * margin
+        val k = (1.0 / (2.0 * kotlin.math.sin(PI / 2 / (max(count, ROOT_SLOTS) - 1)))).toFloat() // 반지름 = (item + gap) * k
+        fun fit(gap: Float) = (ah - 2 * k * gap) / (2 * k + 1f)
+        val gap = if (fit(6f * density) >= 48f * density) 6f * density else 2f * density
+        val item = fit(gap).coerceIn(48f * density, 60f * density)
+        val radius = (item + gap) * k
+        val half = radius + item / 2f
+        val lo = top + margin + half
+        val cy = (h / 2f).coerceIn(lo, max(lo, h - bottom - margin - half))
+        val cx = if (rightSide) w - right - margin - center / 2f else left + margin + center / 2f
+        return RingLayout(cx, cy, radius, item, center, rightSide)
     }
 
     /**
@@ -137,14 +137,35 @@ object DialModel {
         }
     }
 
-    /** 링 항목 색: 같은 종류끼리 같은 색(파랑=화면·웹, 보라=손짓·기울기·말, 청록=소리, 갈색=글·복사, 남색=마우스, 회색=폰·도움말). [id] 는 1단계 칸(묶음 안 항목은 그 묶음). */
+    /** 링 항목 색: 같은 큰 기능끼리 같은 색(파랑=화면·창, 갈색=글자, 남색=마우스, 보라=미래, 청록=소리, 회색=더 보기). [id] 는 1단계 칸(안쪽 항목은 그 큰 기능). */
     fun kindColor(id: String): Int = when (id) {
-        "view", "quality", "g_window", "web" -> 0xF01565C0.toInt()
-        "g_future_air", "g_future", "g_future_tools", "future", "touchpad" -> 0xF06A1B9A.toInt()
+        "g_window" -> 0xF01565C0.toInt()
+        "g_keys" -> 0xF08D4E1F.toInt()
+        "g_mouse" -> 0xF0283593.toInt()
+        "g_fut" -> 0xF06A1B9A.toInt()
         "g_sound" -> 0xF000695C.toInt()
-        "g_keys", "g_edit" -> 0xF08D4E1F.toInt()
-        "g_mouse", "scroll" -> 0xF0283593.toInt()
         else -> 0xF0455A64.toInt()
+    }
+
+    /** [ids] 를 따라 큰 묶음에서 작은 묶음으로 내려간다. 없어진 묶음을 만나면 거기서 멈춘다. */
+    fun walk(root: List<DialAction>, ids: List<String>): List<DialAction.Group> {
+        val out = ArrayList<DialAction.Group>()
+        var level = root
+        for (id in ids) {
+            val g = level.firstOrNull { it.id == id } as? DialAction.Group ?: break
+            out += g; level = g.children()
+        }
+        return out
+    }
+
+    /** 묶음 [id] 까지 가는 길(큰 묶음부터). 없으면 빈 목록. */
+    fun pathTo(root: List<DialAction>, id: String): List<String> {
+        for (g in root.filterIsInstance<DialAction.Group>()) {
+            if (g.id == id) return listOf(id)
+            val rest = pathTo(g.children(), id)
+            if (rest.isNotEmpty()) return listOf(g.id) + rest
+        }
+        return emptyList()
     }
 
     const val ID_AIR = "air"
@@ -185,7 +206,7 @@ object DialModel {
 
     private val KEEPABLE_RUN = setOf("center", "ft_cal", "uni_yes", "uni_no")
 
-    /** 즐겨찾기를 앞으로 보낸다(그 밖의 순서는 그대로). 묶음 안에서만 쓴다(1단계 12칸의 자리는 늘 같다). */
+    /** 즐겨찾기를 앞으로 보낸다(그 밖의 순서는 그대로). 묶음 안에서만 쓴다(1단계의 자리는 늘 같다). */
     fun orderFavorites(list: List<DialAction>, favs: Set<String>): List<DialAction> {
         if (favs.isEmpty()) return list
         return list.filter { it.id in favs } + list.filter { it.id !in favs }

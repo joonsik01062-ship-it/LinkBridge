@@ -36,6 +36,8 @@ pub mod held;
 pub mod keys;
 /// '마우스 자가 진단' 결과 글.
 pub mod selfdiag;
+/// 소켓이 쓸 수 있게 될 때까지 기다리기.
+pub mod sockwait;
 /// 최근 2분의 폰 조작 이력.
 pub mod timeline;
 /// 화면 공유 중 타이머 해상도 1ms(윈도만).

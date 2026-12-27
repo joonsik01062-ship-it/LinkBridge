@@ -87,6 +87,8 @@ fn limit_send_buffer(tcp: &TcpStream) {
 const FAST_SLICE: Duration = Duration::from_millis(2);
 /// 영상 한 장을 이 크기 조각으로 나눠 쓰고, 조각 사이마다 앞에 도착한 조작을 먼저 처리한다(규격 2.40.5).
 const WRITE_CHUNK: usize = 16 * 1024;
+/// 쓰는 도중 미리 읽어 두는 양의 상한. 넘으면 본 루프가 처리할 때까지 더 읽지 않는다.
+const SERVE_RBUF_MAX: usize = 256 * 1024;
 /// 이벤트 기록 상한(오래된 것부터 버림).
 const MAX_EVENTS: usize = 256;
 const MAX_NOTICES: usize = 16;
@@ -684,19 +686,54 @@ impl Tls {
             Tls::Client(s) => s.read(b),
         }
     }
-    fn write_all(&mut self, b: &[u8]) -> std::io::Result<()> {
+    fn wants_write(&self) -> bool {
         match self {
-            Tls::Server(s) => {
-                s.write_all(b)?;
-                s.flush()
+            Tls::Server(s) => s.conn.wants_write(),
+            Tls::Client(s) => s.conn.wants_write(),
+        }
+    }
+    /// 평문 한 조각을 암호화해 보낼 줄에 세운다(소켓에는 아직 쓰지 않는다).
+    fn queue(&mut self, b: &[u8]) -> std::io::Result<()> {
+        match self {
+            Tls::Server(s) => s.conn.writer().write_all(b),
+            Tls::Client(s) => s.conn.writer().write_all(b),
+        }
+    }
+    /// 줄에 선 암호문을 소켓이 받는 만큼 쓴다.
+    fn write_tls(&mut self) -> std::io::Result<usize> {
+        match self {
+            Tls::Server(s) => s.conn.write_tls(&mut s.sock),
+            Tls::Client(s) => s.conn.write_tls(&mut s.sock),
+        }
+    }
+    /// 쓰기가 밀려 있어도 읽는다(`read`는 밀린 쓰기부터 끝내려 해서 쓰기가 막히면 읽지 못한다).
+    fn read_now(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        fn go<S>(
+            conn: &mut rustls::ConnectionCommon<S>,
+            sock: &mut TcpStream,
+            b: &mut [u8],
+        ) -> std::io::Result<usize> {
+            match conn.reader().read(b) {
+                Err(e) if is_timeout(&e) => {}
+                r => return r,
             }
-            Tls::Client(s) => {
-                s.write_all(b)?;
-                s.flush()
+            if conn.read_tls(sock)? > 0 {
+                conn.process_new_packets()
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
             }
+            conn.reader().read(b)
+        }
+        match self {
+            Tls::Server(s) => go(&mut s.conn, &mut s.sock, b),
+            Tls::Client(s) => go(&mut s.conn, &mut s.sock, b),
         }
     }
     fn close(&mut self) {
+        // 앞선 쓰기가 끝나지 못했으면 인사 없이 닫는다(막힌 소켓에서 다시 기다리지 않는다).
+        if self.wants_write() {
+            let _ = self.sock().shutdown(std::net::Shutdown::Both);
+            return;
+        }
         match self {
             Tls::Server(s) => {
                 s.conn.send_close_notify();
@@ -912,11 +949,7 @@ impl FrameIo {
         let body = msg.encode().map_err(End::Proto)?;
         let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
         let frame = encode_frame(t, flags, sh.my_id, rid, &body).map_err(End::Proto)?;
-        self.tls
-            .sock()
-            .set_write_timeout(Some(self.timing.write))
-            .map_err(|_| End::Io)?;
-        self.tls.write_all(&frame).map_err(|_| End::Io)?;
+        self.write_frame(&frame, None)?;
         Ok(rid)
     }
 
@@ -924,11 +957,7 @@ impl FrameIo {
     fn send_raw(&mut self, sh: &Shared, t: MsgType, flags: Flags, body: &[u8]) -> Result<u64, End> {
         let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
         let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
-        self.tls
-            .sock()
-            .set_write_timeout(Some(self.timing.write))
-            .map_err(|_| End::Io)?;
-        self.tls.write_all(&frame).map_err(|_| End::Io)?;
+        self.write_frame(&frame, None)?;
         Ok(rid)
     }
 
@@ -946,38 +975,84 @@ impl FrameIo {
     ) -> Result<(u64, bool), End> {
         let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
         let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
-        self.tls
-            .sock()
-            .set_write_timeout(Some(self.timing.write))
-            .map_err(|_| End::Io)?;
-        let mut seen = false;
-        let mut chunks = frame.chunks(WRITE_CHUNK).peekable();
-        while let Some(c) = chunks.next() {
-            self.tls.write_all(c).map_err(|_| End::Io)?;
-            if chunks.peek().is_some() && self.serve_early(sh, dev, peer_id)? {
-                seen = true;
-            }
-        }
+        let seen = self.write_frame(&frame, Some((sh, dev, peer_id)))?;
         Ok((rid, seen))
     }
 
-    /// 막히지 않고 읽을 수 있는 만큼 읽어 `rbuf`에 쌓는다. 읽은 것이 있으면 true.
-    fn fill_nonblocking(&mut self) -> Result<bool, End> {
+    /// 프레임 바이트를 모두 쓴다. 소켓은 막히지 않게 두고 기다림은 따로 한다: 제한 시간이 걸린 막히는 쓰기는 Windows에서 시간이 다 됐을 때
+    /// 얼마나 보냈는지 알 수 없어, 이어 쓰면 암호화 흐름이 깨졌다. `serve`가 있으면 조각 사이뿐 아니라 **쓰기가 막혀 있는 동안에도** 도착한 조작을 처리한다.
+    /// `timing.write` 동안 한 바이트도 못 보내면 끊는다. 돌려주는 값은 처리한 프레임이 있었는지.
+    fn write_frame(
+        &mut self,
+        frame: &[u8],
+        serve: Option<(&Shared, &str, [u8; 16])>,
+    ) -> Result<bool, End> {
         self.tls.sock().set_nonblocking(true).map_err(|_| End::Io)?;
+        let res = self.write_frame_inner(frame, serve);
+        let back = self.tls.sock().set_nonblocking(false).map_err(|_| End::Io);
+        let seen = res?;
+        back?;
+        Ok(seen)
+    }
+
+    fn write_frame_inner(
+        &mut self,
+        frame: &[u8],
+        serve: Option<(&Shared, &str, [u8; 16])>,
+    ) -> Result<bool, End> {
+        let mut rest = frame;
+        let mut seen = false;
+        let mut moved = Instant::now();
+        loop {
+            while self.tls.wants_write() {
+                match self.tls.write_tls() {
+                    Ok(0) => return Err(End::Io),
+                    Ok(_) => moved = Instant::now(),
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) if is_timeout(&e) => {
+                        if moved.elapsed() >= self.timing.write {
+                            return Err(End::Io);
+                        }
+                        let mut listen = false;
+                        if let Some((sh, dev, peer_id)) = serve {
+                            seen |= self.serve_early(sh, dev, peer_id)?;
+                            // 처리하지 못하는 프레임이 앞에 쌓이면 더 읽지 않는다(버퍼가 넘치지 않게).
+                            listen = self.rbuf.len() < SERVE_RBUF_MAX;
+                        }
+                        lb_os::sockwait::wait_writable(
+                            self.tls.sock(),
+                            listen,
+                            Duration::from_millis(20),
+                        );
+                    }
+                    Err(_) => return Err(End::Io),
+                }
+            }
+            if rest.is_empty() {
+                return Ok(seen);
+            }
+            if let (true, Some((sh, dev, peer_id))) = (rest.len() < frame.len(), serve) {
+                seen |= self.serve_early(sh, dev, peer_id)?;
+            }
+            let (now, later) = rest.split_at(rest.len().min(WRITE_CHUNK));
+            self.tls.queue(now).map_err(|_| End::Io)?;
+            rest = later;
+        }
+    }
+
+    /// 막히지 않고 읽을 수 있는 만큼 읽어 `rbuf`에 쌓는다(소켓이 막히지 않는 상태일 때만 부른다). 읽은 것이 있으면 true.
+    fn fill_nonblocking(&mut self) -> Result<bool, End> {
         let mut got = false;
-        let mut res = Ok(());
         let mut tmp = [0u8; 16 * 1024];
         for _ in 0..4 {
-            match self.tls.read(&mut tmp) {
+            if self.rbuf.len() >= SERVE_RBUF_MAX {
+                break;
+            }
+            match self.tls.read_now(&mut tmp) {
                 Ok(0) => {
-                    res = Err(End::Io);
-                    break;
+                    return Err(End::Io);
                 }
                 Ok(n) => {
-                    if self.rbuf.len() + n > RBUF_CAP {
-                        res = Err(End::Proto(ErrorCode::FrameTooLarge));
-                        break;
-                    }
                     if self.rbuf.is_empty() {
                         self.frame_start = Some(Instant::now());
                     }
@@ -989,18 +1064,13 @@ impl FrameIo {
                 }
                 Err(e) if is_timeout(&e) => break,
                 Err(e) if is_cert_rejection(&e) => {
-                    res = Err(End::PeerRejected);
-                    break;
+                    return Err(End::PeerRejected);
                 }
                 Err(_) => {
-                    res = Err(End::Io);
-                    break;
+                    return Err(End::Io);
                 }
             }
         }
-        let back = self.tls.sock().set_nonblocking(false).map_err(|_| End::Io);
-        res?;
-        back?;
         Ok(got)
     }
 

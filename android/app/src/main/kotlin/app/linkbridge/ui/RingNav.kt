@@ -13,46 +13,46 @@ enum class ClickOutcome {
 }
 
 /**
- * 링의 상태 기계(그림·터치와 분리한 순수 상태라 JVM 에서 시험한다). 언제 어디로 가는가:
- * - 열기 [open]: 닫힌 지 [restoreWindowMs] 안이고 직전에 묶음 안에서 닫혔으면 그 묶음으로(두 번 열면 직전 단계), 아니면 1단계.
- * - 들어가기 [enter] / 뒤로 [back] (가운데 [← 뒤로]).
- * - 닫기 [close] (1단계의 가운데 [✕ 닫기]·링 밖): 보던 단계를 기억한다.
+ * 링의 상태 기계(그림·터치와 분리한 순수 상태라 JVM 에서 시험한다). 큰 기능 → 작은 기능으로 내려가고, 언제 어디로 가는가:
+ * - 열기 [open]: 닫힌 지 [restoreWindowMs] 안이고 직전에 묶음 안에서 닫혔으면 그 자리로(두 번 열면 직전 단계), 아니면 1단계.
+ * - 들어가기 [enter] / 한 단계 뒤로 [back] (가운데 [← 뒤로]).
  * - 항목 누름: [outcome] 이 정한다(토글은 남고, 일회성은 닫힘, 설정으로 일회성도 남길 수 있다).
  */
 class RingNav(private val restoreWindowMs: Long = RESTORE_MS) {
     var isOpen = false
         private set
-    /** 지금 들어가 있는 묶음 아이디(1단계면 null). */
-    var groupId: String? = null
+    /** 지금 들어가 있는 묶음들(큰 것부터). 1단계면 비어 있다. */
+    var path: List<String> = emptyList()
         private set
-    private var lastGroup: String? = null
+    private var lastPath: List<String> = emptyList()
     private var closedAt = Long.MIN_VALUE
 
-    /** 링을 연다. 돌려줄 값은 보여 줄 묶음 아이디(null=1단계). [exists] 는 그 묶음이 지금도 있는지. */
-    fun open(nowMs: Long, exists: (String) -> Boolean): String? {
+    /** 링을 연다. 돌려줄 값은 보여 줄 자리(비면 1단계). [exists] 는 그 자리가 지금도 있는지. */
+    fun open(nowMs: Long, exists: (List<String>) -> Boolean): List<String> {
         isOpen = true
-        val g = lastGroup
-        groupId = if (g != null && nowMs - closedAt <= restoreWindowMs && exists(g)) g else null
-        return groupId
+        path = if (lastPath.isNotEmpty() && nowMs - closedAt <= restoreWindowMs && exists(lastPath)) lastPath else emptyList()
+        return path
     }
 
-    fun enter(id: String) { groupId = id }
+    fun enter(id: String) { path = path + id }
 
-    fun back() { groupId = null }
+    fun back() { path = path.dropLast(1) }
+
+    /** 특정 자리로 바로 간다(도구 탭에서 왔을 때). */
+    fun jump(to: List<String>) { path = to }
 
     fun close(nowMs: Long) {
         if (!isOpen) return
-        lastGroup = groupId
+        lastPath = path
         closedAt = nowMs
         isOpen = false
-        groupId = null
+        path = emptyList()
     }
 
     companion object {
         /** 링 [index] 칸을 눌렀을 때의 항목: 항상 지금 목록에서 읽는다(만들 때의 것을 붙잡으면 켠 뒤에도 '꺼져 있어요'가 남는다). */
         fun current(items: List<DialAction>, index: Int): DialAction? = items.getOrNull(index)
 
-        const val ROOT = "<root>"
         /** 이 시간 안에 다시 열면 직전 묶음으로 돌아온다. */
         const val RESTORE_MS = 20_000L
 

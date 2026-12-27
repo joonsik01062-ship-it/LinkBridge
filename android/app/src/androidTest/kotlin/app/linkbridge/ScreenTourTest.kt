@@ -12,6 +12,10 @@ import app.linkbridge.core.NavTargets
 import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.HandlePrefs
 import app.linkbridge.ui.AppNav
+import app.linkbridge.ui.DialMenuView
+import app.linkbridge.ui.RingCatalog
+import app.linkbridge.ui.RingHost
+import app.linkbridge.ui.RingMode
 import app.linkbridge.ui.buildToolEntries
 import app.linkbridge.ui.future.FxActivity
 import org.junit.Before
@@ -86,10 +90,10 @@ class ScreenTourTest {
         }
     }
 
-    /** 구역의 줄을 하나씩 펼친다('더 보기' 안의 것은 펼치면 더 보기도 열린다). */
+    /** 구역의 줄과 그 안의 작은 기능을 하나씩 펼친다('더 보기' 안의 것은 펼치면 더 보기도 열린다). */
     private fun rows(z: ToolDeck.Zone) = main { s ->
         val byId = buildToolEntries().associateBy { it.id }
-        for (id in ToolDeck.ITEMS.getValue(z)) {
+        for (id in ToolDeck.ITEMS.getValue(z).flatMap(ToolDeck::partsOf)) {
             s.go { AppNav.openTools(id) }
             assertOnScreen(byId.getValue(id).title, "row_$id")
             shot("row_${z.id}_$id")
@@ -106,6 +110,47 @@ class ScreenTourTest {
     /** 다른 화면 하나: 노트북이 없어 스스로 닫히는 화면도 있다. 여기서 잡는 것은 죽음(프로세스 종료)이다. */
     private fun open(name: String, intent: Intent) {
         ActivityScenario.launch<Activity>(intent).use { settle(3000); shot("screen_$name") }
+    }
+
+    /** 링: 열기 → 큰 기능 → 작은 기능 → 뒤로. 왼쪽·오른쪽(왼손 모드) 모두 칸이 화면 안에 있고 서로 겹치지 않는지 실제로 그려 확인한다. */
+    @Test fun ring() = main { s ->
+        for (right in listOf(false, true)) {
+            lateinit var dial: DialMenuView
+            fun views(v: android.view.View): List<android.view.View> =
+                if (v is android.view.ViewGroup && v !is android.widget.ScrollView) (0 until v.childCount).flatMap { views(v.getChildAt(it)) } else listOf(v)
+            fun tap(desc: String) = inst.runOnMainSync {
+                val v = views(dial).firstOrNull { it.visibility == android.view.View.VISIBLE && it.contentDescription?.startsWith(desc) == true }
+                assertTrue(v != null && v.performClick(), "링에서 '$desc' 을(를) 못 눌렀어요")
+            }
+            fun check(name: String) {
+                settle(600)
+                s.onActivity {
+                    val shown = views(dial).filter { it.visibility == android.view.View.VISIBLE && it.isClickable && it.isShown }
+                    val r = shown.map { android.graphics.RectF(it.translationX, it.translationY, it.translationX + it.width, it.translationY + it.height) }
+                    assertTrue(r.size >= 3, "$name 칸 ${r.size}개")
+                    for ((i, x) in r.withIndex()) {
+                        assertTrue(x.left >= 0 && x.top >= 0 && x.right <= dial.width && x.bottom <= dial.height, "$name '${shown[i].contentDescription}' 이 화면 밖: $x")
+                        for (j in i + 1 until r.size) {
+                            val d = kotlin.math.hypot(x.centerX() - r[j].centerX(), x.centerY() - r[j].centerY())
+                            assertTrue(d >= (x.width() + r[j].width()) / 2 - 1, "$name 겹침: ${shown[i].contentDescription} / ${shown[j].contentDescription}")
+                        }
+                    }
+                }
+                shot("ring_${if (right) "right" else "left"}_$name")
+            }
+            app.getSharedPreferences("dial_ui", 0).edit().putBoolean("legend_seen", true).commit()
+            s.onActivity { a ->
+                dial = DialMenuView(a)
+                dial.rightSide = right
+                dial.setItems(RingCatalog.build(RingMode.PAD, object : RingHost {}))
+                a.addContentView(dial, android.view.ViewGroup.LayoutParams(-1, -1))
+            }
+            settle(600)
+            tap("기능 메뉴"); check("root")
+            tap("글자·복사"); check("keys"); tap("뒤로")
+            tap("미래"); check("future"); tap("기울기·흔들기"); check("tilt"); tap("뒤로"); check("future_back")
+            s.onActivity { assertTrue(dial.handleBack() && dial.handleBack() && !dial.isOpen, "뒤로 가기로 링이 닫히지 않아요"); (dial.parent as android.view.ViewGroup).removeView(dial) }
+        }
     }
 
     @Test fun future() = open("future_tools", FxActivity.intent(app, fakeDevice))

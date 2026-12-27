@@ -49,13 +49,12 @@ object ControlTools {
         Tool("remote", "노트북으로 폰 쓰기 · 내 폰 보여 주기", "노트북 키보드·마우스로 이 폰을 조종하고 폰 화면을 노트북에 보여 줘요.", Via.CARDS, "remote", listOf("uni_allow", "uni_stop", "share_allow", "share_stop", "remote_more"), conflictWithViewer = CONFLICT_REMOTE),
         // ── 미래(센서·카메라·마이크·제스처): 마우스 줄과 섞지 않고 아래에 따로 모은다. 줄 이름은 모두 '미래 ·' 로 시작한다.
         Tool("holo", "미래 · 창 카드 보기", "노트북 창이 카드로 떠요. 위로 휙 = 앞으로, 아래로 휙 = 최소화, 두 손가락 벌리기 = 확대. Windows 노트북만 돼요.", Via.ACTIVITY, RingCatalog.CLS_HOLO, listOf("holo"), features = listOf("layout"), laptopSwitch = LaptopLabels.SCREEN),
-        Tool("future", "미래 · 기울기·흔들기", "미래 터치(여러 손가락·기울기·흔들기) 값을 정해요. 누르면 핸드폰 마우스 화면이 미래 터치를 켠 채로 열리고 [기울기·흔들기] 링이 펼쳐져요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_more", DialModel.ID_AIR, "air_speed", "air_inv"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
-        Tool("future_air", "미래 · 손짓·카메라", "폰으로 가리키기(발표)·카메라 손짓은 누르면 핸드폰 마우스 화면이 열리고 [손짓·카메라] 링이 펼쳐져요. 말로 조작은 링 > 말·자동에 있어요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("ft_wand", "ft_present", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam", "ft_air_set"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
+        Tool("future", "미래 · 손짓·기울기", "카메라 손짓·폰으로 가리키기(발표)·기울기·흔들기·공중 마우스·말로 조작. 누르면 핸드폰 마우스 화면이 미래 터치를 켠 채로 열리고 [미래] 링이 펼쳐져요.", Via.ACTIVITY, RingCatalog.CLS_PAD, listOf("future", "ft_sens", "ft_tilt", "ft_cal", "ft_shake", "ft_swipe", "ft_legend", "ft_more", DialModel.ID_AIR, "air_speed", "air_inv", "ft_wand", "ft_present", "ft_wand_mode", "ft_wand_cal", "ft_wand_axis", "ft_voice", "ft_cam", "ft_air_set"), conflictWithViewer = CONFLICT_PAD, features = listOf("remote_control"), laptopSwitch = LaptopLabels.SCREEN),
         Tool("fx", "미래 · 도구", "폰 센서·카메라·마이크로 노트북에 명령해요: 노트북 상태판·던져서 보내기·허공에 그려 명령 등.", Via.ACTIVITY, "app.linkbridge.ui.future.FxActivity", listOf("fx_hud", "fx_auto", "fx_fling", "fx_pen", "fx_clap", "fx_presence")),
     )
 
     /** 줄로 만들지 않은 링 항목: 화면 안에서만 의미가 있는 것(보기 설정·종료·이동). */
-    val RING_ONLY: Set<String> = setOf("scroll", "legend", "quit", "rotate", "help", "tools", "view", "quality")
+    val RING_ONLY: Set<String> = setOf("scroll", "legend", "rotate", "help", "tools", "view", "quality")
 
     sealed class Status {
         /** 화면 열기가 꺼져 있어 평소처럼 쓴다(연결·허용 상태는 별도 줄). */

@@ -18,11 +18,14 @@ class RingHostWiringTest {
         val calls = ArrayList<String>()
         /** 참이면 소리가 켜져 있으나 멈춘 상태로 답한다(그때만 [다시 재생] 이 audioResume 을 부른다). */
         var audioPausedState = false
+        /** 참이면 노트북이 폰을 조종·보는 중으로 답한다(그때만 같은 칸이 uniStop·shareStop 을 부른다). */
+        var remoteActive = false
         override fun invoke(proxy: Any, m: Method, args: Array<out Any?>?): Any? {
             return when (m.returnType) {
                 java.lang.Boolean.TYPE -> when (m.name) {
                     "audioRunning", "audioPaused" -> audioPausedState
-                    "uniActive", "shareActive", "cameraOn" -> false
+                    "uniActive", "shareActive" -> remoteActive
+                    "cameraOn" -> false
                     else -> true // futureOn·hasAccel·tiltOn·cameraSupported·uniConsentPending·a11yMissing … 모두 참
                 }
                 String::class.java -> if (m.name == "audioReason" || m.name == "wandReason" || m.name == "jarvisReason") null else "1"
@@ -37,7 +40,7 @@ class RingHostWiringTest {
 
     private val allOk = DialModel.Env({ null }, hasGyro = true)
 
-    private fun ring(mode: RingMode, rec: Recorder) = DialModel.resolve(RingCatalog.build(mode, host(rec)), allOk) + RingCatalog.exit(host(rec))
+    private fun ring(mode: RingMode, rec: Recorder) = DialModel.resolve(RingCatalog.build(mode, host(rec)), allOk)
 
     @Test
     fun `링의 모든 실행 항목은 눌렀을 때 실제로 무언가를 한다`() {
@@ -85,6 +88,7 @@ class RingHostWiringTest {
             val rec = Recorder()
             for (a in leaves(ring(mode, rec))) when (a) { is DialAction.Toggle -> a.onToggle(); is DialAction.Run -> a.run(); else -> {} }
             used += rec.calls
+            rec.remoteActive = true
             rec.audioPausedState = true // 멈춘 소리 항목([다시 재생])도 한 번 누른다
             for (a in leaves(ring(mode, rec))) if (a is DialAction.Toggle) a.onToggle()
             used += rec.calls

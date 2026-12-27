@@ -9,6 +9,7 @@ import kotlin.test.assertTrue
 class UxFixTest {
     private val allOk = DialModel.Env({ null }, hasGyro = true)
     private fun ring(mode: RingMode, h: RingHost) = DialModel.resolve(RingCatalog.build(mode, h), allOk)
+    private fun sub(r: List<DialAction>, id: String) = DialModel.walk(r, DialModel.pathTo(r, id)).last()
     private fun leaves(list: List<DialAction>): List<DialAction> = list.flatMap { if (it is DialAction.Group) leaves(it.children()) else listOf(it) }
 
     @Test fun `링 이동 뒤 되돌아오기는 세션 화면으로 갈 때만 빼고 표시한다`() {
@@ -30,7 +31,7 @@ class UxFixTest {
         val on = object : RingHost { override fun startPresent() { started++ } }
         val off = object : RingHost { override fun futureOn() = false; override fun startPresent() { started++ } }
         for (h in listOf(on, off)) {
-            val air = ring(RingMode.PAD, h).first { it.id == "g_future_air" }.let { (it as DialAction.Group).children() }
+            val air = sub(ring(RingMode.PAD, h), "g_future_air").children()
             val first = air.first { it.id != "back" }
             assertEquals("ft_present", first.id)
             assertTrue(first is DialAction.Run)
@@ -61,9 +62,9 @@ class UxFixTest {
 
     @Test fun `미래 터치가 꺼져도 제스처 묶음 항목은 회색으로 잠기지 않는다`() {
         val h = object : RingHost { override fun futureOn() = false }
-        val g = ring(RingMode.PAD, h).first { it.id == "g_future" } as DialAction.Group
+        val g = sub(ring(RingMode.PAD, h), "g_future")
         val kids = g.children()
-        for (id in listOf("ft_sens", "ft_tilt", "ft_shake", "ft_swipe", "ft_legend", "ft_more")) assertTrue(kids.first { it.id == id } !is DialAction.Disabled, id)
+        for (id in listOf("ft_sens", "ft_tilt", "ft_legend", "ft_more")) assertTrue(kids.first { it.id == id } !is DialAction.Disabled, id)
     }
 
     @Test fun `홀로그램 줄은 화면 열기 중 확대 스캔이 막히는 이유를 미리 보인다`() {
