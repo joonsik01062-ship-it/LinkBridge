@@ -85,6 +85,11 @@ jobs:
           console.log("version " + v);
           '
         working-directory: desktop
+      # target 캐시에 옛 설치 파일이 남아 산출물에 섞이던 것을 막는다(2026-12: 0.1.0이 새 파일과 같이 나갔다).
+      - name: remove old installers from cache
+        shell: bash
+        run: rm -rf target/release/bundle out
+        working-directory: desktop
       # Windows는 NSIS(.exe)만 낸다: MSI는 설치 위치가 달라(Program Files) 둘을 섞으면 앱이 두 벌 깔린다.
       - name: Tauri build (ad-hoc signed on macOS, no notarization)
         run: npx --yes @tauri-apps/cli@2.13.0 build --bundles ${{ matrix.bundles }}
@@ -109,6 +114,8 @@ jobs:
           mkdir -p out
           ditto -c -k --keepParent target/release/bundle/macos/LinkBridge.app out/LinkBridge-macos-app.zip
           cp target/release/bundle/dmg/*.dmg out/
+          n=$(ls out/*.dmg | wc -l | tr -d ' ')
+          [ "$n" = 1 ] && ls out/*"0.1.${GITHUB_RUN_NUMBER}_"*.dmg || { ls out; echo "::error::설치 파일이 이번 버전 하나가 아닙니다"; exit 1; }
         working-directory: desktop
       - name: Collect installers (Windows)
         if: runner.os == 'Windows'
@@ -116,6 +123,8 @@ jobs:
         run: |
           mkdir -p out
           cp target/release/bundle/nsis/*.exe out/
+          n=$(ls out/*.exe | wc -l)
+          [ "$n" = 1 ] && ls out/*"0.1.${GITHUB_RUN_NUMBER}_"*.exe || { ls out; echo "::error::설치 파일이 이번 버전 하나가 아닙니다"; exit 1; }
         working-directory: desktop
       # 설치 파일을 실제로 조용히 설치해 보고, 설치된 앱·설치 파일·제거 파일의 아이콘이 icons/icon.ico와 같은지 본다.
       - name: Install and check icons (Windows)
