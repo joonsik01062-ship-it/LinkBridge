@@ -1,4 +1,4 @@
-// 시작 장면. 켤 때마다 인트로 영상(11.4초). 누르거나 Esc로 건너뛴다. 설정에서 다시 볼 수 있다.
+// 시작 장면. 켤 때마다 인트로 영상(11.4초). 처음 한 번은 intro-first.mp4, 그다음부터는 intro.mp4. 누르거나 Esc로 건너뛴다. 설정에서 다시 볼 수 있다.
 (function () {
   "use strict";
   function overlay() {
@@ -26,15 +26,20 @@
     build(box, close, function (u) { url = u; if (done) URL.revokeObjectURL(u); });
   }
 
-  function full() {
+  var SEEN = "lb-intro-first-shown";
+  function firstDue() { try { return localStorage.getItem(SEEN) !== "1"; } catch (e) { return false; } }
+  function markFirst() { try { localStorage.setItem(SEEN, "1"); } catch (e) { /* 저장이 막히면 기본 인트로만 */ } }
+
+  function full(first) {
     show(function (box, close, keep) {
       var v = document.createElement("video");
       v.playsInline = true;
       v.addEventListener("ended", close);
       v.addEventListener("error", close);
+      if (first) v.addEventListener("playing", markFirst, { once: true });
       box.appendChild(v);
       // 앱에 담긴 파일을 통째로 읽어 재생한다(웹뷰마다 다른 구간 요청 처리에 기대지 않는다).
-      fetch("intro.mp4").then(function (r) { if (!r.ok) throw new Error("intro " + r.status); return r.blob(); })
+      fetch(first ? "intro-first.mp4" : "intro.mp4").then(function (r) { if (!r.ok) throw new Error("intro " + r.status); return r.blob(); })
         .then(function (b) {
           var u = URL.createObjectURL(b); keep(u); v.src = u;
           return v.play().catch(function () { v.muted = true; return v.play(); }); // 소리 있는 자동 재생이 막히면 소리 없이
@@ -48,10 +53,12 @@
     if (started) return;
     started = true;
     window.removeEventListener("focus", start);
-    full();
+    full(firstDue());
   }
   if (document.hasFocus()) start(); else window.addEventListener("focus", start);
 
   var replay = document.getElementById("intro-replay");
-  if (replay) replay.addEventListener("click", full);
+  if (replay) replay.addEventListener("click", function () { full(false); });
+  var replayFirst = document.getElementById("intro-replay-first");
+  if (replayFirst) replayFirst.addEventListener("click", function () { full(true); });
 })();

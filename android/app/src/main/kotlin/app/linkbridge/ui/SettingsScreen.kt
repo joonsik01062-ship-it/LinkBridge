@@ -78,7 +78,8 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         item {
             val ctx = LocalContext.current
-            androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.IntroActivity.start(ctx) }) { Text("인트로 다시 보기") }
+            androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.IntroActivity.replay(ctx, false) }) { Text("인트로 다시 보기") }
+            androidx.compose.material3.OutlinedButton(onClick = { app.linkbridge.IntroActivity.replay(ctx, true) }) { Text("처음 인트로 다시 보기") }
         }
         item {
             Text(
