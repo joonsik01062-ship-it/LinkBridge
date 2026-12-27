@@ -562,7 +562,8 @@ class LinkManager(
                 }
                 if (end.kind == EndKind.UNPAIRED_BY_PEER && end.unpair == ReceivedUnpair.REMOVED) {
                     removedName = c.device.name
-                    ctls.remove(c.device.deviceId.lowercase())
+                    // 그 사이 다시 등록됐으면 그 자리는 새 기록이다: 이 연결이 속한 옛 기록일 때만 지운다.
+                    ctls[c.device.deviceId.lowercase()]?.let { if (it === c) ctls.remove(c.device.deviceId.lowercase()) }
                     c.live.toList().forEach { o -> workers.execute { o.close(null) } }
                 }
             }
@@ -695,7 +696,13 @@ class LinkManager(
 
         override fun onUnpair(session: LinkSession, msg: UnpairMsg): ReceivedUnpair {
             val dev = session.peer ?: return ReceivedUnpair.NOT_REGISTERED
-            return state.applyReceivedUnpair(dev.deviceId, msg.unpairId, msg.keyEpoch, wallClock())
+            // 저장소에서 지우는 것과 기록을 떼는 것을 한 번에 한다. 나눠 하면 그 틈에 다시 등록한 기기가 옛 기록을 이어 써서,
+            // 옛 연결이 정리될 때 새 연결까지 닫힌다.
+            return synchronized(lock) {
+                val v = state.applyReceivedUnpair(dev.deviceId, msg.unpairId, msg.keyEpoch, wallClock())
+                if (v == ReceivedUnpair.REMOVED) ctls.remove(dev.deviceId.lowercase())
+                v
+            }
         }
     }
 

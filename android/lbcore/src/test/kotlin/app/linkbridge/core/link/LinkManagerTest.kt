@@ -646,6 +646,28 @@ class LinkManagerTest {
         assertEquals(1, ts.store.list().size)
     }
 
+    /** 지워진 직후 다시 등록하고 연결해도, 옛 연결이 뒤늦게 정리되면서 새 연결을 닫지 않는다(여러 번 돌려 틈을 노린다). */
+    @Test
+    fun reRegisteringRightAfterAnUnpairKeepsTheNewConnection() {
+        val id = UUID.randomUUID().toString()
+        val m = manager(DialRule { _, _, _ -> false })
+        m.start(autoTick = false)
+        repeat(40) { i ->
+            val peer = addPeer(id, epoch = 2L * i + 1)
+            m.refreshPeers()
+            val raw1 = inbound(m, peer)
+            awaitState(peer, LinkState.CONNECTED)
+            raw1.sendJson(MsgType.UNPAIR, obj("unpair_id" to jstr(UUID.randomUUID().toString()), "key_epoch" to Json.num(2L * i + 1)))
+            while (ts.store.list().isNotEmpty()) Thread.onSpinWait()
+            val again = addPeer(id, epoch = 2L * i + 2)
+            m.refreshPeers()
+            val raw2 = inbound(m, again)
+            awaitState(again, LinkState.CONNECTED)
+            raw2.sendJson(MsgType.UNPAIR, obj("unpair_id" to jstr(UUID.randomUUID().toString()), "key_epoch" to Json.num(2L * i + 2)))
+            waitUntil(what = "정리 $i") { ts.store.list().isEmpty() }
+        }
+    }
+
     @Test
     fun lastConnectedAndAppVersionSurviveRestart() {
         val peer = addPeer()
