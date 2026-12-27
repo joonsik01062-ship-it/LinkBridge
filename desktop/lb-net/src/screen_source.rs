@@ -14,7 +14,7 @@ use lb_core::message::Message;
 use lb_core::util::{uuid_to_bytes, uuid_to_string};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const MAX_EVENTS: usize = 32;
@@ -52,6 +52,8 @@ pub trait Grabber: Send {
     fn stale_hits(&self) -> u32 {
         0
     }
+    /// 다 쓴 화면 버퍼를 돌려준다: 다음 장에 다시 쓰면 매 장 수 MB를 새로 잡지 않는다.
+    fn recycle(&mut self, _buf: Vec<u8>) {}
 }
 
 /// [`Grabber::grab_changed`]의 결과.
@@ -125,6 +127,8 @@ pub trait VideoEncoder {
         pts_us: u64,
         force_key: bool,
     ) -> Result<Vec<VideoUnit>, String>;
+    /// 비트레이트를 도중에 바꾼다. 못 하는 인코더는 무시한다.
+    fn set_bitrate(&mut self, _bps: u32) {}
 }
 
 /// 폰과 협상된 H.264 상태: 켜져 있는가, 폰이 키프레임을 달라고 했는가.
@@ -134,14 +138,26 @@ struct VideoCtl {
     need_key: AtomicBool,
 }
 
-/// H.264 비트레이트: 1080p 30fps에서 약 9Mbps, 4~16Mbps 안.
+impl VideoCtl {
+    /// H.264를 그만두고 JPEG로 돌아간다. JPEG는 한 장이 커서 확인 없이 보내 두는 장 수도 원래대로 줄여야 늦어지지 않는다.
+    fn fall_back(&self, flow: Option<&Arc<Mutex<FlowLimiter>>>) {
+        self.h264.store(false, Ordering::Relaxed);
+        if let Some(f) = flow {
+            lock(f).set_top(screen_ack::MAX_IN_FLIGHT);
+        }
+    }
+}
+
+/// H.264 비트레이트: 1080p 60fps에서 16Mbps, 4~16Mbps 안.
 fn h264_bitrate(w: u32, h: u32, fps: u32) -> u32 {
     (u64::from(w) * u64::from(h) * u64::from(fps) * 15 / 100).clamp(4_000_000, 16_000_000) as u32
 }
 
-const H264_MAX_FPS: u32 = 30;
+const H264_MAX_FPS: u32 = 60;
 /// 화면이 멎은 뒤 이만큼 더 압축해 보낸다(같은 화면을 거듭 넣으면 인코더가 글자를 또렷하게 다듬는다).
 const H264_REFINE: u32 = 8;
+/// 마지막 변화 뒤 이만큼 조용해야 같은 화면을 다시 넣는다: 영상 도중 마우스만 움직여도 옛 장이 끼어들어 새 장의 자리를 뺏지 않게.
+const H264_SETTLE: Duration = Duration::from_millis(50);
 /// 인코더가 연달아 이만큼 아무것도 안 내면 고장으로 보고 JPEG로 되돌아간다.
 const H264_MAX_EMPTY: u32 = 15;
 /// 소리를 같이 보내는 동안의 JPEG 한 장 상한: 큰 장이 소켓을 오래 잡으면 그 뒤의 소리 조각이 밀린다.
@@ -310,6 +326,61 @@ struct PerfOpts {
 type SharpCache = (Vec<u8>, (u32, u32), u64, Option<u64>);
 
 /// 캡처 스레드 → 압축 스레드로 넘기는 한 장.
+/// 캡처 → 압축 사이의 한 칸짜리 자리. 압축이 아직 바쁘면 장을 버리지 않고 **가장 새 장으로 바꿔 둔다**
+/// (전에는 압축이 조금만 늦어도 그 장이 통째로 빠져 영상이 끊겼다). 쌓이지 않으므로 늦어지지도 않는다.
+#[derive(Default)]
+struct Latest {
+    slot: Mutex<(Option<Staged>, bool)>,
+    wake: Condvar,
+}
+
+impl Latest {
+    /// 넣는다. 받는 쪽이 끝났으면 `false`.
+    fn put(&self, st: Staged) -> bool {
+        let mut g = lock(&self.slot);
+        if g.1 {
+            return false;
+        }
+        // 빈 되보내기(그림이 안 들어 있다)가 아직 안 나간 진짜 장을 지우지 않게 한다.
+        if g.0.is_none() || !st.rgb.is_empty() {
+            g.0 = Some(st);
+        }
+        self.wake.notify_one();
+        true
+    }
+
+    /// 다음 장을 기다린다. 닫히면 `None`.
+    fn take(&self) -> Option<Staged> {
+        let mut g = lock(&self.slot);
+        loop {
+            if g.1 {
+                return None;
+            }
+            if let Some(st) = g.0.take() {
+                return Some(st);
+            }
+            g = self.wake.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn closed(&self) -> bool {
+        lock(&self.slot).1
+    }
+
+    fn close(&self) {
+        lock(&self.slot).1 = true;
+        self.wake.notify_all();
+    }
+}
+
+/// 어느 쪽이 먼저 끝나든(오류로 끝나도) 자리를 닫아 상대가 영원히 기다리지 않게 한다.
+struct CloseOnDrop<'a>(&'a Latest);
+impl Drop for CloseOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 struct Staged {
     rgb: Vec<u8>,
     dims: (u32, u32),
@@ -644,7 +715,13 @@ impl ScreenSourceService {
         let frames = Arc::new(Mutex::new(0u64));
         // 상대가 요청에 `screen_ack: true`를 실었을 때만 수신확인 방식을 쓴다(옛 상대는 이 필드가 없다).
         let ack = v.get("screen_ack").and_then(Value::as_bool) == Some(true);
-        let flow = ack.then(|| Arc::new(Mutex::new(FlowLimiter::new())));
+        let flow = ack.then(|| {
+            let mut f = FlowLimiter::new();
+            if h264 {
+                f.set_top(screen_ack::VIDEO_IN_FLIGHT);
+            }
+            Arc::new(Mutex::new(f))
+        });
         let t0 = Instant::now();
         let touched = Arc::new(AtomicU64::new(0));
         let in_ack = Arc::new(AtomicU64::new(0));
@@ -822,9 +899,13 @@ impl ScreenSourceService {
         let _timer = lb_os::TimerRes::begin();
         // 창을 전부 내려 화면이 멈춰도 모니터가 꺼지거나 절전에 들지 않게(이 스레드가 끝나면 거둔다).
         let _awake = lb_os::power::KeepAwake::new();
+        // 와이파이가 주변 공유기를 찾느라 수십 ms씩 멈추지 않게(따로 도는 스레드가 켜므로 시작이 늦어지지 않는다).
+        let _wifi = lb_os::wifi::StreamingMode::new();
         // 두 단계로 나눠 동시에 돌린다: (1) 캡처·축소 (2) 압축·전송. 한 장을 압축하는 동안 다음 장을 찍어 두어 실제 초당 장수가 거의 두 배가 된다.
-        // 사이 통로는 칸이 없어(받는 쪽이 놀고 있을 때만 건넨다) 밀리면 그 장은 버리고 다음 박자의 최신 장을 쓴다(지연이 쌓이지 않음).
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Staged>(0);
+        // 사이에는 가장 새 장 하나만 둔다([`Latest`]): 밀려도 쌓이지 않고, 조금 늦었다고 장이 빠지지도 않는다.
+        let latest = Latest::default();
+        // 한 장을 압축하는 데 걸린 시간(마이크로초): 캡처 쪽이 박자를 정할 때 쓴다.
+        let encode_us = AtomicU64::new(0);
         // 압축 단계가 정한 해상도(%): 계속 움직여 한 장이 커지면 낮추고, 멎으면 100으로 되돌린다.
         let scale_pct = AtomicU64::new(100);
         // 멎은 뒤 선명한 장을 마지막으로 보낸 때의 화면 번호(캡처 스레드가 최신 화면과 비교한다). 없으면 u64::MAX.
@@ -837,9 +918,12 @@ impl ScreenSourceService {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
             let (scale_pct, sid, sharp_gen, cur_gen) = (&scale_pct, &sid, &sharp_gen, &cur_gen);
             let (video, video_gen) = (&video, &video_gen);
+            let (latest, encode_us) = (&latest, &encode_us);
+            let _close = CloseOnDrop(latest);
             let touched2 = touched.clone();
             sc.spawn(move || {
                 let touched = touched2;
+                let _close = CloseOnDrop(latest);
                 // 화질 자동 조절: 보내는 길이 밀리면 바로 낮추고, 한동안 한가하면 조금씩 올린다(와이파이가 나빠져도 몇 초씩 멈추지 않게).
                 let mut q = params.q_move;
                 let mut calm = 0u32;
@@ -858,7 +942,7 @@ impl ScreenSourceService {
                         .video_encoder(dst.0, dst.1, max_fps, h264_bitrate(dst.0, dst.1, max_fps))
                         .ok();
                     if e.is_none() {
-                        video.h264.store(false, Ordering::Relaxed);
+                        video.fall_back(flow.as_ref());
                     }
                     e
                 } else {
@@ -866,7 +950,26 @@ impl ScreenSourceService {
                 };
                 let mut empty = 0u32;
                 let mut refine = 0u32;
-                while let Ok(st) = rx.recv() {
+                let mut rate = screen_perf::RateAdapt::new(
+                    h264_bitrate(dst.0, dst.1, max_fps),
+                    max_fps,
+                );
+                loop {
+                    let gate_t = Instant::now();
+                    // 폰이 아직 못 받은 장이 많으면 여기서 기다렸다가 **그때의 가장 새 장**을 압축한다(먼저 꺼내 놓고 버리면 그 장이 빠진다).
+                    while !stop.load(Ordering::Relaxed)
+                        && !latest.closed()
+                        && (self.sink.backlog() >= 1
+                            || flow.as_ref().is_some_and(|f| {
+                                !lock(f).can_send(t0.elapsed().as_millis() as u64)
+                            }))
+                    {
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    let blocked_us = gate_t.elapsed().as_micros() as u64;
+                    let Some(st) = latest.take() else {
+                        return;
+                    };
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
@@ -879,6 +982,9 @@ impl ScreenSourceService {
                         };
                         // 압축한 장은 버리면 뒤 장이 깨진다: 보낼 수 있는지 압축 **전에** 가린다.
                         let now = t0.elapsed().as_millis() as u64;
+                        if let Some(bps) = rate.observe(now, blocked_us) {
+                            enc.set_bitrate(bps);
+                        }
                         if flow.as_ref().is_some_and(|f| !lock(f).can_send(now))
                             || self.sink.backlog() >= 1
                         {
@@ -907,10 +1013,11 @@ impl ScreenSourceService {
                         let enc_t = Instant::now();
                         let units = enc.encode(&st.rgb, t0.elapsed().as_micros() as u64, key);
                         let enc_us = enc_t.elapsed().as_micros() as u64;
+                        encode_us.store(enc_us, Ordering::Relaxed);
                         let units = match units {
                             Ok(u) => u,
                             Err(_) => {
-                                video.h264.store(false, Ordering::Relaxed);
+                                video.fall_back(flow.as_ref());
                                 encoder = None;
                                 continue;
                             }
@@ -918,7 +1025,7 @@ impl ScreenSourceService {
                         if units.is_empty() {
                             empty += 1;
                             if empty >= H264_MAX_EMPTY {
-                                video.h264.store(false, Ordering::Relaxed);
+                                video.fall_back(flow.as_ref());
                                 encoder = None;
                             }
                             continue;
@@ -928,7 +1035,7 @@ impl ScreenSourceService {
                             let flags = if u.key { codec::FLAG_KEY } else { 0 };
                             let pts = t0.elapsed().as_millis() as u32;
                             let Some(body) = codec::pack(id, seq, pts, flags, &u.data) else {
-                                video.h264.store(false, Ordering::Relaxed);
+                                video.fall_back(flow.as_ref());
                                 break;
                             };
                             let tx_us = screen_perf::now_us();
@@ -1177,14 +1284,17 @@ impl ScreenSourceService {
             let loop_t0 = Instant::now();
             let mut refine_left = 0u32;
             let mut last_first_try: Option<Instant> = None;
+            let mut steady = screen_perf::SteadyPace::default();
+            let mut pacer = screen_perf::FramePacer::default();
+            let mut diff = screen_perf::FrameDiff::default();
             while !stop.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 if now < next {
                     std::thread::sleep((next - now).min(Duration::from_millis(20)));
                     continue;
                 }
-                if self.sink.backlog() >= 1 {
-                    // 보내는 길이 꽉 찼다: 이번 박자는 건너뛴다.
+                if !video.h264.load(Ordering::Relaxed) && self.sink.backlog() >= 1 {
+                    // 보내는 길이 꽉 찼다: 이번 박자는 건너뛴다. H.264는 압축 스레드가 기다렸다 가장 새 장을 쓰므로 여기서 거르지 않는다(거르면 장이 빠진다).
                     next = now + Duration::from_millis(2);
                     continue;
                 }
@@ -1206,14 +1316,19 @@ impl ScreenSourceService {
                         got = GrabResult::New(b);
                     }
                 }
+                let got_t = Instant::now();
                 // 방식이 방금 바뀌었으면 바뀐 방식 기준으로 판단한다(GDI 장은 해시로 같음을 가린다).
                 let event = grabber.event_driven();
                 // 화면 복제는 그림이 같아도(포인터만 움직임 등) '새 장'을 줄 수 있다: 똑같으면 안 바뀐 것으로 쳐야 선명한 장이 제때 간다.
-                if event
-                    && matches!(&got, GrabResult::New(b) if last_bgra.as_deref() == Some(&b[..]))
-                {
-                    got = GrabResult::Unchanged;
-                }
+                got = match (got, last_bgra.as_deref()) {
+                    (GrabResult::New(b), Some(prev))
+                        if event && diff.same(prev, &b, src.0 as usize * 4) =>
+                    {
+                        grabber.recycle(b);
+                        GrabResult::Unchanged
+                    }
+                    (g, _) => g,
+                };
                 {
                     let mut d = lock(&self.diag);
                     d.capture = grabber.kind();
@@ -1254,10 +1369,12 @@ impl ScreenSourceService {
                         };
                         let h264 = video.h264.load(Ordering::Relaxed);
                         // H.264: 최신 화면을 아직 못 보냈거나, 다듬는 중이거나, 폰이 키프레임을 달라고 하면 앞 화면을 다시 넣는다.
+                        // 키프레임 요청이 아니면 화면이 잠깐이라도 멎은 뒤에만([`H264_SETTLE`]).
                         let video_due = h264
-                            && (refine_left > 0
-                                || video_gen.load(Ordering::Acquire) != gen
-                                || video.need_key.load(Ordering::Relaxed));
+                            && (video.need_key.load(Ordering::Relaxed)
+                                || (last_change.elapsed() >= H264_SETTLE
+                                    && (refine_left > 0
+                                        || video_gen.load(Ordering::Acquire) != gen)));
                         let sharp_due = !h264
                             && (last_pct < 100 || sharp_gen.load(Ordering::Acquire) != gen)
                             && last_change.elapsed()
@@ -1296,6 +1413,7 @@ impl ScreenSourceService {
                     screen_perf::scaled_size(dst.0, dst.1, use_pct)
                 };
                 let yuv = video.h264.load(Ordering::Relaxed);
+                let conv_t = Instant::now();
                 let rgb = match mode {
                     _ if yuv => {
                         codec::bgra_to_nv12(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh)
@@ -1307,7 +1425,15 @@ impl ScreenSourceService {
                         codec::scale_to_rgb_smooth(&bgra, src.0, src.1, src.0 as usize * 4, dw, dh)
                     }
                 };
-                last_bgra = Some(bgra);
+                if yuv {
+                    steady.observe(
+                        conv_t.elapsed().as_micros() as u64,
+                        encode_us.load(Ordering::Relaxed),
+                    );
+                }
+                if let Some(old) = last_bgra.replace(bgra) {
+                    grabber.recycle(old);
+                }
                 last_pct = use_pct;
                 let cap_us = cap_t.elapsed().as_micros() as u64;
                 let st = Staged {
@@ -1320,28 +1446,7 @@ impl ScreenSourceService {
                     yuv,
                 };
                 last_sent = Instant::now();
-                // 처음 두 장은 압축 스레드가 아직 받을 준비가 안 됐다고 버리지 않는다(첫 화면이 사라지면 폰은 선명한 장이 올 때까지 빈 화면).
-                let mut st = st;
-                let mut tries = if gen <= 2 { 40 } else { 1 };
-                let mut gone = false;
-                while tries > 0 {
-                    tries -= 1;
-                    match tx.try_send(st) {
-                        Ok(()) => break,
-                        Err(std::sync::mpsc::TrySendError::Full(back)) => {
-                            if tries == 0 || stop.load(Ordering::Relaxed) {
-                                break;
-                            }
-                            st = back;
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
-                            gone = true;
-                            break;
-                        }
-                    }
-                }
-                if gone {
+                if !latest.put(st) {
                     break;
                 }
                 // 다음 박자: 방금 읽은 때부터 한 박자 뒤. 최근에 바뀌었거나 조작 중이면 최대 박자, 한동안 안 바뀌면 5fps로 쉰다.
@@ -1354,10 +1459,11 @@ impl ScreenSourceService {
                 } else {
                     last_change.elapsed().as_millis() as u64
                 };
-                let fps = screen_perf::pace_fps(max_fps, since);
-                next = cap_t + Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+                let fps = steady.cap(screen_perf::pace_fps(max_fps, since));
+                let us = |t: Instant| t.duration_since(loop_t0).as_micros() as u64;
+                next =
+                    loop_t0 + Duration::from_micros(pacer.after(us(cap_t), us(got_t), fps, event));
             }
-            drop(tx);
         });
     }
 
@@ -1525,7 +1631,7 @@ impl FrameHandler for ScreenSourceService {
                         .filter(|s| s.id == id && s.device_id.eq_ignore_ascii_case(device_id))
                     {
                         if v.get("codec").and_then(Value::as_str) == Some("mjpeg") {
-                            s.video.h264.store(false, Ordering::Relaxed);
+                            s.video.fall_back(s.flow.as_ref());
                         }
                         if v.get("need_key").and_then(Value::as_bool) == Some(true) {
                             s.video.need_key.store(true, Ordering::Relaxed);
@@ -3208,5 +3314,91 @@ mod tests {
         pump(&h, &s, |d| d.iter().any(|b| is_jpeg(b)));
         assert!(!is_jpeg(&lock(&s.data)[0]));
         h.0.stop_current("user");
+    }
+
+    #[test]
+    fn falling_back_to_jpeg_also_shrinks_the_flow_window() {
+        let ctl = VideoCtl::default();
+        ctl.h264.store(true, Ordering::Relaxed);
+        let mut f = FlowLimiter::new();
+        f.set_top(screen_ack::VIDEO_IN_FLIGHT);
+        let f = Arc::new(Mutex::new(f));
+        ctl.fall_back(Some(&f));
+        assert!(!ctl.h264.load(Ordering::Relaxed));
+        assert_eq!(lock(&f).window(), screen_ack::MAX_IN_FLIGHT);
+    }
+
+    /// 30ms마다 새 그림이 오고 그 사이 마우스만 움직이는(=`Unchanged`가 거듭 오는) 화면. 12장 뒤에는 그림이 멎는다.
+    struct PointerGrab {
+        n: u8,
+        at: Instant,
+    }
+    impl Grabber for PointerGrab {
+        fn size(&self) -> (u32, u32) {
+            (160, 90)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            None
+        }
+        fn grab_changed(&mut self, _t: u32) -> GrabResult {
+            if self.n < 12 && self.at.elapsed() >= Duration::from_millis(30) {
+                self.at = Instant::now();
+                self.n += 1;
+                return GrabResult::New(vec![self.n * 20; 160 * 90 * 4]);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            GrabResult::Unchanged
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+    }
+    struct LogEnc(Arc<Mutex<Vec<u8>>>);
+    impl VideoEncoder for LogEnc {
+        fn encode(&mut self, nv12: &[u8], _p: u64, key: bool) -> Result<Vec<VideoUnit>, String> {
+            lock(&self.0).push(nv12[0]);
+            Ok(vec![VideoUnit { data: vec![1], key }])
+        }
+    }
+    struct PointerBackend(Arc<Mutex<Vec<u8>>>);
+    impl Backend for PointerBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            let at = Instant::now();
+            Ok((Box::new(PointerGrab { n: 0, at }), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            false
+        }
+        fn video_encoder(
+            &self,
+            _w: u32,
+            _h: u32,
+            _fps: u32,
+            _bitrate: u32,
+        ) -> Result<Box<dyn VideoEncoder>, String> {
+            Ok(Box::new(LogEnc(self.0.clone())))
+        }
+    }
+
+    #[test]
+    fn pointer_moves_do_not_resend_the_old_picture_but_the_last_one_is_refined() {
+        let (s, log) = (Arc::new(FakeSink::default()), Arc::default());
+        let b = Arc::new(PointerBackend(Arc::clone(&log)));
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s.clone(), true));
+        let mut req = start_req(false);
+        req["screen_ack"] = json!(true);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        // 멎은 마지막 그림은 한 번 보낸 뒤 여러 번 더 다듬어 보낸다.
+        let want = H264_REFINE as usize;
+        pump(&h, &s, |_| {
+            let l = lock(&log);
+            l.len() > want && l[l.len() - want..].iter().all(|v| *v == l[l.len() - 1])
+        });
+        h.0.stop_current("user");
+        let l = lock(&log).clone();
+        let last = l.iter().position(|v| *v == l[l.len() - 1]).unwrap();
+        assert!(last >= 6, "{l:?}");
+        assert!(l[..last].windows(2).all(|w| w[0] != w[1]), "{l:?}");
     }
 }

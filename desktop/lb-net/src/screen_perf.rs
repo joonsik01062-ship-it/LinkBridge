@@ -314,6 +314,193 @@ pub fn pace_fps(max_fps: u32, ms_since_change: u64) -> u32 {
     }
 }
 
+/// 노트북이 60장을 고르게 만들 힘이 있는지 보고 박자를 정한다. 힘이 모자란데 60장을 하려 들면 어떤 장은 되고 어떤 장은 빠져
+/// 영상이 툭툭 끊긴다: 그럴 때는 **고른 30장**이 더 부드럽다.
+#[derive(Debug, Default)]
+pub struct SteadyPace {
+    convert_us: u64,
+    encode_us: u64,
+    slow: bool,
+    /// 지금까지 본 압축 횟수(처음 몇 장은 세지 않는다).
+    seen: u32,
+}
+
+/// 처음 이만큼은 인코더·메모리가 데워지는 중이라 느린 것이 정상이다: 판단에 넣지 않는다.
+const STEADY_WARMUP: u32 = 10;
+
+impl SteadyPace {
+    fn mix(avg: u64, x: u64) -> u64 {
+        if avg == 0 {
+            x
+        } else {
+            (avg * 15 + x) / 16
+        }
+    }
+
+    /// 한 장을 바꾸는 데(`convert_us`)와 압축하는 데(`encode_us`) 걸린 시간. 두 일은 나란히 돌아 각각 한 박자(16.7ms) 안이면 된다.
+    pub fn observe(&mut self, convert_us: u64, encode_us: u64) {
+        if self.seen < STEADY_WARMUP {
+            self.seen += u32::from(encode_us > 0);
+            return;
+        }
+        self.convert_us = Self::mix(self.convert_us, convert_us);
+        self.encode_us = Self::mix(self.encode_us, encode_us);
+        // 바꾸기 앞에 화면을 읽어 오는 시간(몇 ms)이 더 있어 기준을 낮게 잡는다. 오르내림이 잦지 않게 되돌리는 기준은 더 낮다.
+        if self.convert_us > 10_000 || self.encode_us > 14_500 {
+            self.slow = true;
+        } else if self.convert_us < 8_000 && self.encode_us < 12_500 {
+            self.slow = false;
+        }
+    }
+
+    pub fn cap(&self, fps: u32) -> u32 {
+        if self.slow {
+            fps.min(30)
+        } else {
+            fps
+        }
+    }
+}
+
+/// 다음 장을 언제 읽을지 정한다(시각은 모두 같은 기준의 마이크로초).
+///
+/// 화면이 바뀔 때까지 기다리는 방식(`event`)은 그사이 쌓인 새 장이 있으면 **곧바로** 내준다. 그래서 박자마다 방법이 다르다:
+/// - 30장 이하: 고정된 눈금(한 박자씩)에 맞춘다. 한 박자보다 짧게 쉬면 16ms·50ms 간격이 섞여 영상이 툭툭 끊긴다.
+/// - 30장 초과: 한 박자의 3/4만 쉬고 나머지는 화면이 정하게 둔다(꼭 한 박자를 쉬면 조금씩 늦어지다 한 장을 건너뛴다).
+///   120·144Hz 화면에서는 이것만으로 80장까지 올라가므로 평균 장수도 따로 묶는다.
+#[derive(Debug, Default)]
+pub struct FramePacer {
+    /// 다음에 읽을 때.
+    next: u64,
+    /// 평균 장수를 묶는 눈금: 이보다 먼저는 읽지 않는다.
+    due: u64,
+    /// 눈금을 화면이 바뀌는 순간에 맞춘 마지막 때.
+    anchored: Option<u64>,
+}
+
+/// 이보다 오래 기다려 받은 장은 '방금 생긴 장'이다(읽어 오는 몇 ms와 헷갈리지 않게 넉넉히).
+const FRESH_WAIT_US: u64 = 8_000;
+/// 화면이 바뀌는 순간에서 이만큼 뒤에 읽는다. 딱 그 순간에 읽으면 잠에서 조금 늦고 빠른 것만으로 앞 장·뒤 장이 번갈아 잡힌다.
+const GRID_MARGIN_US: u64 = 4_000;
+const ANCHOR_EVERY_US: u64 = 2_000_000;
+
+impl FramePacer {
+    /// `cap_us`에 읽기 시작해 `got_us`에 받은 장 다음의 읽을 때.
+    pub fn after(&mut self, cap_us: u64, got_us: u64, fps: u32, event: bool) -> u64 {
+        let period = 1_000_000u64.div_ceil(u64::from(fps.max(1)));
+        // 화면 주사율은 딱 60이 아니라 60.05 같기도 하다: 눈금을 아주 조금 짧게 잡아 그런 화면에서 장을 빠뜨리지 않는다.
+        self.due = (self.due + period * 996 / 1000).max(cap_us);
+        self.next = match (event, fps) {
+            (false, _) => cap_us + period,
+            // 5장(쉬는 박자)은 영상이 아니라 고를 필요가 없고, 짧게 쉬어야 다시 움직일 때 빨리 따라간다.
+            (true, 6..=30) => {
+                let grid = self.next + period;
+                let fresh = got_us.saturating_sub(cap_us) >= FRESH_WAIT_US;
+                let rested = self
+                    .anchored
+                    .is_none_or(|t| got_us.saturating_sub(t) >= ANCHOR_EVERY_US);
+                if fresh && rested {
+                    self.anchored = Some(got_us);
+                    got_us + period + GRID_MARGIN_US
+                } else if cap_us >= grid {
+                    cap_us + period // 한 박자 넘게 늦었으면 눈금을 새로 잡는다(몰아서 읽지 않게)
+                } else {
+                    grid
+                }
+            }
+            _ => (cap_us + period * 3 / 4).max(self.due),
+        };
+        self.next
+    }
+}
+
+/// 두 화면이 똑같은가를 빨리 가린다: 영상은 대개 같은 자리가 계속 바뀌므로 지난번에 달랐던 줄부터 본다.
+#[derive(Debug, Default)]
+pub struct FrameDiff {
+    row: usize,
+}
+
+impl FrameDiff {
+    /// `row_bytes`는 한 줄의 바이트 수.
+    pub fn same(&mut self, a: &[u8], b: &[u8], row_bytes: usize) -> bool {
+        if a.len() != b.len() {
+            return false;
+        }
+        let n = row_bytes.max(1);
+        let hint = self.row * n..(self.row * n + n).min(a.len());
+        if hint.start < hint.end && a[hint.clone()] != b[hint] {
+            return false;
+        }
+        match a.chunks(n).zip(b.chunks(n)).position(|(x, y)| x != y) {
+            Some(row) => {
+                self.row = row;
+                false
+            }
+            None => true,
+        }
+    }
+}
+
+/// H.264 비트레이트를 길에 맞춘다: 보내기 문이 자꾸 막히면 한 장의 크기를 줄여 장이 빠지지 않게 하고, 한동안 잘 나가면 되돌린다.
+#[derive(Debug)]
+pub struct RateAdapt {
+    start: u32,
+    cur: u32,
+    /// 한 장의 시간(마이크로초): 이보다 오래 막히면 '막힘'으로 센다.
+    frame_us: u64,
+    /// 최근 막힘을 세기 시작한 때와 그 뒤의 막힘 수.
+    window: u64,
+    blocks: u32,
+    last_cut: Option<u64>,
+    clean_since: u64,
+}
+
+/// 아무리 막혀도 이보다 낮추지 않는다(글자가 뭉개진다).
+const RATE_FLOOR: u32 = 4_000_000;
+/// 1초 안에 이만큼 막혀야 낮춘다(한 번 튄 것은 봐준다).
+const RATE_BLOCKS: u32 = 3;
+const RATE_CLEAN_MS: u64 = 3_000;
+
+impl RateAdapt {
+    pub fn new(start: u32, fps: u32) -> Self {
+        RateAdapt {
+            start,
+            cur: start,
+            frame_us: 1_000_000 / u64::from(fps.max(1)),
+            window: 0,
+            blocks: 0,
+            last_cut: None,
+            clean_since: 0,
+        }
+    }
+
+    /// 한 장을 압축하기 전에 `blocked_us` 동안 막혀 있었다. 비트레이트를 바꿔야 하면 새 값.
+    pub fn observe(&mut self, now_ms: u64, blocked_us: u64) -> Option<u32> {
+        let old = self.cur;
+        if blocked_us > self.frame_us {
+            self.clean_since = now_ms;
+            if self.blocks == 0 || now_ms.saturating_sub(self.window) > 1_000 {
+                self.window = now_ms;
+                self.blocks = 0;
+            }
+            self.blocks += 1;
+            let rested = self
+                .last_cut
+                .is_none_or(|t| now_ms.saturating_sub(t) >= 1_000);
+            if self.blocks >= RATE_BLOCKS && rested {
+                self.cur = (self.cur / 4 * 3).max(RATE_FLOOR.min(self.start));
+                self.last_cut = Some(now_ms);
+                self.blocks = 0;
+            }
+        } else if self.cur < self.start && now_ms.saturating_sub(self.clean_since) >= RATE_CLEAN_MS
+        {
+            self.cur = (self.cur + self.cur / 10).min(self.start);
+            self.clean_since = now_ms;
+        }
+        (self.cur != old).then_some(self.cur)
+    }
+}
+
 /// 폭 `w`·높이 `h`를 `pct`%로 줄인 짝수 크기.
 pub fn scaled_size(w: u32, h: u32, pct: u32) -> (u32, u32) {
     let f = |v: u32| (((v as u64 * pct.clamp(10, 100) as u64) / 100) as u32).max(2) & !1;
@@ -323,6 +510,180 @@ pub fn scaled_size(w: u32, h: u32, pct: u32) -> (u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steady_pace_falls_to_an_even_30_only_when_the_laptop_cannot_keep_up() {
+        let mut p = SteadyPace::default();
+        for _ in 0..10 {
+            p.observe(30_000, 60_000); // 처음 몇 장은 느린 것이 정상
+        }
+        assert_eq!(p.cap(60), 60);
+        for _ in 0..50 {
+            p.observe(4_000, 7_000);
+        }
+        assert_eq!(p.cap(60), 60);
+        p.observe(4_000, 40_000); // 한 장만 튄 것은 봐준다
+        assert_eq!(p.cap(60), 60);
+        for _ in 0..50 {
+            p.observe(4_000, 20_000);
+        }
+        assert_eq!((p.cap(60), p.cap(20)), (30, 20));
+        for _ in 0..80 {
+            p.observe(4_000, 13_500);
+        }
+        assert_eq!(p.cap(60), 30, "어중간하면 그대로 둔다");
+        for _ in 0..80 {
+            p.observe(4_000, 7_000);
+        }
+        assert_eq!(p.cap(60), 60);
+        for _ in 0..80 {
+            p.observe(10_500, 7_000);
+        }
+        assert_eq!(p.cap(60), 30, "바꾸기만 느려도 30장");
+    }
+
+    /// 화면 복제를 흉내 낸다: `k`번째 장은 `at(k)`(마이크로초)에 생기고, 읽을 때 쌓인 장이 있으면 그중 가장 새 장을 곧바로,
+    /// 없으면 다음 장을 기다려 받는다(읽어 오는 데 2ms). 받은 장의 번호들을 돌려준다. 멎어 있던 화면에서 `phase`에 영상이 시작된다(60초).
+    fn simulate(fps: u32, work_us: u64, phase: u64, at: impl Fn(u64) -> u64) -> Vec<u64> {
+        let at = |k: u64| phase + at(k);
+        let mut p = FramePacer::default();
+        let mut got: Vec<u64> = Vec::new();
+        let (mut free, mut next, mut rnd) = (0u64, 0u64, 7u32);
+        let mut newest = 0u64; // 지금까지 생긴 가장 새 장
+        while free < 60_000_000 {
+            rnd = rnd.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // 잠에서 0.3~1.3ms 늦게 깬다.
+            let cap = if free >= next {
+                free
+            } else {
+                next + 300 + u64::from(rnd >> 22)
+            };
+            while at(newest + 1) <= cap {
+                newest += 1;
+            }
+            let k = match got.last() {
+                Some(&l) if newest <= l => l + 1,
+                _ => newest,
+            };
+            got.push(k);
+            let end = cap.max(at(k)) + 2_000;
+            free = end + work_us;
+            next = p.after(cap, end, fps, true);
+        }
+        got
+    }
+
+    fn steps(got: &[u64]) -> Vec<u64> {
+        // 처음 몇 장은 자리를 잡는 중이라 뺀다.
+        got.windows(2).skip(20).map(|w| w[1] - w[0]).collect()
+    }
+
+    #[test]
+    fn event_pacing_is_even_at_30_and_misses_nothing_at_60() {
+        let hz60 = |k: u64| k * 1_000_000 / 60;
+        for work in [1_000, 6_000, 11_000] {
+            for phase in (20_000..90_000).step_by(3_100) {
+                let s = steps(&simulate(30, work, phase, hz60));
+                assert!(s.iter().all(|&d| d == 2), "30장 {work} {phase}: {s:?}");
+                let s = steps(&simulate(60, work, phase, hz60));
+                assert!(s.iter().all(|&d| d == 1), "60장 {work} {phase}: {s:?}");
+            }
+        }
+        // 딱 60이 아닌 화면에서도 60장이면 빠지지 않는다.
+        for v in [16_683u64, 16_640] {
+            let s = steps(&simulate(60, 6_000, 30_000, |k| k * v));
+            assert!(s.iter().all(|&d| d == 1), "{v}: {s:?}");
+        }
+        // 24·30장 영상이 60Hz 화면에 맞춰 나타날 때 하나도 놓치지 않는다.
+        for video in [24u64, 30] {
+            let at = |k: u64| (k * 60).div_ceil(video) * 1_000_000 / 60;
+            let s = steps(&simulate(60, 11_000, 30_000, at));
+            assert!(s.iter().all(|&d| d == 1), "영상 {video}: {s:?}");
+        }
+    }
+
+    #[test]
+    fn fast_screens_do_not_push_the_rate_over_60() {
+        for hz in [120u64, 144] {
+            let n = simulate(60, 4_000, 30_000, |k| k * 1_000_000 / hz).len() as f64 / 60.0;
+            assert!((55.0..=61.0).contains(&n), "{hz}Hz: {n}");
+        }
+    }
+
+    #[test]
+    fn pacer_starts_a_new_grid_after_a_stall_and_keeps_the_plain_gap_without_events() {
+        let mut p = FramePacer::default();
+        let mut after = |cap, fps, event| p.after(cap, cap + 2_000, fps, event);
+        assert_eq!(after(1_000_000, 30, true), 1_033_334);
+        assert_eq!(
+            after(1_035_000, 30, true),
+            1_066_668,
+            "조금 늦어도 눈금 그대로"
+        );
+        assert_eq!(
+            after(1_200_000, 30, true),
+            1_233_334,
+            "오래 멈췄으면 새 눈금"
+        );
+        assert_eq!(after(2_000_000, 20, false), 2_050_000);
+        assert_eq!(after(3_000_000, 5, true), 3_150_000);
+        // 오래 기다려 받은 장(방금 생긴 장)에는 눈금을 맞추되, 자주 옮기지는 않는다.
+        assert_eq!(p.after(4_000_000, 4_050_000, 30, true), 4_087_334);
+        assert_eq!(p.after(4_087_334, 4_100_000, 30, true), 4_120_668);
+    }
+
+    #[test]
+    fn frame_diff_finds_changes_anywhere_and_remembers_the_row() {
+        let a = vec![1u8; 40];
+        let mut d = FrameDiff::default();
+        assert!(d.same(&a, &a.clone(), 8));
+        for i in [0, 19, 39, 5] {
+            let mut b = a.clone();
+            b[i] = 2;
+            assert!(!d.same(&a, &b, 8), "{i}");
+            assert_eq!(d.row, i / 8);
+            assert!(d.same(&a, &a.clone(), 8));
+        }
+        assert!(!d.same(&a, &a[..32], 8));
+        d.row = 4;
+        assert!(d.same(&a[..8], &a[..8], 8), "화면이 작아져도 안전");
+    }
+
+    #[test]
+    fn bitrate_drops_when_the_gate_keeps_blocking_and_comes_back_slowly() {
+        let mut r = RateAdapt::new(16_000_000, 60);
+        assert_eq!(r.observe(0, 5_000), None);
+        // 가끔 한 번씩 막힌 것은 봐준다.
+        for t in [1_000, 2_500, 4_000] {
+            assert_eq!(r.observe(t, 40_000), None);
+        }
+        assert_eq!(r.observe(6_000, 40_000), None);
+        assert_eq!(r.observe(6_050, 40_000), None);
+        assert_eq!(r.observe(6_100, 40_000), Some(12_000_000));
+        // 계속 막혀도 1초에 한 번만 낮춘다.
+        let cuts = (1..=20)
+            .filter(|i| r.observe(6_100 + i * 45, 40_000).is_some())
+            .count();
+        assert_eq!(cuts, 0);
+        assert_eq!(r.observe(7_100, 40_000), Some(9_000_000));
+        let mut t = 7_100;
+        while t < 20_000 {
+            t += 50;
+            r.observe(t, 40_000);
+        }
+        assert_eq!(r.cur, 4_000_000, "바닥");
+        // 3초 동안 깨끗할 때마다 10%씩, 처음 값까지만.
+        assert_eq!(r.observe(t + 2_900, 0), None);
+        assert_eq!(r.observe(t + 3_000, 0), Some(4_400_000));
+        assert_eq!(r.observe(t + 3_050, 0), None);
+        for i in 0..100 {
+            r.observe(t + 6_000 + i * 3_000, 0);
+        }
+        assert_eq!(r.cur, 16_000_000);
+        // 처음부터 바닥이면 바꿀 것이 없다.
+        let mut low = RateAdapt::new(4_000_000, 30);
+        assert!((0..50).all(|i| low.observe(i * 50, 90_000).is_none()));
+    }
 
     fn cs(x: u16, y: u16) -> CursorSample {
         CursorSample {

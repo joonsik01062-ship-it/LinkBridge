@@ -40,7 +40,7 @@ object ScreenViewer {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val io = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "lb-screen-io").apply { isDaemon = true } }
+    private val io = Executors.newSingleThreadScheduledExecutor { r -> Thread({ runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }; r.run() }, "lb-screen-io").apply { isDaemon = true } }
     private val decoder = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-screen-dec").apply { isDaemon = true } }
     private val pending = AtomicReference<ByteArray?>(null)
     /** H.264 풀기(세션마다 새로). 이 폰에서 한 번 실패하면 앱이 떠 있는 동안 JPEG만 청한다. */
@@ -289,9 +289,17 @@ object ScreenViewer {
         }).also { it.surface = videoSurface; video = it }
     }
 
+    private val ackLatest = AtomicReference<Triple<String, String, Long>?>(null)
+
     private fun ack(sid: String, seq: Long, needKey: Boolean = false, mjpeg: Boolean = false) {
         val dev = deviceId ?: return
-        if (ackOn && sessionId == sid) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, seq, needKey, mjpeg)) }
+        if (!ackOn || sessionId != sid) return
+        if (!needKey && !mjpeg) {
+            // 확인은 '여기까지 받았다'는 뜻이라 최신 번호 하나면 된다: 보내는 길이 막혀 있는 동안 줄줄이 쌓여 조작을 늦추지 않게 합친다.
+            if (ackLatest.getAndSet(Triple(dev, sid, seq)) == null) io.execute { ackLatest.getAndSet(null)?.let { (d, s, n) -> LinkRuntime.sendScreenFrame(d, MsgType.SCREEN_ACK, ScreenFlow.ackBody(s, n)) } }
+            return
+        }
+        io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, seq, needKey, mjpeg)) }
     }
 
     private fun videoShown(sid: String, seq: Long, decodeStartNs: Long) {
@@ -337,7 +345,7 @@ object ScreenViewer {
             val l = listener
             // 주 스레드가 이 그림을 가져갈 때까지 기다린다: 밀렸을 때 화면에 걸린 비트맵을 다시 풀어 그림이 찢기지 않게(그동안 온 장은 최신 하나만 남는다).
             val taken = java.util.concurrent.CountDownLatch(1)
-            if (main.post { l?.onFrame(bmp); taken.countDown() }) runCatching { taken.await(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            if (main.post { if (sessionId == sid) l?.onFrame(bmp); taken.countDown() }) runCatching { taken.await(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
             // 해독을 마쳐 화면에 넘겼다: 보낸 쪽이 다음 장을 보내도 된다(누적 확인). 건너뛴 중간 장은 번호가 큰 쪽 확인으로 함께 풀린다.
             val dev = deviceId
             if (ackOn && dev != null) io.execute { LinkRuntime.sendScreenFrame(dev, MsgType.SCREEN_ACK, ScreenFlow.ackBody(sid, f.seq)) }

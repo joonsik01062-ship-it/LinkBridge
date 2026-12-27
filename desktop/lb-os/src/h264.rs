@@ -49,6 +49,7 @@ impl H264Encoder {
     ) -> Result<Vec<H264Unit>, String> {
         Err("지원하지 않아요.".into())
     }
+    pub fn set_bitrate(&mut self, _bps: u32) {}
 }
 
 #[cfg(windows)]
@@ -92,6 +93,11 @@ mod imp {
         out_size: u32,
         frames: u64,
         _rt: Runtime,
+    }
+
+    /// 비트레이트 버퍼(바이트): 세 장 분량. 작게 잡아야 장면이 바뀔 때 한 장이 터무니없이 커져 뒤 장들을 막지 않는다.
+    fn buffer_bytes(bitrate: u32, fps: u32) -> u32 {
+        bitrate / 8 / fps.max(1) * 3
     }
 
     fn pair(a: u32, b: u32) -> u64 {
@@ -138,8 +144,15 @@ mod imp {
                     VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
                 );
                 set(&CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bitrate));
+                set(
+                    &CODECAPI_AVEncCommonBufferSize,
+                    VARIANT::from(buffer_bytes(bitrate, fps)),
+                );
+                // 0(빠름)~100(고움): 한 박자(16.7ms) 안에 끝나는 것이 먼저다.
+                set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(33u32));
                 set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
-                set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 10));
+                // 키프레임은 폰이 달라고 할 때만 만든다(주기적으로 넣으면 그때마다 큰 장이 길을 막아 툭 끊긴다). 사실상 끝없는 간격.
+                set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 3600));
 
                 let video = |sub: &windows::core::GUID| -> windows::core::Result<IMFMediaType> {
                     let t = MFCreateMediaType()?;
@@ -179,6 +192,20 @@ mod imp {
                     frames: 0,
                     _rt: rt,
                 })
+            }
+        }
+
+        /// 비트레이트를 도중에 바꾼다. 못 바꾸는 인코더 판이면 그대로 둔다.
+        pub fn set_bitrate(&mut self, bps: u32) {
+            // SAFETY: 형이 있는 COM 호출이며 값은 호출 동안 살아 있다.
+            unsafe {
+                let _ = self
+                    .api
+                    .SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bps));
+                let _ = self.api.SetValue(
+                    &CODECAPI_AVEncCommonBufferSize,
+                    &VARIANT::from(buffer_bytes(bps, self.fps)),
+                );
             }
         }
 
@@ -333,6 +360,9 @@ mod tests {
                     frame[y * w as usize + x] = ((x + y + i as usize * 8) % 220) as u8;
                 }
             }
+            if i == 5 {
+                enc.set_bitrate(1_500_000); // 도중에 바꿔도 계속 나와야 한다
+            }
             let out = enc.encode(&frame, i * 33_333, i == 10).expect("압축");
             units.extend(out.into_iter().map(|u| (i, u)));
         }
@@ -349,6 +379,34 @@ mod tests {
         assert!(
             units.iter().any(|(i, u)| (10..13).contains(i) && u.key),
             "요청한 장이 키프레임이어야 한다"
+        );
+    }
+
+    /// 측정용: 1080p 영상 같은 움직임을 압축하는 데 한 장에 몇 ms 걸리나(`--ignored --nocapture`).
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "측정용"]
+    fn bench_encode_1080p() {
+        let (w, h) = (1920usize, 1080usize);
+        let mut enc = H264Encoder::new(w as u32, h as u32, 60, 16_000_000).expect("인코더");
+        let mut frame = vec![128u8; w * h * 3 / 2];
+        let mut t = Vec::new();
+        for i in 0..240usize {
+            for y in 0..h {
+                for x in 0..w {
+                    let v = (x + i * 6) ^ (y + i * 2);
+                    frame[y * w + x] = ((v >> 2) + (x * y >> 9)) as u8;
+                }
+            }
+            let s = std::time::Instant::now();
+            let _ = enc.encode(&frame, i as u64 * 16_667, i == 0).expect("압축");
+            t.push(s.elapsed().as_micros() as u64);
+        }
+        t.sort_unstable();
+        println!(
+            "BENCH H.264 1080p 한 장: 가운데 {:.1}ms 느린 5% {:.1}ms",
+            t[120] as f64 / 1000.0,
+            t[228] as f64 / 1000.0
         );
     }
 

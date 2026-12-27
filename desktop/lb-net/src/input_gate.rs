@@ -2,12 +2,13 @@
 //!
 //! 왜 필요한가: 와이파이가 잠깐 멈췄다 풀리면 밀린 이동 묶음이 한꺼번에 도착해 커서가 순간이동처럼 튄다.
 //! - **오래된 묶음 버리기**: 묶음에 폰이 보낸 시각(`ts`, 폰 단조 시계 ms)이 있으면 "도착 시각 - ts"의 최소값(=지연 없는 상태의 차이)을
-//!   기준으로 얼마나 늦게 왔는지 잰다. [`STALE_MS`]보다 늦은 이동·스크롤은 버린다. 버튼·키·글자·떼기는 절대 버리지 않는다(눌린 채 남는 것 방지).
+//!   기준으로 얼마나 늦게 왔는지 잰다. [`STALE_MS`]보다 늦은 상대 이동·스크롤은 버린다. 버튼·키·글자·떼기는 절대 버리지 않는다(눌린 채 남는 것 방지).
+//!   절대 좌표 이동은 **가장 새 자리**를 남긴다: 다 버리면 큰 영상에 밀린 동안 커서가 멈췄다가 한 번에 건너뛴다.
 //! - **번호 순서**: 이미 처리한 번호 이하의 묶음은 이동·스크롤을 버린다.
 //! - **이동 합치기·제한**: 이어진 상대 이동(`rel`)은 하나로 합치고, 한 이벤트 [`MAX_REL_EVENT`], 한 묶음 합계 [`MAX_REL_BATCH`] 픽셀로 자른다.
 use serde_json::{json, Value};
 
-/// 이보다 늦게 도착한 이동·스크롤 묶음은 버린다(ms).
+/// 이보다 늦게 도착한 묶음은 상대 이동·스크롤과 지난 자리를 버린다(ms).
 pub const STALE_MS: i64 = 150;
 /// 상대 이동 한 이벤트의 한 축 상한(픽셀).
 pub const MAX_REL_EVENT: i64 = 300;
@@ -19,7 +20,9 @@ pub const MAX_REL_BATCH: i64 = 600;
 pub enum Verdict {
     /// 새 묶음.
     Fresh,
-    /// 늦었거나 순서가 지난 묶음: 이동·스크롤은 버린다.
+    /// 순서는 맞지만 늦게 온 묶음: 상대 이동·스크롤은 버리고 절대 좌표는 가장 새 자리를 남긴다.
+    Late,
+    /// 이미 처리한 번호의 묶음: 이동·스크롤은 버린다(옛 자리로 되돌아가지 않게).
     Stale,
 }
 
@@ -56,8 +59,8 @@ impl StaleGate {
             let base = self.min_off.map(|m| m + secs);
             let m = base.map_or(off, |b| b.min(off));
             self.min_off = Some(m);
-            if off - m > STALE_MS {
-                v = Verdict::Stale;
+            if off - m > STALE_MS && v == Verdict::Fresh {
+                v = Verdict::Late;
             }
         }
         v
@@ -115,14 +118,34 @@ pub fn coalesce_rel(events: &[Value]) -> Vec<Value> {
     out
 }
 
-/// 묶음을 걸러 넣을 이벤트 목록으로 만든다: 늦은 묶음이면 이동·스크롤을 버리고, 남은 것은 상대 이동을 합친다.
+/// 늦은 묶음에서 남길 절대 좌표 이동의 자리(번째): 가장 새 것과, 자리를 스스로 적지 않는 `btn` 바로 앞의 것(없애면 엉뚱한 데를 누른다).
+fn late_moves(events: &[Value]) -> Vec<usize> {
+    let mut keep = Vec::new();
+    let mut last = None;
+    for (i, ev) in events.iter().enumerate() {
+        match ev.get("k").and_then(Value::as_str) {
+            Some("ptr") if droppable(ev) => last = Some(i),
+            Some("btn") => keep.extend(last.take()),
+            _ => {}
+        }
+    }
+    keep.extend(last);
+    keep
+}
+
+/// 묶음을 걸러 넣을 이벤트 목록으로 만든다: 판정([`Verdict`])대로 이동·스크롤을 버리고, 남은 것은 상대 이동을 합친다. 순서는 그대로다.
 pub fn filter_batch(events: &[Value], verdict: Verdict) -> Vec<Value> {
-    let kept: Vec<Value> = if verdict == Verdict::Stale {
-        events.iter().filter(|e| !droppable(e)).cloned().collect()
-    } else {
-        events.to_vec()
+    let moves = match verdict {
+        Verdict::Fresh => return coalesce_rel(events),
+        Verdict::Late => late_moves(events),
+        Verdict::Stale => Vec::new(),
     };
-    coalesce_rel(&kept)
+    events
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| !droppable(e) || moves.contains(i))
+        .map(|(_, e)| e.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -143,22 +166,24 @@ mod tests {
     }
 
     #[test]
-    fn late_batches_are_stale_after_the_burst_threshold() {
+    fn late_batches_are_late_after_the_burst_threshold() {
         let mut g = StaleGate::new();
         assert_eq!(g.admit(1000, Some(1000), Some(1)), Verdict::Fresh);
         // 500ms 멈췄다가 밀린 묶음이 도착: ts는 옛날 값.
-        assert_eq!(g.admit(1600, Some(1100), Some(2)), Verdict::Stale);
+        assert_eq!(g.admit(1600, Some(1100), Some(2)), Verdict::Late);
         // 같은 순간 도착한 다음 묶음(ts 1500, 도착 1600): 100ms 늦음 -> 아직 통과.
         assert_eq!(g.admit(1600, Some(1500), Some(3)), Verdict::Fresh);
         assert_eq!(g.admit(1620, Some(1620), Some(4)), Verdict::Fresh);
     }
 
     #[test]
-    fn exactly_at_the_limit_is_fresh_and_over_is_stale() {
+    fn exactly_at_the_limit_is_fresh_and_over_is_late() {
         let mut g = StaleGate::new();
         g.admit(0, Some(0), Some(1));
         assert_eq!(g.admit(150, Some(0), Some(2)), Verdict::Fresh);
-        assert_eq!(g.admit(151, Some(0), Some(3)), Verdict::Stale);
+        assert_eq!(g.admit(151, Some(0), Some(3)), Verdict::Late);
+        // 늦은 데다 이미 처리한 번호면 옛 묶음이다(자리를 되돌리지 않는다).
+        assert_eq!(g.admit(400, Some(0), Some(3)), Verdict::Stale);
     }
 
     #[test]
@@ -188,7 +213,7 @@ mod tests {
         let mut stale = false;
         for _ in 0..3600 {
             t += 1000;
-            if g.admit(t, Some(t - t / 9000), None) == Verdict::Stale {
+            if g.admit(t, Some(t - t / 9000), None) != Verdict::Fresh {
                 stale = true;
             }
         }
@@ -202,7 +227,7 @@ mod tests {
         let mut stale = 0;
         for i in 0..(30 * 60 * 125u64) {
             let t = i * 8;
-            if g.admit(t + t / 2500, Some(t), Some(i + 1)) == Verdict::Stale {
+            if g.admit(t + t / 2500, Some(t), Some(i + 1)) != Verdict::Fresh {
                 stale += 1;
             }
         }
@@ -226,6 +251,38 @@ mod tests {
         let kinds: Vec<_> = out.iter().map(|e| e["k"].as_str().unwrap()).collect();
         assert_eq!(kinds, ["btn", "ptr", "key", "text", "click", "btn"]);
         assert_eq!(out[1]["a"], "up");
+    }
+
+    #[test]
+    fn late_batch_keeps_only_the_newest_position() {
+        let mv = |x: i64| json!({"k":"ptr","a":"move","x":x,"y":0});
+        let scroll = json!({"k":"scroll","dy":3});
+        let out = filter_batch(
+            &[mv(1), rel(50, 0), mv(2), scroll.clone(), mv(3), rel(9, 9)],
+            Verdict::Late,
+        );
+        assert_eq!(out, [mv(3)]);
+        assert!(filter_batch(&[rel(5, 5), scroll], Verdict::Late).is_empty());
+        assert!(filter_batch(&[mv(1), mv(2)], Verdict::Stale).is_empty());
+    }
+
+    #[test]
+    fn late_batch_keeps_positions_in_order_around_buttons() {
+        let mv = |x: i64| json!({"k":"ptr","a":"move","x":x,"y":0});
+        let btn = |a: &str| json!({"k":"btn","b":"l","a":a});
+        // 자리 없는 버튼은 바로 앞 자리에서 눌리고 떼져야 한다.
+        let evs = [mv(1), mv(2), btn("down"), mv(3), mv(4), btn("up"), mv(5)];
+        assert_eq!(
+            filter_batch(&evs, Verdict::Late),
+            [mv(2), btn("down"), mv(4), btn("up"), mv(5)]
+        );
+        // 자리를 적은 누르기·떼기는 가장 새 이동 하나면 된다. 떼기 뒤로 밀려 나지 않는다.
+        let ptr = |a: &str, x: i64| json!({"k":"ptr","a":a,"x":x,"y":0});
+        let evs = [mv(1), ptr("down", 1), mv(2), mv(3), ptr("up", 3)];
+        assert_eq!(
+            filter_batch(&evs, Verdict::Late),
+            [ptr("down", 1), mv(3), ptr("up", 3)]
+        );
     }
 
     #[test]

@@ -28,6 +28,7 @@ use lb_core::{
     util::uuid_to_bytes,
     version::negotiate,
 };
+use lb_os::sockwait::Waker;
 use mdns_sd::{DaemonEvent, ServiceDaemon, ServiceEvent};
 use rustls::pki_types::ServerName;
 use rustls::server::Acceptor;
@@ -680,12 +681,6 @@ impl Tls {
             Tls::Client(s) => &s.sock,
         }
     }
-    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-        match self {
-            Tls::Server(s) => s.read(b),
-            Tls::Client(s) => s.read(b),
-        }
-    }
     fn wants_write(&self) -> bool {
         match self {
             Tls::Server(s) => s.conn.wants_write(),
@@ -832,6 +827,8 @@ struct FrameIo {
     rid_last: Option<u64>,
     /// 소켓 읽기 한 조각의 길이(화면 공유 중에는 짧게: 보낼 영상이 기다리는 시간이 이만큼 늘어난다).
     slice: Duration,
+    /// 보낼 것이 생기면 읽기 대기를 바로 끝내는 초인종(없으면 `slice`마다 확인한다).
+    waker: Option<Arc<Waker>>,
 }
 
 impl FrameIo {
@@ -845,6 +842,7 @@ impl FrameIo {
             authed: false,
             rid_last: None,
             slice: SLICE,
+            waker: None,
         }
     }
 
@@ -893,8 +891,19 @@ impl FrameIo {
         })
     }
 
-    /// 한 조각(최대 `SLICE`) 읽어 보고 프레임이 완성됐으면 돌려준다.
+    /// 한 조각(최대 `slice`) 읽어 보고 프레임이 완성됐으면 돌려준다. 보낼 것이 생기면(초인종) 그 전에 돌아온다.
+    /// 소켓에 제한 시간을 걸고 막혀서 읽으면 보낼 영상이 그 시간이 다 될 때까지 기다린다(Windows는 이 시간이 부풀기도 한다).
     fn poll(&mut self, state: ConnState) -> Result<Got, End> {
+        self.tls.sock().set_nonblocking(true).map_err(|_| End::Io)?;
+        let res = self.poll_inner(state);
+        let back = self.tls.sock().set_nonblocking(false).map_err(|_| End::Io);
+        let got = res?;
+        back?;
+        Ok(got)
+    }
+
+    fn poll_inner(&mut self, state: ConnState) -> Result<Got, End> {
+        let mut waited = false;
         loop {
             match self.try_extract(state)? {
                 Got::Nothing => {}
@@ -921,12 +930,14 @@ impl FrameIo {
                     return Err(End::Proto(ErrorCode::Timeout));
                 }
             }
-            self.tls
-                .sock()
-                .set_read_timeout(Some(self.slice))
-                .map_err(|_| End::Io)?;
+            // 암호화 계층이 스스로 보낼 것(열쇠 갱신 등)이 남아 있으면 되는 만큼 내보낸다. 남은 것은 다음 쓰기가 이어서 보낸다.
+            while self.tls.wants_write() {
+                if !matches!(self.tls.write_tls(), Ok(n) if n > 0) {
+                    break;
+                }
+            }
             let mut tmp = [0u8; 16 * 1024];
-            match self.tls.read(&mut tmp) {
+            match self.tls.read_now(&mut tmp) {
                 Ok(0) => return Err(End::Io),
                 Ok(n) => {
                     if self.rbuf.is_empty() {
@@ -937,9 +948,25 @@ impl FrameIo {
                     }
                     self.rbuf.extend_from_slice(&tmp[..n]);
                 }
-                Err(e) if is_timeout(&e) => return Ok(Got::Nothing),
+                Err(e) if is_timeout(&e) => {
+                    if waited {
+                        return Ok(Got::Nothing);
+                    }
+                    waited = true;
+                    lb_os::sockwait::wait_readable(
+                        self.tls.sock(),
+                        self.waker.as_deref(),
+                        self.slice,
+                    );
+                }
                 Err(e) if is_cert_rejection(&e) => return Err(End::PeerRejected),
-                Err(_) => return Err(End::Io),
+                Err(_) => {
+                    // 암호화 계층이 줄에 세운 알림(왜 끊는지)을 한 번만, 막히지 않게 내보낸다. 안 그러면 상대는 이유를 모른 채 끊긴다.
+                    if self.tls.wants_write() {
+                        let _ = self.tls.write_tls();
+                    }
+                    return Err(End::Io);
+                }
             }
         }
     }
@@ -953,12 +980,19 @@ impl FrameIo {
         Ok(rid)
     }
 
-    /// 완성된 본문을 그대로 프레임에 싣는다(데이터 채널).
-    fn send_raw(&mut self, sh: &Shared, t: MsgType, flags: Flags, body: &[u8]) -> Result<u64, End> {
-        let rid = sh.ids.next().map_err(|_| End::Proto(ErrorCode::Internal))?;
-        let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
-        self.write_frame(&frame, None)?;
-        Ok(rid)
+    /// [`FrameIo::send`]와 같지만 소켓이 가득 차 기다리는 동안 도착한 조작을 처리한다([`FrameIo::send_raw_serving`]). 돌려주는 값은 처리한 프레임이 있었는지.
+    fn send_serving(
+        &mut self,
+        sh: &Shared,
+        t: MsgType,
+        flags: Flags,
+        msg: &Message,
+        dev: &str,
+        peer_id: [u8; 16],
+    ) -> Result<bool, End> {
+        let body = msg.encode().map_err(End::Proto)?;
+        self.send_raw_serving(sh, t, flags, &body, dev, peer_id)
+            .map(|(_, seen)| seen)
     }
 
     /// 영상처럼 큰 데이터 프레임을 [`WRITE_CHUNK`] 조각으로 쓰면서, 조각 사이마다 이미 도착해 있는 **조작(INPUT_EVENT)·수신확인·시계 질문**만 먼저 처리한다
@@ -1137,13 +1171,31 @@ enum Cmd {
     Close(End),
 }
 
+/// 연결 스레드에 할 일을 넣는 쪽. 넣자마자 읽기 대기를 깨워 바로 나가게 한다.
+#[derive(Clone)]
+struct CmdTx {
+    tx: mpsc::Sender<Cmd>,
+    waker: Option<Arc<Waker>>,
+}
+
+impl CmdTx {
+    /// 연결 스레드가 끝났으면 `Err`.
+    fn send(&self, c: Cmd) -> Result<(), ()> {
+        self.tx.send(c).map_err(|_| ())?;
+        if let Some(w) = &self.waker {
+            w.wake();
+        }
+        Ok(())
+    }
+}
+
 struct ConnEntry {
     id: u64,
     device_id: String,
     /// 이 연결을 건 쪽이 device_id가 작은 기기인지(양쪽이 같은 값을 계산한다).
     dialer_low: bool,
     since_ms: u64,
-    tx: mpsc::Sender<Cmd>,
+    tx: CmdTx,
     local_ip: Option<IpAddr>,
     /// 상대 DEVICE_INFO의 session_nonce(로그 상관용, 화면에는 나가지 않는다).
     #[allow(dead_code)]
@@ -1579,7 +1631,7 @@ impl Shared {
     /// 연결 등록 직후 저장소를 다시 확인한다(UNPAIR와 연결 성립의 경합). 그 사이 기기가 지워졌으면:
     /// 보류가 있으면 이 연결로 UNPAIR를 보내 ACK를 받고, 없으면(상대가 먼저 해제 등) 연결을 접는다.
     /// `LinkEngine::unpair`는 저장소를 먼저 고친 뒤 연결 목록을 보므로, 어느 순서로 겹쳐도 둘 중 하나는 이 사실을 본다.
-    fn recheck_registered(&self, device_id: &str, tx: &mpsc::Sender<Cmd>) {
+    fn recheck_registered(&self, device_id: &str, tx: &CmdTx) {
         if !matches!(self.store.has_device(device_id), Ok(false)) {
             return;
         }
@@ -1973,6 +2025,9 @@ fn run_conn(
     }
     let conn_id = sh.next_conn.fetch_add(1, Ordering::SeqCst) + 1;
     let (tx, rx) = mpsc::channel::<Cmd>();
+    let waker = Waker::new().map(Arc::new);
+    io.waker = waker.clone();
+    let tx = CmdTx { tx, waker };
     let mut up: Option<(String, u64)> = None; // (device_id, 성립 시각)
     let mut dev_for_cleanup: Option<String> = None;
     let body = catch_unwind(AssertUnwindSafe(|| match &class {
@@ -2085,7 +2140,7 @@ fn session_normal(
     rec: &DeviceRecord,
     remote: Option<SocketAddr>,
     rx: &mpsc::Receiver<Cmd>,
-    tx: mpsc::Sender<Cmd>,
+    tx: CmdTx,
     conn_id: u64,
     up: &mut Option<(String, u64)>,
 ) -> End {
@@ -2332,6 +2387,10 @@ fn session_main(
             return End::Stopped;
         }
         // 영상 장은 같은 차례에 온 커서·제어 메시지보다 뒤로 미룬다(큰 장을 쓰는 동안 그 메시지가 기다리지 않게). 차례마다 영상 장은 하나만 쓴다.
+        // 목록을 보기 전에 초인종부터 되돌린다(순서가 바뀌면 그 사이 온 것을 다음 대기까지 놓친다).
+        if let Some(w) = &io.waker {
+            w.reset();
+        }
         let mut batch: Vec<Cmd> = Vec::new();
         while let Ok(c) = rx.try_recv() {
             if matches!(c, Cmd::SendData(..)) {
@@ -2345,23 +2404,22 @@ fn session_main(
             match cmd {
                 Cmd::Close(e) => return e,
                 Cmd::Send(mt, m) => {
-                    if let Err(e) = io.send(sh, mt, Flags::control(), &m) {
-                        return e;
+                    // 커서처럼 작은 메시지도 소켓이 가득 차 있으면 기다린다: 그동안 폰의 조작을 처리한다(답은 할 일 목록에 넣을 뿐이라 겹쳐 쓰지 않는다).
+                    match io.send_serving(sh, mt, Flags::control(), &m, &dev, peer_id) {
+                        Ok(true) => hb.on_rx(sh.now()),
+                        Ok(false) => {}
+                        Err(e) => return e,
                     }
                 }
                 Cmd::SendData(mt, body) => {
-                    // 큰 영상 장은 조각으로 쓰며 조각 사이에 폰의 조작을 먼저 처리한다(입력이 장 하나가 끝날 때까지 기다리지 않게).
-                    let r = if mt == MsgType::ScreenData && body.len() > WRITE_CHUNK {
-                        io.send_raw_serving(sh, mt, Flags::data(), &body, &dev, peer_id)
-                            .map(|(rid, seen)| {
-                                if seen {
-                                    hb.on_rx(sh.now());
-                                }
-                                rid
-                            })
-                    } else {
-                        io.send_raw(sh, mt, Flags::data(), &body)
-                    };
+                    // 큰 영상 장은 조각 사이에, 작은 장·소리는 소켓이 가득 차 기다리는 동안 폰의 조작을 먼저 처리한다(입력이 쓰기가 끝날 때까지 기다리지 않게).
+                    let r = io
+                        .send_raw_serving(sh, mt, Flags::data(), &body, &dev, peer_id)
+                        .map(|(_, seen)| {
+                            if seen {
+                                hb.on_rx(sh.now());
+                            }
+                        });
                     // 0 아래로 내려가 거대한 값이 되지 않게 비교 교체로 줄인다.
                     let counter = if mt == MsgType::AudioData {
                         &sh.audio_pending

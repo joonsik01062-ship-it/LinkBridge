@@ -46,10 +46,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 세션은 링의 [화면 닫기] 또는 뒤로가기 두 번으로 끝낸다(우상단 버튼은 누르기 어려워 뺐다).
+ * 폰이 조종 주인일 때 노트북 화면을 가로로 보며 조작하는 화면(규격 2.7). 세션은 링의 [나가기] 또는 뒤로가기 두 번으로 끝낸다(우상단 버튼은 누르기 어려워 뺐다).
  * 조작: 한 번 탭 = 클릭, 길게 누름 = 우클릭, 한 손가락 끌기 = 드래그, 두 손가락 위아래 = 스크롤, ⌨ 버튼 = 글자·단축키.
  * 앱 고정(화면 고정)은 설정에서 켠 사람에게만 건다(기본 꺼짐, [ScreenLockPrefs]).
- * 연결이 끊기면 화면을 둔 채 다시 잇는다([app.linkbridge.ui.ResumeDriver]). 화면 왼쪽 위 [← 나가기]는 한 번에 끝낸다.
+ * 연결이 끊기면 화면을 둔 채 다시 잇는다([app.linkbridge.ui.ResumeDriver]). 끝내기는 다이얼의 [나가기]. 왼쪽 위 [← 나가기]는 노트북 화면이 없을 때(연결 중·끊김)만 보인다.
  * 화면을 떠나면: 링에서 다른 조종 화면(화면 나누기·웹·명령·창 목록·세부 설정·도구 탭)으로 갈 때는 세션을 유지하고(최대 [KEEP_MS]),
  * 홈·최근 앱 등으로 나가면 [GRACE_MS] 안에 돌아오지 않을 때 세션을 끝낸다(영상 전송이 계속 돌지 않게). 돌아오면 [도구] 탭 배너로 다시 열 수 있다.
  */
@@ -68,6 +68,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
     private lateinit var kbPanel: LinearLayout
     private lateinit var dial: DialMenuView
+    private lateinit var exitBtn: View
     private lateinit var ringHost: app.linkbridge.ui.RingHost
     private var device: String? = null
     /** 링에서 다른 화면으로 가는 중이라 onStop 에서 세션을 유지할지. */
@@ -161,8 +162,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             val d = app.linkbridge.ui.ResumeDriver(this@ScreenViewerActivity, device, { startSession(device, control) }) { exit() }
             resume = d
             addView(d.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(16f).toInt(), dp(64f).toInt(), dp(16f).toInt(), 0) })
-            // 맨 위: 링·키보드가 열려 있어도, 연결 중에도 한 번에 나간다. 다른 손가락이 끌기 중이면 무시한다.
-            addView(app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { if (!view.isDragging) exit() },
+            // 노트북 화면이 나오면 숨긴다(그 자리의 노트북 단추를 못 누르게 가린다): 그때는 다이얼의 [나가기]를 쓴다.
+            exitBtn = app.linkbridge.ui.ExitViews.button(this@ScreenViewerActivity) { if (!view.isDragging) exit() }
+            addView(exitBtn,
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8f).toInt(), dp(8f).toInt(), 0, 0) })
         }
         setContentView(root)
@@ -261,9 +263,14 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     /** 영상을 그림 화면과 같은 자리(비율 유지, 가운데)에 맞춘다: 터치 좌표 계산과 어긋나지 않아야 한다. */
+    private var fitted: List<Int>? = null
+
     private fun fitVideo() {
         val tv = video ?: return
         if (videoW <= 0 || videoH <= 0 || tv.width <= 0 || tv.height <= 0) return
+        val now = listOf(System.identityHashCode(tv), videoW, videoH, tv.width, tv.height)
+        if (now == fitted) return // 장마다 불린다: 크기가 그대로면 할 일이 없다
+        fitted = now
         val s = min(tv.width.toFloat() / videoW, tv.height.toFloat() / videoH)
         tv.setTransform(Matrix().apply { setScale(videoW * s / tv.width, videoH * s / tv.height, tv.width / 2f, tv.height / 2f) })
     }
@@ -287,7 +294,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
     }
 
     private fun firstFrame() {
-        gotFirstFrame = true; status.visibility = View.GONE
+        gotFirstFrame = true; status.visibility = View.GONE; exitBtn.visibility = View.GONE
         view.held = false
         resume?.live()
     }
@@ -302,7 +309,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         if (ended) return
         // 끌기·누르고 있던 손가락은 버린다: 다시 이어진 뒤 옛 손짓이 클릭·끌기가 되지 않게.
         view.cancelDrag(); view.held = true; backConfirm.reset()
-        if (resume?.lost(reason) == true) { gotFirstFrame = false; lastFrameAt = 0L; status.visibility = View.GONE; return }
+        if (resume?.lost(reason) == true) { gotFirstFrame = false; lastFrameAt = 0L; status.visibility = View.GONE; exitBtn.visibility = View.VISIBLE; return }
         ended = true
         val msg = when (reason) {
             "user" -> null
@@ -394,6 +401,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
                 app.linkbridge.ui.Notice.show(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)")
             }
+            override fun exitScreen() { exit() }
             override fun padReason() = RingEnvs.openReason(this@ScreenViewerActivity, device, RingCatalog.CLS_PAD)
             override fun openFuture() {
                 val d = device ?: return
@@ -442,8 +450,9 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         private val main = Handler(Looper.getMainLooper())
         private val slop = ViewConfigurationSlop.of(ctx)
         private var downX = 0f; private var downY = 0f
+        /** 이번 끌기에서 노트북에 '누름'을 실제로 보냈는가(검은 띠에서 시작한 끌기는 보내지 않는다). */
+        private var pressed = false
         private var mode = 0 // 0 대기, 1 드래그, 2 긴 누름 처리됨, 3 두 손가락 스크롤
-        private var lastMoveSent = 0L
         private var lastTapAt = 0L; private var lastTapX = 0f; private var lastTapY = 0f
         private var scrollAcc = 0f; private var lastAvgY = 0f
         /** 끊긴 동안과 그때 닿아 있던 손가락은 무시한다. */
@@ -525,9 +534,21 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             return ScreenMessages.toNormalized(x, y, width, height, cw, ch)
         }
 
+        private fun clamped(x: Float, y: Float): Pair<Int, Int>? {
+            if (cw <= 0 || ch <= 0) return null
+            fit()
+            return norm(x.coerceIn(dst.left, dst.right), y.coerceIn(dst.top, dst.bottom))
+        }
+
+        /** 끄는 중의 위치: 손가락이 검은 띠로 나가면 가장자리에 붙인다(안 그러면 커서가 끝까지 안 가고 멈춘다). */
+        private fun sendMove(x: Float, y: Float) {
+            clamped(x, y)?.let { (nx, ny) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("move", nx, ny))) }
+        }
+
         /** S펜 호버·닿음(켜져 있을 때만). 손가락 경로는 건드리지 않는다. */
         var penOn = true
-        private val pen = app.linkbridge.core.PenHover()
+        // 솎아 내기는 [ScreenViewer.sendInput] 이 한다(최신 위치만, 8ms 간격). 여기서 솎으면 마지막 위치가 빠져 커서가 덜 간 자리에 선다.
+        private val pen = app.linkbridge.core.PenHover(hoverIntervalMs = 0, moveIntervalMs = 0)
         private val penTracker = app.linkbridge.core.PenTouchTracker()
 
         private fun penSend(o: app.linkbridge.core.PenHover.Out?) {
@@ -566,7 +587,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         /** 펜 포인터 기준으로 처리한다(손바닥이 같이 닿아도 펜 id 만 따른다). */
         private fun penTouch(e: MotionEvent): Boolean {
             val idx = if (penTracker.active) e.findPointerIndex(penTracker.penId) else e.actionIndex
-            val p = if (idx >= 0) norm(e.getX(idx), e.getY(idx)) else null
+            // 닿은 채 띠로 나가면 가장자리에 붙인다. 띠에서 새로 닿는 것은 누름이 아니다.
+            val p = if (idx < 0) null else if (pen.touching) clamped(e.getX(idx), e.getY(idx)) else norm(e.getX(idx), e.getY(idx))
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                     // 손바닥이 먼저 닿아 손가락 경로가 시작됐으면 그것을 마감하고 펜 경로로 넘어온다.
@@ -632,6 +654,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x; downY = e.y; mode = 0
+                    // 노트북 커서를 닿은 자리로 바로 데려온다(누르지는 않는다): 끌기로 정해질 때까지 기다리면 움직이기 시작할 때 커서가 훌쩍 건너뛴다.
+                    if (e.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER && norm(e.x, e.y) != null) sendMove(e.x, e.y)
                     main.postDelayed(longPress, 500)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
@@ -663,14 +687,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                         // 짧은 탭의 손 미끄러짐은 끌기로 치지 않는다(뗄 때 누른 자리를 클릭).
                         else if (app.linkbridge.core.TouchRules.startsDrag(e.eventTime - e.downTime, max(abs(e.x - downX), abs(e.y - downY)), slop)) {
                             mode = 1
-                            norm(downX, downY)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", x, y))) }
+                            pressed = false
+                            norm(downX, downY)?.let { (x, y) -> pressed = true; ScreenViewer.sendInput(listOf(ScreenMessages.pointer("down", x, y))) }
+                            if (pressed) sendMove(e.x, e.y) // 기다리는 동안 손가락이 간 만큼 바로 따라간다
                         }
                     } else if (mode == 1) {
-                        val now = SystemClock.uptimeMillis()
-                        if (now - lastMoveSent >= 8) { // 보내는 쪽이 최신 위치만 남기므로(합치기) 더 자주 읽어도 쌓이지 않는다
-                            lastMoveSent = now
-                            norm(e.x, e.y)?.let { (x, y) -> ScreenViewer.sendInput(listOf(ScreenMessages.pointer("move", x, y))) }
-                        }
+                        if (pressed) sendMove(e.x, e.y) // 보내는 쪽이 최신 위치만 8ms 간격으로 내보내므로 여기서는 솎지 않는다
                     }
                 }
                 MotionEvent.ACTION_UP -> {

@@ -72,7 +72,7 @@ object DialModel {
     }
 
     /** 한 단계의 최대 칸 수. */
-    const val SLOTS = 8
+    const val SLOTS = 9
     /** 한눈에 보이는 칸 수(사용자가 정함). 이보다 많으면 다이얼을 돌려서 본다. */
     const val VISIBLE = 6
     /** 이웃한 칸 사이의 각도(°). 여섯 칸이 반원(180°)을 채운다. */

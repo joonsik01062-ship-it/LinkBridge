@@ -282,6 +282,69 @@ pub fn cursor_arrived(after: Option<(i32, i32)>, want: (i32, i32)) -> bool {
     after.is_some_and(|(x, y)| (x - want.0).abs() <= 4 && (y - want.1).abs() <= 4)
 }
 
+/// 이어지는 절대 좌표 이동이 먹히는지 **기다리지 않고** 본다: 다음 이동을 넣기 직전의 커서를 앞서 보낸 자리와 견준다.
+/// `SendInput` 은 넣은 직후에 커서를 읽으면 아직 옛 자리일 때가 많다. 그때마다 멈춰 기다리면 그 사이 온 위치가 하나로 합쳐져
+/// 커서가 순간이동하듯 튄다. 그래서 커서가 [`MOVE_STUCK_MS`] 동안 **꼼짝도 안 할 때만** 느린 확인을 하라고 알린다.
+#[derive(Debug, Default)]
+pub struct MoveWatch {
+    want: Option<(i32, i32)>,
+    /// 앞서 부른 때의 (시각, 커서).
+    last: Option<(u64, Option<(i32, i32)>)>,
+    /// 커서가 앞서 보낸 자리에 없는 채 꼼짝 않기 시작한 시각.
+    off: Option<u64>,
+}
+
+/// 커서가 이만큼 꼼짝 않으면 막힌 것으로 의심한다(ms).
+pub const MOVE_STUCK_MS: u64 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveSeen {
+    /// 앞서 부른 뒤로 **움직여서** 보낸 자리에 갔다(먹혔다).
+    Arrived,
+    /// 아직 모른다(처음이거나 따라오는 중).
+    Unsure,
+    /// 꼼짝도 안 한다: 이번 이동은 느린 확인을 해 볼 것.
+    Stuck,
+}
+
+impl MoveWatch {
+    pub const fn new() -> Self {
+        MoveWatch {
+            want: None,
+            last: None,
+            off: None,
+        }
+    }
+
+    /// 이동을 넣기 직전에 부른다. `cursor`: 지금 커서, `want`: 이번에 보낼 자리.
+    pub fn next(&mut self, cursor: Option<(i32, i32)>, want: (i32, i32), now_ms: u64) -> MoveSeen {
+        let last = self.last.replace((now_ms, cursor));
+        let (Some(prev), Some((last_ms, last_at))) = (self.want.replace(want), last) else {
+            return MoveSeen::Unsure;
+        };
+        let near = cursor_arrived(cursor, prev);
+        if cursor != last_at {
+            self.off = (!near).then_some(now_ms);
+            return if near {
+                MoveSeen::Arrived
+            } else {
+                MoveSeen::Unsure
+            };
+        }
+        if near {
+            // 제자리에서 쉬는 것인지, 박힌 커서 곁을 손가락이 지나는 것인지 모른다: 먹혔다고 하지 않고, 재던 시간도 멈춰만 둔다.
+            self.off = self.off.map(|since| since + now_ms.saturating_sub(last_ms));
+            return MoveSeen::Unsure;
+        }
+        let since = *self.off.get_or_insert(now_ms);
+        if now_ms.saturating_sub(since) < MOVE_STUCK_MS {
+            return MoveSeen::Unsure;
+        }
+        self.off = None;
+        MoveSeen::Stuck
+    }
+}
+
 fn front_text(ctx: &InputContext) -> String {
     match &ctx.window {
         None => "앞 창 없음".to_string(),
@@ -582,6 +645,62 @@ mod tests {
             t.key(vk, true);
         }
         assert_eq!(t.take_all().len(), MAX_HELD_KEYS);
+    }
+
+    #[test]
+    fn a_lagging_cursor_never_asks_for_the_slow_check_but_a_frozen_one_does() {
+        // 커서가 늘 한참 뒤처져 따라와도(움직이고는 있다) 멈춰서 확인하지 않는다.
+        let mut w = MoveWatch::new();
+        for i in 0..200i32 {
+            let seen = w.next(Some((i * 10 - 60, 0)), (i * 10, 0), i as u64 * 8);
+            assert_ne!(seen, MoveSeen::Stuck, "{i}");
+        }
+        // 바로 앞 자리에 있으면 먹힌 것이다.
+        let mut w = MoveWatch::new();
+        w.next(Some((0, 0)), (50, 0), 0);
+        assert_eq!(w.next(Some((50, 0)), (90, 0), 8), MoveSeen::Arrived);
+        // 입력이 막혀 커서가 박혀 있으면 0.1초 뒤에 알리고, 계속 막혀 있으면 또 알린다.
+        for frozen in [Some((5, 5)), None] {
+            let mut w = MoveWatch::new();
+            let hits: Vec<u64> = (0..40u64)
+                .filter(|i| w.next(frozen, (300 + *i as i32 * 10, 0), i * 8) == MoveSeen::Stuck)
+                .map(|i| i * 8)
+                .collect();
+            assert!(hits.len() >= 2 && hits[0] <= 120, "{hits:?}");
+        }
+    }
+
+    #[test]
+    fn a_finger_passing_over_a_frozen_cursor_is_not_an_arrival() {
+        // 박힌 커서(300,300) 위를 여러 빠르기로 지나간다: 한 번도 '도착'이 아니고 0.1초쯤에 막힘을 알린다.
+        for step in [1, 3, 10, 40] {
+            let mut w = MoveWatch::new();
+            let mut hits = vec![];
+            for i in 0..60i32 {
+                let now = i as u64 * 8;
+                let want = (300 + (i - 8) * step, 300);
+                let seen = w.next(Some((300, 300)), want, now);
+                assert_ne!(seen, MoveSeen::Arrived, "{step} {i}");
+                if seen == MoveSeen::Stuck {
+                    hits.push(now);
+                }
+            }
+            // 가장 느린 것(1픽셀씩)은 곁에 있는 동안(약 0.07초)만큼만 늦다.
+            assert!(
+                hits.first().is_some_and(|t| (100..=200).contains(t)),
+                "{step} {hits:?}"
+            );
+        }
+        // 제자리에 오래 쉬는 것은 막힘이 아니고, 다시 움직이기 시작할 때도 느린 확인을 부르지 않는다.
+        let mut w = MoveWatch::new();
+        w.next(Some((0, 0)), (50, 0), 0);
+        assert_eq!(w.next(Some((50, 0)), (50, 0), 8), MoveSeen::Arrived);
+        for i in 2..500u64 {
+            assert_eq!(w.next(Some((50, 0)), (50, 0), i * 8), MoveSeen::Unsure);
+        }
+        w.next(Some((50, 0)), (200, 0), 4_000);
+        assert_eq!(w.next(Some((50, 0)), (210, 0), 4_008), MoveSeen::Unsure);
+        assert_eq!(w.next(Some((210, 0)), (220, 0), 4_016), MoveSeen::Arrived);
     }
 
     #[test]

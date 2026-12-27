@@ -1118,7 +1118,92 @@ fn input_is_served_while_writes_are_fully_blocked_and_the_stream_survives() {
     }
 }
 
-/// 노트북이 폰으로 보내는 제어 메시지(통합 입력)는 빠른 읽기를 켜면 읽기 대기 조각(100ms)에 묶이지 않는다.
+/// 소켓이 가득 찬 채 **작은** 영상 장이나 커서 메시지를 쓰다 막혀도 조작은 바로 처리되고, 흐름은 깨지지 않는다.
+#[test]
+fn input_is_served_while_small_messages_wait_for_a_full_socket() {
+    for video in [true, false] {
+        let env = env_with_timing_new(
+            "small-stall",
+            LinkTiming {
+                write: Duration::from_secs(20),
+                ..fast()
+            },
+        );
+        let phone = Phone::new();
+        phone.register(&env.store, 1);
+        let h = Arc::new(InputCollect(Mutex::new(vec![])));
+        env.engine.set_handler(Some(h.clone()));
+        env.engine.set_fast_poll(true);
+        let mut w = connected(&env, &phone);
+        // 조각(WRITE_CHUNK)보다 작은 것만 한 번에 하나씩 보내며, 더는 나가지 않을 때까지 버퍼를 채운다.
+        // 커서 메시지는 나갔는지 셀 수 없어, 뒤에 붙인 작은 영상 장이 나갔는지로 안다.
+        let body = vec![5u8; 4_000];
+        let pad = "가".repeat(1_000);
+        let mut n = 0u64;
+        let blocked = |wait: u64| {
+            let end = Instant::now() + Duration::from_millis(wait);
+            while env.engine.sh.data_pending.load(Ordering::SeqCst) > 0 {
+                if Instant::now() > end {
+                    return true;
+                }
+                std::thread::yield_now();
+            }
+            false
+        };
+        loop {
+            assert!(n < 100_000, "쓰기가 막히지 않는다");
+            if !video {
+                // 커서 메시지가 대부분을 채워 거의 늘 여기서 막힌다.
+                for k in 0..8u64 {
+                    env.engine
+                        .send(
+                            &phone.id_str,
+                            MsgType::ScreenCursor,
+                            Message::Other(
+                                MsgType::ScreenCursor,
+                                serde_json::json!({"n": n * 8 + k, "pad": pad}),
+                            ),
+                        )
+                        .unwrap();
+                }
+            }
+            let small = if video { body.clone() } else { vec![5u8; 16] };
+            env.engine
+                .send_data(&phone.id_str, MsgType::ScreenData, small)
+                .unwrap();
+            n += 1;
+            if blocked(1500) {
+                break;
+            }
+        }
+        for k in 1..=6usize {
+            let sent = Instant::now();
+            w.send(
+                MsgType::InputEvent,
+                &Message::Other(
+                    MsgType::InputEvent,
+                    serde_json::json!({"session_id": "x", "events": []}),
+                ),
+            );
+            while lock(&h.0).len() < k {
+                assert!(
+                    sent.elapsed() < Duration::from_secs(3),
+                    "영상={video}: 막힌 동안 {k}번째 조작이 처리되지 않았다"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert!(blocked(0), "막혀 있어야 하는 시험인데 쓰기가 끝났다");
+        // 다시 읽으면 하나도 빠지거나 깨지지 않고 이어진다.
+        for _ in 0..n {
+            let (hd, _) = w.recv_data(15).unwrap();
+            assert_eq!(hd.msg_type, MsgType::ScreenData as u16);
+        }
+    }
+}
+
+/// 노트북이 폰으로 보내는 제어 메시지(통합 입력)는 읽기 대기 조각(100ms)에 묶이지 않는다. 빠른 읽기를 끄고 있어도
+/// 초인종(`Waker`)이 대기를 바로 끝내므로 두 경우 모두 곧바로 나가야 한다(조각에 묶이면 가운데 값이 50ms쯤 된다).
 #[test]
 fn input_fast_sends_laptop_messages_without_waiting_for_the_read_slice() {
     let env = env();
@@ -1156,7 +1241,10 @@ fn input_fast_sends_laptop_messages_without_waiting_for_the_read_slice() {
     };
     let slow = median(false);
     let fast = median(true);
-    assert!(fast < slow * 0.6, "p50 {slow:.1} -> {fast:.1}ms");
+    assert!(
+        slow < 20.0 && fast < 20.0,
+        "p50 끔 {slow:.1}ms, 켬 {fast:.1}ms"
+    );
 }
 
 /// 페이지 넘기기: 직접 연결로 도착한 PAGE_HANDOFF가 서비스까지 가고, 신뢰 사이트는 열리고(가짜 브라우저),
@@ -3183,4 +3271,181 @@ fn audio_turn_with_nothing_held_is_empty() {
     let mut batch = Vec::new();
     take_data_turn(&mut held, &mut batch);
     assert!(batch.is_empty());
+}
+
+/// 화면 보기 중의 지연을 재는 도구(평소 시험에는 안 돈다): `cargo test --release -p lb-net bench_screen -- --ignored --nocapture`.
+/// 60장/초로 영상을 넣으며 [줄에 넣은 때 → 폰이 다 받은 때]와 [폰이 물은 때 → 답을 받은 때(폰 화면의 ● ms)]를 잰다.
+/// `mbps`가 있으면 그 속도로 흘려보내는 느린 길(와이파이 흉내)을 사이에 둔다.
+fn bench_screen(name: &str, frame_len: usize, mbps: Option<u64>) {
+    struct Echo(std::sync::OnceLock<(std::sync::Weak<LinkEngine>, String)>);
+    impl FrameHandler for Echo {
+        fn on_frame(&self, _d: &str, t: MsgType, _f: Flags, _r: u64, m: &Message) -> bool {
+            if let (MsgType::ScreenClockPing, Message::Other(_, v), Some((e, id))) =
+                (t, m, self.0.get())
+            {
+                if let Some(e) = e.upgrade() {
+                    let _ = e.send(
+                        id,
+                        MsgType::ScreenClockPong,
+                        Message::Other(MsgType::ScreenClockPong, v.clone()),
+                    );
+                }
+            }
+            true
+        }
+    }
+    let _b = lb_os::power::boost();
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    let engine = Arc::new(env.engine);
+    let echo = Arc::new(Echo(std::sync::OnceLock::new()));
+    let _ = echo.0.set((Arc::downgrade(&engine), phone.id_str.clone()));
+    engine.set_handler(Some(echo));
+    let to = match mbps {
+        None => env.addr,
+        Some(m) => slow_pipe(env.addr, m),
+    };
+    let mut w = Wire::connect_raw(
+        to,
+        &phone.id,
+        phone.id_bytes,
+        Some(env.my_fp),
+        &[&rustls::version::TLS13],
+        ALPN_LB,
+    )
+    .unwrap();
+    w.hello(&phone);
+    std::thread::sleep(Duration::from_millis(300));
+    engine.set_fast_poll(true);
+    let t0 = Instant::now();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (e2, id, st2) = (engine.clone(), phone.id_str.clone(), stop.clone());
+    let feeder = std::thread::spawn(move || {
+        let mut n = 0u32;
+        let (mut put, mut skip) = (0u32, 0u32);
+        while !st2.load(Ordering::SeqCst) {
+            let due = t0 + Duration::from_micros(16_667 * n as u64);
+            if let Some(d) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(d);
+            }
+            n += 1;
+            if e2.sh.data_pending.load(Ordering::SeqCst) > 0 {
+                skip += 1;
+                continue;
+            }
+            let mut f = vec![7u8; frame_len];
+            f[..8].copy_from_slice(&(t0.elapsed().as_micros() as u64).to_le_bytes());
+            let _ = e2.send_data(&id, MsgType::ScreenData, f);
+            put += 1;
+        }
+        (put, skip)
+    });
+    let (mut frames, mut gaps, mut rtts) = (vec![], vec![], vec![]);
+    let mut last: Option<Instant> = None;
+    let mut next_ping = Instant::now();
+    let mut asked: Option<Instant> = None;
+    let mut tmp = [0u8; 64 * 1024];
+    while t0.elapsed() < Duration::from_secs(8) {
+        if asked.is_none() && Instant::now() >= next_ping {
+            asked = Some(Instant::now());
+            next_ping = Instant::now() + Duration::from_millis(37);
+            w.send(
+                MsgType::ScreenClockPing,
+                &Message::Other(MsgType::ScreenClockPing, serde_json::json!({"c0": 1})),
+            );
+        }
+        w.sock
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .unwrap();
+        match w.io.read(&mut tmp) {
+            Ok(0) => panic!("닫힘"),
+            Ok(n) => w.rbuf.extend_from_slice(&tmp[..n]),
+            Err(e) if is_timeout(&e) => {}
+            Err(e) => panic!("{e}"),
+        }
+        while let Ok(h) = Header::decode(&w.rbuf) {
+            let total = HEADER_LEN + h.length as usize;
+            if w.rbuf.len() < total {
+                break;
+            }
+            let now = Instant::now();
+            if h.msg_type == MsgType::ScreenData as u16 {
+                let b: [u8; 8] = w.rbuf[HEADER_LEN..HEADER_LEN + 8].try_into().unwrap();
+                frames.push((now - t0).as_micros() as u64 - u64::from_le_bytes(b));
+                if let Some(l) = last.replace(now) {
+                    gaps.push((now - l).as_micros() as u64);
+                }
+            } else if h.msg_type == MsgType::ScreenClockPong as u16 {
+                if let Some(a) = asked.take() {
+                    rtts.push((now - a).as_micros() as u64);
+                }
+            }
+            w.rbuf.drain(..total);
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    let (put, skip) = feeder.join().unwrap();
+    let show = |v: &mut Vec<u64>| {
+        v.sort_unstable();
+        let q = |p: usize| {
+            v.get((v.len() * p / 100).min(v.len().saturating_sub(1)))
+                .map_or(0.0, |x| *x as f64 / 1000.0)
+        };
+        format!(
+            "가운데 {:.1} / 느린 5% {:.1} / 최대 {:.1}",
+            q(50),
+            q(95),
+            q(100)
+        )
+    };
+    println!(
+        "BENCH {name}: 장 도착 {} | 장 간격 {} | 왕복 {} ms | 보냄 {put} 건너뜀 {skip}",
+        show(&mut frames),
+        show(&mut gaps),
+        show(&mut rtts)
+    );
+    assert!(frames.len() > 100 && rtts.len() > 50);
+}
+
+/// `to`로 이어 주되 노트북 → 폰 방향을 `mbps`로 묶는다. 한 번 쓰는 양을 작게 잡아 와이파이처럼 조금씩 흐른다.
+fn slow_pipe(to: SocketAddr, mbps: u64) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut a, _) = l.accept().unwrap();
+        let mut b = TcpStream::connect(to).unwrap();
+        a.set_nodelay(true).unwrap();
+        b.set_nodelay(true).unwrap();
+        // 운영체제가 몇 MB를 대신 쌓아 주면 느린 길이 되지 않는다.
+        let _ = socket2::SockRef::from(&b).set_recv_buffer_size(64 * 1024);
+        let _ = socket2::SockRef::from(&a).set_send_buffer_size(64 * 1024);
+        let (mut a2, mut b2) = (a.try_clone().unwrap(), b.try_clone().unwrap());
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut a2, &mut b2);
+        });
+        let mut buf = [0u8; 8 * 1024];
+        let mut free = Instant::now();
+        while let Ok(n) = b.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            free = free.max(Instant::now()) + Duration::from_nanos(n as u64 * 8_000 / mbps);
+            while Instant::now() < free {
+                std::hint::spin_loop();
+            }
+            if a.write_all(&buf[..n]).is_err() {
+                break;
+            }
+        }
+    });
+    addr
+}
+
+#[test]
+#[ignore = "측정용"]
+fn bench_screen_latency() {
+    bench_screen("작은 장 20KB, 빠른 길", 20_000, None);
+    bench_screen("큰 장 90KB, 빠른 길", 90_000, None);
+    bench_screen("큰 장 90KB, 100Mbps", 90_000, Some(100));
 }

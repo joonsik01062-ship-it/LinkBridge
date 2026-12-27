@@ -46,7 +46,7 @@ class RingRegistryTest {
     }
 
     @Test
-    fun `1단계는 큰 기능뿐이고 어느 단계도 8칸을 넘지 않으며 세 단계까지다`() {
+    fun `1단계는 큰 기능뿐이고 어느 단계도 9칸을 넘지 않으며 세 단계까지다`() {
         fun check(mode: RingMode, g: DialAction.Group, depth: Int) {
             val kids = g.children()
             assertTrue(kids.size in 3..DialModel.SLOTS, "[$mode] ${g.id}: ${kids.size}개 (두 칸 이하면 비어 보이니 묶지 않는다)")
@@ -54,7 +54,7 @@ class RingRegistryTest {
         }
         for (mode in RingMode.values()) {
             val r = ring(mode)
-            val want = if (mode == RingMode.PAD) listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound") else listOf("g_window", "g_keys", "scroll", "touchpad", "future", "g_sound")
+            val want = if (mode == RingMode.PAD) listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound") else listOf("g_window", "g_keys", "scroll", "touchpad", "future", "exit", "g_sound")
             assertEquals(want, r.map { it.id }, "[$mode]")
             for (g in r.filterIsInstance<DialAction.Group>()) check(mode, g, 1)
             for (k in leaves(r).filterIsInstance<DialAction.Keys>()) assertTrue(k.keys.none { DialModel.keyBlocked(it) })

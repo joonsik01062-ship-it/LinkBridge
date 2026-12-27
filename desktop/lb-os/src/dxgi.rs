@@ -2,6 +2,7 @@
 //! 그 사이 압축·전송을 통째로 건너뛸 수 있다. 마우스 커서는 그림에 들어오지 않는다(커서는 따로 보낸다, 규격 2.40).
 //! 실기기에서 확인하지 못했다: 어떤 단계라도 실패하면 [`DxgiCapturer::new`]가 `None`이라 호출 쪽이 GDI로 물러난다.
 use crate::Rect;
+use std::sync::{Mutex, MutexGuard};
 use windows::core::Interface;
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
@@ -24,6 +25,34 @@ pub enum Grab {
     Unchanged,
     /// 읽지 못했다(일시적이거나 복제 객체를 다시 만들어야 함).
     Failed,
+}
+
+/// 다시 쓸 화면 버퍼 한 장과 살아 있는 캡처 객체 수. 매 장 수 MB를 새로 잡으면 그때마다 운영체제가 메모리를 0으로 채우느라 몇 ms가 든다.
+/// 캡처 객체가 없으면 쥐고 있지 않는다(세션이 끝난 뒤 메모리를 돌려준다).
+static SPARE: Mutex<(u32, Option<Vec<u8>>)> = Mutex::new((0, None));
+
+fn spare() -> MutexGuard<'static, (u32, Option<Vec<u8>>)> {
+    SPARE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl crate::win::Capturer {
+    /// 다 쓴 화면 버퍼를 돌려받아 다음 장에 다시 쓴다.
+    pub fn recycle(&mut self, buf: Vec<u8>) {
+        let mut g = spare();
+        if g.0 > 0 {
+            g.1 = Some(buf);
+        }
+    }
+}
+
+impl Drop for DxgiCapturer {
+    fn drop(&mut self) {
+        let mut g = spare();
+        g.0 = g.0.saturating_sub(1);
+        if g.0 == 0 {
+            g.1 = None;
+        }
+    }
 }
 
 pub struct DxgiCapturer {
@@ -93,6 +122,7 @@ impl DxgiCapturer {
                     let Ok(dup) = out1.DuplicateOutput(&device) else {
                         continue;
                     };
+                    spare().0 += 1;
                     return Some(DxgiCapturer {
                         ctx,
                         dup,
@@ -172,21 +202,18 @@ impl DxgiCapturer {
         let (w, h) = (self.w as usize, self.h as usize);
         let row = w * 4;
         let pitch = m.RowPitch as usize;
-        let mut buf = vec![0u8; row * h];
-        if pitch >= row && !m.pData.is_null() {
-            let src = m.pData as *const u8;
-            for y in 0..h {
-                std::ptr::copy_nonoverlapping(
-                    src.add(y * pitch),
-                    buf.as_mut_ptr().add(y * row),
-                    row,
-                );
-            }
-        }
-        self.ctx.Unmap(staging, 0);
-        if pitch < row {
+        if pitch < row || m.pData.is_null() {
+            self.ctx.Unmap(staging, 0);
             return Grab::Failed;
         }
+        let mut buf = spare().1.take().unwrap_or_default();
+        // 크기가 같으면 아무 일도 하지 않는다(아래에서 전부 덮어쓴다).
+        buf.resize(row * h, 0);
+        let src = m.pData as *const u8;
+        for y in 0..h {
+            std::ptr::copy_nonoverlapping(src.add(y * pitch), buf.as_mut_ptr().add(y * row), row);
+        }
+        self.ctx.Unmap(staging, 0);
         Grab::New(buf)
     }
 }

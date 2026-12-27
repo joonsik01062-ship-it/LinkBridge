@@ -135,26 +135,6 @@ pub fn bgra_to_nv12(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
     };
     let xs: Vec<(usize, usize, u32)> = (0..dwu).map(|x| pos(x, wu, dwu)).collect();
     let direct = wu == dwu && hu == dhu;
-    // 출력 한 줄의 (R, G, B)를 채운다.
-    let fill = |y: usize, row: &mut [[i32; 3]]| {
-        if direct {
-            let src = &bgra[y * stride..y * stride + wu * 4];
-            for (d, s) in row.iter_mut().zip(src.as_chunks::<4>().0) {
-                *d = [s[2] as i32, s[1] as i32, s[0] as i32];
-            }
-            return;
-        }
-        let (y0, y1, wy) = pos(y, hu, dhu);
-        let (r0, r1) = (&bgra[y0 * stride..], &bgra[y1 * stride..]);
-        for (d, &(a, b, wx)) in row.iter_mut().zip(&xs) {
-            let (a, b) = (a * 4, b * 4);
-            for (c, oc) in [(2usize, 0usize), (1, 1), (0, 2)] {
-                let top = r0[a + c] as u32 * (256 - wx) + r0[b + c] as u32 * wx;
-                let bot = r1[a + c] as u32 * (256 - wx) + r1[b + c] as u32 * wx;
-                d[oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as i32;
-            }
-        }
-    };
     let bands = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
         .clamp(1, 4);
@@ -167,35 +147,92 @@ pub fn bgra_to_nv12(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32
             .zip(uvs.chunks_mut(per * dwu))
             .enumerate()
         {
-            let fill = &fill;
+            let xs = &xs;
             sc.spawn(move || {
-                let mut top = vec![[0i32; 3]; dwu];
-                let mut bot = vec![[0i32; 3]; dwu];
+                // 같은 크기면 원본 줄을 그대로 읽는다(옮겨 담지 않는다).
+                let n = if direct { 0 } else { dwu * 4 };
+                let (mut b0, mut b1) = (vec![0u8; n], vec![0u8; n]);
+                let mut mixed = vec![0u16; if direct { 0 } else { wu * 4 }];
                 for (i, (yp, uv)) in yb.chunks_mut(2 * dwu).zip(uvb.chunks_mut(dwu)).enumerate() {
                     let y = (band * per + i) * 2;
-                    fill(y, &mut top);
-                    fill(y + 1, &mut bot);
-                    let luma = |p: &[i32; 3]| {
-                        (((47 * p[0] + 157 * p[1] + 16 * p[2] + 128) >> 8) + 16) as u8
+                    let (r0, r1): (&[u8], &[u8]) = if direct {
+                        (
+                            &bgra[y * stride..][..wu * 4],
+                            &bgra[(y + 1) * stride..][..wu * 4],
+                        )
+                    } else {
+                        for (yy, b) in [(y, &mut b0), (y + 1, &mut b1)] {
+                            let (y0, y1, wy) = pos(yy, hu, dhu);
+                            scale_row(
+                                &bgra[y0 * stride..][..wu * 4],
+                                &bgra[y1 * stride..][..wu * 4],
+                                wy,
+                                xs,
+                                &mut mixed,
+                                b,
+                            );
+                        }
+                        (&b0, &b1)
                     };
                     let (l0, l1) = yp.split_at_mut(dwu);
-                    for x in 0..dwu {
-                        l0[x] = luma(&top[x]);
-                        l1[x] = luma(&bot[x]);
-                    }
-                    for x in (0..dwu).step_by(2) {
-                        let avg = |c: usize| {
-                            (top[x][c] + top[x + 1][c] + bot[x][c] + bot[x + 1][c] + 2) >> 2
-                        };
-                        let (r, g, b) = (avg(0), avg(1), avg(2));
-                        uv[x] = (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8;
-                        uv[x + 1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
-                    }
+                    luma_row(r0, l0);
+                    luma_row(r1, l1);
+                    chroma_row(r0, r1, uv);
                 }
             });
         }
     });
     out
+}
+
+/// 두 줄을 세로로 섞은(`mixed`) 다음 가로로 섞어 BGRA 한 줄을 만든다. 세로를 먼저 통째로 섞어야 컴파일러가 여러 점을 한꺼번에 계산한다.
+fn scale_row(
+    r0: &[u8],
+    r1: &[u8],
+    wy: u32,
+    xs: &[(usize, usize, u32)],
+    mixed: &mut [u16],
+    out: &mut [u8],
+) {
+    let (w1, w0) = (wy as u16, 256 - wy as u16);
+    for ((m, &a), &b) in mixed.iter_mut().zip(r0).zip(r1) {
+        *m = a as u16 * w0 + b as u16 * w1;
+    }
+    let px = mixed.as_chunks::<4>().0;
+    for (o, &(a, b, wx)) in out.as_chunks_mut::<4>().0.iter_mut().zip(xs) {
+        let (p, q) = (&px[a], &px[b]);
+        for c in 0..3 {
+            o[c] = ((p[c] as u32 * (256 - wx) + q[c] as u32 * wx + 32768) >> 16) as u8;
+        }
+    }
+}
+
+/// 밝기(Y) 한 줄. 16비트로만 계산해 한꺼번에 여러 점을 처리한다(가장 큰 값도 65535를 넘지 않는다).
+fn luma_row(src: &[u8], dst: &mut [u8]) {
+    for (d, s) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+        let p = u32::from_le_bytes(*s);
+        let (b, g, r) = (
+            (p & 255) as u16,
+            ((p >> 8) & 255) as u16,
+            ((p >> 16) & 255) as u16,
+        );
+        *d = (((47 * r + 157 * g + 16 * b + 128) >> 8) + 16) as u8;
+    }
+}
+
+/// 색(U·V) 한 줄: 두 줄의 2x2점을 평균한다.
+fn chroma_row(r0: &[u8], r1: &[u8], uv: &mut [u8]) {
+    let rows = r0.as_chunks::<8>().0.iter().zip(r1.as_chunks::<8>().0);
+    for (d, (a, b)) in uv.as_chunks_mut::<2>().0.iter_mut().zip(rows) {
+        let avg = |c: usize| {
+            ((a[c] as u16 + a[c + 4] as u16 + b[c] as u16 + b[c + 4] as u16 + 2) >> 2) as i16
+        };
+        let (b, g, r) = (avg(0), avg(1), avg(2));
+        *d = [
+            (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8,
+            (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8,
+        ];
+    }
 }
 
 /// RGB 이미지를 JPEG 한 장으로 압축한다(4:4:4). `quality` 1~100.
@@ -295,6 +332,30 @@ pub fn encode_within_c(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "측정용"]
+    fn bench_nv12() {
+        for (w, h, dw, dh) in [
+            (1920u32, 1080u32, 1920u32, 1080u32),
+            (2560, 1600, 1728, 1080),
+        ] {
+            let src = vec![90u8; (w * h * 4) as usize];
+            let mut t: Vec<u64> = (0..120)
+                .map(|_| {
+                    let s = std::time::Instant::now();
+                    std::hint::black_box(bgra_to_nv12(&src, w, h, w as usize * 4, dw, dh));
+                    s.elapsed().as_micros() as u64
+                })
+                .collect();
+            t.sort_unstable();
+            println!(
+                "BENCH 색 바꾸기 {w}x{h}→{dw}x{dh}: 가운데 {:.1}ms 느린 5% {:.1}ms",
+                t[60] as f64 / 1000.0,
+                t[114] as f64 / 1000.0
+            );
+        }
+    }
 
     fn gradient(w: u32, h: u32) -> Vec<u8> {
         let mut v = Vec::new();
@@ -403,6 +464,114 @@ mod tests {
 #[cfg(test)]
 mod nv12_tests {
     use super::bgra_to_nv12;
+
+    /// 빠르게 고치기 전의 계산(느리지만 식이 그대로 보인다): 새 계산이 한 바이트도 다르지 않은지 견준다.
+    fn reference(bgra: &[u8], w: u32, h: u32, stride: usize, dw: u32, dh: u32) -> Vec<u8> {
+        let (dwu, dhu) = (dw as usize & !1, dh as usize & !1);
+        let (wu, hu) = (w as usize, h as usize);
+        let mut out = vec![0u8; dwu * dhu * 3 / 2];
+        if dwu == 0 || dhu == 0 || wu == 0 || hu == 0 {
+            return out;
+        }
+        let pos = |i: usize, src: usize, dst: usize| -> (usize, usize, u32) {
+            if src == dst {
+                return (i, i, 0);
+            }
+            let f = (((i as u64 * 2 + 1) * src as u64 * 128) / dst as u64).saturating_sub(128);
+            let a = ((f >> 8) as usize).min(src - 1);
+            (a, (a + 1).min(src - 1), (f & 255) as u32)
+        };
+        let xs: Vec<(usize, usize, u32)> = (0..dwu).map(|x| pos(x, wu, dwu)).collect();
+        let direct = wu == dwu && hu == dhu;
+        // 출력 한 줄의 (R, G, B)를 채운다.
+        let fill = |y: usize, row: &mut [[i32; 3]]| {
+            if direct {
+                let src = &bgra[y * stride..y * stride + wu * 4];
+                for (d, s) in row.iter_mut().zip(src.as_chunks::<4>().0) {
+                    *d = [s[2] as i32, s[1] as i32, s[0] as i32];
+                }
+                return;
+            }
+            let (y0, y1, wy) = pos(y, hu, dhu);
+            let (r0, r1) = (&bgra[y0 * stride..], &bgra[y1 * stride..]);
+            for (d, &(a, b, wx)) in row.iter_mut().zip(&xs) {
+                let (a, b) = (a * 4, b * 4);
+                for (c, oc) in [(2usize, 0usize), (1, 1), (0, 2)] {
+                    let top = r0[a + c] as u32 * (256 - wx) + r0[b + c] as u32 * wx;
+                    let bot = r1[a + c] as u32 * (256 - wx) + r1[b + c] as u32 * wx;
+                    d[oc] = ((top * (256 - wy) + bot * wy + 32768) >> 16) as i32;
+                }
+            }
+        };
+        let bands = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .clamp(1, 4);
+        let pairs = dhu / 2;
+        let per = pairs.div_ceil(bands).max(1);
+        let (ys, uvs) = out.split_at_mut(dwu * dhu);
+        std::thread::scope(|sc| {
+            for (band, (yb, uvb)) in ys
+                .chunks_mut(per * 2 * dwu)
+                .zip(uvs.chunks_mut(per * dwu))
+                .enumerate()
+            {
+                let fill = &fill;
+                sc.spawn(move || {
+                    let mut top = vec![[0i32; 3]; dwu];
+                    let mut bot = vec![[0i32; 3]; dwu];
+                    for (i, (yp, uv)) in yb.chunks_mut(2 * dwu).zip(uvb.chunks_mut(dwu)).enumerate()
+                    {
+                        let y = (band * per + i) * 2;
+                        fill(y, &mut top);
+                        fill(y + 1, &mut bot);
+                        let luma = |p: &[i32; 3]| {
+                            (((47 * p[0] + 157 * p[1] + 16 * p[2] + 128) >> 8) + 16) as u8
+                        };
+                        let (l0, l1) = yp.split_at_mut(dwu);
+                        for x in 0..dwu {
+                            l0[x] = luma(&top[x]);
+                            l1[x] = luma(&bot[x]);
+                        }
+                        for x in (0..dwu).step_by(2) {
+                            let avg = |c: usize| {
+                                (top[x][c] + top[x + 1][c] + bot[x][c] + bot[x + 1][c] + 2) >> 2
+                            };
+                            let (r, g, b) = (avg(0), avg(1), avg(2));
+                            uv[x] = (((-26 * r - 86 * g + 112 * b + 128) >> 8) + 128) as u8;
+                            uv[x + 1] = (((112 * r - 102 * g - 10 * b + 128) >> 8) + 128) as u8;
+                        }
+                    }
+                });
+            }
+        });
+        out
+    }
+
+    #[test]
+    fn fast_nv12_matches_the_reference_byte_for_byte() {
+        for (w, h, dw, dh, pad) in [
+            (320u32, 180u32, 320u32, 180u32, 0usize),
+            (322, 182, 322, 182, 24),
+            (640, 400, 432, 270, 0),
+            (640, 360, 480, 270, 64),
+            (66, 38, 64, 36, 0),
+            (65, 37, 64, 36, 4),
+            (6, 6, 2, 2, 0),
+        ] {
+            let stride = w as usize * 4 + pad;
+            let mut x = w ^ h;
+            let src: Vec<u8> = (0..stride * h as usize)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 24) as u8
+                })
+                .collect();
+            assert!(
+                bgra_to_nv12(&src, w, h, stride, dw, dh) == reference(&src, w, h, stride, dw, dh),
+                "{w}x{h}+{pad} -> {dw}x{dh}"
+            );
+        }
+    }
 
     fn solid(w: u32, h: u32, bgr: [u8; 3]) -> Vec<u8> {
         [bgr[0], bgr[1], bgr[2], 255].repeat((w * h) as usize)

@@ -98,10 +98,11 @@ object ScreenMessages {
     }
 
     private fun uuidFromBytes(b: ByteArray, off: Int): String {
-        val sb = StringBuilder()
+        val sb = StringBuilder(36) // 장마다 불리므로 String.format 을 쓰지 않는다
         for (i in 0 until 16) {
             if (i == 4 || i == 6 || i == 8 || i == 10) sb.append('-')
-            sb.append("%02x".format(b[off + i].toInt() and 0xFF))
+            val v = b[off + i].toInt() and 0xFF
+            sb.append("0123456789abcdef"[v shr 4]).append("0123456789abcdef"[v and 15])
         }
         return sb.toString()
     }

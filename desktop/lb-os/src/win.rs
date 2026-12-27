@@ -720,6 +720,15 @@ pub fn input_context() -> crate::held::InputContext {
     }
 }
 
+/// 앞 창의 번호(없으면 0)와 내려가 있는지. 프로그램을 열어 보지 않아 이동마다 물어도 될 만큼 가볍다.
+pub fn front_state() -> (usize, bool) {
+    // SAFETY: 조회 호출뿐이다.
+    unsafe {
+        let fg = GetForegroundWindow();
+        (fg as usize, !fg.is_null() && IsIconic(fg) != 0)
+    }
+}
+
 /// 앞 창이 없거나 **내려간(최소화) 창이 앞 창으로 남아 있으면** 바탕화면을 앞으로 보낸다.
 /// 막힌 상태가 아니면 `None`, 시도했으면 `Some(윈도가 받아들였는가)`. 관리자 권한 창이면 거절될 수 있다.
 pub fn focus_desktop_if_stuck() -> Option<bool> {

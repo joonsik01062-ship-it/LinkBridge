@@ -11,6 +11,8 @@ use std::collections::VecDeque;
 
 pub const FEATURE: &str = "screen_ack";
 pub const MAX_IN_FLIGHT: usize = 2;
+/// H.264(한 장이 작다)에서 확인을 기다리지 않고 보내 두는 장 수. 60장/초에서 2장이면 확인이 33ms만 늦어도 장이 빠져 영상이 끊긴다.
+pub const VIDEO_IN_FLIGHT: usize = 4;
 /// 확인이 이 시간(ms) 넘게 없으면 잃은 것으로 본다.
 pub const LOSS_TIMEOUT_MS: u64 = 2_000;
 pub const SLOW_RTT_MS: u64 = 250;
@@ -35,6 +37,8 @@ pub struct FlowLimiter {
     /// (순번, 보낸 시각 ms, 장 크기 바이트; 크기를 모르면 0)
     in_flight: VecDeque<(u32, u64, usize)>,
     cur_max: usize,
+    /// 링크가 좋을 때의 창.
+    top: usize,
     /// 확인 왕복으로 어림한 링크 처리량과 그에 따른 크기 목표(적응형 화질).
     pub budget: LinkBudget,
     /// 확인을 한 번이라도 받았는가(모르는 상대가 확인을 안 보내면 `timeouts`로만 풀린다).
@@ -57,11 +61,20 @@ impl FlowLimiter {
         FlowLimiter {
             in_flight: VecDeque::new(),
             cur_max: MAX_IN_FLIGHT,
+            top: MAX_IN_FLIGHT,
             budget: LinkBudget::new(),
             acked: 0,
             lost: 0,
             last_ack_ms: None,
             steady: 0,
+        }
+    }
+
+    /// 링크가 좋을 때 확인 없이 보내 둘 장 수를 정한다.
+    pub fn set_top(&mut self, n: usize) {
+        self.top = n.max(1);
+        if self.cur_max > 1 {
+            self.cur_max = self.top;
         }
     }
 
@@ -138,12 +151,12 @@ impl FlowLimiter {
                 sample_bytes = 0;
             }
         } else if rtt < FAST_RTT_MS {
-            self.cur_max = MAX_IN_FLIGHT;
+            self.cur_max = self.top;
         } else {
             // 120~250ms가 계속되는 링크에서 한 번 느렸다고 영영 1장에 갇히면 장수가 반이 된다: 세 번 연달아면 되돌린다.
             self.steady = self.steady.saturating_add(1);
             if self.steady >= STEADY_ACKS {
-                self.cur_max = MAX_IN_FLIGHT;
+                self.cur_max = self.top;
             }
         }
         self.budget

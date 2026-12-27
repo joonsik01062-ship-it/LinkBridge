@@ -24,7 +24,7 @@ object RingKinds {
     private val COMMON_IDS: Set<String> = setOf(
         "audio", "audio_vol_up", "audio_vol_down", "audio_latency", "audio_night", "audio_more",
         "uni_allow", "uni_yes", "uni_no", "uni_stop", "share_allow", "share_stop", "remote_more",
-        "rotate", "quality",
+        "rotate", "quality", "exit",
     )
 
     /** 마우스 쪽 항목(만지는 포인터 조종과 평범한 조작). */

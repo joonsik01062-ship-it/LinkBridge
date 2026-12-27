@@ -96,6 +96,10 @@ pub struct OsBackend {
     input: Mutex<lb_os::held::InputTracker>,
     /// 앞 창이 관리자 권한인지 마지막으로 본 시각(ms; 너무 자주 묻지 않는다).
     fg_checked_ms: std::sync::atomic::AtomicU64,
+    /// 마지막으로 살펴본 앞 창: (번호, 살핀 때 ms, 관리자 권한인가, 프로그램 이름).
+    fg_seen: Mutex<(usize, u64, Option<bool>, String)>,
+    /// 이어지는 절대 좌표 이동이 먹히는지 기다리지 않고 보는 눈.
+    moves: Mutex<lb_os::held::MoveWatch>,
     unstick_ms: std::sync::atomic::AtomicU64,
     /// '막힘 풀기'와 '내려간 창 넘기기'를 다시 시도해도 되는 때(거듭 흔들면 깜빡이고 끊긴다).
     escape_backoff: Mutex<lb_os::held::Backoff>,
@@ -126,6 +130,8 @@ impl OsBackend {
             mon: Mutex::new((0, 0, 0, 0)),
             input: Mutex::new(lb_os::held::InputTracker::new()),
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
+            fg_seen: Mutex::new((0, 0, None, String::new())),
+            moves: Mutex::new(lb_os::held::MoveWatch::new()),
             video: std::sync::atomic::AtomicBool::new(false),
             unstick_ms: std::sync::atomic::AtomicU64::new(0),
             escape_backoff: Mutex::new(lb_os::held::Backoff::new(300, 2_000, 2_000, 10_000)),
@@ -164,6 +170,9 @@ impl Grabber for WinGrab {
     fn stale_hits(&self) -> u32 {
         self.0.stale_hits()
     }
+    fn recycle(&mut self, buf: Vec<u8>) {
+        self.0.recycle(buf)
+    }
 }
 
 /// `lb-os`의 H.264 인코더를 `lb-net`이 쓰는 모양으로 감싼다.
@@ -187,6 +196,9 @@ impl lb_net::screen_source::VideoEncoder for WinEncoder {
                 key: u.key,
             })
             .collect())
+    }
+    fn set_bitrate(&mut self, bps: u32) {
+        self.0.set_bitrate(bps)
     }
 }
 
@@ -337,7 +349,8 @@ impl Backend for OsBackend {
                     }
                     return;
                 };
-                self.move_abs(x, y, virt);
+                let press = matches!(ev.get("a").and_then(Value::as_str), Some("down" | "up"));
+                self.move_abs(x, y, virt, !press);
                 let b = btn(ev);
                 match ev.get("a").and_then(Value::as_str) {
                     Some("down") => self.button(b, true),
@@ -362,19 +375,19 @@ impl Backend for OsBackend {
                     let area = Some(lb_os::held::move_area(mon, virt, confine() && video));
                     // 끌기(왼쪽 버튼을 누른 채)에는 진짜 입력 이동(SendInput)이 낫다: 끌어 놓기 루프가 SetCursorPos만으로는 따라오지 않는 프로그램이 있다.
                     let dragging = self.input.lock().map(|t| t.left_down()).unwrap_or(false);
-                    let before = (!dragging && self.reach_due()).then(lb_os::input_context);
+                    let before = (!dragging && self.reach_due())
+                        .then(lb_os::grab::cursor_pos)
+                        .flatten();
                     let ok = if dragging {
                         lb_os::mouse_move_rel_in(dx, dy, area)
                     } else {
                         lb_os::mouse_move_by(dx, dy, area)
                     };
                     self.note(ok);
-                    if let (Some((before, at)), Some(area)) =
-                        (before.and_then(|b| b.cursor.map(|at| (b, at))), area)
-                    {
+                    if let (Some(at), Some(area)) = (before, area) {
                         let want = lb_os::keys::offset_clamped(at, (dx, dy), area);
-                        self.check_reach(ok, at, want, before, "커서가 안 움직임", &|| {
-                            let now = lb_os::input_context().cursor.unwrap_or(at);
+                        self.check_reach(ok, at, want, "커서가 안 움직임", &|| {
+                            let now = lb_os::grab::cursor_pos().unwrap_or(at);
                             lb_os::mouse_move_by(want.0 - now.0, want.1 - now.1, Some(area));
                         });
                     }
@@ -407,7 +420,7 @@ impl Backend for OsBackend {
                 if self.left_down() {
                     self.button('l', false);
                 }
-                self.move_abs(x, y, virt);
+                self.move_abs(x, y, virt, false);
                 self.button(b, true);
                 self.button(b, false);
             }
@@ -477,7 +490,7 @@ impl Backend for OsBackend {
         }
         // 조작하던 때의 커서·앞 창·데스크톱을 남긴다(나중에 진단 줄을 읽을 때는 상태가 이미 달라져 있다).
         if DIAG.lock().is_ok_and(|d| d.ctx_due(diag_now())) {
-            let (ctx, desk) = (lb_os::input_context(), lb_os::input_desktop());
+            let (ctx, desk) = (self.quick_context(), lb_os::input_desktop());
             diag(|d, now| d.context(ctx, desk, now));
         }
     }
@@ -520,6 +533,10 @@ impl OsBackend {
         if self.unstick_backoff.lock().is_ok_and(|b| !b.ready(now)) {
             return;
         }
+        let (front, minimized) = lb_os::front_state();
+        if !lb_os::held::foreground_is_stuck(front != 0, minimized) {
+            return;
+        }
         let before = lb_os::input_context();
         if let Some(ok) = lb_os::focus_desktop_if_stuck() {
             if let Ok(mut b) = self.unstick_backoff.lock() {
@@ -539,21 +556,40 @@ impl OsBackend {
     }
 
     /// 절대 좌표 이동. 커서가 안 갔으면 진단에 적는다.
-    fn move_abs(&self, x: i32, y: i32, virt: (i32, i32, i32, i32)) {
-        let before = self.reach_due().then(lb_os::input_context);
-        let ok = lb_os::mouse_move_abs(x, y);
-        self.note(ok);
-        let Some(before) = before.or_else(|| (!ok).then(lb_os::input_context)) else {
-            return;
-        };
+    /// `streaming`(이어지는 이동)이면 멈춰서 확인하지 않는다([`lb_os::held::MoveWatch`]): 확인을 기다리는 0.015초 동안
+    /// 온 위치가 하나로 합쳐져 커서가 툭툭 건너뛰었다. 누르기·떼기·클릭은 자리가 맞아야 하므로 그대로 확인한다.
+    fn move_abs(&self, x: i32, y: i32, virt: (i32, i32, i32, i32), streaming: bool) {
+        use lb_os::held::MoveSeen;
         let px = virt.0 + (x as i64 * virt.2 as i64 / 65536) as i32;
         let py = virt.1 + (y as i64 * virt.3 as i64 / 65536) as i32;
-        let at = before.cursor.unwrap_or((px, py));
+        let now = lb_os::grab::now_ms();
+        let cursor = lb_os::grab::cursor_pos();
+        let seen = self
+            .moves
+            .lock()
+            .map_or(MoveSeen::Unsure, |mut m| m.next(cursor, (px, py), now));
+        let ok = lb_os::mouse_move_abs(x, y);
+        self.note(ok);
+        if seen == MoveSeen::Arrived {
+            if let Ok(mut b) = BLOCKER.lock() {
+                *b = None;
+            }
+            if let Ok(mut t) = self.input.lock() {
+                t.note_reach(false, now);
+            }
+        }
+        let check = if streaming {
+            seen == MoveSeen::Stuck
+        } else {
+            self.reach_due()
+        };
+        if ok && !check {
+            return;
+        }
         self.check_reach(
             ok,
-            at,
+            cursor.unwrap_or((px, py)),
             (px, py),
-            before,
             "커서가 지정한 곳으로 안 감",
             &|| {
                 lb_os::mouse_move_abs(x, y);
@@ -578,7 +614,6 @@ impl OsBackend {
         ok: bool,
         at: (i32, i32),
         want: (i32, i32),
-        before: lb_os::held::InputContext,
         what: &'static str,
         retry: &dyn Fn(),
     ) {
@@ -598,17 +633,18 @@ impl OsBackend {
             return;
         }
         if arrived {
-            if let Ok(mut b) = BLOCKER.lock() {
-                *b = None;
-            }
-            // 원래 그 자리였으면 '갔다'는 증거가 아니다(연속 기록을 끊지 않는다).
+            // 원래 그 자리였으면 '갔다'는 증거가 아니다(막힘 안내를 지우지도, 연속 기록을 끊지도 않는다).
             if !lb_os::held::cursor_arrived(Some(at), want) {
+                if let Ok(mut b) = BLOCKER.lock() {
+                    *b = None;
+                }
                 if let Ok(mut t) = self.input.lock() {
                     t.note_reach(false, now);
                 }
             }
             return;
         }
+        let before = lb_os::input_context();
         let front = lb_os::front_info();
         let own = lb_os::own_integrity();
         let blocked = front
@@ -685,24 +721,54 @@ impl OsBackend {
         }
         self.fg_checked_ms.store(now, Relaxed);
         // 읽지 못함(None)은 '관리자'로 알리지 않는다(오탐 방지).
-        let elevated = lb_os::grab::foreground_elevation();
-        let front = lb_os::input_context()
-            .window
-            .and_then(|w| w.exe)
-            .unwrap_or_else(|| "없음".into());
+        // 앞 창이 그대로면 2초 동안은 앞서 알아낸 것을 쓴다: 프로그램을 열어 보는 일은 보안 프로그램이 있으면 느려서 커서가 끊긴다.
+        let (id, _) = lb_os::front_state();
+        let known = self.fg_seen.lock().ok().and_then(|s| {
+            (s.0 == id && s.1 != 0 && now.saturating_sub(s.1) < 2_000).then(|| (s.2, s.3.clone()))
+        });
+        let mut fresh = None;
+        let (elevated, front) = known.unwrap_or_else(|| {
+            let elevated = lb_os::grab::foreground_elevation();
+            let ctx = lb_os::input_context();
+            let front = ctx
+                .window
+                .as_ref()
+                .and_then(|w| w.exe.clone())
+                .unwrap_or_else(|| "없음".into());
+            if let Ok(mut s) = self.fg_seen.lock() {
+                *s = (id, now, elevated, front.clone());
+            }
+            fresh = Some(ctx);
+            (elevated, front)
+        });
         diag(|d, now| {
             d.timeline.front(now, front);
             d.elevated(elevated);
-            if elevated == Some(true) {
-                d.remember(
-                    "앞 창이 관리자 권한(입력이 버려짐)",
-                    lb_os::input_context(),
-                    now,
-                );
+            // 새로 알아냈을 때만(2초에 한 번) 적는다: 같은 기록은 어차피 2초에 하나만 남는다.
+            if let (Some(true), Some(ctx)) = (elevated, fresh) {
+                d.remember("앞 창이 관리자 권한(입력이 버려짐)", ctx, now);
             }
         });
         if let Ok(mut t) = self.input.lock() {
             t.note_foreground(elevated, now);
+        }
+    }
+
+    /// 지금 커서와 앞 창. 앞 창 이름은 `sample_foreground` 가 알아 둔 것을 쓴다(프로그램을 다시 열어 보면 이동이 끊긴다).
+    /// 그 사이 앞 창이 바뀌었을 때만 새로 읽는다. 창 종류(class)는 이 글에 쓰이지 않아 비운다.
+    fn quick_context(&self) -> lb_os::held::InputContext {
+        let (id, minimized) = lb_os::front_state();
+        let exe = match self.fg_seen.lock() {
+            Ok(s) if s.0 == id && s.1 != 0 => Some(s.3.clone()).filter(|n| n != "없음"),
+            _ => return lb_os::input_context(),
+        };
+        lb_os::held::InputContext {
+            cursor: lb_os::grab::cursor_pos(),
+            window: (id != 0).then_some(lb_os::held::FrontWindow {
+                exe,
+                class: None,
+                minimized,
+            }),
         }
     }
 

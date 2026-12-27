@@ -81,6 +81,8 @@ interface RingHost {
     // 화면 보기에서 미래로: 핸드폰 마우스 화면을 미래를 켠 채로 연다. 쓸 수 없으면 한 단어 이유.
     fun padReason(): String? = null
     fun openFuture() {}
+    /** 화면 보기를 끝낸다(노트북 화면을 가리지 않게 다이얼 안에 둔다). */
+    fun exitScreen() {}
 }
 
 /** 링을 어느 화면에서 그리는가. */
@@ -144,6 +146,7 @@ object RingCatalog {
                 val desc = "카메라 손짓·폰으로 가리키기·기울기·공중 마우스·말로 조작. 누르면 핸드폰 마우스 화면으로 가서 바로 골라요"
                 if (why != null) DialAction.Disabled("future", "✨\n미래", desc, why) else DialAction.Run("future", "✨\n미래", desc) { h.openFuture() }
             },
+            DialAction.Run("exit", "나가기", "노트북 화면 보기 끝내기", h::exitScreen),
             sound,
         )
         val mouse = DialAction.Group("g_mouse", "🖱\n마우스", "스크롤·커서 빠르기·가운데·진동·단추 위치·화면 돌리기") {
@@ -284,6 +287,7 @@ object ControlFeatures {
         Feature("audio_more", "소리 세부 설정(슬라이더)", TOOLS), Feature("remote_more", "폰 이동·내 폰 보여 주기 세부 설정", TOOLS),
 
         Feature("quality", "화면 보기 화질 순환", setOf(RingMode.VIEWER)),
+        Feature("exit", "화면 보기 나가기", setOf(RingMode.VIEWER)),
         Feature("future", "미래 · 미래 터치(보기 링에서는 핸드폰 마우스로 이동)"),
         Feature("touchpad", "핸드폰 마우스로 이동", setOf(RingMode.VIEWER)),
         Feature("view", "노트북 화면 보기", PAD),

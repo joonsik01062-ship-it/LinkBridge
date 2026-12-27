@@ -39,6 +39,10 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
     /** 넣었지만 아직 그림이 안 나온 첫 장의 시각(ns, 없으면 0). */
     private var silentSince = 0L
     private var silentCount = 0
+    private var lastFedNs = 0L
+    /** 빠르게 풀라는 부탁을 붙여도 되는가: 붙인 채로 한 번이라도 말썽이 나면 이 세션에서는 빼고 다시 해 본다. */
+    private var fastOk = true
+    private var openedFast = false
     private val fedAt = HashMap<Long, Long>()
     private val info = MediaCodec.BufferInfo()
 
@@ -52,9 +56,12 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
     fun close() { closed = true; thread.interrupt() }
 
     private fun loop() {
+        // 화면을 그리는 일과 같은 순위로: 다른 일에 밀리면 장 간격이 들쭉날쭉해진다.
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
         var lastSeq = 0L
         while (!closed) {
-            val f = try { q.poll(5, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break }
+            // 푸는 중인 장이 있으면 다 되는 대로 바로 보인다(5ms 마다만 보면 장 간격이 들쭉날쭉해 화면이 끊겨 보인다).
+            val f = try { q.poll(if (fedAt.isEmpty() || System.nanoTime() - lastFedNs > 50_000_000L) 5 else 1, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break }
             if (f != null) lastSeq = f.seq
             val s = surface
             try {
@@ -66,13 +73,13 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
                 }
                 if (f != null) feed(f, s)
                 drain()
-                if (silentCount >= SILENT_FRAMES && System.nanoTime() - silentSince > SILENT_NS) giveUp(lastSeq)
+                if (silentCount >= SILENT_FRAMES && System.nanoTime() - silentSince > SILENT_NS && !retryPlain()) giveUp(lastSeq)
             } catch (e: Exception) {
                 release()
                 waitingKey = true; askedKey = false
                 if (f != null) cb.consumed(f.seq)
                 // 그릴 곳이 사라지는 중에 난 오류는 고장이 아니다.
-                if (surface === s && s?.isValid == true && ++errors >= 2) giveUp(lastSeq)
+                if (surface === s && s?.isValid == true && !retryPlain() && ++errors >= 2) giveUp(lastSeq)
             }
         }
         release()
@@ -102,7 +109,7 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
         }
         val buf = c.getInputBuffer(i)!!
         buf.clear(); buf.put(f.data, f.dataOffset, len)
-        fedAt[f.seq] = System.nanoTime()
+        lastFedNs = System.nanoTime(); fedAt[f.seq] = lastFedNs
         if (fedAt.size > 64) fedAt.keys.minOrNull()?.let { fedAt.remove(it) }
         c.queueInputBuffer(i, 0, len, f.seq, 0)
         waitingKey = false
@@ -110,13 +117,33 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
         cb.consumed(f.seq)
     }
 
+    /** 빠르게 풀라는 부탁을 붙여 열고, 기기가 그 부탁을 받지 않으면 예전 설정으로 연다. */
     private fun open(s: Surface): MediaCodec {
+        if (fastOk) try { return open(s, fast = true).also { openedFast = true } } catch (_: Exception) { fastOk = false }
+        openedFast = false
+        return open(s, fast = false)
+    }
+
+    /** 빠른 설정으로 열었다가 말썽이 났으면 보통 설정으로 한 번 더 해 볼 차례인가. */
+    private fun retryPlain(): Boolean {
+        if (!openedFast) return false
+        fastOk = false; openedFast = false
+        release(); waitingKey = true; askedKey = false
+        return true
+    }
+
+    private fun open(s: Surface, fast: Boolean): MediaCodec {
         val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         try {
             val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height)
             fmt.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
             fmt.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
             if (Build.VERSION.SDK_INT >= 30) fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (fast) {
+                fmt.setInteger(MediaFormat.KEY_PRIORITY, 0) // 실시간
+                fmt.setInteger(MediaFormat.KEY_FRAME_RATE, 60)
+                fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, 120) // 한 장을 8ms 안에 풀 만한 속도
+            }
             c.configure(fmt, s, null, 0)
             c.start()
         } catch (e: Exception) {
@@ -135,7 +162,9 @@ internal class H264Decoder(private val width: Int, private val height: Int, priv
             c.releaseOutputBuffer(i, true)
             silentCount = 0; errors = 0
             val seq = info.presentationTimeUs
-            cb.rendered(seq, fedAt.remove(seq) ?: System.nanoTime())
+            val fed = fedAt[seq] ?: System.nanoTime()
+            fedAt.keys.removeAll { it <= seq } // 순서대로 나온다: 앞 번호가 안 나왔으면 앞으로도 안 나온다
+            cb.rendered(seq, fed)
         }
     }
 

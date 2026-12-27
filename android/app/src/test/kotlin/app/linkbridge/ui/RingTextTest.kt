@@ -20,7 +20,7 @@ class RingTextTest {
         }
     }
 
-    @Test fun `어느 단계든 8칸을 넘지 않는다`() {
+    @Test fun `어느 단계든 9칸을 넘지 않는다`() {
         for (l in levels()) assertTrue(l.size <= DialModel.SLOTS, l.map { it.id }.toString())
     }
 

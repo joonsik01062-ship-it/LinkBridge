@@ -1,0 +1,34 @@
+# 화면 보기 지연을 진짜 윈도우에서 잰다: 오늘 고치기 전(base)과 지금(now)을 같은 측정기로 견준다. 이 파일이나 측정 대상이 바뀐 푸시에서만 돈다.
+name: measure
+on:
+  push:
+    paths:
+      - '.github/workflows/measure.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install stable --profile minimal
+      - name: now
+        run: |
+          cd desktop
+          cargo test --release -p lb-net --lib bench_ -- --ignored --nocapture --test-threads=1 | grep BENCH | sed 's/^/NOW /' | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo test --release -p lb-os --lib bench_ -- --ignored --nocapture --test-threads=1 | grep BENCH | sed 's/^/NOW /' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: before
+        run: |
+          sed -n '/^\/\/\/ 화면 보기 중의 지연을 재는 도구/,$p' desktop/lb-net/src/link_tests.rs > bench.txt
+          for c in d3eda6f 0dfab69; do
+            git worktree add ../old-$c $c
+            cat bench.txt >> ../old-$c/desktop/lb-net/src/link_tests.rs
+            (cd ../old-$c/desktop && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/desktop/target" cargo test --release -p lb-net --lib bench_screen -- --ignored --nocapture --test-threads=1 | grep BENCH | sed "s/^/OLD-$c /" | tee -a "$GITHUB_STEP_SUMMARY")
+          done

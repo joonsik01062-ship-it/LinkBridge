@@ -58,6 +58,8 @@ pub mod power;
 mod sys;
 /// 집중 모드의 운영체제 알림 끄기·되돌리기(HKCU 토스트 설정, Windows만).
 mod toast;
+/// 화면을 보내는 동안 노트북 와이파이가 다른 공유기를 찾느라 멈추지 않게.
+pub mod wifi;
 pub use toast::{toast_read, toast_write, TOAST_SUPPORTED};
 /// 조건 예약용 지역 시각·전체 CPU 시간.
 mod clock;
@@ -110,9 +112,10 @@ mod winfo;
 pub use win::{
     capture_window, center_cursor, clip_rect, clipboard_has_non_text, clipboard_is_protected,
     clipboard_text, cursor_state, escape_blocker, focus_desktop_if_stuck, front_in_use, front_info,
-    input_context, input_desktop, key_down, key_vk, mouse_button, mouse_move_abs, mouse_move_by,
-    mouse_move_rel, mouse_move_rel_in, mouse_wheel, probe, set_clipboard_png, set_clipboard_text,
-    shell_minimize_all, type_text, under_cursor_info, virtual_desktop, Capturer, CursorState, Grab,
+    front_state, input_context, input_desktop, key_down, key_vk, mouse_button, mouse_move_abs,
+    mouse_move_by, mouse_move_rel, mouse_move_rel_in, mouse_wheel, probe, set_clipboard_png,
+    set_clipboard_text, shell_minimize_all, type_text, under_cursor_info, virtual_desktop,
+    Capturer, CursorState, Grab,
 };
 #[cfg(windows)]
 pub use winfo::{own_integrity, running_security};

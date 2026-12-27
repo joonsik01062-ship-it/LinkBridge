@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 모든 화면에서 같은 모양의 나가기 단추. 자리는 늘 왼쪽 위다.
+ * 모든 화면에서 같은 모양의 나가기 단추. 자리는 왼쪽 위다(화면 보기는 노트북 화면을 가리지 않게 다이얼 안에 둔다).
  * 화면을 떠나면 [EXIT], 한 단계 뒤로면 [BACK], 겹쳐 뜬 패널·창이면 [CLOSE]. Compose 화면은 [ExitButton], View 화면은 [ExitViews.button].
  */
 object ExitLabels {
