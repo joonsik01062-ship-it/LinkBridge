@@ -60,8 +60,9 @@ class ScreenTourTest {
             SystemClock.sleep(250)
         }
         shot("FAIL_$where")
-        inst.uiAutomation.rootInActiveWindow?.let { println("보이는 글자($where): " + texts(it).joinToString(" | ")) }
-        assertTrue(false, "'$text' 이(가) 화면에 없어요: $where")
+        val root = inst.uiAutomation.rootInActiveWindow
+        // 우리 앱이 틀린 것인지, 다른 창(시스템 알림창 등)이 가린 것인지 기록만 보고 가를 수 있게 남긴다.
+        assertTrue(false, "'$text' 이(가) 화면에 없어요: $where · 맨 앞 창=${root?.packageName} · 보이는 글자=" + root?.let(::texts)?.joinToString(" / ")?.take(300))
     }
 
     /** 첫 실행 인트로가 화면 순회를 가리지 않게 '봤음'으로 둔다. */
