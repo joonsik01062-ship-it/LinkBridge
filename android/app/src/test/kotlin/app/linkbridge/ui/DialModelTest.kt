@@ -20,7 +20,7 @@ class DialModelTest {
             val g = DialModel.ringLayout(w, h, 1f, right, left = inset, top = 60f, right = inset)
             assertTrue(g.item >= 48f && g.center >= 48f, "$where 항목 ${g.item}")
             // 처음 위치에서 보이는 칸만(나머지는 돌려야 나온다)
-            val slots = (0 until n).filter { DialModel.alphaAt(DialModel.angle(it, n, DialModel.HOME)) > 0.02f }.map { g.slot(it, n) }
+            val slots = (0 until n).filter { DialModel.alphaAt(DialModel.angle(it, n, DialModel.home(n)), n) > 0.02f }.map { g.slot(it, n) }
             assertEquals(minOf(n, DialModel.VISIBLE), slots.size, where)
             assertTrue(g.cx - g.center / 2 >= inset && g.cx + g.center / 2 <= w - inset, "$where 가운데 단추")
             for ((i, p) in slots.withIndex()) {
@@ -38,9 +38,9 @@ class DialModelTest {
             val l = DialModel.ringLayout(w, h, 1f, false, top = 60f)
             assertTrue(l.cx + l.outer <= w / 2f + 0.5f, "${w}x$h ${l.cx + l.outer}")
             val r = DialModel.ringLayout(w, h, 1f, true, top = 60f)
-            for (i in 0 until DialModel.ROOT_SLOTS) {
-                near(r.slot(i, DialModel.ROOT_SLOTS).first, w - l.slot(i, DialModel.ROOT_SLOTS).first)
-                near(r.slot(i, DialModel.ROOT_SLOTS).second, l.slot(i, DialModel.ROOT_SLOTS).second)
+            for (i in 0 until 6) {
+                near(r.slot(i, 6).first, w - l.slot(i, 6).first)
+                near(r.slot(i, 6).second, l.slot(i, 6).second)
             }
         }
     }
@@ -48,40 +48,41 @@ class DialModelTest {
     @Test
     fun `0번 칸이 맨 위이고 아래로 내려가며 적으면 엄지 높이에 모인다`() {
         val g = DialModel.ringLayout(412, 915, 1f)
-        val ys = (0 until 5).map { g.slot(it, 6).second }
+        val ys = (0 until 6).map { g.slot(it, 6).second }
         assertEquals(ys.sorted(), ys)
         near(g.cy, 915 / 2f)
-        near(g.slot(0, 6).second, g.cy - g.radius); near(g.slot(4, 6).second, g.cy + g.radius)
+        near(g.slot(0, 6).second, g.cy - g.radius); near(g.slot(5, 6).second, g.cy + g.radius)
         near(g.slot(0, 1).second, g.cy); near(g.slot(1, 3).second, g.cy)
     }
 
     @Test
     fun `아래로 돌리면 칸이 손가락을 따라가고 한 바퀴 돌면 제자리이며 모든 칸이 한 번씩 나온다`() {
-        for (n in 6..DialModel.SLOTS) {
-            var o = DialModel.HOME
+        for (n in 5..DialModel.SLOTS) {
+            var o = DialModel.home(n)
             val a0 = DialModel.angle(1, n, o)
-            o = DialModel.dragged(o, 10f, n)
-            near(DialModel.angle(1, n, o), a0 + 10f)
+            near(DialModel.angle(1, n, DialModel.dragged(o, 10f, n)), a0 + 10f)
             val seen = HashSet<Int>()
-            o = DialModel.HOME
+            fun alpha(i: Int) = DialModel.alphaAt(DialModel.angle(i, n, o), n)
             repeat(n) {
-                (0 until n).filterTo(seen) { DialModel.alphaAt(DialModel.angle(it, n, o)) >= 0.99f }
-                assertEquals(DialModel.VISIBLE, (0 until n).count { DialModel.alphaAt(DialModel.angle(it, n, o)) > 0.02f })
+                (0 until n).filterTo(seen) { alpha(it) >= 0.99f }
+                assertEquals(minOf(n, DialModel.VISIBLE), (0 until n).count { alpha(it) > 0.02f }, "$n 칸")
                 o = DialModel.dragged(o, DialModel.STEP_DEG, n)
             }
             assertEquals(n, seen.size)
-            near(o, DialModel.HOME)
+            near(o, DialModel.home(n))
+            // 반대쪽으로 넘어가는 순간에는 안 보여서 갑자기 튀지 않는다
+            for (k in 0..100) { val p = k / 100f * n; for (i in 0 until n) if (kotlin.math.abs(kotlin.math.abs(DialModel.angle(i, n, p)) - n / 2f * DialModel.STEP_DEG) < 0.01f) near(DialModel.alphaAt(DialModel.angle(i, n, p), n), 0f, 0.02f) }
         }
-        assertFalse(DialModel.rotates(5))
+        assertFalse(DialModel.rotates(3)); assertTrue(DialModel.rotates(5)); assertFalse(DialModel.hasHidden(6)); assertTrue(DialModel.hasHidden(7))
     }
 
     @Test
     fun `왼손 모드에서도 손가락 각도는 아래로 갈수록 커지고 놓으면 칸에 맞는다`() {
         for (right in listOf(false, true)) {
             val g = DialModel.ringLayout(412, 915, 1f, right)
-            for (i in 0 until 5) { val (x, y) = g.slot(i, 6); near(g.fingerAngle(x, y), DialModel.angle(i, 6, DialModel.HOME), 0.1f) }
+            for (i in 0 until 5) { val (x, y) = g.slot(i, 6); near(g.fingerAngle(x, y), DialModel.angle(i, 6, DialModel.home(6)), 0.1f) }
         }
-        near(DialModel.snap(2.4f, 0f), 2f); near(DialModel.snap(2f, 100f), 6f); near(DialModel.snap(2f, -8f), 0f)
+        near(DialModel.snap(2.4f, 0f, 5), 2f); near(DialModel.snap(2.4f, 0f, 7), 2.5f); near(DialModel.snap(2f, 100f, 5), 6f); near(DialModel.snap(2.5f, -8f, 7), 0.5f)
     }
 
     @Test

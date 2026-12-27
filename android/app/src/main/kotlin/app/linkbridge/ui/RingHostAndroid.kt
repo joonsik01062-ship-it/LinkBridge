@@ -1,17 +1,12 @@
 package app.linkbridge.ui
 
 import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import app.linkbridge.core.PcmQueue
 import app.linkbridge.link.AudioCastPlayer
 import app.linkbridge.link.AudioCastPrefs
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.ScreenSource
-import app.linkbridge.link.ScreenSourcePrefs
 import app.linkbridge.link.UniInput
-import app.linkbridge.link.UniInputPrefs
-import app.linkbridge.link.UrlReaderService
 
 /**
  * 링 동작 연결의 안드로이드 쪽 공통 부분(소리·통합 입력·내 폰 보여 주기). 화면별 항목(마우스·키보드 등)은 각 화면이 덮어쓴다.
@@ -56,12 +51,6 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         android.widget.Toast.makeText(ctx.applicationContext, "폰 음량 $v / $max", android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    override fun uniAllowOn() = UniInputPrefs.enabled(ctx)
-    override fun toggleUniAllow() {
-        val on = !UniInputPrefs.enabled(ctx)
-        UniInputPrefs.setEnabled(ctx, on)
-        if (!on) UniInput.userStop(ctx)
-    }
     override fun uniActive() = UniInput.ui.phase == UniInput.Phase.ACTIVE
     override fun uniStop() {
         if (UniInput.ui.phase != UniInput.Phase.ACTIVE) { android.widget.Toast.makeText(ctx, "지금은 노트북이 이 폰을 조작하고 있지 않아요.", android.widget.Toast.LENGTH_SHORT).show(); return }
@@ -70,24 +59,12 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
     override fun uniConsentPending() = UniInput.ui.phase == UniInput.Phase.CONSENT
     override fun uniConsent(allow: Boolean) { UniInput.consent(ctx, if (allow) UniInput.ACT_ALLOW else UniInput.ACT_DENY) }
 
-    override fun shareAllowOn() = ScreenSourcePrefs.enabled(ctx)
-    override fun toggleShareAllow() {
-        val on = !ScreenSourcePrefs.enabled(ctx)
-        ScreenSourcePrefs.setEnabled(ctx, on)
-        if (!on) ScreenSource.userStop()
-    }
     override fun shareActive() = ScreenSource.active
     override fun shareStop() {
         if (!ScreenSource.active) { android.widget.Toast.makeText(ctx, "지금은 내 폰 화면을 보여 주고 있지 않아요.", android.widget.Toast.LENGTH_SHORT).show(); return }
         ScreenSource.userStop()
     }
 
-    override fun a11yMissing() = (UniInputPrefs.enabled(ctx) || ScreenSourcePrefs.enabled(ctx)) && !UrlReaderService.isEnabled(ctx)
-    override fun openFx(page: String) {
-        val d = device ?: return
-        ctx.startActivity(app.linkbridge.ui.future.FxActivity.intent(ctx, d, page))
-    }
-    override fun openA11y() { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 }
 
 /** 소리 토스트 관찰기가 동시에 하나만 돌게 하는 표시(프로세스 전체에서 하나). */

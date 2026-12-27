@@ -142,30 +142,33 @@ class ScreenTourTest {
             s.onActivity { a ->
                 dial = DialMenuView(a)
                 dial.rightSide = right
-                dial.setItems(RingCatalog.build(RingMode.PAD, object : RingHost {}))
+                dial.setItems { RingCatalog.build(RingMode.PAD, object : RingHost {}) }
                 a.addContentView(dial, android.view.ViewGroup.LayoutParams(-1, -1))
             }
             settle(600)
             tap("기능 메뉴"); check("root")
-            // 손가락으로 링을 따라 돌린다: 처음에 안 보이던 [더 보기]가 나와야 한다.
             fun visible(desc: String): Boolean { var ok = false; inst.runOnMainSync { ok = views(dial).any { it.visibility == android.view.View.VISIBLE && it.contentDescription?.startsWith(desc) == true } }; return ok }
-            assertTrue(!visible("더 보기"), "처음부터 여섯 칸이 보여요")
-            inst.runOnMainSync {
+            // 다섯 칸짜리 1단계도 돌아가고, 돌려도 겹치거나 사라지지 않는다.
+            fun swipeUp() = inst.runOnMainSync {
                 val (d, w, h) = Triple(dial.resources.displayMetrics.density, dial.width.toFloat(), dial.height.toFloat())
                 val x = if (right) w - 150 * d else 150 * d
                 val t = android.os.SystemClock.uptimeMillis()
                 fun send(a: Int, y: Float, at: Long) = android.view.MotionEvent.obtain(t, at, a, x, y, 0).let { dial.dispatchTouchEvent(it); it.recycle() }
-                send(android.view.MotionEvent.ACTION_DOWN, h / 2 + 50 * d, t)
-                for (k in 1..10) send(android.view.MotionEvent.ACTION_MOVE, h / 2 + (50 - 10 * k) * d, t + 16L * k)
-                send(android.view.MotionEvent.ACTION_UP, h / 2 - 50 * d, t + 176)
+                send(android.view.MotionEvent.ACTION_DOWN, h / 2 + 40 * d, t)
+                for (k in 1..8) { android.os.SystemClock.sleep(40); send(android.view.MotionEvent.ACTION_MOVE, h / 2 + (40 - 10 * k) * d, t + 40L * k) }
+                android.os.SystemClock.sleep(150) // 멈췄다가 놓는다(더 돌지 않게)
+                send(android.view.MotionEvent.ACTION_UP, h / 2 - 40 * d, t + 470)
             }
-            check("turned")
-            assertTrue(visible("더 보기"), "돌려도 [더 보기]가 안 나와요")
-            tap("더 보기"); check("more"); tap("뒤로")
-            assertTrue(visible("더 보기"), "뒤로 오면 보던 자리가 아니에요")
-            inst.runOnMainSync { dial.close() }
-            settle(20_500) // 20초 뒤에는 처음 자리부터
-            tap("기능 메뉴")
+            fun y(desc: String): Float { var v = 0f; inst.runOnMainSync { v = views(dial).first { it.contentDescription?.startsWith(desc) == true }.translationY }; return v }
+            val before = y("마우스"); swipeUp(); check("root_turned")
+            assertTrue(y("마우스") < before - 10, "위로 돌렸는데 [마우스]가 안 올라갔어요")
+            tap("글자·복사"); settle(600)
+            // 일곱 칸: 여섯 칸만 보이고, 돌리면 마지막 칸이 나온다. 뒤로 갔다 와도 그 자리다.
+            assertTrue(!visible("취소"), "처음부터 일곱 칸이 보여요")
+            swipeUp(); check("keys_turned")
+            assertTrue(visible("취소"), "돌려도 [취소 Esc]가 안 나와요")
+            tap("뒤로"); tap("글자·복사"); settle(600)
+            assertTrue(visible("취소"), "다시 오면 보던 자리가 아니에요"); tap("뒤로")
             tap("글자·복사"); check("keys"); tap("뒤로")
             tap("미래"); check("future"); tap("기울기·흔들기"); check("tilt"); tap("뒤로"); check("future_back")
             s.onActivity { assertTrue(dial.handleBack() && dial.handleBack() && !dial.isOpen, "뒤로 가기로 링이 닫히지 않아요"); (dial.parent as android.view.ViewGroup).removeView(dial) }

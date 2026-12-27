@@ -147,7 +147,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 }
             }
             rightSide = getSharedPreferences("touchpad", MODE_PRIVATE).getBoolean("lefty", false) // 핸드폰 마우스의 왼손 모드를 따른다
-            setItems(buildDialItems())
+            setItems(::buildDialItems)
             onOpenChanged = { opened -> if (opened) view.cancelDrag() }
         }
         val root = FrameLayout(this).apply {
@@ -387,7 +387,6 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             override fun toggleKb() { KeyboardPanel.toggle(kbPanel) }
             override fun scrollOn() = view.scrollMode
             override fun toggleScroll() { view.scrollMode = !view.scrollMode }
-            override fun showLegend() = dial.showLegend()
             override fun qualityLabel() = app.linkbridge.core.ScreenQuality.label(ScreenPerfPrefs.quality(this@ScreenViewerActivity))
             override fun cycleQuality() {
                 val ids = app.linkbridge.core.ScreenQuality.ids
@@ -395,13 +394,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 ScreenPerfPrefs.setQuality(this@ScreenViewerActivity, next)
                 app.linkbridge.ui.Notice.show(this@ScreenViewerActivity, "화질: " + app.linkbridge.core.ScreenQuality.label(next) + " (다음에 화면 보기를 시작할 때부터 적용돼요)")
             }
-            override fun openCards(page: String) = openKeeping(ControlCardsActivity.intent(this@ScreenViewerActivity, page))
-            override fun openFx(page: String) { val d = device ?: return; openKeeping(app.linkbridge.ui.future.FxActivity.intent(this@ScreenViewerActivity, d, page)) }
-            override fun openTools() = openKeeping(
-                Intent(this@ScreenViewerActivity, MainActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TOOLS),
-            )
+            override fun padReason() = RingEnvs.openReason(this@ScreenViewerActivity, device, RingCatalog.CLS_PAD)
+            override fun openFuture() {
+                val d = device ?: return
+                app.linkbridge.ui.DialNav.goIntent(this@ScreenViewerActivity, main, TouchpadActivity.intent(this@ScreenViewerActivity, d).putExtra(TouchpadActivity.EXTRA_FUTURE, "future"), { releaseLock() }, comeBack = false)
+                if (resume?.down == true) exit()
+            }
         }
         // 노트북이 받지 않는 키 조합은 뺀다. 아직 없는 화면·노트북이 안 받는 기능으로 가는 항목은 회색으로 남긴다.
         ringHost = host

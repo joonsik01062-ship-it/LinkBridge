@@ -14,7 +14,8 @@ class RingRegistryTest {
     private fun leaves(list: List<DialAction>): List<DialAction> = list.flatMap { if (it is DialAction.Group) leaves(it.children()) else listOf(it) }
 
     @Test
-    fun `조종 기능 목록의 모든 기능이 해당 링에 들어 있다`() {
+    fun `조종 기능 목록의 모든 기능이 해당 링이나 도구 탭 조종 줄에 있다`() {
+        for (f in ControlFeatures.ALL.filter { it.modes.isEmpty() }) assertTrue(ControlTools.ALL.any { f.id in it.ringIds }, "다이얼에도 도구 탭에도 없음: ${f.id}")
         for (mode in RingMode.values()) {
             val ids = DialModel.allIds(ring(mode)).toSet()
             for (f in ControlFeatures.ALL.filter { mode in it.modes }) {
@@ -45,32 +46,36 @@ class RingRegistryTest {
     }
 
     @Test
-    fun `1단계는 큰 기능 6개뿐이고 어느 단계도 8칸을 넘지 않으며 세 단계까지다`() {
+    fun `1단계는 큰 기능뿐이고 어느 단계도 8칸을 넘지 않으며 세 단계까지다`() {
         fun check(mode: RingMode, g: DialAction.Group, depth: Int) {
             val kids = g.children()
-            assertTrue(kids.size in 2..DialModel.SLOTS, "[$mode] ${g.id}: ${kids.size}개 (하나뿐이면 묶지 않는다)")
+            assertTrue(kids.size in 3..DialModel.SLOTS, "[$mode] ${g.id}: ${kids.size}개 (두 칸 이하면 비어 보이니 묶지 않는다)")
             for (k in kids.filterIsInstance<DialAction.Group>()) { assertTrue(depth < 2, "[$mode] ${k.id} 가 너무 깊어요"); check(mode, k, depth + 1) }
         }
         for (mode in RingMode.values()) {
             val r = ring(mode)
-            assertEquals(listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound", "g_more"), r.map { it.id }, "[$mode] 자리는 두 화면이 같다")
-            for (g in r) check(mode, g as DialAction.Group, 1)
+            val want = if (mode == RingMode.PAD) listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound") else listOf("g_window", "g_keys", "scroll", "touchpad", "future", "g_sound")
+            assertEquals(want, r.map { it.id }, "[$mode]")
+            for (g in r.filterIsInstance<DialAction.Group>()) check(mode, g, 1)
             for (k in leaves(r).filterIsInstance<DialAction.Keys>()) assertTrue(k.keys.none { DialModel.keyBlocked(it) })
         }
     }
 
     @Test
-    fun `노트북이 폰을 조종하거나 볼 때는 같은 칸이 바로 끝내는 단추가 된다`() {
+    fun `조종 허용과 끝내기는 그때만 다이얼 맨 앞에 나온다`() {
         val got = ArrayList<String>()
         val h = object : RingHost {
-            override fun uniActive() = true; override fun shareActive() = true
-            override fun uniStop() { got += "uni" }; override fun shareStop() { got += "share" }
+            override fun uniActive() = true; override fun shareActive() = true; override fun uniConsentPending() = true
+            override fun uniStop() { got += "uni" }; override fun shareStop() { got += "share" }; override fun uniConsent(allow: Boolean) { got += "$allow" }
         }
+        val ids = listOf("uni_yes", "uni_no", "uni_stop", "share_stop")
         for (mode in RingMode.values()) {
             got.clear()
-            val l = leaves(DialModel.resolve(RingCatalog.build(mode, h), allOk))
-            for (id in listOf("uni_allow", "share_allow")) (l.first { it.id == id } as DialAction.Toggle).let { assertTrue(it.checked() && "끝내기" in it.label()); it.onToggle() }
-            assertEquals(listOf("uni", "share"), got)
+            val top = DialModel.resolve(RingCatalog.build(mode, h), allOk).take(4)
+            assertEquals(ids, top.map { it.id })
+            top.forEach { (it as DialAction.Run).run() }
+            assertEquals(listOf("true", "false", "uni", "share"), got)
+            assertTrue(ring(mode).none { it.id in ids }, "평소에는 없다")
         }
     }
 

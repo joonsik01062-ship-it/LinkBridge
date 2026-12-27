@@ -24,7 +24,7 @@ class RingKindsTest {
         }
         // 표에만 있고 어디에도 없는 아이디(낡은 항목)도 없다.
         val live = ControlFeatures.ALL.map { it.id }.toSet() + RingMode.values().flatMap { DialModel.allIds(ring(it)) }
-        val stale = RingKinds.knownIds() - live - setOf("uni_yes", "uni_no", "a11y") // 조건부로만 생기는 항목
+        val stale = RingKinds.knownIds() - live - setOf("uni_yes", "uni_no") // 조건부로만 생기는 항목
         assertEquals(emptySet(), stale, "RingKinds 에만 있는 낡은 아이디")
     }
 
@@ -32,7 +32,7 @@ class RingKindsTest {
     fun `공중 마우스 감도는 터치 속도와 항목이 따로다`() {
         val r = ring(RingMode.PAD)
         val mouse = DialModel.allIds(listOf(sub(r, "g_mouse")))
-        val tilt = DialModel.allIds(listOf(sub(r, "g_air")))
+        val tilt = DialModel.allIds(listOf(sub(r, "g_fut")))
         for (id in listOf(DialModel.ID_AIR, "air_speed", "air_inv")) assertTrue(id !in mouse && id in tilt, id)
         assertTrue("speed" in mouse && "speed" !in tilt)
         // 두 값은 서로 다른 호스트 함수를 부른다.

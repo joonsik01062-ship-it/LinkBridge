@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 class RingTextTest {
     private val stubs = listOf(object : RingHost {}, object : RingHost {
         override fun uniConsentPending() = true
-        override fun a11yMissing() = true
+        override fun padReason() = "허용필요"
         override fun tiltOn() = true
         override fun audioRunning() = true
     })

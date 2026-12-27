@@ -28,7 +28,7 @@ class RingHostWiringTest {
                     "cameraOn" -> false
                     else -> true // futureOn·hasAccel·tiltOn·cameraSupported·uniConsentPending·a11yMissing … 모두 참
                 }
-                String::class.java -> if (m.name == "audioReason" || m.name == "wandReason" || m.name == "jarvisReason") null else "1"
+                String::class.java -> if (m.name == "audioReason" || m.name == "wandReason" || m.name == "jarvisReason" || m.name == "padReason") null else "1"
                 else -> { calls += m.name; null } // Unit 함수: 동작 호출
             }
         }
@@ -90,7 +90,7 @@ class RingHostWiringTest {
             used += rec.calls
             rec.remoteActive = true
             rec.audioPausedState = true // 멈춘 소리 항목([다시 재생])도 한 번 누른다
-            for (a in leaves(ring(mode, rec))) if (a is DialAction.Toggle) a.onToggle()
+            for (a in leaves(ring(mode, rec))) when (a) { is DialAction.Toggle -> a.onToggle(); is DialAction.Run -> a.run(); else -> {} }
             used += rec.calls
         }
         // 호스트가 기본 구현만 가진 채 항목이 없는 함수는 링에서 닿지 않는 죽은 코드다.

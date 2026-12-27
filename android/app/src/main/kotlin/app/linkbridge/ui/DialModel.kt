@@ -71,38 +71,41 @@ object DialModel {
         }
     }
 
-    /** 1단계 칸 수(큰 기능 6개). 작은 기능은 모두 이 안에 있다. */
-    const val ROOT_SLOTS = 6
     /** 한 단계의 최대 칸 수. */
     const val SLOTS = 8
-    /** 한눈에 보이는 칸 수. 이보다 많으면 다이얼을 돌려서 본다. */
-    const val VISIBLE = 5
-    /** 이웃한 칸 사이의 각도(°). 다섯 칸이 반원(180°)을 채운다. */
+    /** 한눈에 보이는 칸 수(사용자가 정함). 이보다 많으면 다이얼을 돌려서 본다. */
+    const val VISIBLE = 6
+    /** 이웃한 칸 사이의 각도(°). 여섯 칸이 반원(180°)을 채운다. */
     const val STEP_DEG = 180f / (VISIBLE - 1)
-    /** 처음 위치: 0 번 칸이 맨 위에 온다([offset] = 한가운데에 놓인 칸 번호, 소수 가능). */
-    const val HOME = (VISIBLE - 1) / 2f
 
-    /** 칸이 [count] 개면 돌릴 수 있는가(다 보이면 돌릴 필요가 없다). */
-    fun rotates(count: Int): Boolean = count > VISIBLE
+    /** 처음 위치: 0 번 칸이 맨 위에 온다(위치 = 한가운데 높이에 놓인 칸 번호, 소수 가능). */
+    fun home(count: Int): Float = (minOf(count, VISIBLE) - 1) / 2f
+
+    /** 돌릴 수 있는가. 다 보이는 5·6칸도 돌아가지만, 몇 칸 안 되면 그대로 둔다. */
+    fun rotates(count: Int): Boolean = count >= VISIBLE - 1
+
+    /** 돌려야만 보이는 칸이 있는가(이때 [돌리기]를 보여 준다). */
+    fun hasHidden(count: Int): Boolean = count > VISIBLE
 
     /** 칸 [index] 의 각도(°). 0=화면 안쪽 한가운데, −90=맨 위, +90=맨 아래. 돌리면 끝없이 이어진다. 적으면 가운데에 모인다. */
     fun angle(index: Int, count: Int, offset: Float): Float {
-        if (!rotates(count)) return (index - (count - 1) / 2f) * STEP_DEG
+        if (!rotates(count)) return (index - home(count)) * STEP_DEG
         var k = (index - offset) % count
         if (k > count / 2f) k -= count else if (k < -count / 2f) k += count
         return k * STEP_DEG
     }
 
-    /** 반원 밖(화면 가장자리)으로 나가는 칸은 흐려지다가 사라진다. */
-    fun alphaAt(angle: Float): Float = (1f - (kotlin.math.abs(angle) - 90f) / (STEP_DEG / 2f)).coerceIn(0f, 1f)
+    /** 양 끝을 넘어가는 칸은 흐려지다가 사라지고, 반대쪽에서 다시 나온다. */
+    fun alphaAt(angle: Float, count: Int): Float = (1f - (kotlin.math.abs(angle) / STEP_DEG - home(count)) / 0.5f).coerceIn(0f, 1f)
 
     /** 손가락이 링 위에서 [deltaDeg] 만큼 움직였을 때의 새 위치. 칸이 손가락을 따라온다. */
     fun dragged(offset: Float, deltaDeg: Float, count: Int): Float = wrap(offset - shortDeg(deltaDeg) / STEP_DEG, count)
 
-    fun wrap(offset: Float, count: Int): Float = if (count <= 0) HOME else ((offset % count) + count) % count
+    fun wrap(offset: Float, count: Int): Float = if (count <= 0) 0f else ((offset % count) + count) % count
 
     /** 놓았을 때 멈출 칸. 세게 밀면 [perSec](초당 칸)만큼 더 가되 네 칸을 넘지 않는다. */
-    fun snap(offset: Float, perSec: Float): Float = kotlin.math.round(offset + (perSec * 0.25f).coerceIn(-4f, 4f))
+    fun snap(offset: Float, perSec: Float, count: Int): Float =
+        kotlin.math.round(offset + (perSec * 0.25f).coerceIn(-4f, 4f) - home(count)) + home(count)
 
     private fun shortDeg(d: Float): Float { var x = d % 360f; if (x > 180f) x -= 360f else if (x < -180f) x += 360f; return x }
 
@@ -131,7 +134,7 @@ object DialModel {
      */
     data class RingLayout(val cx: Float, val cy: Float, val radius: Float, val item: Float, val center: Float, val rightSide: Boolean) {
         /** [count] 개 중 [index] 번째의 중심. [offset] 은 다이얼을 돌린 위치. */
-        fun slot(index: Int, count: Int, offset: Float = HOME): Pair<Float, Float> {
+        fun slot(index: Int, count: Int, offset: Float = home(count)): Pair<Float, Float> {
             val a = Math.toRadians(angle(index, count, offset).toDouble())
             val dx = (radius * kotlin.math.cos(a)).toFloat()
             return (if (rightSide) cx - dx else cx + dx) to (cy + radius * kotlin.math.sin(a)).toFloat()
@@ -156,7 +159,8 @@ object DialModel {
         val edge = 2f * density
         val k = (1.0 / (2.0 * kotlin.math.sin(Math.toRadians(STEP_DEG / 2.0)))).toFloat() // 반지름 = (item + gap) * k
         val byHeight = (h - top - bottom - 2 * margin - 2 * k * gap) / (2 * k + 1f)
-        val byWidth = (w / 2f - edge - k * gap) / (k + 1f) // 링이 화면 절반을 넘지 않게
+        // 링이 화면 절반을 넘지 않게(가장자리까지의 거리는 칸과 가운데 단추 중 큰 쪽이 정한다)
+        val byWidth = minOf((w / 2f - edge - k * gap) / (k + 1f), (w / 2f - margin - center / 2f - k * gap) / (k + 0.5f))
         val item = minOf(byHeight, byWidth).coerceIn(48f * density, 80f * density)
         val radius = (item + gap) * k
         val half = radius + item / 2f
@@ -191,14 +195,14 @@ object DialModel {
         }
     }
 
-    /** 링 항목 색: 같은 큰 기능끼리 같은 색(파랑=화면·창, 갈색=글자, 남색=마우스, 보라=미래, 청록=소리, 회색=더 보기). [id] 는 1단계 칸(안쪽 항목은 그 큰 기능). */
+    /** 링 항목 색: 같은 큰 기능끼리 같은 색(파랑=화면·창, 갈색=글자, 남색=마우스, 보라=미래, 청록=소리, 빨강=지금 진행 중인 것 끝내기·허용). [id] 는 1단계 칸(안쪽 항목은 그 큰 기능). */
     fun kindColor(id: String): Int = when (id) {
         "g_window" -> 0xF01565C0.toInt()
         "g_keys" -> 0xF08D4E1F.toInt()
-        "g_mouse" -> 0xF0283593.toInt()
-        "g_fut" -> 0xF06A1B9A.toInt()
+        "g_mouse", "scroll", "touchpad" -> 0xF0283593.toInt()
+        "g_fut", "future" -> 0xF06A1B9A.toInt()
         "g_sound" -> 0xF000695C.toInt()
-        else -> 0xF0455A64.toInt()
+        else -> 0xF0B71C1C.toInt()
     }
 
     /** [ids] 를 따라 큰 묶음에서 작은 묶음으로 내려간다. 없어진 묶음을 만나면 거기서 멈춘다. */

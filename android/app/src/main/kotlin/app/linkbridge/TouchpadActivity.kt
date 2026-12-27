@@ -205,7 +205,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             // 링을 열 때 눌려 있던 끌기(마우스 버튼)·공중 마우스를 놓는다: 링이 열려 있는 동안 커서·클릭이 새지 않게.
             onOpenChanged = { opened -> fingerYield.menuOpen = opened; if (opened) { pad.cancelDrag(); air.stop() } }
             onActivity = { future.keepAlive() }
-            setItems(buildDialItems())
+            setItems(::buildDialItems)
         }
         moverText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD) }
         moverBar = LinearLayout(this).apply {
@@ -351,10 +351,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun rotate() = rotateScreen()
             override fun leftyOn() = prefs.getBoolean("lefty", false)
             override fun toggleLefty() { prefs.edit().putBoolean("lefty", !prefs.getBoolean("lefty", false)).apply(); applyBarSide() }
-            override fun showHint() = this@TouchpadActivity.showHint(6000)
-            override fun showLegend() = dial.showLegend()
             override fun openCards(page: String) { markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, ControlCardsActivity.intent(this@TouchpadActivity, page), { setAir(false) }, device = this@TouchpadActivity.device) }
-            override fun openFx(page: String) { val d = this@TouchpadActivity.device ?: return; markLeaving(); app.linkbridge.ui.DialNav.goIntent(this@TouchpadActivity, main, app.linkbridge.ui.future.FxActivity.intent(this@TouchpadActivity, d, page), { setAir(false) }, device = d) }
             override fun futureOn() = future.enabled
             override fun toggleFuture() { if (future.enabled) future.setEnabled(false) else future.ready() }
             override fun sensLabel() = future.sensitivity.toString()
