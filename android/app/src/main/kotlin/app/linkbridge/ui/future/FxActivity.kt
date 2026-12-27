@@ -150,7 +150,7 @@ private fun FxScreen(c: FxController, hudView: FxHudView, penView: FxPenView, fo
                 if (c.hudNote.isNotEmpty()) Text(c.hudNote, color = LB.Danger)
                 Text("못 보여 주는 것: 재생 중인 곡·일정·열린 창 수·노트북 알림 개수(노트북이 알려 주는 길이 아직 없어요).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FxCard("던져서 보내기", "폰을 노트북 쪽으로 휙 밀면 → 복사해 둔 글·주소가 노트북으로, 몸 쪽으로 당기면 → 노트북의 지금 웹 주소(브라우저가 없으면 복사한 글)가 폰으로 와요.", c.flingOn, c.sensors.hasAccel, if (c.sensors.hasAccel) "" else "이 폰에는 가속도 센서가 없어요.", { toggle("fling", it) }) {
+            FxCard("던져서 보내기", "폰을 노트북 쪽으로 휙 밀면 → 복사해 둔 글·주소가 노트북으로, 몸 쪽으로 당기면 → 노트북의 지금 웹 주소(브라우저가 없으면 복사한 글)가 폰으로 와서 복사돼요. 이 앱이 화면에 있을 때만 돼요.", c.flingOn, c.sensors.hasAccel, if (c.sensors.hasAccel) "" else "이 폰에는 가속도 센서가 없어요.", { toggle("fling", it) }) {
                 Need("글은 [도구 허용] '" + LaptopLabels.QUICK + "', 주소 열기는 [조종 허용] '" + LaptopLabels.CMD + "', 가져오기는 '" + LaptopLabels.WEB + "'(확장은 없어도 돼요)")
                 Text(c.flingMsg, style = MaterialTheme.typography.bodyMedium)
                 CmdResult(FxController.TAG_FLING)

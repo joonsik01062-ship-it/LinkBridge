@@ -94,6 +94,12 @@ class FxFlingDetector(
 object FxFling {
     const val UNDO_MS = 3000L
 
+    /**
+     * 폰 움직임을 던지기·당기기로 볼 것인가. **LinkBridge 가 화면에 있을 때만** 본다: 다른 앱을 쓰다 폰을 조금 당기기만 해도
+     * 노트북 주소가 자꾸 폰에 복사되던 문제(사용자 지적) 때문이다.
+     */
+    fun listens(on: Boolean, canSend: Boolean, appVisible: Boolean): Boolean = on && canSend && appVisible
+
     /** 클립보드 글 → 보내는 방법. 주소(http/https)면 노트북 브라우저로 열기, 그 밖의 글은 노트북 클립보드로. 비었거나 너무 길면 이유와 함께 null. */
     sealed class Plan {
         data class OpenUrl(val url: String) : Plan()

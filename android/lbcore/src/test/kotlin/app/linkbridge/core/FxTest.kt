@@ -296,4 +296,11 @@ class FxTest {
         assertNull(FxHud.whyNoState(listOf("power"), "power", null)); assertNotNull(FxHud.whyNoState(listOf("power"), "power", "disabled"))
         assertTrue(FxHud.landscape(2400, 1080)); assertFalse(FxHud.landscape(1080, 2400))
     }
+
+    @Test
+    fun `다른 앱을 쓰는 동안에는 폰을 당겨도 아무 일도 하지 않는다`() {
+        assertEquals(false, FxFling.listens(on = true, canSend = true, appVisible = false))
+        assertEquals(true, FxFling.listens(on = true, canSend = true, appVisible = true))
+        assertEquals(false, FxFling.listens(on = false, canSend = true, appVisible = true))
+    }
 }

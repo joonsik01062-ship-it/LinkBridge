@@ -227,7 +227,7 @@ class FxController(private val app: Context, val prefs: FxPrefs) {
     fun setFling(on: Boolean) {
         flingOn = on; fling.reset(); pendingSend = null; flingCountdown = null; pulled = null
         applyFlingSens()
-        flingMsg = if (on) "켜졌어요. 폰 윗면이 노트북을 향하게 들고, 잠깐 가만히 있다가 앞으로 휙 = 보내기, 몸 쪽으로 휙 = 가져오기." else ""
+        flingMsg = if (on) "켜졌어요. 폰 윗면이 노트북을 향하게 들고, 잠깐 가만히 있다가 앞으로 휙 = 보내기, 몸 쪽으로 휙 = 가져오기. 이 앱이 화면에 있을 때만 돼요." else ""
         applySensors()
     }
     fun setPen(on: Boolean) {
@@ -274,7 +274,7 @@ class FxController(private val app: Context, val prefs: FxPrefs) {
             val ch = ctxEngine.feed(t, x, y, z, sensors.gyroMag, sensors.near, sensors.lux)
             if (ch != null) onModeChanged(ch)
         }
-        if (flingOn && canSend()) fling.feed(t, x, y, z)?.let { onFling(it) }
+        if (FxFling.listens(flingOn, canSend(), appVisible())) fling.feed(t, x, y, z)?.let { onFling(it) } else fling.reset()
     }
 
     private fun onGyro(t: Long, gx: Float, gy: Float, gz: Float) {
