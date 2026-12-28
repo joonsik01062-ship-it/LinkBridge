@@ -257,6 +257,62 @@ pub fn refresh_mon(
     ensure_mon(mon, probe)
 }
 
+/// 모니터 영역이 바뀌었나 다시 볼 때를 정한다(1초에 한 번). 보는 도중 해상도·회전·도킹이 바뀌면 옛 영역으로 셈한 커서가
+/// 어긋나거나 가장자리에 박힌다.
+#[derive(Debug, Default)]
+pub struct AreaWatch {
+    next_ms: u64,
+}
+
+impl AreaWatch {
+    pub const EVERY_MS: u64 = 1_000;
+
+    pub const fn new() -> Self {
+        AreaWatch { next_ms: 0 }
+    }
+
+    /// 볼 때가 됐고 영역이 달라졌으면 새 영역. 못 읽었거나 빈 값(전환 도중)이면 그대로 두고 다음에 다시 본다.
+    pub fn changed(
+        &mut self,
+        now_ms: u64,
+        cur: (i32, i32, i32, i32),
+        read: impl FnOnce() -> Option<(i32, i32, i32, i32)>,
+    ) -> Option<(i32, i32, i32, i32)> {
+        if now_ms < self.next_ms {
+            return None;
+        }
+        self.next_ms = now_ms.saturating_add(Self::EVERY_MS);
+        read().filter(|m| m.2 > 0 && m.3 > 0 && *m != cur)
+    }
+}
+
+/// 영역(왼쪽·위·너비·높이)의 가운데.
+pub fn center_of(a: (i32, i32, i32, i32)) -> (i32, i32) {
+    (a.0 + a.2 / 2, a.1 + a.3 / 2)
+}
+
+/// 한 번에 하나만 도는 일의 자리. 일이 [`BusySlot::GIVE_UP_MS`] 넘게 안 끝나면(응답 없는 프로그램에 걸림) 포기하고 자리를 내준다.
+#[derive(Debug, Default)]
+pub struct BusySlot(std::sync::atomic::AtomicU64);
+
+impl BusySlot {
+    pub const GIVE_UP_MS: u64 = 10_000;
+
+    /// 자리를 얻으면 표. 끝나면 [`BusySlot::done`] 에 돌려준다.
+    pub fn take(&self, now_ms: u64) -> Option<u64> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (old, me) = (self.0.load(SeqCst), now_ms.max(1));
+        let free = old == 0 || now_ms.saturating_sub(old) >= Self::GIVE_UP_MS;
+        (free && self.0.compare_exchange(old, me, SeqCst, SeqCst).is_ok()).then_some(me)
+    }
+
+    /// 포기한 옛 일이 늦게 끝나도 새 일의 자리는 비우지 않는다.
+    pub fn done(&self, ticket: u64) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let _ = self.0.compare_exchange(ticket, 0, SeqCst, SeqCst);
+    }
+}
+
 /// 앞 창 정보(진단용).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrontWindow {
@@ -708,6 +764,50 @@ mod tests {
         w.next(Some((50, 0)), (200, 0), 4_000);
         assert_eq!(w.next(Some((50, 0)), (210, 0), 4_008), MoveSeen::Unsure);
         assert_eq!(w.next(Some((210, 0)), (220, 0), 4_016), MoveSeen::Arrived);
+    }
+
+    #[test]
+    fn a_changed_monitor_is_noticed_once_a_second() {
+        let (old, new) = ((0, 0, 1920, 1080), (0, 0, 1080, 1920));
+        let mut w = AreaWatch::new();
+        assert_eq!(w.changed(0, old, || Some(old)), None);
+        assert_eq!(w.changed(999, old, || panic!("아직 볼 때가 아니다")), None);
+        // 전환 도중의 빈 값은 믿지 않고 다음에 다시 본다.
+        assert_eq!(w.changed(1_000, old, || None), None);
+        assert_eq!(w.changed(2_000, old, || Some((0, 0, 0, 0))), None);
+        assert_eq!(w.changed(3_000, old, || Some(new)), Some(new));
+        // 부른 쪽이 못 바꿨으면(옛 영역 그대로) 1초 뒤 또 알린다.
+        assert_eq!(w.changed(4_000, old, || Some(new)), Some(new));
+        assert_eq!(w.changed(5_000, new, || Some(new)), None);
+    }
+
+    #[test]
+    fn center_is_inside_the_given_monitor() {
+        assert_eq!(center_of((1920, -200, 1280, 800)), (2560, 200));
+        assert_eq!(center_of((-1920, 0, 1920, 1080)), (-960, 540));
+    }
+
+    #[test]
+    fn a_hung_lookup_gives_up_its_place() {
+        let b = BusySlot::default();
+        let old = b.take(100).unwrap();
+        assert!(b.take(100 + BusySlot::GIVE_UP_MS - 1).is_none());
+        let new = b.take(100 + BusySlot::GIVE_UP_MS).unwrap();
+        b.done(old); // 걸려 있던 일이 뒤늦게 끝났다
+        assert!(b.take(100 + BusySlot::GIVE_UP_MS + 1).is_none());
+        b.done(new);
+        assert!(b.take(100 + BusySlot::GIVE_UP_MS + 2).is_some());
+    }
+
+    #[test]
+    fn an_unknown_front_window_ends_the_blocked_notice() {
+        let mut t = InputTracker::new();
+        for i in 0..3 {
+            t.note_foreground(Some(true), i);
+        }
+        assert_eq!(t.blocked(3), Some("elevated"));
+        t.note_foreground(None, 4);
+        assert_eq!(t.blocked(5), None);
     }
 
     #[test]

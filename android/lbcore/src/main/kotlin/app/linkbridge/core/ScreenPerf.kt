@@ -213,6 +213,8 @@ object ScreenPerf {
             const val TOUCH_STALE_MS = 3_000L
             /** 순서 뒤바뀜으로 보는 노트북 시각 차이(이보다 더 옛것이면 노트북이 새로 시작한 것). */
             private const val REORDER_MS = 1_000.0
+            /** 노트북이 커서를 숨겼다고 해도, 사용자가 조종했거나 커서가 움직인 뒤 이만큼은 계속 보인다. */
+            const val HIDE_AFTER_MS = 3_000L
         }
 
         class Pos(val x: Int, val y: Int, val shape: Int, val visible: Boolean, val local: Boolean)
@@ -225,6 +227,8 @@ object ScreenPerf {
         private var lx = 0.0; private var ly = 0.0; private var lAt = Long.MIN_VALUE; private var touching = false
         private var lastN = -1L
         private var lastArrival = 0L
+        /** 마지막으로 폰에서 조종했거나 노트북 커서 자리가 바뀐 때. */
+        private var activeAt = Long.MIN_VALUE / 2
 
         private fun at(i: Int) = (head - cnt + i + CAP * 2) % CAP // i=0 가장 오래된 것
 
@@ -232,6 +236,7 @@ object ScreenPerf {
         @Synchronized fun reset() {
             cnt = 0; head = 0; haveRemote = false; lastN = -1L; lastArrival = 0L
             lAt = Long.MIN_VALUE; touching = false; shape = 0; visible = false
+            activeAt = Long.MIN_VALUE / 2
         }
 
         /** 마지막 노트북 커서 소식이 온 때(없으면 0). */
@@ -246,6 +251,8 @@ object ScreenPerf {
             }
             lastN = n
             if (cnt > 0) {
+                val i = at(cnt - 1)
+                if (xs[i] != x.toDouble() || ys[i] != y.toDouble()) activeAt = nowMs
                 val last = ts[at(cnt - 1)]
                 // 시간이 크게 거꾸로 가면(노트북 재시작 등) 처음부터 다시 쌓는다. 조금 거꾸로(순서 뒤바뀜)는 마지막 시각에 붙인다.
                 if (t < last - 1000.0) cnt = 0
@@ -259,10 +266,22 @@ object ScreenPerf {
         }
 
         /** 손가락이 닿거나 움직였다(정규화 좌표). */
-        @Synchronized fun onLocal(x: Int, y: Int, nowMs: Long) { lx = x.toDouble(); ly = y.toDouble(); lAt = nowMs; touching = true }
+        @Synchronized fun onLocal(x: Int, y: Int, nowMs: Long) { lx = x.toDouble(); ly = y.toDouble(); lAt = nowMs; touching = true; activeAt = nowMs }
 
         /** 손가락을 뗐다. */
-        @Synchronized fun onLocalEnd(nowMs: Long) { lAt = nowMs; touching = false }
+        @Synchronized fun onLocalEnd(nowMs: Long) { lAt = nowMs; touching = false; activeAt = nowMs }
+
+        /** 사용자가 폰으로 커서를 움직이거나 눌렀다(상대 이동처럼 자리를 모르는 조작도). */
+        @Synchronized fun onUserInput(nowMs: Long) { activeAt = nowMs }
+
+        /**
+         * 노트북이 숨겼다고 해도 조종하는 동안에는 보인다: 윈도는 터치·글자 입력 뒤 커서를 감추는데, 그대로 따르면 폰에서 커서가 사라진다.
+         * [HIDE_AFTER_MS] 동안 아무 움직임이 없으면 노트북 말을 따른다(동영상이 쉬는 커서를 숨기는 것).
+         */
+        private fun shown(nowMs: Long) = visible || nowMs - activeAt < HIDE_AFTER_MS
+
+        /** 숨기라는 말을 미루고 있으면 숨길 때까지 남은 시간(ms), 아니면 0. */
+        @Synchronized fun hideInMs(nowMs: Long): Long = if (visible || !haveRemote) 0 else (activeAt + HIDE_AFTER_MS - nowMs).coerceAtLeast(0)
 
         /** 도착 시각과 노트북 시각의 차이 중 가장 작은 것(길이 가장 비었을 때의 값). */
         private fun baseLag(): Double { var m = Double.MAX_VALUE; for (i in 0 until cnt) m = min(m, lag[at(i)]); return m }
@@ -285,7 +304,7 @@ object ScreenPerf {
                 val arrived = !touching && haveRemote && cnt > 0 && lastArrival >= lAt && kotlin.math.abs(xs[nl] - lx) < 400 && kotlin.math.abs(ys[nl] - ly) < 400
                 if (!arrived) return Pos(lx.roundToInt(), ly.roundToInt(), if (haveRemote) shape else 0, true, true)
                 // 넘길 때는 가장 새 표본을 그린다: 늦춰 그리면 옛 자리로 되돌아갔다가 다시 온다.
-                return Pos(xs[nl].roundToInt(), ys[nl].roundToInt(), shape, visible, false)
+                return Pos(xs[nl].roundToInt(), ys[nl].roundToInt(), shape, shown(nowMs), false)
             }
             if (!haveRemote || cnt == 0) return null
             val rt = renderT(nowMs)
@@ -313,7 +332,7 @@ object ScreenPerf {
                 val f = if (span > 0.0) ((rt - ts[a]) / span).coerceIn(0.0, 1.0) else 1.0
                 x = xs[a] + (xs[b] - xs[a]) * f; y = ys[a] + (ys[b] - ys[a]) * f
             }
-            return Pos(min(65535.0, max(0.0, x)).roundToInt(), min(65535.0, max(0.0, y)).roundToInt(), shape, visible, false)
+            return Pos(min(65535.0, max(0.0, x)).roundToInt(), min(65535.0, max(0.0, y)).roundToInt(), shape, shown(nowMs), false)
         }
     }
 }

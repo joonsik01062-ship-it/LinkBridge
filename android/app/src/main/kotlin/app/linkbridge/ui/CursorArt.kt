@@ -4,18 +4,31 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import app.linkbridge.core.CursorFit
 
 /**
  * 노트북 커서를 폰 화면 위에 직접 그린다(규격 2.40: 모양은 번호만 받는다). 커서 끝(핫스폿)이 (x, y)에 온다.
- * 흰 바탕 + 검은 테두리라 어떤 화면 위에서도 보인다. [s]는 dp를 픽셀로 바꾼 배율이다.
+ * 모양의 크기를 바꾸면 [CursorFit.reach] 도 같이 고친다. 흰 바탕 + 검은 테두리라 어떤 화면 위에서도 보인다. [s]는 dp를 픽셀로 바꾼 배율이다.
  */
 object CursorArt {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); style = Paint.Style.FILL }
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF000000.toInt(); style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
     private val path = Path()
     private val rect = RectF()
+    /** 바로 앞에 그린 자리(뒤집기가 깜박이지 않게). */
+    private var last: CursorFit.Place? = null
 
-    fun draw(c: Canvas, shape: Int, x: Float, y: Float, s: Float) {
+    /** [w]x[h] 화면 안에 그린다: 끝에 걸리면 뒤집거나 밀어 사라지지 않게 한다([CursorFit]). */
+    fun draw(c: Canvas, shape: Int, x: Float, y: Float, s: Float, w: Float, h: Float) {
+        val p = CursorFit.place(shape, x, y, s, w, h, last).also { last = it }
+        c.save()
+        c.translate(p.x, p.y)
+        c.scale(if (p.flipX) -1f else 1f, if (p.flipY) -1f else 1f)
+        paint(c, shape, 0f, 0f, s)
+        c.restore()
+    }
+
+    private fun paint(c: Canvas, shape: Int, x: Float, y: Float, s: Float) {
         line.strokeWidth = 1.3f * s
         when (shape) {
             1 -> ibeam(c, x, y, s)

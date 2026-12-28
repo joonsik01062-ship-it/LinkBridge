@@ -413,8 +413,8 @@ class LinkSession(
     }
 
     private fun runNormal(): LinkEnd {
+        val startedAt = clock.nowMs() // 보내기 전에 잰다: 상대가 보는 순간부터 시간이 간다
         sendDeviceInfo()
-        val startedAt = clock.nowMs()
         heartbeat.onRx(startedAt)
         while (true) {
             if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)

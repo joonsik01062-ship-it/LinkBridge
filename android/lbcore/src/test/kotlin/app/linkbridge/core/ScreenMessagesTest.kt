@@ -150,5 +150,17 @@ class ScreenMessagesTest {
         assertTrue(y.allow(9100, AirPos(6000, 5000)))
         assertTrue(y.allow(9110, AirPos(6010, 5000)))
     }
-}
 
+    @Test fun fastRelativeMoveIsSplitWithoutLosingAPixel() {
+        fun n(e: Json.Obj, k: String) = (e[k] as Json.Num).text.toInt()
+        for ((dx, dy) in listOf(600 to -600, 599 to 1, -301 to 300, 300 to -300, 7 to -3, 0 to 450)) {
+            val p = ScreenMessages.relParts(dx, dy)
+            assertTrue(p.all { kotlin.math.abs(n(it, "dx")) <= ScreenMessages.REL_EVENT_MAX && kotlin.math.abs(n(it, "dy")) <= ScreenMessages.REL_EVENT_MAX })
+            assertEquals(dx, p.sumOf { n(it, "dx") }); assertEquals(dy, p.sumOf { n(it, "dy") })
+            assertTrue(p.size <= 2)
+        }
+        assertEquals(1, ScreenMessages.relParts(300, 0).size)
+        assertTrue(ScreenMessages.isPointing(ScreenMessages.rel(1, 1)))
+        assertFalse(ScreenMessages.isPointing(Json.Obj(linkedMapOf("k" to Json.Str("key")))))
+    }
+}

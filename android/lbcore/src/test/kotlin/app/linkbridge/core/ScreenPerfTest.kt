@@ -147,8 +147,47 @@ class ScreenPerfTest {
         cp.onRemote(5, 100, 100, 0, true, 0)
         cp.onRemote(4, 9000, 9000, 0, true, 1) // 늦게 온 옛 것
         assertEquals(100, cp.position(1)!!.x)
+        // 조종도 움직임도 없었으면 숨기라는 말을 바로 따른다(동영상이 쉬는 커서를 숨기는 것).
         cp.onRemote(6, 100, 100, 0, false, 100)
         assertFalse(cp.position(100)!!.visible)
+        assertEquals(0L, cp.hideInMs(100))
+        // 옛 메시지의 자리는 '움직였다'로 치지 않는다.
+        cp.onRemote(5, 9000, 9000, 0, false, 101)
+        assertFalse(cp.position(101)!!.visible)
+    }
+
+    @Test fun hiddenIsIgnoredWhileTheUserSteersThenObeyed() {
+        val wait = ScreenPerf.CursorPredictor.HIDE_AFTER_MS
+        val steer = listOf<(ScreenPerf.CursorPredictor, Long) -> Unit>(
+            { c, t -> c.onUserInput(t) }, // 상대 이동
+            { c, t -> c.onLocal(100, 100, t - 5); c.onLocalEnd(t) }, // 손가락·펜
+        )
+        for (go in steer) {
+            val cp = ScreenPerf.CursorPredictor()
+            cp.onRemote(1, 100, 100, 0, false, 1_000)
+            assertFalse(cp.position(1_000)!!.visible)
+            go(cp, 2_000)
+            cp.onRemote(2, 100, 100, 0, false, 2_010)
+            assertTrue(cp.position(2_300)!!.visible)
+            assertTrue(cp.position(2_000 + wait - 1)!!.visible)
+            assertEquals(1L, cp.hideInMs(2_000 + wait - 1))
+            assertFalse(cp.position(2_000 + wait)!!.visible)
+        }
+    }
+
+    @Test fun hiddenIsIgnoredRightAfterTheReportedPositionMoved() {
+        val wait = ScreenPerf.CursorPredictor.HIDE_AFTER_MS
+        val cp = ScreenPerf.CursorPredictor()
+        cp.onRemote(1, 100, 100, 0, false, 1_000)
+        cp.onRemote(2, 200, 100, 0, false, 1_010)
+        assertTrue(cp.position(1_100)!!.visible)
+        // 같은 자리 소식이 되풀이돼도 시간은 다시 세지 않는다.
+        for (i in 0..40L) cp.onRemote(3 + i, 200, 100, 0, false, 1_020 + i * 100)
+        assertFalse(cp.position(1_010 + wait)!!.visible)
+        // 새 세션은 앞 세션의 조종 시각을 물려받지 않는다.
+        cp.onUserInput(9_000); cp.reset()
+        cp.onRemote(1, 5, 5, 0, false, 9_010)
+        assertFalse(cp.position(9_010)!!.visible)
     }
 
     @Test fun inputRttMeasuresFromSentToAckAndSmooths() {

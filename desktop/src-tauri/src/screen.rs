@@ -99,7 +99,9 @@ pub struct OsBackend {
     /// 마지막으로 살펴본 앞 창: (번호, 살핀 때 ms, 관리자 권한인가, 프로그램 이름).
     fg_seen: Mutex<(usize, u64, Option<bool>, String)>,
     /// 앞 창을 다른 스레드에서 알아보는 중인가([`OsBackend::sample_foreground`]).
-    fg_busy: std::sync::atomic::AtomicBool,
+    fg_busy: lb_os::held::BusySlot,
+    /// 영상 없는 세션에서 모니터 영역이 바뀌었나 보는 눈.
+    mon_watch: Mutex<lb_os::held::AreaWatch>,
     /// 이어지는 이동(절대 좌표·상대)이 먹히는지 기다리지 않고 보는 눈.
     moves: Mutex<lb_os::held::MoveWatch>,
     unstick_ms: std::sync::atomic::AtomicU64,
@@ -133,7 +135,8 @@ impl OsBackend {
             input: Mutex::new(lb_os::held::InputTracker::new()),
             fg_checked_ms: std::sync::atomic::AtomicU64::new(0),
             fg_seen: Mutex::new((0, 0, None, String::new())),
-            fg_busy: std::sync::atomic::AtomicBool::new(false),
+            fg_busy: lb_os::held::BusySlot::default(),
+            mon_watch: Mutex::new(lb_os::held::AreaWatch::new()),
             moves: Mutex::new(lb_os::held::MoveWatch::new()),
             video: std::sync::atomic::AtomicBool::new(false),
             unstick_ms: std::sync::atomic::AtomicU64::new(0),
@@ -158,7 +161,15 @@ impl Grabber for WinGrab {
         self.0.grab()
     }
     fn grab_changed(&mut self, timeout_ms: u32) -> GrabResult {
-        match self.0.grab_changed(timeout_ms) {
+        let old = self.0.area();
+        let got = self.0.grab_changed(timeout_ms);
+        // 보는 도중 해상도·회전·도킹이 바뀌었다: 커서·터치 좌표도 그림과 같은 영역으로 맞춘다.
+        if self.0.area() != old {
+            if let Some(b) = BACKEND.get() {
+                b.set_mon(self.0.area());
+            }
+        }
+        match got {
             lb_os::Grab::New(v) => GrabResult::New(v),
             lb_os::Grab::Unchanged => GrabResult::Unchanged,
             lb_os::Grab::Failed => GrabResult::Failed,
@@ -221,15 +232,8 @@ impl Backend for OsBackend {
         lb_os::dpi::make_thread_aware();
         let p = lb_os::probe().ok_or("화면 정보를 읽지 못했어요.")?;
         let cap = lb_os::Capturer::new(p.screen).ok_or("화면 캡처를 시작하지 못했어요.")?;
-        let s = p.screen;
-        if let Ok(mut m) = self.mon.lock() {
-            *m = (s.left, s.top, s.right - s.left, s.bottom - s.top);
-        }
+        self.set_mon(cap.area());
         self.video.store(true, std::sync::atomic::Ordering::Relaxed);
-        CAPTURE_SIZE.store(
-            ((s.right - s.left).max(0) as u64) << 32 | (s.bottom - s.top).max(0) as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
         Ok((Box::new(WinGrab(cap, lb_os::power::boost())), 1))
     }
 
@@ -405,10 +409,10 @@ impl Backend for OsBackend {
                     }
                 }
             }
-            // 폰 [가운데] 버튼: 눌린 입력을 전부 놓고 커서를 주 모니터 가운데로(포인터 상태 초기화).
+            // 폰 [가운데] 버튼: 눌린 입력을 전부 놓고 커서를 보고 있는 모니터 가운데로(포인터 상태 초기화).
             Some("center") => {
                 self.release_all();
-                lb_os::center_cursor();
+                lb_os::center_cursor(mon);
             }
             Some("btn") => {
                 let b = btn(ev);
@@ -524,12 +528,36 @@ fn probe_mon() -> Option<Mon> {
 
 #[cfg(windows)]
 impl OsBackend {
+    /// 찍는 영역을 좌표 셈과 화면 크기 안내에 쓴다.
+    fn set_mon(&self, m: Mon) {
+        if let Ok(mut g) = self.mon.lock() {
+            *g = m;
+        }
+        CAPTURE_SIZE.store(
+            (m.2.max(0) as u64) << 32 | m.3.max(0) as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     /// 조종할 모니터 영역. 모르면(영상 없는 세션 등) 지금 마우스가 있는 모니터로 채운다([`lb_os::held::ensure_mon`]).
     fn ensure_mon(&self) -> Mon {
         let Ok(mut m) = self.mon.lock() else {
             return (0, 0, 0, 0);
         };
-        lb_os::held::ensure_mon(&mut m, probe_mon)
+        let cur = lb_os::held::ensure_mon(&mut m, probe_mon);
+        // 화면 보기는 찍는 쪽이 바뀐 영역을 알려 준다([`Self::set_mon`]). 영상 없는 세션은 여기서 1초에 한 번 본다.
+        if !self.video.load(std::sync::atomic::Ordering::Relaxed) {
+            let now = lb_os::grab::now_ms();
+            if let Some(new) = self
+                .mon_watch
+                .lock()
+                .ok()
+                .and_then(|mut w| w.changed(now, cur, || lb_os::monitor_area(cur)))
+            {
+                *m = new;
+            }
+        }
+        *m
     }
 
     fn left_down(&self) -> bool {
@@ -755,20 +783,23 @@ impl OsBackend {
             .is_none_or(|(at, ..)| now.saturating_sub(*at) >= 2_000);
         if let Some((_, elevated, front)) = known {
             self.note_front(elevated, front);
+        } else if let Ok(mut t) = self.input.lock() {
+            // 아직 모르는 창이다: 앞 창에서 센 '막힘'이 이어지지 않게 끊는다.
+            t.note_foreground(None, now);
         }
-        if old && !self.fg_busy.swap(true, Relaxed) {
+        if let Some(ticket) = old.then(|| self.fg_busy.take(now)).flatten() {
             let spawned = BACKEND.get().cloned().is_some_and(|b| {
                 std::thread::Builder::new()
                     .name("lb-front".into())
                     .spawn(move || {
                         b.look_at_front();
-                        b.fg_busy.store(false, Relaxed);
+                        b.fg_busy.done(ticket);
                     })
                     .is_ok()
             });
             if !spawned {
                 self.look_at_front();
-                self.fg_busy.store(false, Relaxed);
+                self.fg_busy.done(ticket);
             }
         }
     }
@@ -873,6 +904,7 @@ impl Backend for OsBackend {
             &self.input,
             &self.fg_checked_ms,
             &self.fg_busy,
+            &self.mon_watch,
             &self.unstick_ms,
             &self.escape_backoff,
             &self.unstick_backoff,

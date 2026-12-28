@@ -1,6 +1,6 @@
 //! 입력 주입을 **전용 스레드**에서 한다. 전에는 폰 연결 스레드에서 바로 주입해, 주입·앞 창 전환(AttachThreadInput 등)이
 //! 응답 없는 창에 걸리면 입력뿐 아니라 화면·커서·핑까지 전부 멈췄다. 순서는 그대로(한 줄), 놓기(`release_all`)도 같은 줄에 선다.
-use crate::input_gate::plain_move;
+use crate::input_gate::{holds, plain_move};
 use crate::screen_perf::CursorSample;
 use crate::screen_source::{Backend, Grabber, VideoEncoder};
 use serde_json::{json, Value};
@@ -15,6 +15,9 @@ const MAX_PENDING_MOVES: usize = 128;
 /// `release_all` 이 끝나기를 기다리는 한도(앱 종료 직전에도 놓기가 나가게; 주입이 멈춰 있으면 포기).
 const RELEASE_WAIT: Duration = Duration::from_millis(300);
 
+/// 버튼을 누른 채의 이동은 이만큼까지 하나씩 남긴다(펜 획이 직선이 되지 않게). 더 밀리면 마지막 것에 합쳐 늦어지지 않게 한다.
+const MAX_STROKE: usize = 16;
+
 enum Job {
     Inject(Value),
     Begin,
@@ -26,6 +29,8 @@ enum Job {
 struct Queue {
     jobs: VecDeque<Job>,
     closed: bool,
+    /// 줄에 선 것까지 다 넣으면 버튼이 눌려 있는가.
+    held: bool,
 }
 
 #[derive(Default)]
@@ -114,11 +119,18 @@ impl QueuedBackend {
         if q.closed {
             return Err(job);
         }
-        if let (Job::Inject(ev), Some(Job::Inject(last))) = (&job, q.jobs.back_mut()) {
+        let merging = !q.held || q.jobs.len() >= MAX_STROKE;
+        if let (true, Job::Inject(ev), Some(Job::Inject(last))) = (merging, &job, q.jobs.back_mut())
+        {
             if merge(last, ev) {
                 return Ok(());
             }
         }
+        q.held = match &job {
+            Job::Inject(ev) => holds(ev, q.held),
+            Job::Release(_) => false,
+            _ => q.held,
+        };
         self.shared.pending.fetch_add(1, Ordering::SeqCst);
         q.jobs.push_back(job);
         self.shared.wake.notify_one();
@@ -262,6 +274,43 @@ mod tests {
         }
         let log = inner.0.lock().unwrap();
         assert_eq!(log.last(), Some(&999), "마지막 위치는 반드시 간다");
+    }
+
+    #[test]
+    fn a_stroke_keeps_its_points_and_its_exact_end_but_stays_short() {
+        let (open, gate) = channel();
+        let inner = Arc::new(Stuck {
+            gate: Mutex::new(gate),
+            log: Mutex::new(vec![]),
+        });
+        let q = QueuedBackend::new(inner.clone());
+        let jobs = |q: &QueuedBackend| -> Vec<i64> {
+            let g = q.shared.q();
+            g.jobs
+                .iter()
+                .filter_map(|j| match j {
+                    Job::Inject(ev) if ev["a"] == "move" => ev["x"].as_i64(),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mv = |x: i64| q.inject(&json!({"k": "ptr", "a": "move", "x": x, "y": 0}));
+        q.inject(&json!({"k": "hang"}));
+        let end = Instant::now() + Duration::from_secs(5);
+        while !q.shared.q().jobs.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        q.inject(&json!({"k": "ptr", "a": "down", "x": 0, "y": 0}));
+        (1..=10).for_each(mv);
+        assert_eq!(jobs(&q), (1..=10).collect::<Vec<_>>(), "획의 점이 남는다");
+        (11..=500).for_each(mv);
+        let kept = jobs(&q);
+        assert!(kept.len() <= MAX_STROKE && kept.last() == Some(&500));
+        q.inject(&json!({"k": "ptr", "a": "up", "x": 500, "y": 0}));
+        (601..=700).for_each(mv);
+        assert_eq!(jobs(&q).len(), kept.len() + 1, "뗀 뒤에는 새 자리만");
+        assert_eq!(jobs(&q).last(), Some(&700));
+        open.send(()).unwrap();
     }
 
     #[test]

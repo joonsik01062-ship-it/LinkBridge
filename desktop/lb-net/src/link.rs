@@ -819,6 +819,8 @@ struct FrameIo {
     rbuf: Vec<u8>,
     frame_start: Option<Instant>,
     hdr_at: Option<Instant>,
+    /// 폰이 마우스 버튼을 누르고 있는가(이동을 건너뛸지 정한다).
+    btn_held: bool,
     timing: LinkTiming,
     /// DEVICE_INFO 교환 뒤인지(본문 제한이 달라진다).
     authed: bool,
@@ -838,6 +840,7 @@ impl FrameIo {
             rbuf: Vec::new(),
             frame_start: None,
             hdr_at: None,
+            btn_held: false,
             timing,
             authed: false,
             rid_last: None,
@@ -1110,9 +1113,15 @@ impl FrameIo {
 
     /// 멈췄다 풀려 이동 묶음이 밀려 왔으면, 옛 자리를 하나씩 되밟지 않고 **이미 통째로 도착한** 가장 새 이동만 돌려준다.
     /// 바로 뒤가 이동뿐인 묶음일 때만 건너뛴다: 버튼·상대 이동과의 순서와 마지막 자리는 그대로다([`input_gate::supersedes`]).
+    /// 버튼을 누른 채면 건너뛰지 않는다(펜 획이 직선이 되지 않게).
     fn newest_move(&mut self, peer_id: [u8; 16], h: Header, msg: Message) -> (Header, Message) {
         let (mut h, mut msg) = (h, msg);
-        while let Message::Other(MsgType::InputEvent, old) = &msg {
+        if let Message::Other(MsgType::InputEvent, v) = &msg {
+            for ev in v["events"].as_array().into_iter().flatten() {
+                self.btn_held = crate::input_gate::holds(ev, self.btn_held);
+            }
+        }
+        while let (false, Message::Other(MsgType::InputEvent, old)) = (self.btn_held, &msg) {
             let Ok(nh) = Header::decode(&self.rbuf) else {
                 break;
             };

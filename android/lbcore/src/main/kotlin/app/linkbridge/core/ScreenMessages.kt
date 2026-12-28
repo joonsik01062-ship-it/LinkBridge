@@ -56,6 +56,18 @@ object ScreenMessages {
     fun scroll(x: Int, y: Int, dy: Int, dx: Int = 0) = obj("k" to Json.Str("scroll"), "x" to n(x), "y" to n(y), "dx" to n(dx), "dy" to n(dy))
     /** 끌기 첫 이동에서 "길게 누른 뒤 끌기"로 시작하라는 표시(통합 입력). */
     fun pointerHold(x: Int, y: Int) = obj("k" to Json.Str("ptr"), "a" to Json.Str("move"), "x" to n(x), "y" to n(y), "hold" to Json.Bool(true))
+    /** 옛 노트북은 상대 이동 한 이벤트를 한 축 이만큼에서 자른다(한 묶음 합계는 600까지 받는다). */
+    const val REL_EVENT_MAX = 300
+
+    /** 빠른 이동을 [REL_EVENT_MAX] 이하 조각으로 나눈다: 노트북이 다시 더하므로 잘려 사라지지 않는다. */
+    fun relParts(dx: Int, dy: Int): List<Json.Obj> {
+        val k = maxOf(1, (maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy)) + REL_EVENT_MAX - 1) / REL_EVENT_MAX)
+        return (1..k).map { i -> rel(dx * i / k - dx * (i - 1) / k, dy * i / k - dy * (i - 1) / k) }
+    }
+
+    /** 커서를 움직이거나 누르는 조작인가(글자·키는 아니다). */
+    fun isPointing(e: Json.Obj): Boolean = (e["k"] as? Json.Str)?.v in setOf("ptr", "rel", "btn", "click", "scroll", "center")
+
     /** 핸드폰 마우스: 지금 커서에서 (dx, dy) 픽셀만큼 상대 이동. */
     fun rel(dx: Int, dy: Int) = obj("k" to Json.Str("rel"), "dx" to n(dx.coerceIn(-1000, 1000)), "dy" to n(dy.coerceIn(-1000, 1000)))
     /** 위치 없는 버튼: [action]은 down·up·click. */

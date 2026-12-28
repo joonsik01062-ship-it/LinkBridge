@@ -27,31 +27,10 @@ pub fn nal_types(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// 인코더 손잡이. `None`이면 인코더의 처음 값을 그대로 둔다. 윈도우에서 재 보니 버퍼·속도·QP 손잡이를 건드린 설정에서
-/// 비트를 더 쓰고도 그림이 훨씬 나빠졌다(1080p PSNR 37.8 → 17~25dB): 잰 숫자가 좋다고 할 때만 값을 넣는다.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Tune {
-    /// 0(빠름)~100(고움).
-    pub speed: Option<u32>,
-    /// 한 장이 뭉개질 수 있는 한도(0~51, 클수록 뭉갬).
-    pub max_qp: Option<u32>,
-    /// 비트레이트 버퍼(바이트).
-    pub vbv_bytes: Option<u32>,
-    /// 키프레임 사이의 장 수(0이면 인코더가 정한다).
-    pub gop: Option<u32>,
-}
-
-impl Tune {
-    /// 실제로 쓰는 값: 예전에 화질이 좋았던 설정 그대로.
-    pub fn standard(fps: u32) -> Self {
-        Tune {
-            speed: None,
-            max_qp: None,
-            vbv_bytes: None,
-            gop: Some(fps * 10),
-        }
-    }
-}
+/// 키프레임 사이의 장 수. 폰은 필요하면 따로 부탁하므로 드물어야 좋다(큰 장이 길을 막는다). 너무 크게 잡으면 인코더가 비트를 아껴
+/// 화질이 떨어진다(윈도우에서 잰 값, 1080p 30장: 1,800이면 300과 똑같은 44.4dB, 108,000이면 목표의 1/3만 쓰고 42.7dB).
+#[cfg(windows)]
+const GOP: u32 = 1_800;
 
 /// 이 OS에서 H.264 압축이 구현돼 있는가.
 pub const H264_SUPPORTED: bool = cfg!(windows);
@@ -75,8 +54,9 @@ impl H264Encoder {
 
 #[cfg(windows)]
 mod imp {
-    use super::{nal_types, H264Unit, Tune};
+    use super::{nal_types, H264Unit, GOP};
     use std::mem::ManuallyDrop;
+    use windows::core::GUID;
     use windows::core::{Interface, PCWSTR, VARIANT};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{
@@ -145,15 +125,16 @@ mod imp {
     impl H264Encoder {
         /// `width`·`height`는 짝수여야 한다. `bitrate`는 [한 장에 쓸 비트 × `fps`]로 넘긴다([`Self::encode`]의 시각 설명).
         pub fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, String> {
-            Self::with_tune(width, height, fps, bitrate, Tune::standard(fps))
+            Self::with_extra(width, height, fps, bitrate, &[])
         }
 
-        pub fn with_tune(
+        /// `extra`는 보통 설정 뒤에 덧씌울 값(측정할 때만 쓴다).
+        pub(super) fn with_extra(
             width: u32,
             height: u32,
             fps: u32,
             bitrate: u32,
-            tune: Tune,
+            extra: &[(GUID, u32)],
         ) -> Result<Self, String> {
             if width < 64
                 || height < 64
@@ -171,7 +152,7 @@ mod imp {
                         .map_err(|e| err("인코더 만들기", e))?;
                 let api: ICodecAPI = mft.cast().map_err(|e| err("설정 창구", e))?;
                 // 설정은 되는 것만 쓴다(인코더 판마다 없는 항목이 있어 실패는 무시).
-                let set = |k: &windows::core::GUID, v: VARIANT| {
+                let set = |k: &GUID, v: VARIANT| {
                     let _ = api.SetValue(k, &v);
                 };
                 set(&CODECAPI_AVLowLatencyMode, VARIANT::from(true));
@@ -180,21 +161,16 @@ mod imp {
                     VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
                 );
                 set(&CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bitrate));
-                if let Some(v) = tune.vbv_bytes {
-                    set(&CODECAPI_AVEncCommonBufferSize, VARIANT::from(v));
-                }
-                if let Some(v) = tune.speed {
-                    set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(v));
-                }
-                if let Some(v) = tune.max_qp {
-                    set(&CODECAPI_AVEncVideoMaxQP, VARIANT::from(v));
-                }
+                // 버퍼·속도·최대 QP는 일부러 건드리지 않는다. 지연을 줄이려고 버퍼(`AVEncCommonBufferSize`)를 작게 잡으면 장면이 바뀔 때
+                // 그림이 무너져 돌아오지 못한다(1080p PSNR: 그대로 44.4dB, 15장 44.3, 6장 39.8, 3장 33.5dB). 속도 33은 이미 처음 값이고
+                // 50은 +0.2dB에 3ms가 더 들며, 최대 QP 40은 아무것도 바꾸지 않았다. 다시 바꾸려면 `bench_`로 먼저 잰다.
                 set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
-                if let Some(v) = tune.gop {
-                    set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(v));
+                set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(GOP));
+                for (key, v) in extra {
+                    set(key, VARIANT::from(*v));
                 }
 
-                let video = |sub: &windows::core::GUID| -> windows::core::Result<IMFMediaType> {
+                let video = |sub: &GUID| -> windows::core::Result<IMFMediaType> {
                     let t = MFCreateMediaType()?;
                     t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                     t.SetGUID(&MF_MT_SUBTYPE, sub)?;
@@ -465,11 +441,43 @@ mod tests {
 #[cfg(all(test, windows))]
 mod bench {
     use super::imp::{err, pair, Runtime};
-    use super::{H264Encoder, H264Unit, Tune};
+    use super::{H264Encoder, H264Unit};
     use std::mem::ManuallyDrop;
     use std::time::Instant;
+    use windows::core::GUID;
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+
+    /// 견주어 볼 인코더 값. `None`이면 실제로 쓰는 설정 그대로.
+    #[derive(Clone, Copy, Default)]
+    struct Tune {
+        speed: Option<u32>,
+        max_qp: Option<u32>,
+        vbv_bytes: Option<u32>,
+        gop: Option<u32>,
+    }
+
+    impl Tune {
+        fn list(&self) -> Vec<(GUID, u32)> {
+            [
+                (CODECAPI_AVEncCommonQualityVsSpeed, self.speed),
+                (CODECAPI_AVEncVideoMaxQP, self.max_qp),
+                (CODECAPI_AVEncCommonBufferSize, self.vbv_bytes),
+                (CODECAPI_AVEncMPVGOPSize, self.gop),
+            ]
+            .into_iter()
+            .filter_map(|(key, v)| Some((key, v?)))
+            .collect()
+        }
+    }
+
+    /// 예전 설정: 키프레임이 300장마다.
+    const OLD: Tune = Tune {
+        speed: None,
+        max_qp: None,
+        vbv_bytes: None,
+        gop: Some(300),
+    };
 
     /// 60장/초 1초 분량. 이만큼을 되풀이해 넣는다(되풀이하는 곳도 장면 바뀜).
     const CLIP: usize = 60;
@@ -480,8 +488,13 @@ mod bench {
         (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D) >> 16
     }
 
-    fn frames(w: usize, h: usize, px: impl Fn(usize, usize, usize) -> u8) -> Vec<Vec<u8>> {
-        (0..CLIP)
+    fn frames(
+        w: usize,
+        h: usize,
+        range: std::ops::Range<usize>,
+        px: impl Fn(usize, usize, usize) -> u8,
+    ) -> Vec<Vec<u8>> {
+        range
             .map(|i| {
                 let mut f = vec![128u8; w * h * 3 / 2];
                 for (k, p) in f[..w * h].iter_mut().enumerate() {
@@ -547,7 +560,7 @@ mod bench {
 
     /// 실제 화면을 닮은 그림: 왼쪽은 굴러가는 글자, 오른쪽은 영상(배경이 소수점 빠르기로 흐르고, 앞에 다른 물체가 지나가고,
     /// 카메라 잔알갱이가 장마다 다르다), 맨 아래는 안 움직이는 띠. `CUT`번째 장에서 장면이 바뀐다.
-    fn natural(w: usize, h: usize) -> Vec<Vec<u8>> {
+    fn natural(w: usize, h: usize, range: std::ops::Range<usize>) -> Vec<Vec<u8>> {
         let tex = [photo(1), photo(2), photo(3)];
         let pick = |t: &[f32], x: f32, y: f32| {
             let (ix, iy) = (x as usize, y as usize);
@@ -557,7 +570,7 @@ mod bench {
             let down = g(ix, iy + 1) * (1.0 - fx) + g(ix + 1, iy + 1) * fx;
             up * (1.0 - fy) + down * fy
         };
-        frames(w, h, |i, x, y| {
+        frames(w, h, range, |i, x, y| {
             if y >= h - 48 {
                 return if x % 60 < 40 { 70 } else { 40 };
             }
@@ -584,7 +597,7 @@ mod bench {
 
     /// 일부러 어렵게 만든 그림: 점마다 제멋대로인 무늬가 흐른다(움직임을 못 찾으면 바로 티가 난다).
     fn noisy(w: usize, h: usize) -> Vec<Vec<u8>> {
-        frames(w, h, |i, x, y| {
+        frames(w, h, 0..CLIP, |i, x, y| {
             let second = i >= CUT;
             if x < w / 3 {
                 return text(x, y + i * 3 + usize::from(second) * 7_777);
@@ -749,19 +762,32 @@ mod bench {
         }
     }
 
-    fn measure(clip: &[Vec<u8>], w: usize, h: usize, name: &str, c: Case) -> Result<(), String> {
-        let mut enc = H264Encoder::with_tune(w as u32, h as u32, c.fps, c.bits * c.fps, c.tune)?;
+    /// 한 장마다의 PSNR을 돌려준다.
+    fn measure(
+        clip: &[Vec<u8>],
+        w: usize,
+        h: usize,
+        name: &str,
+        c: Case,
+    ) -> Result<Vec<f64>, String> {
+        let mut enc = {
+            let (w, h) = (w as u32, h as u32);
+            H264Encoder::with_extra(w, h, c.fps, c.bits * c.fps, &c.tune.list())?
+        };
         let dec = Decoder::new(w as u32, h as u32)?;
         let (mut ms, mut bits, mut like, mut keys) = (vec![], vec![], vec![], vec![]);
         let (mut empty, mut out, mut shifted) = (0, 0usize, 0);
         let mut look = |d: &[u8]| {
             let n = out * c.step;
             out += 1;
-            let same = psnr(&clip[n % CLIP], d, w, h);
+            let same = psnr(&clip[n % clip.len()], d, w, h);
             // 앞뒤 장과 더 닮았으면 짝을 잘못 지은 것이다(측정기 자체의 검사).
             if out % 9 == 5 {
-                let near = [n + c.step, n + CLIP - c.step];
-                shifted += u32::from(near.iter().any(|k| psnr(&clip[k % CLIP], d, w, h) > same));
+                let near = [n + c.step, n + clip.len() - c.step];
+                shifted += u32::from(
+                    near.iter()
+                        .any(|k| psnr(&clip[k % clip.len()], d, w, h) > same),
+                );
             }
             like.push(same);
         };
@@ -770,9 +796,9 @@ mod bench {
             let key = k == 0 || (c.ask_key > 0 && k == c.ask_key);
             let t = Instant::now();
             let units: Vec<H264Unit> = if c.real_time {
-                enc.encode_at(&clip[n % CLIP], n as i64 * 166_667, key)?
+                enc.encode_at(&clip[n % clip.len()], n as i64 * 166_667, key)?
             } else {
-                enc.encode(&clip[n % CLIP], key)?
+                enc.encode(&clip[n % clip.len()], key)?
             };
             ms.push(t.elapsed().as_secs_f64() * 1e3);
             empty += u32::from(units.is_empty());
@@ -806,7 +832,36 @@ mod bench {
             c.count,
             enc.settings(),
         );
-        Ok(())
+        Ok(like)
+    }
+
+    /// 화질이 다시 무너지지 않게 지키는 시험(평소 시험에서도 돈다): 작은 화면에 실제로 쓰는 설정으로 압축해, 장면이 바뀐 뒤에도 또렷한지 본다.
+    /// 한 점당 비트를 1080p와 같게 줘서 큰 화면에서 무너지던 설정(작은 버퍼)이 여기서도 드러나게 한다.
+    #[test]
+    fn the_picture_stays_sharp_even_after_a_scene_cut() {
+        let (w, h) = (640, 360);
+        let clip = natural(w, h, CUT - 10..CUT + 14);
+        let c = Case {
+            fps: 60,
+            bits: 640 * 360 * 15 / 100,
+            step: 1,
+            real_time: false,
+            tune: Tune::default(),
+            count: clip.len(),
+            ask_key: 0,
+        };
+        let like = measure(&clip, w, h, "지킴이", c).expect("압축하고 풀기");
+        assert_eq!(like.len(), clip.len(), "넣은 만큼 나와야 한다");
+        let avg = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        assert!(avg(&like) > 38.0, "{like:.1?}");
+        assert!(
+            avg(&like[like.len() - 6..]) > 38.0,
+            "장면이 바뀐 뒤: {like:.1?}"
+        );
+        // 작은 버퍼(세 장)가 얼마나 다른지는 알림으로만 남긴다.
+        let mut small = c;
+        small.tune.vbv_bytes = Some(c.bits / 8 * 3);
+        run(&clip, w, h, "지킴이, 버퍼 3장", small);
     }
 
     /// 예전(화질이 좋던) 1080p 설정에서 **한 가지씩만** 바꿔 무엇이 그림을 망치는지 가린다.
@@ -814,13 +869,13 @@ mod bench {
     #[ignore = "측정용"]
     fn bench_1_one_change_at_a_time() {
         let (w, h) = (1920, 1080);
-        let clip = natural(w, h);
+        let clip = natural(w, h, 0..CLIP);
         let old = Case {
             fps: 30,
             bits: 311_040,
             step: 2,
             real_time: true,
-            tune: Tune::standard(30),
+            tune: OLD,
             count: 45,
             ask_key: 0,
         };
@@ -850,7 +905,7 @@ mod bench {
         for v in [33, 50, 70, 100] {
             tuned(&format!("고움 {v}"), &|t| t.speed = Some(v));
         }
-        for v in [30 * 60, 30 * 3600, 0] {
+        for v in [1_800, 108_000, 0] {
             tuned(&format!("키 간격 {v}"), &|t| t.gop = Some(v));
         }
         tuned("최대QP 40", &|t| t.max_qp = Some(40));
@@ -858,7 +913,7 @@ mod bench {
             fps: 60,
             step: 1,
             count: 90,
-            tune: Tune::standard(60),
+            tune: Tune::default(),
             ..old
         };
         for (name, bits) in [("16M", 266_667), ("한 장 311k", 311_040), ("24M", 400_000)] {
@@ -890,13 +945,13 @@ mod bench {
             (1920, 1080, 311_040, 311_040, 414_720, 220_000),
             (2560, 1440, 533_333, 400_000, 533_334, 330_000),
         ] {
-            let clip = natural(w, h);
+            let clip = natural(w, h, 0..CLIP);
             let sixty = Case {
                 fps: 60,
                 bits: at60,
                 step: 1,
                 real_time: false,
-                tune: Tune::standard(60),
+                tune: Tune::default(),
                 count: 90,
                 ask_key: 0,
             };
@@ -910,7 +965,7 @@ mod bench {
                 fps: 30,
                 bits: old,
                 real_time: true,
-                tune: Tune::standard(30),
+                tune: OLD,
                 ..thirty
             };
             run(&clip, w, h, "예전 30장", before);
@@ -929,6 +984,9 @@ mod bench {
                     ..sixty
                 };
                 run(&clip, w, h, "지금 60장 길게", long);
+                let mut often = long;
+                often.tune.gop = Some(600);
+                run(&clip, w, h, "지금 60장 길게, 키 간격 600", often);
                 let clip = noisy(w, h);
                 run(&clip, w, h, "어려운 그림, 예전 30장", before);
                 run(&clip, w, h, "어려운 그림, 지금 60장", sixty);
@@ -942,7 +1000,7 @@ mod bench {
     #[ignore = "측정용"]
     fn bench_3_live_bitrate() {
         let (w, h) = (1920usize, 1080usize);
-        let clip = natural(w, h);
+        let clip = natural(w, h, 0..CLIP);
         let mut enc = H264Encoder::new(w as u32, h as u32, 60, 414_720 * 60).expect("인코더");
         for want in [414_720u32, 220_000, 100_000, 414_720] {
             enc.set_bitrate(want * 60);

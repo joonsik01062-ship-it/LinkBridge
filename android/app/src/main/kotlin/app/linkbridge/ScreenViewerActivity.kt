@@ -492,6 +492,8 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
             dst.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f)
         }
 
+        private val hideCursor = Runnable { postInvalidateOnAnimation() }
+
         override fun onDraw(c: Canvas) {
             if (cw <= 0 || ch <= 0) return
             fit()
@@ -505,9 +507,12 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
                 val p = ScreenViewer.cursor.position(SystemClock.elapsedRealtime())
                 if (p != null && p.visible) {
                     val d = resources.displayMetrics.density
-                    CursorArt.draw(c, p.shape, dst.left + dst.width() * p.x / 65535f, dst.top + dst.height() * p.y / 65535f, d * 0.9f)
+                    CursorArt.draw(c, p.shape, dst.left + dst.width() * p.x / 65535f, dst.top + dst.height() * p.y / 65535f, d * 0.9f, width.toFloat(), height.toFloat())
                     // 손가락을 뗀 뒤 예측을 놓는 때에 한 번 더 그린다.
                     if (p.local) postInvalidateDelayed(ScreenPerf.CursorPredictor.HOLD_MS + 20)
+                    // 노트북은 숨겼다는데 조종 중이라 보여 주고 있다: 그 시간이 끝나면 다시 그려 숨긴다(예약은 하나만).
+                    val left = ScreenViewer.cursor.hideInMs(SystemClock.elapsedRealtime())
+                    if (left > 0) { main.removeCallbacks(hideCursor); main.postDelayed(hideCursor, left + 20) }
                 }
                 // 보간 중이면(표본 사이를 따라가는 동안) 다음 화면 갱신에도 다시 그린다: 표본 도착 때만 그리면 120Hz 표본도 60Hz·끊김으로 보인다.
                 if (ScreenViewer.cursor.animating(SystemClock.elapsedRealtime())) postInvalidateOnAnimation()
@@ -630,7 +635,7 @@ class ScreenViewerActivity : Activity(), ScreenViewer.Listener {
         }
 
         override fun onDetachedFromWindow() {
-            main.removeCallbacks(longPress)
+            main.removeCallbacks(longPress); main.removeCallbacks(hideCursor)
             penSend(pen.cancel()); penTracker.reset()
             super.onDetachedFromWindow()
         }

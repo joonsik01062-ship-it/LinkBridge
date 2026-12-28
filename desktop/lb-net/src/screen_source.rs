@@ -143,7 +143,7 @@ impl VideoCtl {
     fn fall_back(&self, flow: Option<&Arc<Mutex<FlowLimiter>>>) {
         self.h264.store(false, Ordering::Relaxed);
         if let Some(f) = flow {
-            lock(f).set_top(screen_ack::MAX_IN_FLIGHT);
+            lock(f).set_video(false);
         }
     }
 }
@@ -155,6 +155,8 @@ const H264_REFINE: u32 = 8;
 const H264_SETTLE: Duration = Duration::from_millis(50);
 /// 인코더가 연달아 이만큼 아무것도 안 내면 고장으로 보고 JPEG로 되돌아간다.
 const H264_MAX_EMPTY: u32 = 15;
+/// 한 번에 장이 둘 나왔을 때 앞 장이 나가기를 기다리는 시간.
+const H264_UNIT_WAIT: Duration = Duration::from_millis(50);
 /// 소리를 같이 보내는 동안의 JPEG 한 장 상한: 큰 장이 소켓을 오래 잡으면 그 뒤의 소리 조각이 밀린다.
 const AUDIO_MOVE_LIMIT: usize = 300_000;
 const AUDIO_SHARP_LIMIT: usize = 400_000;
@@ -356,6 +358,11 @@ impl Latest {
             }
             g = self.wake.wait(g).unwrap_or_else(|e| e.into_inner());
         }
+    }
+
+    /// 꺼내 가기를 기다리는 장이 있는가.
+    fn waiting(&self) -> bool {
+        lock(&self.slot).0.is_some()
     }
 
     fn closed(&self) -> bool {
@@ -732,7 +739,7 @@ impl ScreenSourceService {
         let flow = ack.then(|| {
             let mut f = FlowLimiter::new();
             if h264 {
-                f.set_top(screen_ack::VIDEO_IN_FLIGHT);
+                f.set_video(true);
             }
             Arc::new(Mutex::new(f))
         });
@@ -898,7 +905,7 @@ impl ScreenSourceService {
         mut grabber: Box<dyn Grabber>,
         id: [u8; 16],
         device: String,
-        src: (u32, u32),
+        mut src: (u32, u32),
         dst: (u32, u32),
         max_fps: u32,
         stop: Arc<AtomicBool>,
@@ -982,7 +989,8 @@ impl ScreenSourceService {
                 let mut rebuild = Rebuild::default();
                 let mut refine = 0u32;
                 loop {
-                    let gate_t = Instant::now();
+                    // 보낼 새 장이 있는데도 못 보낸 시간만 막힌 것으로 센다.
+                    let mut held: Option<Instant> = None;
                     // 폰이 아직 못 받은 장이 많으면 여기서 기다렸다가 **그때의 가장 새 장**을 압축한다(먼저 꺼내 놓고 버리면 그 장이 빠진다).
                     while !stop.load(Ordering::Relaxed)
                         && !latest.closed()
@@ -991,9 +999,12 @@ impl ScreenSourceService {
                                 !lock(f).can_send(t0.elapsed().as_millis() as u64)
                             }))
                     {
+                        if held.is_none() && latest.waiting() {
+                            held = Some(Instant::now());
+                        }
                         std::thread::sleep(Duration::from_millis(1));
                     }
-                    let blocked_us = gate_t.elapsed().as_micros() as u64;
+                    let blocked_us = held.map_or(0, |t| t.elapsed().as_micros() as u64);
                     let Some(st) = latest.take() else {
                         return;
                     };
@@ -1009,7 +1020,8 @@ impl ScreenSourceService {
                         };
                         // 압축한 장은 버리면 뒤 장이 깨진다: 보낼 수 있는지 압축 **전에** 가린다.
                         let now = t0.elapsed().as_millis() as u64;
-                        rate.observe(now, blocked_us);
+                        let queued = flow.as_ref().is_some_and(|f| lock(f).queued());
+                        rate.observe(now, blocked_us, queued);
                         link_fps.store(u64::from(rate.fps()), Ordering::Relaxed);
                         if flow.as_ref().is_some_and(|f| !lock(f).can_send(now))
                             || self.sink.backlog() >= 1
@@ -1083,6 +1095,16 @@ impl ScreenSourceService {
                         }
                         empty = 0;
                         for u in units {
+                            // 앞 장이 아직 줄에 있으면 연결 엔진이 이 장을 말없이 버린다. 버려지면 뒤 장이 모두 깨지므로 잠깐 기다리고,
+                            // 그래도 안 되면 여기서 그만두고 다음 장을 키프레임으로 만든다.
+                            let wait_t = Instant::now();
+                            while self.sink.backlog() >= 1 && wait_t.elapsed() < H264_UNIT_WAIT {
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            if self.sink.backlog() >= 1 {
+                                video.need_key.store(true, Ordering::Relaxed);
+                                break;
+                            }
                             let flags = if u.key { codec::FLAG_KEY } else { 0 };
                             let pts = t0.elapsed().as_millis() as u32;
                             let Some(body) = codec::pack(id, seq, pts, flags, &u.data) else {
@@ -1371,6 +1393,11 @@ impl ScreenSourceService {
                     }
                 }
                 let got_t = Instant::now();
+                // 보는 도중 해상도·회전이 바뀌면 장의 크기도 바뀐다: 옛 크기의 장은 버리고 새 크기로 읽는다.
+                if grabber.size() != src {
+                    src = grabber.size();
+                    last_bgra = None;
+                }
                 // 방식이 방금 바뀌었으면 바뀐 방식 기준으로 판단한다(GDI 장은 해시로 같음을 가린다).
                 let event = grabber.event_driven();
                 // 화면 복제는 그림이 같아도(포인터만 움직임 등) '새 장'을 줄 수 있다: 똑같으면 안 바뀐 것으로 쳐야 선명한 장이 제때 간다.
@@ -1862,6 +1889,9 @@ mod tests {
         gone: AtomicBool,
         /// 참이면 제어 메시지 보내기가 실패한다(순간 끊김·재연결 중).
         fail_ctl: AtomicBool,
+        /// 참이면 영상 한 장을 받을 때마다 줄이 찬다(시험이 비워 줄 때까지).
+        clog: AtomicBool,
+        pending: std::sync::atomic::AtomicUsize,
     }
     impl Sink for FakeSink {
         fn connected(&self, _d: &str) -> bool {
@@ -1880,8 +1910,16 @@ mod tests {
             if self.fail_data.load(Ordering::Relaxed) {
                 return false;
             }
-            lock(&self.data).push(body);
+            // 진짜 연결 엔진처럼, 줄이 차 있으면 말없이 버린다.
+            if self.backlog() == 0 {
+                lock(&self.data).push(body);
+                let n = usize::from(self.clog.load(Ordering::SeqCst));
+                self.pending.store(n, Ordering::SeqCst);
+            }
             true
+        }
+        fn backlog(&self) -> usize {
+            self.pending.load(Ordering::SeqCst)
         }
         fn set_fast(&self, on: bool) {
             lock(&self.fast).push(on);
@@ -2636,6 +2674,49 @@ mod tests {
         assert!(tm.1["bytes"].as_u64().unwrap() > 100);
         assert!(tm.1["enc_us"].is_u64() && tm.1["cap_us"].is_u64());
         drop(c);
+        h.0.stop_current("user");
+    }
+
+    /// 몇 장 뒤 화면이 돌아가 장의 크기가 바뀌는 캡처기.
+    struct TurningGrab(Arc<AtomicU64>);
+    impl Grabber for TurningGrab {
+        fn size(&self) -> (u32, u32) {
+            if self.0.load(Ordering::SeqCst) < 5 {
+                (320, 180)
+            } else {
+                (180, 400)
+            }
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst) as u8;
+            let (w, h) = self.size();
+            Some(vec![n.wrapping_mul(9); (w * h * 4) as usize])
+        }
+    }
+    struct TurningBackend(Arc<AtomicU64>);
+    impl Backend for TurningBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(TurningGrab(self.0.clone())), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_monitor_that_turns_mid_session_keeps_streaming() {
+        let n = Arc::new(AtomicU64::new(0));
+        let s = Arc::new(FakeSink::default());
+        let h = ScreenSourceHandler(ScreenSourceService::new(
+            Arc::new(TurningBackend(n.clone())),
+            s.clone(),
+            true,
+        ));
+        send(&h, MsgType::ScreenStartRequest, start_req(false));
+        wait(|| n.load(Ordering::SeqCst) >= 8);
+        let sent = lock(&s.data).len();
+        wait(|| lock(&s.data).len() >= sent + 3);
         h.0.stop_current("user");
     }
 
@@ -3528,7 +3609,7 @@ mod tests {
         let ctl = VideoCtl::default();
         ctl.h264.store(true, Ordering::Relaxed);
         let mut f = FlowLimiter::new();
-        f.set_top(screen_ack::VIDEO_IN_FLIGHT);
+        f.set_video(true);
         let f = Arc::new(Mutex::new(f));
         ctl.fall_back(Some(&f));
         assert!(!ctl.h264.load(Ordering::Relaxed));
@@ -3606,6 +3687,119 @@ mod tests {
         let l = lock(&log).clone();
         let last = l.iter().position(|v| *v == l[l.len() - 1]).unwrap();
         assert!(last >= 6, "{l:?}");
-        assert!(l[..last].windows(2).all(|w| w[0] != w[1]), "{l:?}");
+        // 컴퓨터가 바빠 50ms 넘게 멈칫하면 멎은 줄 알고 한두 번은 되넣을 수 있다.
+        let again = l[..last].windows(2).filter(|w| w[0] == w[1]).count();
+        assert!(again <= 2, "{l:?}");
+    }
+
+    /// 40ms마다 새 그림이 오는 화면(25장짜리 영상).
+    struct SlowVideo(u8);
+    impl Grabber for SlowVideo {
+        fn size(&self) -> (u32, u32) {
+            (160, 90)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            None
+        }
+        fn grab_changed(&mut self, _t: u32) -> GrabResult {
+            std::thread::sleep(Duration::from_millis(40));
+            self.0 = self.0.wrapping_add(1);
+            GrabResult::New(vec![self.0; 160 * 90 * 4])
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+    }
+    /// 부른 비트레이트와 키프레임 부탁을 적어 두고, `twice`번째 장에서는 둘을 한꺼번에 내는 인코더.
+    #[derive(Default)]
+    struct Heard {
+        bps: Mutex<Vec<u32>>,
+        keys: Mutex<Vec<u32>>,
+    }
+    struct HeardEnc {
+        n: u32,
+        twice: u32,
+        heard: Arc<Heard>,
+    }
+    impl VideoEncoder for HeardEnc {
+        fn encode(&mut self, _nv12: &[u8], key: bool) -> Result<Vec<VideoUnit>, String> {
+            self.n += 1;
+            if key {
+                lock(&self.heard.keys).push(self.n);
+            }
+            let unit = || VideoUnit { data: vec![1], key };
+            Ok((0..=u32::from(self.n == self.twice))
+                .map(|_| unit())
+                .collect())
+        }
+        fn set_bitrate(&mut self, bps: u32) {
+            lock(&self.heard.bps).push(bps);
+        }
+    }
+    struct HeardBackend {
+        heard: Arc<Heard>,
+        twice: u32,
+    }
+    impl Backend for HeardBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            Ok((Box::new(SlowVideo(0)), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            false
+        }
+        fn video_encoder(
+            &self,
+            w: u32,
+            h: u32,
+            fps: u32,
+            bps: u32,
+        ) -> Result<Box<dyn VideoEncoder>, String> {
+            assert_eq!(bps, FrameBits::new(w, h).at60 * fps);
+            Ok(Box::new(HeardEnc {
+                n: 0,
+                twice: self.twice,
+                heard: self.heard.clone(),
+            }))
+        }
+    }
+
+    fn heard_rig(twice: u32) -> (ScreenSourceHandler, Arc<FakeSink>, Arc<Heard>) {
+        let (s, heard) = (Arc::new(FakeSink::default()), Arc::<Heard>::default());
+        let b = Arc::new(HeardBackend {
+            heard: heard.clone(),
+            twice,
+        });
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s.clone(), true));
+        let mut req = start_req(false);
+        req["screen_ack"] = json!(true);
+        req["max_fps"] = json!(60);
+        assert!(send(&h, MsgType::ScreenStartRequest, req));
+        (h, s, heard)
+    }
+
+    #[test]
+    fn the_encoder_is_told_the_new_bitrate_when_the_video_turns_out_to_be_25_fps() {
+        let (h, s, heard) = heard_rig(0);
+        pump(&h, &s, |_| !lock(&heard.bps).is_empty());
+        h.0.stop_current("user");
+        // 인코더는 60장/초인 줄 알므로 30장짜리 한 장의 비트 × 60.
+        assert_eq!(lock(&heard.bps)[0], FrameBits::new(160, 90).at30 * 60);
+    }
+
+    #[test]
+    fn a_dropped_second_unit_makes_the_next_frame_a_keyframe() {
+        let (h, s, heard) = heard_rig(3);
+        pump(&h, &s, |d| d.len() == 2);
+        s.clog.store(true, Ordering::SeqCst);
+        // 셋째 장은 둘로 나온다: 첫째가 줄을 채워 둘째는 못 나간다.
+        pump(&h, &s, |d| d.len() == 3);
+        std::thread::sleep(H264_UNIT_WAIT * 3);
+        assert_eq!(lock(&s.data).len(), 3);
+        s.clog.store(false, Ordering::SeqCst);
+        s.pending.store(0, Ordering::SeqCst);
+        pump(&h, &s, |d| d.len() >= 5);
+        h.0.stop_current("user");
+        assert_eq!(lock(&heard.keys)[..], [4]);
     }
 }

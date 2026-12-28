@@ -112,10 +112,10 @@ mod winfo;
 pub use win::{
     capture_window, center_cursor, clip_rect, clipboard_has_non_text, clipboard_is_protected,
     clipboard_text, cursor_state, escape_blocker, focus_desktop_if_stuck, front_in_use, front_info,
-    front_state, input_context, input_desktop, key_down, key_vk, mouse_button, mouse_move_abs,
-    mouse_move_by, mouse_move_rel, mouse_move_rel_in, mouse_wheel, probe, set_clipboard_png,
-    set_clipboard_text, shell_minimize_all, type_text, under_cursor_info, virtual_desktop,
-    Capturer, CursorState, Grab,
+    front_state, input_context, input_desktop, key_down, key_vk, monitor_area, mouse_button,
+    mouse_move_abs, mouse_move_by, mouse_move_rel, mouse_move_rel_in, mouse_wheel, probe,
+    set_clipboard_png, set_clipboard_text, shell_minimize_all, type_text, under_cursor_info,
+    virtual_desktop, Capturer, CursorState, Grab,
 };
 #[cfg(windows)]
 pub use winfo::{own_integrity, running_security};

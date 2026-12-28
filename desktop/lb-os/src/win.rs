@@ -130,6 +130,31 @@ pub fn probe() -> Option<Probe> {
     }
 }
 
+/// `area` 가운데를 품은(없어졌으면 가장 가까운) 모니터의 **지금** 영역. 창·프로그램은 묻지 않아 가볍다.
+pub fn monitor_area(area: (i32, i32, i32, i32)) -> Option<(i32, i32, i32, i32)> {
+    // 이 스레드가 배율을 모르면 줄어든 크기를 받아 '바뀌었다'고 잘못 안다.
+    crate::dpi::make_thread_aware();
+    let (x, y) = crate::held::center_of(area);
+    let mut mi = MonitorInfo {
+        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+        monitor: WinRect::default(),
+        work: WinRect::default(),
+        flags: 0,
+    };
+    // SAFETY: 값과, cb_size를 채운 지역 구조체의 포인터만 넘긴다.
+    unsafe {
+        let mon = MonitorFromPoint(Point { x, y }, MONITOR_DEFAULTTONEAREST);
+        if mon.is_null() || GetMonitorInfoW(mon, &mut mi) == 0 {
+            return None;
+        }
+    }
+    Some(tuple(rect(mi.monitor)))
+}
+
+fn tuple(r: Rect) -> (i32, i32, i32, i32) {
+    (r.left, r.top, r.right - r.left, r.bottom - r.top)
+}
+
 // ───────────────────────── 커서 모양·위치(화면 지연 줄이기, 규격 2.40) ─────────────────────────
 
 #[repr(C)]
@@ -420,6 +445,8 @@ pub struct Capturer {
     failures: u32,
     /// 새 장 없이 DXGI 를 다시 만든 횟수.
     recreates: u32,
+    /// 보는 도중 모니터 영역(해상도·회전·도킹)이 바뀌었나.
+    area_watch: crate::held::AreaWatch,
 }
 
 // SAFETY: 캡처 스레드 하나에서만 쓴다(감시 스레드가 소유한다).
@@ -430,9 +457,7 @@ pub use crate::dxgi::Grab;
 impl Capturer {
     pub fn new(area: Rect) -> Option<Capturer> {
         let gdi = GdiCapturer::new(area)?;
-        let want_dxgi =
-            std::env::var("LB_CAPTURE").map_or(true, |v| !v.eq_ignore_ascii_case("gdi"));
-        let dxgi = if want_dxgi {
+        let dxgi = if Self::want_dxgi() {
             crate::dxgi::DxgiCapturer::new(area)
         } else {
             None
@@ -446,7 +471,43 @@ impl Capturer {
             stale_hits: 0,
             failures: 0,
             recreates: 0,
+            area_watch: crate::held::AreaWatch::new(),
         })
+    }
+
+    fn want_dxgi() -> bool {
+        std::env::var("LB_CAPTURE").map_or(true, |v| !v.eq_ignore_ascii_case("gdi"))
+    }
+
+    /// 지금 찍는 영역(왼쪽·위·너비·높이).
+    pub fn area(&self) -> (i32, i32, i32, i32) {
+        tuple(self.area)
+    }
+
+    /// 모니터 영역이 바뀌었으면 새 영역으로 다시 연다(DXGI 는 [`Self::recreate_dxgi`] 길 그대로). 못 열면 옛 영역으로 두고 1초 뒤 다시.
+    fn follow_monitor(&mut self) {
+        let (now, cur) = (self.now_ms(), self.area());
+        let Some((l, t, w, h)) = self.area_watch.changed(now, cur, || monitor_area(cur)) else {
+            return;
+        };
+        let area = Rect {
+            left: l,
+            top: t,
+            right: l + w,
+            bottom: t + h,
+        };
+        let Some(gdi) = GdiCapturer::new(area) else {
+            return;
+        };
+        self.gdi = gdi;
+        self.area = area;
+        self.failures = 0;
+        self.recreates = 0;
+        if Self::want_dxgi() {
+            self.recreate_dxgi();
+        }
+        self.watch.reset(now);
+        self.probe.on_new(now);
     }
 
     fn now_ms(&self) -> u64 {
@@ -498,7 +559,9 @@ impl Capturer {
     }
 
     /// 새 화면을 최대 `timeout_ms` 기다려 읽는다. GDI 방식은 기다리지 않고 바로 그 순간의 화면을 `New`로 돌려준다.
+    /// 모니터가 바뀌면 이때부터 장의 크기([`Self::size`])도 바뀐다.
     pub fn grab_changed(&mut self, timeout_ms: u32) -> Grab {
+        self.follow_monitor();
         let Some(d) = self.dxgi.as_mut() else {
             return self.gdi.grab().map_or(Grab::Failed, Grab::New);
         };
@@ -1137,12 +1200,17 @@ pub fn mouse_move_rel_in(dx: i32, dy: i32, area: Option<(i32, i32, i32, i32)>) -
     mouse_move_rel(cx, cy)
 }
 
-/// 커서를 주 모니터 가운데로 옮긴다(폰 [가운데] 버튼).
-pub fn center_cursor() -> bool {
+/// 커서를 조종 중인 모니터(`area`) 가운데로 옮긴다(폰 [가운데] 버튼). 영역을 모르면 주 모니터.
+pub fn center_cursor(area: (i32, i32, i32, i32)) -> bool {
     // SAFETY: 값만 읽고 쓰는 시스템 호출.
     unsafe {
-        let (w, h) = (GetSystemMetrics(0), GetSystemMetrics(1));
-        w > 0 && h > 0 && SetCursorPos(w / 2, h / 2) != 0
+        let area = if area.2 > 0 && area.3 > 0 {
+            area
+        } else {
+            (0, 0, GetSystemMetrics(0), GetSystemMetrics(1))
+        };
+        let (x, y) = crate::held::center_of(area);
+        area.2 > 0 && area.3 > 0 && SetCursorPos(x, y) != 0
     }
 }
 

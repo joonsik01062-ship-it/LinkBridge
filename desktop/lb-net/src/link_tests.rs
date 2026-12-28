@@ -1202,6 +1202,168 @@ fn input_is_served_while_small_messages_wait_for_a_full_socket() {
     }
 }
 
+struct BodyCollect(Mutex<Vec<serde_json::Value>>);
+impl FrameHandler for BodyCollect {
+    fn on_frame(&self, _d: &str, t: MsgType, _f: Flags, _r: u64, m: &Message) -> bool {
+        if let (MsgType::InputEvent, Message::Other(_, v)) = (t, m) {
+            lock(&self.0).push(v.clone());
+        }
+        true
+    }
+}
+
+/// 멈췄다 풀려 한꺼번에 온 이동은 옛 자리를 되밟지 않고 가장 새 자리로 바로 간다. 버튼·상대 이동과의 순서와 묶음 번호는 그대로다.
+/// 평소 읽는 길과, 큰 영상 장을 쓰느라 막힌 동안 읽는 길 둘 다 본다.
+#[test]
+fn a_burst_of_old_moves_jumps_to_the_newest_but_never_past_a_button() {
+    use serde_json::json;
+    for writing in [false, true] {
+        let env = env();
+        let phone = Phone::new();
+        phone.register(&env.store, 1);
+        let h = Arc::new(BodyCollect(Mutex::new(vec![])));
+        env.engine.set_handler(Some(h.clone()));
+        env.engine.set_fast_poll(true);
+        let mut w = connected(&env, &phone);
+        if writing {
+            env.engine
+                .send_data(&phone.id_str, MsgType::ScreenData, vec![1u8; 1_000_000])
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let mv = |x: u64| json!({"k":"ptr","a":"move","x":x,"y":0});
+        let mut evs: Vec<serde_json::Value> = (1..=15).map(mv).collect();
+        evs.push(json!({"k":"btn","b":"l","a":"down"}));
+        evs.extend((17..=20).map(mv)); // 누른 채: 획의 점이라 모두 간다
+        evs.push(json!({"k":"btn","b":"l","a":"up"}));
+        evs.extend((22..=24).map(mv));
+        evs.push(json!({"k":"rel","dx":5,"dy":5}));
+        evs.extend((26..=30).map(mv));
+        // 암호화 한 덩어리로 보내 노트북이 한 번에 읽게 한다.
+        let mut burst = Vec::new();
+        for (i, ev) in evs.iter().enumerate() {
+            w.rid += 1;
+            let m = Message::Other(
+                MsgType::InputEvent,
+                json!({"session_id": "s", "seq": i + 1, "events": [ev]}),
+            );
+            let body = m.encode().unwrap();
+            let f = encode_frame(
+                MsgType::InputEvent,
+                Flags::control(),
+                w.sender,
+                w.rid,
+                &body,
+            );
+            burst.extend(f.unwrap());
+        }
+        assert!(burst.len() < 16 * 1024);
+        w.send_raw(&burst);
+        let end = Instant::now() + Duration::from_secs(8);
+        while lock(&h.0).last().is_none_or(|v| v["seq"] != 30) {
+            assert!(Instant::now() < end, "마지막 자리가 안 왔다");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let got: Vec<u64> = lock(&h.0)
+            .iter()
+            .map(|v| v["seq"].as_u64().unwrap())
+            .collect();
+        let want = [15, 16, 17, 18, 19, 20, 21, 24, 25, 30];
+        assert_eq!(got, want, "쓰는 중={writing}");
+        if writing {
+            assert_eq!(w.recv_data(15).unwrap().1.len(), 1_000_000);
+        }
+        // 건너뛴 뒤에도 번호 검사가 어긋나지 않는다.
+        w.send(
+            MsgType::InputEvent,
+            &Message::Other(
+                MsgType::InputEvent,
+                json!({"session_id": "s", "seq": 31, "events": [mv(31)]}),
+            ),
+        );
+        while lock(&h.0).len() < want.len() + 1 {
+            assert!(Instant::now() < end + Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn the_waiting_cursor_is_replaced_and_keeps_ack_and_blocked() {
+    use serde_json::json;
+    let (tx, rx) = mpsc::channel::<Cmd>();
+    let tx = CmdTx {
+        tx,
+        waker: None,
+        cursor: CursorSlot::default(),
+    };
+    let cur = |sid: &str, n: u64| json!({"session_id": sid, "n": n});
+    let mut a = cur("s", 1);
+    a["ia"] = json!(7);
+    a["blocked"] = json!("elevated");
+    tx.send_cursor(a).unwrap();
+    for n in 2..500 {
+        tx.send_cursor(cur("s", n)).unwrap();
+    }
+    let mut z = cur("s", 500);
+    z["ia"] = json!(9);
+    tx.send_cursor(z).unwrap();
+    // 다른 세션 것은 섞지 않고 뒤에 줄 선다.
+    tx.send_cursor(cur("t", 1)).unwrap();
+    let Ok(Cmd::Cursor(slot)) = rx.try_recv() else {
+        panic!("커서 자리가 먼저여야 한다");
+    };
+    let v = lock(&slot).take().unwrap();
+    assert_eq!(
+        v,
+        json!({"session_id": "s", "n": 500, "ia": 9, "blocked": "elevated"})
+    );
+    let Ok(Cmd::Send(MsgType::ScreenCursor, Message::Other(_, v))) = rx.try_recv() else {
+        panic!("다른 세션의 커서");
+    };
+    assert_eq!(v["session_id"], "t");
+    assert!(rx.try_recv().is_err(), "줄이 쌓이지 않는다");
+    // 나간 뒤에는 다시 줄을 선다.
+    tx.send_cursor(cur("t", 2)).unwrap();
+    assert!(matches!(rx.try_recv(), Ok(Cmd::Cursor(_))));
+    drop(rx);
+    lock(&tx.cursor).take();
+    assert!(tx.send_cursor(cur("t", 3)).is_err());
+    assert!(lock(&tx.cursor).is_none(), "끊긴 뒤 자리에 남지 않는다");
+}
+
+/// 큰 영상 장을 쓰는 동안 온 커서 수백 개는 풀린 뒤 가장 새 것 하나로 나간다.
+#[test]
+fn cursors_do_not_pile_up_behind_a_slow_video_frame() {
+    let env = env();
+    let phone = Phone::new();
+    phone.register(&env.store, 1);
+    env.engine.set_fast_poll(true);
+    let mut w = connected(&env, &phone);
+    env.engine
+        .send_data(&phone.id_str, MsgType::ScreenData, vec![1u8; 1_000_000])
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for n in 1..=300u64 {
+        let mut v = serde_json::json!({"session_id": "s", "n": n});
+        if n == 10 {
+            v["ia"] = serde_json::json!(42);
+        }
+        let m = Message::Other(MsgType::ScreenCursor, v);
+        env.engine
+            .send(&phone.id_str, MsgType::ScreenCursor, m)
+            .unwrap();
+    }
+    w.recv_data(15).unwrap();
+    let (_, m) = w
+        .recv_until(5, |m| matches!(m, Message::Other(MsgType::ScreenCursor, _)))
+        .unwrap();
+    let Message::Other(_, v) = m else {
+        unreachable!()
+    };
+    assert_eq!((v["n"].as_u64(), v["ia"].as_u64()), (Some(300), Some(42)));
+}
+
 /// 노트북이 폰으로 보내는 제어 메시지(통합 입력)는 읽기 대기 조각(100ms)에 묶이지 않는다. 빠른 읽기를 끄고 있어도
 /// 초인종(`Waker`)이 대기를 바로 끝내므로 두 경우 모두 곧바로 나가야 한다(조각에 묶이면 가운데 값이 50ms쯤 된다).
 #[test]

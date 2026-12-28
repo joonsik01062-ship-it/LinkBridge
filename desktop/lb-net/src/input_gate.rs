@@ -73,6 +73,16 @@ pub fn plain_move(ev: &Value) -> bool {
     ev["k"] == "ptr" && ev["a"] == "move" && ev.get("hold").is_none()
 }
 
+/// 이 이벤트 뒤에 마우스 버튼이 눌려 있나. 누른 채의 이동은 획(펜 그림·끌기)이라 중간 자리를 건너뛰면 곡선이 직선이 된다.
+pub fn holds(ev: &Value, held: bool) -> bool {
+    match (ev["k"].as_str(), ev["a"].as_str()) {
+        (Some("ptr" | "btn"), Some("down")) => true,
+        (Some("ptr"), Some("up")) | (Some("btn"), Some("up" | "click")) => false,
+        (Some("click" | "center"), _) => false,
+        _ => held,
+    }
+}
+
 /// 조작 묶음의 본문 `new` 가 바로 앞 묶음 `old` 를 대신해도 되는가: 둘 다 같은 세션의 이동뿐이고 번호가 뒤일 때만.
 /// 넣었다는 알림(`ia`)은 '이 번호까지'라는 뜻이라 새 번호 하나가 건너뛴 것까지 알린다.
 pub fn supersedes(new: &Value, old: &Value) -> bool {
@@ -333,6 +343,26 @@ mod tests {
         );
         // 터무니없이 큰 값은 여전히 자른다.
         assert_eq!(coalesce_rel(&[rel(90_000, -90_000)]), [rel(600, -600)]);
+    }
+
+    #[test]
+    fn a_button_is_held_from_down_to_up() {
+        let mut held = false;
+        for (ev, want) in [
+            (json!({"k":"ptr","a":"move"}), false),
+            (json!({"k":"ptr","a":"down"}), true),
+            (json!({"k":"ptr","a":"move"}), true),
+            (json!({"k":"key","a":"up"}), true),
+            (json!({"k":"ptr","a":"up"}), false),
+            (json!({"k":"btn","a":"down"}), true),
+            (rel(1, 1), true),
+            (json!({"k":"btn","a":"up"}), false),
+            (json!({"k":"btn","a":"down"}), true),
+            (json!({"k":"click"}), false),
+        ] {
+            held = holds(&ev, held);
+            assert_eq!(held, want, "{ev}");
+        }
     }
 
     #[test]

@@ -404,10 +404,10 @@ object ScreenViewer {
     private fun isRel(e: Json.Obj) = (e["k"] as? Json.Str)?.v == "rel"
     private fun num(e: Json.Obj, k: String) = ((e[k] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0).toInt()
 
-    /** 전송 스레드에서: 모인 이동을 꺼낸다(없으면 null). */
-    private fun takeRel(): Json.Obj? {
-        val d = synchronized(relLock) { relQueued = false; rel.take(android.os.SystemClock.uptimeMillis()) } ?: return null
-        return ScreenMessages.rel(d.first, d.second)
+    /** 전송 스레드에서: 모인 이동을 꺼낸다(없으면 빈 목록). */
+    private fun takeRel(): List<Json.Obj> {
+        val d = synchronized(relLock) { relQueued = false; rel.take(android.os.SystemClock.uptimeMillis()) } ?: return emptyList()
+        return ScreenMessages.relParts(d.first, d.second)
     }
 
     private fun sendNow(sid: String, dev: String, events: List<Json.Obj>) {
@@ -443,13 +443,14 @@ object ScreenViewer {
         val dev = deviceId ?: return
         if (!accepted || !controlGranted || events.isEmpty()) return
         if (inputHeld && !app.linkbridge.AppVisibility.visible && events.any { (it["a"] as? Json.Str)?.v != "up" }) return
+        if (events.any { ScreenMessages.isPointing(it) }) cursor.onUserInput(SystemClock.elapsedRealtime())
         if (events.all { isRel(it) }) {
             val now = android.os.SystemClock.uptimeMillis()
             val schedule = synchronized(relLock) {
                 for (e in events) rel.add(now, num(e, "dx"), num(e, "dy"))
                 if (relQueued) false else { relQueued = true; true }
             }
-            if (schedule) io.execute { takeRel()?.let { sendNow(sid, dev, listOf(it)) } }
+            if (schedule) io.execute { sendNow(sid, dev, takeRel()) }
             return
         }
         if (events.size == 1 && isPtrMove(events[0])) {
@@ -465,6 +466,6 @@ object ScreenViewer {
         // 모인 위치는 부른 자리에서 꺼낸다: 뒤에 오는 새 위치가 이 누름보다 앞서 나가지 않게.
         val pending = ptrLatest.flush(SystemClock.uptimeMillis())
         val pm = if (events.any { isPtr(it) }) null else pending
-        io.execute { sendNow(sid, dev, listOfNotNull(takeRel(), pm) + events) }
+        io.execute { sendNow(sid, dev, takeRel() + listOfNotNull(pm) + events) }
     }
 }
