@@ -27,6 +27,8 @@ pub struct UiItem {
     pub role: UiRole,
     pub rect: crate::Rect,
     pub visible: bool,
+    /// 흐리게 표시되어 누를 수 없으면 거짓.
+    pub enabled: bool,
 }
 
 /// 하라고 한 일이 어떻게 됐나.
@@ -46,6 +48,73 @@ pub enum UiFocus {
     Edit,
     Other,
     Unknown,
+}
+
+/// 커서가 있는 곳.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiPlace {
+    /// 웹 페이지(문서) 안.
+    Page,
+    /// 문서 밖: 브라우저라면 주소창·찾기 칸 같은 도구 모음.
+    Bar,
+    /// 프로그램 안의 명령 창(터미널)이나 개발자 도구.
+    Terminal,
+    /// 코드 편집기의 코드 칸.
+    Code,
+    Unknown,
+}
+
+/// 커서 자리의 이름표로 어떤 곳인지 가른다. `up`은 자신부터 바깥으로 (종류 이름+번호, 문서면 그 제목).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn place_of(name: &str, up: &[(String, Option<String>)]) -> UiPlace {
+    let (mut term, mut page) = (false, false);
+    for (tag, doc) in up {
+        let t = tag.to_lowercase();
+        term |= [
+            "xterm",
+            "termcontrol",
+            "terminal-",
+            "repl-input",
+            "webconsole",
+        ]
+        .iter()
+        .any(|x| t.contains(x));
+        if let Some(d) = doc {
+            page = true;
+            term |= d.starts_with("DevTools") || d.starts_with("개발자 도구");
+        }
+    }
+    let own = up.first().map(|x| x.0.to_lowercase()).unwrap_or_default();
+    let n = name.to_lowercase();
+    let code = ["inputarea", "native-edit-context", "wpftextview"]
+        .iter()
+        .any(|x| own.contains(x));
+    if term {
+        UiPlace::Terminal
+    } else if code
+        && [
+            "terminal",
+            "터미널",
+            "debug",
+            "디버그",
+            "repl",
+            "console",
+            "콘솔",
+        ]
+        .iter()
+        .any(|x| n.contains(x))
+    {
+        // 편집기와 같은 부품으로 만든 명령 칸, 또는 이름만으로는 가를 수 없는 파일.
+        UiPlace::Unknown
+    } else if code {
+        UiPlace::Code
+    } else if up.is_empty() {
+        UiPlace::Unknown
+    } else if page {
+        UiPlace::Page
+    } else {
+        UiPlace::Bar
+    }
 }
 
 /// 앞 창에 손대도 되는가.
@@ -90,6 +159,11 @@ pub(crate) fn exe_of_id(id: &str) -> String {
     let tail = id.rsplit(['\\', '/']).next().unwrap_or("").to_lowercase();
     if tail.ends_with(".exe") {
         tail
+    } else if let Some(x) = tail
+        .strip_prefix("microsoft.office.")
+        .and_then(|t| t.split(".exe.").next().filter(|x| x.len() < t.len()))
+    {
+        format!("{x}.exe") // Microsoft.Office.WINWORD.EXE.15
     } else if tail == "microsoft.windows.explorer" {
         "explorer.exe".into()
     } else {
@@ -102,10 +176,13 @@ pub use crate::voice_shell::{apps, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
     brightness, chord, front_gate, front_window, grab_desktop, media_playing, monitor_count,
-    network, power_abort, power_off, set_brightness, set_volume, sleep_now, volume, wheel_on,
+    network, owned_by, power_abort, power_off, set_brightness, set_volume, sleep_now, volume,
+    wheel_on, window_class,
 };
 #[cfg(windows)]
-pub use crate::voice_uia::{ui_focus, ui_items, ui_page_links, ui_press, ui_tabs, ui_text};
+pub use crate::voice_uia::{
+    ui_focus, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs, ui_text,
+};
 
 #[cfg(not(windows))]
 pub use stub::*;
@@ -191,6 +268,19 @@ mod stub {
     pub fn ui_focus() -> UiFocus {
         UiFocus::Unknown
     }
+    /// 마지막 목록의 하나가 웹 페이지 본문 안에 있나.
+    pub fn ui_in_page(_key: u64) -> bool {
+        false
+    }
+    pub fn ui_place() -> UiPlace {
+        UiPlace::Unknown
+    }
+    pub fn owned_by(_win: u64, _parent: u64) -> bool {
+        false
+    }
+    pub fn window_class(_id: u64) -> String {
+        String::new()
+    }
     /// 창의 글 칸에 적힌 글(시험용).
     pub fn ui_text(_win: u64) -> Option<String> {
         None
@@ -219,5 +309,53 @@ mod tests {
         assert_eq!(exe_of_id("{6D80-..}\\Foo\\Notepad++.EXE"), "notepad++.exe");
         assert_eq!(exe_of_id("Microsoft.Windows.Explorer"), "explorer.exe");
         assert_eq!(exe_of_id("Chrome"), "");
+        assert_eq!(exe_of_id("Microsoft.Office.WINWORD.EXE.15"), "winword.exe");
+    }
+
+    #[test]
+    fn places_are_told_apart_by_tags_not_by_page_titles() {
+        let up = |v: &[(&str, Option<&str>)]| -> Vec<(String, Option<String>)> {
+            v.iter()
+                .map(|(t, d)| (t.to_string(), d.map(str::to_string)))
+                .collect()
+        };
+        let p = |n: &str, v: &[(&str, Option<&str>)]| place_of(n, &up(v));
+        assert_eq!(
+            p("검색", &[("gLFyf", None), ("", Some("Google"))]),
+            UiPlace::Page
+        );
+        assert_eq!(
+            p(
+                "주소창",
+                &[("OmniboxViewViews", None), ("ToolbarView", None)]
+            ),
+            UiPlace::Bar
+        );
+        assert_eq!(p("", &[]), UiPlace::Unknown);
+        let vs = ("", Some("main.py - Visual Studio Code"));
+        assert_eq!(
+            p("터미널 1, bash", &[("xterm-helper-textarea", None), vs]),
+            UiPlace::Terminal
+        );
+        assert_eq!(
+            p(
+                "main.py, 편집기 그룹 1",
+                &[("inputarea monaco-mouse-cursor-text", None), vs]
+            ),
+            UiPlace::Code
+        );
+        assert_eq!(
+            p("Debug Console", &[("inputarea", None), vs]),
+            UiPlace::Unknown
+        );
+        assert_eq!(
+            p("", &[("cm-content", None), ("", Some("DevTools - a.com/"))]),
+            UiPlace::Terminal
+        );
+        // 제목에 '터미널'이 든 보통 페이지.
+        assert_eq!(
+            p("", &[("q", None), ("", Some("고속버스 터미널"))]),
+            UiPlace::Page
+        );
     }
 }

@@ -4,7 +4,7 @@ use lb_net::tab_bridge::TabBridge;
 use lb_net::voice::{VoiceHandler, VoiceService};
 use lb_net::voice_real::RealOs;
 use std::sync::Arc;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::PairApp;
 
@@ -13,10 +13,18 @@ pub fn new_service(
     enabled: bool,
     bridge: Option<TabBridge>,
 ) -> Arc<VoiceService> {
+    let h = handle.clone();
+    // 연결이 끊기면(짝 해제 포함) 하던 것과 예약된 끄기를 멈춘다.
+    let linked = move |id: &str| {
+        h.try_state::<PairApp>()
+            .and_then(|p| p.link.engine())
+            .is_some_and(|e| e.is_connected(id))
+    };
     VoiceService::new(
         Arc::new(RealOs::new(bridge)),
         Arc::new(crate::screen::EngineSink(handle)),
         enabled,
+        Box::new(linked),
     )
 }
 

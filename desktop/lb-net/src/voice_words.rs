@@ -778,6 +778,82 @@ pub fn pick<S: AsRef<str>>(query: &str, names: &[S]) -> Pick {
     }
 }
 
+/// 단추 고르기: [`pick`]과 같되 뜻이 거꾸로인 것("저장" ↔ "저장 안 함", "구독" ↔ "구독 취소")은 아예 빼고 고른다.
+pub fn pick_button<S: AsRef<str>>(query: &str, names: &[S]) -> Pick {
+    let want = polarity(query);
+    let q = norm(query);
+    let all = also_known(query);
+    let left: Vec<usize> = (0..names.len())
+        .filter(|i| {
+            let n = names[*i].as_ref();
+            norm(n) == q
+                || (polarity(n) == want
+                    && !all.iter().any(|q| turned(q, n))
+                    && !turned(&norm(n), query))
+        })
+        .collect();
+    let kept: Vec<&str> = left.iter().map(|i| names[*i].as_ref()).collect();
+    match pick(query, &kept) {
+        Pick::One(i) => Pick::One(left[i]),
+        Pick::Many(v) => Pick::Many(v.into_iter().map(|i| left[i]).collect()),
+        Pick::None => Pick::None,
+    }
+}
+
+/// (안 한다는 말이 있나, 되돌린다는 말이 있나).
+fn polarity(s: &str) -> (bool, bool) {
+    let low = s.to_lowercase().replace('\u{2019}', "'");
+    let words: Vec<&str> = low
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let tight = norm(s);
+    let not = words.iter().any(|w| {
+        matches!(
+            *w,
+            "안" | "못" | "not" | "never" | "don't" | "dont" | "without" | "deny" | "refuse"
+        )
+    }) || (words.first() == Some(&"no"))
+        || [
+            "않",
+            "안함",
+            "안해",
+            "하지마",
+            "하지말",
+            "금지",
+            "거부",
+            "거절",
+            "아니요",
+            "아니오",
+            "비허용",
+        ]
+        .iter()
+        .any(|x| tight.contains(x));
+    let undo = ["취소", "해제", "해지", "철회", "비활성"]
+        .iter()
+        .any(|x| tight.contains(x))
+        || words.iter().any(|w| {
+            matches!(
+                *w,
+                "cancel" | "undo" | "remove" | "disable" | "turn off" | "off"
+            )
+        });
+    (not, undo)
+}
+
+/// `name`의 어떤 낱말이 `q` 앞에 반대말 머리(un-, dis-, 비, 미, 불)를 붙인 것인가.
+fn turned(q: &str, name: &str) -> bool {
+    q.chars().count() >= 2
+        && name
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| {
+                ["un", "dis", "de", "비", "미", "불"]
+                    .iter()
+                    .any(|p| w.strip_prefix(p).is_some_and(|x| x.starts_with(q)))
+            })
+}
+
 fn score(q: &str, all: &[String], n: &str) -> u8 {
     // 한 글자는 어디에나 들어 있어서 꼭 맞을 때만 본다.
     let long = |x: &str| x.chars().count() >= 2;
@@ -800,6 +876,11 @@ fn score(q: &str, all: &[String], n: &str) -> u8 {
 
 /// 한글을 자모로 풀어 조금(대략 넷 중 하나까지) 다르면 비슷하다고 본다.
 fn close(a: &str, b: &str) -> bool {
+    // "1번"과 "2번"은 비슷한 것이 아니다.
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    if digits(a) != digits(b) {
+        return false;
+    }
     let (a, b) = (jamo(a), jamo(b));
     let n = a.len().max(b.len());
     if a.len().min(b.len()) < 4 || a.len().abs_diff(b.len()) > n / 4 {
@@ -906,6 +987,31 @@ mod tests {
         assert_eq!(place_named("블루투스 설정"), Some("ms-settings:bluetooth"));
         assert_eq!(place_named("다운로드 폴더"), Some("shell:Downloads"));
         assert_eq!(place_named("화면 설정"), Some("ms-settings:display"));
+    }
+
+    #[test]
+    fn buttons_never_gain_or_lose_a_negation() {
+        let one = |q: &str, n: &[&str]| match pick_button(q, n) {
+            Pick::One(i) => Some(i),
+            _ => None,
+        };
+        assert_eq!(one("저장", &["저장 안 함", "취소"]), None);
+        assert_eq!(one("저장", &["저장 안 함", "저장(S)"]), Some(1));
+        assert_eq!(one("저장 안 함", &["저장", "저장 안 함(N)"]), Some(1));
+        assert_eq!(one("저장 안 함", &["저장"]), None);
+        assert_eq!(one("저장 안 함", &["Save", "Don\u{2019}t Save"]), Some(1));
+        assert_eq!(one("저장", &["Don't save"]), None);
+        assert_eq!(one("동의", &["동의하지 않음"]), None);
+        assert_eq!(one("동의", &["비동의"]), None);
+        assert_eq!(one("허용", &["허용 안 함", "허용"]), Some(1));
+        assert_eq!(one("구독", &["구독 취소"]), None);
+        assert_eq!(one("구독", &["Unsubscribe"]), None);
+        assert_eq!(one("subscribe", &["Unsubscribe"]), None);
+        assert_eq!(one("취소", &["확인", "취소"]), Some(1));
+        assert_eq!(one("취소", &["Cancel"]), Some(0));
+        assert_eq!(one("아니요", &["예", "No"]), Some(1));
+        assert_eq!(one("안내", &["안내 데스크"]), Some(0));
+        assert_eq!(one("버튼 1", &["버튼 2"]), None);
     }
 
     /// 폰이 정리해서 보내는 이름(`VoiceWords.kt`)을 노트북도 안다.

@@ -1,7 +1,7 @@
 //! 말로 조작의 진짜 노트북([`VoiceOs`]): `lb-os`의 함수를 이어 줄 뿐이다. Windows가 아니면 `supported()`가 거짓이다.
 use crate::snap::encode_png;
 use crate::tab_bridge::TabBridge;
-use crate::voice::{Acted, App, Arrange, Focus, Gate, Item, Media, VoiceOs, Win};
+use crate::voice::{Acted, App, Arrange, Focus, Gate, Item, Media, Place, VoiceOs, Win};
 use lb_os::voice_os as os;
 use lb_os::Rect;
 use serde_json::{json, Value};
@@ -39,6 +39,7 @@ fn items(v: Vec<os::UiItem>) -> Vec<Item> {
             role: i.role,
             rect: (i.rect.left, i.rect.top, i.rect.right, i.rect.bottom),
             visible: i.visible,
+            enabled: i.enabled,
         })
         .collect()
 }
@@ -211,6 +212,18 @@ impl VoiceOs for RealOs {
     fn focus(&self) -> Focus {
         os::ui_focus()
     }
+    fn in_page(&self, key: u64) -> bool {
+        os::ui_in_page(key)
+    }
+    fn place(&self) -> Place {
+        os::ui_place()
+    }
+    fn class(&self, id: u64) -> String {
+        os::window_class(id)
+    }
+    fn belongs(&self, id: u64, parent: u64) -> bool {
+        os::owned_by(id, parent)
+    }
     fn chord(&self, keys: &[u16]) -> bool {
         os::chord(keys)
     }
@@ -266,7 +279,9 @@ impl VoiceOs for RealOs {
         let dir = os::pictures_dir()?.join("Screenshots");
         let (w, h, px) = os::grab_desktop()?;
         let rgb: Vec<u8> = px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(w as usize * h as usize)
             .flat_map(|p| [p[2], p[1], p[0]])
             .collect();

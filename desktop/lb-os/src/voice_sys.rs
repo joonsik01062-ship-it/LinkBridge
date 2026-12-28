@@ -8,7 +8,9 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Sessions,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
-use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, LUID, POINT};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, HWND, LUID, POINT,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::Networking::NetworkListManager::{
@@ -40,8 +42,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC_EX, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetCursorPos, GetForegroundWindow, PostMessageW, SetCursorPos, WindowFromPoint,
-    GA_ROOT, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND,
+    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, PostMessageW,
+    SetCursorPos, WindowFromPoint, GA_ROOT, GW_OWNER, HWND_BROADCAST, SC_MONITORPOWER,
+    WM_SYSCOMMAND,
 };
 
 fn com() {
@@ -52,6 +55,38 @@ fn com() {
 }
 
 // ── 앞 창 ──
+
+/// 윈도우 보안(백신 설정)과 윈도우 비밀번호를 묻는 창.
+fn guards(f: &crate::selfdiag::Front) -> bool {
+    let exe = f.exe.as_deref().unwrap_or_default().to_ascii_lowercase();
+    matches!(
+        exe.as_str(),
+        "sechealthui.exe" | "securityhealthhost.exe" | "credentialuibroker.exe"
+    ) || (exe == "applicationframehost.exe"
+        && ["Windows 보안", "Windows Security"].contains(&f.title.trim()))
+}
+
+/// `win`이 `parent`가 띄운(소유한) 창인가. 대화 상자 위의 대화 상자까지 본다.
+pub fn owned_by(win: u64, parent: u64) -> bool {
+    let mut h = HWND(win as usize as *mut core::ffi::c_void);
+    for _ in 0..8 {
+        // SAFETY: 창 번호 값만 넘긴다. 주인이 없으면 오류를 돌려준다.
+        match unsafe { GetWindow(h, GW_OWNER) } {
+            Ok(o) if o.0 as usize as u64 == parent => return true,
+            Ok(o) if !o.is_invalid() => h = o,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// 창의 종류 이름.
+pub fn window_class(id: u64) -> String {
+    let mut b = [0u16; 128];
+    // SAFETY: 지역 배열에 받는다. 닫힌 창이면 0을 돌려준다.
+    let n = unsafe { GetClassNameW(HWND(id as usize as *mut core::ffi::c_void), &mut b) };
+    String::from_utf16_lossy(&b[..usize::try_from(n).unwrap_or(0).min(b.len())])
+}
 
 /// 앞 창이 잠금 화면·관리자·보안 프로그램·우리 창인가.
 pub fn front_gate() -> FrontGate {
@@ -68,7 +103,7 @@ pub fn front_gate() -> FrontGate {
         FrontGate::Locked
     } else if f.ours {
         FrontGate::Own
-    } else if f.security().is_some() {
+    } else if f.security().is_some() || guards(&f) {
         FrontGate::Security
     } else if f.denied || f.integrity.is_some_and(|r| r >= 0x3000) {
         FrontGate::Admin
