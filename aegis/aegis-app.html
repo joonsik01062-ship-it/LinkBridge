@@ -10725,6 +10725,626 @@ r: 관련 주제 한국어이름, 한국어이름
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
+<script>
+/* 이지스 컴퓨터 명령 목록 생성기 (한 곳에서 만들어 앱과 JSON 파일이 똑같이 쓴다) */
+(function (root) {
+'use strict';
+var VERSION = '1.0.0';
+
+// ───────── 말 정리(normalize): 띄어쓰기·조사·"해줘" 같은 꼬리를 떼어 같은 뜻이 같은 글자가 되게 한다 ─────────
+var FILL = {};
+'좀 제발 지금 빨리 그냥 한번 한 번 얼른 어서 바로 자 이지스 이지스야 이지스님 우선 일단 혹시 그럼 그리고'.split(' ').forEach(function (w) { FILL[w] = 1; });
+var PART = /(에서는|에서|에게서|에게|한테|으로|까지|부터|이랑|하고|랑|로|와|과|을|를|은|는|이|가|도|만|에|의)$/;
+function stripPart(t) {
+  for (var i = 0; i < 2; i++) {
+    var m = t.match(PART);
+    if (!m) break;
+    var rest = t.slice(0, t.length - m[1].length);
+    if (rest.length >= 2 || /^[0-9]+$/.test(rest)) t = rest; else break;
+  }
+  return t;
+}
+var POLITE = /(해주세요|해줄래요|해줄래|해주라|해봐요|해봐|해라|해요|해줘요|해줘|줘요|주세요|줘|해)$/;
+var TAILWORD = /^(맞춰|맞춰줘|맞춰주세요|설정|설정해|조절|조절해|바꿔|바꿔줘|해줘|해주세요|해|줘|주세요|부탁해|부탁|해라|할래|하자|할까|해봐)$/;
+function norm(s) {
+  s = String(s == null ? '' : s).toLowerCase().replace(/[\u200b-\u200f\ufeff]/g, '').replace(/[.,!?~…"'`·:;(){}\[\]<>]/g, ' ').replace(/\+/g, ' ');
+  var tk = s.split(/\s+/).filter(Boolean).filter(function (t) { return !FILL[t]; });
+  while (tk.length > 1 && TAILWORD.test(tk[tk.length - 1])) tk.pop();
+  tk = tk.map(stripPart);
+  if (tk.length) {
+    var last = tk[tk.length - 1];
+    var m = last.match(POLITE);
+    if (m && last.length > m[1].length) tk[tk.length - 1] = last.slice(0, last.length - m[1].length);
+    else if (m && tk.length > 1) tk.pop();
+  }
+  return tk.join('');
+}
+
+// ───────── 한글로 말하는 키 이름 ─────────
+var LETTER_KO = { a: '에이', b: '비', c: '씨', d: '디', e: '이', f: '에프', g: '지', h: '에이치', i: '아이', j: '제이', k: '케이', l: '엘', m: '엠', n: '엔', o: '오', p: '피', q: '큐', r: '알', s: '에스', t: '티', u: '유', v: '브이', w: '더블유', x: '엑스', y: '와이', z: '제트' };
+var DIGIT_KO = { 0: '영', 1: '일', 2: '이', 3: '삼', 4: '사', 5: '오', 6: '육', 7: '칠', 8: '팔', 9: '구' };
+var SPECIAL_KO = { enter: '엔터', esc: '이에스씨', tab: '탭', space: '스페이스', backspace: '백스페이스', delete: '딜리트', home: '홈', end: '엔드', pageup: '페이지업', pagedown: '페이지다운', insert: '인서트', printscreen: '프린트스크린', up: '위쪽 화살표', down: '아래쪽 화살표', left: '왼쪽 화살표', right: '오른쪽 화살표', comma: '콤마', period: '마침표', slash: '슬래시', semicolon: '세미콜론', quote: '따옴표', lbracket: '왼쪽 대괄호', rbracket: '오른쪽 대괄호', backslash: '백슬래시', minus: '마이너스', equals: '이퀄', backtick: '백틱' };
+var MOD_KO = { ctrl: ['컨트롤', '컨트롤키'], alt: ['알트', '알트키'], shift: ['시프트', '쉬프트'], win: ['윈도우', '윈도우키'] };
+
+// ───────── 앱 ─────────
+var APPS = [
+'Chrome|크롬,구글크롬','Edge|엣지,마이크로소프트엣지','Firefox|파이어폭스','Safari|사파리','Whale|웨일,네이버웨일','Opera|오페라','Brave|브레이브','Vivaldi|비발디','Samsung Internet|삼성인터넷',
+'Word|워드,엠에스워드','Excel|엑셀','PowerPoint|파워포인트,피피티','Outlook|아웃룩','OneNote|원노트','Teams|팀즈,마이크로소프트팀즈','OneDrive|원드라이브','Access|액세스','Publisher|퍼블리셔','Visio|비지오',
+'Hancom Hangul|한글,아래한글,한컴한글','Hancom Cell|한셀','Hancom Show|한쇼','Hancom Typing|한컴타자,한컴타자연습',
+'Notepad|메모장','WordPad|워드패드','Calculator|계산기','Paint|그림판','Snipping Tool|캡처도구,캡쳐도구','Task Manager|작업관리자','File Explorer|탐색기,파일탐색기,윈도우탐색기','Settings|윈도우설정','Control Panel|제어판',
+'Command Prompt|명령프롬프트,씨엠디,커맨드창','PowerShell|파워셸,파워쉘','Windows Terminal|윈도우터미널','Terminal|터미널','Device Manager|장치관리자','Disk Management|디스크관리','Services|서비스관리','Event Viewer|이벤트뷰어','Resource Monitor|리소스모니터','System Information|시스템정보','Character Map|문자표','Clock|시계앱','Calendar|캘린더앱','Mail|메일앱','Photos|사진앱','Camera|카메라앱','Voice Recorder|녹음기,음성녹음기,사운드레코더','Movies and TV|영화및티비','Media Player|미디어플레이어','Sticky Notes|스티커메모','Maps|지도앱','Microsoft Store|스토어,마이크로소프트스토어','Xbox|엑스박스','Xbox Game Bar|게임바','Magnifier|돋보기','On-Screen Keyboard|화상키보드','Narrator|내레이터','Remote Desktop|원격데스크톱','Quick Assist|빠른지원','Windows Security|윈도우보안,윈도우디펜더','Task Scheduler|작업스케줄러','Disk Cleanup|디스크정리','Registry Editor|레지스트리편집기','Windows Update|윈도우업데이트','Clipchamp|클립챔프','Phone Link|휴대폰연결',
+'Finder|파인더','Launchpad|런치패드','Mission Control|미션컨트롤','System Settings|시스템설정','Activity Monitor|활동모니터','Preview|미리보기앱','TextEdit|텍스트편집기','Reminders|미리알림','Messages|메시지앱','FaceTime|페이스타임','Pages|페이지스','Numbers|넘버스','Keynote|키노트','Xcode|엑스코드','Automator|오토메이터','Time Machine|타임머신','Photo Booth|포토부스','iTunes|아이튠즈','Disk Utility|디스크유틸리티','Keychain Access|키체인',
+'Visual Studio Code|브이에스코드,비주얼스튜디오코드,비에스코드,vscode','Visual Studio|비주얼스튜디오','PyCharm|파이참','IntelliJ IDEA|인텔리제이','WebStorm|웹스톰','Android Studio|안드로이드스튜디오','Eclipse|이클립스','Sublime Text|서브라임텍스트,서브라임','Notepad++|노트패드플러스플러스','Vim|빔','Docker Desktop|도커','Git Bash|깃배시','GitHub Desktop|깃허브데스크톱','Postman|포스트맨','DBeaver|디비버','MySQL Workbench|마이에스큐엘워크벤치','Unity|유니티','Unity Hub|유니티허브','Unreal Engine|언리얼엔진,언리얼','Godot|고도엔진','Blender|블렌더','Arduino IDE|아두이노','Jupyter Notebook|주피터노트북,주피터','Anaconda Navigator|아나콘다','Scratch|스크래치앱','Figma|피그마앱','Cursor|커서에디터','Zed|제드에디터','IDLE|파이썬아이들',
+'Photoshop|포토샵','Illustrator|일러스트레이터','Premiere Pro|프리미어프로,프리미어','After Effects|애프터이펙트','Lightroom|라이트룸','InDesign|인디자인','Acrobat|아크로뱃','Acrobat Reader|아크로뱃리더,피디에프리더','CapCut|캡컷','DaVinci Resolve|다빈치리졸브,다빈치','OBS Studio|오비에스,옵스','Audacity|오다시티','Krita|크리타','GIMP|김프','Inkscape|잉크스케이프','Clip Studio Paint|클립스튜디오','MediBang|메디방','Vegas Pro|베가스','Kdenlive|켄라이브','HandBrake|핸드브레이크','Canva|캔바앱','Lumion|루미온','SketchUp|스케치업','AutoCAD|오토캐드','Fusion 360|퓨전360','Maya|마야','Cinema 4D|시네마포디','ZBrush|지브러시','Substance Painter|서브스턴스페인터','FL Studio|에프엘스튜디오','Ableton Live|에이블톤','GarageBand|개러지밴드','Logic Pro|로직프로','Cubase|큐베이스','Reaper|리퍼',
+'VLC|브이엘씨','PotPlayer|팟플레이어','KMPlayer|케이엠플레이어','GOM Player|곰플레이어','Windows Media Player|윈도우미디어플레이어','foobar2000|푸바','AIMP|에이아이엠피','Winamp|윈앰프','MPC-HC|엠피씨',
+'KakaoTalk|카카오톡,카톡','Discord|디스코드','Slack|슬랙','Zoom|줌','Skype|스카이프','Telegram|텔레그램','LINE|라인메신저','WeChat|위챗','WhatsApp|왓츠앱','Signal|시그널앱','Webex|웹엑스','Notion|노션','Obsidian|옵시디언','Evernote|에버노트','Trello|트렐로앱','Zotero|조테로','Typora|타이포라','Mattermost|매터모스트','Jandi|잔디','Band|네이버밴드앱','Naver Works|네이버웍스','Google Meet|구글밋앱','Spotify|스포티파이','Apple Music|애플뮤직','Melon|멜론앱','Genie Music|지니뮤직앱','Bugs|벅스앱','YouTube Music|유튜브뮤직앱',
+'Steam|스팀','Epic Games Launcher|에픽게임즈','Battle.net|배틀넷','Riot Client|라이엇클라이언트','League of Legends|리그오브레전드,롤','VALORANT|발로란트','Minecraft|마인크래프트','Roblox|로블록스','Genshin Impact|원신','Overwatch|오버워치','Lost Ark|로스트아크','MapleStory|메이플스토리,메이플','Nexon Launcher|넥슨런처','Fortnite|포트나이트','PUBG|배틀그라운드,배그','Sudden Attack|서든어택','FC Online|에프씨온라인,피파온라인','Lineage|리니지','Black Desert|검은사막','GeForce Experience|지포스익스피리언스','Wallpaper Engine|월페이퍼엔진','EA app|이에이앱','Ubisoft Connect|유비소프트커넥트','GOG Galaxy|지오지갤럭시','Parsec|파섹','Dota 2|도타2','Counter-Strike 2|카운터스트라이크,씨에스투','Apex Legends|에이펙스','Terraria|테라리아','Stardew Valley|스타듀밸리','Among Us|어몽어스','Cities Skylines|시티즈스카이라인','Elden Ring|엘든링','Palworld|팰월드','Hearthstone|하스스톤','StarCraft|스타크래프트','Diablo|디아블로','World of Warcraft|와우,월드오브워크래프트','Starcraft II|스타크래프트투',
+'7-Zip|칠집,세븐집','WinRAR|윈라','Bandizip|반디집','ALZip|알집','Everything|에브리싱','ShareX|쉐어엑스','Greenshot|그린샷','TeamViewer|팀뷰어','AnyDesk|애니데스크','qBittorrent|큐비토렌트','Dropbox|드롭박스앱','Google Drive|구글드라이브앱','Bitwarden|비트워든','1Password|원패스워드','CCleaner|씨클리너','Malwarebytes|맬웨어바이트','V3|브이쓰리,안랩','Alyac|알약','HWiNFO|에이치더블유인포','CPU-Z|씨피유지','MSI Afterburner|애프터버너','Rufus|루퍼스','balenaEtcher|에처','VirtualBox|버추얼박스','VMware|브이엠웨어','Hyper-V Manager|하이퍼브이','WSL|더블유에스엘','Ubuntu|우분투','Wireshark|와이어샤크','KeePass|키패스','f.lux|플럭스','PowerToys|파워토이','Ditto|디토','AutoHotkey|오토핫키','Rainmeter|레인미터','Anki|앙키','GeoGebra|지오지브라','Kahoot|카훗앱','Duolingo|듀오링고앱','Lively Wallpaper|라이블리','Nvidia Control Panel|엔비디아제어판','AMD Software|에이엠디소프트웨어','Intel Graphics|인텔그래픽','Windows Sandbox|윈도우샌드박스','Xbox Console Companion|엑스박스콘솔','Netflix|넷플릭스앱','Disney Plus|디즈니플러스앱','Twitch|트위치앱','Tving|티빙앱','Wavve|웨이브앱','Coupang Play|쿠팡플레이앱','Naver Whale Mail|웨일메일','ChatGPT|챗지피티앱','Claude|클로드앱','Gemini|제미나이앱','Perplexity|퍼플렉시티앱','Kindle|킨들','Ridibooks|리디북스앱','Yes24 eBook|예스이십사이북앱','Aladin|알라딘앱','Classting|클래스팅','Papago|파파고앱','Kakao Map|카카오맵앱','Naver Map|네이버맵앱','T Map|티맵','Toss|토스앱','Kakao Bank|카카오뱅크앱','Naver Pay|네이버페이앱','Samsung Pay|삼성페이앱','Samsung Notes|삼성노트','Samsung Flow|삼성플로우','Galaxy Book Experience|갤럭시북익스피리언스','LG Gram Link|엘지그램링크','Nahimic|나히믹','Realtek Audio|리얼텍오디오','Razer Synapse|레이저시냅스','Logitech G Hub|로지텍지허브','Corsair iCUE|아이큐','Steam Link|스팀링크','Moonlight|문라이트','Sunshine|선샤인','AnyViewer|애니뷰어','RustDesk|러스트데스크'
+];
+
+// ───────── 사이트 (이름들|주소) ─────────
+var SITES = [
+'구글|https://www.google.com','유튜브,유투브|https://www.youtube.com','네이버|https://www.naver.com','다음|https://www.daum.net','빙,빙검색|https://www.bing.com','덕덕고|https://duckduckgo.com','카카오|https://www.kakao.com','줌닷컴|https://zum.com',
+'지메일,구글메일|https://mail.google.com','구글드라이브|https://drive.google.com','구글문서,구글독스|https://docs.google.com','구글시트,구글스프레드시트|https://sheets.google.com','구글슬라이드|https://slides.google.com','구글캘린더,구글달력|https://calendar.google.com','구글지도|https://maps.google.com','구글번역|https://translate.google.com','구글포토,구글사진|https://photos.google.com','구글밋|https://meet.google.com','구글클래스룸,클래스룸|https://classroom.google.com','구글킵|https://keep.google.com','구글폼,구글설문|https://forms.google.com','구글어스|https://earth.google.com','구글학술,구글스칼라|https://scholar.google.com','구글플레이|https://play.google.com','구글뉴스|https://news.google.com','구글트렌드|https://trends.google.com','구글애널리틱스|https://analytics.google.com','구글계정|https://myaccount.google.com','구글광고|https://ads.google.com',
+'유튜브뮤직|https://music.youtube.com','유튜브스튜디오|https://studio.youtube.com','유튜브프리미엄|https://www.youtube.com/premium','유튜브쇼츠|https://www.youtube.com/shorts','유튜브구독|https://www.youtube.com/feed/subscriptions','유튜브기록|https://www.youtube.com/feed/history','유튜브나중에볼동영상|https://www.youtube.com/playlist?list=WL','유튜브좋아요|https://www.youtube.com/playlist?list=LL','유튜브인기|https://www.youtube.com/feed/trending',
+'네이버메일|https://mail.naver.com','네이버카페|https://section.cafe.naver.com','네이버블로그|https://section.blog.naver.com','네이버지도|https://map.naver.com','네이버뉴스|https://news.naver.com','네이버증권|https://finance.naver.com','네이버쇼핑|https://shopping.naver.com','네이버웹툰|https://comic.naver.com','네이버시리즈|https://series.naver.com','네이버파파고,파파고|https://papago.naver.com','네이버사전|https://dict.naver.com','네이버영화|https://movie.naver.com','네이버페이|https://pay.naver.com','네이버클라우드|https://mybox.naver.com','네이버캘린더|https://calendar.naver.com','네이버뮤직,바이브|https://vibe.naver.com','네이버지식인,지식인|https://kin.naver.com','네이버부동산|https://land.naver.com','네이버항공권|https://flight.naver.com','네이버예약|https://booking.naver.com','네이버스포츠|https://sports.naver.com','네이버tv,네이버티비|https://tv.naver.com','네이버책|https://book.naver.com','네이버학생|https://campus.naver.com','네이버웍스|https://works.naver.com','네이버밴드|https://band.us','네이버치지직,치지직|https://chzzk.naver.com','네이버플러스스토어|https://shopping.naver.com/plusstore',
+'다음카페|https://top.cafe.daum.net','다음메일|https://mail.daum.net','다음뉴스|https://news.daum.net','다음지도,카카오맵|https://map.kakao.com','다음웹툰,카카오웹툰|https://webtoon.kakao.com','카카오페이지|https://page.kakao.com','카카오톡웹|https://web.kakao.com','카카오뱅크|https://www.kakaobank.com','카카오스토리|https://story.kakao.com','멜론|https://www.melon.com','지니,지니뮤직|https://www.genie.co.kr','벅스|https://music.bugs.co.kr','플로,플로뮤직|https://www.music-flo.com','스포티파이|https://open.spotify.com','애플뮤직|https://music.apple.com','사운드클라우드|https://soundcloud.com','딥저|https://www.deezer.com','유튜브키즈|https://www.youtubekids.com',
+'넷플릭스|https://www.netflix.com','티빙|https://www.tving.com','웨이브|https://www.wavve.com','왓챠|https://watcha.com','쿠팡플레이|https://www.coupangplay.com','디즈니플러스|https://www.disneyplus.com','아마존프라임비디오,프라임비디오|https://www.primevideo.com','훌루|https://www.hulu.com','에이치비오맥스,맥스|https://www.max.com','애플티비|https://tv.apple.com','라프텔|https://laftel.net','트위치|https://www.twitch.tv','숲,아프리카티비,숲tv|https://www.sooplive.co.kr','카카오티비|https://tv.kakao.com','비메오|https://vimeo.com','데일리모션|https://www.dailymotion.com','크런치롤|https://www.crunchyroll.com','imdb,아이엠디비|https://www.imdb.com','로튼토마토|https://www.rottentomatoes.com','왓챠피디아|https://pedia.watcha.com','레터박스|https://letterboxd.com','다음영화|https://movie.daum.net','씨지브이,cgv|https://www.cgv.co.kr','롯데시네마|https://www.lottecinema.co.kr','메가박스|https://www.megabox.co.kr',
+'쿠팡|https://www.coupang.com','지마켓|https://www.gmarket.co.kr','옥션|https://www.auction.co.kr','십일번가,11번가|https://www.11st.co.kr','위메프|https://www.wemakeprice.com','티몬|https://www.tmon.co.kr','인터파크|https://www.interpark.com','알리익스프레스,알리|https://www.aliexpress.com','아마존|https://www.amazon.com','이베이|https://www.ebay.com','다나와|https://www.danawa.com','에누리|https://www.enuri.com','컬리,마켓컬리|https://www.kurly.com','오늘의집|https://ohou.se','무신사|https://www.musinsa.com','지그재그|https://zigzag.kr','에이블리|https://m.a-bly.com','당근,당근마켓|https://www.daangn.com','번개장터|https://m.bunjang.co.kr','중고나라|https://web.joongna.com','올리브영|https://www.oliveyoung.co.kr','이마트|https://www.emart.com','홈플러스|https://www.homeplus.co.kr','롯데마트|https://www.lotteon.com','이케아|https://www.ikea.com/kr/ko','다이소몰,다이소|https://www.daisomall.co.kr','배달의민족,배민|https://www.baemin.com','요기요|https://www.yogiyo.co.kr','쿠팡이츠|https://www.coupangeats.com','교보문고|https://www.kyobobook.co.kr','예스이십사,예스24|https://www.yes24.com','알라딘|https://www.aladin.co.kr','리디,리디북스|https://ridibooks.com','밀리의서재|https://www.millie.co.kr','문피아|https://www.munpia.com','노벨피아|https://novelpia.com','조아라|https://www.joara.com',
+'위키백과,위키피디아|https://ko.wikipedia.org','영어위키|https://en.wikipedia.org','나무위키,나무|https://namu.wiki','위키낱말사전|https://ko.wiktionary.org','국립국어원,표준국어대사전|https://stdict.korean.go.kr','우리말샘|https://opendict.korean.go.kr','다음백과|https://100.daum.net','두산백과|https://www.doopedia.co.kr','한국민족문화대백과|https://encykorea.aks.ac.kr','리브레위키|https://librewiki.net',
+'깃허브|https://github.com','깃랩|https://gitlab.com','비트버킷|https://bitbucket.org','스택오버플로우,스택오버플로|https://stackoverflow.com','엠디엔|https://developer.mozilla.org/ko','더블유삼스쿨,w3schools|https://www.w3schools.com','코드펜|https://codepen.io','제이에스피들|https://jsfiddle.net','리플릿|https://replit.com','코드샌드박스|https://codesandbox.io','스택블리츠|https://stackblitz.com','파이썬공식|https://www.python.org','파이썬독스|https://docs.python.org/ko/3','피아이피아이,파이피아이|https://pypi.org','엔피엠|https://www.npmjs.com','노드제이에스|https://nodejs.org','리액트|https://react.dev','뷰|https://vuejs.org','스벨트|https://svelte.dev','타입스크립트|https://www.typescriptlang.org','쿠버네티스|https://kubernetes.io','도커허브|https://hub.docker.com','캐글|https://www.kaggle.com','허깅페이스|https://huggingface.co','구글콜랩,콜랩|https://colab.research.google.com','주피터|https://jupyter.org','리트코드|https://leetcode.com','백준|https://www.acmicpc.net','프로그래머스|https://programmers.co.kr','코드포스|https://codeforces.com','해커랭크|https://www.hackerrank.com','코딩도장|https://codingdojang.com','생활코딩|https://opentutorials.org','노마드코더|https://nomadcoders.co','인프런|https://www.inflearn.com','패스트캠퍼스|https://fastcampus.co.kr','코드잇|https://www.codeit.kr','엔트리|https://playentry.org','스크래치|https://scratch.mit.edu','코드닷오알지|https://code.org','파이썬튜터|https://pythontutor.com','벨로그|https://velog.io','티스토리|https://www.tistory.com','브런치|https://brunch.co.kr','미디엄|https://medium.com','데브|https://dev.to','해커뉴스|https://news.ycombinator.com','디스이즈게임|https://www.thisisgame.com','인벤|https://www.inven.co.kr','루리웹|https://ruliweb.com','디시인사이드,디씨|https://www.dcinside.com','에펨코리아,펨코|https://www.fmkorea.com','더쿠|https://theqoo.net','클리앙|https://www.clien.net','뽐뿌|https://www.ppomppu.co.kr','오늘의유머|https://www.todayhumor.co.kr','에브리타임|https://everytime.kr','블라인드|https://www.teamblind.com','레딧|https://www.reddit.com','트위터,엑스|https://x.com','인스타그램,인스타|https://www.instagram.com','페이스북,페북|https://www.facebook.com','스레드|https://www.threads.net','틱톡|https://www.tiktok.com','핀터레스트|https://www.pinterest.com','링크드인|https://www.linkedin.com','디스코드웹|https://discord.com/app','텔레그램웹|https://web.telegram.org','왓츠앱웹|https://web.whatsapp.com','블루스카이|https://bsky.app','마스토돈|https://mastodon.social','스냅챗|https://www.snapchat.com','탐블러|https://www.tumblr.com','라인웹|https://line.me',
+'챗지피티,지피티|https://chatgpt.com','클로드|https://claude.ai','제미나이|https://gemini.google.com','퍼플렉시티|https://www.perplexity.ai','코파일럿|https://copilot.microsoft.com','뤼튼|https://wrtn.ai','미드저니|https://www.midjourney.com','캔바|https://www.canva.com','피그마|https://www.figma.com','노션|https://www.notion.so','트렐로|https://trello.com','아사나|https://asana.com','지라|https://www.atlassian.com/software/jira','컨플루언스|https://www.atlassian.com/software/confluence','슬랙|https://slack.com','줌웹|https://zoom.us','팀즈웹|https://teams.microsoft.com','아웃룩웹|https://outlook.live.com','원드라이브웹|https://onedrive.live.com','오피스웹|https://www.office.com','드롭박스|https://www.dropbox.com','박스|https://www.box.com','워드프레스|https://wordpress.com','윅스|https://www.wix.com','스퀘어스페이스|https://www.squarespace.com','깃북|https://www.gitbook.com','에어테이블|https://airtable.com','미로|https://miro.com','루시드차트|https://www.lucidchart.com','디스코드|https://discord.com','제트브레인|https://www.jetbrains.com','마이크로소프트|https://www.microsoft.com','애플|https://www.apple.com','삼성|https://www.samsung.com','엘지|https://www.lg.com','소니|https://www.sony.com','엔비디아|https://www.nvidia.com','에이엠디|https://www.amd.com','인텔|https://www.intel.com','구글클라우드|https://cloud.google.com','에이더블유에스,아마존웹서비스|https://aws.amazon.com','애저|https://azure.microsoft.com','파이어베이스|https://firebase.google.com','파이어베이스콘솔|https://console.firebase.google.com','버셀|https://vercel.com','넷리파이|https://www.netlify.com','클라우드플레어|https://www.cloudflare.com','깃허브페이지|https://pages.github.com','후이즈|https://whois.kisa.or.kr','스피드테스트|https://www.speedtest.net','패스트닷컴|https://fast.com',
+'정부24|https://www.gov.kr','홈택스|https://www.hometax.go.kr','국민건강보험|https://www.nhis.or.kr','국민연금|https://www.nps.or.kr','고용보험|https://www.ei.go.kr','워크넷|https://www.work.go.kr','나이스,나이스대국민서비스|https://www.neis.go.kr','에듀넷|https://www.edunet.net','이비에스,ebs|https://www.ebs.co.kr','이비에스아이,ebsi|https://www.ebsi.co.kr','메가스터디|https://www.megastudy.net','대성마이맥|https://www.mimacstudy.com','이투스|https://www.etoos.com','스카이에듀|https://www.skyedu.com','한국사능력검정|https://www.historyexam.go.kr','큐넷|https://www.q-net.or.kr','토익|https://www.toeic.co.kr','토플|https://www.ets.org/toefl','한국장학재단|https://www.kosaf.go.kr','대학어디가|https://www.adiga.kr','학교알리미|https://www.schoolinfo.go.kr','교육부|https://www.moe.go.kr','세종시교육청|https://www.sje.go.kr','세종시청|https://www.sejong.go.kr','국립중앙도서관|https://www.nl.go.kr','국회도서관|https://www.nanet.go.kr','리스|https://www.riss.kr','디비피아|https://www.dbpia.co.kr','학술정보|https://scholar.kci.go.kr','케이비에스,kbs|https://www.kbs.co.kr','엠비씨,mbc|https://www.imbc.com','에스비에스,sbs|https://www.sbs.co.kr','제이티비씨,jtbc|https://jtbc.co.kr','티비엔,tvn|https://tvn.cjenm.com','연합뉴스|https://www.yna.co.kr','조선일보|https://www.chosun.com','중앙일보|https://www.joongang.co.kr','동아일보|https://www.donga.com','한겨레|https://www.hani.co.kr','경향신문|https://www.khan.co.kr','한국경제|https://www.hankyung.com','매일경제|https://www.mk.co.kr','서울경제|https://www.sedaily.com','비비씨|https://www.bbc.com','씨엔엔|https://www.cnn.com','뉴욕타임스|https://www.nytimes.com','로이터|https://www.reuters.com','알자지라|https://www.aljazeera.com','블룸버그|https://www.bloomberg.com',
+'기상청|https://www.weather.go.kr','날씨누리|https://www.weather.go.kr/w/index.do','에어코리아|https://www.airkorea.or.kr','네이버날씨|https://weather.naver.com','윈디|https://www.windy.com','국가재난안전|https://www.safekorea.go.kr','소방청|https://www.nfa.go.kr','경찰청|https://www.police.go.kr','코레일|https://www.letskorail.com','에스알티|https://etk.srail.kr','고속버스,고속버스티머니|https://www.kobus.co.kr','시외버스|https://txbus.t-money.co.kr','티머니|https://www.t-money.co.kr','카카오택시|https://t.kakao.com','티맵|https://www.tmap.co.kr','대한항공|https://www.koreanair.com','아시아나|https://flyasiana.com','제주항공|https://www.jejuair.net','스카이스캐너|https://www.skyscanner.co.kr','아고다|https://www.agoda.com','부킹닷컴|https://www.booking.com','에어비앤비|https://www.airbnb.co.kr','야놀자|https://www.yanolja.com','여기어때|https://www.goodchoice.kr','트립어드바이저|https://www.tripadvisor.co.kr','구글플라이트|https://www.google.com/travel/flights','한국관광공사|https://www.visitkorea.or.kr',
+'국민은행,케이비국민은행|https://www.kbstar.com','신한은행|https://www.shinhan.com','우리은행|https://www.wooribank.com','하나은행|https://www.kebhana.com','농협|https://www.nonghyup.com','기업은행|https://www.ibk.co.kr','카카오뱅크웹|https://www.kakaobank.com','토스|https://toss.im','케이뱅크|https://www.kbanknow.com','우체국|https://www.epost.go.kr','우체국택배|https://service.epost.go.kr','씨제이대한통운|https://www.cjlogistics.com','한진택배|https://www.hanjin.com','롯데택배|https://www.lotteglogis.com','로젠택배|https://www.ilogen.com','스마트택배|https://www.smartdelivery.co.kr','네이버페이증권|https://finance.naver.com','한국거래소|https://www.krx.co.kr','업비트|https://upbit.com','빗썸|https://www.bithumb.com','코인원|https://coinone.co.kr','바이낸스|https://www.binance.com','코인마켓캡|https://coinmarketcap.com','트레이딩뷰|https://www.tradingview.com','야후파이낸스|https://finance.yahoo.com','인베스팅닷컴|https://kr.investing.com','환율|https://finance.naver.com/marketindex','한국은행|https://www.bok.or.kr','금융감독원|https://www.fss.or.kr',
+'스팀웹|https://store.steampowered.com','에픽게임즈스토어|https://store.epicgames.com','지오지|https://www.gog.com','배틀넷웹|https://www.blizzard.com','라이엇|https://www.riotgames.com','리그오브레전드|https://www.leagueoflegends.com/ko-kr','오피지지|https://www.op.gg','포우|https://www.fow.kr','딥롤|https://www.deeplol.gg','발로란트웹|https://playvalorant.com/ko-kr','넥슨|https://www.nexon.com','메이플스토리웹|https://maplestory.nexon.com','던전앤파이터|https://df.nexon.com','서든어택웹|https://suddenattack.nexon.com','에프씨온라인웹|https://fconline.nexon.com','로스트아크웹|https://lostark.game.onstove.com','스토브|https://www.onstove.com','엔씨소프트|https://kr.ncsoft.com','리니지웹|https://lineage.plaync.com','블레이드앤소울|https://bns.plaync.com','펄어비스|https://www.pearlabyss.com','크래프톤|https://www.krafton.com','배틀그라운드웹|https://pubg.com','오버워치웹|https://overwatch.blizzard.com','마인크래프트웹|https://www.minecraft.net','로블록스웹|https://www.roblox.com','포트나이트웹|https://www.fortnite.com','원신웹|https://genshin.hoyoverse.com','호요버스|https://www.hoyoverse.com','게임메카|https://www.gamemeca.com','게임인사이트|https://www.gameinsight.co.kr','아이템베이|https://www.itembay.com','아이템매니아|https://www.itemmania.com','트위치웹|https://www.twitch.tv','치지직웹|https://chzzk.naver.com','스피드런|https://www.speedrun.com','게임스팟|https://www.gamespot.com','아이지엔,ign|https://www.ign.com','메타크리틱|https://www.metacritic.com','하우롱투비트|https://howlongtobeat.com',
+'픽사베이|https://pixabay.com','언스플래시|https://unsplash.com','펙셀스|https://www.pexels.com','프리픽|https://www.freepik.com','플래티콘|https://www.flaticon.com','어도비폰트|https://fonts.adobe.com','구글폰트|https://fonts.google.com','눈누|https://noonnu.cc','컬러헌트|https://colorhunt.co','어도비컬러|https://color.adobe.com','드리블|https://dribbble.com','비핸스|https://www.behance.net','핀터레스트웹|https://www.pinterest.com','아이콘파인더|https://www.iconfinder.com','리무브비지|https://www.remove.bg','티니png,tinypng|https://tinypng.com','스퀘어쉬|https://squoosh.app','아이러브pdf,아이러브피디에프|https://www.ilovepdf.com','스몰피디에프|https://smallpdf.com','포토피|https://www.photopea.com','구글아트|https://artsandculture.google.com','메트로폴리탄|https://www.metmuseum.org','루브르|https://www.louvre.fr','국립중앙박물관|https://www.museum.go.kr','국립현대미술관|https://www.mmca.go.kr','나사|https://www.nasa.gov','에이피오디,천체사진|https://apod.nasa.gov/apod','스페이스엑스|https://www.spacex.com','한국천문연구원|https://www.kasi.re.kr','카이스트|https://www.kaist.ac.kr','서울대|https://www.snu.ac.kr','연세대|https://www.yonsei.ac.kr','고려대|https://www.korea.ac.kr','엠아이티,mit|https://www.mit.edu','스탠퍼드|https://www.stanford.edu','하버드|https://www.harvard.edu','칸아카데미|https://ko.khanacademy.org','코세라|https://www.coursera.org','유다시티|https://www.udacity.com','유데미|https://www.udemy.com','에딕스|https://www.edx.org','케이무크,kmooc|https://www.kmooc.kr','엔트리교실|https://playentry.org/class','두오링고|https://www.duolingo.com','영어사전|https://www.dictionary.com','캠브리지사전|https://dictionary.cambridge.org','머리엄웹스터|https://www.merriam-webster.com','옥스포드사전|https://www.oxfordlearnersdictionaries.com','네이버영어사전|https://en.dict.naver.com','일본어사전|https://ja.dict.naver.com','중국어사전|https://zh.dict.naver.com','한자사전|https://hanja.dict.naver.com','날씨|https://weather.naver.com','로또,동행복권|https://www.dhlottery.co.kr','연금복권|https://www.dhlottery.co.kr/gameInfo.do?method=gamePension','복권당첨|https://www.dhlottery.co.kr/gameResult.do?method=byWin','온라인스톱워치|https://www.online-stopwatch.com','온라인메모장|https://www.rapidtables.com','온라인계산기|https://www.calculator.net','단위변환|https://www.unitconverters.net','맞춤법검사기,맞춤법|https://nara-speller.co.kr/speller','글자수세기|https://wordcounter.net','큐알코드만들기|https://www.qrcode-monkey.com','웨이백머신|https://web.archive.org','바이러스토탈|https://www.virustotal.com','내ip확인|https://www.whatismyip.com',
+];
+
+// ───────── 직접 고른 단축키 명령 (분류: 줄들) 줄 = 말1,말2|키|설명|위험도 ─────────
+// 키 이름: ctrl alt shift win 과 mod(윈도우·리눅스는 ctrl, 맥은 cmd). 연결하는 쪽이 운영체제에 맞게 바꿔 준다.
+var HOT = {
+'창': [
+'창 닫아,현재 창 닫아|alt+f4|지금 창 닫기|1','창 전환,다른 창으로,창 바꿔|alt+tab|이전 창으로 전환','작업 보기,모든 창 보여|win+tab|작업 보기 열기','바탕화면 보여,바탕화면 보기|win+d|바탕화면 보기/복귀','모든 창 최소화|win+m|모든 창 최소화','창 최대화,창 크게|win+up|창 최대화','창 최소화,창 작게|win+down|창 내리기/최소화','창 왼쪽에 붙여,창 왼쪽으로|win+left|창을 왼쪽에 붙이기','창 오른쪽에 붙여,창 오른쪽으로|win+right|창을 오른쪽에 붙이기','창 다음 모니터로,창 모니터 옮겨|win+shift+right|창을 다음 모니터로','창 이전 모니터로|win+shift+left|창을 이전 모니터로','새 가상 데스크톱,새 데스크톱|win+ctrl+d|가상 데스크톱 만들기','가상 데스크톱 닫아|win+ctrl+f4|지금 가상 데스크톱 닫기|1','오른쪽 데스크톱,다음 데스크톱|win+ctrl+right|오른쪽 가상 데스크톱','왼쪽 데스크톱,이전 데스크톱|win+ctrl+left|왼쪽 가상 데스크톱','화면 잠가,컴퓨터 잠가,잠금|win+l|화면 잠금|1','실행창 열어,실행 열어|win+r|실행 창 열기','탐색기 열어|win+e|파일 탐색기 열기','설정 열어,윈도우 설정|win+i|설정 열기','검색창 열어,윈도우 검색|win+s|윈도우 검색','알림센터 열어,알림 열어|win+n|알림 센터','빠른 설정 열어|win+a|빠른 설정','위젯 열어|win+w|위젯 열기','화면 출력 설정,프로젝트 설정|win+p|화면 출력(복제/확장) 메뉴','이모지 패널,이모지 열어|win+.|이모지 선택기','클립보드 기록 열어,클립보드 기록|win+v|클립보드 기록','캡처 영역 선택,화면 영역 캡처,영역 캡처|win+shift+s|캡처 도구 영역 선택','게임바 열어|win+g|Xbox 게임바','게임바 녹화 시작,화면 녹화 시작|win+alt+r|게임바 녹화 시작/정지','돋보기 켜,화면 확대 켜|win+plus|돋보기 켜기','돋보기 꺼,화면 확대 꺼|win+esc|돋보기 끄기','접근성 열어|win+u|접근성 설정','시스템 정보 창|win+pause|시스템 정보 보기','작업관리자 열어,작업 관리자|ctrl+shift+esc|작업 관리자 열기','시작 메뉴 열어,시작 메뉴|win|시작 메뉴','오른쪽 클릭 메뉴,컨텍스트 메뉴|shift+f10|오른쪽 클릭 메뉴 열기','이름 바꿔,이름 바꾸기|f2|선택한 항목 이름 바꾸기','속성 열어,속성 보기|alt+enter|선택한 항목 속성','완전 삭제,영구 삭제|shift+delete|선택 항목 영구 삭제|2','새 폴더 만들어|ctrl+shift+n|새 폴더 만들기','주소창 선택|alt+d|주소창 선택','뒤로 가,뒤로|alt+left|뒤로 가기','앞으로 가|alt+right|앞으로 가기','상위 폴더로|alt+up|상위 폴더로','미리보기 창 켜,미리보기 창 꺼|alt+p|미리보기 창 켜기/끄기','번호 1번 앱,작업표시줄 1번|win+1|작업표시줄 1번째 앱','작업표시줄 2번|win+2|작업표시줄 2번째 앱','작업표시줄 3번|win+3|작업표시줄 3번째 앱','작업표시줄 4번|win+4|작업표시줄 4번째 앱','작업표시줄 5번|win+5|작업표시줄 5번째 앱','작업표시줄 6번|win+6|작업표시줄 6번째 앱','작업표시줄 7번|win+7|작업표시줄 7번째 앱','작업표시줄 8번|win+8|작업표시줄 8번째 앱','작업표시줄 9번|win+9|작업표시줄 9번째 앱','화면 녹화 도구,캡처 도구 녹화|win+shift+r|캡처 도구 화면 녹화','음성 입력 켜,받아쓰기 켜|win+h|음성 입력 켜기','입력기 전환,한영 전환,한영키|win+space|입력 언어 전환','화면 밝기 설정|win+a|빠른 설정에서 밝기 조절','작업 표시줄 앱 시작 새 창|shift+win+1|1번 앱 새 창','화면 회전 잠금 해제|win+o|화면 방향 잠금','화면 캡처 전체,전체 화면 캡처,스크린샷|win+printscreen|전체 화면 캡처해서 저장','화면 캡처 복사,캡처 복사|printscreen|전체 화면을 클립보드에 복사','현재 창 캡처 복사|alt+printscreen|현재 창만 클립보드에 복사'
+],
+'편집': [
+'복사해,복사|mod+c|복사','붙여넣어,붙여넣기|mod+v|붙여넣기','잘라내,잘라내기|mod+x|잘라내기','실행 취소,되돌려,취소해|mod+z|실행 취소','다시 실행,되돌리기 취소|mod+y|다시 실행','전체 선택,다 선택|mod+a|전체 선택','저장해,저장|mod+s|저장','다른 이름으로 저장|mod+shift+s|다른 이름으로 저장','파일 열기,열기|mod+o|열기 창','새 파일,새 문서|mod+n|새로 만들기','인쇄해,인쇄|mod+p|인쇄 창','찾기,찾기 열어|mod+f|찾기','바꾸기 열어,찾아 바꾸기|mod+h|찾아 바꾸기','굵게|mod+b|굵게','기울임|mod+i|기울임','밑줄|mod+u|밑줄','링크 넣어,링크 삽입|mod+k|링크 삽입','서식 없이 붙여넣어|mod+shift+v|서식 없이 붙여넣기','줄 처음으로|home|줄 맨 앞으로','줄 끝으로|end|줄 맨 뒤로','문서 처음으로,맨 위로 이동|mod+home|문서 맨 앞으로','문서 끝으로,맨 아래로 이동|mod+end|문서 맨 뒤로','단어 지워,앞 단어 지워|mod+backspace|앞 단어 삭제','한 줄 선택|shift+end|커서부터 줄 끝까지 선택','글자 확대,크게 보기|mod+plus|확대','글자 축소,작게 보기|mod+minus|축소','원래 크기,확대 초기화|mod+0|확대/축소 초기화','한 단어 선택|mod+shift+right|다음 단어까지 선택','줄 위로 선택|shift+up|위 줄까지 선택','줄 아래로 선택|shift+down|아래 줄까지 선택','한 글자 지워|backspace|앞 글자 삭제','뒤 글자 지워|delete|뒷 글자 삭제','엔터 쳐,엔터|enter|엔터','이스케이프,취소 키,이에스씨|esc|Esc','탭 키|tab|Tab','스페이스 바|space|스페이스'
+],
+'브라우저': [
+'새 탭 열어,새 탭|mod+t|새 탭','탭 닫아,이 탭 닫아|mod+w|현재 탭 닫기','닫은 탭 다시 열어,탭 복원|mod+shift+t|방금 닫은 탭 복원','다음 탭으로,오른쪽 탭|ctrl+tab|다음 탭','이전 탭으로,왼쪽 탭|ctrl+shift+tab|이전 탭','새 창 열어|mod+n|새 창','시크릿 창 열어,시크릿 모드 열어|mod+shift+n|시크릿(비공개) 창','주소창으로 가,주소창 선택해|mod+l|주소창 선택','새로고침,새로고침해|mod+r|새로고침','강력 새로고침,캐시 지우고 새로고침|mod+shift+r|캐시 없이 새로고침','홈으로 가,홈페이지로|alt+home|홈페이지','북마크 추가,즐겨찾기 추가|mod+d|북마크 추가','북마크 전부 추가|mod+shift+d|열린 탭 전부 북마크','북마크바 켜,북마크바 꺼|mod+shift+b|북마크바 토글','방문 기록 열어,기록 열어|mod+h|방문 기록','다운로드 열어,다운로드 목록|mod+j|다운로드 목록','개발자 도구 열어,개발자 도구|f12|개발자 도구','페이지 소스 보기,소스 보기|mod+u|페이지 소스','전체 화면,전체화면|f11|전체 화면 토글','마지막 탭으로|mod+9|마지막 탭','브라우저 작업관리자|shift+esc|크롬 작업 관리자','콘솔 열어|mod+shift+j|개발자 콘솔','요소 검사|mod+shift+c|요소 검사 모드','읽기 모드|mod+shift+y|읽기 모드(브라우저별)','탭 검색|mod+shift+a|탭 검색','탭 고정,탭 핀|alt+shift+p|탭 고정(브라우저별)','캐시 비우기 창|mod+shift+delete|인터넷 사용 기록 삭제 창|1','페이지 아래로,한 화면 아래로|space|한 화면 아래로','페이지 위로,한 화면 위로|shift+space|한 화면 위로','맨 위로 스크롤,페이지 맨 위|home|맨 위로','맨 아래로 스크롤,페이지 맨 아래|end|맨 아래로','링크 새 탭에서 열기|mod+enter|주소창 입력을 새 탭에서 열기','화면 번역,페이지 번역|alt+shift+t|번역(확장 프로그램에 따라 다름)','화면 읽어줘 모드|f7|캐럿 브라우징 켜기'
+],
+'파일탐색기': [
+'파일 이름 바꿔|f2|이름 바꾸기','새로고침 f5|f5|목록 새로고침','주소 복사|ctrl+shift+c|경로 복사(탐색기)','숨김 파일 보이기|alt+v|보기 메뉴','폴더 한 단계 위|alt+up|상위 폴더','파일 이름 순 정렬|alt+v|보기에서 정렬(수동)','항목 선택 반전|ctrl+alt+a|선택 반전(앱별)','모두 선택 해제|ctrl+shift+a|선택 해제(앱별)','이전 폴더|alt+left|이전 폴더','다음 폴더|alt+right|다음 폴더'
+],
+'VSCode': [
+'명령 팔레트,명령어 팔레트|mod+shift+p|명령 팔레트','파일 빠른 열기,파일 찾기|mod+p|빠른 파일 열기','터미널 토글,터미널 열어 코드|ctrl+backtick|통합 터미널 열기/닫기','사이드바 토글,사이드바 숨겨|mod+b|사이드바 보이기/숨기기','줄 위로 이동|alt+up|줄을 위로 이동','줄 아래로 이동|alt+down|줄을 아래로 이동','줄 복사해서 아래로|shift+alt+down|줄 복제','줄 삭제,한 줄 삭제|mod+shift+k|줄 삭제','주석 처리,주석 토글|mod+/|주석 토글','코드 정리,코드 포맷,포맷해|shift+alt+f|코드 서식 정리','다음 같은 단어 선택|mod+d|같은 단어 추가 선택','같은 단어 전부 선택|mod+shift+l|같은 단어 모두 선택','정의로 이동,정의 보기|f12|정의로 이동','이름 일괄 변경,변수 이름 바꿔|f2|심볼 이름 바꾸기','빠른 수정|mod+.|빠른 수정','전체 검색,프로젝트 검색|mod+shift+f|전체 파일 검색','화면 분할,에디터 분할|mod+backslash|에디터 나누기','디버그 시작,디버그 실행|f5|디버그 시작','중단점 토글,브레이크포인트|f9|중단점 켜고 끄기','디버그 한 줄 실행|f10|한 줄 실행','디버그 안으로 들어가|f11|함수 안으로','설정 열어 코드|mod+comma|VSCode 설정','줄 번호로 이동 창|ctrl+g|줄 번호로 이동 창','심볼로 이동|mod+shift+o|파일 안 심볼 이동','새 터미널 코드|ctrl+shift+backtick|새 통합 터미널','익스텐션 창,확장 프로그램 창|mod+shift+x|확장 프로그램 보기','탐색기 창 코드|mod+shift+e|VSCode 탐색기','소스 제어 창,깃 창|ctrl+shift+g|소스 제어 보기','에디터 닫아|mod+w|에디터 닫기','마지막 위치로 돌아가|alt+left|이전 커서 위치','자동 완성 호출|ctrl+space|자동 완성','매개변수 힌트|mod+shift+space|매개변수 힌트','접기,코드 접기|mod+shift+openbracket|코드 접기'
+],
+'오피스': [
+'셀 편집,엑셀 셀 편집|f2|셀 편집','자동 합계,합계 넣어|alt+equals|자동 합계','필터 켜,필터 꺼|ctrl+shift+l|필터 토글','열 전체 선택|ctrl+space|열 전체 선택','행 전체 선택|shift+space|행 전체 선택','새 시트,시트 추가|shift+f11|새 시트','다음 시트|ctrl+pagedown|다음 시트','이전 시트|ctrl+pageup|이전 시트','수식 보기 전환|ctrl+backtick|수식 보기 토글','현재 시간 입력|ctrl+shift+semicolon|현재 시간 입력','오늘 날짜 입력|ctrl+semicolon|오늘 날짜 입력','위 셀 복사|ctrl+d|위 셀 채우기','왼쪽 셀 복사|ctrl+r|왼쪽 셀 채우기','셀 서식 열어|ctrl+1|셀 서식','표 만들어|ctrl+t|표 만들기','이동 창 열어|ctrl+g|이동 창','가운데 정렬|ctrl+e|가운데 정렬','왼쪽 정렬|ctrl+l|왼쪽 정렬','오른쪽 정렬|ctrl+r|오른쪽 정렬','양쪽 정렬|ctrl+j|양쪽 정렬','글자 크기 키워|ctrl+shift+period|글자 크기 키우기','글자 크기 줄여|ctrl+shift+comma|글자 크기 줄이기','페이지 나눠|ctrl+enter|페이지 나누기','맞춤법 검사|f7|맞춤법 검사','슬라이드쇼 시작,발표 시작|f5|처음부터 슬라이드쇼','현재 슬라이드부터 발표|shift+f5|현재 슬라이드부터 쇼','슬라이드쇼 끝내|esc|슬라이드쇼 종료','다음 슬라이드,다음 장|right|다음 슬라이드','이전 슬라이드,이전 장|left|이전 슬라이드','새 슬라이드|ctrl+m|새 슬라이드','슬라이드 복제|ctrl+d|슬라이드 복제','발표자 보기|alt+f5|발표자 보기','화면 검게,발표 화면 검게|b|슬라이드쇼 화면 검게','화면 하얗게,발표 화면 흰색|w|슬라이드쇼 화면 흰색','한글 글자 모양 창|alt+l|한글 글자 모양','한글 문단 모양 창|alt+t|한글 문단 모양','한글 저장 한컴|alt+s|한컴 저장','한글 새 문서|alt+n|한컴 새 문서','한글 쪽 번호 넣기|ctrl+n+p|한컴 쪽 번호(앱 설정에 따라 다름)'
+],
+'미디어': [
+'재생 정지 전환,재생 일시정지|k|재생/일시정지(유튜브)','10초 뒤로,십초 뒤로|j|10초 뒤로(유튜브)','10초 앞으로,십초 앞으로|l|10초 앞으로(유튜브)','5초 뒤로,오초 뒤로|left|5초 뒤로','5초 앞으로,오초 앞으로|right|5초 앞으로','영상 전체화면|f|영상 전체화면','극장 모드|t|영화관 모드','미니 플레이어|i|미니 플레이어','자막 켜,자막 꺼,자막 토글|c|자막 켜기/끄기','영상 음소거|m|영상 음소거','재생 속도 올려|shift+period|재생 속도 올리기','재생 속도 내려|shift+comma|재생 속도 내리기','이전 영상|shift+p|이전 영상','다음 영상|shift+n|다음 영상','영상 처음으로|0|영상 처음으로','줌 음소거 토글|alt+a|줌 마이크 켜고 끄기','줌 비디오 토글|alt+v|줌 카메라 켜고 끄기','줌 화면 공유|alt+s|줌 화면 공유','줌 채팅 창|alt+h|줌 채팅','줌 녹화 시작|alt+r|줌 녹화 시작/정지','줌 참가자 목록|alt+u|줌 참가자 목록','줌 손들기|alt+y|줌 손들기','팀즈 마이크 토글|ctrl+shift+m|팀즈 마이크 켜고 끄기','팀즈 카메라 토글|ctrl+shift+o|팀즈 카메라 켜고 끄기','팀즈 화면 공유|ctrl+shift+e|팀즈 화면 공유','팀즈 손들기|ctrl+shift+k|팀즈 손들기','디스코드 마이크 음소거|ctrl+shift+m|디스코드 마이크 토글','디스코드 헤드셋 음소거|ctrl+shift+d|디스코드 헤드셋 토글','구글밋 마이크 토글|ctrl+d|구글 밋 마이크 토글','구글밋 카메라 토글|ctrl+e|구글 밋 카메라 토글'
+],
+'터미널': [
+'터미널 새 탭|ctrl+shift+t|터미널 새 탭','터미널 복사|ctrl+shift+c|터미널 복사','터미널 붙여넣기|ctrl+shift+v|터미널 붙여넣기','터미널 화면 지워|ctrl+l|터미널 화면 지우기','실행 중단,실행 멈춰,프로그램 중단|ctrl+c|실행 중인 명령 중단|1','줄 맨 앞으로 터미널|ctrl+a|터미널 줄 처음','줄 맨 뒤로 터미널|ctrl+e|터미널 줄 끝','이전 명령,전 명령어|up|이전 명령','다음 명령|down|다음 명령','명령 기록 검색|ctrl+r|명령 기록 검색','터미널 종료 신호|ctrl+d|입력 끝(터미널 종료)|1','터미널 일시정지|ctrl+z|프로그램 일시 중지(유닉스)|1','터미널 창 분할|alt+shift+d|터미널 창 분할(윈도우 터미널)'
+]
+};
+
+// ───────── 시스템 동작 (연결하는 쪽이 실제로 하는 일) 줄: [분류, 말들, 종류, 동작, 인자, 설명, 위험도] ─────────
+var SYS = [
+['전원',['컴퓨터 잠가,화면 잠가,pc 잠가'],'system','lock',{},'화면 잠금',1],
+['전원',['절전 모드로,컴퓨터 재워,절전해'],'system','sleep',{},'절전 모드',1],
+['전원',['최대 절전으로,최대 절전 모드,하이버네이트'],'system','hibernate',{},'최대 절전',1],
+['전원',['컴퓨터 꺼,컴퓨터 종료,전원 꺼,시스템 종료'],'system','shutdown',{},'컴퓨터 끄기',2],
+['전원',['컴퓨터 재시작,컴퓨터 다시 켜,재부팅,재부팅해'],'system','restart',{},'컴퓨터 다시 시작',2],
+['전원',['로그아웃,로그아웃해,계정 로그아웃'],'system','logout',{},'로그아웃',2],
+['전원',['예약 종료 취소,종료 예약 취소,꺼지는 거 취소'],'system','cancel_timer',{},'예약된 종료/절전 취소',0],
+['전원',['모니터 꺼,화면만 꺼,디스플레이 꺼'],'system','display_off',{},'화면만 끄기',0],
+['전원',['화면 보호기 켜,화면보호기 실행'],'system','screensaver',{},'화면 보호기',0],
+['전원',['고성능 모드,성능 모드로'],'system','power_plan',{plan:'high'},'전원 계획 고성능',1],
+['전원',['균형 모드,균형 전원 모드'],'system','power_plan',{plan:'balanced'},'전원 계획 균형',1],
+['전원',['절전 전원 모드,배터리 절약 모드로'],'system','power_plan',{plan:'saver'},'전원 계획 절약',1],
+['전원',['배터리 절약 켜,배터리 세이버 켜'],'system','battery_saver',{on:true},'배터리 절약 켜기',1],
+['전원',['배터리 절약 꺼,배터리 세이버 꺼'],'system','battery_saver',{on:false},'배터리 절약 끄기',1],
+['네트워크',['와이파이 켜,와이파이 연결,무선 랜 켜'],'system','wifi',{on:true},'와이파이 켜기',1],
+['네트워크',['와이파이 꺼,와이파이 끊어'],'system','wifi',{on:false},'와이파이 끄기',1],
+['네트워크',['블루투스 켜'],'system','bluetooth',{on:true},'블루투스 켜기',1],
+['네트워크',['블루투스 꺼'],'system','bluetooth',{on:false},'블루투스 끄기',1],
+['네트워크',['비행기 모드 켜'],'system','airplane',{on:true},'비행기 모드 켜기',1],
+['네트워크',['비행기 모드 꺼'],'system','airplane',{on:false},'비행기 모드 끄기',1],
+['네트워크',['인터넷 연결 확인,인터넷 되나,인터넷 연결돼'],'info','net_check',{},'인터넷 연결 확인',0],
+['네트워크',['내 아이피 알려,아이피 주소 알려,아이피 확인'],'info','ip',{},'IP 주소 알려주기',0],
+['네트워크',['와이파이 이름 알려,연결된 와이파이'],'info','wifi_name',{},'연결된 와이파이 이름',0],
+['네트워크',['인터넷 속도 측정,속도 측정해'],'url','open',{url:'https://fast.com'},'인터넷 속도 측정 사이트 열기',0],
+['네트워크',['네트워크 재설정,인터넷 새로 연결'],'system','network_reset',{},'네트워크 어댑터 새로 연결',2],
+['네트워크',['핫스팟 켜,핫스팟 켜기'],'system','hotspot',{on:true},'모바일 핫스팟 켜기',1],
+['네트워크',['핫스팟 꺼'],'system','hotspot',{on:false},'모바일 핫스팟 끄기',1],
+['네트워크',['디엔에스 캐시 지워,디엔에스 비워'],'system','flush_dns',{},'DNS 캐시 비우기',1],
+['화면',['다크 모드 켜,어두운 모드 켜,다크모드'],'system','dark_mode',{on:true},'다크 모드 켜기',0],
+['화면',['라이트 모드 켜,밝은 모드 켜,라이트모드'],'system','dark_mode',{on:false},'라이트 모드 켜기',0],
+['화면',['야간 모드 켜,야간 조명 켜,블루라이트 줄여'],'system','night_light',{on:true},'야간 조명 켜기',0],
+['화면',['야간 모드 꺼,야간 조명 꺼'],'system','night_light',{on:false},'야간 조명 끄기',0],
+['화면',['방해 금지 켜,방해금지 모드 켜,집중 모드 켜'],'system','dnd',{on:true},'방해 금지 켜기',0],
+['화면',['방해 금지 꺼,집중 모드 꺼'],'system','dnd',{on:false},'방해 금지 끄기',0],
+['화면',['화면 복제,화면 복제 모드'],'system','project',{mode:'duplicate'},'화면 출력: 복제',0],
+['화면',['화면 확장,듀얼 모니터 확장'],'system','project',{mode:'extend'},'화면 출력: 확장',0],
+['화면',['컴퓨터 화면만,내 화면만'],'system','project',{mode:'internal'},'화면 출력: PC 화면만',0],
+['화면',['보조 화면만,두번째 화면만'],'system','project',{mode:'external'},'화면 출력: 보조 화면만',0],
+['화면',['화면 회전 가로,가로 화면으로'],'system','rotate',{deg:0},'화면 가로',0],
+['화면',['화면 회전 세로,세로 화면으로'],'system','rotate',{deg:90},'화면 세로',0],
+['화면',['화면 거꾸로 돌려'],'system','rotate',{deg:180},'화면 180도',0],
+['화면',['화면 크기 크게,배율 키워'],'system','scale',{dir:'up'},'화면 배율 올리기',0],
+['화면',['화면 크기 작게,배율 줄여'],'system','scale',{dir:'down'},'화면 배율 내리기',0],
+['화면',['전체 화면 캡처 저장,스크린샷 저장'],'screenshot','full',{save:true},'전체 화면 캡처 저장',0],
+['화면',['창 캡처 저장,현재 창 캡처'],'screenshot','window',{save:true},'현재 창 캡처 저장',0],
+['화면',['영역 캡처 저장'],'screenshot','region',{save:true},'영역 캡처 저장',0],
+['화면',['화면 녹화 시작해'],'screenshot','record_start',{},'화면 녹화 시작',0],
+['화면',['화면 녹화 끝,녹화 중지'],'screenshot','record_stop',{},'화면 녹화 중지',0],
+['화면',['화면 확대 두 배'],'zoom','screen',{percent:200},'돋보기 200%',0],
+['화면',['배경화면 바꿔,배경화면 다음'],'system','wallpaper_next',{},'배경화면 다음 그림',0],
+['화면',['작업표시줄 숨겨,작업표시줄 자동 숨김'],'system','taskbar_hide',{on:true},'작업표시줄 자동 숨김',0],
+['화면',['작업표시줄 보여,작업표시줄 고정'],'system','taskbar_hide',{on:false},'작업표시줄 항상 보이기',0],
+['화면',['바탕화면 아이콘 숨겨'],'system','desktop_icons',{on:false},'바탕화면 아이콘 숨기기',0],
+['화면',['바탕화면 아이콘 보여'],'system','desktop_icons',{on:true},'바탕화면 아이콘 보이기',0],
+['소리',['볼륨 음소거,소리 꺼,음소거'],'volume','mute',{},'소리 끄기',0,1],
+['소리',['음소거 해제,소리 켜,소리 다시 켜'],'volume','unmute',{},'소리 켜기',0,1],
+['소리',['마이크 꺼,마이크 음소거'],'volume','mic_mute',{},'마이크 끄기',0],
+['소리',['마이크 켜,마이크 음소거 해제'],'volume','mic_unmute',{},'마이크 켜기',0],
+['소리',['스피커 바꿔,출력 장치 바꿔'],'system','audio_output_next',{},'소리 출력 장치 다음으로',0],
+['소리',['헤드폰으로 소리 내,이어폰으로 소리'],'system','audio_output',{target:'headphones'},'소리 출력: 헤드폰',0],
+['소리',['스피커로 소리 내'],'system','audio_output',{target:'speakers'},'소리 출력: 스피커',0],
+['소리',['소리 최대,볼륨 최대'],'volume','set',{percent:100},'볼륨 100',0,1],
+['소리',['소리 최소,볼륨 최소'],'volume','set',{percent:0},'볼륨 0',0,1],
+['미디어',['음악 재생,재생해,재생 정지'],'media','play_pause',{},'재생/일시정지',0,1],
+['미디어',['음악 멈춰,일시정지,일시 정지'],'media','pause',{},'일시정지',0,1],
+['미디어',['음악 이어서,다시 재생,이어서 재생'],'media','play',{},'재생',0,1],
+['미디어',['다음 곡,다음 노래,다음 곡 재생'],'media','next',{},'다음 곡',0,1],
+['미디어',['이전 곡,이전 노래,앞 곡'],'media','prev',{},'이전 곡',0,1],
+['미디어',['미디어 정지,재생 중지'],'media','stop',{},'정지',0,1],
+['미디어',['반복 재생 켜,반복 재생'],'media','repeat',{},'반복 재생 전환',0],
+['미디어',['셔플 켜,무작위 재생'],'media','shuffle',{},'무작위 재생 전환',0],
+['정리',['휴지통 열어'],'folder','open',{path:'recycle'},'휴지통 열기',0],
+['정리',['휴지통 비워,휴지통 비우기'],'system','empty_trash',{},'휴지통 비우기',2],
+['정리',['임시 파일 정리,임시파일 지워'],'system','clean_temp',{},'임시 파일 정리',2],
+['정리',['클립보드 비워,클립보드 지워'],'clipboard','clear',{},'클립보드 비우기',1],
+['정리',['디스크 정리 실행'],'app','open',{app:'Disk Cleanup'},'디스크 정리 열기',0],
+['정리',['윈도우 업데이트 확인'],'settings','open',{uri:'ms-settings:windowsupdate'},'윈도우 업데이트 열기',0],
+['정리',['바이러스 검사 시작,빠른 검사'],'system','virus_scan',{mode:'quick'},'빠른 바이러스 검사',1],
+['정리',['오늘 다운로드한 파일 보여'],'folder','open',{path:'downloads'},'다운로드 폴더 열기',0],
+['정리',['최근 파일 보여,최근 문서 보여'],'folder','open',{path:'recent'},'최근 파일 열기',0],
+['상태',['컴퓨터 상태 알려,컴퓨터 상태 어때'],'info','summary',{},'CPU·메모리·배터리 요약',0],
+['상태',['씨피유 사용량 알려,프로세서 사용량'],'info','cpu',{},'CPU 사용률',0],
+['상태',['메모리 사용량 알려,램 사용량 알려'],'info','ram',{},'메모리 사용량',0],
+['상태',['디스크 남은 공간 알려,저장공간 얼마나 남았어'],'info','disk',{},'디스크 남은 공간',0],
+['상태',['배터리 얼마나 남았어,배터리 알려,배터리 잔량'],'info','battery',{},'배터리 잔량',0],
+['상태',['충전 중이야,충전 중인지 알려'],'info','charging',{},'충전 중인지',0],
+['상태',['컴퓨터 켜진 지 얼마나 됐어,가동 시간 알려'],'info','uptime',{},'켜진 시간',0],
+['상태',['지금 실행 중인 프로그램 알려,실행 중인 앱 알려'],'info','running_apps',{},'실행 중인 프로그램 목록',0],
+['상태',['제일 무거운 프로그램 알려,메모리 많이 쓰는 프로그램'],'info','top_apps',{},'메모리 많이 쓰는 프로그램',0],
+['상태',['컴퓨터 이름 알려'],'info','hostname',{},'컴퓨터 이름',0],
+['상태',['윈도우 버전 알려,운영체제 알려'],'info','os',{},'운영체제 버전',0],
+['상태',['컴퓨터 사양 알려,내 컴퓨터 사양'],'info','specs',{},'컴퓨터 사양',0],
+['상태',['컴퓨터 온도 알려,씨피유 온도'],'info','temp',{},'온도(지원 시)',0],
+['상태',['컴퓨터 시간 알려'],'info','clock',{},'컴퓨터 시간',0],
+['상태',['열려 있는 창 알려,열린 창 목록'],'info','windows',{},'열린 창 목록',0],
+['상태',['지금 보고 있는 창 알려,활성 창 알려'],'info','active_window',{},'지금 앞에 있는 창 이름',0],
+['상태',['화면 해상도 알려'],'info','resolution',{},'화면 해상도',0],
+['상태',['모니터 몇 개야,모니터 개수'],'info','monitors',{},'모니터 개수',0],
+['상태',['연결된 장치 알려,연결된 기기'],'info','devices',{},'연결된 장치',0],
+['상태',['프린터 목록 알려'],'info','printers',{},'프린터 목록',0],
+['상태',['업데이트 필요한지 알려'],'info','updates',{},'업데이트 상태',0],
+['상태',['컴퓨터 연결 확인,연결 확인해'],'bridge','ping',{},'연결 확인',0],
+['클립보드',['클립보드 내용 읽어줘'],'clipboard','read',{},'클립보드 읽어주기',1],
+['클립보드',['클립보드에 복사한 거 붙여'],'key','press',{keys:['mod','v']},'붙여넣기',0],
+['창',['앞에 있는 창 닫아'],'key','press',{keys:['alt','f4']},'앞 창 닫기',1],
+['창',['모든 창 닫아,열린 창 전부 닫아'],'window','close_all',{},'열린 창 모두 닫기',2],
+['창',['창 전부 정리,창 정렬해'],'window','tile',{},'창 바둑판 정렬',0],
+['창',['창 항상 위에,창 위에 고정'],'window','always_on_top',{},'창 항상 위에',0],
+['창',['창 투명하게'],'window','opacity',{percent:70},'창 투명도 70%',0],
+['창',['창 가운데로'],'window','center',{},'창 가운데로',0],
+['창',['창 작게 만들어,창 반으로'],'window','resize',{percent:50},'창 크기 50%',0],
+['창',['창 크기 원래대로'],'window','restore',{},'창 원래 크기',0],
+['창',['창 위쪽에 붙여'],'window','snap',{to:'top'},'창 위쪽',0],
+['창',['창 아래쪽에 붙여'],'window','snap',{to:'bottom'},'창 아래쪽',0],
+['창',['창 왼쪽 위에 붙여'],'window','snap',{to:'topleft'},'창 왼쪽 위',0],
+['창',['창 오른쪽 위에 붙여'],'window','snap',{to:'topright'},'창 오른쪽 위',0],
+['창',['창 왼쪽 아래에 붙여'],'window','snap',{to:'bottomleft'},'창 왼쪽 아래',0],
+['창',['창 오른쪽 아래에 붙여'],'window','snap',{to:'bottomright'},'창 오른쪽 아래',0],
+['마우스',['마우스 클릭,클릭해,왼쪽 클릭'],'mouse','click',{button:'left'},'왼쪽 클릭',0],
+['마우스',['더블 클릭,더블클릭해,두 번 클릭'],'mouse','double',{button:'left'},'더블 클릭',0],
+['마우스',['오른쪽 클릭,우클릭해'],'mouse','click',{button:'right'},'오른쪽 클릭',0],
+['마우스',['휠 클릭,가운데 클릭'],'mouse','click',{button:'middle'},'휠 클릭',0],
+['마우스',['마우스 가운데로,마우스 화면 가운데'],'mouse','move_to',{x:50,y:50,unit:'percent'},'마우스를 화면 가운데로',0],
+['마우스',['마우스 왼쪽 위로'],'mouse','move_to',{x:0,y:0,unit:'percent'},'마우스를 왼쪽 위로',0],
+['마우스',['마우스 오른쪽 위로'],'mouse','move_to',{x:100,y:0,unit:'percent'},'마우스를 오른쪽 위로',0],
+['마우스',['마우스 왼쪽 아래로'],'mouse','move_to',{x:0,y:100,unit:'percent'},'마우스를 왼쪽 아래로',0],
+['마우스',['마우스 오른쪽 아래로'],'mouse','move_to',{x:100,y:100,unit:'percent'},'마우스를 오른쪽 아래로',0],
+['마우스',['마우스 눌러 유지,드래그 시작'],'mouse','down',{button:'left'},'마우스 누른 채 유지',1],
+['마우스',['마우스 놓아,드래그 끝'],'mouse','up',{button:'left'},'마우스 놓기',1],
+['마우스',['마우스 느리게'],'mouse','speed',{level:3},'마우스 속도 낮춤',0],
+['마우스',['마우스 빠르게'],'mouse','speed',{level:15},'마우스 속도 높임',0],
+['마우스',['마우스 포인터 찾아줘,마우스 어디 있어'],'mouse','find',{},'마우스 위치 강조',0],
+['스크롤',['맨 위로 스크롤,위로 끝까지'],'scroll','top',{},'맨 위로',0],
+['스크롤',['맨 아래로 스크롤,아래로 끝까지'],'scroll','bottom',{},'맨 아래로',0],
+['스크롤',['한 화면 위로'],'scroll','page',{dir:'up',pages:1},'한 화면 위',0],
+['스크롤',['한 화면 아래로'],'scroll','page',{dir:'down',pages:1},'한 화면 아래',0],
+['스크롤',['스크롤 위로,위로 스크롤'],'scroll','lines',{dir:'up',lines:5},'위로 5줄',0],
+['스크롤',['스크롤 아래로,아래로 스크롤'],'scroll','lines',{dir:'down',lines:5},'아래로 5줄',0],
+['스크롤',['왼쪽으로 스크롤'],'scroll','lines',{dir:'left',lines:5},'왼쪽으로',0],
+['스크롤',['오른쪽으로 스크롤'],'scroll','lines',{dir:'right',lines:5},'오른쪽으로',0],
+['스크롤',['자동 스크롤 시작,천천히 스크롤 시작'],'scroll','auto_start',{speed:2},'자동 스크롤 시작',0],
+['스크롤',['자동 스크롤 멈춰,자동 스크롤 끝'],'scroll','auto_stop',{},'자동 스크롤 멈춤',0]
+];
+
+// 연결하는 쪽이 알아서 풀어 쓰는 윈도우 설정 화면 (ms-settings 주소)
+var SETTINGS = [
+['시스템','ms-settings:system'],['디스플레이','ms-settings:display'],['소리','ms-settings:sound'],['알림','ms-settings:notifications'],['집중 지원','ms-settings:quiethours'],['전원 및 배터리','ms-settings:batterysaver'],['저장소','ms-settings:storagesense'],['멀티태스킹','ms-settings:multitasking'],['정보','ms-settings:about'],['클립보드','ms-settings:clipboard'],['원격 데스크톱','ms-settings:remotedesktop'],['야간 조명','ms-settings:nightlight'],['화면 배율','ms-settings:display-advanced'],['밝기','ms-settings:display'],['블루투스 및 장치','ms-settings:bluetooth'],['프린터 및 스캐너','ms-settings:printers'],['마우스','ms-settings:mouse'],['터치패드','ms-settings:devices-touchpad'],['입력','ms-settings:typing'],['펜 및 윈도우 잉크','ms-settings:pen'],['자동 실행','ms-settings:autoplay'],['USB','ms-settings:usb'],
+['네트워크','ms-settings:network'],['와이파이','ms-settings:network-wifi'],['이더넷','ms-settings:network-ethernet'],['비행기 모드','ms-settings:network-airplanemode'],['모바일 핫스팟','ms-settings:network-mobilehotspot'],['프록시','ms-settings:network-proxy'],['브이피엔','ms-settings:network-vpn'],['데이터 사용량','ms-settings:datausage'],['데이터 절약','ms-settings:datausage'],
+['개인 설정','ms-settings:personalization'],['배경','ms-settings:personalization-background'],['색','ms-settings:colors'],['테마','ms-settings:themes'],['잠금 화면','ms-settings:lockscreen'],['시작 메뉴 설정','ms-settings:personalization-start'],['작업 표시줄 설정','ms-settings:taskbar'],['글꼴','ms-settings:fonts'],['장치 사용','ms-settings:deviceusage'],
+['앱','ms-settings:appsfeatures'],['설치된 앱','ms-settings:appsfeatures'],['기본 앱','ms-settings:defaultapps'],['오프라인 지도','ms-settings:maps'],['시작프로그램 설정','ms-settings:startupapps'],['선택적 기능','ms-settings:optionalfeatures'],['웹사이트용 앱','ms-settings:appsforwebsites'],['비디오 재생','ms-settings:videoplayback'],
+['계정','ms-settings:yourinfo'],['로그인 옵션','ms-settings:signinoptions'],['이메일 및 계정','ms-settings:emailandaccounts'],['가족','ms-settings:family-group'],['액세스 직장 또는 학교','ms-settings:workplace'],['윈도우 백업','ms-settings:backup'],
+['시간 및 언어','ms-settings:dateandtime'],['날짜 및 시간','ms-settings:dateandtime'],['언어','ms-settings:regionlanguage'],['지역','ms-settings:regionformatting'],['음성 인식 설정','ms-settings:speech'],['키보드 언어','ms-settings:keyboard'],
+['게임','ms-settings:gaming-gamebar'],['게임 모드','ms-settings:gaming-gamemode'],['캡처','ms-settings:gaming-captures'],['게임바 설정','ms-settings:gaming-gamebar'],
+['접근성','ms-settings:easeofaccess'],['글자 크기','ms-settings:easeofaccess-display'],['마우스 포인터','ms-settings:easeofaccess-mousepointer'],['돋보기 설정','ms-settings:easeofaccess-magnifier'],['색 필터','ms-settings:easeofaccess-colorfilter'],['고대비','ms-settings:easeofaccess-highcontrast'],['내레이터 설정','ms-settings:easeofaccess-narrator'],['자막','ms-settings:easeofaccess-closedcaptioning'],['음성 접근성','ms-settings:easeofaccess-speechrecognition'],
+['개인 정보','ms-settings:privacy'],['위치 정보','ms-settings:privacy-location'],['카메라 권한','ms-settings:privacy-webcam'],['마이크 권한','ms-settings:privacy-microphone'],['알림 권한','ms-settings:privacy-notifications'],['계정 정보 권한','ms-settings:privacy-accountinfo'],['연락처 권한','ms-settings:privacy-contacts'],['진단 및 피드백','ms-settings:privacy-feedback'],['활동 기록','ms-settings:privacy-activityhistory'],['검색 권한','ms-settings:search-permissions'],
+['윈도우 업데이트 설정','ms-settings:windowsupdate'],['업데이트 기록','ms-settings:windowsupdate-history'],['고급 업데이트 옵션','ms-settings:windowsupdate-options'],['배달 최적화','ms-settings:delivery-optimization'],['윈도우 보안 설정','ms-settings:windowsdefender'],['복구','ms-settings:recovery'],['정품 인증','ms-settings:activation'],['개발자용','ms-settings:developers'],['장치 찾기','ms-settings:findmydevice'],['문제 해결','ms-settings:troubleshoot'],['윈도우 참가자 프로그램','ms-settings:windowsinsider'],
+['검색','ms-settings:search'],['검색 기록','ms-settings:search-permissions'],['스토리지 센스','ms-settings:storagesense'],['카메라 설정','ms-settings:camera'],['휴대폰 연결 설정','ms-settings:mobile-devices'],['핫키 설정','ms-settings:typing'],['소리 출력','ms-settings:sound'],['소리 입력','ms-settings:sound'],['볼륨 믹서','ms-settings:apps-volume'],['앱 볼륨','ms-settings:apps-volume']
+];
+var CONTROL = [
+['프로그램 제거,프로그램 삭제 창','appwiz.cpl','프로그램 및 기능'],['장치 관리자 열어','devmgmt.msc','장치 관리자'],['디스크 관리 열어','diskmgmt.msc','디스크 관리'],['서비스 열어','services.msc','서비스'],['이벤트 뷰어 열어','eventvwr.msc','이벤트 뷰어'],['컴퓨터 관리 열어','compmgmt.msc','컴퓨터 관리'],['작업 스케줄러 열어','taskschd.msc','작업 스케줄러'],['시스템 속성 열어','sysdm.cpl','시스템 속성'],['네트워크 연결 열어','ncpa.cpl','네트워크 연결'],['소리 제어판','mmsys.cpl','소리 제어판'],['마우스 속성','main.cpl','마우스 속성'],['전원 옵션 열어','powercfg.cpl','전원 옵션'],['날짜 및 시간 속성','timedate.cpl','날짜 및 시간'],['지역 설정 제어판','intl.cpl','지역 및 언어'],['화면 해상도 제어판','desk.cpl','디스플레이'],['방화벽 열어','firewall.cpl','Windows 방화벽'],['사용자 계정 열어','netplwiz','사용자 계정'],['시스템 구성 열어','msconfig','시스템 구성'],['리소스 모니터 열어','resmon','리소스 모니터'],['성능 모니터 열어','perfmon','성능 모니터'],['디렉트엑스 진단','dxdiag','DirectX 진단 도구'],['시스템 정보 열어','msinfo32','시스템 정보'],['레지스트리 열어','regedit','레지스트리 편집기(주의)'],['그룹 정책 열어','gpedit.msc','로컬 그룹 정책'],['디스크 조각 모음','dfrgui','드라이브 최적화'],['문자표 열어','charmap','문자표'],['원격 데스크톱 연결','mstsc','원격 데스크톱'],['메모리 진단 열어','mdsched','메모리 진단'],['프린터 서버 열어','printmanagement.msc','인쇄 관리'],['인터넷 옵션 열어','inetcpl.cpl','인터넷 속성']
+];
+var FOLDERS = [
+['다운로드','downloads'],['문서','documents'],['바탕화면','desktop'],['사진','pictures'],['사진첩','pictures'],['음악','music'],['비디오','videos'],['동영상','videos'],['스크린샷','screenshots'],['캡처','screenshots'],['홈','home'],['사용자 폴더','home'],['프로그램 파일','programfiles'],['시작프로그램','startup'],['임시 폴더','temp'],['앱 데이터','appdata'],['즐겨찾기','favorites'],['최근 문서','recent'],['공용 폴더','public'],['라이브러리','libraries'],['OneDrive','onedrive'],['휴지통','recycle'],['내 컴퓨터','thispc'],['네트워크 위치','network']
+];
+
+// ───────── 개발·터미널 명령: [말들, 명령, 위험도, 설명]  (읽기만 하면 1, 파일·상태를 바꾸면 2) ─────────
+// 지우기·강제·관리자 권한이 필요한 명령은 일부러 넣지 않았다.
+var DEV = [
+['깃 상태,깃 스테이터스,깃 상태 보여','git status',1,'변경된 파일 보기'],['깃 로그,깃 기록 보여','git log --oneline -15',1,'최근 커밋 15개'],['깃 차이,깃 디프','git diff',1,'변경 내용 보기'],['깃 브랜치,깃 브랜치 목록','git branch',1,'브랜치 목록'],['깃 원격 주소,깃 리모트','git remote -v',1,'원격 저장소 주소'],['깃 풀,깃 최신으로','git pull',2,'원격에서 가져오기'],['깃 전부 추가,깃 애드','git add .',2,'변경 전부 스테이징'],['깃 스태시,깃 임시 저장','git stash',2,'변경 임시 저장'],['깃 스태시 복원,깃 스태시 팝','git stash pop',2,'임시 저장 복원'],['깃 설정 보여','git config --list',1,'깃 설정 목록'],['깃 버전','git --version',1,'깃 버전'],['깃 태그 목록','git tag',1,'태그 목록'],['깃 마지막 커밋 보여','git show --stat',1,'마지막 커밋 요약'],['깃 파일별 기록','git shortlog -sn',1,'작성자별 커밋 수'],['깃 무시된 파일 보여','git status --ignored',1,'무시된 파일 포함 상태'],
+['노드 버전','node -v',1,'Node 버전'],['엔피엠 버전','npm -v',1,'npm 버전'],['엔피엠 설치,엔피엠 인스톨','npm install',2,'패키지 설치'],['엔피엠 시작,엔피엠 스타트','npm start',2,'앱 시작'],['엔피엠 개발 서버,엔피엠 런 데브','npm run dev',2,'개발 서버 시작'],['엔피엠 테스트','npm test',2,'테스트 실행'],['엔피엠 빌드','npm run build',2,'빌드'],['엔피엠 목록','npm ls --depth=0',1,'설치된 패키지 목록'],['엔피엠 오래된 패키지','npm outdated',1,'오래된 패키지 확인'],['엔피엠 보안 점검','npm audit',1,'보안 점검'],['엔피엠 캐시 확인','npm cache verify',1,'캐시 확인'],['엔피엠 스크립트 목록','npm run',1,'실행 가능한 스크립트'],['얀 설치','yarn install',2,'yarn 설치'],['피엔피엠 설치','pnpm install',2,'pnpm 설치'],['엔피엑스 버전','npx -v',1,'npx 버전'],
+['파이썬 버전','python --version',1,'파이썬 버전'],['파이썬 3 버전','python3 --version',1,'파이썬 3 버전'],['핍 버전,피아이피 버전','pip --version',1,'pip 버전'],['핍 목록,설치된 파이썬 패키지','pip list',1,'설치된 패키지'],['핍 오래된 패키지','pip list --outdated',1,'오래된 패키지'],['요구사항 설치,리콰이어먼트 설치','pip install -r requirements.txt',2,'requirements.txt 설치'],['핍 프리즈,패키지 목록 저장','pip freeze',1,'버전 포함 목록'],['가상환경 만들어,파이썬 가상환경','python -m venv venv',2,'venv 만들기'],['메인 실행,파이썬 메인 실행','python main.py',2,'main.py 실행'],['앱 실행 파이썬','python app.py',2,'app.py 실행'],['파이썬 서버 시작,간단한 서버 시작','python -m http.server 8000',2,'8000번 포트 정적 서버'],['파이썬 테스트,피테스트','pytest',2,'pytest 실행'],['파이썬 설치 위치','python -c "import sys;print(sys.executable)"',1,'파이썬 위치'],['파이썬 모듈 목록','python -c "help(\'modules\')"',1,'모듈 목록'],
+['도커 버전','docker --version',1,'도커 버전'],['도커 컨테이너 목록,도커 피에스','docker ps',1,'실행 중 컨테이너'],['도커 모든 컨테이너','docker ps -a',1,'모든 컨테이너'],['도커 이미지 목록','docker images',1,'이미지 목록'],['도커 컴포즈 올려,도커 컴포즈 업','docker compose up -d',2,'컴포즈 시작'],['도커 컴포즈 내려,도커 컴포즈 다운','docker compose down',2,'컴포즈 중지'],['도커 컴포즈 로그','docker compose logs --tail 50',1,'컴포즈 로그 50줄'],['도커 상태 통계','docker stats --no-stream',1,'컨테이너 자원 사용'],['도커 정보','docker info',1,'도커 정보'],
+['현재 폴더 알려,피더블유디','pwd',1,'현재 위치'],['파일 목록 보여,엘에스','ls -la',1,'파일 목록'],['폴더 목록 보여 윈도우','dir',1,'파일 목록(윈도우)'],['아이피 설정 보여,아이피 컨피그','ipconfig',1,'네트워크 설정(윈도우)'],['구글 핑,핑 테스트','ping -n 4 google.com',1,'구글에 핑'],['내 사용자 이름','whoami',1,'사용자 이름'],['호스트 이름','hostname',1,'컴퓨터 이름'],['시스템 정보 터미널','systeminfo',1,'윈도우 시스템 정보'],['환경 변수 보여','set',1,'환경 변수(윈도우)'],['경로 환경변수 보여','echo %PATH%',1,'PATH 보기(윈도우)'],['열린 포트 보여','netstat -ano',1,'열린 포트'],['날짜 터미널','date /t',1,'날짜(윈도우)'],['터미널 청소,화면 정리 터미널','cls',1,'화면 지우기(윈도우)'],['자바 버전','java -version',1,'자바 버전'],['고 버전','go version',1,'Go 버전'],['러스트 버전','rustc --version',1,'Rust 버전'],['카고 빌드','cargo build',2,'Rust 빌드'],['카고 실행','cargo run',2,'Rust 실행'],['닷넷 버전','dotnet --version',1,'.NET 버전'],['그레이들 빌드','gradle build',2,'Gradle 빌드'],['메이븐 빌드','mvn package',2,'Maven 빌드'],['파이어베이스 로그인 확인','firebase projects:list',1,'Firebase 프로젝트 목록'],['깃허브 인증 확인','gh auth status',1,'GitHub CLI 인증 상태'],['깃허브 풀리퀘스트 목록','gh pr list',1,'PR 목록'],['깃허브 이슈 목록','gh issue list',1,'이슈 목록'],['와이파이 목록 보여','netsh wlan show networks',1,'주변 와이파이(윈도우)']
+];
+
+// ───────── 자주 쓰는 문장 입력 (말하면 그 글자를 대신 입력) ─────────
+var SNIP = [
+['안녕하세요','안녕하세요.'],['감사합니다','감사합니다.'],['고맙습니다','고맙습니다.'],['죄송합니다','죄송합니다.'],['수고하셨습니다','수고하셨습니다.'],['알겠습니다','알겠습니다.'],['확인했습니다','확인했습니다.'],['잠시만 기다려 주세요','잠시만 기다려 주세요.'],['잘 부탁드립니다','잘 부탁드립니다.'],['좋은 하루 되세요','좋은 하루 되세요.'],['말씀하신 내용 확인했습니다','말씀하신 내용 확인했습니다.'],['회신 드립니다','회신 드립니다.'],['첨부 파일 확인 부탁드립니다','첨부 파일 확인 부탁드립니다.'],['회의 일정 조율 부탁드립니다','회의 일정 조율 부탁드립니다.'],['검토 후 말씀드리겠습니다','검토 후 말씀드리겠습니다.'],['늦어서 죄송합니다','늦어서 죄송합니다.'],['바로 처리하겠습니다','바로 처리하겠습니다.'],['오늘 중으로 보내 드리겠습니다','오늘 중으로 보내 드리겠습니다.'],['추가 질문이 있습니다','추가 질문이 있습니다.'],['도움 감사드립니다','도움 감사드립니다.'],['이메일 마무리 인사','감사합니다.\n좋은 하루 보내세요.'],['선생님께 인사','선생님, 안녕하세요.'],['선생님께 감사','선생님, 항상 감사드립니다.'],['결석 사유 안내','안녕하세요. 개인 사정으로 결석하게 되어 미리 말씀드립니다.'],['과제 제출 안내','안녕하세요. 과제를 제출합니다. 확인 부탁드립니다.'],['지각 안내','안녕하세요. 사정이 생겨 조금 늦을 것 같습니다. 죄송합니다.'],['면접 감사','면접 기회를 주셔서 진심으로 감사드립니다.'],['자기소개 시작','안녕하세요. 저는 학생입니다. 만나서 반갑습니다.'],['스마일','^^'],['웃음','ㅎㅎ'],['크게 웃음','ㅋㅋㅋ'],['눈물','ㅠㅠ'],['생일 축하 메시지','생일 진심으로 축하드립니다.'],['새해 인사','새해 복 많이 받으세요.'],['명절 인사','즐거운 명절 보내세요.'],['추석 인사','풍성한 한가위 보내세요.'],['설날 인사','새해 복 많이 받으세요.'],['크리스마스 인사','메리 크리스마스.'],['영어 인사','Hello, nice to meet you.'],['영어 감사','Thank you very much.'],['영어 사과','I am sorry for the inconvenience.'],['영어 이메일 시작','Dear Sir or Madam,'],['영어 이메일 마무리','Best regards,'],['영어 확인','I have received your message.'],['영어 요청','Could you please let me know?'],['엘로 월드','Hello, World!'],['콘솔 로그 출력','console.log();'],['파이썬 출력','print()'],['파이썬 메인 구문','if __name__ == "__main__":'],['에이치티엠엘 기본 틀','<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="UTF-8">\n<title></title>\n</head>\n<body>\n\n</body>\n</html>'],['씨 헬로 월드','#include <stdio.h>\nint main() {\n    printf("Hello, World!\\n");\n    return 0;\n}'],['자바 메인','public static void main(String[] args) {\n\n}'],['포 반복문 파이썬','for i in range(10):\n    '],['함수 정의 파이썬','def func():\n    pass'],['클래스 정의 파이썬','class MyClass:\n    def __init__(self):\n        pass'],['리스트 컴프리헨션','[x for x in range(10)]'],['트라이 익셉트','try:\n    pass\nexcept Exception as e:\n    print(e)'],['제이슨 예시','{\n  "name": "",\n  "value": 0\n}'],['오늘 날짜 입력','{{date}}'],['지금 시간 입력','{{time}}'],['오늘 날짜 시간 입력','{{datetime}}']
+];
+var EMOJI = [
+['하트','❤️'],['웃는 얼굴','😊'],['크게 웃는 얼굴','😄'],['눈물 나게 웃는','😂'],['윙크','😉'],['우는 얼굴','😢'],['화난 얼굴','😠'],['놀란 얼굴','😮'],['생각하는 얼굴','🤔'],['잠자는 얼굴','😴'],['멋쟁이 선글라스','😎'],['엄지 척','👍'],['박수','👏'],['기도하는 손','🙏'],['주먹','✊'],['브이','✌️'],['손 흔들기','👋'],['근육','💪'],['눈','👀'],['불','🔥'],['반짝이는 별','✨'],['별','⭐'],['번개','⚡'],['해','☀️'],['달','🌙'],['구름','☁️'],['비','🌧️'],['눈 내림','❄️'],['무지개','🌈'],['꽃','🌸'],['장미','🌹'],['나무','🌳'],['새싹','🌱'],['강아지','🐶'],['고양이','🐱'],['토끼','🐰'],['곰','🐻'],['펭귄','🐧'],['병아리','🐥'],['물고기','🐟'],['고래','🐳'],['나비','🦋'],['피자','🍕'],['햄버거','🍔'],['치킨','🍗'],['라면','🍜'],['밥','🍚'],['김밥','🍙'],['케이크','🍰'],['아이스크림','🍦'],['커피','☕'],['맥주','🍺'],['사과','🍎'],['딸기','🍓'],['바나나','🍌'],['수박','🍉'],['축구공','⚽'],['농구공','🏀'],['야구공','⚾'],['게임패드','🎮'],['음악 노트','🎵'],['마이크','🎤'],['헤드폰','🎧'],['기타','🎸'],['책','📚'],['연필','✏️'],['노트북','💻'],['휴대폰','📱'],['전구','💡'],['돈','💰'],['선물','🎁'],['풍선','🎈'],['파티','🎉'],['트로피','🏆'],['메달','🥇'],['왕관','👑'],['자동차','🚗'],['기차','🚆'],['비행기','✈️'],['로켓','🚀'],['집','🏠'],['학교','🏫'],['시계','⏰'],['체크','✅'],['엑스 표시','❌'],['경고','⚠️'],['물음표','❓'],['느낌표','❗'],['100점','💯'],['폭죽','🎆'],['해골','💀'],['유령','👻'],['외계인','👽'],['로봇','🤖'],['똥','💩'],['다이아몬드','💎'],['열쇠','🔑'],['자물쇠','🔒'],['방패','🛡️'],['검','⚔️'],['지구','🌍'],['달력','📅'],['메모','📝'],['폴더','📁'],['핀','📌'],['클립','📎'],['돋보기','🔍'],['알림 종','🔔'],['스피커','🔊'],['카메라','📷'],['영화','🎬'],['티비','📺'],['안경','👓'],['모자','🎩'],['우산','☂️'],['반짝 하트','💖'],['깨진 하트','💔'],['파란 하트','💙'],['초록 하트','💚'],['노란 하트','💛'],['보라 하트','💜'],['검은 하트','🖤'],['흰 하트','🤍'],['웃음 눈물 얼굴','🥹'],['뽀뽀','😘'],['안아주기','🤗'],['쉿','🤫'],['당황','😅'],['식은땀','😰'],['고민','😟'],['졸림','🥱'],['아픈 얼굴','🤒'],['신남','🤩'],['사랑에 빠진 눈','😍'],['감동','🥺'],['화남 불','😡'],['놀람 폭발','🤯'],['똑똑한 얼굴','🤓'],['악마','😈'],['천사','😇'],['꽃다발','💐'],['토끼 귀','🐇'],['판다','🐼'],['여우','🦊'],['사자','🦁'],['호랑이','🐯'],['소','🐮'],['돼지','🐷'],['개구리','🐸'],['원숭이','🐵'],['말','🐴'],['용','🐉'],['유니콘','🦄'],['뱀','🐍'],['거북이','🐢'],['문어','🐙'],['꿀벌','🐝'],['무당벌레','🐞']
+];
+
+// ───────── 검색 사이트 / 번역 언어 (주소의 {q} 자리에 검색어가 들어간다) ─────────
+var ENGINES = [
+['google','구글','https://www.google.com/search?q={q}'],['naver','네이버','https://search.naver.com/search.naver?query={q}'],['daum','다음','https://search.daum.net/search?q={q}'],['bing','빙','https://www.bing.com/search?q={q}'],['duckduckgo','덕덕고','https://duckduckgo.com/?q={q}'],
+['youtube','유튜브,유투브','https://www.youtube.com/results?search_query={q}'],['ytmusic','유튜브뮤직','https://music.youtube.com/search?q={q}'],['namu','나무위키','https://namu.wiki/Search?q={q}'],['wikipedia','위키백과,위키피디아,위키','https://ko.wikipedia.org/w/index.php?search={q}'],
+['gimage','구글이미지,구글 이미지,이미지','https://www.google.com/search?tbm=isch&q={q}'],['gvideo','구글동영상','https://www.google.com/search?tbm=vid&q={q}'],['gnews','구글뉴스','https://www.google.com/search?tbm=nws&q={q}'],['gmap','구글지도','https://www.google.com/maps/search/{q}'],['nmap','네이버지도','https://map.naver.com/p/search/{q}'],['kmap','카카오맵,다음지도','https://map.kakao.com/?q={q}'],
+['coupang','쿠팡','https://www.coupang.com/np/search?q={q}'],['danawa','다나와','https://search.danawa.com/dsearch.php?query={q}'],['nshop','네이버쇼핑','https://search.shopping.naver.com/search/all?query={q}'],['gmarket','지마켓','https://browse.gmarket.co.kr/search?keyword={q}'],['st11','십일번가,11번가','https://search.11st.co.kr/Search.tmall?kwd={q}'],['daangn','당근,당근마켓','https://www.daangn.com/search/{q}'],['aliexpress','알리익스프레스,알리','https://www.aliexpress.com/wholesale?SearchText={q}'],['amazon','아마존','https://www.amazon.com/s?k={q}'],['ebay','이베이','https://www.ebay.com/sch/i.html?_nkw={q}'],
+['github','깃허브','https://github.com/search?q={q}'],['stackoverflow','스택오버플로우,스택오버플로','https://stackoverflow.com/search?q={q}'],['mdn','엠디엔','https://developer.mozilla.org/ko/search?q={q}'],['pypi','파이피아이,핍','https://pypi.org/search/?q={q}'],['npm','엔피엠','https://www.npmjs.com/search?q={q}'],['dockerhub','도커허브','https://hub.docker.com/search?q={q}'],['gscholar','구글학술,구글스칼라','https://scholar.google.com/scholar?q={q}'],
+['nnews','네이버뉴스','https://search.naver.com/search.naver?where=news&query={q}'],['nblog','네이버블로그','https://search.naver.com/search.naver?ssc=tab.blog.all&query={q}'],['ncafe','네이버카페','https://search.naver.com/search.naver?ssc=tab.cafe.all&query={q}'],['nkin','지식인,네이버지식인','https://search.naver.com/search.naver?where=kin&query={q}'],
+['x','트위터,엑스','https://x.com/search?q={q}'],['reddit','레딧','https://www.reddit.com/search/?q={q}'],['pinterest','핀터레스트','https://www.pinterest.com/search/pins/?q={q}'],
+['spotify','스포티파이','https://open.spotify.com/search/{q}'],['melon','멜론','https://www.melon.com/search/total/index.htm?q={q}'],['genie','지니','https://www.genie.co.kr/search/searchMain?query={q}'],['twitch','트위치','https://www.twitch.tv/search?term={q}'],['netflix','넷플릭스','https://www.netflix.com/search?q={q}'],['watcha','왓챠','https://watcha.com/search?query={q}'],['imdb','아이엠디비,imdb','https://www.imdb.com/find/?q={q}'],['steam','스팀','https://store.steampowered.com/search/?term={q}'],
+['aladin','알라딘','https://www.aladin.co.kr/search/wsearchresult.aspx?SearchWord={q}'],['yes24','예스24,예스이십사','https://www.yes24.com/Product/Search?query={q}'],['kyobo','교보문고','https://search.kyobobook.co.kr/search?keyword={q}']
+];
+var LANGS = [['영어','en'],['일본어','ja'],['중국어','zh-CN'],['한국어','ko'],['스페인어','es'],['프랑스어','fr'],['독일어','de'],['러시아어','ru'],['베트남어','vi'],['태국어','th'],['이탈리아어','it'],['포르투갈어','pt'],['아랍어','ar'],['인도네시아어','id']];
+
+// ───────── 목록 만들기 ─────────
+function slug(s) { return String(s).toLowerCase().replace(/[^a-z0-9가-힣]+/g, '-').replace(/^-|-$/g, ''); }
+function range(a, b, st) { var r = []; for (var i = a; i <= b; i += (st || 1)) r.push(i); return r; }
+function splitSay(s) { return String(s).split(',').map(function (x) { return x.trim(); }).filter(Boolean); }
+
+function build() {
+  var L = [], seen = {};
+  function add(id, cat, say, type, op, args, risk, desc, free, extra) {
+    if (seen[id]) return;
+    seen[id] = 1;
+    var o = { id: id, cat: cat, say: say, type: type, op: op, args: args || {}, risk: risk || 0, desc: desc };
+    if (free) o.free = 1;
+    if (extra) for (var k in extra) o[k] = extra[k];
+    L.push(o);
+  }
+  var i, j, n;
+
+  // 1. 앱: 열기·닫기·전환·창 배치
+  var AV = [
+    ['open', '열기', ['열어', '켜', '실행', '띄워', '열기', '시작'], 0, 1],
+    ['close', '닫기', ['닫아', '꺼', '종료', '끝내', '닫기', '끄기'], 1, 0],
+    ['focus', '앞으로 가져오기', ['전환', '보여', '앞으로', '화면으로', '이동'], 0, 0],
+    ['minimize', '최소화', ['최소화', '내려', '숨겨'], 0, 0],
+    ['maximize', '최대화', ['최대화', '크게', '최대로'], 0, 0],
+    ['fullscreen', '전체 화면', ['전체화면', '전체 화면으로'], 0, 0],
+    ['restart', '다시 시작', ['재시작', '재실행', '다시 실행', '재시작해'], 1, 0],
+    ['kill', '강제 종료', ['강제 종료', '강제로 꺼', '강제 종료해'], 2, 0],
+    ['admin', '관리자 권한으로 열기', ['관리자 권한으로 열어', '관리자로 실행', '관리자 권한 실행'], 1, 0],
+    ['snap_left', '왼쪽에 붙이기', ['왼쪽에 붙여', '왼쪽 배치', '왼쪽으로 보내'], 0, 0],
+    ['snap_right', '오른쪽에 붙이기', ['오른쪽에 붙여', '오른쪽 배치', '오른쪽으로 보내'], 0, 0],
+    ['next_monitor', '다음 모니터로 보내기', ['다음 모니터로 보내', '다음 모니터로', '두번째 모니터로'], 0, 0],
+    ['new_window', '새 창 열기', ['새 창 열어', '새 창으로'], 0, 0]
+  ];
+  APPS.forEach(function (line) {
+    var p = line.split('|'), en = p[0], names = splitSay(p[1]);
+    AV.forEach(function (v) {
+      var say = [];
+      names.forEach(function (nm) { v[2].forEach(function (vs) { say.push(nm + ' ' + vs); }); });
+      add('app.' + v[0] + '.' + slug(en), '앱', say, 'app', v[0], { app: en, names: names }, v[3], en + ' ' + v[1], v[4]);
+    });
+  });
+
+  // 2. 사이트 열기
+  var SV = [
+    ['default', '열기', ['열어', '켜', '가', '접속', '들어가', '띄워', '열기', '사이트 열어', '웹사이트 열어', '홈페이지 열어', '사이트 가'], 'default', 1],
+    ['newtab', '새 탭에서 열기', ['새 탭에서 열어', '새 탭으로 열어', '새탭에 열어'], 'newtab', 0],
+    ['incognito', '시크릿 창에서 열기', ['시크릿 모드로 열어', '시크릿 창에서 열어', '시크릿으로 열어'], 'incognito', 0],
+    ['newwindow', '새 창에서 열기', ['새 창에서 열어', '새 창으로 열어'], 'newwindow', 0],
+    ['fullscreen', '전체화면으로 열기', ['전체화면으로 열어'], 'fullscreen', 0],
+    ['left', '왼쪽 창에 열기', ['왼쪽 창에 열어', '왼쪽에 열어'], 'left', 0],
+    ['right', '오른쪽 창에 열기', ['오른쪽 창에 열어', '오른쪽에 열어'], 'right', 0]
+  ];
+  SITES.forEach(function (line) {
+    var p = line.split('|'), names = splitSay(p[0]), url = p.slice(1).join('|');
+    SV.forEach(function (v) {
+      var say = [];
+      names.forEach(function (nm) { v[2].forEach(function (vs) { say.push(nm + ' ' + vs); }); });
+      add('site.' + v[0] + '.' + slug(names[0]), '사이트', say, 'url', 'open', { url: url, mode: v[3], name: names[0] }, 0, names[0] + ' ' + v[1], v[4]);
+    });
+  });
+  // 주소를 직접 말할 때: "naver.com 열어"
+  add('site.domain', '사이트', ['{q} 열어', '{q} 접속', '{q} 들어가'], 'url', 'open_domain', { mode: 'default' }, 1, '말한 주소(예: naver.com)를 열기', 0, { param: 'domain' });
+
+  // 3. 검색
+  var eng = {};
+  ENGINES.forEach(function (e) {
+    eng[e[0]] = e;
+    var names = splitSay(e[1]), say = [];
+    names.forEach(function (nm) {
+      ['에서', '으로', '로', ''].forEach(function (pp) {
+        var nn = nm + pp;
+        say.push(nn + ' {q} 검색', nn + ' {q} 검색해', nn + ' {q} 찾아', nn + ' {q} 찾아봐', nn + ' {q} 서치');
+      });
+    });
+    add('search.' + e[0], '검색', say, 'search', 'query', { engine: e[0], url: e[2] }, 0, e[1].split(',')[0] + '에서 검색', 1, { param: 'q' });
+  });
+  add('search.default', '검색', ['{q} 검색', '{q} 검색해', '검색 {q}'], 'search', 'query', { engine: 'default' }, 0, '기본 검색 사이트에서 검색', 1, { param: 'q' });
+  add('search.imagequery', '검색', ['{q} 이미지 검색', '{q} 사진 검색', '{q} 이미지 찾아'], 'search', 'query', { engine: 'gimage', url: eng.gimage[2] }, 0, '구글 이미지 검색', 1, { param: 'q' });
+  add('search.yt_play', '검색', ['유튜브에서 {q} 틀어', '유튜브에서 {q} 재생', '유튜브로 {q} 틀어', '{q} 유튜브에서 틀어', '{q} 유튜브에서 재생'], 'search', 'query', { engine: 'youtube', url: eng.youtube[2] }, 0, '유튜브 검색 결과 열기', 1, { param: 'q' });
+  LANGS.forEach(function (l) {
+    add('translate.' + l[1], '번역', ['{q} ' + l[0] + '로 번역', '{q} ' + l[0] + ' 번역', '{q} ' + l[0] + '로 번역해', '{q} ' + l[0] + '로 바꿔', l[0] + '로 번역 {q}'], 'search', 'query', { engine: 'translate', url: 'https://translate.google.com/?sl=auto&tl=' + l[1] + '&text={q}&op=translate', lang: l[1] }, 0, l[0] + ' 번역 열기', 0, { param: 'q' });
+  });
+
+  // 4. 글자 입력
+  add('text.type', '입력', ['{q} 라고 입력', '{q} 라고 타이핑', '{q} 라고 써', '{q} 입력', '입력 {q}', '타이핑 {q}', '받아쓰기 {q}'], 'text', 'type', { enter: false }, 1, '말한 글을 지금 창에 입력', 0, { param: 'q' });
+  add('text.type_enter', '입력', ['{q} 입력하고 엔터', '{q} 입력하고 엔터 쳐', '{q} 치고 엔터'], 'text', 'type', { enter: true }, 1, '말한 글을 입력하고 엔터', 0, { param: 'q' });
+  SNIP.forEach(function (s, idx) {
+    add('snippet.' + (idx + 1), '입력', [s[0] + ' 입력', s[0] + ' 써', s[0] + ' 타이핑'], 'text', 'type', { text: s[1], enter: false }, 1, '"' + s[0] + '" 입력', 0);
+  });
+  EMOJI.forEach(function (e, idx) {
+    add('emoji.' + (idx + 1), '이모지', [e[0] + ' 이모지', e[0] + ' 이모티콘', e[0] + ' 이모지 입력', e[0] + ' 이모티콘 입력'], 'text', 'type', { text: e[1], enter: false }, 0, e[0] + ' 이모지 입력', 0);
+  });
+
+  // 5. 소리·밝기
+  range(0, 100).forEach(function (v) {
+    add('volume.set.' + v, '소리', ['볼륨 ' + v, '소리 ' + v, '음량 ' + v, '볼륨 ' + v + ' 퍼센트', '소리 ' + v + ' 퍼센트', '볼륨 ' + v + '로 맞춰'], 'volume', 'set', { percent: v }, 0, '볼륨을 ' + v + '으로', 1);
+    add('mic.set.' + v, '소리', ['마이크 볼륨 ' + v, '마이크 음량 ' + v, '마이크 ' + v, '마이크 ' + v + ' 퍼센트'], 'volume', 'mic_set', { percent: v }, 0, '마이크 볼륨 ' + v, 0);
+    add('brightness.set.' + v, '화면', ['밝기 ' + v, '화면 밝기 ' + v, '밝기 ' + v + ' 퍼센트', '화면 밝기 ' + v + ' 퍼센트'], 'brightness', 'set', { percent: v }, 0, '밝기를 ' + v + '으로', 1);
+  });
+  range(1, 50).forEach(function (v) {
+    add('volume.up.' + v, '소리', ['볼륨 ' + v + ' 올려', '소리 ' + v + ' 올려', '볼륨 ' + v + ' 높여', '소리 ' + v + ' 키워'], 'volume', 'step', { delta: v }, 0, '볼륨 ' + v + ' 올리기', 1);
+    add('volume.down.' + v, '소리', ['볼륨 ' + v + ' 내려', '소리 ' + v + ' 내려', '볼륨 ' + v + ' 줄여', '소리 ' + v + ' 줄여'], 'volume', 'step', { delta: -v }, 0, '볼륨 ' + v + ' 내리기', 1);
+    add('brightness.up.' + v, '화면', ['밝기 ' + v + ' 올려', '화면 밝기 ' + v + ' 올려', '밝기 ' + v + ' 높여'], 'brightness', 'step', { delta: v }, 0, '밝기 ' + v + ' 올리기', 1);
+    add('brightness.down.' + v, '화면', ['밝기 ' + v + ' 내려', '화면 밝기 ' + v + ' 내려', '밝기 ' + v + ' 낮춰', '밝기 ' + v + ' 줄여'], 'brightness', 'step', { delta: -v }, 0, '밝기 ' + v + ' 내리기', 1);
+  });
+  add('volume.up', '소리', ['볼륨 올려', '소리 올려', '소리 키워', '볼륨 높여', '소리 크게', '볼륨 크게', '소리 더 크게'], 'volume', 'step', { delta: 10 }, 0, '볼륨 10 올리기', 1);
+  add('volume.down', '소리', ['볼륨 내려', '소리 줄여', '소리 낮춰', '볼륨 줄여', '소리 작게', '볼륨 작게', '소리 더 작게'], 'volume', 'step', { delta: -10 }, 0, '볼륨 10 내리기', 1);
+  add('brightness.up', '화면', ['밝기 올려', '화면 밝게', '밝게 해', '화면 밝기 올려', '화면 더 밝게'], 'brightness', 'step', { delta: 10 }, 0, '밝기 10 올리기', 1);
+  add('brightness.down', '화면', ['밝기 내려', '화면 어둡게', '어둡게 해', '화면 밝기 내려', '화면 더 어둡게'], 'brightness', 'step', { delta: -10 }, 0, '밝기 10 내리기', 1);
+  add('brightness.max', '화면', ['밝기 최대', '화면 최대 밝기', '가장 밝게'], 'brightness', 'set', { percent: 100 }, 0, '밝기 100', 1);
+  add('brightness.min', '화면', ['밝기 최소', '화면 최소 밝기', '가장 어둡게'], 'brightness', 'set', { percent: 0 }, 0, '밝기 0', 1);
+
+  // 6. 미디어 되감기·속도
+  range(1, 120).forEach(function (v) {
+    add('media.seek.fwd.' + v, '미디어', [v + '초 앞으로', v + '초 앞으로 가', v + '초 빨리 감기', v + '초 건너뛰어'], 'media', 'seek', { seconds: v }, 0, v + '초 앞으로');
+    add('media.seek.back.' + v, '미디어', [v + '초 뒤로', v + '초 뒤로 가', v + '초 되감기'], 'media', 'seek', { seconds: -v }, 0, v + '초 뒤로');
+  });
+  range(1, 30).forEach(function (v) {
+    add('media.seekmin.fwd.' + v, '미디어', [v + '분 앞으로', v + '분 앞으로 가', v + '분 빨리 감기'], 'media', 'seek', { seconds: v * 60 }, 0, v + '분 앞으로');
+    add('media.seekmin.back.' + v, '미디어', [v + '분 뒤로', v + '분 뒤로 가', v + '분 되감기'], 'media', 'seek', { seconds: -v * 60 }, 0, v + '분 뒤로');
+  });
+  [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3].forEach(function (x) {
+    add('media.speed.' + x, '미디어', ['재생 속도 ' + x + '배', x + '배속', '재생 속도 ' + x, x + '배속으로 재생'], 'media', 'speed', { rate: x }, 0, '재생 속도 ' + x + '배');
+  });
+
+  // 7. 스크롤·확대
+  range(1, 100).forEach(function (v) {
+    add('scroll.up.' + v, '스크롤', [v + '줄 위로', v + '줄 올려', '위로 ' + v + '줄'], 'scroll', 'lines', { dir: 'up', lines: v }, 0, '위로 ' + v + '줄');
+    add('scroll.down.' + v, '스크롤', [v + '줄 아래로', v + '줄 내려', '아래로 ' + v + '줄'], 'scroll', 'lines', { dir: 'down', lines: v }, 0, '아래로 ' + v + '줄');
+  });
+  range(1, 20).forEach(function (v) {
+    add('scroll.pageup.' + v, '스크롤', [v + '화면 위로', v + '화면 올려', '위로 ' + v + '화면'], 'scroll', 'page', { dir: 'up', pages: v }, 0, '위로 ' + v + '화면');
+    add('scroll.pagedown.' + v, '스크롤', [v + '화면 아래로', v + '화면 내려', '아래로 ' + v + '화면'], 'scroll', 'page', { dir: 'down', pages: v }, 0, '아래로 ' + v + '화면');
+  });
+  range(10, 500, 10).forEach(function (v) {
+    add('zoom.set.' + v, '확대', ['확대 ' + v + ' 퍼센트', '화면 배율 ' + v, '줌 ' + v, '확대 ' + v], 'zoom', 'set', { percent: v }, 0, '확대 ' + v + '%');
+  });
+  range(1, 10).forEach(function (v) {
+    add('zoom.in.' + v, '확대', [v + '단계 확대', v + '번 확대', '확대 ' + v + '번'], 'zoom', 'step', { steps: v }, 0, v + '단계 확대');
+    add('zoom.out.' + v, '확대', [v + '단계 축소', v + '번 축소', '축소 ' + v + '번'], 'zoom', 'step', { steps: -v }, 0, v + '단계 축소');
+  });
+
+  // 8. 줄·쪽·탭·데스크톱·모니터
+  range(1, 1500).forEach(function (v) {
+    add('goto.line.' + v, '이동', [v + '번 줄로 이동', v + '행으로 이동', v + '줄로 가', v + '번 줄로 가'], 'goto', 'line', { n: v }, 0, v + '번째 줄로 이동');
+    add('goto.page.' + v, '이동', [v + '페이지로 이동', v + '쪽으로 이동', v + '페이지로 가', v + '쪽으로 가'], 'goto', 'page', { n: v }, 0, v + '쪽으로 이동');
+  });
+  range(1, 9).forEach(function (v) {
+    add('tab.goto.' + v, '탭', [v + '번 탭으로', v + '번째 탭으로', '탭 ' + v + '번', v + '번 탭'], 'tab', 'goto', { n: v }, 0, v + '번째 탭으로');
+    add('tab.close.' + v, '탭', [v + '번 탭 닫아', v + '번째 탭 닫아', '탭 ' + v + '번 닫아'], 'tab', 'close', { n: v }, 1, v + '번째 탭 닫기');
+  });
+  range(1, 10).forEach(function (v) {
+    add('desktop.goto.' + v, '창', [v + '번 데스크톱', '데스크톱 ' + v + '번으로', v + '번 가상 데스크톱으로'], 'desktop', 'goto', { n: v }, 0, v + '번 가상 데스크톱으로');
+    add('desktop.move.' + v, '창', ['창 ' + v + '번 데스크톱으로 보내', '지금 창 ' + v + '번 데스크톱으로'], 'desktop', 'move_window', { n: v }, 0, '지금 창을 ' + v + '번 가상 데스크톱으로');
+    add('window.alttab.' + v, '창', [v + '번 창 전환', '창 ' + v + '번 건너 전환'], 'window', 'alt_tab', { times: v }, 0, '창 전환 ' + v + '번');
+  });
+  range(1, 4).forEach(function (v) {
+    add('monitor.move.' + v, '창', ['창 ' + v + '번 모니터로 보내', '지금 창 ' + v + '번 모니터로'], 'window', 'to_monitor', { n: v }, 0, '지금 창을 ' + v + '번 모니터로');
+  });
+
+  // 9. 예약 (몇 분 뒤에)
+  range(1, 720).forEach(function (v) {
+    add('timer.shutdown.' + v, '예약', [v + '분 뒤 컴퓨터 꺼', v + '분 후 컴퓨터 꺼', v + '분 뒤에 종료', v + '분 후 종료', v + '분 뒤 전원 꺼'], 'system', 'shutdown_in', { minutes: v }, 2, v + '분 뒤 컴퓨터 끄기');
+  });
+  range(1, 24).forEach(function (v) {
+    add('timer.shutdownh.' + v, '예약', [v + '시간 뒤 컴퓨터 꺼', v + '시간 후 컴퓨터 꺼', v + '시간 뒤에 종료', v + '시간 후 종료'], 'system', 'shutdown_in', { minutes: v * 60 }, 2, v + '시간 뒤 컴퓨터 끄기');
+  });
+  range(1, 240).forEach(function (v) {
+    add('timer.restart.' + v, '예약', [v + '분 뒤 재부팅', v + '분 후 컴퓨터 재시작', v + '분 뒤 재시작', v + '분 후 재부팅'], 'system', 'restart_in', { minutes: v }, 2, v + '분 뒤 다시 시작');
+    add('timer.sleep.' + v, '예약', [v + '분 뒤 절전', v + '분 후 절전 모드', v + '분 뒤 컴퓨터 재워', v + '분 후 절전'], 'system', 'sleep_in', { minutes: v }, 1, v + '분 뒤 절전');
+  });
+  range(1, 180).forEach(function (v) {
+    add('timer.lock.' + v, '예약', [v + '분 뒤 화면 잠가', v + '분 후 컴퓨터 잠가', v + '분 뒤 잠금', v + '분 후 화면 잠금'], 'system', 'lock_in', { minutes: v }, 1, v + '분 뒤 화면 잠금');
+  });
+  range(1, 120).forEach(function (v) {
+    add('timer.displayoff.' + v, '예약', [v + '분 뒤 화면 꺼', v + '분 후 모니터 꺼', v + '분 뒤 화면만 꺼'], 'system', 'display_off_in', { minutes: v }, 0, v + '분 뒤 화면 끄기');
+  });
+
+  // 10. 마우스 (화면을 가로 40칸 세로 25칸으로 나눈 칸 번호)
+  var DIR = [['위', 'up'], ['아래', 'down'], ['왼쪽', 'left'], ['오른쪽', 'right']];
+  DIR.forEach(function (d) {
+    range(10, 500, 10).forEach(function (px) {
+      add('mouse.rel.' + d[1] + '.' + px, '마우스', ['마우스 ' + d[0] + ' ' + px + '픽셀', '마우스 ' + d[0] + '으로 ' + px, '마우스 ' + d[0] + ' ' + px], 'mouse', 'move_by', { dir: d[1], px: px }, 0, '마우스를 ' + d[0] + '으로 ' + px + '픽셀');
+    });
+  });
+  range(1, 40).forEach(function (c) {
+    range(1, 25).forEach(function (r) {
+      var a = { col: c, row: r, cols: 40, rows: 25 }, k = c + '_' + r, t = c + ' ' + r;
+      add('mouse.move.' + k, '마우스', ['마우스 ' + t, '마우스 가로 ' + c + ' 세로 ' + r, '마우스 ' + c + '열 ' + r + '행'], 'mouse', 'move_grid', a, 0, '마우스를 ' + c + '열 ' + r + '행 칸으로');
+      add('mouse.click.' + k, '마우스', ['마우스 ' + t + ' 클릭', '마우스 가로 ' + c + ' 세로 ' + r + ' 클릭', '마우스 ' + c + '열 ' + r + '행 클릭'], 'mouse', 'click_grid', { col: c, row: r, cols: 40, rows: 25, button: 'left' }, 0, c + '열 ' + r + '행 칸 클릭');
+      add('mouse.double.' + k, '마우스', ['마우스 ' + t + ' 더블클릭', '마우스 가로 ' + c + ' 세로 ' + r + ' 더블클릭', '마우스 ' + c + '열 ' + r + '행 더블클릭'], 'mouse', 'double_grid', { col: c, row: r, cols: 40, rows: 25, button: 'left' }, 0, c + '열 ' + r + '행 칸 더블클릭');
+      add('mouse.right.' + k, '마우스', ['마우스 ' + t + ' 우클릭', '마우스 가로 ' + c + ' 세로 ' + r + ' 우클릭', '마우스 ' + c + '열 ' + r + '행 우클릭'], 'mouse', 'click_grid', { col: c, row: r, cols: 40, rows: 25, button: 'right' }, 0, c + '열 ' + r + '행 칸 오른쪽 클릭');
+    });
+  });
+
+  // 11. 키 조합
+  var KEYS = [];
+  'abcdefghijklmnopqrstuvwxyz'.split('').forEach(function (k) { KEYS.push([k, LETTER_KO[k], 'l']); });
+  '0123456789'.split('').forEach(function (k) { KEYS.push([k, DIGIT_KO[k], 'd']); });
+  range(1, 12).forEach(function (f) { KEYS.push(['f' + f, '에프' + f, 'f']); });
+  ['up', 'down', 'left', 'right'].forEach(function (k) { KEYS.push([k, SPECIAL_KO[k], 'a']); });
+  ['enter', 'esc', 'tab', 'space', 'backspace', 'delete', 'home', 'end', 'pageup', 'pagedown', 'insert', 'printscreen'].forEach(function (k) { KEYS.push([k, SPECIAL_KO[k], 's']); });
+  ['comma', 'period', 'slash', 'semicolon', 'quote', 'lbracket', 'rbracket', 'backslash', 'minus', 'equals', 'backtick'].forEach(function (k) { KEYS.push([k, SPECIAL_KO[k], 'p']); });
+  var MODS = ['ctrl', 'alt', 'shift', 'win'];
+  for (var mask = 0; mask < 16; mask++) {
+    var ms = MODS.filter(function (m, bi) { return mask & (1 << bi); });
+    KEYS.forEach(function (K) {
+      if (ms.length === 0 && (K[2] === 'l' || K[2] === 'd' || K[2] === 'p')) return;   // 글자 하나만 누르는 건 "입력"으로 따로 한다
+      var combo = ms.concat([K[0]]);
+      var idk = combo.join('+');
+      var ko = ms.map(function (m) { return MOD_KO[m][0]; }).concat([K[1]]).join(' ');
+      var en = ms.concat([K[0].length === 1 ? K[0] : K[1]]).join(' ');
+      var say = [ko + ' 눌러', ko + ' 키', ko + ' 단축키'];
+      if (ms.length && K[2] === 'l') say.push(ms.join(' ') + ' ' + K[0] + ' 눌러', ms.join(' ') + ' ' + K[0]);
+      var risk = 0;
+      if (idk === 'alt+f4' || idk === 'win+l') risk = 1;
+      if (/delete/.test(idk) && (ms.indexOf('ctrl') >= 0 || ms.indexOf('shift') >= 0)) risk = 2;
+      if (idk === 'ctrl+alt+delete') return;
+      add('key.' + idk, '키 조합', say, 'key', 'press', { keys: combo }, risk, idk + ' 누르기');
+    });
+  }
+  [['엔터', 'enter'], ['탭', 'tab'], ['스페이스', 'space'], ['백스페이스', 'backspace'], ['딜리트', 'delete'], ['위쪽 화살표', 'up'], ['아래쪽 화살표', 'down'], ['왼쪽 화살표', 'left'], ['오른쪽 화살표', 'right'], ['이에스씨', 'esc'], ['페이지업', 'pageup'], ['페이지다운', 'pagedown']].forEach(function (k) {
+    range(2, 20).forEach(function (v) {
+      add('key.repeat.' + k[1] + '.' + v, '키 조합', [k[0] + ' ' + v + '번', k[0] + ' ' + v + '번 눌러', k[0] + ' ' + v + '번 쳐'], 'key', 'press', { keys: [k[1]], repeat: v }, k[1] === 'delete' || k[1] === 'backspace' ? 1 : 0, k[1] + ' ' + v + '번 누르기');
+    });
+  });
+  range(0, 999).forEach(function (v) {
+    add('text.number.' + v, '입력', ['숫자 ' + v + ' 입력', '숫자 ' + v + ' 써'], 'text', 'type', { text: String(v), enter: false }, 0, '숫자 ' + v + ' 입력');
+  });
+
+  // 12. 직접 고른 단축키
+  Object.keys(HOT).forEach(function (cat) {
+    HOT[cat].forEach(function (ln, idx) {
+      var p = ln.split('|');
+      add('hot.' + slug(cat) + '.' + (idx + 1), cat, splitSay(p[0]), 'key', 'press', { keys: p[1].split('+') }, +(p[3] || 0), p[2], 0);
+    });
+  });
+  range(1, 9).forEach(function (v) {   // 크롬 마지막 탭 외 번호 탭은 위에서 처리
+  });
+  // 13. 시스템 동작
+  SYS.forEach(function (s, idx) {
+    var say = []; s[1].forEach(function (x) { splitSay(x).forEach(function (y) { say.push(y); }); });
+    add('sys.' + slug(s[0]) + '.' + s[3] + '.' + (idx + 1), s[0], say, s[2], s[3], s[4], s[6], s[5], s[7]);
+  });
+  SETTINGS.forEach(function (st) {
+    add('settings.' + slug(st[0]) + '.' + slug(st[1]), '설정 화면', [st[0] + ' 열어', st[0] + ' 설정 열어', st[0] + ' 화면 열어', st[0] + ' 설정 보여'], 'settings', 'open', { uri: st[1], name: st[0] }, 0, st[0] + ' 설정 열기');
+  });
+  CONTROL.forEach(function (c) {
+    add('control.' + slug(c[1]), '관리 도구', splitSay(c[0]), 'system', 'run_known', { target: c[1], name: c[2] }, c[1] === 'regedit' || c[1] === 'gpedit.msc' ? 1 : 0, c[2] + ' 열기');
+  });
+  FOLDERS.forEach(function (f) {
+    add('folder.' + f[1] + '.' + slug(f[0]), '폴더', [f[0] + ' 폴더 열어', f[0] + ' 폴더 보여', f[0] + ' 폴더로 가', f[0] + ' 폴더 열기'], 'folder', 'open', { path: f[1], name: f[0] }, 0, f[0] + ' 폴더 열기');
+  });
+  DEV.forEach(function (d, idx) {
+    add('dev.' + (idx + 1), '개발', splitSay(d[0]).map(function (x) { return x + ' 실행'; }).concat(splitSay(d[0])), 'terminal', 'run', { cmd: d[1] }, d[2], d[3] + '  ( ' + d[1] + ' )');
+  });
+  return L;
+}
+
+// ───────── 찾기 ─────────
+function index(list) {
+  var map = Object.create(null), param = [], col = [];
+  list.forEach(function (c) {
+    c.say.forEach(function (s) {
+      if (s.indexOf('{q}') >= 0) {
+        var tk = s.split(/\s+/), qi = tk.indexOf('{q}');
+        param.push({ c: c, pre: tk.slice(0, qi).map(norm), post: tk.slice(qi + 1).map(norm), n: tk.length });
+        return;
+      }
+      var k = norm(s);
+      if (!k) return;
+      if (map[k]) { if (map[k].id !== c.id) col.push([k, c.id, map[k].id]); } else map[k] = c;
+    });
+  });
+  param.sort(function (a, b) { return b.n - a.n; });
+  return { map: map, param: param, col: col };
+}
+function trimTail(T) { T = T.slice(); while (T.length > 1 && TAILWORD.test(T[T.length - 1])) T.pop(); return T; }
+function matchParam(text, idx, onlyFree) {
+  var T = trimTail(String(text).replace(/[.!?~…]+$/g, '').split(/\s+/).filter(Boolean));
+  for (var i = 0; i < idx.param.length; i++) {
+    var p = idx.param[i];
+    if (onlyFree && !p.c.free) continue;
+    if (T.length < p.pre.length + p.post.length + 1) continue;
+    var ok = true, a, b;
+    for (a = 0; a < p.pre.length && ok; a++) if (norm(T[a]) !== p.pre[a]) ok = false;
+    for (b = 0; b < p.post.length && ok; b++) if (norm(T[T.length - 1 - b]) !== p.post[p.post.length - 1 - b]) ok = false;
+    if (!ok) continue;
+    var q = T.slice(p.pre.length, T.length - p.post.length).join(' ').trim();
+    if (!q || q.length > 200) continue;
+    return { c: p.c, q: q };
+  }
+  return null;
+}
+function bigrams(s) { var r = {}, n = 0; for (var i = 0; i < s.length - 1; i++) { r[s.substr(i, 2)] = (r[s.substr(i, 2)] || 0) + 1; n++; } return { m: r, n: n }; }
+function suggest(text, idx, n) {
+  var k = norm(text); if (k.length < 2) return [];
+  var A = bigrams(k), out = [];
+  for (var key in idx.map) {
+    if (Math.abs(key.length - k.length) > 6) continue;
+    var B = bigrams(key), inter = 0;
+    for (var g in A.m) if (B.m[g]) inter += Math.min(A.m[g], B.m[g]);
+    var d = A.n + B.n ? 2 * inter / (A.n + B.n) : 0;
+    if (d >= 0.55) out.push([d, key, idx.map[key]]);
+  }
+  out.sort(function (x, y) { return y[0] - x[0]; });
+  var res = [], got = {};
+  for (var i = 0; i < out.length && res.length < (n || 3); i++) { if (got[out[i][2].id]) continue; got[out[i][2].id] = 1; res.push(out[i][2]); }
+  return res;
+}
+
+var api = { VERSION: VERSION, norm: norm, build: build, index: index, matchParam: matchParam, suggest: suggest, ENGINES: ENGINES, LANGS: LANGS };
+if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.AegisPcCatalog = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 <script type="module">
 const A = window.Aegis;
 const $ = (id) => document.getElementById(id);
@@ -11979,7 +12599,7 @@ async function deviceCheck() {
   rows.push({ title: '마이크 소리 크기 감지: ' + yes(!!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext))) });
   rows.push({ title: '화면 켜짐 유지: ' + yes('wakeLock' in navigator) + ' / 진동: ' + yes('vibrate' in navigator) + ' / 공유: ' + yes(!!navigator.share) + ' / 복사: ' + yes(!!(navigator.clipboard && navigator.clipboard.writeText)) });
   rows.push({ title: '위치: ' + yes('geolocation' in navigator) + ' / 인터넷: ' + (navigator.onLine ? '연결됨' : '끊김') + ' / 홈 화면 앱: ' + (stand ? '예' : '아니요(브라우저)') });
-  rows.push({ title: '이지스 버전: v37.6.0' });
+  rows.push({ title: '이지스 버전: v37.7.0' });
   rows.push({ title: '기기: ' + String(navigator.userAgent).slice(0, 110) });
   return { rows, SRok, vc, mic };
 }
@@ -12327,6 +12947,142 @@ function setFriend(on) { window.__friend = on; try { localStorage.setItem('aegis
 const pick2 = (a) => a[Math.floor(Math.random() * a.length)];
 let pendingConfirm = null;
 const DESTRUCTIVE = /((할일|메모|기억|정보|배운것|가르친것).*(전부|모두|다)?(지워|삭제|비워|잊어))|((전부|모두|다)(지워|삭제|초기화))|(초기화(해|해줘)?$)/;
+// ===== 컴퓨터 명령 연결 (이 덩어리만 떼어 다른 이지스에 붙일 수 있다) =====
+const PCK = { url: 'aegis_pc_url', tok: 'aegis_pc_token', eng: 'aegis_pc_engine' };
+const pcGet = (k) => { try { return localStorage.getItem(k) || sessionStorage.getItem(k) || ''; } catch (_) { return ''; } };
+let pcList = null, pcIdx = null, pcMode = false, pcModeAt = 0, pcLast = { t: '', at: 0 }, pcSent = [];
+function pcInit() { if (!pcIdx) { pcList = window.AegisPcCatalog.build(); pcIdx = window.AegisPcCatalog.index(pcList); } }
+const pcConfigured = () => /^(https?|wss?):\/\//i.test(pcGet(PCK.url));
+const PC_ENG = { 구글: 'google', 네이버: 'naver', 다음: 'daum', 빙: 'bing' };
+function pcPanel() {
+  let el = document.getElementById('pcpanel'); if (el) { el.remove(); return; }
+  el = document.createElement('div'); el.id = 'pcpanel';
+  el.style.cssText = 'position:fixed;left:8px;right:8px;top:12vh;z-index:40;max-width:520px;margin:0 auto;background:rgba(2,8,16,.97);color:#d6f6ff;border:1px solid rgba(79,216,255,.5);border-radius:6px;padding:14px;font:14px/1.5 sans-serif';
+  const mk = (t, tag, a) => { const e = document.createElement(tag || 'div'); if (t) e.textContent = t; if (a) Object.assign(e, a); return e; };
+  const inp = 'width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px;background:#04121f;color:#e8fbff;border:1px solid rgba(79,216,255,.4);border-radius:4px;font:inherit';
+  el.appendChild(mk('컴퓨터 연결 설정', 'div', { style: 'font-weight:600;color:#4fd8ff;margin-bottom:6px' }));
+  el.appendChild(mk('연결 주소 (예: http://localhost:8765)'));
+  const u = mk('', 'input', { type: 'text', value: pcGet(PCK.url), placeholder: 'http://localhost:8765', style: inp });
+  el.appendChild(u);
+  el.appendChild(mk('연결 비밀번호 (직접 정한 긴 글자. 이 화면 밖에는 적지 마세요)'));
+  const t = mk('', 'input', { type: 'password', value: pcGet(PCK.tok), style: inp, autocomplete: 'off' });
+  el.appendChild(t);
+  const lab = mk('', 'label', { style: 'display:block;margin-bottom:10px' });
+  const cb = mk('', 'input', { type: 'checkbox', checked: !!(function () { try { return localStorage.getItem(PCK.tok); } catch (_) { return ''; } })() });
+  lab.appendChild(cb); lab.appendChild(document.createTextNode(' 이 기기에 저장 (끄면 앱을 닫을 때 지워집니다)'));
+  el.appendChild(lab);
+  const msg = mk('', 'div', { style: 'min-height:1.4em;color:#9fe;margin-bottom:8px' });
+  const row = mk('', 'div', { style: 'display:flex;gap:8px;flex-wrap:wrap' });
+  const bs = 'background:none;border:1px solid rgba(79,216,255,.5);color:#bfefff;border-radius:4px;padding:6px 12px;font:inherit;cursor:pointer';
+  const save = () => {
+    const url = u.value.trim().replace(/\/+$/, ''), tok = t.value;
+    if (url && !/^(https?|wss?):\/\//i.test(url)) { msg.textContent = '주소는 http:// 또는 https:// 로 시작해야 합니다.'; return false; }
+    try { localStorage.removeItem(PCK.url); localStorage.removeItem(PCK.tok); sessionStorage.removeItem(PCK.tok); } catch (_) {}
+    try { if (url) localStorage.setItem(PCK.url, url); if (tok) (cb.checked ? localStorage : sessionStorage).setItem(PCK.tok, tok); } catch (_) {}
+    msg.textContent = url ? '저장했습니다.' : '연결 정보를 지웠습니다.'; return true;
+  };
+  const b1 = mk('저장', 'button', { type: 'button', style: bs, onclick: save });
+  const b2 = mk('연결 확인', 'button', { type: 'button', style: bs, onclick: async () => { if (!save()) return; msg.textContent = '확인 중…'; const r = await pcSend({ id: 'bridge.ping', type: 'bridge', op: 'ping', args: {}, risk: 0, desc: '연결 확인' }, '연결 확인'); msg.textContent = r.ok ? '연결되었습니다.' : '연결하지 못했습니다. ' + (r.reason || ''); } });
+  const b3 = mk('연결 정보 지우기', 'button', { type: 'button', style: bs, onclick: () => { u.value = ''; t.value = ''; save(); } });
+  const b4 = mk('닫기', 'button', { type: 'button', style: bs, onclick: () => el.remove() });
+  [b1, b2, b3, b4].forEach((b) => row.appendChild(b));
+  el.appendChild(msg); el.appendChild(row);
+  el.appendChild(mk('연결 비밀번호는 이 기기에만 저장되고, 이지스 파일이나 깃허브에는 올라가지 않습니다.', 'div', { style: 'margin-top:10px;font-size:12px;opacity:.75' }));
+  document.body.appendChild(el);
+}
+async function pcSign(secret, msg) {
+  try {
+    const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const s = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(msg));
+    return Array.from(new Uint8Array(s)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch (_) { return ''; }
+}
+// 연결 프로그램에 보내는 한 건: { v, id, type, op, args, risk, text, ts, nonce }  (서명은 X-Aegis-Sig 헤더, HMAC-SHA256(비밀번호, ts + "." + nonce + "." + id + "." + JSON(args)))
+async function pcSend(cmd, said) {
+  const base = pcGet(PCK.url).replace(/\/+$/, '');
+  if (!base) return { ok: false, reason: '연결 주소가 없습니다.', noconf: true };
+  const ts = Date.now(), nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  const body = { v: 1, id: cmd.id, type: cmd.type, op: cmd.op, args: cmd.args, risk: cmd.risk, text: String(said || '').slice(0, 120), ts, nonce };
+  const tok = pcGet(PCK.tok);
+  const sig = tok ? await pcSign(tok, ts + '.' + nonce + '.' + cmd.id + '.' + JSON.stringify(cmd.args)) : '';
+  try {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 6000);
+    const res = await fetch(base + (cmd.type === 'bridge' ? '/ping' : '/command'), { method: cmd.type === 'bridge' ? 'GET' : 'POST', headers: Object.assign({ 'X-Aegis-Sig': sig, 'X-Aegis-Ts': String(ts), 'X-Aegis-Nonce': nonce }, cmd.type === 'bridge' ? {} : { 'Content-Type': 'application/json' }), body: cmd.type === 'bridge' ? undefined : JSON.stringify(body), signal: ctl.signal, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+    clearTimeout(tm);
+    let j = {}; try { j = await res.json(); } catch (_) {}
+    return { ok: res.ok && j.ok !== false, message: j.message ? String(j.message).slice(0, 200) : '', reason: res.ok ? (j.reason || '') : ('응답 ' + res.status) };
+  } catch (e) { return { ok: false, reason: '컴퓨터에 닿지 않았습니다.' }; }
+}
+function pcFill(cmd, q) {
+  const a = JSON.parse(JSON.stringify(cmd.args || {}));
+  if (cmd.type === 'search') {
+    let url = a.url;
+    if (a.engine === 'default') { const e = pcGet(PCK.eng) || 'google'; const E = window.AegisPcCatalog.ENGINES.filter((x) => x[0] === e)[0] || window.AegisPcCatalog.ENGINES[0]; url = E[2]; a.engine = E[0]; }
+    a.query = q; a.url = url.replace('{q}', encodeURIComponent(q).replace(/%20/g, '+')).replace('{q}', encodeURIComponent(q));
+  } else if (cmd.type === 'text' && cmd.param) { a.text = q.slice(0, 300); }
+  else if (cmd.type === 'text' && a.text) { const d = new Date(), p2 = (n) => String(n).padStart(2, '0'); a.text = a.text.replace('{{datetime}}', d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes())).replace('{{date}}', d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate())).replace('{{time}}', p2(d.getHours()) + ':' + p2(d.getMinutes())); }
+  else if (cmd.op === 'open_domain') {
+    const dm = String(q).toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,10}$/.test(dm)) return null;
+    a.url = 'https://' + dm;
+  }
+  return Object.assign({}, cmd, { args: a });
+}
+function pcWords(cmd) {
+  // 짧고 단정한 존댓말. 못 한 일을 했다고 하지 않는다.
+  return cmd.desc;
+}
+async function pcHandle(text, confirmed) {
+  const C = window.AegisPcCatalog; if (!C) return false;
+  let raw = String(text || '').trim(); if (!raw || raw.length > 300) return false;
+  const nz = raw.replace(/\s+/g, '');
+  if (/^(폰|핸드폰|휴대폰|전화기)에서/.test(nz)) return false;
+  let rest = raw, prefixed = false;
+  const pm = raw.match(/^\s*(컴퓨터|컴터|피씨|pc|컴퓨타)(야|에서|에게|한테|로|를|좀)?[\s,]*/i);
+  if (pm && raw.length > pm[0].length) { prefixed = true; rest = raw.slice(pm[0].length); }
+  const rn = rest.replace(/\s+/g, '');
+  if (Date.now() - pcModeAt > 600000) pcMode = false;
+  // 설정과 안내
+  if (prefixed || pcMode) {
+    if (/^(연결|연결설정|연결정보|주소)(설정|바꿔|열어|입력|하기)?$|^연결설정/.test(rn) || /연결(을)?설정/.test(rn)) { pcPanel(); speak('컴퓨터 연결 설정 창을 열었습니다.', 'I opened the computer connection settings.'); return true; }
+    if (/^(모드)?(켜|켜줘|시작|들어가)$|^모드(켜|켜줘|시작)/.test(rn)) { pcMode = true; pcModeAt = Date.now(); speak('컴퓨터 모드를 켰습니다. 10분 동안 명령만 말씀하시면 됩니다.', 'Computer mode is on for ten minutes.'); return true; }
+    if (/^모드(꺼|끄|끝|해제|종료)/.test(rn) || /^(그만|끝)$/.test(rn) && pcMode) { pcMode = false; speak('컴퓨터 모드를 껐습니다.', 'Computer mode is off.'); return true; }
+    if (/명령(이)?(몇|개수|수)|명령어(몇|수)/.test(rn)) { pcInit(); speak('컴퓨터 명령은 ' + pcList.length.toLocaleString('ko-KR') + '개입니다. 연결 주소는 ' + (pcConfigured() ? '설정되어 있습니다.' : '아직 없습니다.'), 'There are ' + pcList.length + ' computer commands.'); return true; }
+    if (/기본검색.*(구글|네이버|다음|빙)/.test(rn)) { const k = Object.keys(PC_ENG).filter((x) => rn.includes(x))[0]; try { localStorage.setItem(PCK.eng, PC_ENG[k]); } catch (_) {} speak('기본 검색을 ' + k + '로 바꿨습니다.', 'Default search changed.'); return true; }
+    if (/^(도움말|명령도움말|명령목록|뭐할수있어|할수있는일)$/.test(rn)) { speak('열기는 "유튜브 켜", 검색은 "구글에서 날씨 검색", 소리는 "볼륨 30", 예약은 "30분 뒤 컴퓨터 꺼", 키는 "컨트롤 시프트 티 눌러"처럼 말씀해 주세요.', 'Say things like: open YouTube, search weather on Google, volume 30.'); return true; }
+  }
+  const useFree = !prefixed && !pcMode && pcConfigured();
+  if (!prefixed && !pcMode && !useFree) return false;
+  pcInit();
+  let m = null, q = '', cmd = null;
+  const key = C.norm(rest);
+  const hit = pcIdx.map[key];
+  if (hit && (prefixed || pcMode || hit.free)) cmd = hit;
+  if (!cmd) { const pr = C.matchParam(rest, pcIdx, !(prefixed || pcMode)); if (pr) { q = pr.q; cmd = pr.c; } }
+  if (!cmd) {
+    if (prefixed || pcMode) {
+      const sg = C.suggest(rest, pcIdx, 3);
+      if (sg.length) { speak('그 명령은 찾지 못했습니다. 비슷한 명령은 ' + sg.map((x) => x.desc.replace(/\s*\(.*$/, '')).join(', ') + '입니다.', 'I could not find that command.'); return true; }
+      if (prefixed) { speak('그 컴퓨터 명령은 아직 모릅니다.', 'I do not know that computer command yet.'); return true; }
+    }
+    return false;
+  }
+  const c2 = cmd.param ? pcFill(cmd, q) : (cmd.type === 'text' ? pcFill(cmd, '') : cmd);
+  if (!c2) { speak('주소 형태가 올바르지 않습니다.', 'That address is not valid.'); return true; }
+  if (!pcConfigured()) { speak('컴퓨터가 연결되어 있지 않습니다. "컴퓨터 연결 설정"이라고 말씀해 주세요.', 'No computer is connected. Say: computer connection settings.'); return true; }
+  if (c2.risk >= 2 && !confirmed) { pendingConfirm = { text, until: Date.now() + 20000 }; speak(pcWords(c2) + '. 실행할까요?', 'Shall I run it?'); return true; }
+  if (Date.now() - pcLast.at < 1200 && pcLast.t === raw) return true;
+  pcLast = { t: raw, at: Date.now() };
+  pcSent = pcSent.filter((x) => Date.now() - x < 60000); if (pcSent.length >= 40) { speak('명령이 너무 빠릅니다. 잠시 후 다시 말씀해 주세요.', 'Too fast.'); return true; } pcSent.push(Date.now());
+  pcModeAt = Date.now();
+  const r = await pcSend(c2, rest);
+  if (r.ok) speak(r.message || (pcWords(c2) + ' 명령을 보냈습니다.'), r.message ? '' : 'Sent.');
+  else speak('실행하지 못했습니다. ' + (r.reason || ''), 'It did not run.');
+  return true;
+}
+try { if (location.hash === '#pc') setTimeout(pcPanel, 800); } catch (_) {}
+// ===== 컴퓨터 명령 연결 끝 =====
+
 async function send(text, confirmed) {
   // 어떤 명령에서 오류가 나도 앱이 멈추지 않게 한다 (오류는 기록에 남기고 대기 상태로 돌아간다)
   try { return await sendInner(text, confirmed); }
@@ -12345,6 +13101,7 @@ async function sendInner(text, confirmed) {
     if (/^(아니|아냐|취소|그만|하지마|멈춰|됐어|안해)/.test(a)) { speak(pick2(UIP.MISC.cancel)); return; }
   }
   pendingConfirm = null;
+  if (!dlg.isTeaching() && await pcHandle(text, confirmed)) return;
   if (!confirmed && !dlg.isTeaching() && DESTRUCTIVE.test(text.replace(/\s+/g, ''))) {
     pendingConfirm = { text, until: Date.now() + 40000 };
     speak(pick2(UIP.MISC.sure(config.address)));
