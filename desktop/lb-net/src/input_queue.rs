@@ -1,5 +1,6 @@
 //! 입력 주입을 **전용 스레드**에서 한다. 전에는 폰 연결 스레드에서 바로 주입해, 주입·앞 창 전환(AttachThreadInput 등)이
 //! 응답 없는 창에 걸리면 입력뿐 아니라 화면·커서·핑까지 전부 멈췄다. 순서는 그대로(한 줄), 놓기(`release_all`)도 같은 줄에 선다.
+use crate::input_gate::plain_move;
 use crate::screen_perf::CursorSample;
 use crate::screen_source::{Backend, Grabber, VideoEncoder};
 use serde_json::{json, Value};
@@ -40,14 +41,10 @@ impl Shared {
     }
 }
 
-fn is_plain_move(ev: &Value) -> bool {
-    ev["k"] == "ptr" && ev["a"] == "move" && ev.get("hold").is_none()
-}
-
 /// 아직 안 넣은 마지막 이동 `last` 에 새 이동 `ev` 를 합친다. 합칠 수 있으면 참.
 /// 절대 좌표는 **최신 위치만** 남기고, 상대 이동은 더한다(주입이 느려도 옛 위치를 하나씩 따라가며 점점 늦어지지 않게).
 fn merge(last: &mut Value, ev: &Value) -> bool {
-    if is_plain_move(last) && is_plain_move(ev) {
+    if plain_move(last) && plain_move(ev) {
         *last = ev.clone();
         return true;
     }
@@ -179,6 +176,9 @@ impl Backend for QueuedBackend {
     fn cursor(&self) -> Option<CursorSample> {
         self.inner.cursor()
     }
+    fn has_cursor(&self) -> bool {
+        self.inner.has_cursor()
+    }
     fn video_encoder(
         &self,
         w: u32,
@@ -212,6 +212,9 @@ mod tests {
                 assert_eq!(rel, 7, "forwarded");
                 panic!("note_batch");
             }
+            fn has_cursor(&self) -> bool {
+                true
+            }
             fn video_encoder(
                 &self,
                 _w: u32,
@@ -225,6 +228,7 @@ mod tests {
         let q = QueuedBackend::new(Arc::new(Enc));
         let told = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| q.note_batch(7, 0, 0)));
         assert!(told.is_err(), "note_batch 도 넘겨야 한다");
+        assert!(q.has_cursor(), "커서 능력도 넘겨야 한다");
         assert_eq!(
             q.video_encoder(64, 36, 30, 1).err().as_deref(),
             Some("forwarded")

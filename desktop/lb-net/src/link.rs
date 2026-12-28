@@ -1108,6 +1108,45 @@ impl FrameIo {
         Ok(got)
     }
 
+    /// 멈췄다 풀려 이동 묶음이 밀려 왔으면, 옛 자리를 하나씩 되밟지 않고 **이미 통째로 도착한** 가장 새 이동만 돌려준다.
+    /// 바로 뒤가 이동뿐인 묶음일 때만 건너뛴다: 버튼·상대 이동과의 순서와 마지막 자리는 그대로다([`input_gate::supersedes`]).
+    fn newest_move(&mut self, peer_id: [u8; 16], h: Header, msg: Message) -> (Header, Message) {
+        let (mut h, mut msg) = (h, msg);
+        while let Message::Other(MsgType::InputEvent, old) = &msg {
+            let Ok(nh) = Header::decode(&self.rbuf) else {
+                break;
+            };
+            let total = HEADER_LEN + nh.length as usize;
+            if nh.msg_type != MsgType::InputEvent as u16
+                || nh.sender_id != peer_id
+                || self.rid_last.is_some_and(|l| nh.request_id <= l)
+                || self.rbuf.len() < total
+            {
+                break;
+            }
+            let body = &self.rbuf[HEADER_LEN..total];
+            let Ok(next) = Message::decode_frame(MsgType::InputEvent, nh.flags, body) else {
+                break;
+            };
+            let Message::Other(_, new) = &next else {
+                break;
+            };
+            if !crate::input_gate::supersedes(new, old) {
+                break;
+            }
+            // 꺼내기는 평소 길로 한다(번호·시각 기록이 어긋나지 않게).
+            if !matches!(
+                self.try_extract(ConnState::Authenticated),
+                Ok(Got::Frame(..))
+            ) || !self.rid_accept(nh.request_id)
+            {
+                break;
+            }
+            (h, msg) = (nh, next);
+        }
+        (h, msg)
+    }
+
     /// 영상 쓰기 도중: 앞에 도착한 조작·수신확인·시계 질문 프레임을 (맨 앞부터 순서대로) 처리한다. 그 밖의 종류가 맨 앞에 오면 멈추고 본 루프에 맡긴다.
     fn serve_early(&mut self, sh: &Shared, dev: &str, peer_id: [u8; 16]) -> Result<bool, End> {
         let mut seen = self.fill_nonblocking()?;
@@ -1139,6 +1178,7 @@ impl FrameIo {
             let Ok(msg) = Message::decode_frame(mt, h.flags, &payload) else {
                 continue;
             };
+            let (h, msg) = self.newest_move(peer_id, h, msg);
             let hd = lock(&sh.handler).clone();
             if let Some(hd) = hd {
                 hd.on_frame(dev, mt, h.flags, h.request_id, &msg);
@@ -1165,10 +1205,28 @@ impl FrameIo {
 
 enum Cmd {
     Send(MsgType, Message),
+    /// 한 칸짜리 커서 자리([`CmdTx::send_cursor`])에 있는 것을 보낸다(쓸 차례가 왔을 때 가장 새 것).
+    Cursor(CursorSlot),
     /// 데이터 채널 프레임(본문은 이미 완성된 바이트).
     SendData(MsgType, Vec<u8>),
     Unpair(PendingUnpair),
     Close(End),
+}
+
+/// 아직 안 나간 커서 메시지 본문 하나.
+type CursorSlot = Arc<Mutex<Option<serde_json::Value>>>;
+
+/// 안 나간 `old` 를 새 커서 `new` 로 바꾼다. `old` 에만 실린 '조작을 넣었다'(`ia`)와 '막혔다'(`blocked`)는 옮겨 담는다
+/// (둘 다 한 번만 실려, 버리면 폰이 못 받는다).
+fn replace_cursor(old: &mut serde_json::Value, mut new: serde_json::Value) {
+    for k in ["ia", "blocked"] {
+        if new.get(k).is_none() {
+            if let Some(v) = old.get(k) {
+                new[k] = v.clone();
+            }
+        }
+    }
+    *old = new;
 }
 
 /// 연결 스레드에 할 일을 넣는 쪽. 넣자마자 읽기 대기를 깨워 바로 나가게 한다.
@@ -1176,9 +1234,30 @@ enum Cmd {
 struct CmdTx {
     tx: mpsc::Sender<Cmd>,
     waker: Option<Arc<Waker>>,
+    cursor: CursorSlot,
 }
 
 impl CmdTx {
+    /// 커서 메시지는 줄을 세우지 않는다: 큰 영상 장을 쓰는 동안 쌓이면 옛 자리가 줄줄이 나가 커서가 늦는다.
+    /// 앞의 것이 아직 안 나갔으면 그 자리에 바꿔 넣는다. 다른 세션 것이면 섞지 않고 그 뒤에 줄 세운다.
+    fn send_cursor(&self, v: serde_json::Value) -> Result<(), ()> {
+        let mut g = lock(&self.cursor);
+        if let Some(old) = g.as_mut() {
+            if v["session_id"].is_string() && v["session_id"] == old["session_id"] {
+                replace_cursor(old, v);
+                return Ok(());
+            }
+            let m = Message::Other(MsgType::ScreenCursor, v);
+            return self.send(Cmd::Send(MsgType::ScreenCursor, m));
+        }
+        *g = Some(v);
+        let sent = self.send(Cmd::Cursor(self.cursor.clone()));
+        if sent.is_err() {
+            *g = None;
+        }
+        sent
+    }
+
     /// 연결 스레드가 끝났으면 `Err`.
     fn send(&self, c: Cmd) -> Result<(), ()> {
         self.tx.send(c).map_err(|_| ())?;
@@ -2027,7 +2106,11 @@ fn run_conn(
     let (tx, rx) = mpsc::channel::<Cmd>();
     let waker = Waker::new().map(Arc::new);
     io.waker = waker.clone();
-    let tx = CmdTx { tx, waker };
+    let tx = CmdTx {
+        tx,
+        waker,
+        cursor: CursorSlot::default(),
+    };
     let mut up: Option<(String, u64)> = None; // (device_id, 성립 시각)
     let mut dev_for_cleanup: Option<String> = None;
     let body = catch_unwind(AssertUnwindSafe(|| match &class {
@@ -2401,7 +2484,20 @@ fn session_main(
         }
         take_data_turn(&mut held_data, &mut batch);
         for cmd in batch {
+            let cmd = match cmd {
+                Cmd::Cursor(slot) => {
+                    let Some(v) = lock(&slot).take() else {
+                        continue;
+                    };
+                    Cmd::Send(
+                        MsgType::ScreenCursor,
+                        Message::Other(MsgType::ScreenCursor, v),
+                    )
+                }
+                c => c,
+            };
             match cmd {
+                Cmd::Cursor(_) => {}
                 Cmd::Close(e) => return e,
                 Cmd::Send(mt, m) => {
                     // 커서처럼 작은 메시지도 소켓이 가득 차 있으면 기다린다: 그동안 폰의 조작을 처리한다(답은 할 일 목록에 넣을 뿐이라 겹쳐 쓰지 않는다).
@@ -2552,6 +2648,7 @@ fn session_main(
                 continue;
             }
         };
+        let (h, msg) = io.newest_move(peer_id, h, msg);
         match msg {
             Message::Ping(p) => {
                 if p.validate().is_err() {
@@ -3479,8 +3576,13 @@ impl LinkEngine {
             .values()
             .find(|c| c.device_id == id)
             .ok_or_else(|| "그 기기와 지금 연결돼 있지 않아요.".to_string())?;
-        c.tx.send(Cmd::Send(t, msg))
-            .map_err(|_| "연결이 방금 끊겼어요.".to_string())
+        match msg {
+            Message::Other(MsgType::ScreenCursor, v) if t == MsgType::ScreenCursor => {
+                c.tx.send_cursor(v)
+            }
+            msg => c.tx.send(Cmd::Send(t, msg)),
+        }
+        .map_err(|_| "연결이 방금 끊겼어요.".to_string())
     }
 
     /// 데이터 채널 프레임(화면 영상)을 보낸다. `body`는 규격 2.7 `SCREEN_DATA` 본문이다.

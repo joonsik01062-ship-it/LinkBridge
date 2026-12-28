@@ -323,10 +323,15 @@ pub struct SteadyPace {
     slow: bool,
     /// 지금까지 본 압축 횟수(처음 몇 장은 세지 않는다).
     seen: u32,
+    /// 30장·60장 사이를 마지막으로 옮긴 때와, 30장에 머물 시간.
+    turned: u64,
+    hold: u64,
 }
 
 /// 처음 이만큼은 인코더·메모리가 데워지는 중이라 느린 것이 정상이다: 판단에 넣지 않는다.
 const STEADY_WARMUP: u32 = 10;
+/// 30장으로 내려가면 적어도 이만큼 머문다. 60장으로 올렸다가 이 안에 또 내려오면 머무는 시간을 두 배로(최대 8배).
+const STEADY_HOLD_MS: u64 = 10_000;
 
 impl SteadyPace {
     fn mix(avg: u64, x: u64) -> u64 {
@@ -338,18 +343,30 @@ impl SteadyPace {
     }
 
     /// 한 장을 바꾸는 데(`convert_us`)와 압축하는 데(`encode_us`) 걸린 시간. 두 일은 나란히 돌아 각각 한 박자(16.7ms) 안이면 된다.
-    pub fn observe(&mut self, convert_us: u64, encode_us: u64) {
+    pub fn observe(&mut self, now_ms: u64, convert_us: u64, encode_us: u64) {
         if self.seen < STEADY_WARMUP {
             self.seen += u32::from(encode_us > 0);
             return;
         }
         self.convert_us = Self::mix(self.convert_us, convert_us);
         self.encode_us = Self::mix(self.encode_us, encode_us);
+        let since = now_ms.saturating_sub(self.turned);
         // 바꾸기 앞에 화면을 읽어 오는 시간(몇 ms)이 더 있어 기준을 낮게 잡는다. 오르내림이 잦지 않게 되돌리는 기준은 더 낮다.
-        if self.convert_us > 10_000 || self.encode_us > 14_500 {
+        if !self.slow && (self.convert_us > 10_000 || self.encode_us > 14_500) {
+            self.hold = if self.hold > 0 && since < STEADY_HOLD_MS {
+                (self.hold * 2).min(STEADY_HOLD_MS * 8)
+            } else {
+                STEADY_HOLD_MS
+            };
             self.slow = true;
-        } else if self.convert_us < 8_000 && self.encode_us < 12_500 {
+            self.turned = now_ms;
+        } else if self.slow
+            && since >= self.hold
+            && self.convert_us < 8_000
+            && self.encode_us < 12_500
+        {
             self.slow = false;
+            self.turned = now_ms;
         }
     }
 
@@ -441,70 +458,191 @@ impl FrameDiff {
     }
 }
 
-/// H.264 비트레이트를 길에 맞춘다: 보내기 문이 자꾸 막히면 한 장의 크기를 줄여 장이 빠지지 않게 하고, 한동안 잘 나가면 되돌린다.
+/// H.264 한 장에 쓸 비트 수. 화질은 초당 비트가 아니라 **한 장의 비트**가 정하므로 이것을 기준으로 삼는다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameBits {
+    /// 60장/초일 때(1440p 400k, 1080p 311k).
+    pub at60: u32,
+    /// 30장/초일 때(1440p 533k, 1080p 415k): 장 사이의 변화가 커서 더 준다.
+    pub at30: u32,
+    /// 아무리 막혀도 이보다 낮추지 않는다(글자가 뭉개진다): 1440p 330k, 1080p 220k. 그래도 안 되면 장을 건너뛴다.
+    pub floor: u32,
+}
+
+impl FrameBits {
+    pub fn new(w: u32, h: u32) -> Self {
+        const FHD: u64 = 1920 * 1080;
+        const QHD: u64 = 2560 * 1440;
+        let px = u64::from(w) * u64::from(h);
+        // 1080p까지는 점 수에 비례, 1080p~1440p 사이는 1080p 값 아래로 내려가지 않게, 4K는 1440p의 4/3에서 멈춘다.
+        let f = |fhd: u64, qhd: u64, min: u64| {
+            (px * fhd / FHD)
+                .min(fhd)
+                .max(px * qhd / QHD)
+                .clamp(min, qhd * 4 / 3) as u32
+        };
+        FrameBits {
+            at60: f(311_040, 400_000, 133_334),
+            at30: f(414_720, 533_334, 177_778),
+            floor: f(220_000, 330_000, 100_000),
+        }
+    }
+
+    /// 막힘이 없을 때 인코더에 알릴 초당 비트. 인코더는 늘 `fps`장/초인 줄 알므로 한 장의 비트에 `fps`를 곱한다.
+    pub fn start_bps(&self, fps: u32) -> u32 {
+        fps * if fps > 30 { self.at60 } else { self.at30 }
+    }
+}
+
+/// 영상이 실제로 몇 장씩 나가는지 본다: 24·30장짜리 영상이면 60장 세션이어도 한 장에 30장짜리 비트를 준다.
+#[derive(Debug, Default)]
+pub struct FrameGaps {
+    last_us: u64,
+    avg_us: u64,
+    sparse: bool,
+}
+
+impl FrameGaps {
+    /// 한 장을 압축하려 한다. 30장/초 안팎으로 드문드문 나가고 있으면 `true`.
+    pub fn observe(&mut self, now_us: u64) -> bool {
+        let gap = now_us.saturating_sub(self.last_us).min(100_000);
+        self.last_us = now_us;
+        self.avg_us = (self.avg_us * 7 + gap) / 8;
+        if self.avg_us > 28_000 {
+            self.sparse = true;
+        } else if self.avg_us < 22_000 {
+            self.sparse = false;
+        }
+        self.sparse
+    }
+}
+
+/// 길이 막히면 **먼저 고른 30장**으로, 그래도 막히면 한 장의 비트를 바닥까지 줄인다. 더 막히면 보내기 문이 장을 건너뛴다.
+/// 한동안 잘 나가면 거꾸로 되돌린다: 비트 먼저, 그다음 60장.
 #[derive(Debug)]
 pub struct RateAdapt {
-    start: u32,
-    cur: u32,
-    /// 한 장의 시간(마이크로초): 이보다 오래 막히면 '막힘'으로 센다.
-    frame_us: u64,
+    full: FrameBits,
+    max_fps: u32,
+    /// 30장/초일 때 한 장의 비트(막히면 `full.at30`보다 작다).
+    bits: u32,
+    slow: bool,
+    /// 이어진 막힘을 모은 시간.
+    debt_us: u64,
     /// 최근 막힘을 세기 시작한 때와 그 뒤의 막힘 수.
     window: u64,
     blocks: u32,
     last_cut: Option<u64>,
+    last_raise: Option<u64>,
     clean_since: u64,
+    /// 올렸다가 곧 다시 막히면 다음에는 이 배수만큼 더 기다린다(오르내림 방지).
+    wait: u64,
 }
 
-/// 아무리 막혀도 이보다 낮추지 않는다(글자가 뭉개진다).
-const RATE_FLOOR: u32 = 4_000_000;
-/// 1초 안에 이만큼 막혀야 낮춘다(한 번 튄 것은 봐준다).
-const RATE_BLOCKS: u32 = 3;
-const RATE_CLEAN_MS: u64 = 3_000;
+/// 막힌 시간이 이만큼 모이면 '막힘' 하나. 아무리 길게 막혀도 한 번은 하나로 센다(와이파이가 어쩌다 한 번 튄 것).
+const RATE_BLOCK_US: u64 = 50_000;
+/// 이보다 짧은 기다림은 막힌 것이 아니다.
+const RATE_WAIT_US: u64 = 2_000;
+/// 1초 안에 막힘이 이만큼이어야 낮춘다.
+const RATE_BLOCKS: u32 = 4;
+const RATE_CLEAN_MS: u64 = 2_000;
+const RATE_CLEAN_60_MS: u64 = 10_000;
+/// 올린 뒤 이 안에 또 막히면 '너무 일찍 올렸다'로 본다.
+const RATE_REGRET_MS: u64 = 5_000;
+/// 60장으로 이만큼 잘 가면 기다림 배수를 처음으로 되돌린다.
+const RATE_CALM_MS: u64 = 30_000;
 
 impl RateAdapt {
-    pub fn new(start: u32, fps: u32) -> Self {
+    pub fn new(full: FrameBits, max_fps: u32) -> Self {
         RateAdapt {
-            start,
-            cur: start,
-            frame_us: 1_000_000 / u64::from(fps.max(1)),
+            full,
+            max_fps,
+            bits: full.at30,
+            slow: false,
+            debt_us: 0,
             window: 0,
             blocks: 0,
             last_cut: None,
+            last_raise: None,
             clean_since: 0,
+            wait: 1,
         }
     }
 
-    pub fn current(&self) -> u32 {
-        self.cur
+    /// 길이 받아 주는 초당 장 수.
+    pub fn fps(&self) -> u32 {
+        if self.slow {
+            self.max_fps.min(30)
+        } else {
+            self.max_fps
+        }
     }
 
-    /// 한 장을 압축하기 전에 `blocked_us` 동안 막혀 있었다. 비트레이트를 바꿔야 하면 새 값.
-    pub fn observe(&mut self, now_ms: u64, blocked_us: u64) -> Option<u32> {
-        let old = self.cur;
-        if blocked_us > self.frame_us {
-            if self.blocks == 0 || now_ms.saturating_sub(self.window) > 1_000 {
-                self.window = now_ms;
-                self.blocks = 0;
-            }
-            self.blocks += 1;
-            // 어쩌다 한 번 막힌 것은 회복을 미루지 않는다(와이파이는 몇 초마다 한 번쯤 튄다: 그때마다 미루면 영영 낮은 화질에 머문다).
-            if self.blocks >= 2 {
-                self.clean_since = now_ms;
-            }
-            let rested = self
-                .last_cut
-                .is_none_or(|t| now_ms.saturating_sub(t) >= 1_000);
-            if self.blocks >= RATE_BLOCKS && rested {
-                self.cur = (self.cur / 4 * 3).max(RATE_FLOOR.min(self.start));
-                self.last_cut = Some(now_ms);
-                self.blocks = 0;
-            }
-        } else if self.cur < self.start && now_ms.saturating_sub(self.clean_since) >= RATE_CLEAN_MS
-        {
-            self.cur = (self.cur + self.cur / 10).min(self.start);
+    /// 지금 한 장에 쓸 비트. `sparse`는 [`FrameGaps::observe`]의 답.
+    pub fn bits(&self, sparse: bool) -> u32 {
+        if sparse || self.fps() <= 30 {
+            self.bits
+        } else {
+            self.full.at60
+        }
+    }
+
+    /// 한 장을 압축하기 전에 `blocked_us` 동안 보내기 문에서 막혀 있었다.
+    pub fn observe(&mut self, now_ms: u64, blocked_us: u64) {
+        // 시작 직후에는 폰이 데워지는 중이라 확인이 늦다: 길이 느린 것이 아니다.
+        if blocked_us < RATE_WAIT_US || now_ms < crate::screen_quality::STARTUP_MS {
+            self.debt_us = 0;
+        } else {
+            // 느린 길에서는 장마다 20~40ms씩 이어서 막힌다: 짧은 것도 이어지면 모아서 센다.
+            self.debt_us += blocked_us.min(RATE_BLOCK_US);
+        }
+        if self.debt_us < RATE_BLOCK_US {
+            return self.recover(now_ms);
+        }
+        self.debt_us = 0;
+        if self.blocks == 0 || now_ms.saturating_sub(self.window) > 1_000 {
+            self.window = now_ms;
+            self.blocks = 0;
+        }
+        self.blocks += 1;
+        // 어쩌다 한 번 막힌 것은 회복을 미루지 않는다(와이파이는 몇 초마다 한 번쯤 튄다: 그때마다 미루면 영영 낮은 화질에 머문다).
+        if self.blocks >= 2 {
             self.clean_since = now_ms;
         }
-        (self.cur != old).then_some(self.cur)
+        let since = |t: Option<u64>| t.map_or(u64::MAX, |t| now_ms.saturating_sub(t));
+        if self.blocks < RATE_BLOCKS || since(self.last_cut) < 1_000 {
+            return;
+        }
+        if since(self.last_raise) < RATE_REGRET_MS {
+            self.wait = (self.wait * 2).min(8);
+        }
+        if self.fps() > 30 {
+            self.slow = true;
+        } else {
+            self.bits = (self.bits / 4 * 3).max(self.full.floor);
+        }
+        self.last_cut = Some(now_ms);
+        self.last_raise = None;
+        self.blocks = 0;
+    }
+
+    fn recover(&mut self, now_ms: u64) {
+        let clean = now_ms.saturating_sub(self.clean_since);
+        let raised = self
+            .last_raise
+            .map_or(u64::MAX, |t| now_ms.saturating_sub(t));
+        if self.bits < self.full.at30 {
+            if clean.min(raised) >= RATE_CLEAN_MS * self.wait {
+                self.bits = (self.bits + self.bits / 4).min(self.full.at30);
+                self.last_raise = Some(now_ms);
+            }
+        } else if self.slow {
+            if clean >= RATE_CLEAN_60_MS * self.wait && raised >= RATE_CLEAN_MS {
+                self.slow = false;
+                self.last_raise = Some(now_ms);
+            }
+        } else if clean.min(raised) >= RATE_CALM_MS {
+            self.wait = 1;
+        }
     }
 }
 
@@ -519,53 +657,243 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bitrate_comes_back_even_when_wifi_blips_once_every_two_seconds() {
-        let mut r = RateAdapt::new(16_000_000, 60);
+    fn steady_pace_falls_to_an_even_30_only_when_the_laptop_cannot_keep_up() {
+        let mut p = SteadyPace::default();
         let mut now = 0;
-        for _ in 0..20 {
-            for _ in 0..4 {
-                r.observe(now, 40_000);
-                now += 50;
+        let mut run = |p: &mut SteadyPace, n: u32, convert, encode| {
+            for _ in 0..n {
+                now += 17;
+                p.observe(now, convert, encode);
             }
-            now += 1_000;
-        }
-        assert_eq!(r.current(), 4_000_000);
-        for i in 0..90 * 60u64 {
-            now += 17;
-            r.observe(now, if i % 120 == 0 { 40_000 } else { 0 });
-        }
-        assert_eq!(r.current(), 16_000_000);
+        };
+        run(&mut p, 10, 30_000, 60_000); // 처음 몇 장은 느린 것이 정상
+        assert_eq!(p.cap(60), 60);
+        run(&mut p, 50, 4_000, 7_000);
+        assert_eq!(p.cap(60), 60);
+        run(&mut p, 1, 4_000, 40_000); // 한 장만 튄 것은 봐준다
+        assert_eq!(p.cap(60), 60);
+        run(&mut p, 50, 4_000, 20_000);
+        assert_eq!((p.cap(60), p.cap(20)), (30, 20));
+        run(&mut p, 1_000, 4_000, 13_500);
+        assert_eq!(p.cap(60), 30, "어중간하면 그대로 둔다");
+        run(&mut p, 80, 4_000, 7_000);
+        assert_eq!(p.cap(60), 60);
+        run(&mut p, 30, 30_000, 7_000);
+        assert_eq!(p.cap(60), 30, "바꾸기만 느려도 30장");
+        // 60장으로 올리자마자 또 내려왔으니 이번에는 두 배(20초)를 머문다.
+        run(&mut p, 1_100, 4_000, 7_000);
+        assert_eq!(p.cap(60), 30);
+        run(&mut p, 100, 4_000, 7_000);
+        assert_eq!(p.cap(60), 60);
     }
 
     #[test]
-    fn steady_pace_falls_to_an_even_30_only_when_the_laptop_cannot_keep_up() {
-        let mut p = SteadyPace::default();
-        for _ in 0..10 {
-            p.observe(30_000, 60_000); // 처음 몇 장은 느린 것이 정상
+    fn a_frame_never_gets_fewer_bits_than_the_old_30_fps_version_gave_it() {
+        for (w, h) in [
+            (640, 360),
+            (1280, 720),
+            (1920, 1080),
+            (1920, 1200),
+            (2560, 1440),
+            (3840, 2160),
+        ] {
+            let b = FrameBits::new(w, h);
+            // 60장으로 올리기 전(30장/초)의 한 장.
+            let old = (w * h * 30 / 100 * 15).clamp(4_000_000, 16_000_000) / 30;
+            assert!(b.at30 >= old, "{w}x{h}: {b:?} {old}");
+            assert!(b.floor < b.at60 && b.at60 < b.at30, "{b:?}");
+            // 실제로 나가는 양: 60장이면 한 장이 at60, 30장이면 at30.
+            assert!(b.at60 * 60 <= 32_000_000 && b.at30 * 30 <= 21_400_000);
         }
-        assert_eq!(p.cap(60), 60);
-        for _ in 0..50 {
-            p.observe(4_000, 7_000);
+        let q = FrameBits::new(2560, 1440);
+        assert_eq!((q.at60, q.at30, q.floor), (400_000, 533_334, 330_000));
+        let f = FrameBits::new(1920, 1080);
+        assert_eq!((f.at60, f.at30, f.floor), (311_040, 414_720, 220_000));
+        assert_eq!((q.start_bps(60), q.start_bps(30)), (24_000_000, 16_000_020));
+    }
+
+    #[test]
+    fn a_30_fps_video_in_a_60_fps_session_is_noticed() {
+        let mut g = FrameGaps::default();
+        let mut now = 0;
+        let mut run = |us: u64, n: u32| {
+            let mut last = false;
+            for _ in 0..n {
+                now += us;
+                last = g.observe(now);
+            }
+            last
+        };
+        assert!(!run(16_667, 60));
+        assert!(run(33_333, 30));
+        assert!(run(25_000, 100), "어중간하면 그대로 둔다");
+        assert!(!run(16_667, 30));
+        assert!(run(41_667, 30));
+    }
+
+    /// 길 하나를 흉내 낸다: `mbps`로 흘러가고, 확인은 3~18ms 뒤에 오며, `stall_every`마다 150ms씩 아무것도 못 지나간다.
+    struct Link {
+        mbps: u64,
+        stall_every: u64,
+        busy: u64,
+        rnd: u32,
+        acks: std::collections::VecDeque<(u64, u32)>,
+        flow: crate::screen_ack::FlowLimiter,
+        now: u64,
+        seq: u32,
+        /// (때 ms, 장/초 한도, 한 장의 비트)가 바뀐 기록.
+        log: Vec<(u64, u32, u32)>,
+        sent: Vec<u64>,
+    }
+
+    impl Link {
+        fn new(mbps: u64, stall_every: u64) -> Self {
+            let mut flow = crate::screen_ack::FlowLimiter::new();
+            flow.set_top(crate::screen_ack::VIDEO_IN_FLIGHT);
+            Link {
+                mbps,
+                stall_every,
+                busy: 0,
+                rnd: 7,
+                acks: Default::default(),
+                flow,
+                now: 0,
+                seq: 0,
+                log: vec![],
+                sent: vec![],
+            }
         }
-        assert_eq!(p.cap(60), 60);
-        p.observe(4_000, 40_000); // 한 장만 튄 것은 봐준다
-        assert_eq!(p.cap(60), 60);
-        for _ in 0..50 {
-            p.observe(4_000, 20_000);
+
+        fn clear(&self, t: u64) -> u64 {
+            match self.stall_every {
+                0 => t,
+                e if t >= e && t % e < 150_000 => t - t % e + 150_000,
+                _ => t,
+            }
         }
-        assert_eq!((p.cap(60), p.cap(20)), (30, 20));
-        for _ in 0..80 {
-            p.observe(4_000, 13_500);
+
+        /// `secs`초 동안 60장/초 화면을 실제 보내기 문과 같은 순서로 보낸다.
+        fn run(&mut self, r: &mut RateAdapt, secs: u64) {
+            let end = self.now + secs * 1_000_000;
+            let mut next = self.now;
+            while self.now < end {
+                let from = self.now;
+                loop {
+                    while self.acks.front().is_some_and(|a| a.0 <= self.now) {
+                        let (t, s) = self.acks.pop_front().unwrap();
+                        self.flow.on_ack(s, t / 1_000);
+                    }
+                    if self.flow.can_send(self.now / 1_000) {
+                        break;
+                    }
+                    self.now += 1_000;
+                }
+                let blocked = self.now - from;
+                self.now = self.now.max(next);
+                next = self.now.max(next + 1_000_000 / u64::from(r.fps()));
+                r.observe(self.now / 1_000, blocked);
+                let st = (r.fps(), r.bits(false));
+                if self.log.last().map(|l| (l.1, l.2)) != Some(st) {
+                    self.log.push((self.now / 1_000, st.0, st.1));
+                }
+                self.now += 8_000; // 압축
+                self.rnd = self.rnd.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let start = self.clear(self.now.max(self.busy));
+                self.busy = self.clear(start + u64::from(st.1) / self.mbps);
+                let ack = self.clear(self.busy + 3_000 + u64::from(self.rnd >> 16) % 15_000);
+                let ack = ack.max(self.acks.back().map_or(0, |a| a.0));
+                self.acks.push_back((ack, self.seq));
+                self.flow
+                    .on_sent_sized(self.seq, self.now / 1_000, st.1 as usize / 8);
+                self.sent.push(self.now);
+                self.seq += 1;
+            }
         }
-        assert_eq!(p.cap(60), 30, "어중간하면 그대로 둔다");
-        for _ in 0..80 {
-            p.observe(4_000, 7_000);
+
+        fn fps_after(&self, from_s: u64) -> f64 {
+            let n = self.sent.iter().filter(|t| **t >= from_s * 1_000_000);
+            n.count() as f64 * 1e6 / (self.now - from_s * 1_000_000) as f64
         }
-        assert_eq!(p.cap(60), 60);
-        for _ in 0..80 {
-            p.observe(10_500, 7_000);
+    }
+
+    fn qhd() -> RateAdapt {
+        RateAdapt::new(FrameBits::new(2560, 1440), 60)
+    }
+
+    #[test]
+    fn healthy_wifi_with_a_stall_every_five_seconds_keeps_full_quality() {
+        for mbps in [60, 100, 200] {
+            let mut r = qhd();
+            let mut l = Link::new(mbps, 5_000_000);
+            l.run(&mut r, 120);
+            assert_eq!(l.log, [(0, 60, 400_000)], "{mbps}Mbps");
+            assert!(l.fps_after(0) > 57.0, "{mbps}: {}", l.fps_after(0));
         }
-        assert_eq!(p.cap(60), 30, "바꾸기만 느려도 30장");
+    }
+
+    #[test]
+    fn a_slow_link_goes_to_30_first_and_then_cuts_bits_down_to_the_floor() {
+        // 60장(24Mbps)은 못 가고 30장(16Mbps)은 가는 길: 화질은 그대로, 30장만.
+        let mut r = qhd();
+        let mut l = Link::new(20, 0);
+        l.run(&mut r, 120);
+        assert_eq!(l.log[1].1, 30);
+        assert!(l.log.iter().all(|s| s.2 == 400_000 || s.2 == 533_334));
+        // 60장을 다시 해 보는 것은 갈수록 드물게: 2분에 몇 번뿐이고 거의 내내 30장이다.
+        assert!(l.log.len() <= 10, "{:?}", l.log);
+        // 5Mbps: 30장 → 비트 줄이기 → 바닥. 바닥에서는 장을 건너뛴다.
+        let mut r = qhd();
+        let mut l = Link::new(5, 0);
+        l.run(&mut r, 20);
+        let steps: Vec<_> = l.log.iter().map(|s| (s.1, s.2)).collect();
+        let want = [(60, 400_000), (30, 533_334), (30, 399_999), (30, 330_000)];
+        assert_eq!(steps, want);
+        assert!(
+            (13.0..17.0).contains(&l.fps_after(10)),
+            "{}",
+            l.fps_after(10)
+        );
+    }
+
+    #[test]
+    fn a_link_that_gets_better_comes_back_to_full_quality_within_twenty_seconds() {
+        let mut r = qhd();
+        let mut l = Link::new(5, 5_000_000);
+        l.run(&mut r, 20);
+        assert_eq!((r.fps(), r.bits(false)), (30, 330_000));
+        l.mbps = 100;
+        let n = l.log.len();
+        l.run(&mut r, 60);
+        let steps: Vec<_> = l.log[n..].iter().map(|s| (s.1, s.2)).collect();
+        let want = [(30, 412_500), (30, 515_625), (30, 533_334), (60, 400_000)];
+        assert_eq!(steps, want, "{:?}", l.log);
+        assert!(l.log.last().unwrap().0 < 40_000, "{:?}", l.log);
+    }
+
+    #[test]
+    fn a_link_on_the_edge_does_not_flap() {
+        // 14Mbps: 30장의 온전한 화질(16Mbps)이 살짝 넘친다.
+        let mut r = qhd();
+        let mut l = Link::new(14, 0);
+        l.run(&mut r, 180);
+        let late = l.log.iter().filter(|s| s.0 > 60_000).count();
+        assert!(late <= 16, "2분에 {late}번 {:?}", l.log);
+        assert!(l.log.iter().skip(1).all(|s| s.1 == 30), "{:?}", l.log);
+    }
+
+    #[test]
+    fn the_first_seconds_do_not_count_as_a_slow_link() {
+        let mut r = qhd();
+        for t in (0..2_900).step_by(100) {
+            r.observe(t, 90_000);
+        }
+        assert_eq!(r.fps(), 60);
+        // 30장 이하 세션은 장 수를 건드리지 않고 비트만 줄인다.
+        let mut low = RateAdapt::new(FrameBits::new(1920, 1080), 20);
+        for t in (3_000..9_000).step_by(100) {
+            low.observe(t, 90_000);
+        }
+        assert_eq!((low.fps(), low.bits(false)), (20, 220_000));
     }
 
     /// 화면 복제를 흉내 낸다: `k`번째 장은 `at(k)`(마이크로초)에 생기고, 읽을 때 쌓인 장이 있으면 그중 가장 새 장을 곧바로,
@@ -673,42 +1001,6 @@ mod tests {
         assert!(!d.same(&a, &a[..32], 8));
         d.row = 4;
         assert!(d.same(&a[..8], &a[..8], 8), "화면이 작아져도 안전");
-    }
-
-    #[test]
-    fn bitrate_drops_when_the_gate_keeps_blocking_and_comes_back_slowly() {
-        let mut r = RateAdapt::new(16_000_000, 60);
-        assert_eq!(r.observe(0, 5_000), None);
-        // 가끔 한 번씩 막힌 것은 봐준다.
-        for t in [1_000, 2_500, 4_000] {
-            assert_eq!(r.observe(t, 40_000), None);
-        }
-        assert_eq!(r.observe(6_000, 40_000), None);
-        assert_eq!(r.observe(6_050, 40_000), None);
-        assert_eq!(r.observe(6_100, 40_000), Some(12_000_000));
-        // 계속 막혀도 1초에 한 번만 낮춘다.
-        let cuts = (1..=20)
-            .filter(|i| r.observe(6_100 + i * 45, 40_000).is_some())
-            .count();
-        assert_eq!(cuts, 0);
-        assert_eq!(r.observe(7_100, 40_000), Some(9_000_000));
-        let mut t = 7_100;
-        while t < 20_000 {
-            t += 50;
-            r.observe(t, 40_000);
-        }
-        assert_eq!(r.cur, 4_000_000, "바닥");
-        // 3초 동안 깨끗할 때마다 10%씩, 처음 값까지만.
-        assert_eq!(r.observe(t + 2_900, 0), None);
-        assert_eq!(r.observe(t + 3_000, 0), Some(4_400_000));
-        assert_eq!(r.observe(t + 3_050, 0), None);
-        for i in 0..100 {
-            r.observe(t + 6_000 + i * 3_000, 0);
-        }
-        assert_eq!(r.cur, 16_000_000);
-        // 처음부터 바닥이면 바꿀 것이 없다.
-        let mut low = RateAdapt::new(4_000_000, 30);
-        assert!((0..50).all(|i| low.observe(i * 50, 90_000).is_none()));
     }
 
     fn cs(x: u16, y: u16) -> CursorSample {

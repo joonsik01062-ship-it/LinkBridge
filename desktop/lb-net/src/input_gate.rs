@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 
 /// 이보다 늦게 도착한 묶음은 상대 이동·스크롤과 지난 자리를 버린다(ms).
 pub const STALE_MS: i64 = 150;
-/// 상대 이동 한 이벤트의 한 축 상한(픽셀).
-pub const MAX_REL_EVENT: i64 = 300;
+/// 상대 이동 한 이벤트의 한 축 상한(픽셀). 폰은 한 이벤트에 600까지 합쳐 보낸다: 전에는 300으로 잘라 빠른 이동의 절반이 사라졌다.
+/// 튐 방지는 묶음 합계 [`MAX_REL_BATCH`]가 그대로 맡는다.
+pub const MAX_REL_EVENT: i64 = MAX_REL_BATCH;
 /// 합친 상대 이동의 한 축 상한(픽셀).
 pub const MAX_REL_BATCH: i64 = 600;
 
@@ -65,6 +66,31 @@ impl StaleGate {
         }
         v
     }
+}
+
+/// 누르기·붙잡기가 없는 절대 좌표 이동인가(더 새 자리가 있으면 건너뛰어도 되는 것).
+pub fn plain_move(ev: &Value) -> bool {
+    ev["k"] == "ptr" && ev["a"] == "move" && ev.get("hold").is_none()
+}
+
+/// 조작 묶음의 본문 `new` 가 바로 앞 묶음 `old` 를 대신해도 되는가: 둘 다 같은 세션의 이동뿐이고 번호가 뒤일 때만.
+/// 넣었다는 알림(`ia`)은 '이 번호까지'라는 뜻이라 새 번호 하나가 건너뛴 것까지 알린다.
+pub fn supersedes(new: &Value, old: &Value) -> bool {
+    let moves = |v: &Value| {
+        v["events"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty() && a.iter().all(plain_move))
+    };
+    let later = match (new["seq"].as_u64(), old["seq"].as_u64()) {
+        (Some(n), Some(o)) => n > o,
+        (None, None) => true,
+        _ => false,
+    };
+    later
+        && new["session_id"].is_string()
+        && new["session_id"] == old["session_id"]
+        && moves(old)
+        && moves(new)
 }
 
 /// 버려도 되는(위치 변화뿐인) 이벤트인가. 버튼·키·글자·클릭·떼기는 아니다.
@@ -289,12 +315,49 @@ mod tests {
     fn rel_events_are_clamped_and_merged() {
         let out = coalesce_rel(&[rel(100, -50), rel(100, -50), rel(1000, 0)]);
         assert_eq!(out.len(), 1);
-        // 이벤트마다 300으로 자른 합: 100+100+300=500(합계 한도 600 안), y -100.
-        assert_eq!(out[0]["dx"], 500);
+        // 합계는 600을 넘지 않는다.
+        assert_eq!(out[0]["dx"], 600);
         assert_eq!(out[0]["dy"], -100);
         let big = coalesce_rel(&[rel(300, 300), rel(300, 300), rel(300, 300)]);
         assert_eq!(big[0]["dx"], 600);
         assert_eq!(big[0]["dy"], 600);
+    }
+
+    #[test]
+    fn a_fast_move_merged_by_the_phone_is_not_cut() {
+        // 폰이 한 이벤트에 합쳐 보낸 것도, 옛 노트북을 위해 300씩 나눠 보낸 것도 그대로 간다.
+        assert_eq!(coalesce_rel(&[rel(600, -450)]), [rel(600, -450)]);
+        assert_eq!(
+            coalesce_rel(&[rel(300, -225), rel(300, -225)]),
+            [rel(600, -450)]
+        );
+        // 터무니없이 큰 값은 여전히 자른다.
+        assert_eq!(coalesce_rel(&[rel(90_000, -90_000)]), [rel(600, -600)]);
+    }
+
+    #[test]
+    fn only_a_later_pure_move_of_the_same_session_replaces_an_older_one() {
+        let mv = |x: i64| json!({"k":"ptr","a":"move","x":x,"y":0});
+        let b = |sid: &str, seq: i64, evs: Value| json!({"session_id":sid,"seq":seq,"events":evs});
+        let old = b("s", 1, json!([mv(1)]));
+        assert!(supersedes(&b("s", 2, json!([mv(2)])), &old));
+        assert!(!supersedes(&b("s", 1, json!([mv(2)])), &old), "같은 번호");
+        assert!(!supersedes(&b("t", 2, json!([mv(2)])), &old), "다른 세션");
+        assert!(!supersedes(&b("s", 2, json!([])), &old));
+        let no_seq = json!({"session_id":"s","events":[mv(2)]});
+        assert!(!supersedes(&no_seq, &old), "알림 번호가 사라지면 안 된다");
+        for other in [
+            rel(1, 1),
+            json!({"k":"btn","b":"l","a":"down"}),
+            json!({"k":"ptr","a":"down","x":1,"y":1}),
+            json!({"k":"ptr","a":"up","x":1,"y":1}),
+            json!({"k":"ptr","a":"move","x":1,"y":1,"hold":true}),
+            json!({"k":"scroll","dy":1}),
+        ] {
+            let mixed = b("s", 2, json!([mv(2), other]));
+            assert!(!supersedes(&mixed, &old), "{mixed}");
+            assert!(!supersedes(&b("s", 3, json!([mv(3)])), &mixed), "{mixed}");
+        }
     }
 
     #[test]

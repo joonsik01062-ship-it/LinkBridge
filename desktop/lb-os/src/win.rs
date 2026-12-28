@@ -207,7 +207,7 @@ pub fn cursor_state() -> Option<CursorState> {
         x: ci.pt.x,
         y: ci.pt.y,
         shape,
-        visible: ci.flags & 1 != 0,
+        visible: crate::held::cursor_shown(ci.flags),
     })
 }
 

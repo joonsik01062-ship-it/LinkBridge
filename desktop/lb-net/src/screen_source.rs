@@ -7,7 +7,7 @@ use crate::input_gate::{self, StaleGate};
 use crate::link::FrameHandler;
 use crate::screen_ack::{self, hash_frame, FlowLimiter, StaticFilter};
 use crate::screen_codec as codec;
-use crate::screen_perf::{self, CursorSample, CursorThrottle, MotionScale};
+use crate::screen_perf::{self, CursorSample, CursorThrottle, FrameBits, MotionScale};
 use crate::screen_quality::{self, Mode, Params, Quality};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
@@ -100,6 +100,11 @@ pub trait Backend: Send + Sync {
     fn cursor(&self) -> Option<CursorSample> {
         None
     }
+    /// 커서를 따로 보낼 줄 아는가. 표본([`Backend::cursor`])은 화면을 열기 전이나 잠금 화면에서 잠깐 비므로,
+    /// 할 줄 아는 백엔드는 표본과 상관없이 `true` 를 돌려줄 것(안 그러면 그 세션 내내 폰에 커서가 없다).
+    fn has_cursor(&self) -> bool {
+        self.cursor().is_some()
+    }
     /// H.264 인코더를 만든다. 쓸 수 없으면 `Err`(그러면 JPEG로 보낸다).
     fn video_encoder(
         &self,
@@ -120,13 +125,8 @@ pub struct VideoUnit {
 
 /// H.264 인코더(Windows 구현은 `src-tauri`가 `lb-os`로 만든다). 만든 스레드에서만 쓴다.
 pub trait VideoEncoder {
-    /// NV12 한 장을 넣고 나온 장들을 돌려준다. `force_key`면 키프레임.
-    fn encode(
-        &mut self,
-        nv12: &[u8],
-        pts_us: u64,
-        force_key: bool,
-    ) -> Result<Vec<VideoUnit>, String>;
+    /// NV12 한 장을 넣고 나온 장들을 돌려준다. `force_key`면 키프레임. 시각은 넣지 않는다: 폰에 보내는 시각은 장의 앞머리에 따로 적는다.
+    fn encode(&mut self, nv12: &[u8], force_key: bool) -> Result<Vec<VideoUnit>, String>;
     /// 비트레이트를 도중에 바꾼다. 못 하는 인코더는 무시한다.
     fn set_bitrate(&mut self, _bps: u32) {}
 }
@@ -146,11 +146,6 @@ impl VideoCtl {
             lock(f).set_top(screen_ack::MAX_IN_FLIGHT);
         }
     }
-}
-
-/// H.264 비트레이트: 1080p 60fps에서 16Mbps, 4~16Mbps 안.
-fn h264_bitrate(w: u32, h: u32, fps: u32) -> u32 {
-    (u64::from(w) * u64::from(h) * u64::from(fps) * 15 / 100).clamp(4_000_000, 16_000_000) as u32
 }
 
 const H264_MAX_FPS: u32 = 60;
@@ -650,13 +645,6 @@ impl ScreenSourceService {
                 .clamp(1, 60) as u32,
         );
         let want_control = v.get("control").and_then(Value::as_bool).unwrap_or(false);
-        // 커서 따로 보내기·장별 시간(규격 2.40): 폰이 요청에 싣고, 노트북이 이 기능을 켜 둔 경우에만.
-        let cursor_ok = v.get("cursor").and_then(Value::as_bool) == Some(true)
-            && self.backend.cursor().is_some();
-        let perf = PerfOpts {
-            cursor: cursor_ok,
-            timing: cursor_ok && v.get("perf").and_then(Value::as_bool) == Some(true),
-        };
         // 화질 단계(규격 2.40.3): 없거나 모르는 값이면 균형.
         let quality = Quality::parse(v.get("quality").and_then(Value::as_str));
         let params = quality.params();
@@ -699,6 +687,14 @@ impl ScreenSourceService {
             self.backend.begin_input();
             None
         };
+        // 커서 따로 보내기·장별 시간(규격 2.40): 폰이 요청에 싣고, 노트북이 할 줄 알 때만.
+        // 화면을 연 **뒤에** 정한다: 열기 전에는 모니터를 몰라 커서 표본이 비고, 그때 정하면 첫 세션 내내 커서가 없다.
+        let cursor_ok =
+            v.get("cursor").and_then(Value::as_bool) == Some(true) && self.backend.has_cursor();
+        let perf = PerfOpts {
+            cursor: cursor_ok,
+            timing: cursor_ok && v.get("perf").and_then(Value::as_bool) == Some(true),
+        };
         let (sw, sh) = opened.as_ref().map_or((0, 0), |(gr, _)| gr.size());
         let monitor = opened.as_ref().map_or(0, |(_, m)| *m);
         let capture_kind = opened.as_ref().map_or("none", |(gr, _)| gr.kind());
@@ -722,7 +718,7 @@ impl ScreenSourceService {
         let h264 = want_h264 && {
             let f = fps.min(H264_MAX_FPS);
             self.backend
-                .video_encoder(w, h, f, h264_bitrate(w, h, f))
+                .video_encoder(w, h, f, FrameBits::new(w, h).start_bps(f))
                 .is_ok()
         };
         let fps = if h264 { fps.min(H264_MAX_FPS) } else { fps };
@@ -924,6 +920,8 @@ impl ScreenSourceService {
         let latest = Latest::default();
         // 한 장을 압축하는 데 걸린 시간(마이크로초): 캡처 쪽이 박자를 정할 때 쓴다.
         let encode_us = AtomicU64::new(0);
+        // 길이 받아 주는 초당 장 수(막히면 30): 압축 쪽이 정하고 캡처 쪽이 박자에 쓴다.
+        let link_fps = AtomicU64::new(u64::from(max_fps));
         // 압축 단계가 정한 해상도(%): 계속 움직여 한 장이 커지면 낮추고, 멎으면 100으로 되돌린다.
         let scale_pct = AtomicU64::new(100);
         // 멎은 뒤 선명한 장을 마지막으로 보낸 때의 화면 번호(캡처 스레드가 최신 화면과 비교한다). 없으면 u64::MAX.
@@ -936,7 +934,7 @@ impl ScreenSourceService {
             let (stop, device, frames, id) = (&stop, &device, &frames, &id);
             let (scale_pct, sid, sharp_gen, cur_gen) = (&scale_pct, &sid, &sharp_gen, &cur_gen);
             let (video, video_gen) = (&video, &video_gen);
-            let (latest, encode_us) = (&latest, &encode_us);
+            let (latest, encode_us, link_fps) = (&latest, &encode_us, &link_fps);
             let _close = CloseOnDrop(latest);
             let touched2 = touched.clone();
             sc.spawn(move || {
@@ -954,8 +952,9 @@ impl ScreenSourceService {
                 let mut cache: Option<SharpCache> = None;
                 let mut last_sent_at = Instant::now();
                 // H.264 인코더는 이 스레드에서 만들고 쓴다. 못 만들면 JPEG로 보낸다(폰은 장의 앞머리로 가린다).
+                let full = FrameBits::new(dst.0, dst.1);
+                let start = full.start_bps(max_fps);
                 let make_encoder = |bps: u32| {
-                    let start = h264_bitrate(dst.0, dst.1, max_fps);
                     let mut e = self
                         .backend
                         .video_encoder(dst.0, dst.1, max_fps, start)
@@ -965,12 +964,12 @@ impl ScreenSourceService {
                     }
                     Some(e)
                 };
-                let mut rate = screen_perf::RateAdapt::new(
-                    h264_bitrate(dst.0, dst.1, max_fps),
-                    max_fps,
-                );
+                let mut rate = screen_perf::RateAdapt::new(full, max_fps);
+                let mut gaps = screen_perf::FrameGaps::default();
+                // 인코더에 지금 알려 둔 비트레이트(한 장의 비트 × `max_fps`).
+                let mut bps = start;
                 let mut encoder = if video.h264.load(Ordering::Relaxed) {
-                    let e = make_encoder(rate.current());
+                    let e = make_encoder(bps);
                     if e.is_none() {
                         video.fall_back(flow.as_ref());
                     }
@@ -1010,9 +1009,8 @@ impl ScreenSourceService {
                         };
                         // 압축한 장은 버리면 뒤 장이 깨진다: 보낼 수 있는지 압축 **전에** 가린다.
                         let now = t0.elapsed().as_millis() as u64;
-                        if let Some(bps) = rate.observe(now, blocked_us) {
-                            enc.set_bitrate(bps);
-                        }
+                        rate.observe(now, blocked_us);
+                        link_fps.store(u64::from(rate.fps()), Ordering::Relaxed);
                         if flow.as_ref().is_some_and(|f| !lock(f).can_send(now))
                             || self.sink.backlog() >= 1
                         {
@@ -1046,20 +1044,26 @@ impl ScreenSourceService {
                             if key_tries > H264_KEY_TRIES && rebuild.allow() {
                                 // 인코더가 부탁을 듣지 않는다: 새로 만들면 첫 장이 키프레임이다.
                                 key_tries = 0;
-                                if let Some(e) = make_encoder(rate.current()) {
+                                if let Some(e) = make_encoder(bps) {
                                     *enc = e;
                                 }
                             }
                         }
+                        let sparse = gaps.observe(t0.elapsed().as_micros() as u64);
+                        let want = rate.bits(sparse) * max_fps;
+                        if want != bps {
+                            bps = want;
+                            enc.set_bitrate(bps);
+                        }
                         let enc_t = Instant::now();
-                        let units = enc.encode(&st.rgb, t0.elapsed().as_micros() as u64, key);
+                        let units = enc.encode(&st.rgb, key);
                         let enc_us = enc_t.elapsed().as_micros() as u64;
                         encode_us.store(enc_us, Ordering::Relaxed);
                         let units = match units {
                             Ok(u) => u,
                             Err(_) => {
                                 // 한 번은 새로 만들어 이어 간다. 곧 또 나면 JPEG로 되돌아간다.
-                                encoder = if rebuild.allow() { make_encoder(rate.current()) } else { None };
+                                encoder = if rebuild.allow() { make_encoder(bps) } else { None };
                                 if encoder.is_none() {
                                     video.fall_back(flow.as_ref());
                                 }
@@ -1070,7 +1074,7 @@ impl ScreenSourceService {
                             empty += 1;
                             if empty >= H264_MAX_EMPTY {
                                 empty = 0;
-                                encoder = if rebuild.allow() { make_encoder(rate.current()) } else { None };
+                                encoder = if rebuild.allow() { make_encoder(bps) } else { None };
                                 if encoder.is_none() {
                                     video.fall_back(flow.as_ref());
                                 }
@@ -1477,6 +1481,7 @@ impl ScreenSourceService {
                 };
                 if yuv {
                     steady.observe(
+                        loop_t0.elapsed().as_millis() as u64,
                         conv_t.elapsed().as_micros() as u64,
                         encode_us.load(Ordering::Relaxed),
                     );
@@ -1509,7 +1514,10 @@ impl ScreenSourceService {
                 } else {
                     last_change.elapsed().as_millis() as u64
                 };
-                let fps = steady.cap(screen_perf::pace_fps(max_fps, since));
+                let mut fps = steady.cap(screen_perf::pace_fps(max_fps, since));
+                if yuv {
+                    fps = fps.min(link_fps.load(Ordering::Relaxed) as u32);
+                }
                 let us = |t: Instant| t.duration_since(loop_t0).as_micros() as u64;
                 next =
                     loop_t0 + Duration::from_micros(pacer.after(us(cap_t), us(got_t), fps, event));
@@ -1758,7 +1766,7 @@ impl FrameHandler for ScreenSourceService {
             f.push("remote_control".to_string());
         }
         f.push(crate::screen_ack::FEATURE.to_string());
-        if self.backend.cursor().is_some() {
+        if self.backend.has_cursor() {
             f.push(screen_perf::FEATURE.to_string());
         }
         f
@@ -2631,6 +2639,64 @@ mod tests {
         h.0.stop_current("user");
     }
 
+    /// 화면을 열기 전에는 커서 표본이 없고, 연 뒤에도 처음 몇 번은 못 읽는 백엔드(`able` 이면 할 줄은 안다).
+    struct LateCursor {
+        inner: CurBackend,
+        opened: AtomicBool,
+        misses: AtomicU64,
+        able: bool,
+    }
+    impl Backend for LateCursor {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            self.opened.store(true, Ordering::SeqCst);
+            Ok((Box::new(SmallGrab), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            true
+        }
+        fn has_cursor(&self) -> bool {
+            self.able
+        }
+        fn cursor(&self) -> Option<CursorSample> {
+            let ready = self.able
+                && self.opened.load(Ordering::SeqCst)
+                && self.misses.fetch_add(1, Ordering::SeqCst) >= 5;
+            ready.then(|| self.inner.cursor()).flatten()
+        }
+    }
+
+    #[test]
+    fn cursor_is_accepted_even_when_no_sample_exists_before_open() {
+        for able in [true, false] {
+            let (_, _, b) = cur_rig_with_backend();
+            let s = Arc::new(FakeSink::default());
+            let h = ScreenSourceHandler(ScreenSourceService::new(
+                Arc::new(LateCursor {
+                    inner: CurBackend(b),
+                    opened: AtomicBool::new(false),
+                    misses: AtomicU64::new(0),
+                    able,
+                }),
+                s.clone(),
+                true,
+            ));
+            assert_eq!(h.features().contains(&"screen_cursor".to_string()), able);
+            let mut req = start_req(false);
+            req["cursor"] = json!(true);
+            send(&h, MsgType::ScreenStartRequest, req);
+            assert_eq!(lock(&s.ctl)[0].1["cursor"], able);
+            if able {
+                wait(|| {
+                    lock(&s.ctl)
+                        .iter()
+                        .any(|(t, _)| *t == MsgType::ScreenCursor)
+                });
+            }
+            h.0.stop_current("user");
+        }
+    }
+
     /// 바탕화면만 있을 때처럼 첫 장 뒤로는 계속 '안 바뀜'만 돌려주는 캡처기(DXGI 는 포인터만 움직인 프레임을 이렇게 알린다).
     struct FrozenGrab(bool);
     impl Grabber for FrozenGrab {
@@ -3269,12 +3335,7 @@ mod tests {
         fail_after: u32,
     }
     impl VideoEncoder for FakeEnc {
-        fn encode(
-            &mut self,
-            nv12: &[u8],
-            _pts_us: u64,
-            force_key: bool,
-        ) -> Result<Vec<VideoUnit>, String> {
+        fn encode(&mut self, nv12: &[u8], force_key: bool) -> Result<Vec<VideoUnit>, String> {
             assert_eq!(nv12.len() % 3, 0);
             self.n += 1;
             if self.n > self.fail_after {
@@ -3401,8 +3462,8 @@ mod tests {
     }
     struct DeafEnc(FakeEnc);
     impl VideoEncoder for DeafEnc {
-        fn encode(&mut self, n: &[u8], t: u64, _k: bool) -> Result<Vec<VideoUnit>, String> {
-            self.0.encode(n, t, false)
+        fn encode(&mut self, n: &[u8], _k: bool) -> Result<Vec<VideoUnit>, String> {
+            self.0.encode(n, false)
         }
     }
     impl Backend for FlakyBackend {
@@ -3501,7 +3562,7 @@ mod tests {
     }
     struct LogEnc(Arc<Mutex<Vec<u8>>>);
     impl VideoEncoder for LogEnc {
-        fn encode(&mut self, nv12: &[u8], _p: u64, key: bool) -> Result<Vec<VideoUnit>, String> {
+        fn encode(&mut self, nv12: &[u8], key: bool) -> Result<Vec<VideoUnit>, String> {
             lock(&self.0).push(nv12[0]);
             Ok(vec![VideoUnit { data: vec![1], key }])
         }

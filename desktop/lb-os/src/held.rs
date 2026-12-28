@@ -282,7 +282,13 @@ pub fn cursor_arrived(after: Option<(i32, i32)>, want: (i32, i32)) -> bool {
     after.is_some_and(|(x, y)| (x - want.0).abs() <= 4 && (y - want.1).abs() <= 4)
 }
 
-/// 이어지는 절대 좌표 이동이 먹히는지 **기다리지 않고** 본다: 다음 이동을 넣기 직전의 커서를 앞서 보낸 자리와 견준다.
+/// 커서가 보이는 것으로 칠까(`CURSORINFO.flags`): 1 = 보임, 2 = 터치·펜을 써서 윈도가 잠깐 감춤(`CURSOR_SUPPRESSED`).
+/// 2도 보임이다: 폰으로 조종하는 중에 노트북 커서가 사라지면 어디를 가리키는지 알 수 없다. 0(프로그램이 숨김)만 숨김.
+pub fn cursor_shown(flags: u32) -> bool {
+    flags & 3 != 0
+}
+
+/// 이어지는 이동(절대 좌표·상대)이 먹히는지 **기다리지 않고** 본다: 다음 이동을 넣기 직전의 커서를 앞서 보낸 자리와 견준다.
 /// `SendInput` 은 넣은 직후에 커서를 읽으면 아직 옛 자리일 때가 많다. 그때마다 멈춰 기다리면 그 사이 온 위치가 하나로 합쳐져
 /// 커서가 순간이동하듯 튄다. 그래서 커서가 [`MOVE_STUCK_MS`] 동안 **꼼짝도 안 할 때만** 느린 확인을 하라고 알린다.
 #[derive(Debug, Default)]
@@ -336,7 +342,8 @@ impl MoveWatch {
             self.off = self.off.map(|since| since + now_ms.saturating_sub(last_ms));
             return MoveSeen::Unsure;
         }
-        let since = *self.off.get_or_insert(now_ms);
+        // 앞서 부른 때 이미 이 자리였고 그 뒤로 이동을 넣었는데도 그대로다: 그때부터 박혀 있던 것으로 센다(드문드문 온 이동도 놓치지 않게).
+        let since = *self.off.get_or_insert(last_ms);
         if now_ms.saturating_sub(since) < MOVE_STUCK_MS {
             return MoveSeen::Unsure;
         }
@@ -701,6 +708,39 @@ mod tests {
         w.next(Some((50, 0)), (200, 0), 4_000);
         assert_eq!(w.next(Some((50, 0)), (210, 0), 4_008), MoveSeen::Unsure);
         assert_eq!(w.next(Some((210, 0)), (220, 0), 4_016), MoveSeen::Arrived);
+    }
+
+    #[test]
+    fn a_suppressed_cursor_counts_as_visible() {
+        assert!(cursor_shown(1) && cursor_shown(2) && cursor_shown(3));
+        assert!(!cursor_shown(0));
+    }
+
+    #[test]
+    fn relative_moves_are_watched_without_waiting() {
+        // 상대 이동은 갈 자리 = 지금 커서 + 이동. 먹히는 동안에는 느린 확인을 부르지 않는다.
+        let mut w = MoveWatch::new();
+        let mut at = 0;
+        for i in 0..300u64 {
+            let seen = w.next(Some((at, 0)), (at + 20, 0), i * 8);
+            assert!(i == 0 || seen == MoveSeen::Arrived, "{i}");
+            at += 20;
+        }
+        // 화면 끝에 붙어 더 못 가는 것은 막힘이 아니다(갈 자리도 끝이다).
+        for i in 300..600u64 {
+            assert_ne!(w.next(Some((at, 0)), (at, 0), i * 8), MoveSeen::Stuck);
+        }
+        // 막혀서 꼼짝 않으면 0.1초쯤에 알리고, 막힌 동안 되풀이해 알린다(안내에는 두 번이 필요하다).
+        let mut w = MoveWatch::new();
+        let hits: Vec<u64> = (0..60u64)
+            .map(|i| i * 8)
+            .filter(|t| w.next(Some((5, 5)), (25, 5), *t) == MoveSeen::Stuck)
+            .collect();
+        assert!(hits.len() >= 2 && hits[0] <= 120, "{hits:?}");
+        // 한 번씩 드문드문 움직여도(자가 진단이 이렇게 보낸다) 두 번째에는 알아챈다.
+        let mut w = MoveWatch::new();
+        w.next(Some((5, 5)), (900, 500), 0);
+        assert_eq!(w.next(Some((5, 5)), (65, 45), 170), MoveSeen::Stuck);
     }
 
     #[test]
