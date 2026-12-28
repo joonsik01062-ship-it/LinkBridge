@@ -17,7 +17,7 @@
   const KEYWORDS = {
     "link-switch": "항상 계속 연결 끊김", "standby-switch": "절전 배터리 깨우기", "pair-card": "등록 추가 QR 코드 새 폰", "dev-card": "내 폰 등록된 기기 삭제",
     "theme": "테마 색 어두운 밝은 다크 라이트", "autostart": "시작 프로그램 켤 때", "keep-on-close": "트레이 메뉴 막대 닫기 끝내기", "relay-switch": "다른 와이파이 밖에서 중계",
-    "screen-switch": "노트북 화면 핸드폰 마우스 터치패드 창 나누기", "web-switch": "웹 조작 인터넷 브라우저", "cmd-switch": "글과 명령 프로그램 실행",
+    "screen-switch": "노트북 화면 핸드폰 마우스 터치패드 창 나누기", "web-switch": "웹 조작 인터넷 브라우저", "cmd-switch": "글과 명령 프로그램 실행", "voice-switch": "음성 목소리 말로 하기 시키기",
     "audio-switch": "소리 받기 스피커 이어폰", "uni-switch": "폰 이동 통합 입력", "quick-switch": "받아쓰기 손 서명 작업 주머니 큰 파일 보내기",
     "edge-switch": "주소 검색 보내기 페이지 넘기기", "vault-switch": "과제 안전 금고 백업 복원 되돌리기", "find-switch": "내 파일 찾기 자료",
     "snap-switch": "화면 가져오기 캡처 사진", "capsule-enable": "타임캡슐 작업 바통 창 저장", "fin-macro-on": "동작 묶음 매크로", "fin-summon-on": "파일 소환 밖에서",

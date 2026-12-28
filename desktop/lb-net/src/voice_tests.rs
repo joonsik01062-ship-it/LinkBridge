@@ -1,0 +1,914 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Sent(Mutex<Vec<Value>>);
+
+impl Sink for Sent {
+    fn send_ctl(&self, d: &str, t: MsgType, m: Message) -> bool {
+        assert_eq!((d, t), ("p1", MsgType::VoiceState));
+        if let Message::Other(_, v) = m {
+            lock(&self.0).push(v);
+        }
+        true
+    }
+    fn send_data(&self, _d: &str, _b: Vec<u8>) -> bool {
+        true
+    }
+    fn set_fast(&self, _on: bool) {}
+}
+
+/// 가짜 노트북. 시간은 `sleep`으로만 흐른다.
+struct World {
+    now: u64,
+    gate: Gate,
+    /// 맨 앞이 0번.
+    wins: Vec<Win>,
+    front_ok: bool,
+    /// (이 시각에, 이 창이 앞에 뜬다 / 제목·주소가 바뀐다).
+    due: Vec<(u64, Win, String)>,
+    addr: String,
+    apps: Vec<App>,
+    items: Vec<Item>,
+    links: Vec<Item>,
+    links_at: u64,
+    tabs: Vec<&'static str>,
+    ext: Vec<(i64, String)>,
+    focus: Focus,
+    vol: (u8, bool),
+    bright: Option<u8>,
+    launch_ms: Option<u64>,
+    press: Acted,
+    refuse_focus: bool,
+    log: Vec<String>,
+}
+
+struct Fake(Mutex<World>);
+
+fn win(id: u64, title: &str, exe: &str) -> Win {
+    Win {
+        id,
+        title: title.into(),
+        exe: exe.into(),
+        minimized: false,
+    }
+}
+
+fn app(name: &str, exe: &str) -> App {
+    App {
+        name: name.into(),
+        id: format!("id:{name}"),
+        exe: exe.into(),
+    }
+}
+
+fn item(key: u64, name: &str, role: Role, rect: R) -> Item {
+    Item {
+        key,
+        name: name.into(),
+        role,
+        rect,
+        visible: true,
+    }
+}
+
+impl Fake {
+    fn new() -> Arc<Fake> {
+        Arc::new(Fake(Mutex::new(World {
+            now: 10_000,
+            gate: Gate::Free,
+            wins: vec![win(1, "새 탭 - Chrome", "chrome.exe")],
+            front_ok: true,
+            due: Vec::new(),
+            addr: String::new(),
+            apps: vec![
+                app("메모장", "notepad.exe"),
+                app("Google Chrome", "chrome.exe"),
+                app("한글 2022", ""),
+                app("한글 2022 사전", ""),
+            ],
+            items: Vec::new(),
+            links: Vec::new(),
+            links_at: 0,
+            tabs: vec!["고양이 - YouTube", "강아지 - YouTube", "NAVER"],
+            ext: Vec::new(),
+            focus: Focus::Edit,
+            vol: (30, false),
+            bright: Some(50),
+            launch_ms: Some(600),
+            press: Acted::Done,
+            refuse_focus: false,
+            log: Vec::new(),
+        })))
+    }
+    fn w(&self) -> MutexGuard<'_, World> {
+        lock(&self.0)
+    }
+    fn log(&self, s: String) -> bool {
+        self.w().log.push(s);
+        true
+    }
+    fn did(&self) -> Vec<String> {
+        std::mem::take(&mut self.w().log)
+    }
+}
+
+impl VoiceOs for Fake {
+    fn supported(&self) -> bool {
+        true
+    }
+    fn now_ms(&self) -> u64 {
+        self.w().now
+    }
+    fn sleep(&self, ms: u64) {
+        let mut w = self.w();
+        w.now += ms;
+        let now = w.now;
+        while let Some(i) = w.due.iter().position(|d| d.0 <= now) {
+            let (_, n, a) = w.due.remove(i);
+            w.wins.retain(|x| x.id != n.id);
+            w.wins.insert(0, n);
+            w.addr = a;
+            w.front_ok = true;
+        }
+        drop(w);
+        std::thread::yield_now();
+    }
+    fn gate(&self) -> Gate {
+        self.w().gate
+    }
+    fn front(&self) -> Option<Win> {
+        let w = self.w();
+        w.wins
+            .first()
+            .filter(|x| w.front_ok && w.gate != Gate::Own && !x.minimized)
+            .cloned()
+    }
+    fn windows(&self) -> Vec<Win> {
+        self.w().wins.clone()
+    }
+    fn is_browser(&self, exe: &str) -> bool {
+        exe == "chrome.exe"
+    }
+    fn address(&self, _win: u64) -> Option<String> {
+        Some(self.w().addr.clone())
+    }
+    fn open_url(&self, url: &str) -> bool {
+        self.log(format!("url {url}"));
+        let mut w = self.w();
+        if let Some(ms) = w.launch_ms {
+            let at = w.now + ms;
+            let shown = url.trim_start_matches("https://").to_string();
+            w.due.push((
+                at,
+                win(1, &format!("{shown} - Chrome"), "chrome.exe"),
+                shown,
+            ));
+        }
+        true
+    }
+    fn apps(&self) -> Vec<App> {
+        self.w().apps.clone()
+    }
+    fn launch(&self, app: &App) -> bool {
+        self.log(format!("launch {}", app.name));
+        let mut w = self.w();
+        if let Some(ms) = w.launch_ms {
+            let at = w.now + ms;
+            w.due
+                .push((at, win(50, &app.name, &app.exe), String::new()));
+        }
+        true
+    }
+    fn open_place(&self, t: &'static str) -> bool {
+        self.log(format!("place {t}"));
+        let mut w = self.w();
+        let at = w.now + 200;
+        w.due
+            .push((at, win(60, "폴더", "explorer.exe"), String::new()));
+        true
+    }
+    fn focus_window(&self, id: u64) -> bool {
+        let mut w = self.w();
+        if w.refuse_focus {
+            return false;
+        }
+        if let Some(i) = w.wins.iter().position(|x| x.id == id) {
+            let mut x = w.wins.remove(i);
+            x.minimized = false;
+            w.wins.insert(0, x);
+            w.front_ok = true;
+            w.gate = Gate::Free;
+            w.log.push(format!("focus {id}"));
+        }
+        true
+    }
+    fn close_window(&self, id: u64) -> bool {
+        self.w().wins.retain(|x| x.id != id);
+        self.log(format!("close {id}"))
+    }
+    fn arrange(&self, id: u64, how: Arrange) -> Acted {
+        self.log(format!("{how:?} {id}"));
+        Acted::Done
+    }
+    fn monitor_count(&self) -> usize {
+        1
+    }
+    fn show_desktop(&self) -> bool {
+        self.log("desktop".into())
+    }
+    fn tabs(&self, win: u64) -> Vec<Item> {
+        let w = self.w();
+        w.tabs
+            .iter()
+            .zip(win * 100..)
+            .map(|(t, k)| item(k, t, Role::Other, (0, 0, 9, 9)))
+            .collect()
+    }
+    fn items(&self, _win: u64) -> Vec<Item> {
+        self.w().items.clone()
+    }
+    fn page_links(&self, _win: u64) -> Vec<Item> {
+        let w = self.w();
+        if w.now >= w.links_at {
+            w.links.clone()
+        } else {
+            Vec::new()
+        }
+    }
+    fn press(&self, key: u64) -> Acted {
+        self.log(format!("press {key}"));
+        self.w().press
+    }
+    fn ext_tabs(&self) -> Vec<(i64, String)> {
+        self.w().ext.clone()
+    }
+    fn ext_select(&self, id: i64) -> bool {
+        self.log(format!("ext {id}"))
+    }
+    fn focus(&self) -> Focus {
+        self.w().focus
+    }
+    fn chord(&self, keys: &[u16]) -> bool {
+        self.log(format!("keys {keys:x?}"))
+    }
+    fn type_text(&self, t: &str) -> bool {
+        self.log(format!("type {t}"))
+    }
+    fn wheel(&self, _win: Option<u64>, n: i32) -> bool {
+        self.log(format!("wheel {n}"))
+    }
+    fn media(&self, m: Media) -> Acted {
+        self.log(format!("{m:?}"));
+        Acted::Sent
+    }
+    fn volume(&self) -> Option<(u8, bool)> {
+        Some(self.w().vol)
+    }
+    fn set_volume(&self, l: Option<u8>, m: Option<bool>) -> bool {
+        let mut w = self.w();
+        w.vol = (l.unwrap_or(w.vol.0), m.unwrap_or(w.vol.1));
+        true
+    }
+    fn brightness(&self) -> Option<u8> {
+        self.w().bright
+    }
+    fn set_brightness(&self, l: u8) -> bool {
+        self.w().bright = Some(l);
+        true
+    }
+    fn lock_screen(&self) -> bool {
+        self.w().gate = Gate::Locked;
+        true
+    }
+    fn sleep_now(&self) -> bool {
+        self.log("sleep".into())
+    }
+    fn screenshot(&self) -> Option<String> {
+        Some("사진".into())
+    }
+    fn power_off(&self, restart: bool, s: u32) -> bool {
+        self.log(format!("power {restart} {s}"))
+    }
+    fn power_abort(&self) -> bool {
+        self.log("abort".into())
+    }
+    fn battery(&self) -> Option<(u8, bool)> {
+        Some((80, true))
+    }
+    fn clock(&self) -> Option<(u8, u8)> {
+        Some((15, 5))
+    }
+    fn network(&self) -> Option<(String, bool)> {
+        Some(("집".into(), true))
+    }
+}
+
+struct Rig {
+    os: Arc<Fake>,
+    out: Arc<Sent>,
+    svc: Arc<VoiceService>,
+}
+
+fn rig() -> Rig {
+    let (os, out) = (Fake::new(), Arc::new(Sent::default()));
+    let svc = VoiceService::new(os.clone(), out.clone(), true);
+    Rig { os, out, svc }
+}
+
+impl Rig {
+    fn idle(&self) {
+        let t = Instant::now();
+        while self.svc.busy() {
+            assert!(t.elapsed() < Duration::from_secs(20), "끝나지 않음");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// 보내고 끝까지 기다려 답을 모은다.
+    fn run(&self, steps: Value) -> Vec<Value> {
+        self.os.w().now += 1_000; // 속도 제한과 상관없게
+        self.svc.handle("p1", &json!({"id": "a1", "steps": steps}));
+        // 마지막 답은 running 을 비운 바로 뒤에 나간다.
+        let t = Instant::now();
+        loop {
+            self.idle();
+            let ended = lock(&self.out.0).last().is_some_and(|v| v["st"] != "ok");
+            if ended {
+                return std::mem::take(&mut *lock(&self.out.0));
+            }
+            assert!(t.elapsed() < Duration::from_secs(20), "답이 없음");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn last(v: &[Value]) -> (&str, u64, &str) {
+    let x = v.last().unwrap();
+    (
+        x["st"].as_str().unwrap(),
+        x["i"].as_u64().unwrap(),
+        x["msg"].as_str().unwrap_or(""),
+    )
+}
+
+fn step(v: Value) -> Option<Op> {
+    parse_step(&v)
+}
+
+#[test]
+fn parser_is_a_closed_list_with_limits() {
+    let run = |steps: Value| parse(&json!({"id": "a1", "steps": steps}));
+    assert!(run(json!([{"op": "lock"}])).is_ok());
+    // 하나라도 이상하면 전부 거절.
+    for bad in [
+        json!([]),
+        json!([{"op": "lock"}, {"op": "shell", "s": "dir"}]),
+        json!([{"op": "open"}]),
+        json!([{"op": "open", "s": "  "}]),
+        json!([{"op": "open", "s": "a\nb"}]),
+        json!([{"op": "open", "s": 3}]),
+        json!([{"op": "open", "s": "가".repeat(501)}]),
+        json!([{"op": "tab_n", "n": 0}]),
+        json!([{"op": "tab_n", "n": 21}]),
+        json!([{"op": "tab_n"}]),
+        json!([{"op": "tab_n", "n": 1.5}]),
+        json!([{"op": "key", "s": "f4"}]),
+        json!([{"op": "key", "s": "enter", "n": 21}]),
+        json!([{"op": "vol", "s": "set"}]),
+        json!([{"op": "vol", "s": "set", "n": 101}]),
+        json!([{"op": "search_on", "s": "유튜브"}]),
+        json!([{"op": "search_on", "s": "유튜브\n"}]),
+        json!([{"op": "url", "s": "file:///c:/x"}]),
+        json!([{"op": "url", "s": "javascript:alert(1)"}]),
+        json!([{"op": "url", "s": "https://a@b.com/"}]),
+        json!([{"op": "url", "s": "calc"}]),
+        json!([{"op": "url", "s": "naver.com"}]),
+        json!([{"op": "back", "n": 2}]),
+        json!([{"op": "lock", "s": "x"}]),
+        json!([{"op": "lock", "x": 1}]),
+        json!([{"op": "type", "s": "가\n나"}]),
+        json!([{"op": "type", "s": "가\u{202E}나"}]),
+        json!([{"op": "media", "s": "eject"}]),
+        json!([{"op": "info", "s": "files"}]),
+        json!([{"op": "OPEN", "s": "구글"}]),
+        json!(["lock"]),
+        json!(vec![json!({"op": "lock"}); 9]),
+    ] {
+        assert_eq!(run(bad.clone()), Err("a1".into()), "{bad}");
+    }
+    assert!(run(json!(vec![json!({"op": "lock"}); 8])).is_ok());
+    for id in ["", "A1", "a-1", &"a".repeat(33)] {
+        let v = json!({"id": id, "steps": [{"op": "lock"}]});
+        assert_eq!(parse(&v), Err(String::new()), "{id}");
+    }
+    let big = json!({"id": "a1", "steps": vec![json!({"op": "type", "s": "가".repeat(400)}); 4]});
+    assert_eq!(parse(&big), Err("a1".into()), "4KB 넘음");
+    assert_eq!(
+        parse(&json!({"id": "a1", "cancel": true})),
+        Ok(Req::Cancel { id: "a1".into() })
+    );
+}
+
+#[test]
+fn parser_understands_every_op_in_the_spec() {
+    for (op, s) in [
+        ("open", "x"),
+        ("url", "https://naver.com/"),
+        ("search", "x"),
+        ("search_on", "유튜브\nx"),
+        ("tab_new", ""),
+        ("tab_close", ""),
+        ("tab_reopen", ""),
+        ("tab_next", ""),
+        ("tab_prev", ""),
+        ("tab_last", ""),
+        ("tab_n", ""),
+        ("tab_go", "x"),
+        ("back", ""),
+        ("forward", ""),
+        ("reload", ""),
+        ("fullscreen", ""),
+        ("find", "x"),
+        ("win_go", "x"),
+        ("win_close", ""),
+        ("win_min", ""),
+        ("win_max", "x"),
+        ("win_left", ""),
+        ("win_right", ""),
+        ("win_next", ""),
+        ("desktop", ""),
+        ("win_other_mon", ""),
+        ("click", "x"),
+        ("click_n", ""),
+        ("type", "x"),
+        ("lock", ""),
+        ("sleep", ""),
+        ("screenshot", ""),
+        ("shutdown", ""),
+        ("restart", ""),
+    ] {
+        let mut v = json!({"op": op});
+        if NUM_OPS.contains(&format!(" {op} ")) {
+            v["n"] = 2.into();
+        }
+        if !s.is_empty() {
+            v["s"] = s.into();
+        }
+        assert!(step(v).is_some(), "{op}");
+    }
+    for (op, all) in [
+        (
+            "key",
+            "enter esc tab space backspace delete up down left right home end",
+        ),
+        ("edit", "copy paste cut undo redo all save print bold"),
+        ("scroll", "up down top bottom"),
+        ("zoom", "in out reset"),
+        ("media", "playpause play pause next prev stop seekf seekb"),
+        ("vol", "up down mute unmute set"),
+        ("bright", "up down set"),
+        ("info", "battery time wifi window"),
+    ] {
+        for s in all.split(' ') {
+            let mut v = json!({"op": op, "s": s});
+            if s == "set" {
+                v["n"] = 3.into();
+            }
+            assert!(step(v).is_some(), "{op} {s}");
+        }
+    }
+}
+
+#[test]
+fn open_google_then_search_goes_straight_to_the_results() {
+    let r = rig();
+    let v = r.run(json!([{"op": "open", "s": "구글"}, {"op": "search", "s": "유튜브"}]));
+    assert_eq!(
+        r.os.did(),
+        ["url https://www.google.com/search?q=%EC%9C%A0%ED%8A%9C%EB%B8%8C"]
+    );
+    assert_eq!(v.len(), 3);
+    assert_eq!(v[0], json!({"id": "a1", "i": 0, "st": "ok"}));
+    assert_eq!(v[1]["msg"], "구글에서 검색했어요.");
+    assert_eq!(
+        v[2],
+        json!({"id": "a1", "i": 1, "st": "done", "msg": v[1]["msg"]})
+    );
+}
+
+#[test]
+fn search_uses_the_site_in_front_or_google() {
+    let r = rig();
+    r.os.w().addr = "youtube.com/watch?v=1".into();
+    r.run(json!([{"op": "search", "s": "고양이"}]));
+    assert!(r.os.did()[0].starts_with("url https://www.youtube.com/results?search_query="));
+    r.os.w().wins[0] = win(2, "메모", "notepad.exe");
+    r.run(json!([{"op": "search", "s": "a"}]));
+    assert_eq!(r.os.did(), ["url https://www.google.com/search?q=a"]);
+    r.run(json!([{"op": "search_on", "s": "쿠팡\n휴지"}]));
+    assert!(r.os.did()[0].starts_with("url https://www.coupang.com/np/search?q="));
+    // 모르는 곳은 이름과 함께 구글로.
+    r.run(json!([{"op": "search_on", "s": "zzqq\na"}]));
+    assert_eq!(r.os.did(), ["url https://www.google.com/search?q=zzqq%20a"]);
+}
+
+#[test]
+fn says_done_only_when_the_page_was_seen() {
+    let r = rig();
+    r.os.w().launch_ms = None;
+    let v = r.run(json!([{"op": "open", "s": "네이버"}]));
+    assert_eq!(v[0]["msg"], "네이버 열어 달라고 보냈어요.");
+    assert_eq!(last(&v).0, "done");
+    // 확인 못 한 창에는 이어서 적거나 누르지 않는다.
+    r.os.did();
+    let v = r.run(json!([{"op": "open", "s": "네이버"}, {"op": "type", "s": "비밀"}]));
+    assert_eq!(last(&v), ("fail", 1, NOT_READY));
+    assert_eq!(r.os.did(), ["url https://www.naver.com/"]);
+}
+
+#[test]
+fn an_app_is_waited_for_before_typing() {
+    let r = rig();
+    let v = r.run(json!([{"op": "open", "s": "메모장"}, {"op": "type", "s": "안녕"}, {"op": "key", "s": "enter"}]));
+    assert_eq!(r.os.did(), ["launch 메모장", "type 안녕", "keys [d]"]);
+    assert_eq!(v[0]["msg"], "프로그램을 열었어요.");
+    assert_eq!(v[1]["msg"], "글을 적어 달라고 보냈어요.");
+    assert_eq!((last(&v).0, last(&v).1), ("done", 2));
+    // 이미 떠 있으면 새로 열지 않고 앞으로.
+    r.os.w().wins.insert(0, win(9, "딴 창", "x.exe"));
+    let v = r.run(json!([{"op": "open", "s": "메모장"}]));
+    assert_eq!(r.os.did(), ["focus 50"]);
+    assert_eq!(v[0]["msg"], "이미 열려 있어서 앞으로 가져왔어요.");
+}
+
+#[test]
+fn folders_settings_and_unknown_names() {
+    let r = rig();
+    r.run(json!([{"op": "open", "s": "다운로드 폴더"}]));
+    assert_eq!(r.os.did(), ["place shell:Downloads"]);
+    r.run(json!([{"op": "open", "s": "블루투스"}]));
+    assert_eq!(r.os.did(), ["place ms-settings:bluetooth"]);
+    let v = r.run(json!([{"op": "open", "s": "cmd /c calc"}, {"op": "lock"}]));
+    assert_eq!(last(&v).0, "fail");
+    assert_eq!(last(&v).1, 0, "실패하면 거기서 멈춘다");
+    assert!(r.os.did().is_empty());
+    assert_ne!(r.os.w().gate, Gate::Locked);
+}
+
+#[test]
+fn ties_become_choices_and_click_n_picks_one() {
+    let r = rig();
+    let v = r.run(json!([{"op": "open", "s": "한글"}]));
+    let e = v.last().unwrap();
+    assert_eq!(e["st"], "fail");
+    assert_eq!(e["choices"], json!(["한글 2022", "한글 2022 사전"]));
+    let v = r.run(json!([{"op": "click_n", "n": 3}]));
+    assert_eq!(last(&v), ("fail", 0, "고를 것은 2개예요."));
+    r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(r.os.did(), ["launch 한글 2022"]);
+}
+
+#[test]
+fn tabs_by_number_and_by_name() {
+    let r = rig();
+    r.run(json!([{"op": "tab_go", "s": "고양이"}]));
+    assert_eq!(r.os.did(), ["press 100"]);
+    let v = r.run(json!([{"op": "tab_go", "s": "유튜브"}]));
+    assert_eq!(v.last().unwrap()["choices"].as_array().unwrap().len(), 2);
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(r.os.did(), ["press 101"]);
+    r.run(json!([{"op": "tab_n", "n": 3}]));
+    assert_eq!(r.os.did(), ["keys [11, 33]"]);
+    let v = r.run(json!([{"op": "tab_n", "n": 9}]));
+    assert_eq!(last(&v).0, "fail");
+    // UIA 로 못 찾으면 확장이 아는 탭.
+    r.os.w().ext = vec![(7, "강의실".into())];
+    r.run(json!([{"op": "tab_go", "s": "강의실"}]));
+    assert_eq!(r.os.did(), ["ext 7"]);
+}
+
+#[test]
+fn tab_keys_go_to_the_browser_even_if_another_program_is_in_front() {
+    let r = rig();
+    r.os.w().wins.insert(0, win(9, "그림판", "mspaint.exe"));
+    r.run(json!([{"op": "tab_close", "n": 2}]));
+    assert_eq!(r.os.did(), ["focus 1", "keys [11, 57]", "keys [11, 57]"]);
+    r.os.w().wins = vec![win(9, "그림판", "mspaint.exe")];
+    let v = r.run(json!([{"op": "tab_new"}]));
+    assert_eq!(last(&v), ("fail", 0, "열린 브라우저가 없어요."));
+    // 윈도가 앞으로 가져오기를 막으면 다른 창에 키를 보내지 않는다.
+    {
+        let mut w = r.os.w();
+        w.wins = vec![win(9, "그림판", "mspaint.exe"), win(1, "a", "chrome.exe")];
+        w.refuse_focus = true;
+    }
+    assert_eq!(last(&r.run(json!([{"op": "tab_new"}]))).0, "fail");
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn click_by_name_with_choices_and_window_change() {
+    let r = rig();
+    r.os.w().items = vec![
+        item(1, "로그인", Role::Other, (0, 0, 100, 20)),
+        item(2, "로그인", Role::Other, (10, 2, 90, 18)), // 단추 안의 같은 글자
+        item(3, "구독", Role::Other, (0, 100, 50, 120)),
+        item(4, "구독", Role::Other, (0, 200, 50, 220)),
+        Item {
+            visible: false,
+            ..item(5, "맨 아래 약관", Role::Link, (0, 9000, 50, 9020))
+        },
+    ];
+    let v = r.run(json!([{"op": "click", "s": "로그인 버튼"}]));
+    assert_eq!(r.os.did(), ["press 1"]);
+    assert_eq!(v[0]["msg"], "눌렀어요.");
+    r.run(json!([{"op": "click", "s": "약관"}]));
+    assert_eq!(r.os.did(), ["press 5"]);
+    let v = r.run(json!([{"op": "click", "s": "구독"}]));
+    assert_eq!(v.last().unwrap()["choices"], json!(["구독", "구독"]));
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(r.os.did(), ["press 4"]);
+    // 고르는 사이에 앞 창이 바뀌면 누르지 않는다.
+    r.run(json!([{"op": "click", "s": "구독"}]));
+    r.os.w().wins.insert(0, win(9, "딴 창", "x.exe"));
+    let v = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(r.os.did().is_empty());
+    // 다른 명령을 하면 목록은 잊는다.
+    let v = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v), ("fail", 0, "몇 번째인지 고를 목록이 없어요."));
+}
+
+#[test]
+fn first_result_waits_for_the_page_and_follows_headings() {
+    let r = rig();
+    {
+        let mut w = r.os.w();
+        let l = |k, n: &str, y| item(k, n, Role::Link, (100, y, 600, y + 30));
+        w.links = vec![
+            item(1, "이미지", Role::Link, (0, 0, 60, 20)),
+            l(2, "첫 결과 제목 example.com", 100),
+            item(0, "첫 결과 제목", Role::Heading, (100, 105, 400, 125)),
+            l(3, "둘째 결과", 300),
+            item(0, "둘째 결과", Role::Heading, (100, 305, 400, 325)),
+        ];
+        w.links_at = 14_000;
+    }
+    let v = r.run(json!([
+        {"op": "open", "s": "구글"},
+        {"op": "search", "s": "a"},
+        {"op": "click_n", "n": 2}
+    ]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    assert_eq!(r.os.did()[1], "press 3");
+    // 제목도 줄 맞춘 링크도 없으면 짐작하지 않는다.
+    r.os.w().links.truncate(1);
+    let v = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn lined_up_long_links_stand_in_for_headings() {
+    let mut v: Vec<Item> = (0..4)
+        .map(|i| {
+            let y = 100 + i * 80;
+            item(
+                i as u64,
+                "아주 긴 검색 결과의 제목 글자",
+                Role::Link,
+                (200, y, 700, y + 24),
+            )
+        })
+        .collect();
+    v.insert(
+        0,
+        item(
+            9,
+            "왼쪽 메뉴에 있는 긴 이름의 링크",
+            Role::Link,
+            (10, 90, 150, 110),
+        ),
+    );
+    assert_eq!(main_links(&v), [1, 2, 3, 4]);
+    assert!(main_links(&v[..3]).is_empty());
+}
+
+#[test]
+fn passwords_terminals_and_own_window_are_refused() {
+    let r = rig();
+    r.os.w().focus = Focus::Password;
+    let say = json!([{"op": "type", "s": "abc"}]);
+    assert!(last(&r.run(say.clone())).2.contains("비밀번호"));
+    assert!(last(&r.run(json!([{"op": "edit", "s": "paste"}])))
+        .2
+        .contains("비밀번호"));
+    r.os.w().focus = Focus::Unknown;
+    assert_eq!(last(&r.run(say.clone())).0, "fail");
+    r.os.w().focus = Focus::Edit;
+    r.os.w().wins[0] = win(3, "PowerShell", "windowsterminal.exe");
+    for s in [
+        say.clone(),
+        json!([{"op": "key", "s": "enter"}]),
+        json!([{"op": "edit", "s": "paste"}]),
+        json!([{"op": "find", "s": "x"}]),
+    ] {
+        assert_eq!(last(&r.run(s)), ("fail", 0, SHELL));
+    }
+    r.os.w().gate = Gate::Own;
+    assert_eq!(last(&r.run(say)), ("fail", 0, OWN));
+    assert_eq!(
+        last(&r.run(json!([{"op": "click", "s": "승인"}]))),
+        ("fail", 0, OWN)
+    );
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn nothing_happens_when_locked_or_admin() {
+    let r = rig();
+    let all = json!([{"op": "open", "s": "구글"}]);
+    r.os.w().gate = Gate::Locked;
+    assert_eq!(last(&r.run(all.clone())).0, "locked");
+    for g in [Gate::Admin, Gate::Security] {
+        r.os.w().gate = g;
+        assert_eq!(last(&r.run(all.clone())).0, "fail");
+        assert_eq!(last(&r.run(json!([{"op": "vol", "s": "mute"}]))).0, "fail");
+    }
+    assert!(r.os.did().is_empty());
+    // 잠근 다음 단계는 하지 않는다.
+    r.os.w().gate = Gate::Free;
+    let v = r.run(json!([{"op": "lock"}, {"op": "type", "s": "a"}]));
+    assert_eq!(v[0]["msg"], "화면을 잠갔어요.");
+    assert_eq!((last(&v).0, last(&v).1), ("locked", 1));
+}
+
+#[test]
+fn off_bad_busy_rate_and_cancel() {
+    let r = rig();
+    r.svc.set_enabled(false);
+    assert_eq!(last(&r.run(json!([{"op": "lock"}]))).0, "off");
+    r.svc.set_enabled(true);
+    assert_eq!(last(&r.run(json!([{"op": "nope"}]))).0, "bad");
+    // 새 창을 기다리는 동안 다른 요청은 busy, 취소하면 멈춘다.
+    r.os.w().launch_ms = None;
+    let body =
+        |id: &str| json!({"id": id, "steps": [{"op": "open", "s": "메모장"}, {"op": "lock"}]});
+    r.svc.handle("p1", &body("r1"));
+    r.svc.handle("p1", &json!({"id": "r1", "cancel": true}));
+    r.idle();
+    std::thread::sleep(Duration::from_millis(20));
+    let v = std::mem::take(&mut *lock(&r.out.0));
+    assert!(
+        v.iter().any(|x| x["id"] == "r1" && x["st"] == "cancelled"),
+        "{v:?}"
+    );
+    assert_ne!(r.os.w().gate, Gate::Locked);
+    // 한 번에 하나.
+    lock(&r.svc.inner.st).running = Some(Running {
+        id: "zz".into(),
+        cancel: Arc::default(),
+    });
+    r.svc.handle("p1", &body("r2"));
+    assert_eq!(last(&lock(&r.out.0)).0, "busy");
+    lock(&r.svc.inner.st).running = None;
+    // 1초에 넷.
+    r.os.w().now += 2_000;
+    let now = r.os.w().now;
+    lock(&r.svc.inner.st).recent = VecDeque::from(vec![now; RATE]);
+    r.svc.handle("p1", &body("r3"));
+    assert_eq!(last(&lock(&r.out.0)).0, "busy");
+}
+
+#[test]
+fn shutdown_waits_ten_seconds_and_cancel_undoes_it() {
+    let r = rig();
+    let v = r.run(json!([{"op": "shutdown"}]));
+    assert_eq!(v[0]["msg"], "10초 뒤에 꺼요. '취소'라고 하면 멈춰요.");
+    r.svc.handle("p1", &json!({"id": "c1", "cancel": true}));
+    assert_eq!(r.os.did(), ["power false 10", "abort"]);
+    assert_eq!(last(&lock(&r.out.0)), ("cancelled", 0, "멈췄어요."));
+    r.svc.handle("p1", &json!({"id": "c2", "cancel": true}));
+    assert_eq!(last(&lock(&r.out.0)).2, "멈출 것이 없어요.");
+    // 스위치를 꺼도 멈춘다.
+    r.run_quiet(json!([{"op": "restart"}]));
+    r.svc.set_enabled(false);
+    assert_eq!(r.os.did(), ["power true 10", "abort"]);
+}
+
+impl Rig {
+    fn run_quiet(&self, steps: Value) {
+        lock(&self.out.0).clear();
+        self.run(steps);
+    }
+}
+
+#[test]
+fn sleep_happens_after_the_answer() {
+    let r = rig();
+    let v = r.run(json!([{"op": "sleep"}]));
+    assert_eq!(last(&v).0, "done");
+    r.idle();
+    assert_eq!(r.os.did(), ["sleep"]);
+}
+
+#[test]
+fn sound_brightness_info_and_windows() {
+    let r = rig();
+    let msg = |s: Value| r.run(s)[0]["msg"].as_str().unwrap().to_string();
+    assert_eq!(
+        msg(json!([{"op": "vol", "s": "up", "n": 80}])),
+        "소리를 100%로 했어요."
+    );
+    assert_eq!(
+        msg(json!([{"op": "vol", "s": "set", "n": 30}])),
+        "소리를 30%로 했어요."
+    );
+    assert_eq!(msg(json!([{"op": "vol", "s": "mute"}])), "소리를 껐어요.");
+    assert_eq!(r.os.w().vol, (30, true));
+    assert_eq!(
+        msg(json!([{"op": "bright", "s": "down"}])),
+        "밝기를 40%로 했어요."
+    );
+    r.os.w().bright = None;
+    assert_eq!(last(&r.run(json!([{"op": "bright", "s": "up"}]))).0, "fail");
+    assert_eq!(
+        msg(json!([{"op": "info", "s": "battery"}])),
+        "배터리는 80%예요. 전원이 꽂혀 있어요."
+    );
+    assert_eq!(
+        msg(json!([{"op": "info", "s": "time"}])),
+        "지금 오후 3시 5분이에요."
+    );
+    assert_eq!(
+        msg(json!([{"op": "info", "s": "wifi"}])),
+        "지금 집에 연결돼 있어요. 인터넷이 돼요."
+    );
+    assert_eq!(
+        msg(json!([{"op": "screenshot"}])),
+        "화면을 찍어서 사진 폴더에 저장했어요."
+    );
+    r.os.did();
+    assert_eq!(last(&r.run(json!([{"op": "win_other_mon"}]))).0, "fail");
+    r.os.w().wins.push(win(4, "보고서", "winword.exe"));
+    assert_eq!(
+        msg(json!([{"op": "win_go", "s": "워드"}])),
+        "창을 앞으로 가져왔어요."
+    );
+    assert_eq!(msg(json!([{"op": "win_left"}])), "창을 왼쪽에 놓았어요.");
+    assert_eq!(
+        msg(json!([{"op": "win_close", "s": "크롬"}])),
+        "창을 닫았어요."
+    );
+    assert_eq!(r.os.did(), ["focus 4", "Left 4", "close 1"]);
+}
+
+#[test]
+fn youtube_fullscreen_uses_the_video_key_only_outside_text_boxes() {
+    let r = rig();
+    r.os.w().addr = "youtube.com/watch?v=1".into();
+    r.os.w().focus = Focus::Other;
+    r.run(json!([{"op": "fullscreen"}]));
+    r.os.w().focus = Focus::Edit;
+    r.run(json!([{"op": "fullscreen"}]));
+    assert_eq!(r.os.did(), ["keys [46]", "keys [7a]"]);
+}
+
+#[test]
+fn handler_takes_only_voice_run_and_is_direct_only() {
+    let r = rig();
+    let h = VoiceHandler(r.svc.clone());
+    assert_eq!(h.features(), ["voice"]);
+    let m = Message::Other(MsgType::CmdReq, json!({}));
+    assert!(!h.on_frame("p1", MsgType::CmdReq, Flags::control(), 0, &m));
+    let m = Message::Other(MsgType::VoiceRun, json!({"id": "a1", "cancel": true}));
+    assert!(h.on_frame("p1", MsgType::VoiceRun, Flags::control(), 0, &m));
+    assert_eq!(last(&lock(&r.out.0)).0, "cancelled");
+    for (t, n) in [(MsgType::VoiceRun, 0x0E21), (MsgType::VoiceState, 0x0E22)] {
+        assert_eq!((t.as_u16(), MsgType::from_u16(n)), (n, Some(t)));
+        assert!(!crate::relay::engine::relay_route_allowed(t));
+    }
+}
+
+/// 폰과 함께 쓰는 예시(`core/tests/vectors/voice_messages.json`)를 똑같이 받고 똑같이 거절한다.
+#[test]
+fn shared_examples_are_read_the_same_as_on_the_phone() {
+    let v: Value = serde_json::from_str(include_str!(
+        "../../../core/tests/vectors/voice_messages.json"
+    ))
+    .unwrap();
+    let ok = |body: &str| {
+        body.len() <= MAX_BODY && serde_json::from_str(body).is_ok_and(|b: Value| parse(&b).is_ok())
+    };
+    let mut wrong = Vec::new();
+    for (list, want) in [("run_ok", true), ("run_bad", false)] {
+        let all = v[list].as_array().unwrap();
+        assert!(!all.is_empty());
+        for c in all {
+            if ok(c["body"].as_str().unwrap()) != want {
+                wrong.push(format!("{list}/{}", c["name"]));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}

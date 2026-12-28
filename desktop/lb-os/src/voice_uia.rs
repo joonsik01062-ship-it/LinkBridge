@@ -1,0 +1,369 @@
+//! 말로 조작: 화면의 탭·단추·링크를 UI Automation으로 읽고 누른다(Windows).
+//! 한 번 묻는 시간에 한도를 두고(연결 1초, 답 1.5초), 필요한 속성만 한꺼번에 받아 온다. 읽은 글은 기록하지 않는다.
+use crate::voice_os::{Acted, UiFocus, UiItem, UiRole};
+use crate::Rect;
+use std::cell::RefCell;
+use windows::core::{Interface, VARIANT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
+use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetAncestor, SetCursorPos, WindowFromPoint, GA_ROOT,
+};
+
+const MAX_ITEMS: i32 = 3_000;
+
+struct Uia {
+    auto: IUIAutomation,
+    /// 마지막 목록(번호 = 세대 << 32 | 차례)과 그 창.
+    last: Vec<IUIAutomationElement>,
+    win: u64,
+    gen: u64,
+}
+
+thread_local! {
+    static UIA: RefCell<Option<Uia>> = const { RefCell::new(None) };
+}
+
+fn with<T>(f: impl FnOnce(&mut Uia) -> Option<T>) -> Option<T> {
+    UIA.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.is_none() {
+            *c = Uia::new();
+        }
+        f(c.as_mut()?)
+    })
+}
+
+fn hwnd(id: u64) -> HWND {
+    HWND(id as usize as *mut core::ffi::c_void)
+}
+
+fn rect(r: RECT) -> Rect {
+    Rect {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    }
+}
+
+impl Uia {
+    fn new() -> Option<Uia> {
+        // SAFETY: 이 스레드의 COM을 열어 둔 채로 둔다(이 객체가 스레드와 함께 살아서 먼저 닫지 않는다). 나머지는 형이 있는 COM 호출이다.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let auto: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+                .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+                .ok()?;
+            if let Ok(a) = auto.cast::<IUIAutomation2>() {
+                let _ = a.SetConnectionTimeout(1_000);
+                let _ = a.SetTransactionTimeout(1_500);
+                let _ = a.SetAutoSetFocus(false);
+            }
+            Some(Uia {
+                auto,
+                last: Vec::new(),
+                win: 0,
+                gen: 0,
+            })
+        }
+    }
+
+    fn is(&self, t: UIA_CONTROLTYPE_ID) -> Option<IUIAutomationCondition> {
+        // SAFETY: 형이 있는 COM 호출.
+        unsafe {
+            self.auto
+                .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(t.0))
+                .ok()
+        }
+    }
+
+    fn any_of(&self, types: &[UIA_CONTROLTYPE_ID]) -> Option<IUIAutomationCondition> {
+        let c: Vec<_> = types.iter().map(|t| self.is(*t)).collect();
+        // SAFETY: 살아 있는 조건들의 목록을 넘긴다.
+        unsafe { self.auto.CreateOrConditionFromNativeArray(&c).ok() }
+    }
+
+    fn root(&self, win: u64) -> Option<IUIAutomationElement> {
+        // SAFETY: 창 번호 값만 넘긴다. 닫힌 창이면 오류를 돌려준다.
+        unsafe { self.auto.ElementFromHandle(hwnd(win)).ok() }
+    }
+
+    /// 창 안의 웹 페이지 본문.
+    fn document(&self, win: u64) -> Option<IUIAutomationElement> {
+        let c = self.is(UIA_DocumentControlTypeId)?;
+        // SAFETY: 형이 있는 COM 호출.
+        unsafe { self.root(win)?.FindFirst(TreeScope_Descendants, &c).ok() }
+    }
+
+    /// `from` 아래에서 조건에 맞는 것들을 필요한 속성과 함께 한 번에 받는다.
+    fn scan(
+        &mut self,
+        win: u64,
+        from: &IUIAutomationElement,
+        cond: &IUIAutomationCondition,
+        keep: impl Fn(Rect) -> bool,
+    ) -> Option<Vec<UiItem>> {
+        self.gen += 1;
+        self.last.clear();
+        self.win = win;
+        let mut out = Vec::new();
+        // SAFETY: 형이 있는 COM 호출뿐이고, 받아 온(cached) 속성만 읽는다.
+        unsafe {
+            let req = self.auto.CreateCacheRequest().ok()?;
+            for p in [
+                UIA_NamePropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_BoundingRectanglePropertyId,
+                UIA_IsOffscreenPropertyId,
+                UIA_IsEnabledPropertyId,
+            ] {
+                req.AddProperty(p).ok()?;
+            }
+            let all = from
+                .FindAllBuildCache(TreeScope_Descendants, cond, &req)
+                .ok()?;
+            for i in 0..all.Length().ok()?.min(MAX_ITEMS) {
+                let Ok(e) = all.GetElement(i) else { continue };
+                if !e.CachedIsEnabled().is_ok_and(|b| b.as_bool()) {
+                    continue;
+                }
+                let name = e.CachedName().map(|b| b.to_string()).unwrap_or_default();
+                let r = e.CachedBoundingRectangle().map(rect).unwrap_or(Rect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                });
+                if name.trim().is_empty() || !keep(r) {
+                    continue;
+                }
+                let link = e
+                    .CachedControlType()
+                    .is_ok_and(|t| t == UIA_HyperlinkControlTypeId);
+                let role = if link { UiRole::Link } else { UiRole::Other };
+                out.push(UiItem {
+                    key: self.gen << 32 | self.last.len() as u64,
+                    name: name.chars().take(200).collect(),
+                    role,
+                    rect: r,
+                    visible: r.right > r.left
+                        && r.bottom > r.top
+                        && !e.CachedIsOffscreen().is_ok_and(|b| b.as_bool()),
+                });
+                self.last.push(e);
+            }
+        }
+        Some(out)
+    }
+
+    fn press(&mut self, key: u64) -> Option<Acted> {
+        if key >> 32 != self.gen {
+            return None;
+        }
+        let e = self.last.get(key as u32 as usize)?.clone();
+        /// 부른 결과: 시간이 넘은 것은 대화 상자를 띄우느라 답이 늦은 것일 수 있다.
+        fn done(r: windows::core::Result<()>) -> Option<Acted> {
+            match r {
+                Ok(()) => Some(Acted::Done),
+                Err(x) if x.code().0 as u32 == UIA_E_TIMEOUT => Some(Acted::Sent),
+                Err(_) => None,
+            }
+        }
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출뿐이다.
+        unsafe {
+            let kind = e.CachedControlType().unwrap_or_default();
+            let choose = [
+                UIA_TabItemControlTypeId,
+                UIA_ListItemControlTypeId,
+                UIA_RadioButtonControlTypeId,
+                UIA_TreeItemControlTypeId,
+            ]
+            .contains(&kind);
+            let select = || {
+                let p: IUIAutomationSelectionItemPattern =
+                    e.GetCurrentPatternAs(UIA_SelectionItemPatternId).ok()?;
+                match done(p.Select())? {
+                    Acted::Done if !p.CurrentIsSelected().is_ok_and(|b| b.as_bool()) => {
+                        Some(Acted::Sent)
+                    }
+                    a => Some(a),
+                }
+            };
+            let invoke = || {
+                let p: IUIAutomationInvokePattern =
+                    e.GetCurrentPatternAs(UIA_InvokePatternId).ok()?;
+                done(p.Invoke())
+            };
+            let toggle = || {
+                let p: IUIAutomationTogglePattern =
+                    e.GetCurrentPatternAs(UIA_TogglePatternId).ok()?;
+                done(p.Toggle())
+            };
+            let expand = || {
+                let p: IUIAutomationExpandCollapsePattern =
+                    e.GetCurrentPatternAs(UIA_ExpandCollapsePatternId).ok()?;
+                done(p.Expand())
+            };
+            // 글자 칸은 눌러서 커서를 놓는다.
+            if kind == UIA_EditControlTypeId {
+                return self.click_center(&e);
+            }
+            let first = if choose {
+                select().or_else(invoke)
+            } else {
+                invoke().or_else(toggle).or_else(select)
+            };
+            first.or_else(expand).or_else(|| self.click_center(&e))
+        }
+    }
+
+    /// 가운데를 마우스로 누른다. 그 자리에 다른 창이 덮고 있으면 누르지 않는다.
+    unsafe fn click_center(&self, e: &IUIAutomationElement) -> Option<Acted> {
+        let mut p = POINT::default();
+        if !e.GetClickablePoint(&mut p).is_ok_and(|b| b.as_bool()) {
+            let r = e.CurrentBoundingRectangle().ok()?;
+            if r.right <= r.left || r.bottom <= r.top {
+                return None;
+            }
+            p = POINT {
+                x: (r.left + r.right) / 2,
+                y: (r.top + r.bottom) / 2,
+            };
+        }
+        if GetAncestor(WindowFromPoint(p), GA_ROOT) != hwnd(self.win) {
+            return None;
+        }
+        SetCursorPos(p.x, p.y).ok()?;
+        (crate::mouse_button('l', true) & crate::mouse_button('l', false)).then_some(Acted::Sent)
+    }
+}
+
+/// 브라우저의 탭들(왼쪽부터). 웹 페이지 안의 탭 모양 단추는 뺀다.
+pub fn ui_tabs(win: u64) -> Vec<UiItem> {
+    with(|u| {
+        // SAFETY: 살아 있는 요소의 자리를 읽는다.
+        let page = u
+            .document(win)
+            .and_then(|d| unsafe { d.CurrentBoundingRectangle().ok() })
+            .map(rect);
+        let c = u.is(UIA_TabItemControlTypeId)?;
+        let root = u.root(win)?;
+        u.scan(win, &root, &c, |r| {
+            let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+            !page.is_some_and(|p| p.left <= x && x < p.right && p.top <= y && y < p.bottom)
+        })
+    })
+    .unwrap_or_default()
+}
+
+/// 창 안에서 누를 수 있는 것들.
+pub fn ui_items(win: u64) -> Vec<UiItem> {
+    with(|u| {
+        let c = u.any_of(&[
+            UIA_ButtonControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_MenuItemControlTypeId,
+            UIA_TabItemControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_TreeItemControlTypeId,
+            UIA_CheckBoxControlTypeId,
+            UIA_RadioButtonControlTypeId,
+            UIA_ComboBoxControlTypeId,
+            UIA_SplitButtonControlTypeId,
+            UIA_EditControlTypeId,
+        ])?;
+        let root = u.root(win)?;
+        u.scan(win, &root, &c, |_| true)
+    })
+    .unwrap_or_default()
+}
+
+/// 웹 페이지 본문의 링크와 제목(문서 차례).
+pub fn ui_page_links(win: u64) -> Vec<UiItem> {
+    with(|u| {
+        let link = u.is(UIA_HyperlinkControlTypeId)?;
+        // SAFETY: 형이 있는 COM 호출.
+        let c = unsafe {
+            let plain = u
+                .auto
+                .CreatePropertyCondition(
+                    UIA_HeadingLevelPropertyId,
+                    &VARIANT::from(HeadingLevel_None.0),
+                )
+                .ok()?;
+            let head = u.auto.CreateNotCondition(&plain).ok()?;
+            u.auto.CreateOrCondition(&link, &head).ok()?
+        };
+        let doc = u.document(win)?;
+        let mut all = u.scan(win, &doc, &c, |_| true)?;
+        // 링크가 아니면서 이 조건에 걸린 것은 모두 제목이다.
+        for i in all.iter_mut().filter(|i| i.role != UiRole::Link) {
+            i.role = UiRole::Heading;
+        }
+        Some(all)
+    })
+    .unwrap_or_default()
+}
+
+/// 마지막 목록의 하나를 누른다. 목록이 바뀐 뒤의 옛 번호는 거절한다.
+pub fn ui_press(key: u64) -> Acted {
+    with(|u| u.press(key)).unwrap_or(Acted::Failed)
+}
+
+/// 지금 글자를 받는 곳.
+pub fn ui_focus() -> UiFocus {
+    let ask = || {
+        with(|u| {
+            // SAFETY: 형이 있는 COM 호출.
+            unsafe {
+                let e = u.auto.GetFocusedElement().ok()?;
+                if e.CurrentIsPassword().ok()?.as_bool() {
+                    return Some(UiFocus::Password);
+                }
+                let t = e.CurrentControlType().ok()?;
+                let writable = || {
+                    e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                        .and_then(|p| p.CurrentIsReadOnly())
+                        .is_ok_and(|b| !b.as_bool())
+                };
+                let edit = t == UIA_EditControlTypeId
+                    || t == UIA_ComboBoxControlTypeId
+                    || (t == UIA_DocumentControlTypeId && writable());
+                Some(if edit { UiFocus::Edit } else { UiFocus::Other })
+            }
+        })
+        .unwrap_or(UiFocus::Unknown)
+    };
+    match ask() {
+        // 브라우저는 처음 물을 때 안쪽(비밀번호 칸 등)을 아직 못 알려 줄 수 있다: 한 번 더 묻는다.
+        UiFocus::Other => {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            ask()
+        }
+        x => x,
+    }
+}
+
+/// 창의 글 칸에 적힌 글(시험용).
+pub fn ui_text(win: u64) -> Option<String> {
+    with(|u| {
+        let c = u.any_of(&[UIA_EditControlTypeId, UIA_DocumentControlTypeId])?;
+        // SAFETY: 형이 있는 COM 호출.
+        unsafe {
+            let e = u.root(win)?.FindFirst(TreeScope_Descendants, &c).ok()?;
+            let text = e
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .and_then(|p| p.DocumentRange())
+                .and_then(|r| r.GetText(4_000));
+            let value = || {
+                e.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .and_then(|p| p.CurrentValue())
+            };
+            text.or_else(|_| value()).ok().map(|b| b.to_string())
+        }
+    })
+}

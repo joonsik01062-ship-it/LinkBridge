@@ -1,0 +1,29 @@
+# 말로 조작을 진짜 윈도우에서 해 본다(메모장에 적고 읽기, 웹 페이지 단추 누르기, 소리 크기). 이 파일이 바뀐 푸시에서만 돈다.
+# '건너뜀'이라고 나온 것은 확인한 것이 아니다.
+name: voice-windows
+on:
+  push:
+    paths:
+      - '.github/workflows/voice-windows.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: rustup toolchain install stable --profile minimal
+      - name: 말로 조작
+        run: |
+          set -o pipefail
+          cd desktop
+          code=0
+          cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/voice.txt" || code=$?
+          grep -aE 'LIVE|panicked|test result' "$RUNNER_TEMP/voice.txt" >> "$GITHUB_STEP_SUMMARY" || true
+          exit $code
