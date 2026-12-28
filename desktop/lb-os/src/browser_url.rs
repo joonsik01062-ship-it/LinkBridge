@@ -40,14 +40,15 @@ pub fn read_address_bar(id: u64) -> Option<String> {
 unsafe fn read_once(id: u64) -> Option<String> {
     use windows::core::{BSTR, VARIANT};
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Accessibility::{
-        TreeScope_Descendants, UIA_ControlTypePropertyId, UIA_EditControlTypeId,
-        UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
+        CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_ControlTypePropertyId,
+        UIA_EditControlTypeId, UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
     };
     // SAFETY: (호출한 쪽이 COM을 연 상태) 형이 있는 COM 호출뿐이다. 창 번호가 이미 닫혔으면 호출이 오류를 돌려준다.
     unsafe {
-        // 답이 없는 브라우저 앞에서 멈추지 않게 시간 한도가 있는 것을 쓴다.
-        let uia = crate::voice_uia::automation()?;
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let win = uia
             .ElementFromHandle(HWND(id as usize as *mut core::ffi::c_void))
             .ok()?;

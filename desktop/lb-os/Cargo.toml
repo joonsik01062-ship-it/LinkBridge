@@ -23,20 +23,4 @@ windows = { version = "0.58", features = [
     "Win32_System_Variant",
     # 브라우저 주소창 읽기(UI Automation). 쓰는 곳은 browser_url.rs 하나다.
     "Win32_UI_Accessibility",
-    # 말로 조작(voice_*.rs): 시작 메뉴·소리 크기·밝기·재생·전원·네트워크 이름.
-    "Foundation",
-    "Media_Control",
-    "Win32_Media_Audio",
-    "Win32_Media_Audio_Endpoints",
-    "Win32_Networking_NetworkListManager",
-    "Win32_Security",
-    "Win32_System_Power",
-    "Win32_System_Rpc",
-    "Win32_System_Shutdown",
-    "Win32_System_SystemServices",
-    "Win32_System_Threading",
-    "Win32_System_Wmi",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
 ] }

@@ -1626,7 +1626,11 @@ impl Shared {
                             s.peer_online = fresh;
                         } else if fresh && !s.peer_online {
                             s.peer_online = true;
+                            // 꺼진 줄 알던 사이에 들은 '버전 안 맞음'은 방금 켜진 상대의 새 소식이다: 지우면 다시 듣지 못한다(재전송 방지).
+                            // 옛 소식은 오프라인이 될 때 이미 지웠다.
+                            let bad = s.version_bad;
                             s.reset_episode();
+                            s.version_bad = bad;
                         } else if !fresh && s.peer_online {
                             s.peer_online = false;
                             s.reset_episode();
@@ -1663,7 +1667,8 @@ impl Shared {
             ),
             None => return,
         };
-        if !online || version_bad {
+        // 버전이 안 맞아도 상대가 까닭을 알게 내 INFO를 한 번은 보낸다(그 뒤로는 되풀이하지 않는다).
+        if !online || (version_bad && sent_at.is_some()) {
             return;
         }
         let send_now = match sent_at {

@@ -1822,6 +1822,13 @@ impl FrameHandler for ScreenSourceHandler {
 mod tests {
     use super::*;
 
+    /// 시험이 끝나면(실패해도) 화면 보기를 끈다: 켜 둔 채 끝나면 뒤에서 계속 돌아 다음 시험들이 굶는다.
+    impl Drop for ScreenSourceHandler {
+        fn drop(&mut self) {
+            self.0.stop_current("test");
+        }
+    }
+
     struct FakeGrab(Arc<Mutex<u32>>);
     impl Grabber for FakeGrab {
         fn size(&self) -> (u32, u32) {
@@ -3715,8 +3722,6 @@ mod tests {
     struct Heard {
         bps: Mutex<Vec<u32>>,
         keys: Mutex<Vec<u32>>,
-        /// 장마다 압축을 부탁받은 때.
-        at: Mutex<Vec<Instant>>,
     }
     struct HeardEnc {
         n: u32,
@@ -3726,7 +3731,6 @@ mod tests {
     impl VideoEncoder for HeardEnc {
         fn encode(&mut self, _nv12: &[u8], key: bool) -> Result<Vec<VideoUnit>, String> {
             self.n += 1;
-            lock(&self.heard.at).push(Instant::now());
             if key {
                 lock(&self.heard.keys).push(self.n);
             }
@@ -3784,34 +3788,93 @@ mod tests {
     #[test]
     fn the_encoder_is_told_the_new_bitrate_when_the_video_turns_out_to_be_25_fps() {
         let (h, s, heard) = heard_rig(0);
-        let end = Instant::now() + Duration::from_secs(15);
-        pump(&h, &s, |_| {
-            !lock(&heard.bps).is_empty() || Instant::now() > end
-        });
+        pump(&h, &s, |_| !lock(&heard.bps).is_empty());
         h.0.stop_current("user");
-        {
-            let at = lock(&heard.at).clone();
-            let gaps: Vec<u128> = at.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
-            println!(
-                "DIAG n={} bps={:?} gaps={:?}",
-                at.len(),
-                lock(&heard.bps),
-                &gaps[..gaps.len().min(120)]
-            );
-        }
-        if lock(&heard.bps).is_empty() {
-            // 컴퓨터가 너무 바빠 25장짜리 간격이 한 번도 이어지지 않았다면 이 시험의 조건이 아니다(간격 판정 자체는 `FrameGaps` 시험이 본다).
-            let at = lock(&heard.at).clone();
-            let gaps: Vec<u128> = at.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
-            let steady = gaps
-                .windows(10)
-                .any(|w| w.iter().all(|g| (35..95).contains(g)));
-            assert!(!steady, "간격은 고른데 비트레이트를 안 바꿨다: {gaps:?}");
-            eprintln!("건너뜀: 컴퓨터가 바빠 장 간격이 들쭉날쭉했다: {gaps:?}");
-            return;
-        }
         // 인코더는 60장/초인 줄 알므로 30장짜리 한 장의 비트 × 60.
         assert_eq!(lock(&heard.bps)[0], FrameBits::new(160, 90).at30 * 60);
+    }
+
+    /// 살아 있는 화면 읽기 수를 센다(버려지면 준다).
+    struct Counted(Arc<AtomicU64>, u8);
+    impl Drop for Counted {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    impl Grabber for Counted {
+        fn size(&self) -> (u32, u32) {
+            (160, 90)
+        }
+        fn grab(&mut self) -> Option<Vec<u8>> {
+            None
+        }
+        fn grab_changed(&mut self, _t: u32) -> GrabResult {
+            std::thread::sleep(Duration::from_millis(5));
+            self.1 = self.1.wrapping_add(1);
+            GrabResult::New(vec![self.1; 160 * 90 * 4])
+        }
+        fn event_driven(&self) -> bool {
+            true
+        }
+    }
+    struct CountedBackend(Arc<AtomicU64>);
+    impl Backend for CountedBackend {
+        fn open(&self) -> Result<(Box<dyn Grabber>, u32), String> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok((Box::new(Counted(self.0.clone(), 0)), 1))
+        }
+        fn inject(&self, _ev: &Value) {}
+        fn can_inject(&self) -> bool {
+            false
+        }
+    }
+
+    /// 어떻게 끝내든 화면 읽기가 정말로 멈춘다: 남으면 화면을 볼 때마다 노트북이 점점 느려진다.
+    #[test]
+    fn every_way_of_ending_really_stops_the_capture() {
+        let live = Arc::<AtomicU64>::default();
+        let s = Arc::new(FakeSink::default());
+        let b = Arc::new(CountedBackend(live.clone()));
+        let h = ScreenSourceHandler(ScreenSourceService::new(b, s, true));
+        let ends: [(&str, &dyn Fn()); 5] = [
+            ("노트북에서 끄기", &|| h.0.stop_current("user")),
+            ("연결 끊김", &|| h.0.device_gone(DEV)),
+            ("기능 끄기", &|| {
+                h.0.set_enabled(false);
+                h.0.set_enabled(true);
+            }),
+            ("폰에서 끄기", &|| {
+                send(
+                    &h,
+                    MsgType::ScreenStop,
+                    json!({"session_id": SID, "reason": "user"}),
+                );
+            }),
+            ("다시 시작이 이어받기", &|| {
+                assert!(send(&h, MsgType::ScreenStartRequest, start_req(false)));
+                std::thread::sleep(Duration::from_millis(100));
+                h.0.stop_current("user");
+            }),
+        ];
+        for round in 0..3 {
+            for (name, end) in &ends {
+                for ack in [false, true] {
+                    let mut req = start_req(false);
+                    req["screen_ack"] = json!(ack);
+                    assert!(send(&h, MsgType::ScreenStartRequest, req));
+                    wait(|| live.load(Ordering::SeqCst) == 1 && h.0.view().frames > 0);
+                    end();
+                    let t = Instant::now();
+                    while live.load(Ordering::SeqCst) > 0 {
+                        assert!(
+                            t.elapsed() < Duration::from_secs(10),
+                            "{round}번째 {name}(ack {ack}): 화면 읽기가 남았다"
+                        );
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        }
     }
 
     #[test]

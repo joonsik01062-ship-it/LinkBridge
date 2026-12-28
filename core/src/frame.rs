@@ -135,9 +135,6 @@ pub enum MsgType {
     StandbyCmd = 0x0E02,
     /// 화면 영상 수신확인(0x0E11, 직접 연결 전용, features `screen_ack`).
     ScreenAck = 0x0E11,
-    /// 말로 조작(0x0E21~0x0E22, 직접 연결 전용, features `voice`): 폰 -> 노트북 단계 목록, 노트북 -> 폰 결과.
-    VoiceRun = 0x0E21,
-    VoiceState = 0x0E22,
     /// 내 자료 찾기·질문(0x1301~0x1306, 직접 연결 전용, features `find`·`ask_docs`·`snap`).
     FindReq = 0x1301,
     FindRes = 0x1302,
@@ -266,8 +263,6 @@ impl MsgType {
             0x0E01 => StandbyState,
             0x0E02 => StandbyCmd,
             0x0E11 => ScreenAck,
-            0x0E21 => VoiceRun,
-            0x0E22 => VoiceState,
             0x1301 => FindReq,
             0x1302 => FindRes,
             0x1303 => SnapReq,

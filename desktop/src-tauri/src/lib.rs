@@ -34,7 +34,6 @@ mod tools_b;
 mod uni;
 mod vault;
 mod viewer;
-mod voice;
 mod web;
 
 /// 기기 등록(페어링) 상태. 저장소는 앱 데이터 폴더(목록)와 OS 보안 저장소(키)를 쓴다.
@@ -74,8 +73,6 @@ struct PairApp {
     cmd: Arc<lb_net::cmd::CmdService>,
     /// 노트북 키보드·마우스로 폰 조작(통합 입력, 기본 꺼짐).
     uni: Arc<lb_net::uni::UniService>,
-    /// 말로 조작(기본 꺼짐, Windows만).
-    voice: Arc<lb_net::voice::VoiceService>,
     /// 필요할 때만 켜기: 대기 모드(기본 꺼짐).
     standby: Arc<lb_net::standby::StandbyService>,
     toasts: Arc<notify::Toasts>,
@@ -334,8 +331,6 @@ struct Settings {
     uni_side: String,
     /// 대기 모드(배터리 아끼기): 먼저 폰을 찾거나 걸지 않고 폰이 부르면 받는다. 기본 꺼짐.
     standby_enabled: bool,
-    /// 폰에서 말로 조작하도록 허용. 기본 꺼짐.
-    voice_enabled: bool,
 }
 
 impl Default for Settings {
@@ -370,7 +365,6 @@ impl Default for Settings {
             uni_enabled: false,
             uni_side: "right".to_string(),
             standby_enabled: false,
-            voice_enabled: false,
         }
     }
 }
@@ -1119,7 +1113,6 @@ fn shutdown_all(handle: &AppHandle) {
         p.tools_b.shutdown();
         p.cmd.stop_all();
         p.capsule.stop();
-        p.voice.stop();
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
@@ -1307,11 +1300,6 @@ pub fn run() {
             let uni = uni::new_service(app.handle().clone(), link.settings().uni_enabled);
             let standby =
                 standby::new_service(app.handle().clone(), link.settings().standby_enabled);
-            let voice = voice::new_service(
-                app.handle().clone(),
-                link.settings().voice_enabled,
-                edge.bridge.clone(),
-            );
             let mut handlers: Vec<Arc<dyn FrameHandler>> = vec![
                 tools_b::handler(&tools_b),
                 cmd::handler(&cmd),
@@ -1323,7 +1311,6 @@ pub fn run() {
                 audio::handler(&audio),
                 uni.clone(),
                 standby.clone(),
-                voice::handler(&voice),
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
@@ -1364,7 +1351,6 @@ pub fn run() {
                 cmd,
                 uni,
                 standby,
-                voice,
                 toasts,
                 direct_handler,
             });
@@ -1557,8 +1543,6 @@ pub fn run() {
         uni::uni_stop,
         standby::standby_state,
         standby::standby_set_enabled,
-        voice::voice_state,
-        voice::voice_set_enabled,
         app_os,
         dev_tools_enabled
     ]);
@@ -1691,8 +1675,6 @@ pub fn run() {
         uni::uni_stop,
         standby::standby_state,
         standby::standby_set_enabled,
-        voice::voice_state,
-        voice::voice_set_enabled,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

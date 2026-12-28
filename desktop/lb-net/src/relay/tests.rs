@@ -2213,6 +2213,52 @@ fn r6_internet_down_shows_not_connected_after_90_seconds() {
     }
 }
 
+/// 상대가 켜지자마자 보낸 INFO는 presence 확인(30초마다)보다 먼저 온다. 그 뒤 '온라인'을 알게 돼도 방금 들은 '버전 안 맞음'을 지우면 안 된다
+/// (같은 INFO는 다시 오지 않으므로 이유가 영영 안 보인다).
+#[test]
+fn r7_version_mismatch_heard_before_the_peer_is_seen_online_is_kept() {
+    let (w, a, b) = duo();
+    a.tick();
+    a.adv(15_000);
+    a.tick();
+    assert_eq!(a.phase(&b), PeerPhase::PeerOffline);
+    let now = sn(&w);
+    let di = json!({
+        "device_id": b.id, "name": "폰", "platform": "android", "app_version": "9",
+        "proto_min": 2, "proto_max": 3, "session_nonce": "AAAAAAAAAAAAAAAAAAAAAA==",
+        "features": [], "max_parallel_transfers": 4, "chunk_size_max": 1048520,
+        "relay_enabled": true, "mode": "all_devices", "ts": now
+    });
+    inject(
+        &w,
+        &a,
+        &b.idb,
+        &KEY,
+        1,
+        now + 60_000,
+        &frame(
+            MsgType::DeviceInfo,
+            &b.idb,
+            now + 90_000_000,
+            &di.to_string(),
+        ),
+    );
+    pump(&[&a], "버전 불일치", || {
+        a.phase(&b) == PeerPhase::VersionMismatch
+    });
+    // 이제야 B의 presence가 보인다.
+    b.tick();
+    b.adv(15_000);
+    b.tick();
+    a.adv(30_000);
+    a.tick();
+    assert_eq!(a.phase(&b), PeerPhase::VersionMismatch);
+    // 상대도 까닭을 알 수 있게 내 INFO는 한 번 보낸다.
+    pump(&[&b], "내 INFO가 상대에게 감", || {
+        b.view(&a).phase == PeerPhase::Connected
+    });
+}
+
 #[test]
 fn r7_version_mismatch_clears_when_a_compatible_info_arrives() {
     let (w, a, b) = duo();
