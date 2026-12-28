@@ -1235,7 +1235,12 @@ pub fn mouse_button(button: char, down: bool) -> bool {
 
 /// 휠(노치 단위, 위로 = 양수).
 pub fn mouse_wheel(notches: i32) -> bool {
-    send(&[mouse(MOUSEEVENTF_WHEEL, 0, 0, (notches * 120) as u32)])
+    mouse_wheel_by(notches * 120)
+}
+
+/// 휠을 잘게 돌린다(120이 한 칸, 양수 = 위).
+pub fn mouse_wheel_by(delta: i32) -> bool {
+    send(&[mouse(MOUSEEVENTF_WHEEL, 0, 0, delta as u32)])
 }
 
 /// 가상 키를 누르거나 뗀다.

@@ -1119,7 +1119,7 @@ fn shutdown_all(handle: &AppHandle) {
         p.tools_b.shutdown();
         p.cmd.stop_all();
         p.capsule.stop();
-        p.voice.stop();
+        p.voice.stop_all();
         p.cancel();
         if let Some(r) = p.relay() {
             r.shutdown();
@@ -1559,6 +1559,9 @@ pub fn run() {
         standby::standby_set_enabled,
         voice::voice_state,
         voice::voice_set_enabled,
+        voice::voice_timer,
+        voice::voice_timer_cancel,
+        voice::voice_timer_hide,
         app_os,
         dev_tools_enabled
     ]);
@@ -1693,6 +1696,9 @@ pub fn run() {
         standby::standby_set_enabled,
         voice::voice_state,
         voice::voice_set_enabled,
+        voice::voice_timer,
+        voice::voice_timer_cancel,
+        voice::voice_timer_hide,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

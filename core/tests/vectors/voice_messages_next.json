@@ -1,0 +1,482 @@
+{
+ "id": "VOICE_NEXT",
+ "description": "말로 조작의 새 op 예시. 노트북은 이미 알아듣고 폰은 아직이다. 폰이 알아듣게 되면 voice_messages.json 의 run_ok·run_bad 뒤로 옮기고 이 파일을 지운다. body 는 프레임 본문 글자 그대로(UTF-8).",
+ "types": [
+  {
+   "name": "VOICE_RUN",
+   "value": 3617,
+   "channel": "control"
+  }
+ ],
+ "relay": false,
+ "feature": "voice",
+ "max_body": 4096,
+ "run_ok": [
+  {
+   "name": "timer_shutdown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\",\"n\":30}]}"
+  },
+  {
+   "name": "timer_restart",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"restart\",\"n\":30}]}"
+  },
+  {
+   "name": "timer_sleep",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"sleep\",\"n\":30}]}"
+  },
+  {
+   "name": "timer_lock",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"lock\",\"n\":30}]}"
+  },
+  {
+   "name": "timer_screen",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"screen\",\"n\":30}]}"
+  },
+  {
+   "name": "timer_min",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\",\"n\":1}]}"
+  },
+  {
+   "name": "timer_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\",\"n\":1440}]}"
+  },
+  {
+   "name": "timer_cancel",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer_cancel\"}]}"
+  },
+  {
+   "name": "screen_off",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"screen_off\"}]}"
+  },
+  {
+   "name": "translate_ko",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"ko\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_en",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"en\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_ja",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"ja\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_zh-CN",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"zh-CN\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_zh-TW",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"zh-TW\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_es",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"es\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_fr",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"fr\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_de",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"de\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_ru",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"ru\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_vi",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"vi\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_th",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"th\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_it",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"it\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_pt",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"pt\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_ar",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"ar\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "translate_id",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"id\\n안녕하세요\"}]}"
+  },
+  {
+   "name": "seek_forward",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"forward\",\"n\":30}]}"
+  },
+  {
+   "name": "seek_back",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"back\",\"n\":7}]}"
+  },
+  {
+   "name": "seek_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"forward\",\"n\":1800}]}"
+  },
+  {
+   "name": "speed_set",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"n\":150}]}"
+  },
+  {
+   "name": "speed_set_unavailable",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"n\":300}]}"
+  },
+  {
+   "name": "scroll_lines_down",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_lines\",\"s\":\"down\",\"n\":3}]}"
+  },
+  {
+   "name": "scroll_lines_up_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_lines\",\"s\":\"up\",\"n\":100}]}"
+  },
+  {
+   "name": "scroll_pages_down",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_pages\",\"s\":\"down\",\"n\":3}]}"
+  },
+  {
+   "name": "scroll_pages_up_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_pages\",\"s\":\"up\",\"n\":20}]}"
+  },
+  {
+   "name": "zoom_set",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\",\"n\":125}]}"
+  },
+  {
+   "name": "zoom_set_min",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\",\"n\":10}]}"
+  },
+  {
+   "name": "zoom_set_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\",\"n\":500}]}"
+  },
+  {
+   "name": "info_cpu",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"cpu\"}]}"
+  },
+  {
+   "name": "info_ram",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"ram\"}]}"
+  },
+  {
+   "name": "info_disk",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"disk\"}]}"
+  },
+  {
+   "name": "info_uptime",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"uptime\"}]}"
+  },
+  {
+   "name": "info_os",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"os\"}]}"
+  },
+  {
+   "name": "info_ip",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"ip\"}]}"
+  },
+  {
+   "name": "info_timer",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"timer\"}]}"
+  },
+  {
+   "name": "settings_display",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"display\"}]}"
+  },
+  {
+   "name": "settings_dash",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"network-mobilehotspot\"}]}"
+  },
+  {
+   "name": "settings_unknown_name_is_not_bad",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"no-such-page\"}]}"
+  },
+  {
+   "name": "mouse_move_left",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"left\",\"n\":50}]}"
+  },
+  {
+   "name": "mouse_move_right",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"right\",\"n\":50}]}"
+  },
+  {
+   "name": "mouse_move_up",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"up\",\"n\":50}]}"
+  },
+  {
+   "name": "mouse_move_down",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"down\",\"n\":50}]}"
+  },
+  {
+   "name": "mouse_move_default",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"left\"}]}"
+  },
+  {
+   "name": "mouse_move_max",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"left\",\"n\":2000}]}"
+  },
+  {
+   "name": "mouse_cell",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"20,13\"}]}"
+  },
+  {
+   "name": "mouse_cell_last",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"40,25\"}]}"
+  },
+  {
+   "name": "win_mon",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_mon\",\"n\":2}]}"
+  },
+  {
+   "name": "win_mon_named",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_mon\",\"s\":\"크롬\",\"n\":1}]}"
+  },
+  {
+   "name": "hotkey",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"ctrl+shift+s\"}]}"
+  },
+  {
+   "name": "hotkey_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"alt+up\",\"n\":3}]}"
+  },
+  {
+   "name": "hotkey_refused_name_is_not_bad",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"win+r\"}]}"
+  },
+  {
+   "name": "open_added_site",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"open\",\"s\":\"백준\"}]}"
+  },
+  {
+   "name": "sleep_timer_chain",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_new\"},{\"op\":\"translate\",\"s\":\"en\\n안녕\"},{\"op\":\"timer\",\"s\":\"sleep\",\"n\":30}]}"
+  }
+ ],
+ "run_bad": [
+  {
+   "name": "timer_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\"}]}"
+  },
+  {
+   "name": "timer_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\",\"n\":0}]}"
+  },
+  {
+   "name": "timer_1441",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"shutdown\",\"n\":1441}]}"
+  },
+  {
+   "name": "timer_unknown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"s\":\"boom\",\"n\":5}]}"
+  },
+  {
+   "name": "timer_no_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer\",\"n\":5}]}"
+  },
+  {
+   "name": "timer_cancel_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"timer_cancel\",\"n\":1}]}"
+  },
+  {
+   "name": "screen_off_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"screen_off\",\"s\":\"x\"}]}"
+  },
+  {
+   "name": "translate_no_text",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"en\"}]}"
+  },
+  {
+   "name": "translate_blank",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"en\\n \"}]}"
+  },
+  {
+   "name": "translate_unknown_lang",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"xx\\n안녕\"}]}"
+  },
+  {
+   "name": "translate_lang_upper",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"EN\\n안녕\"}]}"
+  },
+  {
+   "name": "translate_two_lines",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"en\\n안녕\\n하세요\"}]}"
+  },
+  {
+   "name": "translate_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"translate\",\"s\":\"en\\n안녕\",\"n\":1}]}"
+  },
+  {
+   "name": "seek_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"forward\"}]}"
+  },
+  {
+   "name": "seek_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"forward\",\"n\":0}]}"
+  },
+  {
+   "name": "seek_1801",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"forward\",\"n\":1801}]}"
+  },
+  {
+   "name": "seek_unknown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"seek\",\"s\":\"left\",\"n\":5}]}"
+  },
+  {
+   "name": "speed_set_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\"}]}"
+  },
+  {
+   "name": "speed_set_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"n\":0}]}"
+  },
+  {
+   "name": "speed_set_1601",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"n\":1601}]}"
+  },
+  {
+   "name": "speed_set_float",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"n\":1.5}]}"
+  },
+  {
+   "name": "speed_set_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"speed_set\",\"s\":\"up\",\"n\":150}]}"
+  },
+  {
+   "name": "scroll_lines_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_lines\",\"s\":\"down\"}]}"
+  },
+  {
+   "name": "scroll_lines_over",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_lines\",\"s\":\"down\",\"n\":101}]}"
+  },
+  {
+   "name": "scroll_lines_unknown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_lines\",\"s\":\"top\",\"n\":1}]}"
+  },
+  {
+   "name": "scroll_pages_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_pages\",\"s\":\"down\"}]}"
+  },
+  {
+   "name": "scroll_pages_over",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_pages\",\"s\":\"down\",\"n\":21}]}"
+  },
+  {
+   "name": "scroll_pages_unknown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_pages\",\"s\":\"top\",\"n\":1}]}"
+  },
+  {
+   "name": "zoom_set_9",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\",\"n\":9}]}"
+  },
+  {
+   "name": "zoom_set_501",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\",\"n\":501}]}"
+  },
+  {
+   "name": "zoom_set_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"zoom_set\"}]}"
+  },
+  {
+   "name": "info_gpu",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"gpu\"}]}"
+  },
+  {
+   "name": "info_cpu_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"info\",\"s\":\"cpu\",\"n\":1}]}"
+  },
+  {
+   "name": "settings_no_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\"}]}"
+  },
+  {
+   "name": "settings_colon",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"ms-settings:display\"}]}"
+  },
+  {
+   "name": "settings_query",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"display?x=1\"}]}"
+  },
+  {
+   "name": "settings_upper",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"Display\"}]}"
+  },
+  {
+   "name": "settings_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"display\",\"n\":1}]}"
+  },
+  {
+   "name": "settings_49",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}"
+  },
+  {
+   "name": "mouse_move_2001",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"left\",\"n\":2001}]}"
+  },
+  {
+   "name": "mouse_move_no_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"n\":5}]}"
+  },
+  {
+   "name": "mouse_move_unknown",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"back\",\"n\":5}]}"
+  },
+  {
+   "name": "mouse_cell_41",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"41,1\"}]}"
+  },
+  {
+   "name": "mouse_cell_row_26",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"1,26\"}]}"
+  },
+  {
+   "name": "mouse_cell_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"0,1\"}]}"
+  },
+  {
+   "name": "mouse_cell_space",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"1, 1\"}]}"
+  },
+  {
+   "name": "mouse_cell_one",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"5\"}]}"
+  },
+  {
+   "name": "mouse_cell_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_cell\",\"s\":\"1,1\",\"n\":1}]}"
+  },
+  {
+   "name": "win_mon_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_mon\"}]}"
+  },
+  {
+   "name": "win_mon_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_mon\",\"n\":0}]}"
+  },
+  {
+   "name": "win_mon_10",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_mon\",\"n\":10}]}"
+  },
+  {
+   "name": "hotkey_no_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\"}]}"
+  },
+  {
+   "name": "hotkey_upper",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"Ctrl+S\"}]}"
+  },
+  {
+   "name": "hotkey_space",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"ctrl + s\"}]}"
+  },
+  {
+   "name": "hotkey_21",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"alt+up\",\"n\":21}]}"
+  }
+ ]
+}

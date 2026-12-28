@@ -408,9 +408,14 @@ pub fn ui_focus() -> UiFocus {
                         .and_then(|p| p.CurrentIsReadOnly())
                         .is_ok_and(|b| !b.as_bool())
                 };
+                // 여러 줄 글자 칸은 '문서'라고만 하고 쓸 수 있는지는 안 알려 주기도 한다: 윈도우의 글자 칸 이름으로 알아본다.
+                let box_class = || {
+                    e.CurrentClassName()
+                        .is_ok_and(|c| c.to_string().to_ascii_lowercase().contains("edit"))
+                };
                 let edit = t == UIA_EditControlTypeId
                     || t == UIA_ComboBoxControlTypeId
-                    || (t == UIA_DocumentControlTypeId && writable());
+                    || (t == UIA_DocumentControlTypeId && (writable() || box_class()));
                 Some(if edit { UiFocus::Edit } else { UiFocus::Other })
             }
         })

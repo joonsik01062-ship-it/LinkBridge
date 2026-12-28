@@ -48,6 +48,9 @@ struct World {
     in_page: bool,
     toggle: Option<bool>,
     admin: Option<u64>,
+    cursor: (i32, i32),
+    seek: Acted,
+    screens: usize,
     under: Option<Pointer>,
     /// 새 창 단축키를 누르면 뜨는 창.
     fresh: Option<Win>,
@@ -122,6 +125,9 @@ impl Fake {
             in_page: true,
             toggle: None,
             admin: None,
+            cursor: (100, 100),
+            seek: Acted::Failed,
+            screens: 1,
             under: None,
             fresh: None,
             steal: None,
@@ -249,7 +255,7 @@ impl VoiceOs for Fake {
         Acted::Done
     }
     fn monitor_count(&self) -> usize {
-        1
+        self.w().screens
     }
     fn show_desktop(&self) -> bool {
         self.log("desktop".into())
@@ -293,6 +299,45 @@ impl VoiceOs for Fake {
     fn mouse(&self, b: Mouse, n: u8, _at: &Pointer) -> bool {
         self.log(format!("mouse {b:?} {n}"))
     }
+    fn wheel_lines(&self, win: u64, n: i32) -> bool {
+        self.log(format!("lines {win} {n}"))
+    }
+    fn cursor_at(&self) -> Option<(i32, i32)> {
+        Some(self.w().cursor)
+    }
+    fn cursor_to(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let to = (x.clamp(0, 1919), y.clamp(0, 1079));
+        self.w().cursor = to;
+        Some(to)
+    }
+    fn main_screen(&self) -> Option<(i32, i32)> {
+        Some((1920, 1080))
+    }
+    fn media_seek(&self, d: i32) -> Acted {
+        self.log(format!("seek {d}"));
+        self.w().seek
+    }
+    fn screen_off(&self) -> bool {
+        self.log("screen off".into())
+    }
+    fn cpu(&self) -> Option<u8> {
+        Some(12)
+    }
+    fn memory(&self) -> Option<(u64, u64)> {
+        Some((4 << 30, 16 << 30))
+    }
+    fn disk(&self) -> Option<(String, u64, u64)> {
+        Some(("C:".into(), 100 << 30, 400 << 30))
+    }
+    fn uptime_s(&self) -> Option<u64> {
+        Some(3_900)
+    }
+    fn os_name(&self) -> Option<String> {
+        None
+    }
+    fn local_ip(&self) -> Option<String> {
+        Some("192.168.0.7".into())
+    }
     fn place(&self) -> Place {
         self.w().place
     }
@@ -330,7 +375,7 @@ impl VoiceOs for Fake {
                 w.wins.insert(0, n);
             }
         }
-        if keys.last() == Some(&u16::from(b'L')) {
+        if keys == [CTRL, u16::from(b'L')] {
             w.place = Place::Bar;
         }
         true
@@ -398,12 +443,13 @@ fn rig() -> Rig {
     let (os, out) = (Fake::new(), Arc::new(Sent::default()));
     let l = os.clone();
     let linked: Linked = Box::new(move |_| l.w().linked);
-    let svc = VoiceService::with_stuck(
+    let svc = VoiceService::with_times(
         os.clone(),
         out.clone(),
         true,
         linked,
         Duration::from_secs(4),
+        Duration::from_millis(600), // 예약의 1분
     );
     Rig { os, out, svc }
 }
@@ -988,15 +1034,20 @@ fn handler_takes_only_voice_run_and_is_direct_only() {
 /// 폰과 함께 쓰는 예시(`core/tests/vectors/voice_messages.json`)를 똑같이 받고 똑같이 거절한다.
 #[test]
 fn shared_examples_are_read_the_same_as_on_the_phone() {
-    let v: Value = serde_json::from_str(include_str!(
-        "../../../core/tests/vectors/voice_messages.json"
-    ))
-    .unwrap();
+    // `_next`는 폰이 아직 모르는 새 op.
+    let files = [
+        include_str!("../../../core/tests/vectors/voice_messages.json"),
+        include_str!("../../../core/tests/vectors/voice_messages_next.json"),
+    ];
+    let v = files.map(|f| serde_json::from_str::<Value>(f).unwrap());
     let ok = |body: &str| {
         body.len() <= MAX_BODY && serde_json::from_str(body).is_ok_and(|b: Value| parse(&b).is_ok())
     };
     let mut wrong = Vec::new();
-    for (list, want) in [("run_ok", true), ("run_bad", false)] {
+    for (v, list, want) in v
+        .iter()
+        .flat_map(|v| [(v, "run_ok", true), (v, "run_bad", false)])
+    {
         let all = v[list].as_array().unwrap();
         assert!(!all.is_empty());
         for c in all {
@@ -1291,6 +1342,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         last: true,
         power: false,
         sleep_after: false,
+        timers: Timers::new(Fake::new(), Duration::from_secs(60)),
     }
 }
 
@@ -1663,6 +1715,300 @@ fn slideshow_keys_go_only_to_powerpoint() {
     assert_eq!(go("start"), "이미 슬라이드쇼를 하고 있어요.");
     assert_eq!(go("stop"), "슬라이드쇼를 끝내 달라고 보냈어요.");
     assert_eq!(r.os.did(), ["keys [1b]"]);
+}
+
+#[test]
+fn a_timer_counts_down_and_does_one_thing() {
+    let r = rig();
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let t = told.clone();
+    r.svc.on_timer(Box::new(move |on| lock(&t).push(on)));
+    let wait = |want: &str| {
+        let t = Instant::now();
+        while !r.os.w().log.iter().any(|l| l == want) {
+            assert!(t.elapsed() < Duration::from_secs(10), "{want}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let v = r.run(json!([{"op": "timer", "s": "lock", "n": 60}]));
+    assert!(last(&v).2.starts_with("1시간 뒤에 화면이 잠겨요."), "{v:?}");
+    assert!(last(&v).2.contains("껐다 켜면"));
+    // 새로 걸면 앞의 것은 없어진다. 폰과 연결이 끊겨도 그대로 간다.
+    r.os.w().linked = false;
+    let v = r.run(json!([{"op": "timer", "s": "screen", "n": 1}]));
+    assert!(last(&v).2.starts_with("앞의 예약은 없앴어요."));
+    wait("screen off");
+    assert!(r.svc.timer().is_none());
+    assert_eq!(*lock(&told), [true, true, false]);
+    assert_eq!(r.os.did(), ["screen off"]);
+    // 1분보다 길면 1분 남았을 때 다시 알린다(숨겨 둔 알림을 보이게).
+    lock(&told).clear();
+    r.run(json!([{"op": "timer", "s": "lock", "n": 2}]));
+    let t = Instant::now();
+    while lock(&told).len() < 3 {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(*lock(&told), [true, true, false]);
+    let t = Instant::now();
+    while r.os.w().gate != Gate::Locked {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    r.os.w().gate = Gate::Free;
+    r.os.did();
+    // 끄기는 윈도의 10초 알림을 거친다. 그동안에도 없앨 수 있다.
+    r.run(json!([{"op": "timer", "s": "restart", "n": 1}]));
+    let t = Instant::now();
+    while r.os.w().log.is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(r.svc.cancel_timer());
+    let log = r.os.did();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert!(
+        log[0].contains("true") && log[1].contains("abort"),
+        "{log:?}"
+    );
+    // 그 10초에는 '취소'로도 멈춘다.
+    r.run(json!([{"op": "timer", "s": "shutdown", "n": 1}]));
+    let t = Instant::now();
+    while r.os.w().log.is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    r.svc.handle("p1", &json!({"id": "c1", "cancel": true}));
+    assert!(r.svc.timer().is_none());
+    assert_eq!(r.os.did().len(), 2);
+    lock(&r.out.0).clear();
+    // 저장 안 한 창 때문에 안 꺼졌으면 알림만 치운다.
+    r.run(json!([{"op": "timer", "s": "shutdown", "n": 1}]));
+    let t = Instant::now();
+    while r.svc.timer().is_some() {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(r.os.did().len(), 1);
+}
+
+#[test]
+fn a_timer_can_be_asked_about_and_removed_even_when_locked() {
+    let r = rig();
+    let say = |op: Value| last(&r.run(json!([op]))).2.to_string();
+    r.run(json!([{"op": "timer", "s": "shutdown", "n": 30}]));
+    r.os.w().gate = Gate::Locked;
+    assert!(say(json!({"op": "info", "s": "timer"})).contains("노트북이 꺼져요"));
+    // '취소'는 하던 것만 멈춘다. 예약은 '예약 취소'로만 없앤다.
+    r.svc.handle("p1", &json!({"id": "c1", "cancel": true}));
+    let v = std::mem::take(&mut *lock(&r.out.0));
+    assert!(last(&v).2.contains("예약 취소"));
+    assert!(r.svc.timer().is_some());
+    assert_eq!(say(json!({"op": "timer_cancel"})), "예약을 없앴어요.");
+    assert_eq!(say(json!({"op": "timer_cancel"})), "걸어 둔 예약이 없어요.");
+    // 잠겨 있으면 새로 걸지는 않는다.
+    let v = r.run(json!([{"op": "timer", "s": "lock", "n": 1}]));
+    assert_eq!(last(&v).0, "locked");
+    // 허용을 끄면 예약도 없어진다.
+    r.os.w().gate = Gate::Free;
+    r.run(json!([{"op": "timer", "s": "shutdown", "n": 30}]));
+    r.svc.set_enabled(false);
+    assert!(r.svc.timer().is_none());
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn translate_builds_the_address_here() {
+    let r = rig();
+    r.run(json!([{"op": "translate", "s": "en\n안녕&tl=ko#"}]));
+    assert_eq!(
+        r.os.did(),
+        ["url https://translate.google.com/?sl=auto&tl=en&text=%EC%95%88%EB%85%95%26tl%3Dko%23&op=translate"]
+    );
+    let v = r.run(json!([{"op": "translate", "s": format!("en\n{}", "가".repeat(495))}]));
+    assert!(last(&v).2.contains("너무 길어서"), "{v:?}");
+    assert!(r.os.did().is_empty());
+    for bad in ["en", "xx\n안녕", "en\n ", "EN\na"] {
+        assert_eq!(step(json!({"op": "translate", "s": bad})), None, "{bad}");
+    }
+}
+
+#[test]
+fn exact_amounts_go_only_where_they_can_be_done() {
+    let r = rig();
+    let say = |op: Value| last(&r.run(json!([op]))).2.to_string();
+    r.os.w().focus = Focus::Other;
+    // 유튜브가 아니면 재생 중인 프로그램에 부탁하고, 안 되면 안 된다고 한다.
+    r.os.w().addr = "naver.com/".into();
+    assert!(say(json!({"op": "seek", "s": "back", "n": 30})).contains("넘길 수 없어요"));
+    r.os.w().seek = Acted::Done;
+    assert_eq!(
+        say(json!({"op": "seek", "s": "back", "n": 30})),
+        "뒤로 넘겼어요."
+    );
+    assert_eq!(r.os.did(), ["seek -30", "seek -30"]);
+    r.os.w().addr = "youtube.com/watch?v=1".into();
+    say(json!({"op": "seek", "s": "forward", "n": 25}));
+    assert_eq!(r.os.did(), ["keys [4c]", "keys [4c]", "keys [27]"]);
+    say(json!({"op": "seek", "s": "forward", "n": 7}));
+    assert_eq!(r.os.did(), ["seek 7"]);
+    assert!(say(json!({"op": "speed_set", "n": 150})).contains("1.5배"));
+    let log = r.os.did();
+    assert_eq!(
+        (log.len(), log[15].as_str(), log[16].as_str()),
+        (21, "keys [10, bc]", "keys [10, be]")
+    );
+    for n in [130, 300] {
+        assert!(say(json!({"op": "speed_set", "n": n})).contains("0.25배씩"));
+    }
+    assert!(say(json!({"op": "zoom_set", "n": 125})).starts_with("125%로"));
+    assert_eq!(
+        r.os.did(),
+        ["keys [11, 30]", "keys [11, bb]", "keys [11, bb]"]
+    );
+    assert!(say(json!({"op": "zoom_set", "n": 260})).contains("가장 가까운 250%"));
+    r.os.did();
+    say(json!({"op": "zoom_set", "n": 90}));
+    assert_eq!(r.os.did(), ["keys [11, 30]", "keys [11, bd]"]);
+    say(json!({"op": "scroll_lines", "s": "down", "n": 12}));
+    say(json!({"op": "scroll_pages", "s": "up", "n": 2}));
+    assert_eq!(r.os.did(), ["lines 1 -12", "keys [21]", "keys [21]"]);
+    r.os.w().wins.insert(0, win(9, "글", "winword.exe"));
+    assert!(say(json!({"op": "zoom_set", "n": 125})).contains("브라우저에서만"));
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn the_computer_answers_about_itself() {
+    let r = rig();
+    let say = |s: &str| {
+        let v = r.run(json!([{"op": "info", "s": s}]));
+        (last(&v).0.to_string(), last(&v).2.to_string())
+    };
+    for (s, part) in [
+        ("cpu", "12%"),
+        ("ram", "16.0GB 가운데 4.0GB"),
+        ("disk", "400.0GB 가운데 100.0GB"),
+        ("uptime", "1시간 5분"),
+        ("ip", "192.168.0.7"),
+        ("timer", "예약이 없어요"),
+    ] {
+        let (st, msg) = say(s);
+        assert!(st == "done" && msg.contains(part), "{s}: {msg}");
+    }
+    assert_eq!(say("os").0, "fail");
+}
+
+#[test]
+fn settings_pages_come_from_the_list() {
+    let r = rig();
+    r.run(json!([{"op": "settings", "s": "network-vpn"}]));
+    assert_eq!(r.os.did(), ["place ms-settings:network-vpn"]);
+    let v = r.run(json!([{"op": "settings", "s": "no-such-page"}]));
+    assert_eq!(last(&v), ("fail", 0, "그 설정 화면은 몰라요."));
+    assert_eq!(step(json!({"op": "settings", "s": "about?a=b"})), None);
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn the_pointer_moves_but_not_near_a_password() {
+    let r = rig();
+    let go = |op: Value| last(&r.run(json!([op]))).0.to_string();
+    r.os.w().focus = Focus::Other;
+    assert_eq!(
+        go(json!({"op": "mouse_move", "s": "right", "n": 50})),
+        "done"
+    );
+    assert_eq!(r.os.w().cursor, (150, 100));
+    let v = r.run(json!([{"op": "mouse_move", "s": "up", "n": 500}]));
+    assert_eq!(last(&v).2, "화면 끝까지 옮겼어요.");
+    assert_eq!(go(json!({"op": "mouse_cell", "s": "40,1"})), "done");
+    assert_eq!(r.os.w().cursor, (1896, 21));
+    r.os.w().focus = Focus::Password;
+    assert_eq!(go(json!({"op": "mouse_cell", "s": "1,1"})), "fail");
+    r.os.w().focus = Focus::Other;
+    r.os.w().gate = Gate::Locked;
+    assert_eq!(go(json!({"op": "mouse_move", "s": "left"})), "locked");
+    r.os.w().gate = Gate::Admin;
+    assert_eq!(go(json!({"op": "mouse_move", "s": "left"})), "fail");
+    assert_eq!(r.os.w().cursor, (1896, 21));
+}
+
+#[test]
+fn hotkeys_stay_out_of_terminals_files_and_passwords() {
+    let r = rig();
+    let go = |s: &str| {
+        last(&r.run(json!([{"op": "hotkey", "s": s}])))
+            .0
+            .to_string()
+    };
+    assert_eq!(go("ctrl+d"), "done");
+    assert_eq!(go("win+shift+s"), "done");
+    assert_eq!(r.os.did(), ["keys [11, 44]", "keys [5b, 10, 53]"]);
+    for no in [
+        "win+r",
+        "win+x",
+        "ctrl+alt+delete",
+        "alt+f4",
+        "ctrl+v",
+        "ctrl+enter",
+    ] {
+        assert_eq!(go(no), "fail", "{no}");
+    }
+    let v = r.run(json!([{"op": "hotkey", "s": "f2", "n": 3}]));
+    assert!(last(&v).2.contains("한 번씩만"));
+    r.os.w().focus = Focus::Password;
+    assert_eq!(go("ctrl+d"), "fail");
+    r.os.w().focus = Focus::Edit;
+    for (exe, ok, no) in [
+        ("explorer.exe", "ctrl+n", "ctrl+d"),
+        ("code.exe", "shift+tab", "ctrl+n"),
+        ("cmd.exe", "win+a", "pageup"),
+    ] {
+        r.os.w().wins.insert(0, win(9, "x", exe));
+        r.os.w().place = if exe == "code.exe" {
+            Place::Code
+        } else {
+            Place::Unknown
+        };
+        if exe != "code.exe" {
+            assert_eq!(go(no), "fail", "{exe} {no}");
+        }
+        assert_eq!(go(ok), "done", "{exe} {ok}");
+        r.os.w().wins.remove(0);
+    }
+    r.os.w().wins.insert(0, win(9, "x", "code.exe"));
+    r.os.w().place = Place::Terminal;
+    assert_eq!(go("shift+tab"), "fail");
+    r.os.w().place = Place::Unknown;
+    assert_eq!(go("pagedown"), "fail");
+}
+
+#[test]
+fn a_window_goes_to_a_numbered_screen() {
+    let r = rig();
+    let go = |n: u8| {
+        let v = r.run(json!([{"op": "win_mon", "n": n}]));
+        (last(&v).0.to_string(), last(&v).2.to_string())
+    };
+    assert_eq!(go(2), ("fail".into(), "연결된 화면은 1개예요.".into()));
+    r.os.w().screens = 2;
+    assert_eq!(go(2).0, "done");
+    assert_eq!(r.os.did(), ["Monitor(2) 1"]);
+}
+
+#[test]
+fn an_added_site_yields_to_a_program_of_the_same_name() {
+    let r = rig();
+    r.run(json!([{"op": "open", "s": "스포티파이"}]));
+    assert_eq!(r.os.did(), ["url https://open.spotify.com/"]);
+    r.os.w().apps.push(app("Spotify", "spotify.exe"));
+    r.run(json!([{"op": "open", "s": "스포티파이"}]));
+    assert_eq!(r.os.did(), ["launch Spotify"]);
+    r.run(json!([{"op": "tab_new"}, {"op": "open", "s": "백준"}]));
+    assert_eq!(r.os.did(), ["url https://www.acmicpc.net/"]);
+    r.run(json!([{"op": "open", "s": "레딧"}, {"op": "search", "s": "cat"}]));
+    assert_eq!(r.os.did(), ["url https://www.reddit.com/search/?q=cat"]);
 }
 
 #[test]

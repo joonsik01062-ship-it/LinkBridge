@@ -51,6 +51,7 @@ pub mod vault;
 pub mod vault_crypt;
 pub mod vault_store;
 pub mod voice;
+pub mod voice_names;
 pub mod voice_real;
 pub mod voice_words;
 pub mod web_control;

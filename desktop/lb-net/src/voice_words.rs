@@ -1,5 +1,6 @@
 //! 말로 조작의 낱말 표와 이름 맞추기(순수 계산): 사이트 별명·검색 주소, 폴더·설정 화면, 프로그램 별명, 비슷한 이름 고르기.
 //! 말한 글은 여기서 견주기만 하고 남기지 않는다.
+use crate::voice_names::{MORE_APPS, MORE_SITES};
 
 /// 사이트 하나.
 #[derive(Debug, PartialEq, Eq)]
@@ -443,6 +444,78 @@ pub const PLACES: &[(&[&str], &str)] = &[
     (&["시간 설정", "날짜 설정"], "ms-settings:dateandtime"),
     (&["언어 설정"], "ms-settings:regionlanguage"),
     (&["컴퓨터 정보", "노트북 정보"], "ms-settings:about"),
+    (
+        &["집중 지원 설정", "방해 금지 설정"],
+        "ms-settings:quiethours",
+    ),
+    (&["멀티태스킹 설정"], "ms-settings:multitasking"),
+    (&["클립보드 설정"], "ms-settings:clipboard"),
+    (&["원격 데스크톱 설정"], "ms-settings:remotedesktop"),
+    (
+        &["화면 배율 설정", "고급 디스플레이 설정"],
+        "ms-settings:display-advanced",
+    ),
+    (&["펜 설정"], "ms-settings:pen"),
+    (&["자동 실행 설정"], "ms-settings:autoplay"),
+    (&["USB 설정"], "ms-settings:usb"),
+    (
+        &["이더넷 설정", "유선 인터넷 설정"],
+        "ms-settings:network-ethernet",
+    ),
+    (
+        &["비행기 모드 설정", "비행기 모드"],
+        "ms-settings:network-airplanemode",
+    ),
+    (
+        &["핫스팟 설정", "모바일 핫스팟"],
+        "ms-settings:network-mobilehotspot",
+    ),
+    (&["프록시 설정"], "ms-settings:network-proxy"),
+    (&["VPN 설정", "브이피엔 설정"], "ms-settings:network-vpn"),
+    (&["색 설정", "다크 모드 설정"], "ms-settings:colors"),
+    (&["테마 목록"], "ms-settings:themes"),
+    (&["잠금 화면 설정"], "ms-settings:lockscreen"),
+    (&["시작 메뉴 설정"], "ms-settings:personalization-start"),
+    (&["작업 표시줄 설정"], "ms-settings:taskbar"),
+    (&["글꼴 설정", "폰트 설정"], "ms-settings:fonts"),
+    (&["선택적 기능 설정"], "ms-settings:optionalfeatures"),
+    (&["계정 설정", "내 계정"], "ms-settings:yourinfo"),
+    (&["로그인 옵션", "로그인 설정"], "ms-settings:signinoptions"),
+    (&["가족 설정"], "ms-settings:family-group"),
+    (&["지역 설정"], "ms-settings:regionformatting"),
+    (&["음성 설정", "음성 인식 설정"], "ms-settings:speech"),
+    (
+        &["게임 설정", "게임 모드 설정"],
+        "ms-settings:gaming-gamemode",
+    ),
+    (&["글자 크기 설정"], "ms-settings:easeofaccess-display"),
+    (
+        &["마우스 포인터 설정"],
+        "ms-settings:easeofaccess-mousepointer",
+    ),
+    (&["돋보기 설정"], "ms-settings:easeofaccess-magnifier"),
+    (&["색 필터 설정"], "ms-settings:easeofaccess-colorfilter"),
+    (&["고대비 설정"], "ms-settings:easeofaccess-highcontrast"),
+    (&["자막 설정"], "ms-settings:easeofaccess-closedcaptioning"),
+    (&["개인 정보 설정"], "ms-settings:privacy"),
+    (&["위치 설정"], "ms-settings:privacy-location"),
+    (
+        &["카메라 권한 설정", "카메라 설정"],
+        "ms-settings:privacy-webcam",
+    ),
+    (
+        &["마이크 권한 설정", "마이크 설정"],
+        "ms-settings:privacy-microphone",
+    ),
+    (&["업데이트 기록"], "ms-settings:windowsupdate-history"),
+    (
+        &["윈도우 보안 설정", "윈도우 보안"],
+        "ms-settings:windowsdefender",
+    ),
+    (&["복구 설정"], "ms-settings:recovery"),
+    (&["정품 인증 설정"], "ms-settings:activation"),
+    (&["문제 해결 설정"], "ms-settings:troubleshoot"),
+    (&["볼륨 믹서", "앱 볼륨"], "ms-settings:apps-volume"),
 ];
 
 /// 프로그램 별명: (서로 같은 이름들, 실행 파일).
@@ -645,6 +718,20 @@ pub fn site_named(s: &str) -> Option<&'static Site> {
         .find_map(|v| SITES.iter().find(|x| same(x.names, v)))
 }
 
+/// 덧붙인 사이트([`MORE_SITES`]) 이름이 꼭 맞을 때.
+pub fn more_site(s: &str) -> Option<&'static Site> {
+    let full = norm(s);
+    if ["설정", "폴더", "앱", "프로그램"]
+        .iter()
+        .any(|t| full.ends_with(t))
+    {
+        return None;
+    }
+    variants(s)
+        .iter()
+        .find_map(|v| MORE_SITES.iter().find(|x| same(x.names, v)))
+}
+
 /// 조금 틀리게 들린 사이트 이름(하나로 좁혀질 때만).
 pub fn site_like(s: &str) -> Option<&'static Site> {
     let names: Vec<(usize, &str)> = SITES
@@ -668,7 +755,7 @@ pub fn site_of_url(url: &str) -> Option<&'static Site> {
     let (host, path) = rest[..end].split_once('/').unwrap_or((&rest[..end], ""));
     let host = host.split(':').next().unwrap_or("").to_ascii_lowercase();
     let mut best: Option<(usize, &Site)> = None;
-    for s in SITES {
+    for s in SITES.iter().chain(MORE_SITES) {
         for h in s.hosts {
             let (want, dir) = h.split_once('/').unwrap_or((h, ""));
             let host_ok = host == want
@@ -721,7 +808,8 @@ pub fn also_known(s: &str) -> Vec<String> {
         }
     };
     APPS.iter().for_each(|a| add(a.0));
-    SITES.iter().for_each(|x| add(x.names));
+    MORE_APPS.iter().for_each(|a| add(a));
+    SITES.iter().chain(MORE_SITES).for_each(|x| add(x.names));
     BUTTONS.iter().for_each(|b| add(b));
     let mut seen = Vec::new();
     v.retain(|x| {
@@ -969,14 +1057,56 @@ mod tests {
     }
 
     #[test]
+    fn added_sites_are_https_and_do_not_take_over_known_ones() {
+        for s in MORE_SITES {
+            crate::page_handoff::validate_url(s.home).unwrap();
+            assert!(s.home.starts_with("https://"), "{}", s.home);
+            if !s.hosts.is_empty() {
+                assert_eq!(site_of_url(s.home), Some(s), "{}", s.home);
+            }
+            if let Some(u) = search_url(s, "가 나&b") {
+                crate::page_handoff::validate_url(&u).unwrap();
+                assert!(u.starts_with("https://") && !u.contains("{}"), "{u}");
+            }
+        }
+        for (url, name) in [
+            ("https://www.youtube.com/shorts/a", "유튜브"),
+            ("https://studio.youtube.com/", "유튜브"),
+            ("https://en.wikipedia.org/wiki/A", "위키백과"),
+            ("https://kin.naver.com/a", "네이버지식인"),
+        ] {
+            assert_eq!(site_of_url(url).unwrap().names[0], name, "{url}");
+        }
+        assert_eq!(more_site("백준").unwrap().home, "https://www.acmicpc.net/");
+        assert!(more_site("스포티파이 앱").is_none());
+        let apps = ["Spotify", "Visual Studio", "Adobe Photoshop 2025"];
+        assert_eq!(pick("스포티파이", &apps), Pick::One(0));
+        assert_eq!(pick("포토샵", &apps), Pick::One(2));
+    }
+
+    #[test]
     fn names_are_unique_and_places_are_fixed_targets() {
         let mut seen = Vec::new();
         let lists = SITES
             .iter()
             .map(|s| s.names)
             .chain(PLACES.iter().map(|p| p.0))
-            .chain(APPS.iter().map(|a| a.0));
+            .chain(APPS.iter().map(|a| a.0))
+            .chain(MORE_APPS.iter().copied());
         for n in lists.flatten() {
+            let n = norm(n);
+            assert!(!seen.contains(&n), "{n} 겹침");
+            seen.push(n);
+        }
+        // 덧붙인 사이트는 프로그램과는 겹쳐도 되지만(프로그램이 먼저) 사이트·폴더·설정과는 안 된다.
+        let mut seen: Vec<String> = SITES
+            .iter()
+            .map(|s| s.names)
+            .chain(PLACES.iter().map(|p| p.0))
+            .flatten()
+            .map(|n| norm(n))
+            .collect();
+        for n in MORE_SITES.iter().flat_map(|s| s.names) {
             let n = norm(n);
             assert!(!seen.contains(&n), "{n} 겹침");
             seen.push(n);

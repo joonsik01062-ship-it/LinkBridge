@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use windows::core::{w, BSTR, HSTRING, PCWSTR, VARIANT};
 use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Sessions,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
@@ -32,6 +33,7 @@ use windows::Win32::System::Shutdown::{
     AbortSystemShutdownW, InitiateSystemShutdownExW, SHTDN_REASON_FLAG_PLANNED,
     SHTDN_REASON_MAJOR_OTHER,
 };
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
@@ -44,8 +46,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{SHGetSetSettings, SHELLSTATEA, SSF_DOUBLECLICKINWEBVIEW};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow,
-    PostMessageW, SetCursorPos, WindowFromPoint, GA_ROOT, GW_OWNER, HWND_BROADCAST,
-    SC_MONITORPOWER, SM_SWAPBUTTON, WM_SYSCOMMAND,
+    PostMessageW, SetCursorPos, SystemParametersInfoW, WindowFromPoint, GA_ROOT, GW_OWNER,
+    HWND_BROADCAST, SC_MONITORPOWER, SM_CXSCREEN, SM_CYSCREEN, SM_SWAPBUTTON,
+    SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_SYSCOMMAND,
 };
 
 fn com() {
@@ -196,23 +199,65 @@ pub fn chord(keys: &[u16]) -> bool {
 
 /// 그 창 위에서 휠을 돌린다. 마우스가 다른 곳에 있을 때만 창 가운데로 옮긴다.
 pub fn wheel_on(win: Option<u64>, notches: i32) -> bool {
-    if let Some(id) = win {
-        // SAFETY: 지역 변수 주소와 값만 넘긴다.
-        unsafe {
-            let mut p = POINT::default();
-            let over = GetCursorPos(&mut p).is_ok()
-                && GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64 == id;
-            if !over {
-                let Some(r) = crate::window_rect(id) else {
-                    return false;
-                };
-                if SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2).is_err() {
-                    return false;
-                }
-            }
-        }
+    over_window(win) && crate::mouse_wheel(notches)
+}
+
+/// 그 창을 줄 수만큼 넘긴다(양수 = 위). 한 칸에 몇 줄인지는 윈도 설정을 따른다.
+pub fn wheel_lines(win: Option<u64>, lines: i32) -> bool {
+    let mut per = 3u32;
+    // SAFETY: 지역 변수에 값 하나를 받는다.
+    let known = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some((&raw mut per).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    // '한 화면씩'(u32::MAX)이나 0으로 해 둔 컴퓨터에서는 줄로 셀 수 없다.
+    if known.is_err() || !(1..=100).contains(&per) {
+        return false;
     }
-    crate::mouse_wheel(notches)
+    over_window(win) && crate::mouse_wheel_by(lines * 120 / per as i32)
+}
+
+fn over_window(win: Option<u64>) -> bool {
+    let Some(id) = win else {
+        return true;
+    };
+    // SAFETY: 지역 변수 주소와 값만 넘긴다.
+    unsafe {
+        let mut p = POINT::default();
+        let over = GetCursorPos(&mut p).is_ok()
+            && GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64 == id;
+        over || crate::window_rect(id)
+            .is_some_and(|r| SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2).is_ok())
+    }
+}
+
+/// 마우스를 그 자리로 옮기고 정말 간 자리를 준다(화면 밖이면 가장자리에서 멈춘다).
+pub fn cursor_to(x: i32, y: i32) -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    // SAFETY: 지역 변수 주소와 값만 넘긴다.
+    unsafe {
+        SetCursorPos(x, y).ok()?;
+        GetCursorPos(&mut p).ok()?;
+    }
+    Some((p.x, p.y))
+}
+
+pub fn cursor_at() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    // SAFETY: 지역 변수 주소만 넘긴다.
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    Some((p.x, p.y))
+}
+
+/// 주 화면의 (너비, 높이). 왼쪽 위가 (0, 0)이다.
+pub fn main_screen() -> Option<(i32, i32)> {
+    // SAFETY: 값을 읽는다.
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 /// 마우스 자리와 그 밑의 가장 바깥 창.
@@ -432,41 +477,14 @@ pub fn set_brightness(level: u8) -> bool {
 
 // ── 재생 ──
 
-/// 재생 중인 프로그램(브라우저·음악 앱)에 재생/멈춤을 부탁하고 그렇게 됐는지 본다.
-pub fn media_playing(play: bool) -> Acted {
+/// 재생 중인 프로그램(브라우저·음악 앱)에 부탁한다. 답이 없는 프로그램 때문에 명령 줄이 멈추지 않게 따로 돌린다.
+fn on_media(f: impl FnOnce(Session) -> windows::core::Result<Acted> + Send + 'static) -> Acted {
     let (tx, rx) = mpsc::channel();
     let job = move || {
         com();
-        let go = || -> windows::core::Result<Acted> {
-            let s = Sessions::RequestAsync()?.get()?.GetCurrentSession()?;
-            let want = if play {
-                Status::Playing
-            } else {
-                Status::Paused
-            };
-            let now = || s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus());
-            if now()? == want {
-                return Ok(Acted::Done);
-            }
-            let took = if play {
-                s.TryPlayAsync()?.get()?
-            } else {
-                s.TryPauseAsync()?.get()?
-            };
-            if !took {
-                return Ok(Acted::Failed);
-            }
-            for _ in 0..8 {
-                if now()? == want {
-                    return Ok(Acted::Done);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Ok(Acted::Sent)
-        };
-        let _ = tx.send(go().unwrap_or(Acted::Failed));
+        let now = || Sessions::RequestAsync()?.get()?.GetCurrentSession();
+        let _ = tx.send(now().and_then(f).unwrap_or(Acted::Failed));
     };
-    // 답이 없는 프로그램 때문에 명령 줄이 멈추지 않게 따로 돌린다.
     let started = std::thread::Builder::new()
         .name("lb-voice-media".into())
         .spawn(job)
@@ -476,6 +494,87 @@ pub fn media_playing(play: bool) -> Acted {
     }
     rx.recv_timeout(Duration::from_secs(3))
         .unwrap_or(Acted::Sent)
+}
+
+/// 재생/멈춤을 부탁하고 그렇게 됐는지 본다.
+pub fn media_playing(play: bool) -> Acted {
+    on_media(move |s| {
+        let want = if play {
+            Status::Playing
+        } else {
+            Status::Paused
+        };
+        let now = || s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus());
+        if now()? == want {
+            return Ok(Acted::Done);
+        }
+        let took = if play {
+            s.TryPlayAsync()?.get()?
+        } else {
+            s.TryPauseAsync()?.get()?
+        };
+        if !took {
+            return Ok(Acted::Failed);
+        }
+        for _ in 0..8 {
+            if now()? == want {
+                return Ok(Acted::Done);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(Acted::Sent)
+    })
+}
+
+/// 1초를 100나노초로 센 것.
+const SECOND: i64 = 10_000_000;
+
+/// 재생 중인 것의 지금 자리(100나노초). 프로그램이 마지막으로 알린 뒤 흐른 만큼을 더한다.
+fn media_now(s: &Session) -> windows::core::Result<i64> {
+    let t = s.GetTimelineProperties()?;
+    let at = t.Position()?.Duration;
+    if s.GetPlaybackInfo()?.PlaybackStatus()? != Status::Playing {
+        return Ok(at);
+    }
+    // SAFETY: 값 하나를 읽는다.
+    let f = unsafe { GetSystemTimeAsFileTime() };
+    let now = (i64::from(f.dwHighDateTime) << 32) | i64::from(f.dwLowDateTime);
+    let gone = now - t.LastUpdatedTime()?.UniversalTime;
+    // 알린 때를 안 적는 프로그램이면 알 수 없다(하루가 넘으면 틀린 값으로 본다).
+    Ok(if (0..86_400 * SECOND).contains(&gone) {
+        at + gone
+    } else {
+        at
+    })
+}
+
+/// 재생 중인 것을 `delta_s`초 넘긴다. 자리를 정할 수 있게 해 둔 프로그램에서만 되고, 간 자리를 다시 읽어 본다.
+pub fn media_seek(delta_s: i32) -> Acted {
+    on_media(move |s| {
+        if !s
+            .GetPlaybackInfo()?
+            .Controls()?
+            .IsPlaybackPositionEnabled()?
+        {
+            return Ok(Acted::Failed);
+        }
+        let t = s.GetTimelineProperties()?;
+        let (lo, hi) = (t.MinSeekTime()?.Duration, t.MaxSeekTime()?.Duration);
+        if hi <= lo {
+            return Ok(Acted::Failed);
+        }
+        let to = (media_now(&s)? + i64::from(delta_s) * SECOND).clamp(lo, hi);
+        if !s.TryChangePlaybackPositionAsync(to)?.get()? {
+            return Ok(Acted::Failed);
+        }
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(100));
+            if (media_now(&s)? - to).abs() <= 2 * SECOND {
+                return Ok(Acted::Done);
+            }
+        }
+        Ok(Acted::Sent)
+    })
 }
 
 // ── 전원 ──
@@ -540,6 +639,20 @@ pub fn power_abort() -> bool {
     power_right() && unsafe { AbortSystemShutdownW(PCWSTR::null()).is_ok() }
 }
 
+/// 화면을 끈다(마우스나 자판을 건드리면 다시 켜진다).
+pub fn screen_off() -> bool {
+    // SAFETY: 값만 넘긴다.
+    unsafe {
+        PostMessageW(
+            HWND_BROADCAST,
+            WM_SYSCOMMAND,
+            windows::Win32::Foundation::WPARAM(SC_MONITORPOWER as usize),
+            windows::Win32::Foundation::LPARAM(2),
+        )
+        .is_ok()
+    }
+}
+
 /// 잠자기. 요즘 노트북(모던 대기)은 화면을 끄면 스스로 잔다.
 pub fn sleep_now() -> bool {
     // SAFETY: 지역 구조체에 값을 받고, 나머지는 값만 넘긴다.
@@ -547,13 +660,7 @@ pub fn sleep_now() -> bool {
         let mut c = SYSTEM_POWER_CAPABILITIES::default();
         let known = GetPwrCapabilities(&mut c).as_bool();
         if known && c.AoAc.as_bool() && !c.SystemS3.as_bool() {
-            return PostMessageW(
-                HWND_BROADCAST,
-                WM_SYSCOMMAND,
-                windows::Win32::Foundation::WPARAM(SC_MONITORPOWER as usize),
-                windows::Win32::Foundation::LPARAM(2),
-            )
-            .is_ok();
+            return screen_off();
         }
         power_right() && SetSuspendState(false, false, false).as_bool()
     }

@@ -194,12 +194,15 @@ pub(crate) fn exe_of_id(id: &str) -> String {
 }
 
 #[cfg(windows)]
+pub use crate::voice_info::{memory, os_name, system_disk, uptime_s};
+#[cfg(windows)]
 pub use crate::voice_shell::{apps, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
-    brightness, chord, click_at, front_gate, front_window, grab_desktop, media_playing,
-    monitor_count, network, owned_by, pointer, power_abort, power_off, set_brightness, set_volume,
-    sleep_now, volume, wheel_on, window_class,
+    brightness, chord, click_at, cursor_at, cursor_to, front_gate, front_window, grab_desktop,
+    main_screen, media_playing, media_seek, monitor_count, network, owned_by, pointer, power_abort,
+    power_off, screen_off, set_brightness, set_volume, sleep_now, volume, wheel_lines, wheel_on,
+    window_class,
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
@@ -241,6 +244,39 @@ mod stub {
     }
     pub fn wheel_on(_win: Option<u64>, _notches: i32) -> bool {
         false
+    }
+    pub fn wheel_lines(_win: Option<u64>, _lines: i32) -> bool {
+        false
+    }
+    pub fn cursor_at() -> Option<(i32, i32)> {
+        None
+    }
+    pub fn cursor_to(_x: i32, _y: i32) -> Option<(i32, i32)> {
+        None
+    }
+    pub fn main_screen() -> Option<(i32, i32)> {
+        None
+    }
+    /// 재생 중인 것을 그만큼(초) 넘긴다.
+    pub fn media_seek(_delta_s: i32) -> Acted {
+        Acted::Failed
+    }
+    pub fn screen_off() -> bool {
+        false
+    }
+    /// (쓰는 바이트, 전체 바이트).
+    pub fn memory() -> Option<(u64, u64)> {
+        None
+    }
+    /// 윈도가 깔린 디스크: (이름, 남은 바이트, 전체 바이트).
+    pub fn system_disk() -> Option<(String, u64, u64)> {
+        None
+    }
+    pub fn uptime_s() -> Option<u64> {
+        None
+    }
+    pub fn os_name() -> Option<String> {
+        None
     }
     /// 화면 전체 한 장(너비, 높이, BGRA).
     pub fn grab_desktop() -> Option<(u32, u32, Vec<u8>)> {

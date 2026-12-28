@@ -1,0 +1,17 @@
+# 말로 여는 사이트 주소가 진짜 있는지, 어디로 넘어가는지 본다. 주소 표가 바뀐 푸시에서만 돈다.
+name: site-names
+on:
+  push:
+    paths:
+      - 'desktop/lb-net/src/voice_names.rs'
+      - 'desktop/lb-net/src/voice_words.rs'
+      - '.github/workflows/site-names.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: python3 .github/scripts/site_names.py

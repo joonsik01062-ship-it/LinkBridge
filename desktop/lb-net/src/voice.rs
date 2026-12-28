@@ -12,11 +12,19 @@ pub use lb_os::voice_os::{
     Acted, AppEntry as App, FrontGate as Gate, Pointer, UiFocus as Focus, UiPlace as Place,
     UiRole as Role,
 };
+pub use more::Ask;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+#[path = "voice_more.rs"]
+mod more;
+#[path = "voice_timer.rs"]
+mod timer;
+use timer::Timers;
+pub use timer::{Later, Notice, TimerView};
 
 pub const FEATURE: &str = "voice";
 const MAX_BODY: usize = 4096;
@@ -100,6 +108,8 @@ pub enum Arrange {
     Left,
     Right,
     OtherMonitor,
+    /// 왼쪽부터 센 몇 번째 화면(1부터).
+    Monitor(u8),
 }
 
 /// 노트북에서 실제로 하는 일. 부르는 스레드는 늘 하나다.
@@ -164,8 +174,18 @@ pub trait VoiceOs: Send + Sync {
     fn type_text(&self, text: &str) -> bool;
     /// 그 창 위에서 휠을 돌린다(양수 = 위).
     fn wheel(&self, win: Option<u64>, notches: i32) -> bool;
+    /// 그 창을 줄 수만큼 넘긴다(양수 = 위).
+    fn wheel_lines(&self, win: u64, lines: i32) -> bool;
+    /// 마우스 자리.
+    fn cursor_at(&self) -> Option<(i32, i32)>;
+    /// 마우스를 옮기고 정말 간 자리를 준다.
+    fn cursor_to(&self, x: i32, y: i32) -> Option<(i32, i32)>;
+    /// 주 화면의 (너비, 높이).
+    fn main_screen(&self) -> Option<(i32, i32)>;
 
     fn media(&self, m: Media) -> Acted;
+    /// 재생 중인 것을 그만큼(초) 넘긴다.
+    fn media_seek(&self, delta_s: i32) -> Acted;
     /// (크기 0~100, 음소거).
     fn volume(&self) -> Option<(u8, bool)>;
     fn set_volume(&self, level: Option<u8>, mute: Option<bool>) -> bool;
@@ -173,6 +193,7 @@ pub trait VoiceOs: Send + Sync {
     fn set_brightness(&self, level: u8) -> bool;
     fn lock_screen(&self) -> bool;
     fn sleep_now(&self) -> bool;
+    fn screen_off(&self) -> bool;
     /// 저장한 폴더 이름.
     fn screenshot(&self) -> Option<String>;
     fn power_off(&self, restart: bool, delay_s: u32) -> bool;
@@ -182,6 +203,16 @@ pub trait VoiceOs: Send + Sync {
     fn clock(&self) -> Option<(u8, u8)>;
     /// (연결 이름, 인터넷이 되나). 연결이 없으면 `None`.
     fn network(&self) -> Option<(String, bool)>;
+    /// 계산하는 부품을 얼마나 쓰나(%).
+    fn cpu(&self) -> Option<u8>;
+    /// (쓰는 바이트, 전체 바이트).
+    fn memory(&self) -> Option<(u64, u64)>;
+    /// 윈도가 깔린 디스크: (이름, 남은 바이트, 전체 바이트).
+    fn disk(&self) -> Option<(String, u64, u64)>;
+    fn uptime_s(&self) -> Option<u64>;
+    fn os_name(&self) -> Option<String>;
+    /// 집 안 주소. 짝지은 폰에만 답하고 기록하지 않는다.
+    fn local_ip(&self) -> Option<String>;
 }
 
 // ───────────────────────── 검사 ─────────────────────────
@@ -255,6 +286,27 @@ pub enum Op {
     Time,
     Wifi,
     Window,
+    /// (무엇을, 몇 분 뒤).
+    Timer(Later, u32),
+    TimerCancel,
+    ScreenOff,
+    /// (번역할 말, 글).
+    Translate(&'static str, String),
+    /// (앞으로, 초).
+    SeekBy(bool, u32),
+    /// 재생 속도(%).
+    SpeedSet(u32),
+    /// (위로, 줄).
+    ScrollLines(bool, u32),
+    /// (위로, 화면).
+    ScrollPages(bool, u32),
+    ZoomSet(u32),
+    Ask(Ask),
+    Settings(String),
+    MouseMove(i32, i32),
+    /// (가로 칸, 세로 칸).
+    MouseCell(u32, u32),
+    Hotkey(String, u32),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -314,9 +366,9 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey ";
 /// 숫자(n)를 받는 op.
-const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright ";
+const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey ";
 
 /// 폰(`VoiceMessages.kt`)과 같은 규칙: 모르는 칸, 그 op가 쓰지 않는 글·숫자도 거절한다.
 fn parse_step(v: &Value) -> Option<Op> {
@@ -361,6 +413,18 @@ fn parse_step(v: &Value) -> Option<Op> {
             .flatten()
     };
     let times = || num(1, 20, Some(1));
+    // 두 낱말 가운데 앞의 것인가.
+    let way = |yes: &str, no: &str| match s? {
+        x if x == yes => Some(true),
+        x if x == no => Some(false),
+        _ => None,
+    };
+    // 설정 화면·단축키 이름의 모양(있는 이름인지는 할 때 본다).
+    let name = || {
+        let x = s?;
+        let fine = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+-".contains(&b);
+        ((1..=48).contains(&x.len()) && x.bytes().all(fine)).then(|| x.to_string())
+    };
     // 올리기·내리기에 숫자가 없으면 10씩.
     let amount = |set: bool| num(0, 100, (!set).then_some(10)).and_then(|x| u8::try_from(x).ok());
     Some(match op {
@@ -520,8 +584,47 @@ fn parse_step(v: &Value) -> Option<Op> {
             "time" => Op::Time,
             "wifi" => Op::Wifi,
             "window" => Op::Window,
+            "cpu" => Op::Ask(Ask::Cpu),
+            "ram" => Op::Ask(Ask::Ram),
+            "disk" => Op::Ask(Ask::Disk),
+            "uptime" => Op::Ask(Ask::Uptime),
+            "os" => Op::Ask(Ask::Os),
+            "ip" => Op::Ask(Ask::Ip),
+            "timer" => Op::Ask(Ask::Timer),
             _ => return None,
         },
+        "timer" => Op::Timer(Later::named(s?)?, num(1, 1_440, None)?),
+        "timer_cancel" => Op::TimerCancel,
+        "screen_off" => Op::ScreenOff,
+        "translate" => {
+            let (to, t) = s?.split_once('\n')?;
+            Op::Translate(more::LANGS.iter().find(|x| **x == to)?, line(t)?)
+        }
+        "seek" => Op::SeekBy(way("forward", "back")?, num(1, 1_800, None)?),
+        "speed_set" => Op::SpeedSet(num(1, 1_600, None)?),
+        "scroll_lines" => Op::ScrollLines(way("up", "down")?, num(1, 100, None)?),
+        "scroll_pages" => Op::ScrollPages(way("up", "down")?, num(1, 20, None)?),
+        "zoom_set" => Op::ZoomSet(num(10, 500, None)?),
+        "settings" => Op::Settings(name()?),
+        "mouse_move" => {
+            let k = i32::try_from(num(1, 2_000, Some(100))?).ok()?;
+            match s? {
+                "left" => Op::MouseMove(-k, 0),
+                "right" => Op::MouseMove(k, 0),
+                "up" => Op::MouseMove(0, -k),
+                "down" => Op::MouseMove(0, k),
+                _ => return None,
+            }
+        }
+        "mouse_cell" => {
+            let (c, r) = more::cell(s?)?;
+            Op::MouseCell(c, r)
+        }
+        "win_mon" => Op::WinArrange(
+            Arrange::Monitor(u8::try_from(num(1, 9, None)?).ok()?),
+            maybe()?,
+        ),
+        "hotkey" => Op::Hotkey(name()?, times()?),
         _ => return None,
     })
 }
@@ -574,6 +677,7 @@ struct Inner {
     /// 그 폰과 이어져 있나.
     linked: Linked,
     stuck: Duration,
+    timers: Arc<Timers>,
 }
 
 pub type Linked = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -753,17 +857,19 @@ impl VoiceService {
         enabled: bool,
         linked: Linked,
     ) -> Arc<VoiceService> {
-        Self::with_stuck(os, sink, enabled, linked, STUCK)
+        Self::with_times(os, sink, enabled, linked, STUCK, Duration::from_secs(60))
     }
 
-    fn with_stuck(
+    fn with_times(
         os: Arc<dyn VoiceOs>,
         sink: Arc<dyn Sink>,
         enabled: bool,
         linked: Linked,
         stuck: Duration,
+        minute: Duration,
     ) -> Arc<VoiceService> {
         let inner = Arc::new(Inner {
+            timers: Timers::new(os.clone(), minute),
             os,
             sink,
             enabled: AtomicBool::new(enabled),
@@ -783,11 +889,11 @@ impl VoiceService {
         self.inner.os.supported()
     }
 
-    /// 끄면 하던 것과 예약된 끄기도 멈춘다. 껐다 켰는데 아직도 안 끝난 일이 있으면 실행 스레드를 새로 바꾼다.
+    /// 끄면 하던 것과 예약도 멈춘다. 껐다 켰는데 아직도 안 끝난 일이 있으면 실행 스레드를 새로 바꾼다.
     pub fn set_enabled(&self, on: bool) {
         self.inner.enabled.store(on, Ordering::SeqCst);
         if !on {
-            self.stop();
+            self.stop_all();
             return;
         }
         let left = lock(&self.inner.st)
@@ -808,6 +914,26 @@ impl VoiceService {
             .map(|r| r.cancel.store(true, Ordering::SeqCst))
             .is_some();
         self.inner.abort_power(None) | running
+    }
+
+    /// 예약까지 모두 멈춘다(허용을 끌 때·앱을 끝낼 때).
+    pub fn stop_all(&self) -> bool {
+        self.inner.timers.cancel() | self.stop()
+    }
+
+    /// 걸어 둔 예약(노트북 화면의 알림 창이 묻는다).
+    pub fn timer(&self) -> Option<TimerView> {
+        self.inner.timers.view()
+    }
+
+    /// 노트북 화면에서 예약을 없앤다.
+    pub fn cancel_timer(&self) -> bool {
+        self.inner.timers.cancel()
+    }
+
+    /// 예약이 생기고 없어질 때 부를 것(한 번만 정한다).
+    pub fn on_timer(&self, f: Notice) {
+        let _ = self.inner.timers.notice.set(f);
     }
 
     pub fn busy(&self) -> bool {
@@ -844,7 +970,7 @@ impl VoiceService {
             Err(id) => say(&id, "bad", "알아들을 수 없는 명령이에요."),
             Ok(Req::Cancel { id }) => {
                 let running = lock(&me.st).running.as_ref().map(|r| r.id.clone());
-                let did = self.stop();
+                let did = self.stop() | me.timers.cancel_last();
                 // 하던 명령의 취소 답은 실행 스레드가 보낸다. 같은 번호면 두 번 보내지 않는다.
                 if running.as_ref() != Some(&id) {
                     say(
@@ -852,6 +978,8 @@ impl VoiceService {
                         "cancelled",
                         if did {
                             "멈췄어요."
+                        } else if me.timers.view().is_some() {
+                            "하던 것은 없어요. 걸어 둔 예약을 없애려면 '예약 취소'라고 말해 주세요."
                         } else {
                             "멈출 것이 없어요."
                         },
@@ -983,6 +1111,7 @@ struct Ctx<'a> {
     last: bool,
     power: bool,
     sleep_after: bool,
+    timers: Arc<Timers>,
 }
 
 /// 우리가 한 일로 앞 창이 바뀌어도 되는 만큼.
@@ -995,11 +1124,28 @@ enum Moved {
     Click,
 }
 
+/// `open`이 열 사이트. 덧붙인 사이트는 같은 이름의 프로그램이 없을 때만.
+fn site_to_open(os: &dyn VoiceOs, s: &str) -> Option<&'static Site> {
+    if let Some(x) = words::site_named(s) {
+        return Some(x);
+    }
+    let site = words::more_site(s).filter(|_| words::place_named(s).is_none())?;
+    let names = words::also_known(s);
+    // "Microsoft Teams (work or school)"처럼 뒤에 말이 더 붙은 이름도 그 프로그램이다.
+    let app = |a: &App| {
+        let have = words::norm(&a.name);
+        names
+            .iter()
+            .any(|n| have == *n || (n.chars().count() >= 5 && have.starts_with(n.as_str())))
+    };
+    (!os.apps().iter().any(app)).then_some(site)
+}
+
 /// 주소를 새 탭에 여는 단계인가("새 탭 열고 유튜브 열어"에서 빈 탭을 남기지 않게).
-fn opens_tab(op: Option<&Op>) -> bool {
+fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
     match op {
-        Some(Op::Open(s)) => words::site_named(s).is_some(),
-        Some(Op::Url(_) | Op::Search(_) | Op::SearchOn(..)) => true,
+        Some(Op::Open(s)) => site_to_open(os, s).is_some(),
+        Some(Op::Url(_) | Op::Search(_) | Op::SearchOn(..) | Op::Translate(..)) => true,
         _ => false,
     }
 }
@@ -1023,6 +1169,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         last: false,
         power: false,
         sleep_after: false,
+        timers: me.timers.clone(),
     };
     let mut end = ("done", String::new(), Vec::new());
     let mut at = job.steps.len() - 1;
@@ -1034,18 +1181,26 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         if let Some(h) = &mut cx.here {
             h.1 &= matches!(
                 op,
-                Op::Open(_) | Op::Url(_) | Op::Search(_) | Op::SearchOn(..) | Op::TabNew(1)
+                Op::Open(_)
+                    | Op::Url(_)
+                    | Op::Search(_)
+                    | Op::SearchOn(..)
+                    | Op::Translate(..)
+                    | Op::TabNew(1)
             );
         }
         let r = match (op, job.steps.get(i + 1)) {
             _ if !me.enabled.load(Ordering::SeqCst) => Err(Stop::Cancelled),
             // "유튜브 열고 고양이 검색"은 첫 화면을 거치지 않고 결과 화면을 바로 연다.
-            (Op::Open(s), Some(Op::Search(_))) if words::site_named(s).is_some() => {
-                cx.site = words::site_named(s);
+            (Op::Open(s), Some(Op::Search(_)))
+                if words::site_named(s).is_some()
+                    || site_to_open(os, s).is_some_and(|x| x.search.is_some()) =>
+            {
+                cx.site = site_to_open(os, s);
                 cx.check().map(|()| String::new())
             }
             // 주소는 늘 새 탭에 열리므로 빈 탭을 따로 만들지 않는다.
-            (Op::TabNew(n), next) if opens_tab(next) => {
+            (Op::TabNew(n), next) if opens_tab(os, next) => {
                 if matches!(next, Some(Op::Search(_))) {
                     cx.site = Some(&words::SITES[0]); // 새 탭에서 하는 검색은 보던 사이트와 상관없다
                 }
@@ -1054,6 +1209,8 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
                     n => cx.step(&Op::TabNew(n - 1)),
                 })
             }
+            // 예약을 보고 없애는 것은 화면이 잠겨 있어도 된다.
+            (Op::TimerCancel | Op::Ask(Ask::Timer), _) => cx.step(op),
             _ => cx.check().and_then(|()| cx.step(op)),
         };
         if std::mem::take(&mut cx.power) {
@@ -1661,7 +1818,10 @@ impl Ctx<'_> {
                 self.search(site, q)
             }
             Op::SearchOn(s, q) => {
-                match words::site_named(s).or_else(|| words::site_like(s)) {
+                match words::site_named(s)
+                    .or_else(|| words::more_site(s).filter(|x| x.search.is_some()))
+                    .or_else(|| words::site_like(s))
+                {
                     Some(site) => self.search(Some(site), q),
                     // 모르는 곳이면 그 이름과 함께 구글에서 찾는다.
                     None => self.search(None, &format!("{s} {q}")),
@@ -1767,8 +1927,18 @@ impl Ctx<'_> {
                 self.shut(&w, "창을 닫았어요.")
             }
             Op::WinArrange(how, s) => {
-                if *how == Arrange::OtherMonitor && self.os.monitor_count() < 2 {
-                    return fail("연결된 화면이 하나뿐이에요.");
+                let screens = self.os.monitor_count();
+                match how {
+                    Arrange::OtherMonitor if screens < 2 => {
+                        return fail("연결된 화면이 하나뿐이에요.")
+                    }
+                    Arrange::Monitor(n) if usize::from(*n) > screens => {
+                        return Err(Stop::Fail(
+                            format!("연결된 화면은 {screens}개예요."),
+                            Vec::new(),
+                        ))
+                    }
+                    _ => {}
                 }
                 let w = self.window(s.as_deref())?;
                 if *how == Arrange::Min && self.target.as_ref().is_some_and(|t| same(t, &w)) {
@@ -1780,6 +1950,10 @@ impl Ctx<'_> {
                     Arrange::Left => ("창을 왼쪽에 놓았어요.", "창을 왼쪽으로 보냈어요."),
                     Arrange::Right => ("창을 오른쪽에 놓았어요.", "창을 오른쪽으로 보냈어요."),
                     Arrange::OtherMonitor => ("다른 화면으로 옮겼어요.", "다른 화면으로 보냈어요."),
+                    Arrange::Monitor(_) => (
+                        "왼쪽부터 세어 그 번호의 화면으로 옮겼어요.",
+                        "그 화면으로 보냈어요.",
+                    ),
                 };
                 self.acted(
                     self.os.arrange(w.id, *how),
@@ -1983,6 +2157,26 @@ impl Ctx<'_> {
                 Some(w) => Ok(format!("앞 창은 {}이에요.", short(&w.title))),
                 None => ok(NO_FRONT),
             },
+            Op::Timer(what, n) => self.timer(*what, *n),
+            Op::TimerCancel => self.timer_cancel(),
+            Op::ScreenOff => {
+                if self.os.screen_off() {
+                    ok("화면을 꺼 달라고 보냈어요.")
+                } else {
+                    fail("화면을 끄지 못했어요.")
+                }
+            }
+            Op::Translate(to, t) => self.translate(to, t),
+            Op::SeekBy(fwd, n) => self.seek_by(*fwd, *n),
+            Op::SpeedSet(p) => self.speed_set(*p),
+            Op::ScrollLines(up, n) => self.scroll_lines(*up, *n),
+            Op::ScrollPages(up, n) => self.scroll_pages(*up, *n),
+            Op::ZoomSet(p) => self.zoom_set(*p),
+            Op::Ask(what) => self.ask_pc(*what),
+            Op::Settings(p) => self.settings(p),
+            Op::MouseMove(dx, dy) => self.mouse_move(*dx, *dy),
+            Op::MouseCell(c, r) => self.mouse_cell(*c, *r),
+            Op::Hotkey(k, n) => self.hotkey(k, *n),
         }
     }
 
@@ -2008,15 +2202,15 @@ impl Ctx<'_> {
                     if p.starts_with("shell:") {
                         w.exe == "explorer.exe"
                     } else {
-                        matches!(
-                            w.exe.as_str(),
-                            "systemsettings.exe" | "applicationframehost.exe"
-                        )
+                        more::is_settings(&w.exe)
                     }
                 },
                 "열었어요.",
                 "열어 달라고 보냈어요.",
             );
+        }
+        if let Some(site) = site_to_open(self.os, s) {
+            return self.open_site(site);
         }
         let apps = self.os.apps();
         let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();

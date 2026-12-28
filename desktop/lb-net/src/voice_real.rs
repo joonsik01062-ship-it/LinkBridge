@@ -153,12 +153,27 @@ impl VoiceOs for RealOs {
             return Acted::Failed;
         };
         let m = mons[i].work;
+        // 화면 번호는 왼쪽부터(같으면 위부터) 센다.
+        let mut order: Vec<usize> = (0..mons.len()).collect();
+        order.sort_by_key(|k| (mons[*k].work.left, mons[*k].work.top));
+        let next = match how {
+            Arrange::Monitor(n) => {
+                let Some(k) = usize::from(n).checked_sub(1).and_then(|k| order.get(k)) else {
+                    return Acted::Failed;
+                };
+                if *k == i {
+                    return Acted::Done;
+                }
+                *k
+            }
+            _ => (i + 1) % mons.len(),
+        };
         let mid = (m.left + m.right) / 2;
         match how {
             Arrange::Left => ok(lb_os::place_window(id, Rect { right: mid, ..m })),
             Arrange::Right => ok(lb_os::place_window(id, Rect { left: mid, ..m })),
             _ => {
-                let to = mons[(i + 1) % mons.len()].work;
+                let to = mons[next].work;
                 let big = p.show_cmd == SHOW_MAXIMIZED;
                 let from = if big { p.normal } else { r };
                 ok(lb_os::place_window(id, moved(from, m, to)) && (!big || maximize(id)))
@@ -261,6 +276,22 @@ impl VoiceOs for RealOs {
         os::wheel_on(id, notches)
     }
 
+    fn wheel_lines(&self, id: u64, lines: i32) -> bool {
+        os::wheel_lines(Some(id), lines)
+    }
+    fn cursor_at(&self) -> Option<(i32, i32)> {
+        os::cursor_at()
+    }
+    fn cursor_to(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        os::cursor_to(x, y)
+    }
+    fn main_screen(&self) -> Option<(i32, i32)> {
+        os::main_screen()
+    }
+
+    fn media_seek(&self, delta_s: i32) -> Acted {
+        os::media_seek(delta_s)
+    }
     fn media(&self, m: Media) -> Acted {
         match m {
             Media::Play => match os::media_playing(true) {
@@ -292,6 +323,9 @@ impl VoiceOs for RealOs {
     }
     fn sleep_now(&self) -> bool {
         os::sleep_now()
+    }
+    fn screen_off(&self) -> bool {
+        os::screen_off()
     }
     /// 사진 폴더의 Screenshots에 png로 저장한다(윈도의 화면 캡처와 같은 곳).
     fn screenshot(&self) -> Option<String> {
@@ -325,6 +359,29 @@ impl VoiceOs for RealOs {
     }
     fn network(&self) -> Option<(String, bool)> {
         os::network()
+    }
+    fn cpu(&self) -> Option<u8> {
+        let a = lb_os::cpu_times()?;
+        self.sleep(500);
+        let b = lb_os::cpu_times()?;
+        let all = b.total.checked_sub(a.total).filter(|t| *t > 0)?;
+        let idle = b.idle.saturating_sub(a.idle).min(all);
+        u8::try_from((all - idle) * 100 / all).ok()
+    }
+    fn memory(&self) -> Option<(u64, u64)> {
+        os::memory()
+    }
+    fn disk(&self) -> Option<(String, u64, u64)> {
+        os::system_disk()
+    }
+    fn uptime_s(&self) -> Option<u64> {
+        os::uptime_s()
+    }
+    fn os_name(&self) -> Option<String> {
+        os::os_name()
+    }
+    fn local_ip(&self) -> Option<String> {
+        crate::pair::detect_local_ip().map(|ip| ip.to_string())
     }
 }
 

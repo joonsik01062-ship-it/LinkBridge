@@ -154,6 +154,18 @@ impl VoiceOs for Runner {
         open_place(t: &'static str) -> bool;
         focus_window(id: u64) -> bool;
         admin_window(id: u64) -> bool;
+        wheel_lines(id: u64, n: i32) -> bool;
+        cursor_at() -> Option<(i32, i32)>;
+        cursor_to(x: i32, y: i32) -> Option<(i32, i32)>;
+        main_screen() -> Option<(i32, i32)>;
+        media_seek(d: i32) -> Acted;
+        screen_off() -> bool;
+        cpu() -> Option<u8>;
+        memory() -> Option<(u64, u64)>;
+        disk() -> Option<(String, u64, u64)>;
+        uptime_s() -> Option<u64>;
+        os_name() -> Option<String>;
+        local_ip() -> Option<String>;
         arrange(id: u64, how: Arrange) -> Acted;
         monitor_count() -> usize;
         show_desktop() -> bool;
@@ -344,6 +356,10 @@ const PAGE: &str = "<!doctype html><meta charset=utf-8><title>LBVOICE</title>\
 <button onclick=\"document.title='LBPRESSED'\">LBBUTTON</button>\
 <input type=password aria-label=LBSECRET><input type=text aria-label=LBTEXT>";
 
+const LONG: &str = "<!doctype html><meta charset=utf-8><title>LBLONG</title>\
+<body style='height:90000px'><script>setInterval(()=>{document.title=\
+'LBLONG y='+Math.round(scrollY)+' z='+Math.round(devicePixelRatio*100)},100)</script>";
+
 /// 이 컴퓨터 안에서만 보이는 작은 페이지. `/2`의 제목은 LBPAGE2. 받은 횟수를 센다.
 fn serve() -> std::io::Result<(u16, Arc<AtomicU32>)> {
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -360,6 +376,7 @@ fn serve() -> std::io::Result<(u16, Arc<AtomicU32>)> {
             let page = match path.as_str() {
                 "/" => PAGE.to_string(),
                 "/2" | "/3" => PAGE.replace("LBVOICE", &format!("LBPAGE{}", &path[1..])),
+                "/long" => LONG.to_string(),
                 _ => String::new(),
             };
             if !page.is_empty() {
@@ -661,6 +678,14 @@ fn voice_live_right_window_only() {
     let (_b, b) = show(&os, &exe, "LBTHIEF");
     let (_a, a) = show(&os, &exe, "LBMINE");
 
+    // 끼어드는 창이 없으면 적힌다(이것이 되어야 아래의 '안 적기'가 뜻이 있다).
+    println!("LIVE 시험 창의 글자 칸: {:?}", os.focus());
+    let st = me.say(json!([{"op": "type", "s": "시작"}]));
+    let wrote = until(3_000, || Some(read(&a)).filter(|t| t.contains("시작")));
+    if st.0 != "done" || wrote.is_none() {
+        skip("시험 창의 글자 칸에 적지 못해서, 끼어들기 시험은 '안 적는다'만 본 것이다");
+    }
+
     // 창을 부른 뒤 적기 바로 전에 다른 창이 앞을 가로챈다.
     *me.thief.lock().unwrap() = Some(b.id);
     let st = me.say(json!([{"op": "win_go", "s": "LBMINE"}, {"op": "type", "s": "첫 줄 abc"}]));
@@ -835,6 +860,8 @@ fn voice_live_youtube() {
     ] {
         all.push(me.say(json!([{"op": op, "s": s}])).0);
     }
+    all.push(me.say(json!([{"op": "speed_set", "n": 150}])).0);
+    all.push(me.say(json!([{"op": "seek", "s": "forward", "n": 5}])).0);
     shut(&os, w.id);
     if all.iter().any(|s| s != "done") {
         skip(&format!("유튜브 단축키를 다 보내지는 못했다 {all:?}"));
@@ -904,4 +931,183 @@ fn voice_live_system() {
     assert!(set, "소리 크기를 바꾸지 못했다");
     assert!(now.is_some_and(|(x, _)| x.abs_diff(want) <= 1), "{now:?}");
     println!("LIVE 소리 크기 바꾸고 되돌리기: 됨");
+}
+
+/// 예약: 걸고 묻고 없앤다. 화면 끄기만 진짜로 1분을 기다려 본다(끄기·잠자기·잠금은 러너를 멈추게 해서 못 한다).
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_timer() {
+    let _limit = limit("voice_live_timer");
+    let Some(_os) = desk() else { return };
+    let me = Phone::new();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    me.svc
+        .on_timer(Box::new(move |on| s.lock().unwrap().push(on)));
+    let st = me.say(json!([{"op": "timer", "s": "shutdown", "n": 30}]));
+    assert!(st.0 == "done" && st.2.contains("30분 뒤에"), "{st:?}");
+    let st = me.say(json!([{"op": "info", "s": "timer"}]));
+    assert!(st.2.contains("노트북이 꺼져요"), "{st:?}");
+    let st = me.say(json!([{"op": "timer_cancel"}]));
+    assert!(
+        st.2.contains("없앴어요") && me.svc.timer().is_none(),
+        "{st:?}"
+    );
+    me.say(json!([{"op": "timer", "s": "screen", "n": 1}]));
+    let end = until(65_000, || me.svc.timer().is_none().then_some(()));
+    assert!(end.is_some(), "1분 뒤 예약이 끝나지 않았다");
+    assert_eq!(*seen.lock().unwrap(), [true, false, true, false]);
+    println!("LIVE 예약 걸기·묻기·없애기·1분 뒤 화면 끄기 보내기: 됨");
+}
+
+/// 컴퓨터 사정·설정 화면·마우스 옮기기·윈도우 단축키.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_new_ops() {
+    let _limit = limit("voice_live_new_ops");
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    let mut bad: Vec<&str> = Vec::new();
+    let mut must = |ok: bool, what: &'static str| {
+        println!("LIVE {what}: {}", if ok { "됨" } else { "안 됨" });
+        if !ok {
+            bad.push(what);
+        }
+    };
+    for s in ["cpu", "ram", "disk", "uptime", "os", "ip"] {
+        let st = me.say(json!([{"op": "info", "s": s}]));
+        must(st.0 == "done", "컴퓨터 사정 읽기");
+    }
+
+    let dir = temp("lbnew");
+    let Some(exe) = window_exe(&dir) else {
+        return skip("시험 창을 만들지 못했다");
+    };
+    let (_w, _) = show(&os, &exe, "LBNEW");
+    must(
+        lb_os::grab::warp_cursor(300, 300) && os.cursor_at() == Some((300, 300)),
+        "마우스 자리 읽기",
+    );
+    let st = me.say(json!([{"op": "mouse_move", "s": "right", "n": 50}]));
+    must(
+        st.0 == "done" && os.cursor_at() == Some((350, 300)),
+        "마우스 옮기기",
+    );
+    let st = me.say(json!([{"op": "mouse_cell", "s": "20,13"}]));
+    let mid = os
+        .main_screen()
+        .zip(os.cursor_at())
+        .is_some_and(|(s, c)| c.0.abs_diff(s.0 * 39 / 80) <= 1 && c.1.abs_diff(s.1 / 2) <= 1);
+    must(st.0 == "done" && mid, "마우스를 칸으로 옮기기");
+
+    drop(_w);
+    let st = me.say(
+        json!([{"op": "open", "s": "메모장"}, {"op": "type", "s": "abc def"},
+        {"op": "hotkey", "s": "ctrl+left"}, {"op": "type", "s": "X"}]),
+    );
+    if let Some(n) = os.front().filter(|f| f.exe == "notepad.exe") {
+        let text = until(3_000, || {
+            lb_os::voice_os::ui_text(n.id).filter(|t| t.contains("abc Xdef"))
+        });
+        must(
+            st.0 == "done" && text.is_some(),
+            "단축키로 낱말 앞으로 가기",
+        );
+        os.chord(&[CTRL, u16::from(b'A')]);
+        os.chord(&[0x08]);
+        std::thread::sleep(Duration::from_millis(300));
+        shut(&os, n.id);
+    } else {
+        skip("메모장이 앞에 없다");
+    }
+    let (_w, _) = show(&os, &exe, "LBNEW2");
+    let st = me.say(json!([{"op": "hotkey", "s": "win+r"}]));
+    must(st.0 == "fail", "실행 창 단축키 거절");
+    let st = me.say(json!([{"op": "win_mon", "n": 9}]));
+    must(st.0 == "fail", "없는 화면 번호 거절");
+    let st = me.say(json!([{"op": "win_mon", "n": 1}]));
+    must(st.0 == "done", "첫째 화면으로");
+
+    let st = me.say(json!([{"op": "settings", "s": "about"}]));
+    let page = until(10_000, || {
+        os.front().filter(|f| {
+            matches!(
+                f.exe.as_str(),
+                "systemsettings.exe" | "applicationframehost.exe"
+            )
+        })
+    });
+    println!("LIVE 설정 화면: {page:?}");
+    must(st.0 == "done", "설정 화면 열기");
+    if let Some(p) = page {
+        shut(&os, p.id);
+    } else {
+        skip("설정 화면이 앞에 뜨지 않았다");
+    }
+    assert!(bad.is_empty(), "안 된 것: {bad:?}");
+}
+
+/// 브라우저에서: 줄·화면 넘기기, 몇 %로 맞추기, 번역 화면. 페이지가 제 크기와 자리를 제목에 적는다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_exact_page() {
+    let _limit = limit("voice_live_exact_page");
+    let Some(os) = desk() else { return };
+    let (port, _) = serve().expect("시험 페이지");
+    let me = Phone::new();
+    let st = me.say(json!([{"op": "url", "s": format!("http://127.0.0.1:{port}/long")}]));
+    let Some(w) = titled(&os, "LBLONG", 25_000).filter(|_| st.0 == "done") else {
+        return skip("시험 페이지가 뜨지 않았다");
+    };
+    // "LBLONG y=120 z=100": 넘긴 자리와 크기(%).
+    let read = |k: &str| {
+        let all = os.windows();
+        let t = &all.iter().find(|x| x.id == w.id)?.title;
+        let v = t.split(k).nth(1)?;
+        v.split(|c: char| !c.is_ascii_digit())
+            .next()?
+            .parse::<u32>()
+            .ok()
+    };
+    let mut bad: Vec<&str> = Vec::new();
+    let mut must = |ok: bool, what: &'static str| {
+        println!(
+            "LIVE {what}: {} (자리 {:?}, 크기 {:?})",
+            if ok { "됨" } else { "안 됨" },
+            read("y="),
+            read("z=")
+        );
+        if !ok {
+            bad.push(what);
+        }
+    };
+    let base = read("z=").unwrap_or(100);
+    me.say(json!([{"op": "scroll_lines", "s": "down", "n": 6}]));
+    let some = until(4_000, || read("y=").filter(|y| *y > 0));
+    must(some.is_some(), "줄 단위로 넘기기");
+    std::thread::sleep(Duration::from_millis(700));
+    let y = read("y=").unwrap_or(0);
+    me.say(json!([{"op": "scroll_pages", "s": "down", "n": 2}]));
+    must(
+        until(4_000, || read("y=").filter(|n| *n > y + 400)).is_some(),
+        "화면 단위로 넘기기",
+    );
+    for n in [150u32, 67, 100] {
+        me.say(json!([{"op": "zoom_set", "n": n}]));
+        let near = |z: &u32| z.abs_diff(base * n / 100) <= 3;
+        must(
+            until(4_000, || read("z=").filter(near)).is_some(),
+            "몇 %로 맞추기",
+        );
+    }
+    let st = me.say(json!([{"op": "translate", "s": "en\n안녕하세요 & 반가워요"}]));
+    let seen = until(8_000, || {
+        let f = os.front().filter(|f| os.is_browser(&f.exe))?;
+        os.address(f.id)
+            .filter(|a| a.contains("translate.google.") && a.contains("tl=en"))
+    });
+    println!("LIVE 번역 화면 주소: {seen:?}");
+    must(st.0 == "done" && seen.is_some(), "번역 화면 열기");
+    shut(&os, w.id);
+    assert!(bad.is_empty(), "안 된 것: {bad:?}");
 }
