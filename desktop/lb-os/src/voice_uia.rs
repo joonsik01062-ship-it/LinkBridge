@@ -1,6 +1,6 @@
 //! 말로 조작: 화면의 탭·단추·링크를 UI Automation으로 읽고 누른다(Windows).
 //! 한 번 묻는 시간에 한도를 두고(연결 1초, 답 1.5초), 필요한 속성만 한꺼번에 받아 온다. 읽은 글은 기록하지 않는다.
-use crate::voice_os::{Acted, UiFocus, UiItem, UiRole};
+use crate::voice_os::{place_of, Acted, UiFocus, UiItem, UiPlace, UiRole};
 use crate::Rect;
 use std::cell::RefCell;
 use windows::core::{Interface, VARIANT};
@@ -50,19 +50,28 @@ fn rect(r: RECT) -> Rect {
     }
 }
 
+/// 답이 없는 프로그램 앞에서 오래 멈추지 않는 UI Automation(연결 1초, 답 1.5초).
+///
+/// # Safety
+/// 이 스레드의 COM이 열려 있어야 한다.
+pub(crate) unsafe fn automation() -> Option<IUIAutomation> {
+    let auto: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
+        .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
+        .ok()?;
+    if let Ok(a) = auto.cast::<IUIAutomation2>() {
+        let _ = a.SetConnectionTimeout(1_000);
+        let _ = a.SetTransactionTimeout(1_500);
+        let _ = a.SetAutoSetFocus(false);
+    }
+    Some(auto)
+}
+
 impl Uia {
     fn new() -> Option<Uia> {
         // SAFETY: 이 스레드의 COM을 열어 둔 채로 둔다(이 객체가 스레드와 함께 살아서 먼저 닫지 않는다). 나머지는 형이 있는 COM 호출이다.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let auto: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
-                .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
-                .ok()?;
-            if let Ok(a) = auto.cast::<IUIAutomation2>() {
-                let _ = a.SetConnectionTimeout(1_000);
-                let _ = a.SetTransactionTimeout(1_500);
-                let _ = a.SetAutoSetFocus(false);
-            }
+            let auto = automation()?;
             Some(Uia {
                 auto,
                 last: Vec::new(),
@@ -128,9 +137,6 @@ impl Uia {
                 .ok()?;
             for i in 0..all.Length().ok()?.min(MAX_ITEMS) {
                 let Ok(e) = all.GetElement(i) else { continue };
-                if !e.CachedIsEnabled().is_ok_and(|b| b.as_bool()) {
-                    continue;
-                }
                 let name = e.CachedName().map(|b| b.to_string()).unwrap_or_default();
                 let r = e.CachedBoundingRectangle().map(rect).unwrap_or(Rect {
                     left: 0,
@@ -150,6 +156,7 @@ impl Uia {
                     name: name.chars().take(200).collect(),
                     role,
                     rect: r,
+                    enabled: e.CachedIsEnabled().is_ok_and(|b| b.as_bool()),
                     visible: r.right > r.left
                         && r.bottom > r.top
                         && !e.CachedIsOffscreen().is_ok_and(|b| b.as_bool()),
@@ -218,6 +225,43 @@ impl Uia {
                 invoke().or_else(toggle).or_else(select)
             };
             first.or_else(expand).or_else(|| self.click_center(&e))
+        }
+    }
+
+    /// 자신부터 창까지 거슬러 올라가며 (종류 이름+번호, 문서면 제목)을 모은다. 끝까지 못 가면 `None`.
+    fn up(&self, e: &IUIAutomationElement) -> Option<Vec<(String, Option<String>)>> {
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출뿐이고, 받아 온(cached) 속성만 읽는다.
+        unsafe {
+            let req = self.auto.CreateCacheRequest().ok()?;
+            for p in [
+                UIA_NamePropertyId,
+                UIA_ControlTypePropertyId,
+                UIA_ClassNamePropertyId,
+                UIA_AutomationIdPropertyId,
+            ] {
+                req.AddProperty(p).ok()?;
+            }
+            let root = self.auto.GetRootElement().ok()?;
+            let walk = self.auto.RawViewWalker().ok()?;
+            let mut now = e.BuildUpdatedCache(&req).ok()?;
+            let mut out = Vec::new();
+            for _ in 0..200 {
+                if self.auto.CompareElements(&now, &root).ok()?.as_bool() {
+                    return Some(out);
+                }
+                let text = |b: windows::core::Result<windows::core::BSTR>| {
+                    b.map(|b| b.to_string()).unwrap_or_default()
+                };
+                let tag = format!(
+                    "{} {}",
+                    text(now.CachedClassName()),
+                    text(now.CachedAutomationId())
+                );
+                let doc = now.CachedControlType().ok()? == UIA_DocumentControlTypeId;
+                out.push((tag, doc.then(|| text(now.CachedName()))));
+                now = walk.GetParentElementBuildCache(&now, &req).ok()?;
+            }
+            None
         }
     }
 
@@ -346,6 +390,32 @@ pub fn ui_focus() -> UiFocus {
         }
         x => x,
     }
+}
+
+/// 커서가 있는 곳이 어떤 곳인가.
+pub fn ui_place() -> UiPlace {
+    with(|u| {
+        // SAFETY: 형이 있는 COM 호출.
+        let (e, name) = unsafe {
+            let e = u.auto.GetFocusedElement().ok()?;
+            let name = e.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+            (e, name)
+        };
+        Some(place_of(&name, &u.up(&e)?))
+    })
+    .unwrap_or(UiPlace::Unknown)
+}
+
+/// 마지막 목록의 하나가 웹 페이지 본문 안에 있나.
+pub fn ui_in_page(key: u64) -> bool {
+    with(|u| {
+        if key >> 32 != u.gen {
+            return None;
+        }
+        let e = u.last.get(key as u32 as usize)?.clone();
+        Some(u.up(&e)?.iter().any(|x| x.1.is_some()))
+    })
+    .unwrap_or(false)
 }
 
 /// 창의 글 칸에 적힌 글(시험용).

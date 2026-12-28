@@ -2,10 +2,13 @@ use super::*;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Sent(Mutex<Vec<Value>>);
+struct Sent(Mutex<Vec<Value>>, AtomicBool);
 
 impl Sink for Sent {
     fn send_ctl(&self, d: &str, t: MsgType, m: Message) -> bool {
+        if self.1.load(Ordering::SeqCst) {
+            return false;
+        }
         assert_eq!((d, t), ("p1", MsgType::VoiceState));
         if let Message::Other(_, v) = m {
             lock(&self.0).push(v);
@@ -40,6 +43,16 @@ struct World {
     launch_ms: Option<u64>,
     press: Acted,
     refuse_focus: bool,
+    place: Place,
+    class: &'static str,
+    in_page: bool,
+    /// 글을 적기 바로 전에 이 창이 앞을 가로챈다(몇 번째 `focus` 물음 뒤에).
+    steal: Option<(u32, Win)>,
+    /// 이 이름의 단추를 누르면 이 창이 뜬다.
+    opens: Option<Win>,
+    owner: (u64, u64),
+    panic: bool,
+    linked: bool,
     log: Vec<String>,
 }
 
@@ -69,6 +82,7 @@ fn item(key: u64, name: &str, role: Role, rect: R) -> Item {
         role,
         rect,
         visible: true,
+        enabled: true,
     }
 }
 
@@ -98,6 +112,14 @@ impl Fake {
             launch_ms: Some(600),
             press: Acted::Done,
             refuse_focus: false,
+            place: Place::Page,
+            class: "",
+            in_page: true,
+            steal: None,
+            opens: None,
+            owner: (0, 0),
+            panic: false,
+            linked: true,
             log: Vec::new(),
         })))
     }
@@ -238,7 +260,23 @@ impl VoiceOs for Fake {
     }
     fn press(&self, key: u64) -> Acted {
         self.log(format!("press {key}"));
-        self.w().press
+        let mut w = self.w();
+        if let Some(n) = w.opens.take() {
+            w.wins.insert(0, n);
+        }
+        w.press
+    }
+    fn in_page(&self, _key: u64) -> bool {
+        self.w().in_page
+    }
+    fn place(&self) -> Place {
+        self.w().place
+    }
+    fn class(&self, _win: u64) -> String {
+        self.w().class.into()
+    }
+    fn belongs(&self, win: u64, parent: u64) -> bool {
+        self.w().owner == (win, parent)
     }
     fn ext_tabs(&self) -> Vec<(i64, String)> {
         self.w().ext.clone()
@@ -247,7 +285,15 @@ impl VoiceOs for Fake {
         self.log(format!("ext {id}"))
     }
     fn focus(&self) -> Focus {
-        self.w().focus
+        let mut w = self.w();
+        if let Some((n, x)) = w.steal.take() {
+            if n == 0 {
+                w.wins.insert(0, x);
+            } else {
+                w.steal = Some((n - 1, x));
+            }
+        }
+        w.focus
     }
     fn chord(&self, keys: &[u16]) -> bool {
         self.log(format!("keys {keys:x?}"))
@@ -300,6 +346,7 @@ impl VoiceOs for Fake {
         Some((15, 5))
     }
     fn network(&self) -> Option<(String, bool)> {
+        assert!(!self.w().panic, "시험용 고장");
         Some(("집".into(), true))
     }
 }
@@ -312,7 +359,15 @@ struct Rig {
 
 fn rig() -> Rig {
     let (os, out) = (Fake::new(), Arc::new(Sent::default()));
-    let svc = VoiceService::new(os.clone(), out.clone(), true);
+    let l = os.clone();
+    let linked: Linked = Box::new(move |_| l.w().linked);
+    let svc = VoiceService::with_stuck(
+        os.clone(),
+        out.clone(),
+        true,
+        linked,
+        Duration::from_secs(4),
+    );
     Rig { os, out, svc }
 }
 
@@ -767,7 +822,10 @@ fn off_bad_busy_rate_and_cancel() {
     // 한 번에 하나.
     lock(&r.svc.inner.st).running = Some(Running {
         id: "zz".into(),
+        gen: 0,
+        device: "p1".into(),
         cancel: Arc::default(),
+        beat: Instant::now(),
     });
     r.svc.handle("p1", &body("r2"));
     assert_eq!(last(&lock(&r.out.0)).0, "busy");
@@ -911,4 +969,451 @@ fn shared_examples_are_read_the_same_as_on_the_phone() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+/// 기다리면 되는지 본다(진짜 시간).
+fn soon(mut f: impl FnMut() -> bool) -> bool {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(15) {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+fn typed(log: &[String]) -> bool {
+    log.iter()
+        .any(|l| l.starts_with("type") || l.starts_with("keys"))
+}
+
+#[test]
+fn text_never_becomes_a_command() {
+    let r = rig();
+    let all = [
+        json!([{"op": "type", "s": "calc"}]),
+        json!([{"op": "key", "s": "enter"}]),
+        json!([{"op": "edit", "s": "paste"}]),
+        json!([{"op": "find", "s": "calc"}]),
+    ];
+    for exe in [
+        "explorer.exe",
+        "searchhost.exe",
+        "startmenuexperiencehost.exe",
+        "cmd.exe",
+        "python.exe",
+        "pythonw.exe",
+        "python3.12.exe",
+        "py.exe",
+        "node.exe",
+        "powershell_ise.exe",
+        "windowsterminalpreview.exe",
+        "regedit.exe",
+        "mmc.exe",
+        // 편집기인데 어디에 커서가 있는지 모를 때.
+        "code.exe",
+        "devenv.exe",
+        "idea64.exe",
+        "pycharm64.exe",
+    ] {
+        r.os.w().wins[0] = win(3, "x", exe);
+        for s in &all {
+            assert_eq!(last(&r.run(s.clone())).0, "fail", "{exe} {s}");
+        }
+    }
+    // 이름을 모르는 프로그램이라도 명령 창이면 안 된다.
+    r.os.w().wins[0] = win(3, "x", "odd.exe");
+    r.os.w().class = "ConsoleWindowClass";
+    assert_eq!(last(&r.run(all[0].clone())).2, SHELL);
+    // 편집기 안의 명령 창, 브라우저의 개발자 도구.
+    r.os.w().class = "";
+    r.os.w().place = Place::Terminal;
+    for exe in ["code.exe", "chrome.exe", "odd.exe"] {
+        r.os.w().wins[0] = win(3, "x", exe);
+        assert_eq!(last(&r.run(all[0].clone())).2, SHELL);
+        assert_eq!(last(&r.run(all[1].clone())).2, SHELL);
+    }
+    assert!(!typed(&r.os.did()));
+    // 코드 칸이 확실하면 적는다.
+    r.os.w().place = Place::Code;
+    r.os.w().wins[0] = win(3, "x", "code.exe");
+    r.run(all[0].clone());
+    assert_eq!(r.os.did(), ["type calc"]);
+}
+
+#[test]
+fn run_dialog_and_file_openers_are_not_clicked() {
+    let r = rig();
+    let names = ["확인", "열기", "setup.exe", "다운로드 폴더", "삭제"];
+    r.os.w().items = (1..)
+        .zip(names)
+        .map(|(k, n)| {
+            item(
+                k,
+                n,
+                Role::Other,
+                (0, k as i32 * 30, 50, k as i32 * 30 + 20),
+            )
+        })
+        .collect();
+    r.os.w().wins[0] = win(3, "실행", "explorer.exe");
+    let click = |n: &str| last(&r.run(json!([{"op": "click", "s": n}]))).0.to_string();
+    for n in ["열기", "setup.exe", "삭제"] {
+        assert_eq!(click(n), "fail", "{n}");
+    }
+    assert_eq!(click("다운로드 폴더"), "done");
+    r.os.w().class = "#32770";
+    assert_eq!(click("확인"), "fail");
+    let v = r.run(json!([{"op": "key", "s": "delete"}]));
+    assert_eq!(last(&v).2, "파일은 말로 지우지 않아요.");
+    assert_eq!(r.os.did(), ["press 4"]);
+    // 브라우저: 페이지 안의 링크는 되고, 받은 파일 목록에서는 안 된다.
+    r.os.w().class = "";
+    r.os.w().wins[0] = win(1, "새 탭 - Chrome", "chrome.exe");
+    r.os.w().addr = "example.com/a".into();
+    assert_eq!(click("setup.exe"), "done");
+    r.os.w().in_page = false;
+    assert_eq!(click("setup.exe"), "fail");
+    assert_eq!(click("열기"), "fail");
+    r.os.w().in_page = true;
+    r.os.w().addr = "chrome://downloads/".into();
+    assert_eq!(click("setup.exe"), "fail");
+    assert_eq!(r.os.did(), ["press 3"]);
+}
+
+#[test]
+fn file_names_and_address_text_are_judged_strictly() {
+    for n in [
+        "a.exe",
+        "설치.MSI 열기",
+        "x.bat",
+        "a.b.ps1",
+        "바로가기.lnk",
+        "s.js 1.2MB",
+    ] {
+        assert!(names_program(n), "{n}");
+    }
+    for n in [
+        "보고서.docx",
+        "example.com",
+        "exe 파일이란",
+        "a.jsp",
+        "1.5 배속",
+    ] {
+        assert!(!names_program(n), "{n}");
+    }
+    for t in [
+        "고양이",
+        "아이유 노래",
+        "https://a.com/",
+        "a.com/x?y=1",
+        "a.com:8080/x",
+        "localhost:3000",
+        "시간: 3시",
+        "1 + 1",
+    ] {
+        assert!(safe_address(t), "{t}");
+    }
+    for t in [
+        "",
+        "file:///c:/x.exe",
+        "JavaScript:alert(1)",
+        " javascript:1",
+        "javascript:1/alert(1)",
+        "data:text/html,x",
+        "c:\\x.exe",
+        "c:/x",
+        "\\\\s\\x",
+        "ms-settings:display",
+        "calculator:1",
+        "chrome://settings",
+        "view-source:https://a.com",
+        "/etc",
+        "a.b:x",
+    ] {
+        assert!(!safe_address(t), "{t}");
+    }
+}
+
+#[test]
+fn enter_in_the_address_bar_depends_on_what_is_written() {
+    let r = rig();
+    let enter = json!([{"op": "key", "s": "enter"}]);
+    r.os.w().place = Place::Bar;
+    r.os.w().addr = "javascript:alert(1)".into();
+    assert_eq!(last(&r.run(enter.clone())).0, "fail");
+    r.os.w().addr = "file:///c:/a.exe".into();
+    assert_eq!(last(&r.run(enter.clone())).0, "fail");
+    r.os.w().place = Place::Unknown;
+    assert_eq!(last(&r.run(enter.clone())).0, "fail");
+    assert!(r.os.did().is_empty());
+    r.os.w().place = Place::Bar;
+    r.os.w().addr = "고양이".into();
+    assert_eq!(last(&r.run(enter.clone())).0, "done");
+    // 페이지 안에서는 주소와 상관없다.
+    r.os.w().place = Place::Page;
+    assert_eq!(last(&r.run(enter)).0, "done");
+    assert_eq!(r.os.did(), ["keys [d]", "keys [d]"]);
+}
+
+#[test]
+fn reload_goes_only_to_browsers_and_explorer() {
+    let r = rig();
+    r.os.w().wins.insert(0, win(7, "main.py", "code.exe"));
+    r.run(json!([{"op": "reload"}]));
+    assert_eq!(r.os.did(), ["focus 1", "keys [74]"]);
+    r.os.w().wins = vec![win(7, "main.py", "code.exe")];
+    assert_eq!(last(&r.run(json!([{"op": "reload"}]))).0, "fail");
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn a_popup_never_receives_the_text() {
+    let chat = || win(77, "친구", "kakaotalk.exe");
+    let steps = json!([
+        {"op": "open", "s": "메모장"}, {"op": "type", "s": "비밀"}, {"op": "key", "s": "enter"}
+    ]);
+    // 뜨는 동안 딴 창이 먼저 앞에 나온다: 그 창을 연 창으로 여기지 않는다.
+    let r = rig();
+    let at = r.os.w().now + 1_100;
+    r.os.w().due.push((at, chat(), String::new()));
+    let v = r.run(steps.clone());
+    assert_eq!(last(&v).0, "done");
+    let log = r.os.did();
+    assert_eq!(log.last().unwrap(), "keys [d]");
+    assert_eq!(r.os.w().wins[0].exe, "notepad.exe", "{log:?}");
+    // 메모장이 끝내 안 뜨고 딴 창만 뜨면 아무것도 적지 않는다.
+    let r = rig();
+    r.os.w().launch_ms = None;
+    let at = r.os.w().now + 1_100;
+    r.os.w().due.push((at, chat(), String::new()));
+    assert_eq!(last(&r.run(steps.clone())), ("fail", 1, NOT_READY));
+    assert!(!typed(&r.os.did()));
+    // 적기 직전에 가로채면 한 번은 되가져오고, 못 가져오면 보내지 않는다.
+    for n in 0..5 {
+        let r = rig();
+        {
+            let mut w = r.os.w();
+            w.wins.insert(0, win(5, "메모", "notepad.exe"));
+            w.steal = Some((n, chat()));
+            w.refuse_focus = true;
+        }
+        let v = r.run(json!([{"op": "type", "s": "비밀"}, {"op": "key", "s": "enter"}]));
+        let w = r.os.w();
+        if w.wins[0].id == 77 {
+            assert_eq!(last(&v), ("fail", 0, MOVED), "{n}");
+            assert!(!typed(&w.log), "{n} {:?}", w.log);
+        }
+    }
+}
+
+#[test]
+fn a_hidden_target_is_pulled_back_only_once() {
+    let r = rig();
+    r.os.w().wins.insert(0, win(5, "메모", "notepad.exe"));
+    r.os.w().steal = Some((0, win(77, "친구", "kakaotalk.exe")));
+    let v = r.run(json!([{"op": "type", "s": "가"}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    assert_eq!(r.os.did(), ["focus 5", "type 가"]);
+}
+
+#[test]
+fn dialogs_of_the_same_window_are_followed_but_other_chats_are_not() {
+    for (owner, want) in [((78, 77), "done"), ((0, 0), "fail")] {
+        let r = rig();
+        {
+            let mut w = r.os.w();
+            w.wins.insert(0, win(77, "친구", "kakaotalk.exe"));
+            w.owner = owner;
+            w.refuse_focus = true;
+            w.wins.insert(0, win(78, "다른 창", "kakaotalk.exe"));
+        }
+        let mut c = None;
+        let cancel = AtomicBool::new(false);
+        let mut cx = ctx(&r.os, &cancel, &mut c);
+        cx.target = Some(win(77, "친구", "kakaotalk.exe"));
+        cx.moved = Moved::Key;
+        let got = cx.step(&Op::Type("가".into()));
+        assert_eq!(if got.is_ok() { "done" } else { "fail" }, want, "{owner:?}");
+    }
+}
+
+fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices>) -> Ctx<'a> {
+    Ctx {
+        os,
+        cancel,
+        choices,
+        target: None,
+        moved: Moved::No,
+        pulled: false,
+        site: None,
+        loading_until: 0,
+        lost: false,
+        last: true,
+        power: false,
+        sleep_after: false,
+    }
+}
+
+#[test]
+fn a_click_may_open_the_browser_but_nothing_else() {
+    for (exe, want) in [("chrome.exe", "done"), ("kakaotalk.exe", "fail")] {
+        let r = rig();
+        {
+            let mut w = r.os.w();
+            w.wins = vec![win(5, "메모", "winword.exe")];
+            w.items = vec![item(1, "링크", Role::Link, (0, 0, 50, 20))];
+            w.opens = Some(win(8, "새 창", exe));
+            w.refuse_focus = true;
+        }
+        let v = r.run(json!([{"op": "click", "s": "링크"}, {"op": "type", "s": "가"}]));
+        assert_eq!(last(&v).0, want, "{exe} {v:?}");
+    }
+}
+
+#[test]
+fn text_needs_a_text_box() {
+    let r = rig();
+    let say = json!([{"op": "type", "s": "가"}]);
+    for f in [Focus::Other, Focus::Unknown] {
+        r.os.w().focus = f;
+        assert_eq!(last(&r.run(say.clone())).2, NO_BOX);
+    }
+    assert!(r.os.did().is_empty());
+    // 글 프로그램은 칸을 알려 주지 않아도 적는다. 비밀번호 칸은 늘 안 된다.
+    r.os.w().wins[0] = win(3, "보고서", "winword.exe");
+    r.run(say.clone());
+    assert_eq!(r.os.did(), ["type 가"]);
+    r.os.w().focus = Focus::Password;
+    assert_eq!(last(&r.run(say)).0, "fail");
+    // 앞 창이 없으면 아무것도 보내지 않는다.
+    r.os.w().focus = Focus::Edit;
+    r.os.w().front_ok = false;
+    assert_eq!(
+        last(&r.run(json!([{"op": "key", "s": "enter"}]))),
+        ("fail", 0, NO_FRONT)
+    );
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn faded_and_opposite_buttons_are_not_pressed() {
+    let r = rig();
+    r.os.w().items = vec![
+        Item {
+            enabled: false,
+            ..item(1, "저장", Role::Other, (0, 0, 50, 20))
+        },
+        item(2, "저장 위치 고르기", Role::Other, (0, 30, 50, 50)),
+        item(3, "저장 안 함", Role::Other, (0, 60, 50, 80)),
+    ];
+    let v = r.run(json!([{"op": "click", "s": "저장"}]));
+    assert!(last(&v).2.contains("흐리게"), "{v:?}");
+    r.os.w().items.truncate(3);
+    r.os.w().items.drain(..2);
+    assert_eq!(
+        last(&r.run(json!([{"op": "click", "s": "저장"}]))).0,
+        "fail"
+    );
+    assert!(r.os.did().is_empty());
+    r.run(json!([{"op": "click", "s": "저장 안 함"}]));
+    assert_eq!(r.os.did(), ["press 3"]);
+}
+
+#[test]
+fn a_cold_browser_gets_more_time_and_no_blank_tab_is_left() {
+    let r = rig();
+    r.os.w().wins.clear();
+    r.os.w().launch_ms = Some(9_000);
+    let v = r.run(json!([{"op": "open", "s": "네이버"}, {"op": "key", "s": "end"}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    let r = rig();
+    r.run(json!([{"op": "tab_new"}, {"op": "open", "s": "네이버"}]));
+    assert_eq!(r.os.did(), ["url https://www.naver.com/"]);
+    r.os.w().addr = "youtube.com/".into();
+    r.run(json!([{"op": "tab_new"}, {"op": "search", "s": "a"}]));
+    assert_eq!(r.os.did(), ["url https://www.google.com/search?q=a"]);
+    // 프로그램을 여는 것이면 새 탭도 그대로 연다.
+    r.run(json!([{"op": "tab_new"}, {"op": "open", "s": "메모장"}]));
+    assert_eq!(r.os.did(), ["keys [11, 54]", "launch 메모장"]);
+}
+
+#[test]
+fn a_crash_or_a_hang_does_not_block_the_next_command() {
+    let r = rig();
+    r.os.w().panic = true;
+    let v = r.run(json!([{"op": "info", "s": "wifi"}]));
+    assert_eq!(last(&v), ("fail", 0, BROKEN));
+    r.os.w().panic = false;
+    assert_eq!(last(&r.run(json!([{"op": "info", "s": "wifi"}]))).0, "done");
+    // 답이 없는 일: 자리만 차지한 채 아무도 끝내지 않는다.
+    let hang = |cut: bool| {
+        lock(&r.svc.inner.st).running = Some(Running {
+            id: "zz".into(),
+            gen: 999,
+            device: "p1".into(),
+            cancel: Arc::new(AtomicBool::new(cut)),
+            beat: Instant::now(),
+        });
+    };
+    hang(false);
+    watch(&r.svc.inner, &r.svc.jobs);
+    assert!(soon(|| !r.svc.busy()));
+    assert!(soon(|| lock(&r.out.0)
+        .iter()
+        .any(|v| v["id"] == "zz" && v["st"] == "fail")));
+    lock(&r.out.0).clear();
+    assert_eq!(last(&r.run(json!([{"op": "info", "s": "time"}]))).0, "done");
+    // 스위치를 껐다 켜면 바로 풀린다.
+    hang(false);
+    r.svc.set_enabled(false);
+    r.svc.set_enabled(true);
+    assert!(!r.svc.busy());
+    lock(&r.out.0).clear();
+    assert_eq!(last(&r.run(json!([{"op": "info", "s": "time"}]))).0, "done");
+}
+
+#[test]
+fn losing_the_phone_cancels_and_tells_it_later() {
+    let r = rig();
+    r.run(json!([{"op": "shutdown"}]));
+    r.os.w().linked = false;
+    r.out.1.store(true, Ordering::SeqCst);
+    assert!(soon(|| r.os.w().log.contains(&"abort".to_string())));
+    r.out.1.store(false, Ordering::SeqCst);
+    assert!(lock(&r.out.0).is_empty());
+    r.os.w().linked = true;
+    assert!(soon(|| !lock(&r.out.0).is_empty()));
+    assert_eq!(last(&lock(&r.out.0)), ("cancelled", 0, CUT));
+    // 하던 일도 멈춘다.
+    r.os.did();
+    let cancel = Arc::new(AtomicBool::new(false));
+    r.os.w().linked = false;
+    lock(&r.svc.inner.st).running = Some(Running {
+        id: "zz".into(),
+        gen: 999,
+        device: "p1".into(),
+        cancel: cancel.clone(),
+        beat: Instant::now(),
+    });
+    watch(&r.svc.inner, &r.svc.jobs);
+    assert!(soon(|| cancel.load(Ordering::SeqCst)));
+}
+
+#[test]
+fn a_flood_gets_few_answers_but_cancel_still_works() {
+    let r = rig();
+    for _ in 0..500 {
+        r.svc.handle("p1", &json!({"id": "a1", "steps": "x"}));
+    }
+    assert_eq!(lock(&r.out.0).len(), FLOOD);
+    lock(&r.svc.inner.st).power = Some(Power {
+        id: "s".into(),
+        device: "p1".into(),
+        at: Instant::now(),
+    });
+    r.svc.handle("p1", &json!({"id": "c1", "cancel": true}));
+    assert_eq!(r.os.did(), ["abort"]);
+    assert_eq!(lock(&r.out.0).len(), FLOOD);
 }

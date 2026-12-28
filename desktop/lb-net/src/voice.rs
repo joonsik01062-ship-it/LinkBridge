@@ -9,12 +9,13 @@ use crate::voice_words::{self as words, Pick, Site};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 pub use lb_os::voice_os::{
-    Acted, AppEntry as App, FrontGate as Gate, UiFocus as Focus, UiRole as Role,
+    Acted, AppEntry as App, FrontGate as Gate, UiFocus as Focus, UiPlace as Place, UiRole as Role,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 pub const FEATURE: &str = "voice";
 const MAX_BODY: usize = 4096;
@@ -23,8 +24,19 @@ const MAX_TEXT: usize = 500;
 const MAX_CHOICES: usize = 5;
 /// 1초에 받는 요청 수.
 const RATE: usize = 4;
+/// 1초에 답해 주는 온갖 메시지 수. 넘으면 취소만 하고 답하지 않는다.
+const FLOOD: usize = 20;
+/// 한 단계가 이보다 오래 답이 없으면 실행 스레드를 새로 바꾼다.
+const STUCK: Duration = Duration::from_secs(40);
+/// 못 전한 마지막 답을 다시 연결될 때까지 들고 있는 시간.
+const OWED: Duration = Duration::from_secs(60);
+const WATCH: Duration = Duration::from_millis(200);
 /// 새 창·새 페이지를 기다리는 한도.
 const OPEN_WAIT_MS: u64 = 4_000;
+/// 브라우저가 하나도 안 떠 있을 때(처음 켜는 데 오래 걸린다).
+const COLD_WAIT_MS: u64 = 12_000;
+/// 글자 칸에 커서가 갈 때까지 기다리는 한도.
+const FOCUS_MS: u64 = 1_500;
 /// 단추 하나를 찾는 한도.
 const FIND_MS: u64 = 1_500;
 const POLL_MS: u64 = 100;
@@ -59,6 +71,8 @@ pub struct Item {
     /// 왼쪽·위·오른쪽·아래.
     pub rect: (i32, i32, i32, i32),
     pub visible: bool,
+    /// 흐리게 표시되어 누를 수 없으면 거짓.
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,7 +132,16 @@ pub trait VoiceOs: Send + Sync {
     fn ext_tabs(&self) -> Vec<(i64, String)>;
     fn ext_select(&self, id: i64) -> bool;
 
+    /// 그 항목이 웹 페이지 본문 안에 있나(브라우저의 다운로드 목록·도구 모음이면 거짓).
+    fn in_page(&self, key: u64) -> bool;
+
     fn focus(&self) -> Focus;
+    /// 커서가 있는 곳이 어떤 곳인가.
+    fn place(&self) -> Place;
+    /// 창의 종류 이름(윈도 클래스). 모르면 빈 글.
+    fn class(&self, win: u64) -> String;
+    /// `win`이 `parent`가 띄운 창(대화 상자)인가.
+    fn belongs(&self, win: u64, parent: u64) -> bool;
     /// 가상 키 묶음을 함께 눌렀다 뗀다. 마지막이 본 키.
     fn chord(&self, keys: &[u16]) -> bool;
     fn type_text(&self, text: &str) -> bool;
@@ -217,6 +240,9 @@ const ALT: u16 = 0x12;
 const TAB: u16 = 0x09;
 const ENTER: u16 = 0x0D;
 const V: u16 = b'V' as u16;
+const ESC: u16 = 0x1B;
+const SPACE: u16 = 0x20;
+const DELETE: u16 = 0x2E;
 
 /// 본문을 검사한다. 하나라도 이상하면 `Err`(알아볼 수 있으면 id를 담아).
 pub fn parse(v: &Value) -> Result<Req, String> {
@@ -447,20 +473,38 @@ fn parse_step(v: &Value) -> Option<Op> {
 
 struct Running {
     id: String,
+    /// 몇 번째 일인가.
+    gen: u64,
+    device: String,
     cancel: Arc<AtomicBool>,
+    /// 마지막으로 단계를 시작한 때.
+    beat: Instant,
+}
+
+/// 예약해 둔 끄기.
+struct Power {
+    id: String,
+    device: String,
+    at: Instant,
 }
 
 #[derive(Default)]
 struct State {
     running: Option<Running>,
+    gen: u64,
     recent: VecDeque<u64>,
-    /// 끄기를 예약해 두었나.
-    power: bool,
+    /// 최근 1초의 모든 메시지.
+    all: VecDeque<u64>,
+    power: Option<Power>,
+    /// (기기, 본문, 못 보낸 때).
+    owed: Option<(String, Value, Instant)>,
+    watching: bool,
 }
 
 struct Job {
     device: String,
     id: String,
+    gen: u64,
     steps: Vec<Op>,
     cancel: Arc<AtomicBool>,
 }
@@ -470,11 +514,121 @@ struct Inner {
     sink: Arc<dyn Sink>,
     enabled: AtomicBool,
     st: Mutex<State>,
+    /// 그 폰과 이어져 있나.
+    linked: Linked,
+    stuck: Duration,
 }
+
+pub type Linked = Box<dyn Fn(&str) -> bool + Send + Sync>;
+type Jobs = Arc<Mutex<mpsc::Sender<Job>>>;
 
 pub struct VoiceService {
     inner: Arc<Inner>,
-    jobs: Mutex<mpsc::Sender<Job>>,
+    jobs: Jobs,
+}
+
+/// 실행 스레드 하나. 서비스가 사라지거나 새 스레드로 바뀌면 통로가 닫혀 끝난다.
+fn worker(me: Arc<Inner>) -> mpsc::Sender<Job> {
+    let (tx, rx) = mpsc::channel::<Job>();
+    let _ = std::thread::Builder::new()
+        .name("lb-voice".into())
+        .spawn(move || {
+            let mut choices = None;
+            if me.enabled.load(Ordering::SeqCst) && me.os.supported() {
+                let _ = me.os.apps(); // 첫 명령이 늦지 않게 미리 읽어 둔다
+            }
+            while let Ok(job) = rx.recv() {
+                let run = std::panic::AssertUnwindSafe(|| run_job(&me, &job, &mut choices));
+                if std::panic::catch_unwind(run).is_err() {
+                    choices = None;
+                    if job.cancel.load(Ordering::SeqCst) {
+                        me.abort_power(Some(&job.id));
+                    }
+                    finish(&me, &job, state_body(&job.id, 0, "fail", BROKEN, &[]));
+                }
+            }
+        });
+    tx
+}
+
+/// 자리를 비우고 마지막 답을 보낸다. 이미 다른 스레드로 바뀐 일이면 조용히 끝낸다.
+fn finish(me: &Inner, job: &Job, body: Value) {
+    if me.leave(job.gen).is_some() {
+        me.send_last(&job.device, body);
+    }
+}
+
+/// 답이 없는 실행 스레드를 버리고 새로 만든다. 옛 스레드는 깨어나도 취소 표시를 보고 아무것도 하지 않는다.
+fn replace_worker(me: &Arc<Inner>, jobs: &Jobs, gen: u64) {
+    let Some(old) = me.leave(gen) else {
+        return;
+    };
+    old.cancel.store(true, Ordering::SeqCst);
+    me.abort_power(Some(&old.id));
+    *lock(jobs) = worker(me.clone());
+    me.send_last(&old.device, state_body(&old.id, 0, "fail", BROKEN, &[]));
+}
+
+/// 하는 일·예약된 끄기·못 전한 답이 있는 동안만 도는 지킴이: 연결이 끊기면 멈추고, 답이 없는 스레드는 바꾼다.
+fn watch(me: &Arc<Inner>, jobs: &Jobs) {
+    if std::mem::replace(&mut lock(&me.st).watching, true) {
+        return;
+    }
+    let (me2, jobs) = (me.clone(), jobs.clone());
+    let run = move || loop {
+        std::thread::sleep(WATCH);
+        // 연결을 묻는 동안에는 우리 자물쇠를 쥐지 않는다(서로 기다리다 멈추지 않게).
+        let (run, power, owed) = {
+            let mut st = lock(&me2.st);
+            let past = Duration::from_secs(u64::from(POWER_DELAY_S) + 5);
+            if st.power.as_ref().is_some_and(|p| p.at.elapsed() > past) {
+                st.power = None;
+            }
+            if st.owed.as_ref().is_some_and(|o| o.2.elapsed() > OWED) {
+                st.owed = None;
+            }
+            if st.running.is_none() && st.power.is_none() && st.owed.is_none() {
+                st.watching = false;
+                return;
+            }
+            (
+                st.running
+                    .as_ref()
+                    .map(|r| (r.device.clone(), r.cancel.clone(), r.beat, r.gen)),
+                st.power.as_ref().map(|p| (p.device.clone(), p.id.clone())),
+                st.owed.as_ref().map(|o| o.0.clone()),
+            )
+        };
+        let up = |d: &str| (me2.linked)(d);
+        let mut stuck = None;
+        if let Some((d, cancel, beat, gen)) = run {
+            if !up(&d) {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            stuck = (beat.elapsed() > me2.stuck).then_some(gen);
+        }
+        let gone = power.filter(|p| !up(&p.0));
+        let owed = owed
+            .filter(|d| up(d))
+            .and_then(|_| lock(&me2.st).owed.take());
+        if let Some(gen) = stuck {
+            replace_worker(&me2, &jobs, gen);
+        }
+        if let Some((d, id)) = gone {
+            if me2.abort_power(Some(&id)) {
+                me2.send_last(&d, state_body(&id, 0, "cancelled", CUT, &[]));
+            }
+        }
+        if let Some((d, body, _)) = owed {
+            me2.send(&d, body);
+        }
+    };
+    let made = std::thread::Builder::new()
+        .name("lb-voice-watch".into())
+        .spawn(run);
+    if made.is_err() {
+        lock(&me.st).watching = false;
+    }
 }
 
 fn state_body(id: &str, i: usize, st: &str, msg: &str, choices: &[String]) -> Value {
@@ -497,38 +651,71 @@ impl Inner {
         );
     }
 
-    fn abort_power(&self) -> bool {
-        let was = std::mem::take(&mut lock(&self.st).power);
-        was && self.os.power_abort()
+    /// 아직 이 일이 맡은 일인가(멈춘 스레드가 늦게 깨어나면 거짓).
+    fn mine(&self, gen: u64) -> bool {
+        lock(&self.st)
+            .running
+            .as_ref()
+            .is_some_and(|r| r.gen == gen)
+    }
+
+    /// 마지막 답. 연결이 끊겨 못 보내면 잠시 들고 있다가 다시 이어지면 보낸다.
+    fn send_last(&self, device: &str, body: Value) {
+        let m = Message::Other(MsgType::VoiceState, body.clone());
+        if !self.sink.send_ctl(device, MsgType::VoiceState, m) {
+            lock(&self.st).owed = Some((device.to_string(), body, Instant::now()));
+        }
+    }
+
+    /// 아직 맡은 일이면 자리를 비운다.
+    fn leave(&self, gen: u64) -> Option<Running> {
+        lock(&self.st).running.take_if(|r| r.gen == gen)
+    }
+
+    /// 예약된 끄기를 되돌린다. `id`를 주면 그 명령이 예약한 것일 때만.
+    fn abort_power(&self, id: Option<&str>) -> bool {
+        let was = lock(&self.st)
+            .power
+            .take_if(|p| id.is_none_or(|x| x == p.id));
+        was.is_some() && self.os.power_abort()
+    }
+}
+
+/// 1초 지난 것을 지운다.
+fn recent(q: &mut VecDeque<u64>, now: u64) {
+    while q.front().is_some_and(|t| now.saturating_sub(*t) >= 1_000) {
+        q.pop_front();
     }
 }
 
 impl VoiceService {
-    pub fn new(os: Arc<dyn VoiceOs>, sink: Arc<dyn Sink>, enabled: bool) -> Arc<VoiceService> {
+    /// `linked`는 그 폰과 직접 이어져 있는지 알려 준다(끊기면 하던 것과 예약된 끄기를 멈춘다).
+    pub fn new(
+        os: Arc<dyn VoiceOs>,
+        sink: Arc<dyn Sink>,
+        enabled: bool,
+        linked: Linked,
+    ) -> Arc<VoiceService> {
+        Self::with_stuck(os, sink, enabled, linked, STUCK)
+    }
+
+    fn with_stuck(
+        os: Arc<dyn VoiceOs>,
+        sink: Arc<dyn Sink>,
+        enabled: bool,
+        linked: Linked,
+        stuck: Duration,
+    ) -> Arc<VoiceService> {
         let inner = Arc::new(Inner {
             os,
             sink,
             enabled: AtomicBool::new(enabled),
             st: Mutex::default(),
+            linked,
+            stuck,
         });
-        let (tx, rx) = mpsc::channel::<Job>();
-        let me = inner.clone();
-        // 실행은 이 스레드 하나가 차례로 한다. 서비스가 사라지면 통로가 닫혀 끝난다.
-        let _ = std::thread::Builder::new()
-            .name("lb-voice".into())
-            .spawn(move || {
-                let mut choices = None;
-                if me.enabled.load(Ordering::SeqCst) && me.os.supported() {
-                    let _ = me.os.apps(); // 첫 명령이 늦지 않게 미리 읽어 둔다
-                }
-                while let Ok(job) = rx.recv() {
-                    run_job(&me, &job, &mut choices);
-                }
-            });
-        Arc::new(VoiceService {
-            inner,
-            jobs: Mutex::new(tx),
-        })
+        let jobs = Arc::new(Mutex::new(worker(inner.clone())));
+        Arc::new(VoiceService { inner, jobs })
     }
 
     pub fn enabled(&self) -> bool {
@@ -539,11 +726,20 @@ impl VoiceService {
         self.inner.os.supported()
     }
 
-    /// 끄면 하던 것과 예약된 끄기도 멈춘다.
+    /// 끄면 하던 것과 예약된 끄기도 멈춘다. 껐다 켰는데 아직도 안 끝난 일이 있으면 실행 스레드를 새로 바꾼다.
     pub fn set_enabled(&self, on: bool) {
         self.inner.enabled.store(on, Ordering::SeqCst);
         if !on {
             self.stop();
+            return;
+        }
+        let left = lock(&self.inner.st)
+            .running
+            .as_ref()
+            .filter(|r| r.cancel.load(Ordering::SeqCst))
+            .map(|r| r.gen);
+        if let Some(gen) = left {
+            replace_worker(&self.inner, &self.jobs, gen);
         }
     }
 
@@ -554,7 +750,7 @@ impl VoiceService {
             .as_ref()
             .map(|r| r.cancel.store(true, Ordering::SeqCst))
             .is_some();
-        self.inner.abort_power() | running
+        self.inner.abort_power(None) | running
     }
 
     pub fn busy(&self) -> bool {
@@ -565,6 +761,21 @@ impl VoiceService {
     pub fn handle(&self, device: &str, body: &Value) {
         let me = &self.inner;
         let say = |id: &str, st: &str, msg: &str| me.send(device, state_body(id, 0, st, msg, &[]));
+        let now = me.os.now_ms();
+        let full = {
+            let mut st = lock(&me.st);
+            recent(&mut st.all, now);
+            st.all.len() >= FLOOD || {
+                st.all.push_back(now);
+                false
+            }
+        };
+        if full {
+            if body.get("cancel") == Some(&Value::Bool(true)) {
+                self.stop();
+            }
+            return;
+        }
         let req = parse(body);
         if !self.enabled() || !self.supported() {
             let id = match &req {
@@ -591,32 +802,33 @@ impl VoiceService {
                 }
             }
             Ok(Req::Run { id, steps }) => {
-                let now = me.os.now_ms();
                 let mut st = lock(&me.st);
                 if st.running.as_ref().is_some_and(|r| r.id == id) {
                     return; // 같은 요청이 다시 온 것
                 }
-                while st
-                    .recent
-                    .front()
-                    .is_some_and(|t| now.saturating_sub(*t) >= 1_000)
-                {
-                    st.recent.pop_front();
-                }
+                recent(&mut st.recent, now);
                 if st.running.is_some() || st.recent.len() >= RATE {
                     drop(st);
                     return say(&id, "busy", "앞의 명령을 하는 중이에요.");
                 }
                 st.recent.push_back(now);
                 let cancel = Arc::new(AtomicBool::new(false));
+                st.gen += 1;
+                let gen = st.gen;
+                st.owed = None;
                 st.running = Some(Running {
                     id: id.clone(),
+                    gen,
+                    device: device.to_string(),
                     cancel: cancel.clone(),
+                    beat: Instant::now(),
                 });
                 drop(st);
+                watch(me, &self.jobs);
                 let job = Job {
                     device: device.to_string(),
                     id: id.clone(),
+                    gen,
                     steps,
                     cancel,
                 };
@@ -677,7 +889,7 @@ fn ok(msg: &str) -> Done {
 /// 고를 것 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
-    Item(u64),
+    Item(u64, String),
     Window(u64),
     Tab(u64, u64),
     ExtTab(i64),
@@ -696,6 +908,12 @@ struct Ctx<'a> {
     os: &'a dyn VoiceOs,
     cancel: &'a AtomicBool,
     choices: &'a mut Option<Choices>,
+    /// 앞 단계가 연(또는 처음 손댄) 창. 누르고 적는 것은 이 창에만 한다.
+    target: Option<Win>,
+    /// 방금 누른 것 때문에 창이 바뀌었을 수 있나.
+    moved: Moved,
+    /// 다른 창이 가려서 한 번 앞으로 꺼냈나.
+    pulled: bool,
     /// 앞 단계가 연 사이트.
     site: Option<&'static Site>,
     /// 방금 연 페이지가 아직 다 안 떴을 수 있는 때까지.
@@ -707,6 +925,25 @@ struct Ctx<'a> {
     sleep_after: bool,
 }
 
+/// 우리가 한 일로 앞 창이 바뀌어도 되는 만큼.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Moved {
+    No,
+    /// 키를 눌렀다: 그 창이 띄운 대화 상자까지.
+    Key,
+    /// 단추·링크를 눌렀다: 같은 프로그램이나 브라우저까지.
+    Click,
+}
+
+/// 주소를 새 탭에 여는 단계인가("새 탭 열고 유튜브 열어"에서 빈 탭을 남기지 않게).
+fn opens_tab(op: Option<&Op>) -> bool {
+    match op {
+        Some(Op::Open(s)) => words::site_named(s).is_some(),
+        Some(Op::Url(_) | Op::Search(_) | Op::SearchOn(..)) => true,
+        _ => false,
+    }
+}
+
 fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
     let os = &*me.os;
     if !matches!(job.steps[0], Op::ClickN(_)) {
@@ -716,6 +953,9 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         os,
         cancel: &job.cancel,
         choices,
+        target: None,
+        moved: Moved::No,
+        pulled: false,
         site: None,
         loading_until: 0,
         lost: false,
@@ -727,6 +967,9 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
     let mut at = job.steps.len() - 1;
     for (i, op) in job.steps.iter().enumerate() {
         cx.last = i == at;
+        if let Some(r) = lock(&me.st).running.as_mut().filter(|r| r.gen == job.gen) {
+            r.beat = Instant::now();
+        }
         let r = match (op, job.steps.get(i + 1)) {
             _ if !me.enabled.load(Ordering::SeqCst) => Err(Stop::Cancelled),
             // "유튜브 열고 고양이 검색"은 첫 화면을 거치지 않고 결과 화면을 바로 연다.
@@ -734,14 +977,30 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
                 cx.site = words::site_named(s);
                 cx.check().map(|()| String::new())
             }
+            // 주소는 늘 새 탭에 열리므로 빈 탭을 따로 만들지 않는다.
+            (Op::TabNew(n), next) if opens_tab(next) => {
+                if matches!(next, Some(Op::Search(_))) {
+                    cx.site = Some(&words::SITES[0]); // 새 탭에서 하는 검색은 보던 사이트와 상관없다
+                }
+                cx.check().and_then(|()| match n {
+                    1 => Ok(String::new()),
+                    n => cx.step(&Op::TabNew(n - 1)),
+                })
+            }
             _ => cx.check().and_then(|()| cx.step(op)),
         };
-        if cx.power {
-            lock(&me.st).power = true;
+        if std::mem::take(&mut cx.power) {
+            lock(&me.st).power = Some(Power {
+                id: job.id.clone(),
+                device: job.device.clone(),
+                at: Instant::now(),
+            });
         }
         match r {
             Ok(msg) => {
-                me.send(&job.device, state_body(&job.id, i, "ok", &msg, &[]));
+                if me.mine(job.gen) {
+                    me.send(&job.device, state_body(&job.id, i, "ok", &msg, &[]));
+                }
                 end.1 = msg; // 마지막 단계의 말을 끝났다는 답에도 싣는다
             }
             Err(stop) => {
@@ -760,52 +1019,254 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         }
     }
     // 끄기를 예약하는 사이에 취소가 왔으면 여기서 되돌린다.
-    if job.cancel.load(Ordering::SeqCst) && me.abort_power() {
+    if job.cancel.load(Ordering::SeqCst) && me.abort_power(Some(&job.id)) {
         end = ("cancelled", "멈췄어요.".into(), Vec::new());
     }
     let sleep = cx.sleep_after && end.0 == "done";
+    let body = state_body(&job.id, at, end.0, &end.1, &end.2);
     if !sleep {
-        lock(&me.st).running = None;
+        return finish(me, job, body);
     }
-    me.send(&job.device, state_body(&job.id, at, end.0, &end.1, &end.2));
-    if sleep {
-        // 답이 먼저 나간 뒤에 잔다.
-        if cx.pause(SLEEP_DELAY_MS).is_ok() {
-            os.sleep_now();
-        }
-        lock(&me.st).running = None;
+    // 답이 먼저 나간 뒤에 잔다.
+    if me.mine(job.gen) {
+        me.send_last(&job.device, body);
     }
+    if cx.pause(SLEEP_DELAY_MS).is_ok() {
+        os.sleep_now();
+    }
+    me.leave(job.gen);
 }
 
 const NOT_READY: &str = "연 창이 앞에 나온 것을 확인하지 못해서 멈췄어요. 다시 말해 주세요.";
 const NO_FRONT: &str = "앞에 열린 창이 없어요.";
 const OWN: &str = "LinkBridge 창에는 말로 누르거나 적지 않아요. 다른 창을 앞으로 가져와 주세요.";
+const MOVED: &str = "다른 창이 앞에 나와서 멈췄어요. 그 창에는 아무것도 하지 않았어요.";
+const NO_BOX: &str = "글자 칸을 확인하지 못해서 적지 않았어요. 적을 곳을 먼저 눌러 주세요.";
+const RUNS: &str =
+    "여기에 적거나 누르면 프로그램이 실행될 수 있어서 말로는 하지 않아요. 노트북에서 직접 해 주세요.";
+const CODE: &str = "코드를 적는 칸인지 확인하지 못해서 하지 않았어요. 노트북에서 직접 해 주세요.";
+const BROKEN: &str = "노트북이 대답하지 않아서 멈췄어요. 다시 말해 주세요.";
+const CUT: &str = "폰과 연결이 끊겨서 취소했어요.";
 const SHELL: &str = "명령 창(터미널)에는 말로 적거나 실행하지 않아요.";
 
-/// 글이 곧 명령이 되는 창.
-fn is_shell(exe: &str) -> bool {
+/// 글이 곧 명령이 되는 창(명령 창·파이썬 같은 대화 창).
+fn is_shell(exe: &str, class: &str) -> bool {
+    const CLASSES: [&str; 6] = [
+        "consolewindowclass",
+        "cascadia_hosting_window_class",
+        "pseudoconsolewindow",
+        "mintty",
+        "putty",
+        "tktoplevel",
+    ];
+    const NAMES: &[&str] = &[
+        "cmd",
+        "powershell",
+        "powershell_ise",
+        "pwsh",
+        "windowsterminal",
+        "windowsterminalpreview",
+        "wt",
+        "openconsole",
+        "conhost",
+        "wsl",
+        "wslhost",
+        "bash",
+        "git-bash",
+        "sh",
+        "mintty",
+        "putty",
+        "kitty",
+        "alacritty",
+        "wezterm-gui",
+        "wezterm",
+        "hyper",
+        "tabby",
+        "mobaxterm",
+        "conemu",
+        "conemu64",
+        "cmder",
+        "python",
+        "pythonw",
+        "py",
+        "pyw",
+        "ipython",
+        "idle",
+        "node",
+        "deno",
+        "bun",
+        "ruby",
+        "irb",
+        "perl",
+        "php",
+        "lua",
+        "rgui",
+        "rterm",
+        "rstudio",
+        "spyder",
+        "matlab",
+        "ssh",
+        "cscript",
+        "wscript",
+        "mshta",
+    ];
+    let stem = exe.strip_suffix(".exe").unwrap_or(exe);
+    let class = class.to_lowercase();
+    NAMES.contains(&stem)
+        || (stem.starts_with("python") && stem[6..].chars().all(|c| c.is_ascii_digit() || c == '.'))
+        || CLASSES.iter().any(|c| class == *c)
+}
+
+/// 적은 글로 프로그램을 띄울 수 있는 창(탐색기·실행 창·시작 메뉴 검색·관리 도구).
+fn is_runner(exe: &str) -> bool {
     matches!(
         exe,
-        "cmd.exe"
-            | "powershell.exe"
-            | "powershell_ise.exe"
-            | "pwsh.exe"
-            | "windowsterminal.exe"
-            | "wt.exe"
-            | "openconsole.exe"
-            | "conhost.exe"
-            | "wsl.exe"
-            | "bash.exe"
-            | "mintty.exe"
-            | "putty.exe"
-            | "alacritty.exe"
-            | "wezterm-gui.exe"
+        "explorer.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "searchui.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellexperiencehost.exe"
+            | "powertoys.powerlauncher.exe"
+            | "microsoft.cmdpal.ui.exe"
+            | "everything.exe"
+            | "totalcmd64.exe"
+            | "taskmgr.exe"
+            | "regedit.exe"
+            | "mmc.exe"
+            | "control.exe"
     )
+}
+
+/// 안에 명령 창이 있는 코드 편집기: 코드를 적는 칸이 확실할 때만 적는다.
+fn is_ide(exe: &str) -> bool {
+    matches!(
+        exe,
+        "code.exe"
+            | "code - insiders.exe"
+            | "vscodium.exe"
+            | "cursor.exe"
+            | "windsurf.exe"
+            | "antigravity.exe"
+            | "zed.exe"
+            | "fleet.exe"
+            | "eclipse.exe"
+            | "devenv.exe"
+            | "studio64.exe"
+            | "idea64.exe"
+            | "pycharm64.exe"
+            | "webstorm64.exe"
+            | "clion64.exe"
+            | "goland64.exe"
+            | "rider64.exe"
+            | "phpstorm64.exe"
+            | "rubymine64.exe"
+            | "datagrip64.exe"
+            | "dataspell64.exe"
+            | "rustrover64.exe"
+    )
+}
+
+/// 글자 칸을 알려 주지 않아도 적어도 되는 글 프로그램.
+fn is_writer(exe: &str) -> bool {
+    matches!(
+        exe,
+        "notepad.exe"
+            | "wordpad.exe"
+            | "winword.exe"
+            | "excel.exe"
+            | "powerpnt.exe"
+            | "onenote.exe"
+            | "hwp.exe"
+            | "hshow.exe"
+            | "hcell.exe"
+            | "kakaotalk.exe"
+    )
+}
+
+/// 이름에 실행되는 파일이 들어 있나.
+fn names_program(name: &str) -> bool {
+    const EXT: &[&str] = &[
+        "exe",
+        "msi",
+        "msix",
+        "appx",
+        "appinstaller",
+        "bat",
+        "cmd",
+        "ps1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "hta",
+        "scr",
+        "lnk",
+        "reg",
+        "jar",
+        "cpl",
+        "url",
+        "py",
+        "pyw",
+    ];
+    let low = name.to_lowercase();
+    low.split('.').skip(1).any(|p| {
+        let e: String = p.chars().take_while(char::is_ascii_alphanumeric).collect();
+        EXT.contains(&e.as_str())
+    })
+}
+
+/// 받은 파일이나 고른 파일을 여는 단추인가.
+fn opens_file(name: &str) -> bool {
+    let n = words::norm(name);
+    ["파일열기", "openfile", "관리자권한", "runasadmin"]
+        .iter()
+        .any(|x| n.starts_with(x))
+        || matches!(
+            n.as_str(),
+            "열기"
+                | "open"
+                | "실행"
+                | "run"
+                | "유지"
+                | "keep"
+                | "계속"
+                | "그래도계속"
+                | "keepanyway"
+        )
+}
+
+/// 주소창에서 엔터를 눌러도 되는 글인가: 웹 주소나 그냥 검색어만(`file:`·`javascript:` 같은 것은 안 됨).
+fn safe_address(t: &str) -> bool {
+    let t = t.trim().to_lowercase();
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return true;
+    }
+    if t.is_empty() || t.contains("://") || t.starts_with(['\\', '/', '~']) {
+        return false;
+    }
+    let Some((head, tail)) = t.split_once(':') else {
+        return true;
+    };
+    let scheme = head.starts_with(|c: char| c.is_ascii_alphabetic())
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    // "example.com:8080/x"는 주소다.
+    let digits = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    let port =
+        digits.len() < tail.len() && (digits.is_empty() || digits.starts_with(['/', '?', '#']));
+    !scheme || (port && (head.contains('.') || head == "localhost"))
 }
 
 /// 탭이 있는, 브라우저가 아닌 프로그램.
 fn has_tabs(exe: &str) -> bool {
-    matches!(exe, "explorer.exe" | "notepad.exe" | "code.exe") || is_shell(exe)
+    matches!(exe, "explorer.exe" | "notepad.exe" | "code.exe") || is_shell(exe, "")
+}
+
+fn same(a: &Win, b: &Win) -> bool {
+    a.id == b.id && a.exe == b.exe
 }
 
 impl Ctx<'_> {
@@ -863,24 +1324,69 @@ impl Ctx<'_> {
         }
     }
 
-    /// 앞 창에 누르거나 적어도 되는가.
-    fn hands(&self) -> Result<Win, Stop> {
+    /// 누르거나 적을 창. 처음 손댄 창(또는 앞 단계가 연 창)이 정해지면 끝까지 그 창에만 한다.
+    /// 다른 창이 끼어들면 한 번만 되가져오고, 안 되면 멈춘다.
+    fn hands(&mut self) -> Result<Win, Stop> {
+        let moved = std::mem::replace(&mut self.moved, Moved::No);
         self.check()?;
         if self.lost {
             return fail(NOT_READY);
         }
-        if self.os.gate() == Gate::Own {
-            return fail(OWN);
+        let own = self.os.gate() == Gate::Own;
+        let front = self.os.front().filter(|_| !own);
+        let Some(t) = self.target.clone() else {
+            if own {
+                return fail(OWN);
+            }
+            self.target.clone_from(&front);
+            return front.map_or_else(|| fail(NO_FRONT), Ok);
+        };
+        if let Some(w) = front {
+            let ours = match moved {
+                Moved::No => false,
+                // 같은 프로그램이라도 상관없는 새 창(다른 대화방 등)에는 이어 하지 않는다.
+                Moved::Key => {
+                    w.exe == t.exe
+                        && (self.os.belongs(w.id, t.id)
+                            || !self.os.windows().iter().any(|x| same(x, &t)))
+                }
+                Moved::Click => w.exe == t.exe || self.os.is_browser(&w.exe),
+            };
+            if same(&w, &t) || ours {
+                self.target = Some(w.clone());
+                return Ok(w);
+            }
         }
-        self.os.front().map_or_else(|| fail(NO_FRONT), Ok)
+        let alive = self.os.windows().iter().any(|w| same(w, &t));
+        if !alive || std::mem::replace(&mut self.pulled, true) {
+            return fail(MOVED);
+        }
+        self.os.focus_window(t.id);
+        let os = self.os;
+        let back = self.until(600, || os.front().filter(|w| same(w, &t)))?;
+        self.check()?;
+        back.map_or_else(|| fail(MOVED), Ok)
     }
 
-    /// 앞 창에 키를 보낸다.
-    fn press_keys(&self, keys: &[u16], times: u32) -> Result<(), Stop> {
+    /// 보내기 바로 앞에서 한 번 더: 정말 그 창이 앞에 있나.
+    fn on(&self, w: &Win) -> Result<(), Stop> {
+        if self.cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        if self.os.front().is_some_and(|f| same(&f, w)) {
+            Ok(())
+        } else {
+            fail(MOVED)
+        }
+    }
+
+    /// 그 창에 키를 보낸다.
+    fn press_keys(&self, w: &Win, keys: &[u16], times: u32) -> Result<(), Stop> {
         for i in 0..times {
             if i > 0 {
                 self.pause(30)?;
             }
+            self.on(w)?;
             if !self.os.chord(keys) {
                 return fail("키를 누르지 못했어요.");
             }
@@ -888,19 +1394,23 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    /// 탭이 있는 창을 앞에 둔다. 앞 창이 브라우저가 아니면 가장 최근 브라우저를 꺼낸다.
-    fn tab_window(&self) -> Result<Win, Stop> {
+    /// 탭이 있는 창을 앞에 둔다. 손대던 창(없으면 앞 창)에 탭이 없으면 가장 최근 브라우저를 꺼낸다.
+    fn tab_window(&mut self) -> Result<Win, Stop> {
         if self.lost {
             return fail(NOT_READY);
         }
-        let front = self.os.front();
-        if let Some(w) = front.filter(|w| self.os.is_browser(&w.exe) || has_tabs(&w.exe)) {
-            return Ok(w);
+        let gone = |t: &Win| !self.os.windows().iter().any(|w| same(w, t));
+        if self.target.as_ref().is_some_and(gone) {
+            return self.browser_window();
+        }
+        let now = self.target.clone().or_else(|| self.os.front());
+        if now.is_some_and(|w| self.os.is_browser(&w.exe) || has_tabs(&w.exe)) {
+            return self.hands();
         }
         self.browser_window()
     }
 
-    fn browser_window(&self) -> Result<Win, Stop> {
+    fn browser_window(&mut self) -> Result<Win, Stop> {
         if self.lost {
             return fail(NOT_READY);
         }
@@ -915,17 +1425,77 @@ impl Ctx<'_> {
         Ok(w)
     }
 
-    /// 창을 앞으로 가져오고 정말 앞에 왔는지 본다.
-    fn bring(&self, id: u64) -> Result<(), Stop> {
-        let front = || self.os.front().is_some_and(|w| w.id == id).then_some(());
-        if front().is_some() {
-            return Ok(());
+    /// 창을 앞으로 가져오고 정말 앞에 왔는지 본다. 이제부터 이 창에 손댄다.
+    fn bring(&mut self, id: u64) -> Result<(), Stop> {
+        let os = self.os;
+        let front = || os.front().filter(|w| w.id == id);
+        let mut seen = front();
+        if seen.is_none() {
+            os.focus_window(id);
+            seen = self.until(500, front)?;
         }
-        self.os.focus_window(id);
-        if self.until(500, front)?.is_none() {
+        if seen.is_none() {
             return fail("윈도우가 그 창을 앞으로 가져오지 못하게 했어요.");
         }
+        self.target = seen;
+        self.moved = Moved::No;
         self.check()
+    }
+
+    /// 그 창에 글이나 엔터를 넣어도 되는가(명령이 되는 곳이면 거절).
+    fn may_write(&self, w: &Win) -> Result<(), Stop> {
+        let class = self.os.class(w.id);
+        if is_shell(&w.exe, &class) {
+            return fail(SHELL);
+        }
+        if is_runner(&w.exe) {
+            return fail(RUNS);
+        }
+        match self.os.place() {
+            Place::Terminal => fail(SHELL),
+            Place::Code => Ok(()),
+            _ if is_ide(&w.exe) => fail(CODE),
+            _ => Ok(()),
+        }
+    }
+
+    /// 엔터를 눌러도 되는가. 브라우저 주소창이면 적힌 글까지 본다.
+    fn may_enter(&self, w: &Win) -> Result<(), Stop> {
+        self.may_write(w)?;
+        if !self.os.is_browser(&w.exe) {
+            return Ok(());
+        }
+        match self.os.place() {
+            Place::Bar if self.os.address(w.id).is_some_and(|a| safe_address(&a)) => Ok(()),
+            Place::Bar => fail("주소창에는 웹 주소나 검색어일 때만 엔터를 눌러요."),
+            Place::Unknown => fail("커서가 어디 있는지 확인하지 못해서 엔터를 누르지 않았어요."),
+            _ => Ok(()),
+        }
+    }
+
+    /// 이것을 눌러도 되는가: 프로그램을 실행하게 되는 것은 누르지 않는다.
+    fn may_press(&self, w: &Win, key: u64, name: &str) -> Result<(), Stop> {
+        let runs = names_program(name) || opens_file(name);
+        if w.exe == "explorer.exe" {
+            // '실행' 창과 파일 지우기.
+            let gone = matches!(
+                words::norm(name).as_str(),
+                "삭제" | "delete" | "휴지통비우기"
+            );
+            if runs || gone || self.os.class(w.id) == "#32770" {
+                return fail(RUNS);
+            }
+        }
+        if runs && self.os.is_browser(&w.exe) {
+            let inner = || {
+                let a = self.os.address(w.id).unwrap_or_default().to_lowercase();
+                a.contains("://") && !a.starts_with("http")
+            };
+            if !self.os.in_page(key) || inner() {
+                return fail(RUNS);
+            }
+        }
+        Ok(())
     }
 
     /// 창 제목이 바뀌었거나 창이 사라졌는가(탭 바꾸기·뒤로 가기가 됐는지 보는 값싼 방법).
@@ -942,9 +1512,9 @@ impl Ctx<'_> {
     }
 
     /// 탭·페이지 단축키 하나를 보내고 바뀌었으면 `did`, 아니면 `sent`.
-    fn tab_keys(&self, keys: &[u16], times: u32, did: &str, sent: &str) -> Done {
+    fn tab_keys(&mut self, keys: &[u16], times: u32, did: &str, sent: &str) -> Done {
         let w = self.tab_window()?;
-        self.press_keys(keys, times)?;
+        self.press_keys(&w, keys, times)?;
         ok(if self.changed(&w, 600)? { did } else { sent })
     }
 
@@ -1016,18 +1586,26 @@ impl Ctx<'_> {
                 "앞으로 가 달라고 보냈어요.",
             ),
             Op::Reload => {
-                self.tab_window()?;
-                self.press_keys(&[0x74], 1)?;
+                let mut w = self.tab_window()?;
+                // F5는 편집기에서 프로그램 실행이다: 브라우저와 탐색기에서만 누른다.
+                if !self.os.is_browser(&w.exe) && w.exe != "explorer.exe" {
+                    w = self.browser_window()?;
+                }
+                self.press_keys(&w, &[0x74], 1)?;
                 self.loading_until = self.os.now_ms() + OPEN_WAIT_MS;
                 ok("새로 고쳐 달라고 보냈어요.")
             }
             Op::Fullscreen => self.fullscreen(),
             Op::Find(s) => {
                 let w = self.hands()?;
-                if is_shell(&w.exe) {
+                let class = self.os.class(w.id);
+                if is_shell(&w.exe, &class) {
                     return fail(SHELL);
                 }
-                self.press_keys(&[CTRL, b'F' as u16], 1)?;
+                if is_runner(&w.exe) || is_ide(&w.exe) {
+                    return fail("이 창에서는 말로 찾기를 하지 않아요.");
+                }
+                self.press_keys(&w, &[CTRL, b'F' as u16], 1)?;
                 self.pause(250)?;
                 self.write(&w, s)?;
                 ok("이 화면에서 찾아 달라고 보냈어요.")
@@ -1041,6 +1619,9 @@ impl Ctx<'_> {
             }
             Op::WinClose(s) => {
                 let w = self.window(s.as_deref())?;
+                if self.target.as_ref().is_some_and(|t| same(t, &w)) {
+                    self.target = None;
+                }
                 if !self.os.close_window(w.id) {
                     return fail("그 창을 닫지 못했어요.");
                 }
@@ -1058,6 +1639,9 @@ impl Ctx<'_> {
                     return fail("연결된 화면이 하나뿐이에요.");
                 }
                 let w = self.window(s.as_deref())?;
+                if *how == Arrange::Min && self.target.as_ref().is_some_and(|t| same(t, &w)) {
+                    self.target = None;
+                }
                 let (did, sent) = match how {
                     Arrange::Min => ("창을 내렸어요.", "창을 내려 달라고 보냈어요."),
                     Arrange::Max => ("창을 크게 했어요.", "창을 크게 해 달라고 보냈어요."),
@@ -1088,6 +1672,7 @@ impl Ctx<'_> {
                 ok("다음 창으로 갔어요.")
             }
             Op::Desktop => {
+                self.target = None;
                 if self.os.show_desktop() {
                     ok("바탕화면을 보여 달라고 보냈어요.")
                 } else {
@@ -1103,21 +1688,33 @@ impl Ctx<'_> {
             }
             Op::Key(vk, n) => {
                 let w = self.hands()?;
-                if *vk == ENTER && is_shell(&w.exe) {
-                    return fail(SHELL);
+                if *vk == ENTER {
+                    self.may_enter(&w)?;
                 }
-                self.press_keys(&[*vk], *n)?;
+                if *vk == DELETE && w.exe == "explorer.exe" {
+                    return fail("파일은 말로 지우지 않아요.");
+                }
+                self.press_keys(&w, &[*vk], *n)?;
+                if matches!(*vk, ENTER | ESC | SPACE) {
+                    self.moved = Moved::Key;
+                }
                 ok("키를 보냈어요.")
             }
             Op::Edit(keys, puts) => {
                 let w = self.hands()?;
-                if *puts && is_shell(&w.exe) {
-                    return fail(SHELL);
+                if *puts {
+                    self.may_write(&w)?;
+                    match self.os.focus() {
+                        Focus::Password => return fail("비밀번호 칸에는 말로 붙여 넣지 않아요."),
+                        Focus::Unknown if !is_writer(&w.exe) => return fail(NO_BOX),
+                        _ => {}
+                    }
                 }
-                if *puts && self.os.focus() == Focus::Password {
-                    return fail("비밀번호 칸에는 말로 붙여 넣지 않아요.");
+                self.press_keys(&w, keys, 1)?;
+                if matches!(keys.last(), Some(k) if [u16::from(b'S'), u16::from(b'P')].contains(k))
+                {
+                    self.moved = Moved::Key; // 저장·인쇄 창이 뜬다
                 }
-                self.press_keys(keys, 1)?;
                 ok("단축키를 보냈어요.")
             }
             Op::Scroll(k) => {
@@ -1129,8 +1726,8 @@ impl Ctx<'_> {
                 }
             }
             Op::ScrollEnd(top) => {
-                self.hands()?;
-                self.press_keys(&[CTRL, if *top { 0x24 } else { 0x23 }], 1)?;
+                let w = self.hands()?;
+                self.press_keys(&w, &[CTRL, if *top { 0x24 } else { 0x23 }], 1)?;
                 ok(if *top {
                     "맨 위로 보냈어요."
                 } else {
@@ -1138,8 +1735,8 @@ impl Ctx<'_> {
                 })
             }
             Op::Zoom(vk, n) => {
-                self.hands()?;
-                self.press_keys(&[CTRL, *vk], *n)?;
+                let w = self.hands()?;
+                self.press_keys(&w, &[CTRL, *vk], *n)?;
                 ok("크기를 바꿔 달라고 보냈어요.")
             }
             Op::Media(m) => {
@@ -1156,13 +1753,13 @@ impl Ctx<'_> {
                 )
             }
             Op::Seek(fwd) => {
-                self.hands()?;
+                let w = self.hands()?;
                 if self.os.focus() == Focus::Edit {
                     return fail(
                         "글자 칸에 커서가 있어서 영상을 넘기지 못했어요. 영상을 한 번 눌러 주세요.",
                     );
                 }
-                self.press_keys(&[if *fwd { 0x27 } else { 0x25 }], 1)?;
+                self.press_keys(&w, &[if *fwd { 0x27 } else { 0x25 }], 1)?;
                 ok("영상을 넘겨 달라고 보냈어요.")
             }
             Op::Vol(d, n) => self.volume(*d, *n),
@@ -1275,7 +1872,16 @@ impl Ctx<'_> {
         if let Some(p) = words::place_named(s) {
             return self.start(
                 |os| os.open_place(p),
-                |_| false,
+                |w| {
+                    if p.starts_with("shell:") {
+                        w.exe == "explorer.exe"
+                    } else {
+                        matches!(
+                            w.exe.as_str(),
+                            "systemsettings.exe" | "applicationframehost.exe"
+                        )
+                    }
+                },
                 "열었어요.",
                 "열어 달라고 보냈어요.",
             );
@@ -1327,15 +1933,28 @@ impl Ctx<'_> {
     }
 
     fn open_app(&mut self, app: &App) -> Done {
-        let exe = if app.exe.is_empty() {
+        // 앱 번호에 적힌 파일이 진짜 프로그램이 아니라 띄워 주는 것일 때가 있다(Update.exe 등).
+        let helper = ["", "update.exe", "launcher.exe", "squirrel.exe"].contains(&app.exe.as_str());
+        let exe = if helper {
             words::exe_named(&app.name).unwrap_or("").to_string()
         } else {
             app.exe.clone()
         };
-        let name = words::norm(&app.name);
+        let names = words::also_known(&app.name);
+        // 실행 파일을 알면 그 프로그램의 창만, 모르면 제목이나 파일 이름이 그 이름인 창만 연 것으로 본다.
         let mine = |w: &Win| {
-            (!exe.is_empty() && w.exe == exe)
-                || (w.exe == "applicationframehost.exe" && words::norm(&w.title).contains(&name))
+            let (title, stem) = (
+                words::norm(&w.title),
+                words::norm(w.exe.trim_end_matches(".exe")),
+            );
+            let named = names
+                .iter()
+                .any(|n| n.chars().count() >= 2 && (title.contains(n) || stem == *n));
+            if exe.is_empty() || w.exe == "applicationframehost.exe" {
+                named
+            } else {
+                w.exe == exe
+            }
         };
         if let Some(w) = self.os.windows().into_iter().find(|w| mine(w)) {
             self.bring(w.id)?;
@@ -1359,7 +1978,7 @@ impl Ctx<'_> {
         sent: &str,
     ) -> Done {
         let old: Vec<u64> = self.os.windows().iter().map(|w| w.id).collect();
-        let front = self.os.front().map(|w| w.id);
+        let front = self.os.front();
         if !go(self.os) {
             return fail("열지 못했어요.");
         }
@@ -1368,17 +1987,22 @@ impl Ctx<'_> {
         let seen = self.until(OPEN_WAIT_MS, || {
             let now = os.front();
             if let Some(w) = &now {
-                // 새 창이거나, 다른 창으로 바뀌었는데 그 프로그램의 창이거나, 있던 폴더 창을 다시 쓴 경우.
-                if !old.contains(&w.id)
-                    || (Some(w.id) != front && (mine(w) || w.exe == "explorer.exe"))
-                {
-                    return Some(());
+                // 그 프로그램의 창만 센다: 새 창이거나, 앞 창이 그 창으로 바뀌었거나, 있던 창을 다시 쓴 경우.
+                let was = front
+                    .as_ref()
+                    .is_some_and(|f| f.id == w.id && f.title == w.title);
+                if mine(w) && !was {
+                    return now;
                 }
             }
             // 뒤에 떴으면 앞으로 꺼낸다(0.5초에 한 번만).
             let t = os.now_ms();
             if t >= asked + 500 {
-                if let Some(w) = os.windows().into_iter().find(|w| !old.contains(&w.id)) {
+                if let Some(w) = os
+                    .windows()
+                    .into_iter()
+                    .find(|w| !old.contains(&w.id) && mine(w))
+                {
                     asked = t;
                     os.focus_window(w.id);
                 }
@@ -1389,6 +2013,8 @@ impl Ctx<'_> {
         if self.lost {
             return ok(sent);
         }
+        self.target = seen;
+        self.moved = Moved::No;
         if !self.last {
             // 창이 뜬 뒤 글자 칸이 준비될 틈.
             self.pause(300)?;
@@ -1406,18 +2032,20 @@ impl Ctx<'_> {
         }
         let want = host.map(|h| h.trim_start_matches("www.").to_string());
         let mut asked = 0u64;
-        let mut arrived = false;
         let begin = os.now_ms();
-        let seen = self.until(OPEN_WAIT_MS, || {
+        let cold = !old.iter().any(|w| os.is_browser(&w.exe));
+        let wait = if cold { COLD_WAIT_MS } else { OPEN_WAIT_MS };
+        let mut came = None;
+        let seen = self.until(wait, || {
             let fresh = |w: &Win| {
                 !old.iter()
                     .any(|o| o.id == w.id && o.title == w.title && o.minimized == w.minimized)
             };
             if let Some(w) = os.front() {
-                let browser = os.is_browser(&w.exe);
-                let new_window = !old.iter().any(|o| o.id == w.id);
-                if (arrived || fresh(&w)) && (browser || new_window) {
-                    arrived = true;
+                if (came.as_ref().is_some_and(|c| same(c, &w)) || fresh(&w))
+                    && os.is_browser(&w.exe)
+                {
+                    came = Some(w.clone());
                     // 주소까지 맞아야 "열었어요"라고 한다. 주소를 못 읽는 브라우저면 확인하지 못한 것으로 끝낸다.
                     let here = os.address(w.id).and_then(|a| omnibox_url(&a));
                     let here = here.and_then(|u| validate_url(&u).ok()).map(|v| v.host);
@@ -1430,7 +2058,7 @@ impl Ctx<'_> {
                 }
             }
             let t = os.now_ms();
-            if !arrived && t >= asked + 500 {
+            if came.is_none() && t >= asked + 500 {
                 let back = os
                     .windows()
                     .into_iter()
@@ -1447,9 +2075,11 @@ impl Ctx<'_> {
             let w = os.front().filter(|w| os.is_browser(&w.exe))?;
             let x = validate_url(&omnibox_url(&os.address(w.id)?)?).ok()?.host;
             let h = want.as_ref()?;
-            (x == *h || x.ends_with(&format!(".{h}"))).then_some(())
+            (x == *h || x.ends_with(&format!(".{h}"))).then_some(w)
         };
-        self.lost = !arrived && there().is_none();
+        self.target = came.or_else(there);
+        self.moved = Moved::No;
+        self.lost = self.target.is_none();
         self.loading_until = os.now_ms() + OPEN_WAIT_MS;
         ok(if seen == Some(true) { did } else { sent })
     }
@@ -1481,10 +2111,10 @@ impl Ctx<'_> {
 
     // ── 탭 ──
 
-    fn tab_n(&self, n: u32) -> Done {
+    fn tab_n(&mut self, n: u32) -> Done {
         let w = self.tab_window()?;
         if n <= 8 {
-            self.press_keys(&[CTRL, b'0' as u16 + n as u16], 1)?;
+            self.press_keys(&w, &[CTRL, b'0' as u16 + n as u16], 1)?;
             return ok(if self.changed(&w, 500)? {
                 "그 탭으로 갔어요."
             } else {
@@ -1564,14 +2194,17 @@ impl Ctx<'_> {
 
     fn ext_go(&mut self, id: i64) -> Done {
         if self.os.ext_select(id) {
-            self.lost = false;
+            // 어느 창인지는 모르니, 앞에 나온 브라우저를 다시 정한다.
+            let os = self.os;
+            self.target = self.until(600, || os.front().filter(|w| os.is_browser(&w.exe)))?;
+            self.lost = self.target.is_none();
             ok("그 탭으로 갔어요.")
         } else {
             fail("그 탭으로 가지 못했어요.")
         }
     }
 
-    fn fullscreen(&self) -> Done {
+    fn fullscreen(&mut self) -> Done {
         let w = self.hands()?;
         // 유튜브 영상을 볼 때는 영상만 크게(f). 글자 칸에 커서가 있으면 글자가 되므로 창을 크게 한다.
         let video = self.os.is_browser(&w.exe)
@@ -1584,9 +2217,9 @@ impl Ctx<'_> {
                         && u.contains("/watch")
                 });
         if video && self.os.focus() == Focus::Other {
-            self.press_keys(&[b'F' as u16], 1)?;
+            self.press_keys(&w, &[b'F' as u16], 1)?;
         } else {
-            self.press_keys(&[0x7A], 1)?;
+            self.press_keys(&w, &[0x7A], 1)?;
         }
         ok("전체 화면으로 보냈어요.")
     }
@@ -1597,7 +2230,14 @@ impl Ctx<'_> {
         match s {
             Some(s) => self.window_named(s),
             None if self.lost => fail(NOT_READY),
-            None => self.os.front().map_or_else(|| fail(NO_FRONT), Ok),
+            // 앞 단계가 연 창이 있으면 그 창.
+            None => {
+                let all = self.os.windows();
+                let t = self.target.as_ref();
+                let t = t.and_then(|t| all.into_iter().find(|w| same(w, t)));
+                t.or_else(|| self.os.front())
+                    .map_or_else(|| fail(NO_FRONT), Ok)
+            }
         }
     }
 
@@ -1654,26 +2294,33 @@ impl Ctx<'_> {
     fn click(&mut self, s: &str) -> Done {
         let w = self.hands()?;
         let os = self.os;
+        let mut faded = false;
         let found = self.until(self.patience(), || {
+            faded = false;
             // 화면에 보이는 것을 먼저, 없으면 화면 밖에 있는 것.
             let all = dedupe(os.items(w.id));
             let (seen, hidden): (Vec<Item>, Vec<Item>) = all.into_iter().partition(|i| i.visible);
             [seen, hidden].into_iter().find_map(|v| {
                 let names: Vec<&str> = v.iter().map(|i| i.name.as_str()).collect();
-                match words::pick(s, &names) {
-                    Pick::One(i) => Some(vec![v[i].clone()]),
-                    Pick::Many(m) => Some(m.iter().map(|i| v[*i].clone()).collect()),
-                    Pick::None => None,
-                }
+                let mut hit: Vec<Item> = match words::pick_button(s, &names) {
+                    Pick::One(i) => vec![v[i].clone()],
+                    Pick::Many(m) => m.iter().map(|i| v[*i].clone()).collect(),
+                    Pick::None => return None,
+                };
+                // 말한 단추가 흐리게 있으면 비슷한 이름의 다른 단추를 대신 누르지 않는다.
+                hit.retain(|i| i.enabled);
+                faded |= hit.is_empty();
+                (!hit.is_empty()).then_some(hit)
             })
         })?;
         match found.as_deref() {
+            None if faded => fail("그 버튼은 지금 흐리게 되어 있어서 누를 수 없어요."),
             None => fail("그 글자의 버튼이나 링크를 찾지 못했어요."),
-            Some([one]) => self.press_item(&w, one.key),
+            Some([one]) => self.press_item(&w, one.key, &one.name),
             Some(many) => {
                 let list = many
                     .iter()
-                    .map(|i| (i.name.clone(), Target::Item(i.key)))
+                    .map(|i| (i.name.clone(), Target::Item(i.key, i.name.clone())))
                     .collect();
                 self.ask(
                     Some(w.id),
@@ -1684,12 +2331,15 @@ impl Ctx<'_> {
         }
     }
 
-    fn press_item(&mut self, w: &Win, key: u64) -> Done {
+    fn press_item(&mut self, w: &Win, key: u64, name: &str) -> Done {
         // 찾는 사이에 다른 창이 앞에 왔으면 누르지 않는다.
         if self.hands()?.id != w.id {
             return fail("앞 창이 바뀌어서 누르지 않았어요. 다시 말해 주세요.");
         }
+        self.may_press(w, key, name)?;
+        self.on(w)?;
         let r = self.os.press(key);
+        self.moved = Moved::Click;
         if r != Acted::Failed && !self.last {
             if self.changed(w, 1_500)? {
                 self.site = None;
@@ -1713,12 +2363,12 @@ impl Ctx<'_> {
                 return Err(Stop::Fail(msg, Vec::new()));
             };
             return match t {
-                Target::Item(key) => {
+                Target::Item(key, name) => {
                     let w = self.hands()?;
                     if Some(w.id) != c.front {
                         return fail("앞 창이 바뀌어서 누르지 않았어요. 다시 말해 주세요.");
                     }
-                    self.press_item(&w, key)
+                    self.press_item(&w, key, &name)
                 }
                 Target::Window(id) => {
                     self.bring(id)?;
@@ -1740,37 +2390,42 @@ impl Ctx<'_> {
         let os = self.os;
         let key = self.until(self.patience(), || {
             let links = os.page_links(w.id);
-            main_links(&links).get(n - 1).map(|i| links[*i].key)
+            main_links(&links)
+                .get(n - 1)
+                .map(|i| (links[*i].key, links[*i].name.clone()))
         })?;
         match key {
-            Some(k) => self.press_item(&w, k),
+            Some((k, name)) => self.press_item(&w, k, &name),
             None => fail("이 화면에서는 몇 번째 결과인지 알 수 없어요. 제목을 말해 주세요."),
         }
     }
 
-    /// 커서 자리에 적는다. 비밀번호 칸·명령 창이면 거절하고, 적는 동안 앞 창이 바뀌면 멈춘다.
-    fn write(&self, w: &Win, s: &str) -> Result<(), Stop> {
-        if is_shell(&w.exe) {
-            return fail(SHELL);
-        }
-        match self.os.focus() {
-            Focus::Password => {
-                return fail("비밀번호 칸에는 말로 적지 않아요. 노트북에서 직접 적어 주세요.")
-            }
-            Focus::Unknown => {
-                return fail("글자 칸을 확인하지 못해서 적지 않았어요. 적을 곳을 먼저 눌러 주세요.")
-            }
-            Focus::Edit | Focus::Other => {}
+    /// 커서 자리에 적는다. 글자 칸이 확실할 때만 적고, 적는 동안 앞 창이 바뀌면 멈춘다.
+    fn write(&mut self, w: &Win, s: &str) -> Result<(), Stop> {
+        const SECRET: &str = "비밀번호 칸에는 말로 적지 않아요. 노트북에서 직접 적어 주세요.";
+        self.may_write(w)?;
+        let os = self.os;
+        let boxed = || Some(os.focus()).filter(|f| matches!(f, Focus::Edit | Focus::Password));
+        match self.until(FOCUS_MS, boxed)? {
+            Some(Focus::Password) => return fail(SECRET),
+            None if !is_writer(&w.exe) => return fail(NO_BOX),
+            _ => {}
         }
         let chars: Vec<char> = s.chars().collect();
         for (i, part) in chars.chunks(40).enumerate() {
             if i > 0 {
                 self.pause(20)?;
-                if self.hands()?.id != w.id || self.os.focus() == Focus::Password {
-                    return fail("적는 동안 앞 창이 바뀌어서 멈췄어요.");
-                }
             }
-            if !self.os.type_text(&part.iter().collect::<String>()) {
+            if self.hands()?.id != w.id {
+                return fail(MOVED);
+            }
+            // 다른 창이 끼었다 돌아왔거나 커서가 옮겨 갔을 수 있어 매번 다시 본다.
+            self.may_write(w)?;
+            if os.focus() == Focus::Password {
+                return fail(SECRET);
+            }
+            self.on(w)?;
+            if !os.type_text(&part.iter().collect::<String>()) {
                 return fail("글을 적지 못했어요.");
             }
         }
