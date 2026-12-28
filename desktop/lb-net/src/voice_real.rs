@@ -266,7 +266,9 @@ impl VoiceOs for RealOs {
         let dir = os::pictures_dir()?.join("Screenshots");
         let (w, h, px) = os::grab_desktop()?;
         let rgb: Vec<u8> = px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .take(w as usize * h as usize)
             .flat_map(|p| [p[2], p[1], p[0]])
             .collect();

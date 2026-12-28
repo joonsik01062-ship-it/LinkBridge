@@ -3715,6 +3715,8 @@ mod tests {
     struct Heard {
         bps: Mutex<Vec<u32>>,
         keys: Mutex<Vec<u32>>,
+        /// 장마다 압축을 부탁받은 때.
+        at: Mutex<Vec<Instant>>,
     }
     struct HeardEnc {
         n: u32,
@@ -3724,6 +3726,7 @@ mod tests {
     impl VideoEncoder for HeardEnc {
         fn encode(&mut self, _nv12: &[u8], key: bool) -> Result<Vec<VideoUnit>, String> {
             self.n += 1;
+            lock(&self.heard.at).push(Instant::now());
             if key {
                 lock(&self.heard.keys).push(self.n);
             }
@@ -3781,8 +3784,32 @@ mod tests {
     #[test]
     fn the_encoder_is_told_the_new_bitrate_when_the_video_turns_out_to_be_25_fps() {
         let (h, s, heard) = heard_rig(0);
-        pump(&h, &s, |_| !lock(&heard.bps).is_empty());
+        let end = Instant::now() + Duration::from_secs(15);
+        pump(&h, &s, |_| {
+            !lock(&heard.bps).is_empty() || Instant::now() > end
+        });
         h.0.stop_current("user");
+        {
+            let at = lock(&heard.at).clone();
+            let gaps: Vec<u128> = at.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
+            println!(
+                "DIAG n={} bps={:?} gaps={:?}",
+                at.len(),
+                lock(&heard.bps),
+                &gaps[..gaps.len().min(120)]
+            );
+        }
+        if lock(&heard.bps).is_empty() {
+            // 컴퓨터가 너무 바빠 25장짜리 간격이 한 번도 이어지지 않았다면 이 시험의 조건이 아니다(간격 판정 자체는 `FrameGaps` 시험이 본다).
+            let at = lock(&heard.at).clone();
+            let gaps: Vec<u128> = at.windows(2).map(|w| (w[1] - w[0]).as_millis()).collect();
+            let steady = gaps
+                .windows(10)
+                .any(|w| w.iter().all(|g| (35..95).contains(g)));
+            assert!(!steady, "간격은 고른데 비트레이트를 안 바꿨다: {gaps:?}");
+            eprintln!("건너뜀: 컴퓨터가 바빠 장 간격이 들쭉날쭉했다: {gaps:?}");
+            return;
+        }
         // 인코더는 60장/초인 줄 알므로 30장짜리 한 장의 비트 × 60.
         assert_eq!(lock(&heard.bps)[0], FrameBits::new(160, 90).at30 * 60);
     }
