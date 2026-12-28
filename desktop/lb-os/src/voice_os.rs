@@ -220,8 +220,8 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs,
-    ui_text, ui_toggled,
+    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_report,
+    ui_tabs, ui_text, ui_toggled, FocusTry,
 };
 
 #[cfg(not(windows))]

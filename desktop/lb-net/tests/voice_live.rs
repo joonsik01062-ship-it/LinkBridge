@@ -829,6 +829,149 @@ fn voice_live_mouse() {
     );
 }
 
+/// 화면 전체를 작게 줄여 기록에 남긴다(PICDATA 줄을 이어 base64를 풀면 사진).
+fn picture(name: &str) {
+    let Some((w, h, px)) = lb_os::voice_os::grab_desktop() else {
+        return skip("화면을 찍지 못했다");
+    };
+    let k = (w as usize).div_ceil(600).max(1);
+    let (sw, sh) = (w as usize / k, h as usize / k);
+    let mut rgb = Vec::with_capacity(sw * sh * 3);
+    for y in 0..sh {
+        for x in 0..sw {
+            // k×k 칸의 평균(색 차례는 파랑·초록·빨강).
+            for c in [2usize, 1, 0] {
+                let sum: usize = (0..k * k)
+                    .map(|i| {
+                        usize::from(px[((y * k + i / k) * w as usize + x * k + i % k) * 4 + c])
+                    })
+                    .sum();
+                rgb.push(u8::try_from(sum / (k * k)).unwrap_or(255));
+            }
+        }
+    }
+    let mut jpg = Vec::new();
+    let size = (sw as u16, sh as u16);
+    let made = jpeg_encoder::Encoder::new(&mut jpg, 60).encode(
+        &rgb,
+        size.0,
+        size.1,
+        jpeg_encoder::ColorType::Rgb,
+    );
+    if made.is_err() {
+        return skip("사진을 만들지 못했다");
+    }
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD.encode(&jpg);
+    println!("PIC {name} {sw}x{sh}");
+    for line in text.as_bytes().chunks(3_000) {
+        println!("PICDATA {}", String::from_utf8_lossy(line));
+    }
+}
+
+/// 커서를 웹 페이지로 옮기는 세 가지 길을 시험 페이지·보통 페이지·유튜브에서 똑같이 해 보고 본 대로 적는다.
+/// 무엇이 맞는지 정하려는 것이라 결과로 실패시키지 않는다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_focus_report() {
+    use lb_os::voice_os::{ui_report, FocusTry};
+    let _limit = limit("voice_live_focus_report");
+    let Some(os) = desk() else { return };
+    let (port, _) = serve().expect("시험 페이지");
+    let me = Phone::new();
+    let start = Instant::now();
+    let look = |tag: &str, w: &Win, full: bool| {
+        println!(
+            "LIVE [{tag}] 제목 {:?} 주소 {:?} 앞 창 {:?} 자리 {:?} {:?} ({:?})",
+            os.windows()
+                .into_iter()
+                .find(|x| x.id == w.id)
+                .map(|x| x.title),
+            os.address(w.id),
+            os.front(),
+            os.place(),
+            os.focus(),
+            start.elapsed()
+        );
+        for l in ui_report(w.id, FocusTry::Look) {
+            println!("LIVE [{tag}] {l}");
+        }
+        if full {
+            let t = Instant::now();
+            let all = os.items(w.id);
+            println!("LIVE [{tag}] 누를 것 {}개 {:?}", all.len(), t.elapsed());
+            for i in all.iter().take(40) {
+                let name: String = i.name.chars().take(60).collect();
+                println!("LIVE [{tag}]   {:?} {name:?} {:?}", i.role, i.rect);
+            }
+        }
+    };
+    // 매번 주소창에 커서를 두고 시작한다.
+    let bar = || {
+        os.chord(&[CTRL, u16::from(b'L')]);
+        std::thread::sleep(Duration::from_millis(400));
+        (os.place(), os.focus())
+    };
+    let tries = |tag: &str, w: &Win| {
+        for go in [FocusTry::Page, FocusTry::Player] {
+            println!("LIVE [{tag}] {go:?} 앞: {:?}", bar());
+            for l in ui_report(w.id, go)
+                .iter()
+                .filter(|l| !l.starts_with("문서") && !l.starts_with("첫 문서"))
+            {
+                println!("LIVE [{tag}]   {l}");
+            }
+            println!("LIVE [{tag}] {go:?} 뒤: {:?} {:?}", os.place(), os.focus());
+        }
+        println!("LIVE [{tag}] F6 앞: {:?}", bar());
+        for n in 1..=4 {
+            os.chord(&[0x75]);
+            std::thread::sleep(Duration::from_millis(400));
+            println!(
+                "LIVE [{tag}] F6 {n}번 뒤: {:?} {:?}",
+                os.place(),
+                os.focus()
+            );
+            if os.place() == Place::Page {
+                break;
+            }
+        }
+    };
+    for (tag, url) in [
+        ("시험 페이지", format!("http://127.0.0.1:{port}/2")),
+        ("보통 페이지", "https://www.wikipedia.org/".to_string()),
+        (
+            "유튜브",
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw".to_string(),
+        ),
+    ] {
+        me.say(json!([{"op": "url", "s": url}]));
+        let opened = Instant::now();
+        let Some(w) = until(10_000, || os.front().filter(|f| os.is_browser(&f.exe))) else {
+            skip(&format!("{tag}: 브라우저가 앞에 없다 {:?}", os.front()));
+            continue;
+        };
+        let video = tag == "유튜브";
+        for at in [3u64, 12] {
+            if at == 12 && !video {
+                continue;
+            }
+            std::thread::sleep(Duration::from_secs(at).saturating_sub(opened.elapsed()));
+            let tag = format!("{tag} {at}초");
+            picture(&tag);
+            look(&tag, &w, video);
+        }
+        tries(tag, &w);
+        if video {
+            picture("유튜브 끝");
+        }
+        shut(&os, w.id);
+        until(3_000, || {
+            (!os.windows().iter().any(|x| x.id == w.id)).then_some(())
+        });
+    }
+}
+
 /// 유튜브 영상에서 자막·빠르기(인터넷과 유튜브 화면에 달려 있어서 결과만 적는다).
 #[test]
 #[ignore = "진짜 화면에서만"]

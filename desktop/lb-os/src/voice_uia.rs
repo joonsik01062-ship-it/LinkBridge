@@ -559,6 +559,123 @@ pub fn ui_focus_page(win: u64) -> bool {
     .is_some()
 }
 
+/// 글쇠를 어디로 옮겨 보나(시험용).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusTry {
+    /// 옮기지 않고 보기만.
+    Look,
+    /// 가장 큰 문서.
+    Page,
+    /// 유튜브의 영상 자리(`movie_player`).
+    Player,
+}
+
+/// 창 안의 문서와 커서 자리를 오류 번호·걸린 시간까지 적는다(시험용: 화면의 글이 들어 있어 제품에서는 부르지 않는다).
+pub fn ui_report(win: u64, go: FocusTry) -> Vec<String> {
+    let mut out = Vec::new();
+    let code = |e: &windows::core::Error| format!("오류 {:#010x}", e.code().0);
+    let _ = with(|u| {
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출뿐이다.
+        unsafe {
+            let show = |e: &IUIAutomationElement| {
+                let text = |b: windows::core::Result<windows::core::BSTR>| {
+                    b.map_or_else(|x| code(&x), |b| b.to_string())
+                        .chars()
+                        .take(90)
+                        .collect::<String>()
+                };
+                let yes = |b: windows::core::Result<windows::Win32::Foundation::BOOL>| {
+                    b.map_or_else(|x| code(&x), |b| b.as_bool().to_string())
+                };
+                let value = e
+                    .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
+                    .and_then(|v| windows::core::BSTR::try_from(&v));
+                let r = e.CurrentBoundingRectangle().map(rect);
+                format!(
+                    "종류 {:?} 이름 {:?} 값 {:?} 클래스 {:?} 번호 {:?} 자리 {:?} 커서 받음 {} 커서 있음 {} 화면 밖 {}",
+                    e.CurrentControlType().map(|t| t.0).ok(),
+                    text(e.CurrentName()),
+                    text(value),
+                    text(e.CurrentClassName()),
+                    text(e.CurrentAutomationId()),
+                    r.ok().map(|r| (r.left, r.top, r.right, r.bottom)),
+                    yes(e.CurrentIsKeyboardFocusable()),
+                    yes(e.CurrentHasKeyboardFocus()),
+                    yes(e.CurrentIsOffscreen()),
+                )
+            };
+            let root = match u.auto.ElementFromHandle(hwnd(win)) {
+                Ok(e) => e,
+                Err(e) => {
+                    out.push(format!("창: {}", code(&e)));
+                    return None;
+                }
+            };
+            let t = std::time::Instant::now();
+            let c = u.is(UIA_DocumentControlTypeId)?;
+            match root.FindAll(TreeScope_Descendants, &c) {
+                Err(e) => out.push(format!("문서 모두 찾기: {} {:?}", code(&e), t.elapsed())),
+                Ok(all) => {
+                    let n = all.Length().unwrap_or(-1);
+                    out.push(format!("문서 {n}개 {:?}", t.elapsed()));
+                    for i in 0..n.min(8) {
+                        if let Ok(e) = all.GetElement(i) {
+                            out.push(format!("문서 {i}: {}", show(&e)));
+                        }
+                    }
+                }
+            }
+            let t = std::time::Instant::now();
+            let one = root.FindFirst(TreeScope_Descendants, &c);
+            out.push(match &one {
+                Ok(e) => format!("첫 문서 {:?}: {}", t.elapsed(), show(e)),
+                Err(e) => format!("첫 문서: {} {:?}", code(e), t.elapsed()),
+            });
+            let to = match go {
+                FocusTry::Look => None,
+                FocusTry::Page => Some(page(u, win).map(|p| p.0)),
+                FocusTry::Player => {
+                    let t = std::time::Instant::now();
+                    let id = u
+                        .auto
+                        .CreatePropertyCondition(
+                            UIA_AutomationIdPropertyId,
+                            &VARIANT::from("movie_player"),
+                        )
+                        .ok()?;
+                    let e = root.FindFirst(TreeScope_Descendants, &id);
+                    out.push(match &e {
+                        Ok(e) => format!("영상 자리 {:?}: {}", t.elapsed(), show(e)),
+                        Err(e) => format!("영상 자리: {} {:?}", code(e), t.elapsed()),
+                    });
+                    Some(e.ok())
+                }
+            };
+            if let Some(to) = to {
+                let t = std::time::Instant::now();
+                out.push(match to.map(|e| e.SetFocus()) {
+                    None => format!("{go:?}로 옮기기: 그런 것이 없다"),
+                    Some(Ok(())) => format!("{go:?}로 옮기기: 받아들임 {:?}", t.elapsed()),
+                    Some(Err(e)) => format!("{go:?}로 옮기기: {} {:?}", code(&e), t.elapsed()),
+                });
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            match u.auto.GetFocusedElement() {
+                Err(e) => out.push(format!("커서: {}", code(&e))),
+                Ok(e) => {
+                    out.push(format!("커서: {}", show(&e)));
+                    match u.up(&e) {
+                        Some(c) => out.push(format!("커서의 바깥: {:?}", c.tags)),
+                        None => out.push("커서의 바깥: 못 읽음".into()),
+                    }
+                }
+            }
+            Some(())
+        }
+    });
+    out
+}
+
 /// 창의 글 칸에 적힌 글(시험용).
 pub fn ui_text(win: u64) -> Option<String> {
     with(|u| {
