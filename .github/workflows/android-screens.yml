@@ -40,6 +40,17 @@ jobs:
           disable-animations: true
           working-directory: android
           script: bash ci/screen-tour.sh
+      # 새 화면만 작게 줄여 기록에 남긴다(사진 묶음을 내려받을 수 없는 곳에서도 볼 수 있게).
+      - name: 말로 조작·조종 탭 작은 사진
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
+          cd android/ci-out 2>/dev/null || exit 0
+          for f in $(find . -name '*.png' | grep -iE 'voice_|tab_' | sort | head -24); do
+            convert "$f" -resize 400x -quality 60 /tmp/s.jpg || continue
+            echo "PIC $f"; base64 -w 3000 /tmp/s.jpg | sed 's/^/PICDATA /'
+          done
+          find . -name '*.png' | sort | sed 's/^/PICNAME /'
       - uses: actions/upload-artifact@v4.6.2
         if: always()
         with:

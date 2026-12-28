@@ -31,6 +31,12 @@ enum class VoiceOp(
     VOL("vol", Text.WORD, setOf("up", "down", "mute", "unmute", "set"), 0..100),
     BRIGHT("bright", Text.WORD, setOf("up", "down", "set"), 0..100),
     LOCK("lock"), SLEEP("sleep"), SCREENSHOT("screenshot"), SHUTDOWN("shutdown"), RESTART("restart"),
+    MOUSE("mouse", Text.WORD, setOf("left", "double", "right", "middle")), CAPTION("caption", Text.WORD, setOf("on", "off", "toggle")),
+    SPEED("speed", Text.WORD, setOf("up", "down", "reset")), WIN_NEW("win_new"), WIN_PRIVATE("win_private"),
+    TAB_CLOSE_ALL("tab_close_all"),
+    /** 노트북이 늘 거절한다. 폰은 보내지 않고 못 한다고 말한다. */
+    WIN_CLOSE_ALL("win_close_all"),
+    SLIDE("slide", Text.WORD, setOf("start", "stop")),
     INFO("info", Text.WORD, setOf("battery", "time", "wifi", "window"));
 
     enum class Text { NONE, MAY, NEED, WORD }
@@ -184,11 +190,11 @@ object VoiceMessages {
     }
 
     /** 노트북이 쉬운 말을 함께 보내지 않았을 때 보일 말. */
-    fun stateText(s: State): String = s.msg ?: when (s.st) {
+    fun stateText(s: State): String = s.msg?.takeIf { s.st != St.BAD } ?: when (s.st) {
         St.OK, St.DONE -> "보냈어요"
         St.FAIL -> "못 했어요. 다르게 말해 보세요."
         St.OFF -> "노트북 앱에서 '말로 조작 허용'을 켜 주세요."
-        St.BAD -> "노트북이 모르는 명령이에요. 노트북 앱을 새로 고쳐 주세요."
+        St.BAD -> "노트북 앱이 아직 모르는 말이에요. 노트북 앱을 업데이트해 주세요."
         St.BUSY -> "앞에 시킨 일을 하는 중이에요."
         St.LOCKED -> "노트북이 잠겨 있어서 안 했어요."
         St.CANCELLED -> "멈췄어요"

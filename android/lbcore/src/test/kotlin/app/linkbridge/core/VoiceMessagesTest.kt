@@ -48,6 +48,9 @@ class VoiceMessagesTest {
     }
 
     @Test
+    fun oldLaptopMeansUpdate() = assertTrue("업데이트" in VoiceMessages.stateText(VoiceMessages.State("a1", 0, VoiceMessages.St.BAD, "알아들을 수 없는 명령이에요.")))
+
+    @Test
     fun encoderRefusesBadSteps() {
         assertNull(VoiceMessages.run("a1", emptyList()))
         assertNull(VoiceMessages.run("a1", List(9) { VoiceStep(VoiceOp.BACK) }))

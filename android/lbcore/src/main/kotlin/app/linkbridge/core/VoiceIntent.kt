@@ -99,7 +99,9 @@ object VoiceIntent {
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
         if (hit(AGAIN, q)) return if (ctx.last.isEmpty()) VoiceResult.Unknown(raw, emptyList(), "다시 할 일이 없어요. 시킬 말을 해 주세요.") else done(ctx.last, raw)
         if (!refuses(raw)) cannot(q)?.let { (what, tips) -> return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
-        val read = if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question) else null
+        val short = if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question) else null
+        // "지금 가고 있어요 써 줘": 받아쓸 글의 첫머리는 군말처럼 보여도 떼지 않는다.
+        val read = if (short?.first()?.op == VoiceOp.TYPE) clean(raw, whole = true).let { w -> if (w.size in words.size + 1..MAX_WORDS) seq(w, 0, emptyList(), ctx, question)?.takeIf { it.first().op == VoiceOp.TYPE } else null } ?: short else short
         val steps = read?.let { saveFirst(it) ?: return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.") }
         if (steps != null && ctx.light && steps.any(::heavy)) return VoiceResult.Ignore(raw)
         // "노트북 끄고 …" 하다 말이 끊긴 것: 되돌리기 어려운 일은 끝맺은 말일 때만 한다.
@@ -107,7 +109,6 @@ object VoiceIntent {
         if (steps != null && steps.size in 1..VoiceMessages.MAX_STEPS && steps.all { VoiceMessages.validStep(it) }) return done(steps, raw)
         if (steps != null && !refuses(raw)) return VoiceResult.Unknown(raw, suggest(words, q)) // 한 번에 할 수 있는 수를 넘었다
         if (refuses(raw)) return VoiceResult.Ignore(raw)
-        if (hit(CAPTION, q)) return VoiceResult.Unknown(raw, listOf("유튜브 열어"), "아직 못 하는 말이에요: 여기서 자막 켜고 끄기(유튜브 영상이 맨 앞에 있을 때만 돼요)")
         if (closesWhat(q)) return VoiceResult.Unknown(raw, listOf("탭 닫아", "창 닫아"), "무엇을 닫을지 몰라서 안 했어요. “탭 닫아”나 “창 닫아”라고 말해 주세요.")
         if (!commandish(q, words)) return VoiceResult.Ignore(raw)
         return VoiceResult.Unknown(raw, suggest(words, q))
@@ -134,7 +135,7 @@ object VoiceIntent {
         var i = 0
         while (i < out.size) {
             if (out[i] == VoiceStep(VoiceOp.EDIT, "save")) {
-                val c = (i - 1 downTo 0).firstOrNull { out[it].op in OPENERS || out[it].op == VoiceOp.WIN_CLOSE || out[it].op == VoiceOp.TAB_CLOSE }
+                val c = (i - 1 downTo 0).firstOrNull { out[it].op in OPENERS || out[it].op == VoiceOp.WIN_CLOSE || out[it].op == VoiceOp.TAB_CLOSE || out[it].op == VoiceOp.TAB_CLOSE_ALL }
                 if (c != null && out[c].op !in OPENERS) {
                     if (c != i - 1 || out[c].op != VoiceOp.WIN_CLOSE) return null
                     val close = out[c]
@@ -150,20 +151,11 @@ object VoiceIntent {
     private const val DOIT = "(?:좀)?(?:해|하기|눌러|시켜)?(?:줘|줘요|주세요|줄래|봐|봐줘)?"
     /** 말은 알아듣지만 노트북에 그런 일이 없는 것: 무엇인지와 대신 할 만한 말. 다른 일로 바꿔 하지 않는다. */
     private val CANNOT: List<Triple<Regex, String, List<String>>> = listOf(
-        Triple(Regex("(?:마우스|여기|이거|이걸|그거|파일|아이콘)?(?:로|를|을)?(?:더블|따블|두번|두번연속|연속)클릭$DOIT"), "더블 클릭", listOf("첫 번째 거 눌러 줘", "엔터")),
-        Triple(Regex("(?:마우스|여기|여기서|이거)?(?:를|을)?(?:오른쪽|우측|오른|우)(?:마우스)?(?:버튼|키)?(?:을|를)?(?:클릭$DOIT|눌러(?:줘|주세요|줄래|봐)?)"), "오른쪽 클릭", listOf("뒤로 가기", "복사해")),
-        Triple(Regex("(?:마우스|여기|여기를|마우스로|왼쪽|왼쪽버튼|마우스왼쪽|마우스왼쪽버튼|마우스버튼|지금위치)(?:를|을)?클릭$DOIT|클릭(?:해|해줘|해주세요|해봐|하기)|마우스(?:버튼)?(?:을|를)?(?:한번)?눌러(?:줘|주세요|줄래|봐)?"), "마우스 자리에서 누르기. 보이는 글자를 넣어 “로그인 눌러”처럼 말하면 돼요", listOf("첫 번째 거 눌러 줘", "엔터")),
-        Triple(Regex("(?:이|지금)?(?:영상|동영상|유튜브|재생)?(?:을|를)?(?:에서)?(?:재생)?(?:[0-9.]+|[영일이삼사오한두반]|[일이삼]쩜?점?[0-9이오칠]*)배속?(?:도)?(?:으로|로)?(?:재생|틀어|바꿔|맞춰|돌려|올려|높여|보여|설정)?$DOIT|(?:영상|동영상|유튜브)?(?:재생)?(?:속도|배속)(?:를|을)?(?:좀|더|조금)*(?:올려|높여|빠르게|느리게|낮춰|줄여|바꿔|두배로|원래대로)$DOIT"), "재생 속도 바꾸기", listOf("영상 앞으로 감아", "영상 멈춰")),
-        Triple(Regex("(?:파워포인트|피피티|ppt|파포)?(?:에서|로)?(?:슬라이드쇼|슬라이드|발표|프레젠테이션|프리젠테이션)(?:를|을)?(?:화면)?(?:처음부터)?(?:시작|실행|틀어|켜|열어|띄워|보여|재생)$DOIT"), "슬라이드 쇼 시작", listOf("전체 화면", "파워포인트 열어")),
-        Triple(Regex("(?:(?:지금|열린|열려있는|켜진|이|크롬|엣지|인터넷|다른|나머지)*탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅|전체)|(?:크롬)?(?:모든|전체|다른모든)탭(?:들)?(?:을|를)?(?:다|전부|모두)?)(?:닫아|닫기|닫|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "탭 모두 닫기", listOf("탭 닫아", "창 닫아")),
-        Triple(Regex("(?:(?:지금|열린|열려있는|켜진)*창(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅)|(?:모든|전체)(?:창|프로그램|앱)(?:들)?(?:을|를)?(?:다|전부|모두)?|(?:프로그램|앱)(?:들)?(?:을|를)?(?:모두|다|전부|싹))(?:닫아|닫기|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "창 모두 닫기", listOf("창 닫아", "모든 창 최소화")),
-        Triple(Regex("(?:크롬|엣지|웨일|인터넷|브라우저|파이어폭스)?(?:에서|으로)?(?:새|새로운|시크릿|시크릿모드|비공개)창(?:으로)?(?:하나|한개)?(?:더)?(?:을)?(?:좀)?(?:열어|열기|띄워|켜|만들어)(?:줘|주세요|줄래|봐)?|(?:크롬|엣지|웨일|브라우저)(?:창)?(?:하나|한개)더(?:열어|띄워|켜)(?:줘|주세요|줄래|봐)?"), "새 창 열기", listOf("새 탭 열어", "크롬 열어")),
+        Triple(Regex("(?:이|지금)?(?:영상|동영상|유튜브|재생)?(?:을|를)?(?:에서)?(?:재생)?(?:속도|배속)?(?:를|을)?(?!(?:1|일|한|1\\.0)배속)(?:[0-9.]+|[영일이삼사오한두반]|[일이삼]쩜?점?[0-9이오칠]*)배속?(?:도)?(?:으로|로)?(?:재생|틀어|바꿔|맞춰|돌려|올려|높여|보여|설정)?$DOIT"), "배속을 숫자로 맞추기. “영상 빠르게”라고 하면 한 칸씩 빨라져요", listOf("영상 빠르게", "영상 느리게", "원래 속도로")),
+        Triple(Regex("(?:이탭|지금탭|이거)?(?:빼고|말고)?(?:다른|나머지|다른모든)탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|몽땅)?(?:닫아|닫기|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "다른 탭만 닫기", listOf("탭 닫아", "다음 탭")),
+        Triple(Regex("(?:(?:지금|열린|열려있는|켜진)*창(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅)|(?:모든|전체)(?:창|프로그램|앱)(?:들)?(?:을|를)?(?:다|전부|모두)?|(?:프로그램|앱)(?:들)?(?:을|를)?(?:모두|다|전부|싹))(?:닫아|닫기|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "창 모두 닫기(저장 안 한 것이 사라질 수 있어요)", listOf("창 닫아", "모든 창 최소화")),
     )
-    private fun cannot(q: String): Pair<String, List<String>>? {
-        val last = if (hit(".+(?:고|서|다음)(?:마우스)?(?:더블|우|오른쪽)?클릭$DOIT", q)) q.replace(rx("^.+(?:고|서|다음)(?=(?:마우스)?(?:더블|우|오른쪽)?클릭)"), "") else q
-        return CANNOT.firstOrNull { it.first.matches(last) }?.let { it.second to it.third }
-    }
-    private const val CAPTION = "(?:유튜브|영상|동영상|넷플릭스)?(?:에|의|에서)?(?:한글|한국어)?자막(?:을|를|도)?(?:좀)?(?:켜|꺼|끄|틀어|보여|나오게해|안나오게해|없애|지워|띄워|넣어|표시해)(?:기|줘|주세요|줄래|봐)?"
+    private fun cannot(q: String): Pair<String, List<String>>? = CANNOT.firstOrNull { it.first.matches(q) }?.let { it.second to it.third }
 
     /** 닫으라는데 무엇인지 말하지 않았다(맨 앞에 무엇이 있는지도 모를 때 온다). */
     private fun closesWhat(q: String): Boolean {
@@ -184,14 +176,16 @@ object VoiceIntent {
     // ── 다듬기 ──
 
     private val FILLER_HEAD = setOf("아", "어", "음", "흠", "자", "야", "저기", "저기요", "이제", "그럼", "그러면", "좀", "빨리", "얼른", "일단", "먼저", "우선", "바로", "혹시", "그냥", "네", "응", "그래", "오케이", "노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로", "지금", "있잖아", "미안한데", "그리고", "그다음에", "그다음", "다음에는")
+    /** 받아쓸 글에서도 떼는 부름말. */
+    private val ADDRESS = setOf("노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로")
     private val FILLER_TAIL = setOf("좀", "빨리", "얼른", "지금", "당장", "바로", "제발", "응", "요", "어", "알겠지", "알았지", "오케이", "그냥", "쫌")
 
     /** 자주 잘못 받아 적히는 꼴을 바로잡고, 문장부호를 떼고, 앞뒤 군말을 뗀 낱말들. */
-    private fun clean(raw: String): List<String> {
+    private fun clean(raw: String, whole: Boolean = false): List<String> {
         var t = raw.trim().replace(rx("[\"'“”‘’…~!?]+"), " ").replace(rx("[.,](?=\\s|$)"), " ")
         for ((a, b) in TYPO) t = t.replace(a, b)
         var w = t.split(rx("\\s+")).filter { it.isNotEmpty() }
-        while (w.size > 1 && w[0] in FILLER_HEAD && !w[1].startsWith("감") && !(w[0] == "네" && has("^(?:번|개|칸|시)", w[1]))) w = w.drop(1)
+        while (w.size > 1 && w[0] in (if (whole) ADDRESS else FILLER_HEAD) && !w[1].startsWith("감") && !(w[0] == "네" && has("^(?:번|개|칸|시)", w[1]))) w = w.drop(1)
         while (w.size > 1 && w.last() in FILLER_TAIL) w = w.dropLast(1)
         return w
     }
@@ -260,7 +254,7 @@ object VoiceIntent {
         return clause(whole, prev, ctx, question)
     }
 
-    /** 되돌리기 어려운 단계(끄기·다시 시작·재우기·잠그기·창 닫기). */
+    /** 되돌리기 어려운 단계(끄기·다시 시작·재우기·잠그기·창 닫기·탭 모두 닫기). */
     fun heavy(s: VoiceStep): Boolean = s.op in HEAVY
 
     /**
@@ -271,13 +265,14 @@ object VoiceIntent {
         val q = seg.replace(" ", "").lowercase()
         if (has("(?<!주)세요$|시오$|니다$|자$|끝내[가-힣]*$", q)) return false
         if (q.endsWith("종료") && s.any { it.op == VoiceOp.WIN_CLOSE }) return false // "프로그램 종료"는 안내 글이나 방송에도 나온다
+        if (has("(?:종료|닫기)$", q) && s.any { it.op == VoiceOp.TAB_CLOSE_ALL }) return false
         val x = s.firstOrNull { it.op == VoiceOp.WIN_CLOSE && it.s != null }?.s ?: return true
         val k = VoiceWords.key(x)
         return VoiceWords.known(x) != null || k.length >= 2 && ctx.windows.any { VoiceWords.key(it).contains(k) } || prev.any { it.s == x }
     }
 
-    private val HEAVY = setOf(VoiceOp.SHUTDOWN, VoiceOp.RESTART, VoiceOp.SLEEP, VoiceOp.LOCK, VoiceOp.WIN_CLOSE)
-    private val OPENERS = setOf(VoiceOp.OPEN, VoiceOp.URL, VoiceOp.WIN_GO, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.CLICK, VoiceOp.CLICK_N)
+    private val HEAVY = setOf(VoiceOp.SHUTDOWN, VoiceOp.RESTART, VoiceOp.SLEEP, VoiceOp.LOCK, VoiceOp.WIN_CLOSE, VoiceOp.TAB_CLOSE_ALL)
+    private val OPENERS = setOf(VoiceOp.OPEN, VoiceOp.URL, VoiceOp.WIN_GO, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.WIN_NEW, VoiceOp.WIN_PRIVATE)
     private val FREE = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TYPE, VoiceOp.FIND, VoiceOp.OPEN, VoiceOp.CLICK)
 
     /** "새 탭에 네이버 열어"의 앞부분. */
@@ -388,12 +383,15 @@ object VoiceIntent {
             if (q.isEmpty()) return null
             info(q)?.let { return it }
             loud(q)?.let { return it }
-            if (hit(CAPTION, q)) return if (video()) st(VoiceOp.CLICK, "자막") else null
             val t = tail(q)
             // "유튜브 열어?"는 물음, "열어 줄래?"는 시킴.
             if (question && t?.second?.asks != true) return null
             typing(t)?.let { return it }
             if (quoted(seg) != null) return null
+            if (hit(".*(?:더블|두번)클릭하세요", q)) return null // 영상 속 설명
+            inNewWindow()?.let { return it }
+            // "영상 천천히 틀어 줘"는 찾을 제목이 아니라 빠르기다.
+            if (t?.second?.v == V.PLAY) extra(trim(q.substring(0, t.first)), V.PLAY)?.let { return it }
             searching(t)?.let { return it }
             inApp()?.let { return it }
             if (t != null) read(q.substring(0, t.first), t.second.v, t.first)?.let { return it }
@@ -444,7 +442,7 @@ object VoiceIntent {
             if (n == 1 && one.n == null) return s
             if (one.n != null) return null
             if (one.op in NATIVE_N || one.op == VoiceOp.SCROLL && (one.s == "up" || one.s == "down") || one.op == VoiceOp.ZOOM && one.s != "reset") return listOf(one.copy(n = n))
-            val again = one.op in setOf(VoiceOp.BACK, VoiceOp.FORWARD, VoiceOp.WIN_NEXT) || one.op == VoiceOp.EDIT && one.s in setOf("undo", "redo", "paste") || one.op == VoiceOp.MEDIA && one.s in setOf("next", "prev", "seekf", "seekb")
+            val again = one.op in setOf(VoiceOp.BACK, VoiceOp.FORWARD, VoiceOp.WIN_NEXT) || one.op == VoiceOp.SPEED && one.s != "reset" || one.op == VoiceOp.EDIT && one.s in setOf("undo", "redo", "paste") || one.op == VoiceOp.MEDIA && one.s in setOf("next", "prev", "seekf", "seekb")
             return if (again && n <= VoiceMessages.MAX_STEPS) List(n) { one } else null
         }
 
@@ -649,13 +647,6 @@ object VoiceIntent {
             return st(VoiceOp.VOL, if (m.groupValues[1].isNotEmpty()) "down" else "up")
         }
 
-        /** 맨 앞이 자막 단추가 있는 영상 사이트인가. */
-        private fun video(): Boolean {
-            val site = "유튜브|youtube|넷플릭스|netflix"
-            val p = prev.lastOrNull { it.op in OPENERS || it.op in SEARCHES } ?: return ctx.front != null && has(site, ctx.front.lowercase())
-            return p.s != null && has(site, p.s) || p.op == VoiceOp.CLICK_N && prev.any { it.op == VoiceOp.SEARCH_ON && has(site, it.s ?: "") }
-        }
-
         private fun shortcut(b: String): List<VoiceStep>? {
             val m = rx("(?:컨트롤|ctrl|control)(?:플러스|\\+|키)?(시프트|쉬프트|shift)?(?:플러스|\\+)?(.+?)(?:키)?").matchEntire(b)
             if (m != null) {
@@ -712,7 +703,7 @@ object VoiceIntent {
             for (p in prev.asReversed()) when (p.op) {
                 VoiceOp.OPEN -> return VoiceWords.known(p.s ?: "")?.let { it.type == Type.SITE || it.name in BROWSERS } == true
                 VoiceOp.WIN_GO -> return VoiceWords.known(p.s ?: "")?.name in BROWSERS
-                VoiceOp.SEARCH_ON, VoiceOp.SEARCH, VoiceOp.URL, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.TAB_N, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.TAB_LAST, VoiceOp.TAB_REOPEN -> return true
+                VoiceOp.SEARCH_ON, VoiceOp.SEARCH, VoiceOp.URL, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.TAB_N, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.TAB_LAST, VoiceOp.TAB_REOPEN, VoiceOp.WIN_NEW, VoiceOp.WIN_PRIVATE -> return true
                 else -> {}
             }
             return ctx.front?.let { isBrowser(it) }
@@ -723,7 +714,82 @@ object VoiceIntent {
 
         /** 토씨를 뗀 [b]와 동사 [v]가 정해진 말이면 그 단계. */
         private fun closed(b: String, v: V): List<VoiceStep>? =
-            tabs(b, v) ?: sound(b, v) ?: media(b, v) ?: windows(b, v) ?: page(b, v) ?: edits(b, v) ?: power(b, v) ?: picks(b, v)
+            extra(b, v) ?: tabs(b, v) ?: sound(b, v) ?: media(b, v) ?: windows(b, v) ?: page(b, v) ?: edits(b, v) ?: power(b, v) ?: picks(b, v)
+
+        /** 마우스 단추·자막·영상 빠르기·새 창·탭 모두 닫기·슬라이드쇼. */
+        private fun extra(b: String, v: V): List<VoiceStep>? {
+            // 마우스: 지금 마우스가 있는 자리를 누른다. 이름이 붙으면("로그인 클릭") 글자를 찾아 누르는 쪽이다.
+            val at = "(?:(?:마우스|여기|여기서|이거|지금위치|이자리)(?:로|를|을|에서)?)?"
+            val press = v == V.PRESS
+            val click = v in doing
+            fun btn(side: String) = click && hit("$at(?:$side)(?:마우스)?(?:버튼|키)?(?:을|를)?클릭(?:한번)?", b) || press && hit("(?:마우스)?(?:$side)(?:마우스)?버튼(?:을|를)?(?:한번)?", b)
+            // "오른쪽 버튼을 클릭하세요"는 영상 속 설명이다. "클릭해 주세요"만 시키는 말로 본다.
+            val told = q.endsWith("세요") && !q.endsWith("주세요")
+            if (!told) when {
+                click && hit("$at(?:더블|따블|두번|두번연속|연속)클릭", b) -> return st(VoiceOp.MOUSE, "double")
+                btn("오른쪽|우측|오른|우") -> return st(VoiceOp.MOUSE, "right")
+                btn("가운데|중간|휠") || press && hit("(?:마우스)?휠(?:을|를)?", b) -> return st(VoiceOp.MOUSE, "middle")
+                btn("왼쪽|좌측|왼|좌") || click && hit("(?:마우스|마우스버튼)(?:로|를|을)?(?:한번)?클릭(?:한번)?", b) || press && hit("마우스(?:버튼)?(?:을|를)?(?:한번)?", b) ||
+                    v == V.DO && hit("$at(?:한번)?클릭(?:한번)?", b) -> return st(VoiceOp.MOUSE, "left")
+            }
+            // 자막(노트북이 유튜브 영상인지 보고 한다)
+            val clip = "(?:(?:유튜브|영상|동영상|유튜브영상)(?:에|의|에서)?)?"
+            val cap = "$clip(?:한글|한국어)?자막(?:을|를|도)?(?:좀|다시)*"
+            if (hit(cap, b)) when (v) {
+                V.ON, V.PLAY, V.SHOW, V.BRING, V.OPEN, V.ADD -> return st(VoiceOp.CAPTION, "on")
+                V.OFF, V.ERASE, V.HIDE, V.CLOSE, V.FREE, V.STOP -> return st(VoiceOp.CAPTION, "off")
+                V.CHANGE -> return st(VoiceOp.CAPTION, "toggle")
+                else -> {}
+            }
+            if (click && hit("$cap(?:나오게|보이게)", b)) return st(VoiceOp.CAPTION, "on")
+            if (click && hit("$cap(?:안나오게|안보이게)", b) || v == V.NONE && hit("${cap}없애(?:기|줘|주세요|줄래|봐|버려|고)?", b)) return st(VoiceOp.CAPTION, "off")
+            if (click && hit("$cap(?:켜고끄기|껐다켰다|토글)", b) || press && hit("${clip}자막버튼", b)) return st(VoiceOp.CAPTION, "toggle")
+            // 영상 빠르기(한 칸씩)
+            val rate = "$clip(?:재생)?(?:속도|배속)(?:를|을)?(?:좀|더|조금|한칸|살짝)*"
+            val run = v in doing || v in setOf(V.PLAY, V.REPLAY, V.WIND, V.CHANGE, V.SET, V.SHOW)
+            val some = "(?:유튜브|영상|동영상|유튜브영상)(?:을|를)?(?:좀|더|조금|한칸|살짝)*"
+            if ((v == V.UP || v == V.MORE) && hit(rate, b) || run && hit("(?:$rate|$some)(?:빠르게|빨리)", b)) return st(VoiceOp.SPEED, "up")
+            if ((v == V.DOWN || v == V.LESS) && hit(rate, b) || run && hit("(?:$rate|$some)(?:느리게|천천히)", b)) return st(VoiceOp.SPEED, "down")
+            if ((run || v == V.REVERT || v == V.RETURN) && hit("(?:$rate)(?:원래|보통|정상|기본|처음)(?:대로|으로|속도로)?|$clip(?:원래|보통|정상|기본)(?:재생)?(?:속도|배속)(?:로|으로)?|$clip(?:1|일|한)배속(?:으로|로)?|$rate(?:해제|취소)", b) || v in setOf(V.OFF, V.FREE, V.REVERT) && hit("$clip(?:재생)?배속", b)) return st(VoiceOp.SPEED, "reset")
+            // 브라우저 새 창·비공개 창
+            val make = v in setOf(V.OPEN, V.ON, V.MAKE, V.ADD) || click
+            rx("(.*?)(?:에서|으로)?(새|새로운|$SECRET)창(?:으로)?(?:하나|한개|하나만)?(?:더)?(?:을)?").matchEntire(b)?.takeIf { make }?.let { return inBrowser(it.groupValues[1], if (hit("새|새로운", it.groupValues[2])) VoiceOp.WIN_NEW else VoiceOp.WIN_PRIVATE) }
+            rx("(.*?)(?:에서)?(?:$SECRET)(?:으로|로)?").matchEntire(b)?.takeIf { v in setOf(V.OPEN, V.ON) }?.let { return inBrowser(it.groupValues[1], VoiceOp.WIN_PRIVATE) }
+            rx("(.+?)(?:창)?(?:하나|한개)더").matchEntire(b)?.takeIf { v == V.OPEN || v == V.ON }?.let { m -> if (VoiceWords.known(m.groupValues[1])?.name in BROWSERS) return inBrowser(m.groupValues[1], VoiceOp.WIN_NEW) }
+            // 탭 모두 닫기 = 앞에 있는 브라우저 창 하나를 닫는다
+            if (v == V.CLOSE || v == V.OFF || v == V.END) rx("(.*?)(?:에서|에)?(?:(?:지금|열린|열려있는|켜진)*탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅|전체)|(?:모든|전체)탭(?:들)?(?:을|를)?(?:다|전부|모두)?)").matchEntire(b)?.let { m ->
+                val name = m.groupValues[1]
+                if (name.isEmpty()) return st(VoiceOp.TAB_CLOSE_ALL)
+                return VoiceWords.known(name)?.takeIf { it.name in BROWSERS }?.let { st(VoiceOp.WIN_GO, it.name) + VoiceStep(VoiceOp.TAB_CLOSE_ALL) }
+            }
+            // 파워포인트 슬라이드쇼
+            rx("(파워포인트|피피티|ppt|파포)?(?:에서|의|로)?(슬라이드쇼|슬라이드|발표|프레젠테이션|프리젠테이션)(?:를|을)?(?:화면)?(?:처음부터)?").matchEntire(b)?.let { m ->
+                val go = if (m.groupValues[1].isNotEmpty()) st(VoiceOp.WIN_GO, "파워포인트") else emptyList()
+                val show = m.groupValues[2] == "슬라이드쇼"
+                if (v == V.RUN || show && v in setOf(V.ON, V.PLAY, V.OPEN, V.SHOW, V.REPLAY)) return go + VoiceStep(VoiceOp.SLIDE, "start")
+                if (show && v in setOf(V.OFF, V.END, V.CLOSE, V.STOP, V.EXIT)) return go + VoiceStep(VoiceOp.SLIDE, "stop")
+            }
+            if (v == V.EXIT && b == "슬라이드쇼에서" || click && hit("슬라이드쇼그만", b)) return st(VoiceOp.SLIDE, "stop")
+            return null
+        }
+
+        /** 브라우저 이름이 있으면 그것부터 앞으로. 브라우저가 아니면 null. */
+        private fun inBrowser(name: String, op: VoiceOp): List<VoiceStep>? =
+            if (name.isEmpty()) st(op) else VoiceWords.known(name)?.takeIf { it.name in BROWSERS }?.let { (if (it.name == "인터넷") emptyList() else st(VoiceOp.OPEN, it.name)) + VoiceStep(op) }
+
+        /** "새 창에서 네이버 열어", "시크릿 모드로 유튜브에서 아이유 검색": 그 창에서 열거나 찾는 말일 때만. */
+        private fun inNewWindow(): List<VoiceStep>? {
+            val w = seg.split(" ")
+            for (i in 1..minOf(4, w.size - 1)) {
+                val m = rx("(.*?)(?:에서|으로)?(?:(새|새로운|$SECRET)창|($SECRET))(?:에서|에다가|에다|에|으로|로)").matchEntire(w.take(i).joinToString("").lowercase()) ?: continue
+                val a = inBrowser(m.groupValues[1], if (hit("새|새로운", m.groupValues[2])) VoiceOp.WIN_NEW else VoiceOp.WIN_PRIVATE) ?: return null
+                val rest = Clause(w.drop(i).joinToString(" "), prev + a, ctx, question).read() ?: return null
+                val f = rest.first()
+                val web = f.op == VoiceOp.URL || f.op in SEARCHES || f.op == VoiceOp.OPEN && VoiceWords.known(f.s ?: "")?.type == Type.SITE
+                return if (web) a + rest else null
+            }
+            return null
+        }
 
         private fun tabs(b: String, v: V): List<VoiceStep>? {
             if (v == V.CLOSE || v == V.OFF || v == V.END) {
@@ -1047,6 +1113,7 @@ object VoiceIntent {
     }
 
     private const val OTHER = "(?:다른|저쪽|옆|옆쪽|왼쪽|오른쪽|반대|반대쪽|반대편|두번째|2번|보조|첫번째|1번|큰|작은|외부)(?:모니터|화면|디스플레이)"
+    private const val SECRET = "시크릿모드|시크릿|비공개모드|비공개|사생활보호모드|사생활보호|인프라이빗|인코그니토"
     private val NATIVE_N = setOf(VoiceOp.TAB_NEW, VoiceOp.TAB_CLOSE, VoiceOp.TAB_REOPEN, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.KEY)
     private val SEARCHES = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON)
     private val BROWSERS = setOf("크롬", "엣지", "파이어폭스", "웨일", "인터넷")
@@ -1190,6 +1257,14 @@ object VoiceIntent {
             VoiceOp.SCREENSHOT -> "화면 캡처"
             VoiceOp.SHUTDOWN -> "10초 뒤 노트북 끄기 ('취소'로 멈춤)"
             VoiceOp.RESTART -> "10초 뒤 다시 시작 ('취소'로 멈춤)"
+            VoiceOp.MOUSE -> when (x) { "double" -> "마우스 더블 클릭"; "right" -> "마우스 오른쪽 클릭"; "middle" -> "마우스 가운데 클릭"; else -> "마우스 클릭" }
+            VoiceOp.CAPTION -> when (x) { "on" -> "자막 켜기"; "off" -> "자막 끄기"; else -> "자막 바꾸기" }
+            VoiceOp.SPEED -> when (x) { "up" -> "영상 한 칸 빠르게"; "down" -> "영상 한 칸 느리게"; else -> "영상 보통 빠르기" }
+            VoiceOp.WIN_NEW -> "브라우저 새 창 열기"
+            VoiceOp.WIN_PRIVATE -> "비공개 창 열기"
+            VoiceOp.TAB_CLOSE_ALL -> "앞 브라우저의 탭 모두 닫기"
+            VoiceOp.WIN_CLOSE_ALL -> "창 모두 닫기"
+            VoiceOp.SLIDE -> if (x == "stop") "슬라이드쇼 끝내기" else "슬라이드쇼 시작"
             VoiceOp.INFO -> when (x) { "battery" -> "배터리 보기"; "time" -> "시간 보기"; "wifi" -> "와이파이 보기"; else -> "맨 앞 창 이름 보기" }
         }
     }
@@ -1211,7 +1286,7 @@ object VoiceIntent {
         Group("창", listOf("크롬 앞으로 가져와", "창 닫아", "창 내려", "창 최대화", "창 왼쪽으로 보내", "다른 모니터로 보내", "바탕 화면 보여 줘")),
         Group("화면 움직이기", listOf("아래로 내려", "맨 위로", "뒤로 가기", "새로고침", "화면 확대", "전체 화면")),
         Group("누르기·쓰기", listOf("로그인 눌러 줘", "두 번째 거 눌러", "안녕하세요라고 써 줘", "엔터", "복사해", "붙여 넣어", "되돌려")),
-        Group("소리·영상", listOf("영상 멈춰", "재생", "다음 곡", "소리 삼십으로", "소리 꺼", "밝기 절반")),
+        Group("소리·영상", listOf("영상 멈춰", "재생", "다음 곡", "소리 삼십으로", "영상 빠르게", "자막 켜 줘", "소리 꺼", "밝기 절반")),
         Group("노트북", listOf("화면 잠가", "화면 캡처", "배터리 얼마나 남았어", "노트북 절전 모드", "노트북 꺼", "취소")),
         Group("듣기 끄기", listOf("말로 조작 꺼")),
     )

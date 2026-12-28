@@ -34,12 +34,7 @@ class VoiceIntentTest {
     @Test fun trickyPairs() = table(PAIRS)
     @Test fun controlWords() = table(CONTROL)
     @Test fun morePhrases() = table(MORE)
-    @Test fun captionsOnlyOnVideo() {
-        val say = listOf("자막 켜 줘", "자막 꺼 줘", "자막 좀 켜", "영상 자막 꺼", "한글 자막 켜 줘", "자막 없애 줘")
-        for (f in listOf("아이유 밤편지 - YouTube - Chrome chrome.exe", "유튜브 - 엣지")) table(say.joinToString("\n") { "$it => click 자막" }, VoiceContext(front = f))
-        for (f in listOf(null, "메모장", "네이버 - Chrome")) for (x in say) cannot(x, VoiceContext(front = f))
-        table("유튜브에서 아이유 틀고 자막 켜 줘 => search_on 유튜브/아이유 | click_n #1 | click 자막")
-    }
+    @Test fun newLaptopWork() = table(NEW)
 
     private fun cannot(x: String, ctx: VoiceContext = VoiceContext()) {
         val u = VoiceIntent.parse(x, ctx)
@@ -61,7 +56,7 @@ class VoiceIntentTest {
     @Test
     fun heavyOnlyFromFirstAlternativeAndRealOrders() {
         fun p(vararg a: String) = show(VoiceIntent.parse(a.toList()))
-        for (l in listOf(arrayOf("컴퓨터 끄고 자", "컴퓨터 꺼 줘"), arrayOf("문 닫아", "창 닫아"), arrayOf("크롱 닫아", "크롬 닫아"), arrayOf("노트북 재워", "노트북 꺼").reversedArray().reversedArray().let { arrayOf("노트북 뭐", "노트북 꺼") }, arrayOf("잠깐", "잠가", "화면 잠가")))
+        for (l in listOf(arrayOf("컴퓨터 끄고 자", "컴퓨터 꺼 줘"), arrayOf("문 닫아", "창 닫아"), arrayOf("탑 다 닫아", "탭 다 닫아"), arrayOf("크롱 닫아", "크롬 닫아"), arrayOf("노트북 재워", "노트북 꺼").reversedArray().reversedArray().let { arrayOf("노트북 뭐", "노트북 꺼") }, arrayOf("잠깐", "잠가", "화면 잠가")))
             assertTrue(p(*l) in setOf("모름", "무시"), l.joinToString() + " -> " + p(*l))
         assertEquals("win_close", p("창 닫아", "문 닫아")); assertEquals("vol down", p("소이 줄여", "소리 줄여"))
         val bad = rows(ANNOUNCE).mapNotNull { x -> show(VoiceIntent.parse(x, VoiceContext(front = "메모장", windows = listOf("메모장")))).takeIf { it != "무시" && it != "모름" }?.let { "$x -> $it" } }
@@ -146,15 +141,15 @@ class VoiceIntentTest {
 
     @Test
     fun everyResultFitsTheWire() {
-        for (l in listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS).flatMap { rows(it) }) {
+        for (l in listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS, NEW).flatMap { rows(it) }) {
             val r = VoiceIntent.parse(l.substringBefore("=>")) as? VoiceResult.Do ?: continue
             assertEquals(r.steps.size, r.labels.size)
             assertTrue(r.labels.all { it.isNotBlank() && '\n' !in it }, l)
             val b = VoiceMessages.run("a1", r.steps)
             assertEquals(r.steps, VoiceMessages.parseRun(b!!)!!.steps, l)
         }
-        val used = listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS).flatMap { rows(it) }.flatMap { (VoiceIntent.parse(it.substringBefore("=>")) as? VoiceResult.Do)?.steps ?: emptyList() }.map { it.op }.toSet()
-        assertEquals(emptySet(), VoiceOp.entries.toSet() - used, "말로 부를 수 없는 op")
+        val used = listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS, NEW).flatMap { rows(it) }.flatMap { (VoiceIntent.parse(it.substringBefore("=>")) as? VoiceResult.Do)?.steps ?: emptyList() }.map { it.op }.toSet()
+        assertEquals(setOf(VoiceOp.WIN_CLOSE_ALL), VoiceOp.entries.toSet() - used, "말로 부를 수 없는 op")
     }
 
     @Test
@@ -170,6 +165,109 @@ class VoiceIntentTest {
     }
 
     companion object {
+        const val NEW = """
+            마우스 클릭 => mouse left
+            마우스 클릭해 줘 => mouse left
+            마우스로 클릭해 => mouse left
+            여기 클릭해 줘 => mouse left
+            클릭해 줘 => mouse left
+            왼쪽 버튼 클릭 => mouse left
+            마우스 눌러 줘 => mouse left
+            더블 클릭 => mouse double
+            더블 클릭해 줘 => mouse double
+            더블클릭 해 => mouse double
+            마우스 더블 클릭 => mouse double
+            여기 더블 클릭해 줘 => mouse double
+            두 번 클릭해 줘 => mouse double
+            오른쪽 클릭 => mouse right
+            오른쪽 클릭해 줘 => mouse right
+            마우스 오른쪽 클릭 => mouse right
+            우클릭해 줘 => mouse right
+            마우스 오른쪽 버튼 눌러 줘 => mouse right
+            오른쪽 버튼 클릭 => mouse right
+            휠 클릭 => mouse middle
+            휠 클릭해 줘 => mouse middle
+            가운데 버튼 클릭 => mouse middle
+            마우스 가운데 클릭해 줘 => mouse middle
+            마우스 휠 눌러 줘 => mouse middle
+            로그인 클릭해 줘 => click 로그인
+            오른쪽 클릭하고 복사 눌러 줘 => mouse right | click 복사
+            자막 켜 줘 => caption on
+            자막 좀 켜 => caption on
+            한글 자막 켜 줘 => caption on
+            영상 자막 틀어 줘 => caption on
+            자막 나오게 해 줘 => caption on
+            자막 꺼 줘 => caption off
+            자막 없애 줘 => caption off
+            영상 자막 꺼 => caption off
+            자막 좀 꺼 줘 => caption off
+            자막 안 나오게 해 줘 => caption off
+            자막 바꿔 줘 => caption toggle
+            자막 전환해 줘 => caption toggle
+            자막 토글 => caption toggle
+            자막 버튼 눌러 줘 => caption toggle
+            자막 켜고 끄기 => caption toggle
+            유튜브에서 아이유 틀고 자막 켜 줘 => search_on 유튜브/아이유 | click_n #1 | caption on
+            자막 켜고 전체 화면 => caption on | fullscreen
+            영상 빠르게 => speed up
+            영상 더 빠르게 해 줘 => speed up
+            영상 속도 올려 줘 => speed up
+            재생 속도 높여 줘 => speed up
+            배속 올려 줘 => speed up
+            유튜브 빠르게 틀어 줘 => speed up
+            영상 느리게 => speed down
+            영상 천천히 틀어 줘 => speed down
+            영상 속도 줄여 줘 => speed down
+            재생 속도 낮춰 줘 => speed down
+            배속 내려 => speed down
+            원래 속도로 => speed reset
+            영상 속도 원래대로 해 줘 => speed reset
+            보통 속도로 틀어 줘 => speed reset
+            배속 꺼 줘 => speed reset
+            일배속으로 해 줘 => speed reset
+            새 창 열어 줘 => win_new
+            새 창 하나 열어 => win_new
+            새 창 띄워 줘 => win_new
+            새 창 => win_new
+            크롬 새 창 열어 줘 => open 크롬 | win_new
+            엣지 새 창 켜 줘 => open 엣지 | win_new
+            크롬 하나 더 열어 줘 => open 크롬 | win_new
+            새 창에서 네이버 열어 줘 => win_new | open 네이버
+            새 창 열고 날씨 검색해 줘 => win_new | search 날씨
+            시크릿 창 열어 줘 => win_private
+            시크릿 모드 켜 줘 => win_private
+            비공개 창 열어 => win_private
+            크롬 시크릿 창 열어 줘 => open 크롬 | win_private
+            시크릿 창 열고 네이버 들어가 줘 => win_private | open 네이버
+            시크릿 창에서 유튜브 열어 줘 => win_private | open 유튜브
+            시크릿 모드로 구글에서 날씨 검색해 줘 => win_private | search_on 구글/날씨
+            탭 다 닫아 줘 => tab_close_all
+            탭 전부 닫아 => tab_close_all
+            모든 탭 닫아 줘 => tab_close_all
+            탭 모두 닫아 줘 => tab_close_all
+            탭 싹 다 닫아 줘 => tab_close_all
+            열려 있는 탭 다 닫아 줘 => tab_close_all
+            크롬 탭 다 꺼 줘 => win_go 크롬 | tab_close_all
+            슬라이드쇼 시작 => slide start
+            슬라이드 쇼 실행해 줘 => slide start
+            파워포인트 슬라이드쇼 시작 => win_go 파워포인트 | slide start
+            파워포인트에서 슬라이드쇼 틀어 줘 => win_go 파워포인트 | slide start
+            피피티 발표 시작해 줘 => win_go 파워포인트 | slide start
+            발표 시작 => slide start
+            슬라이드쇼 끝내 줘 => slide stop
+            슬라이드쇼 꺼 줘 => slide stop
+            슬라이드쇼 종료해 줘 => slide stop
+            슬라이드쇼 멈춰 줘 => slide stop
+            슬라이드쇼에서 나가 줘 => slide stop
+            지금 가고 있어요 써 줘 => type 지금 가고 있어요
+            지금 가고 있어요라고 써 줘 => type 지금 가고 있어요
+            이제 자러 갈게요 써 줘 => type 이제 자러 갈게요
+            혹시 시간 있어요라고 적어 줘 => type 혹시 시간 있어요
+            네 알겠습니다라고 써 줘 => type 네 알겠습니다
+            그래 좋아라고 써 줘 => type 그래 좋아
+            노트북에 안녕이라고 써 줘 => type 안녕
+            이제 메모장 열어서 지금 간다고 써 줘 => open 메모장 | type 지금 간다
+        """
         const val MORE = """
             더 크게 => zoom in
             유튜브에서 침착맨 영상 보여 줘 => search_on 유튜브/침착맨 영상
@@ -247,50 +345,18 @@ class VoiceIntentTest {
         """
         /** 노트북에 그런 일이 없는 말: 다른 일로 바꿔 하지 않고 솔직히 말한다. */
         const val CANNOT = """
-            더블 클릭
-            더블 클릭해 줘
-            더블클릭 해
-            마우스 더블 클릭
-            여기 더블 클릭해 줘
-            두 번 클릭해 줘
-            마우스 클릭
-            마우스 클릭해 줘
-            마우스로 클릭해
-            여기 클릭해 줘
-            클릭해 줘
-            왼쪽 버튼 클릭
-            오른쪽 클릭
-            오른쪽 클릭해 줘
-            마우스 오른쪽 클릭
-            우클릭해 줘
-            마우스 오른쪽 버튼 눌러 줘
-            오른쪽 버튼 클릭
-            탭 다 닫아 줘
-            탭 전부 닫아
-            모든 탭 닫아 줘
-            탭 모두 닫아 줘
-            다른 탭 다 닫아
-            크롬 탭 다 꺼 줘
-            창 다 닫아 줘
-            모든 창 닫아
-            크롬 새 창 열어 줘
-            새 창 열어 줘
-            크롬 새 창 띄워
-            새 창 하나 열어
-            시크릿 창 열어 줘
-            엣지 새 창 켜 줘
             2배속으로 해 줘
             이배속으로 해 줘
             두 배속으로 틀어 줘
             1.5배속으로 바꿔 줘
             영상 2배속으로 재생해 줘
-            영상 속도 올려 줘
-            파워포인트 슬라이드쇼 시작
-            슬라이드쇼 시작해 줘
-            슬라이드 쇼 실행해 줘
-            피피티 발표 시작해 줘
-            파워포인트에서 슬라이드쇼 틀어 줘
-            발표 시작
+            다른 탭 다 닫아
+            나머지 탭 닫아 줘
+            창 다 닫아 줘
+            모든 창 닫아
+            모든 프로그램 닫아 줘
+            창 전부 닫아
+            창 싹 다 닫아 줘
         """
         const val ANNOUNCE = """
             시스템을 종료하세요
@@ -318,6 +384,13 @@ class VoiceIntentTest {
             통화 종료
             통화 종료해
             수업 종료
+            더블 클릭하세요
+            오른쪽 버튼을 클릭하세요
+            마우스 오른쪽 버튼을 누르세요
+            탭 다 닫자
+            탭을 모두 닫으세요
+            모든 탭 닫기
+            탭 다 닫지 마
             프로그램 종료
             프로그램을 종료하세요
         """
@@ -887,7 +960,6 @@ class VoiceIntentTest {
             유튜브가 뭐야
             크롬이 왜 안 열려
             다른 탭 다 닫아
-            모든 탭 닫아
             창 전부 닫아
             파일 지워 줘
             이 파일 삭제해
@@ -904,7 +976,6 @@ class VoiceIntentTest {
             티비 꺼
             고개를 틀어 주세요
             선풍기 틀어 줘
-            탭 다 닫아
             전부 닫아
             비밀번호 입력해
             아니 유튜브 말고 네이버 열어
