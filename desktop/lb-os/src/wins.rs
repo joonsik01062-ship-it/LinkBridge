@@ -76,8 +76,8 @@ impl Placement {
 
 #[cfg(windows)]
 pub use imp::{
-    close_window, focus_window, get_placement, list_windows, minimize_window, monitors,
-    place_window, set_placement, window_rect,
+    admin_window, close_window, focus_window, get_placement, list_windows, minimize_window,
+    monitors, place_window, set_placement, window_rect,
 };
 
 #[cfg(not(windows))]
@@ -98,6 +98,10 @@ pub fn minimize_window(_id: u64) -> bool {
 }
 #[cfg(not(windows))]
 pub fn close_window(_id: u64) -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn admin_window(_id: u64) -> bool {
     false
 }
 #[cfg(not(windows))]
@@ -619,6 +623,18 @@ mod imp {
                 && !crate::winfo::beyond_user(pid)
                 && PostMessageW(h, WM_CLOSE, 0, 0) != 0
         }
+    }
+
+    /// 관리자 권한으로 켠(또는 권한을 읽을 수 없는) 프로그램의 창인가. 닫지 못한 까닭을 말할 때 쓴다.
+    pub fn admin_window(id: u64) -> bool {
+        let h = hwnd(id);
+        let mut pid = 0u32;
+        // SAFETY: 창 번호와 지역 변수 주소만 넘긴다.
+        let found = unsafe { IsWindow(h) != 0 && GetWindowThreadProcessId(h, &mut pid) != 0 };
+        found
+            && crate::winfo::integrity_of(pid)
+                .0
+                .is_none_or(|r| r >= 0x3000)
     }
 
     /// 창을 최소화한다. 실패하면 `false`.

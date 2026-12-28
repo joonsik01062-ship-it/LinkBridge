@@ -11,7 +11,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -25,11 +25,14 @@ jobs:
         run: |
           New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name HideFirstRunExperience -Value 1 -PropertyType DWord -Force | Out-Null
+      - name: 말로 조작 시험 만들기
+        run: cd desktop && cargo test -p lb-net --test voice_live --no-run
+      # 파이프로 넘기면 시험이 띄운 창이 남았을 때 끝나지 않는다. 파일에 적고 다음 단계에서 보인다.
       - name: 말로 조작
+        timeout-minutes: 12
+        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 > "$RUNNER_TEMP/voice.txt" 2>&1
+      - name: 결과
+        if: always()
         run: |
-          set -o pipefail
-          cd desktop
-          code=0
-          cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 2>&1 | tee "$RUNNER_TEMP/voice.txt" || code=$?
+          cat "$RUNNER_TEMP/voice.txt" || true
           grep -aE 'LIVE|panicked|test result' "$RUNNER_TEMP/voice.txt" >> "$GITHUB_STEP_SUMMARY" || true
-          exit $code

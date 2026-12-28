@@ -135,6 +135,9 @@ impl VoiceOs for RealOs {
     fn close_window(&self, id: u64) -> bool {
         lb_os::close_window(id)
     }
+    fn admin_window(&self, id: u64) -> bool {
+        lb_os::admin_window(id)
+    }
     fn arrange(&self, id: u64, how: Arrange) -> Acted {
         let ok = |b| if b { Acted::Done } else { Acted::Failed };
         match how {

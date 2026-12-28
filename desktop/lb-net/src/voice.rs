@@ -125,6 +125,8 @@ pub trait VoiceOs: Send + Sync {
     fn focus_window(&self, win: u64) -> bool;
     /// 닫아 달라고 부탁한다.
     fn close_window(&self, win: u64) -> bool;
+    /// 관리자 권한으로 켠 창인가(닫지 못한 까닭을 말할 때).
+    fn admin_window(&self, win: u64) -> bool;
     fn arrange(&self, win: u64, how: Arrange) -> Acted;
     fn monitor_count(&self) -> usize;
     fn show_desktop(&self) -> bool;
@@ -2346,7 +2348,11 @@ impl Ctx<'_> {
             self.target = None;
         }
         if !self.os.close_window(w.id) {
-            return fail("그 창을 닫지 못했어요.");
+            return fail(if self.os.admin_window(w.id) {
+                "관리자 권한으로 켠 창이라 닫지 않았어요."
+            } else {
+                "그 창을 닫지 못했어요."
+            });
         }
         let gone = self.until(1_500, || {
             (!self.os.windows().iter().any(|x| x.id == w.id)).then_some(())

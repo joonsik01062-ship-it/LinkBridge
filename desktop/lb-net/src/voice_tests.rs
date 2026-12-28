@@ -47,6 +47,7 @@ struct World {
     class: &'static str,
     in_page: bool,
     toggle: Option<bool>,
+    admin: Option<u64>,
     under: Option<Pointer>,
     /// 새 창 단축키를 누르면 뜨는 창.
     fresh: Option<Win>,
@@ -120,6 +121,7 @@ impl Fake {
             class: "",
             in_page: true,
             toggle: None,
+            admin: None,
             under: None,
             fresh: None,
             steal: None,
@@ -232,7 +234,13 @@ impl VoiceOs for Fake {
         }
         true
     }
+    fn admin_window(&self, id: u64) -> bool {
+        self.w().admin == Some(id)
+    }
     fn close_window(&self, id: u64) -> bool {
+        if self.admin_window(id) {
+            return false;
+        }
         self.w().wins.retain(|x| x.id != id);
         self.log(format!("close {id}"))
     }
@@ -1655,4 +1663,19 @@ fn slideshow_keys_go_only_to_powerpoint() {
     assert_eq!(go("start"), "이미 슬라이드쇼를 하고 있어요.");
     assert_eq!(go("stop"), "슬라이드쇼를 끝내 달라고 보냈어요.");
     assert_eq!(r.os.did(), ["keys [1b]"]);
+}
+
+#[test]
+fn a_window_run_as_admin_is_not_closed_and_says_why() {
+    let r = rig();
+    r.os.w().admin = Some(1);
+    for op in ["tab_close_all", "win_close"] {
+        let v = r.run(json!([{ "op": op }]));
+        assert_eq!(
+            last(&v),
+            ("fail", 0, "관리자 권한으로 켠 창이라 닫지 않았어요."),
+            "{op}"
+        );
+    }
+    assert!(r.os.did().is_empty());
 }
