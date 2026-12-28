@@ -20,7 +20,7 @@ jobs:
       - name: 화질과 압축 시간
         run: |
           cd desktop
-          cargo test --release -p lb-os --lib bench_ -- --ignored --nocapture --test-threads=1 | grep BENCH | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo test --release -p lb-os --lib bench_ -- --ignored --nocapture --test-threads=1 | grep -E 'BENCH|panicked' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 지연
         run: |
           cd desktop

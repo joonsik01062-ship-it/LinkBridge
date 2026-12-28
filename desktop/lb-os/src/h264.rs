@@ -27,25 +27,28 @@ pub fn nal_types(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// 인코더 손잡이. `None`이면 인코더의 처음 값을 그대로 둔다.
+/// 인코더 손잡이. `None`이면 인코더의 처음 값을 그대로 둔다. 윈도우에서 재 보니 버퍼·속도·QP 손잡이를 건드린 설정에서
+/// 비트를 더 쓰고도 그림이 훨씬 나빠졌다(1080p PSNR 37.8 → 17~25dB): 잰 숫자가 좋다고 할 때만 값을 넣는다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tune {
     /// 0(빠름)~100(고움).
     pub speed: Option<u32>,
-    /// 한 장이 뭉개질 수 있는 한도(0~51, 클수록 뭉갬). 넘치게 어려운 장면에서는 비트를 더 쓰고, 넘친 만큼은 보내기 문이 장을 건너뛴다.
+    /// 한 장이 뭉개질 수 있는 한도(0~51, 클수록 뭉갬).
     pub max_qp: Option<u32>,
-    /// 비트레이트 버퍼(장 수). 장면이 바뀌면 한 장에 이만큼까지 몰아 쓸 수 있다.
-    pub vbv_frames: Option<u32>,
+    /// 비트레이트 버퍼(바이트).
+    pub vbv_bytes: Option<u32>,
+    /// 키프레임 사이의 장 수(0이면 인코더가 정한다).
+    pub gop: Option<u32>,
 }
 
-impl Default for Tune {
-    fn default() -> Self {
+impl Tune {
+    /// 실제로 쓰는 값: 예전에 화질이 좋았던 설정 그대로.
+    pub fn standard(fps: u32) -> Self {
         Tune {
-            // 50이 더 고울 수 있지만 한 박자(16.7ms) 안에 끝나는지 아직 재지 못했다(측정: `bench_video_quality`).
-            speed: Some(33),
-            max_qp: Some(40),
-            // 너무 작으면(전에는 3장) 장면이 바뀔 때 뭉개지고, 너무 크면 한 장이 길을 오래 막는다.
-            vbv_frames: Some(6),
+            speed: None,
+            max_qp: None,
+            vbv_bytes: None,
+            gop: Some(fps * 10),
         }
     }
 }
@@ -142,7 +145,7 @@ mod imp {
     impl H264Encoder {
         /// `width`·`height`는 짝수여야 한다. `bitrate`는 [한 장에 쓸 비트 × `fps`]로 넘긴다([`Self::encode`]의 시각 설명).
         pub fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, String> {
-            Self::with_tune(width, height, fps, bitrate, Tune::default())
+            Self::with_tune(width, height, fps, bitrate, Tune::standard(fps))
         }
 
         pub fn with_tune(
@@ -177,10 +180,8 @@ mod imp {
                     VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
                 );
                 set(&CODECAPI_AVEncCommonMeanBitRate, VARIANT::from(bitrate));
-                // 버퍼(바이트)는 처음 정한 크기로 둔다: 도중에 비트레이트를 줄여도 장면이 바뀔 때 쓸 여유는 남긴다.
-                if let Some(n) = tune.vbv_frames {
-                    let bytes = bitrate / 8 / fps * n;
-                    set(&CODECAPI_AVEncCommonBufferSize, VARIANT::from(bytes));
+                if let Some(v) = tune.vbv_bytes {
+                    set(&CODECAPI_AVEncCommonBufferSize, VARIANT::from(v));
                 }
                 if let Some(v) = tune.speed {
                     set(&CODECAPI_AVEncCommonQualityVsSpeed, VARIANT::from(v));
@@ -189,8 +190,9 @@ mod imp {
                     set(&CODECAPI_AVEncVideoMaxQP, VARIANT::from(v));
                 }
                 set(&CODECAPI_AVEncMPVDefaultBPictureCount, VARIANT::from(0u32));
-                // 키프레임은 폰이 달라고 할 때만 만든다(주기적으로 넣으면 그때마다 큰 장이 길을 막아 툭 끊긴다). 사실상 끝없는 간격.
-                set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(fps * 3600));
+                if let Some(v) = tune.gop {
+                    set(&CODECAPI_AVEncMPVGOPSize, VARIANT::from(v));
+                }
 
                 let video = |sub: &windows::core::GUID| -> windows::core::Result<IMFMediaType> {
                     let t = MFCreateMediaType()?;
@@ -251,6 +253,9 @@ mod imp {
                 ("버퍼", CODECAPI_AVEncCommonBufferSize),
                 ("고움", CODECAPI_AVEncCommonQualityVsSpeed),
                 ("최대QP", CODECAPI_AVEncVideoMaxQP),
+                ("키 간격", CODECAPI_AVEncMPVGOPSize),
+                ("B", CODECAPI_AVEncMPVDefaultBPictureCount),
+                ("조절 방식", CODECAPI_AVEncCommonRateControlMode),
             ]
             .map(|(name, key)| {
                 // SAFETY: 형이 있는 COM 호출이다.
@@ -470,51 +475,129 @@ mod bench {
     const CLIP: usize = 60;
     const CUT: usize = 35;
 
-    /// 글자가 굴러가고, 부드러운 색이 흐르고, 잔무늬 상자가 움직이는 화면. `CUT`번째 장에서 장면이 바뀐다.
-    fn clip(w: usize, h: usize) -> Vec<Vec<u8>> {
-        let mix = |a: usize, b: usize| {
-            let v = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA77);
-            (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D) >> 16
-        };
-        // 어두운 배경의 나뭇잎 같은 잔무늬(4점 덩어리 + 1점 덩어리).
-        let tex: Vec<u8> = (0..512 * 512)
-            .map(|i| {
-                let (x, y) = (i % 512, i / 512);
-                (60 + mix(x / 4, y / 4) % 90 + mix(x, y) % 24) as u8
-            })
-            .collect();
+    fn mix(a: usize, b: usize) -> u32 {
+        let v = (a as u32).wrapping_mul(0x9E37_79B1) ^ (b as u32).wrapping_mul(0x85EB_CA77);
+        (v ^ (v >> 15)).wrapping_mul(0x2C1B_3C6D) >> 16
+    }
+
+    fn frames(w: usize, h: usize, px: impl Fn(usize, usize, usize) -> u8) -> Vec<Vec<u8>> {
         (0..CLIP)
             .map(|i| {
-                let second = i >= CUT;
                 let mut f = vec![128u8; w * h * 3 / 2];
-                for y in 0..h {
-                    let row = &mut f[y * w..(y + 1) * w];
-                    for (x, p) in row.iter_mut().enumerate() {
-                        *p = if x < w / 3 {
-                            // 위로 굴러가는 글자: 8x16 칸마다 점을 뿌린다(장마다 3점).
-                            let yy = y + i * 3 + usize::from(second) * 7_777;
-                            let ink = yy % 20 < 14
-                                && x % 10 < 7
-                                && mix(x / 10 * 8 + x % 10 / 2, yy / 20 * 8 + yy % 20 / 2) & 1 == 1;
-                            if ink {
-                                30
-                            } else {
-                                225
-                            }
-                        } else if (y / (h / 3)) % 2 == usize::from(second) {
-                            // 옆으로 흐르는 잔무늬(장마다 5점, 장면이 바뀌면 거꾸로).
-                            let dx = if second { 512 * 9 - i * 5 } else { i * 5 };
-                            tex[(y + i) % 512 * 512 + (x + dx) % 512]
-                        } else {
-                            let v = (x + i * 4) / 6 + (y + i * 2) / 5;
-                            let v = v % 340;
-                            (40 + if v < 170 { v } else { 339 - v }) as u8
-                        };
-                    }
+                for (k, p) in f[..w * h].iter_mut().enumerate() {
+                    *p = px(i, k % w, k / w);
                 }
                 f
             })
             .collect()
+    }
+
+    /// 굴러가는 글자: 획 굵기 2점짜리 글자 칸(12x22)에 빈칸과 줄 간격이 있다.
+    fn text(x: usize, y: usize) -> u8 {
+        let (cx, cy, gx, gy) = (x / 12, y / 22, x % 12 / 2, y % 22 / 2);
+        let glyph = mix(cx, cy) as usize;
+        // 칸의 여섯에 하나는 띄어쓰기, 글자는 세로획·가로획의 모음.
+        let ink = !glyph.is_multiple_of(6)
+            && gx < 5
+            && gy < 7
+            && ((gx == 0 && glyph & 8 > 0)
+                || (gx == 4 && glyph & 16 > 0)
+                || (gy == 0 && glyph & 32 > 0)
+                || (gy == 3 && glyph & 64 > 0)
+                || (gy == 6 && glyph & 128 > 0));
+        if ink {
+            30
+        } else {
+            235
+        }
+    }
+
+    const TILE: usize = 1024;
+
+    /// 사진 같은 무늬(이어 붙는 정사각형): 큰 얼룩은 진하고 잔무늬일수록 옅다.
+    fn photo(seed: usize) -> Vec<f32> {
+        let mut out = vec![128f32; TILE * TILE];
+        for (size, amp) in [
+            (128, 60f32),
+            (64, 34.0),
+            (32, 20.0),
+            (16, 11.0),
+            (8, 6.0),
+            (4, 3.0),
+        ] {
+            let n = TILE / size;
+            let knot = |x: usize, y: usize| {
+                (mix((x % n) + size * 31 + seed * 977, y % n) % 1000) as f32 / 500.0 - 1.0
+            };
+            for (k, p) in out.iter_mut().enumerate() {
+                let (x, y) = (k % TILE, k / TILE);
+                let smooth = |v: usize| {
+                    let t = (v % size) as f32 / size as f32;
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let (tx, ty) = (smooth(x), smooth(y));
+                let (kx, ky) = (x / size, y / size);
+                let up = knot(kx, ky) * (1.0 - tx) + knot(kx + 1, ky) * tx;
+                let down = knot(kx, ky + 1) * (1.0 - tx) + knot(kx + 1, ky + 1) * tx;
+                *p += amp * (up * (1.0 - ty) + down * ty);
+            }
+        }
+        out
+    }
+
+    /// 실제 화면을 닮은 그림: 왼쪽은 굴러가는 글자, 오른쪽은 영상(배경이 소수점 빠르기로 흐르고, 앞에 다른 물체가 지나가고,
+    /// 카메라 잔알갱이가 장마다 다르다), 맨 아래는 안 움직이는 띠. `CUT`번째 장에서 장면이 바뀐다.
+    fn natural(w: usize, h: usize) -> Vec<Vec<u8>> {
+        let tex = [photo(1), photo(2), photo(3)];
+        let pick = |t: &[f32], x: f32, y: f32| {
+            let (ix, iy) = (x as usize, y as usize);
+            let (fx, fy) = (x - ix as f32, y - iy as f32);
+            let g = |x: usize, y: usize| t[y % TILE * TILE + x % TILE];
+            let up = g(ix, iy) * (1.0 - fx) + g(ix + 1, iy) * fx;
+            let down = g(ix, iy + 1) * (1.0 - fx) + g(ix + 1, iy + 1) * fx;
+            up * (1.0 - fy) + down * fy
+        };
+        frames(w, h, |i, x, y| {
+            if y >= h - 48 {
+                return if x % 60 < 40 { 70 } else { 40 };
+            }
+            if x < w / 4 {
+                return text(x, y + i * 3);
+            }
+            let t = i as f32;
+            let (dx, dy) = (
+                x as f32 - w as f32 * (0.4 + t * 0.004),
+                y as f32 - h as f32 * 0.5,
+            );
+            let r = h as f32 * 0.2;
+            let v = if dx * dx + dy * dy < r * r {
+                pick(&tex[2], dx + 600.0, dy + 600.0 + t * 0.5)
+            } else if i < CUT {
+                pick(&tex[0], x as f32 + t * 3.7, y as f32 + t * 0.6)
+            } else {
+                pick(&tex[1], x as f32 + 900.0 - t * 2.3, y as f32 + t * 1.4)
+            };
+            let grain = (mix(x + i * 4_099, y) % 5) as f32 - 2.0;
+            (v + grain).clamp(16.0, 235.0) as u8
+        })
+    }
+
+    /// 일부러 어렵게 만든 그림: 점마다 제멋대로인 무늬가 흐른다(움직임을 못 찾으면 바로 티가 난다).
+    fn noisy(w: usize, h: usize) -> Vec<Vec<u8>> {
+        frames(w, h, |i, x, y| {
+            let second = i >= CUT;
+            if x < w / 3 {
+                return text(x, y + i * 3 + usize::from(second) * 7_777);
+            }
+            if (y / (h / 3)) % 2 == usize::from(second) {
+                // 장마다 5점씩 옆으로, 장면이 바뀌면 거꾸로.
+                let x = x + if second { 512 * 9 - i * 5 } else { i * 5 };
+                let (x, y) = (x % 512, (y + i) % 512);
+                return (60 + mix(x / 4, y / 4) % 90 + mix(x, y) % 24) as u8;
+            }
+            let v = ((x + i * 4) / 6 + (y + i * 2) / 5) % 340;
+            (40 + if v < 170 { v } else { 339 - v }) as u8
+        })
     }
 
     struct Decoder {
@@ -560,15 +643,11 @@ mod bench {
             Err("NV12가 없어요.".into())
         }
 
-        /// 한 장을 넣고, 나온 장마다 (넣을 때의 번호, NV12)로 `f`를 부른다. `unit`이 없으면 남은 장을 모두 꺼낸다.
-        fn feed(
-            &self,
-            unit: Option<(usize, &[u8])>,
-            f: &mut dyn FnMut(usize, &[u8]),
-        ) -> Result<(), String> {
+        /// 한 장을 넣고, 나온 장(NV12)마다 `f`를 부른다. B 프레임이 없어 넣은 차례 그대로 나온다. `unit`이 없으면 남은 장을 모두 꺼낸다.
+        fn feed(&self, unit: Option<&[u8]>, f: &mut dyn FnMut(&[u8])) -> Result<(), String> {
             // SAFETY: 버퍼는 잠근 동안에만 그 길이 안에서 읽고 쓴다. 나머지는 형이 있는 COM 호출이다.
             unsafe {
-                if let Some((n, data)) = unit {
+                if let Some(data) = unit {
                     let len = data.len() as u32;
                     let buf = MFCreateMemoryBuffer(len).map_err(|e| err("버퍼", e))?;
                     let mut ptr = std::ptr::null_mut();
@@ -579,9 +658,6 @@ mod bench {
                     let _ = buf.SetCurrentLength(len);
                     let s = MFCreateSample().map_err(|e| err("장", e))?;
                     s.AddBuffer(&buf).map_err(|e| err("장 채우기", e))?;
-                    // 번호를 시각에 실어 보낸다: 디코더가 나온 장에 그대로 붙여 준다.
-                    let _ = s.SetSampleTime(n as i64 * 166_667);
-                    let _ = s.SetSampleDuration(166_667);
                     self.mft
                         .ProcessInput(0, &s, 0)
                         .map_err(|e| err("디코더 넣기", e))?;
@@ -618,15 +694,13 @@ mod bench {
                         Err(e) => return Err(err("디코더 꺼내기", e)),
                     }
                     let Some(s) = s else { return Ok(()) };
-                    let n = s.GetSampleTime().map_err(|e| err("시각", e))?;
                     let flat = s
                         .ConvertToContiguousBuffer()
                         .map_err(|e| err("모으기", e))?;
                     let (mut ptr, mut len) = (std::ptr::null_mut(), 0u32);
                     flat.Lock(&mut ptr, None, Some(&mut len))
                         .map_err(|e| err("잠금", e))?;
-                    let n = (n as f64 / 166_667.0).round() as usize;
-                    f(n, std::slice::from_raw_parts(ptr, len as usize));
+                    f(std::slice::from_raw_parts(ptr, len as usize));
                     let _ = flat.Unlock();
                 }
             }
@@ -654,8 +728,8 @@ mod bench {
         v[(v.len() - 1) * p / 100]
     }
 
+    #[derive(Clone, Copy)]
     struct Case {
-        name: &'static str,
         /// 인코더에 알리는 장 수와 한 장의 비트.
         fps: u32,
         bits: u32,
@@ -664,32 +738,50 @@ mod bench {
         /// 인코더에 실제 시각을 알린다(예전 방식).
         real_time: bool,
         tune: Tune,
+        /// 넣을 장 수와, 키프레임을 부탁할 장(0이면 없음).
+        count: usize,
+        ask_key: usize,
     }
 
-    fn run(clip: &[Vec<u8>], w: usize, h: usize, c: &Case) -> Result<(), String> {
-        let bps = c.bits * c.fps;
-        let mut enc = H264Encoder::with_tune(w as u32, h as u32, c.fps, bps, c.tune)?;
+    fn run(clip: &[Vec<u8>], w: usize, h: usize, name: &str, c: Case) {
+        if let Err(e) = measure(clip, w, h, name, c) {
+            println!("BENCH {w}x{h} {name}: 재지 못함 - {e}");
+        }
+    }
+
+    fn measure(clip: &[Vec<u8>], w: usize, h: usize, name: &str, c: Case) -> Result<(), String> {
+        let mut enc = H264Encoder::with_tune(w as u32, h as u32, c.fps, c.bits * c.fps, c.tune)?;
         let dec = Decoder::new(w as u32, h as u32)?;
-        let (mut ms, mut bits, mut like) = (vec![], vec![], vec![]);
-        let mut empty = 0;
-        let mut look = |n: usize, d: &[u8]| {
-            // 재는 시간을 아끼려고 60장/초는 하나 걸러 본다(장면이 바뀐 바로 뒤도 들어간다).
-            if n.is_multiple_of(2) {
-                like.push(psnr(&clip[n % CLIP], d, w, h));
+        let (mut ms, mut bits, mut like, mut keys) = (vec![], vec![], vec![], vec![]);
+        let (mut empty, mut out, mut shifted) = (0, 0usize, 0);
+        let mut look = |d: &[u8]| {
+            let n = out * c.step;
+            out += 1;
+            let same = psnr(&clip[n % CLIP], d, w, h);
+            // 앞뒤 장과 더 닮았으면 짝을 잘못 지은 것이다(측정기 자체의 검사).
+            if out % 9 == 5 {
+                let near = [n + c.step, n + CLIP - c.step];
+                shifted += u32::from(near.iter().any(|k| psnr(&clip[k % CLIP], d, w, h) > same));
             }
+            like.push(same);
         };
-        for n in (0..CLIP * 3 / 2).step_by(c.step) {
+        for k in 0..c.count {
+            let n = k * c.step;
+            let key = k == 0 || (c.ask_key > 0 && k == c.ask_key);
             let t = Instant::now();
             let units: Vec<H264Unit> = if c.real_time {
-                enc.encode_at(&clip[n % CLIP], n as i64 * 166_667, n == 0)?
+                enc.encode_at(&clip[n % CLIP], n as i64 * 166_667, key)?
             } else {
-                enc.encode(&clip[n % CLIP], n == 0)?
+                enc.encode(&clip[n % CLIP], key)?
             };
             ms.push(t.elapsed().as_secs_f64() * 1e3);
             empty += u32::from(units.is_empty());
             for u in units {
-                bits.push(u.data.len() * 8);
-                dec.feed(Some((n, &u.data)), &mut look)?;
+                if u.key {
+                    keys.push(k);
+                }
+                bits.push(u.data.len() * 8 / 1000);
+                dec.feed(Some(&u.data), &mut look)?;
             }
         }
         dec.feed(None, &mut look)?;
@@ -697,71 +789,150 @@ mod bench {
             return Err("나온 장이 없어요.".into());
         }
         let avg = bits.iter().sum::<usize>() / bits.len();
+        // 오래 돌리면 나빠지는지: 뒤쪽 1/4만 따로.
+        let tail = &like[like.len() * 3 / 4..];
+        let tail = tail.iter().sum::<f64>() / tail.len() as f64;
         println!(
-            "BENCH {w}x{h} {}: 한 장 평균 {}k 최대 {}k비트(목표 {}k), 실제 {:.1}Mbps, 압축 가운데 {:.1}ms 느린 5% {:.1}ms, 빈 장 {empty}, PSNR 평균 {:.1} 나쁜 5% {:.1}dB",
-            c.name,
-            avg / 1000,
-            bits.iter().max().unwrap() / 1000,
+            "BENCH {w}x{h} {name}: PSNR 평균 {:.1} 나쁜 5% {:.1} 끝 1/4 {tail:.1}dB | 한 장 목표 {}k 평균 {avg}k 가운데 {}k 최대 {}k비트 | {:.1}Mbps | 압축 {:.1}/{:.1}ms | 키 {keys:?} 빈 장 {empty} 나온 장 {}/{} 어긋남 {shifted} | {}",
+            like.iter().sum::<f64>() / like.len() as f64,
+            at(&mut like.clone(), 5),
             c.bits / 1000,
-            avg as f64 * 60.0 / c.step as f64 / 1e6,
+            at(&mut bits.clone(), 50),
+            bits.iter().max().unwrap(),
+            avg as f64 * 60.0 / c.step as f64 / 1e3,
             at(&mut ms, 50),
             at(&mut ms, 95),
-            like.iter().sum::<f64>() / like.len() as f64,
-            at(&mut like, 5),
+            like.len(),
+            c.count,
+            enc.settings(),
         );
         Ok(())
     }
 
+    /// 예전(화질이 좋던) 1080p 설정에서 **한 가지씩만** 바꿔 무엇이 그림을 망치는지 가린다.
     #[test]
     #[ignore = "측정용"]
-    fn bench_video_quality() {
-        let new = Tune::default();
+    fn bench_1_one_change_at_a_time() {
+        let (w, h) = (1920, 1080);
+        let clip = natural(w, h);
+        let old = Case {
+            fps: 30,
+            bits: 311_040,
+            step: 2,
+            real_time: true,
+            tune: Tune::standard(30),
+            count: 45,
+            ask_key: 0,
+        };
+        let go = |name: &str, c: Case| run(&clip, w, h, name, c);
+        let tuned = |name: &str, f: &dyn Fn(&mut Tune)| {
+            let mut c = old;
+            f(&mut c.tune);
+            go(name, c);
+        };
+        go("예전 그대로", old);
+        go(
+            "고른 시각",
+            Case {
+                real_time: false,
+                ..old
+            },
+        );
+        for n in [3u32, 6, 15] {
+            let frame = old.bits / 8;
+            tuned(&format!("버퍼 {n}장(바이트)"), &|t| {
+                t.vbv_bytes = Some(frame * n)
+            });
+        }
+        tuned("버퍼 6장(비트로)", &|t| {
+            t.vbv_bytes = Some(old.bits * 6)
+        });
+        for v in [33, 50, 70, 100] {
+            tuned(&format!("고움 {v}"), &|t| t.speed = Some(v));
+        }
+        for v in [30 * 60, 30 * 3600, 0] {
+            tuned(&format!("키 간격 {v}"), &|t| t.gop = Some(v));
+        }
+        tuned("최대QP 40", &|t| t.max_qp = Some(40));
+        let sixty = Case {
+            fps: 60,
+            step: 1,
+            count: 90,
+            tune: Tune::standard(60),
+            ..old
+        };
+        for (name, bits) in [("16M", 266_667), ("한 장 311k", 311_040), ("24M", 400_000)] {
+            go(&format!("60장 {name}"), Case { bits, ..sixty });
+        }
+        // 바로 앞 판(0960bac)의 설정 전부.
         let before = Tune {
             speed: Some(33),
             max_qp: None,
-            vbv_frames: Some(3),
+            vbv_bytes: Some(100_000),
+            gop: Some(60 * 3600),
         };
-        let first = Tune {
-            speed: None,
-            max_qp: None,
-            vbv_frames: None,
-        };
-        // (너비, 높이, 옛 30장의 한 장, 60장·30장·바닥의 한 장). 뒤의 셋은 `screen_perf::FrameBits`와 같은 값.
+        let bits = 266_667;
+        go(
+            "앞 판 전부",
+            Case {
+                bits,
+                tune: before,
+                ..sixty
+            },
+        );
+    }
+
+    /// 지금 쓰는 설정(고른 시각, 60장이라고 알림)을 두 크기·두 그림에서. 뒤의 비트 셋은 `screen_perf::FrameBits`와 같은 값.
+    #[test]
+    #[ignore = "측정용"]
+    fn bench_2_standard() {
         for (w, h, old, at60, at30, floor) in [
             (1920, 1080, 311_040, 311_040, 414_720, 220_000),
             (2560, 1440, 533_333, 400_000, 533_334, 330_000),
         ] {
-            let clip = clip(w, h);
-            let case = |name, fps, bits, step, real_time, tune| Case {
-                name,
-                fps,
-                bits,
-                step,
-                real_time,
-                tune,
+            let clip = natural(w, h);
+            let sixty = Case {
+                fps: 60,
+                bits: at60,
+                step: 1,
+                real_time: false,
+                tune: Tune::standard(60),
+                count: 90,
+                ask_key: 0,
             };
-            let speed = |v| Tune {
-                speed: Some(v),
-                ..new
+            let thirty = Case {
+                bits: at30,
+                step: 2,
+                count: 45,
+                ..sixty
             };
-            let no_qp = Tune {
-                max_qp: None,
-                ..new
+            let before = Case {
+                fps: 30,
+                bits: old,
+                real_time: true,
+                tune: Tune::standard(30),
+                ..thirty
             };
-            for c in [
-                case("옛것 30장", 30, old, 2, true, first),
-                case("앞것 60장 16M", 60, 266_667, 1, true, before),
-                case("앞것 60장 설정에 30장 영상", 60, 266_667, 2, true, before),
-                case("앞것 60장 바닥 4M", 60, 66_667, 1, true, before),
-                case("지금 60장", 60, at60, 1, false, new),
-                case("지금 30장", 60, at30, 2, false, new),
-                case("지금 30장 바닥", 60, floor, 2, false, new),
-                case("지금 60장 고움50", 60, at60, 1, false, speed(50)),
-                case("지금 60장 최대QP 없음", 60, at60, 1, false, no_qp),
-            ] {
-                if let Err(e) = run(&clip, w, h, &c) {
-                    println!("BENCH {w}x{h} {}: 재지 못함 - {e}", c.name);
-                }
+            run(&clip, w, h, "예전 30장", before);
+            run(&clip, w, h, "지금 60장", sixty);
+            run(&clip, w, h, "지금 30장", thirty);
+            let bits = floor;
+            run(&clip, w, h, "지금 30장 바닥", Case { bits, ..thirty });
+            let mut fine = sixty;
+            fine.tune.speed = Some(70);
+            run(&clip, w, h, "지금 60장 고움 70", fine);
+            if h == 1080 {
+                // 길게: 200번째에 키프레임을 부탁한다.
+                let long = Case {
+                    count: 420,
+                    ask_key: 200,
+                    ..sixty
+                };
+                run(&clip, w, h, "지금 60장 길게", long);
+                let clip = noisy(w, h);
+                run(&clip, w, h, "어려운 그림, 예전 30장", before);
+                run(&clip, w, h, "어려운 그림, 지금 60장", sixty);
+                run(&clip, w, h, "어려운 그림, 지금 30장", thirty);
             }
         }
     }
@@ -769,26 +940,29 @@ mod bench {
     /// 도중에 바꾼 비트레이트가 정말 먹는가: 70장마다 한 장의 비트를 바꾸고 실제로 나온 크기를 본다.
     #[test]
     #[ignore = "측정용"]
-    fn bench_live_bitrate() {
+    fn bench_3_live_bitrate() {
         let (w, h) = (1920usize, 1080usize);
-        let clip = clip(w, h);
+        let clip = natural(w, h);
         let mut enc = H264Encoder::new(w as u32, h as u32, 60, 414_720 * 60).expect("인코더");
-        println!("BENCH 처음 설정: {}", enc.settings());
-        for (round, want) in [414_720u32, 220_000, 414_720].into_iter().enumerate() {
+        for want in [414_720u32, 220_000, 100_000, 414_720] {
             enc.set_bitrate(want * 60);
             let mut sizes = vec![];
-            for f in clip[..CUT].iter().chain(&clip[..CUT]) {
+            // 장면이 바뀌는 큰 장이 섞이지 않게 앞뒤로 오간다.
+            for f in clip[..CUT].iter().chain(clip[..CUT].iter().rev()) {
                 for u in enc.encode(f, false).expect("압축") {
-                    sizes.push(u.data.len() * 8);
+                    sizes.push(u.data.len() * 8 / 1000);
                 }
             }
-            // 바꾼 직후 몇 장은 자리를 잡는 중이라 뺀다.
-            let tail = &sizes[sizes.len().min(15)..];
+            let part = |a: usize, b: usize| {
+                let p = &sizes[a.min(sizes.len())..b.min(sizes.len())];
+                p.iter().sum::<usize>() / p.len().max(1)
+            };
             println!(
-                "BENCH 도중에 바꾸기 {}: 한 장 목표 {}k → 실제 {}k비트 ({})",
-                round + 1,
+                "BENCH 도중에 바꾸기: 한 장 목표 {}k → 첫 10장 {}k, 그다음 {}k, 끝 {}k비트 ({})",
                 want / 1000,
-                tail.iter().sum::<usize>() / tail.len().max(1) / 1000,
+                part(0, 10),
+                part(10, 40),
+                part(40, 70),
                 enc.settings()
             );
         }
