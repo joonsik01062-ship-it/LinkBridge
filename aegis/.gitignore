@@ -1,6 +1,0 @@
-node_modules/
-functions/.env
-.env
-.firebase/
-*.log
-service-account*.json
