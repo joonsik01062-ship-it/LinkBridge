@@ -2665,9 +2665,15 @@ impl Ctx<'_> {
         if !os.is_browser(&w.exe) || self.until(self.patience(), watching)?.is_none() {
             return fail(NOT_VIDEO);
         }
-        // 페이지를 막 열면 커서가 도구 모음에 있을 때가 있다.
-        if os.place() == Place::Bar && os.focus_page(w.id) {
-            self.until(FOCUS_MS, || (os.place() == Place::Page).then_some(()))?;
+        // 페이지를 막 열면 커서가 도구 모음에 있고, 페이지가 아직 커서를 안 받을 때가 있다. 받을 때까지 조금 기다린다.
+        if os.place() == Place::Bar {
+            self.until(FOCUS_MS.max(self.patience()), || {
+                // 그사이 다른 창으로 갔으면 커서를 빼앗지 않는다.
+                os.front()
+                    .is_some_and(|f| same(&f, &w) && os.focus_page(w.id))
+                    .then(|| os.place() == Place::Page)
+                    .filter(|b| *b)
+            })?;
         }
         if os.place() != Place::Page {
             return fail("영상으로 커서를 옮기지 못해서 하지 않았어요. 영상을 한 번 눌러 주세요.");

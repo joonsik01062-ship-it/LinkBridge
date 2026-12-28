@@ -50,6 +50,8 @@ struct World {
     admin: Option<u64>,
     /// 페이지로 커서를 옮길 수 있나.
     page_focus: bool,
+    /// 페이지가 커서를 안 받는 횟수(막 열렸을 때).
+    page_late: u32,
     /// 다음에 앞 창을 확인할 때 한 번 하는 일.
     on_gate: Option<Box<dyn FnOnce() + Send>>,
     cursor: (i32, i32),
@@ -130,6 +132,7 @@ impl Fake {
             toggle: None,
             admin: None,
             page_focus: false,
+            page_late: 0,
             on_gate: None,
             cursor: (100, 100),
             seek: Acted::Failed,
@@ -311,6 +314,10 @@ impl VoiceOs for Fake {
     }
     fn focus_page(&self, win: u64) -> bool {
         if !self.w().page_focus {
+            return false;
+        }
+        if self.w().page_late > 0 {
+            self.w().page_late -= 1;
             return false;
         }
         self.w().place = Place::Page;
@@ -1648,6 +1655,7 @@ fn captions_and_speed_only_on_a_youtube_video() {
     assert!(r.os.did().is_empty());
     // 막 연 페이지처럼 커서가 도구 모음에 있으면 페이지로 옮기고 한다.
     r.os.w().page_focus = true;
+    r.os.w().page_late = 3; // 막 열린 페이지는 몇 번 뒤에야 받는다
     go("speed", "up");
     assert_eq!(r.os.did(), ["page 1", "keys [10, be]"]);
     r.os.w().place = Place::Page;
