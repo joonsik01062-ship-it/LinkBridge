@@ -1,7 +1,9 @@
 //! 말로 조작의 진짜 노트북([`VoiceOs`]): `lb-os`의 함수를 이어 줄 뿐이다. Windows가 아니면 `supported()`가 거짓이다.
 use crate::snap::encode_png;
 use crate::tab_bridge::TabBridge;
-use crate::voice::{Acted, App, Arrange, Focus, Gate, Item, Media, Place, VoiceOs, Win};
+use crate::voice::{
+    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, Place, Pointer, VoiceOs, Win,
+};
 use lb_os::voice_os as os;
 use lb_os::Rect;
 use serde_json::{json, Value};
@@ -214,6 +216,20 @@ impl VoiceOs for RealOs {
     }
     fn in_page(&self, key: u64) -> bool {
         os::ui_in_page(key)
+    }
+    fn toggled(&self, key: u64) -> Option<bool> {
+        os::ui_toggled(key)
+    }
+    fn pointer(&self) -> Option<Pointer> {
+        os::pointer()
+    }
+    fn mouse(&self, button: Mouse, times: u8, at: &Pointer) -> bool {
+        let b = match button {
+            Mouse::Left => 'l',
+            Mouse::Right => 'r',
+            Mouse::Middle => 'm',
+        };
+        os::click_at(b, times, at)
     }
     fn place(&self) -> Place {
         os::ui_place()

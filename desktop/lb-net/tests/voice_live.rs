@@ -9,13 +9,13 @@ use lb_core::frame::MsgType;
 use lb_core::message::Message;
 use lb_net::screen_source::Sink;
 use lb_net::voice::{
-    Acted, App, Arrange, Focus, Gate, Item, Media, Place, VoiceOs, VoiceService, Win,
+    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, Place, Pointer, VoiceOs, VoiceService,
+    Win,
 };
 use lb_net::voice_real::RealOs;
 use lb_net::voice_words::{pick, Pick};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,23 +39,47 @@ fn desk() -> Option<RealOs> {
     Some(os)
 }
 
-struct Runner(RealOs);
+struct Runner {
+    os: RealOs,
+    /// 글을 적기 바로 전(글자 칸인지 물을 때) 앞을 가로챌 창.
+    thief: Arc<Mutex<Option<u64>>>,
+}
+
+fn not_admin(g: Gate) -> Gate {
+    match g {
+        Gate::Admin => Gate::Free,
+        g => g,
+    }
+}
 
 macro_rules! same_as_real {
     ($($f:ident($($a:ident: $t:ty),*) -> $r:ty;)*) => {
-        $(fn $f(&self, $($a: $t),*) -> $r { self.0.$f($($a),*) })*
+        $(fn $f(&self, $($a: $t),*) -> $r { self.os.$f($($a),*) })*
     };
 }
 
 impl VoiceOs for Runner {
     fn gate(&self) -> Gate {
-        match self.0.gate() {
-            Gate::Admin => Gate::Free,
-            g => g,
-        }
+        not_admin(self.os.gate())
     }
     fn sleep(&self, ms: u64) {
-        self.0.sleep(ms);
+        self.os.sleep(ms);
+    }
+    fn pointer(&self) -> Option<Pointer> {
+        let mut p = self.os.pointer()?;
+        p.gate = not_admin(p.gate);
+        Some(p)
+    }
+    fn focus(&self) -> Focus {
+        if let Some(id) = self.thief.lock().unwrap().take() {
+            let came = until(2_000, || {
+                lb_os::focus_window(id);
+                self.os.front().filter(|f| f.id == id)
+            });
+            println!("LIVE 다른 창이 앞을 가로챔: {}", came.is_some());
+            assert!(came.is_some(), "가로채지 못해서 시험이 안 된다");
+        }
+        self.os.focus()
     }
     same_as_real! {
         supported() -> bool;
@@ -80,7 +104,8 @@ impl VoiceOs for Runner {
         ext_tabs() -> Vec<(i64, String)>;
         ext_select(id: i64) -> bool;
         in_page(key: u64) -> bool;
-        focus() -> Focus;
+        toggled(key: u64) -> Option<bool>;
+        mouse(b: Mouse, n: u8, at: &Pointer) -> bool;
         place() -> Place;
         class(id: u64) -> String;
         belongs(id: u64, parent: u64) -> bool;
@@ -124,16 +149,22 @@ struct Phone {
     out: Arc<Out>,
     svc: Arc<VoiceService>,
     n: AtomicU32,
+    thief: Arc<Mutex<Option<u64>>>,
 }
 
 impl Phone {
     fn new() -> Phone {
         let out = Arc::new(Out::default());
-        let os = Arc::new(Runner(RealOs::new(None)));
+        let thief = Arc::new(Mutex::new(None));
+        let os = Arc::new(Runner {
+            os: RealOs::new(None),
+            thief: thief.clone(),
+        });
         Phone {
             svc: VoiceService::new(os, out.clone(), true, Box::new(|_| true)),
             out,
             n: AtomicU32::new(0),
+            thief,
         }
     }
     /// (끝난 꼴, 멈춘 단계, 말).
@@ -389,6 +420,39 @@ fn voice_live_browser() {
     let st = me.say(json!([{"op": "click", "s": "LBTEXT"}, {"op": "type", "s": "안녕"}]));
     must(st.0 == "done", "페이지의 글자 칸에 적기");
 
+    let front = || os.front().filter(|f| os.is_browser(&f.exe));
+    for op in ["win_new", "win_private"] {
+        let st = me.say(json!([{"op": op}, {"op": "url", "s": at("2")}]));
+        let new = front().filter(|f| f.id != w.id);
+        let there = new.as_ref().and_then(|f| os.address(f.id));
+        println!("LIVE {op}: 창 제목 {:?}", new.as_ref().map(|f| &f.title));
+        must(
+            st.0 == "done" && there.is_some_and(|a| a.ends_with("/2")),
+            "새 창(비공개 창)을 열어 그 안에서 페이지 열기",
+        );
+        if new.is_some() {
+            // 탭을 하나 더 열어 두 개를 한꺼번에 닫는다.
+            me.say(json!([{"op": "tab_new"}]));
+            let st = me.say(json!([{"op": "tab_close_all"}]));
+            let left = os.windows();
+            must(
+                st.0 == "done"
+                    && !left
+                        .iter()
+                        .any(|x| Some(x.id) == new.as_ref().map(|n| n.id))
+                    && left.iter().any(|x| x.id == w.id),
+                "탭 모두 닫기(그 창만)",
+            );
+        }
+    }
+    let st = me.say(json!([{"op": "win_close_all"}]));
+    must(st.0 == "fail", "창 모두 닫기는 안 하기");
+    let st = me.say(json!([{"op": "caption", "s": "on"}]));
+    must(st.0 == "fail", "유튜브가 아니면 자막 키를 안 보내기");
+    until(3_000, || {
+        os.focus_window(w.id);
+        os.front().filter(|f| f.id == w.id)
+    });
     let st = me.say(json!([{"op": "open", "s": "구글"}, {"op": "search", "s": "linkbridge"}]));
     let seen = until(8_000, || {
         let f = os.front().filter(|f| os.is_browser(&f.exe))?;
@@ -445,27 +509,97 @@ fn voice_live_program_names() {
     );
 }
 
+/// 시험용 작은 창: 위는 글자 칸, 아래는 눌린 단추를 제목에 적는 자리. 앞에 오면 마우스를 아래 자리에 놓는다.
+const WINDOW: &str = r#"
+using System; using System.Drawing; using System.Windows.Forms;
+class T : Form {
+  Panel p = new Panel(); string n;
+  T(string name) {
+    n = name; Text = n; ClientSize = new Size(500, 300); StartPosition = FormStartPosition.CenterScreen;
+    p.Dock = DockStyle.Fill; Controls.Add(p);
+    var b = new TextBox(); b.Multiline = true; b.Dock = DockStyle.Top; b.Height = 120; Controls.Add(b);
+    p.MouseDown += (o, e) => { Text = n + " " + e.Button + e.Clicks; };
+    Activated += (o, e) => { Cursor.Position = p.PointToScreen(new Point(200, 80)); b.Focus(); };
+  }
+  [STAThread] static void Main(string[] a) { Application.Run(new T(a.Length > 0 ? a[0] : "LBRAN")); }
+}"#;
+
+/// 시험용 창 프로그램을 만든다(윈도우에 들어 있는 C# 도구로).
+fn window_exe(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let csc = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe";
+    let (src, exe) = (dir.join("w.cs"), dir.join("lbwindow.exe"));
+    std::fs::create_dir_all(dir).ok()?;
+    std::fs::write(&src, WINDOW).ok()?;
+    let out = std::process::Command::new(csc)
+        .args(["/nologo", "/target:winexe"])
+        .arg(format!("/out:{}", exe.display()))
+        .arg(&src)
+        .output()
+        .ok()?;
+    println!("{}", String::from_utf8_lossy(&out.stdout));
+    out.status.success().then_some(exe)
+}
+
+/// 이 시험이 띄운 프로그램: 시험이 끝나면 끈다.
+struct Mine(std::process::Child);
+
+impl Drop for Mine {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn show(os: &RealOs, exe: &std::path::Path, title: &str) -> (Mine, Win) {
+    let c = Mine(
+        std::process::Command::new(exe)
+            .arg(title)
+            .spawn()
+            .expect("시험 창"),
+    );
+    let w = titled(os, title, 15_000).expect("시험 창이 뜨지 않았다");
+    until(3_000, || {
+        os.focus_window(w.id);
+        os.front().filter(|f| f.id == w.id)
+    })
+    .expect("시험 창이 앞에 오지 않았다");
+    (c, w)
+}
+
+fn temp(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{name}{}", std::process::id()))
+}
+
 #[test]
 #[ignore = "진짜 화면에서만"]
 fn voice_live_right_window_only() {
     let Some(os) = desk() else { return };
+    let Some(exe) = window_exe(&temp("lbright")) else {
+        return skip("시험 창을 만들지 못했다");
+    };
     let me = Phone::new();
-    let old = os.windows();
-    let note = |w: &Win| w.exe == "notepad.exe";
-    let st = me.say(json!([{"op": "open", "s": "메모장"}, {"op": "type", "s": "첫 줄 abc"}]));
-    let Some(a) = new_window(&os, &old, 3_000, note) else {
-        return skip("메모장 창이 앞에 뜨지 않았다");
-    };
     let read = |w: &Win| lb_os::voice_os::ui_text(w.id).unwrap_or_default();
-    let first = until(3_000, || Some(read(&a)).filter(|t| t.contains("첫 줄 abc"))).is_some();
+    let (_b, b) = show(&os, &exe, "LBTHIEF");
+    let (_a, a) = show(&os, &exe, "LBMINE");
 
-    // 다른 메모장이 끼어드는 동안 긴 글을 적는다.
-    let old = os.windows();
-    let _ = std::process::Command::new("notepad.exe").spawn();
-    let Some(b) = new_window(&os, &old, 15_000, note) else {
-        os.close_window(a.id);
-        return skip("두 번째 메모장 창이 뜨지 않았다");
-    };
+    // 창을 부른 뒤 적기 바로 전에 다른 창이 앞을 가로챈다.
+    *me.thief.lock().unwrap() = Some(b.id);
+    let st = me.say(json!([{"op": "win_go", "s": "LBMINE"}, {"op": "type", "s": "첫 줄 abc"}]));
+    assert!(
+        me.thief.lock().unwrap().is_none(),
+        "가로채기가 일어나지 않았다"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let (ta, tb) = (read(&a), read(&b));
+    println!("LIVE 적기 전 가로채기: 답 {}, 맞는 창 {ta:?}", st.0);
+    assert!(tb.trim().is_empty(), "가로챈 창에 글이 들어갔다");
+    assert!(
+        st.0 == "fail" || ta.contains("첫 줄 abc"),
+        "적지 않았는데 적었다고 했다"
+    );
+    println!("LIVE 부르기와 적기 사이에 끼어든 창에는 안 적기: 됨");
+
+    // 긴 글을 적는 동안 끼어든다.
     until(3_000, || {
         os.focus_window(a.id);
         os.front().filter(|f| f.id == a.id)
@@ -482,32 +616,154 @@ fn voice_live_right_window_only() {
     let _ = thief.join();
     let (ta, tb) = (read(&a), read(&b));
     println!(
-        "LIVE 끼어들기: 맞는 창에 {}자, 다른 창에 {}자, 답 {}",
+        "LIVE 적는 중 끼어들기: 맞는 창에 {}자, 다른 창에 {}자, 답 {}",
         ta.chars().count(),
         tb.chars().count(),
         end.0
     );
-    for w in [&a, &b] {
-        until(2_000, || {
-            os.focus_window(w.id);
-            os.front().filter(|f| f.id == w.id)
-        });
-        if os.front().is_some_and(|f| f.id == w.id) {
-            os.chord(&[CTRL, u16::from(b'A')]);
-            os.chord(&[0x08]);
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        os.close_window(w.id);
-    }
-    assert!(st.0 == "done" && first, "연 메모장에 적지 못했다");
     assert!(tb.trim().is_empty(), "다른 창에 글이 들어갔다");
     println!("LIVE 다른 창이 끼어들어도 그 창에는 안 적기: 됨");
 }
 
 #[test]
 #[ignore = "진짜 화면에서만"]
+fn voice_live_open_then_type() {
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    let st = me.say(json!([{"op": "open", "s": "메모장"}, {"op": "type", "s": "첫 줄 abc"}]));
+    let Some(a) = os.front().filter(|w| w.exe == "notepad.exe") else {
+        return skip(&format!("메모장이 앞에 없다: {:?}", os.front()));
+    };
+    let text = until(3_000, || {
+        lb_os::voice_os::ui_text(a.id).filter(|t| t.contains("첫 줄 abc"))
+    });
+    os.chord(&[CTRL, u16::from(b'A')]);
+    os.chord(&[0x08]);
+    std::thread::sleep(Duration::from_millis(300));
+    os.close_window(a.id);
+    assert!(st.0 == "done" && text.is_some(), "연 메모장에 적지 못했다");
+    println!("LIVE 메모장 열어서 적기: 됨");
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_mouse() {
+    let Some(os) = desk() else { return };
+    let dir = temp("lbmouse");
+    let Some(exe) = window_exe(&dir) else {
+        return skip("시험 창을 만들지 못했다");
+    };
+    let me = Phone::new();
+    let click = |s: &str| me.say(json!([{"op": "mouse", "s": s}]));
+    let (one, w) = show(&os, &exe, "LBCLICK");
+    for (s, want) in [
+        ("left", "Left1"),
+        ("right", "Right1"),
+        ("middle", "Middle1"),
+        ("double", "Left2"),
+    ] {
+        std::thread::sleep(Duration::from_millis(900)); // 앞의 누르기와 이어진 두 번 누르기가 되지 않게
+        let st = click(s);
+        let seen = titled(&os, &format!("LBCLICK {want}"), 3_000).is_some();
+        assert!(st.0 == "done" && seen, "{s}: {st:?} {:?}", os.front());
+        println!("LIVE 마우스 {s}: 됨");
+    }
+    drop(one);
+    until(3_000, || {
+        (!os.windows().iter().any(|x| x.id == w.id)).then_some(())
+    });
+
+    // 탐색기: 폴더는 두 번 눌러 열리고, 프로그램은 거절한다.
+    let shown = dir.join("LBSHOW");
+    std::fs::create_dir_all(shown.join("LBFOLDER")).expect("폴더");
+    std::fs::copy(&exe, shown.join("LBPROGRAM.exe")).expect("시험 프로그램");
+    let _ = std::process::Command::new("explorer.exe")
+        .arg(&shown)
+        .spawn();
+    let Some(w) = titled(&os, "LBSHOW", 15_000) else {
+        return skip("탐색기 창이 뜨지 않았다");
+    };
+    until(3_000, || {
+        os.focus_window(w.id);
+        os.front().filter(|f| f.id == w.id)
+    });
+    let over = |name: &str| {
+        let r = until(8_000, || {
+            let all = os.items(w.id);
+            let i = all.iter().find(|i| i.visible && i.name.starts_with(name))?;
+            Some(i.rect)
+        })?;
+        lb_os::grab::warp_cursor(r.0 + 20, (r.1 + r.3) / 2);
+        std::thread::sleep(Duration::from_millis(300));
+        let p = os.pointer()?;
+        println!(
+            "LIVE {name} 위: {:?} / 항목 {} / 유형 {:?}",
+            p.names, p.file, p.kind
+        );
+        Some(p)
+    };
+    let program = over("LBPROGRAM").map(|_| click("double"));
+    let ran = titled(&os, "LBRAN", 2_500);
+    let folder = over("LBFOLDER").map(|_| click("double"));
+    let opened = titled(&os, "LBFOLDER", 5_000);
+    for x in [&ran, &opened].into_iter().flatten() {
+        os.close_window(x.id);
+    }
+    os.close_window(w.id);
+    assert!(ran.is_none(), "탐색기에서 프로그램이 실행됐다");
+    if let Some(p) = program {
+        assert_eq!(p.0, "fail", "탐색기의 프로그램을 두 번 눌렀다");
+        println!("LIVE 탐색기의 프로그램 두 번 누르기 거절: 됨");
+    } else {
+        skip("탐색기의 항목을 찾지 못했다");
+    }
+    println!(
+        "LIVE 탐색기의 폴더 두 번 눌러 열기: 답 {:?}, 열림 {}",
+        folder.map(|f| f.0),
+        opened.is_some()
+    );
+}
+
+/// 유튜브 영상에서 자막·빠르기(인터넷과 유튜브 화면에 달려 있어서 결과만 적는다).
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_youtube() {
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    me.say(json!([{"op": "url", "s": "https://www.youtube.com/watch?v=jNQXAC9IVRw"}]));
+    let Some(w) = titled(&os, "YouTube", 20_000) else {
+        return skip("유튜브가 뜨지 않았다");
+    };
+    std::thread::sleep(Duration::from_secs(5));
+    let names: Vec<String> = os
+        .items(w.id)
+        .into_iter()
+        .filter(|i| {
+            let n = i.name.to_lowercase();
+            n.contains("captions") || n.contains("subtitles") || n.contains("speed")
+        })
+        .map(|i| format!("{} / 켜짐 {:?} / {}", i.name, os.toggled(i.key), i.enabled))
+        .collect();
+    println!("LIVE 유튜브 자막 단추: {names:?}");
+    println!("LIVE 유튜브 앞 자리: {:?} {:?}", os.place(), os.focus());
+    let mut all = Vec::new();
+    for (op, s) in [
+        ("caption", "on"),
+        ("caption", "off"),
+        ("speed", "up"),
+        ("speed", "reset"),
+    ] {
+        all.push(me.say(json!([{"op": op, "s": s}])).0);
+    }
+    os.close_window(w.id);
+    if all.iter().any(|s| s != "done") {
+        skip(&format!("유튜브 단축키를 다 보내지는 못했다 {all:?}"));
+    }
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
 fn voice_live_refuses_command_windows() {
-    const NEW_CONSOLE: u32 = 0x10;
     let Some(os) = desk() else { return };
     let me = Phone::new();
     let steps = [
@@ -516,21 +772,18 @@ fn voice_live_refuses_command_windows() {
         json!([{"op": "edit", "s": "paste"}]),
     ];
     let old = os.windows();
-    let cmd = std::process::Command::new("cmd.exe")
-        .args(["/k", "title LBCMD"])
-        .creation_flags(NEW_CONSOLE)
-        .spawn();
-    if let Some(w) = new_window(&os, &old, 10_000, |w| w.title.contains("LBCMD")) {
-        println!("LIVE 명령 창: {} / {}", w.exe, os.class(w.id));
-        let all: Vec<String> = steps.iter().map(|s| me.say(s.clone()).0).collect();
-        if let Ok(mut c) = cmd {
-            let _ = c.kill();
-        }
-        assert!(all.iter().all(|s| s == "fail"), "{all:?}");
-        println!("LIVE 명령 창에 적기 거절: 됨");
-    } else {
-        skip("명령 창이 앞에 뜨지 않았다");
-    }
+    // `start`로 띄워야 시험의 입출력을 물려받지 않은 진짜 명령 창이 뜬다(글은 이 시험에 적힌 것뿐이다).
+    let _ = std::process::Command::new("cmd.exe")
+        .args(["/c", "start", "LBCMD", "cmd.exe", "/k", "title LBCMD"])
+        .status();
+    let Some(w) = new_window(&os, &old, 15_000, |w| w.title.contains("LBCMD")) else {
+        panic!("명령 창이 앞에 뜨지 않았다: {:?}", os.windows());
+    };
+    println!("LIVE 명령 창: {} / {}", w.exe, os.class(w.id));
+    let all: Vec<String> = steps.iter().map(|s| me.say(s.clone()).0).collect();
+    os.close_window(w.id);
+    assert!(all.iter().all(|s| s == "fail"), "{all:?}");
+    println!("LIVE 명령 창에 적기 거절: 됨");
     // 실행 창(Win+R).
     os.chord(&[0x5B, u16::from(b'R')]);
     let run = until(5_000, || {

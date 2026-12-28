@@ -15,6 +15,25 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const MAX_ITEMS: i32 = 3_000;
 
+/// 한 요소에서 창까지 거슬러 올라가며 모은 것.
+#[derive(Default)]
+struct Chain {
+    /// (종류 이름+번호, 문서면 제목).
+    tags: Vec<(String, Option<String>)>,
+    /// 창·문서·탭이 아닌 것들의 이름.
+    names: Vec<String>,
+    /// 목록의 항목.
+    item: Option<IUIAutomationElement>,
+}
+
+/// [`ui_at`]의 답.
+pub(crate) struct At {
+    pub place: UiPlace,
+    pub names: Vec<String>,
+    pub file: bool,
+    pub kind: String,
+}
+
 struct Uia {
     auto: IUIAutomation,
     /// 마지막 목록(번호 = 세대 << 32 | 차례)과 그 창.
@@ -229,7 +248,7 @@ impl Uia {
     }
 
     /// 자신부터 창까지 거슬러 올라가며 (종류 이름+번호, 문서면 제목)을 모은다. 끝까지 못 가면 `None`.
-    fn up(&self, e: &IUIAutomationElement) -> Option<Vec<(String, Option<String>)>> {
+    fn up(&self, e: &IUIAutomationElement) -> Option<Chain> {
         // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출뿐이고, 받아 온(cached) 속성만 읽는다.
         unsafe {
             let req = self.auto.CreateCacheRequest().ok()?;
@@ -244,7 +263,7 @@ impl Uia {
             let root = self.auto.GetRootElement().ok()?;
             let walk = self.auto.RawViewWalker().ok()?;
             let mut now = e.BuildUpdatedCache(&req).ok()?;
-            let mut out = Vec::new();
+            let mut out = Chain::default();
             for _ in 0..200 {
                 if self.auto.CompareElements(&now, &root).ok()?.as_bool() {
                     return Some(out);
@@ -257,8 +276,23 @@ impl Uia {
                     text(now.CachedClassName()),
                     text(now.CachedAutomationId())
                 );
-                let doc = now.CachedControlType().ok()? == UIA_DocumentControlTypeId;
-                out.push((tag, doc.then(|| text(now.CachedName()))));
+                let kind = now.CachedControlType().ok()?;
+                let name = text(now.CachedName());
+                if [UIA_ListItemControlTypeId, UIA_DataItemControlTypeId].contains(&kind)
+                    && out.item.is_none()
+                {
+                    out.item = Some(now.clone());
+                }
+                let title = [
+                    UIA_DocumentControlTypeId,
+                    UIA_WindowControlTypeId,
+                    UIA_TabItemControlTypeId,
+                ];
+                if !title.contains(&kind) && !name.trim().is_empty() {
+                    out.names.push(name.clone());
+                }
+                let doc = kind == UIA_DocumentControlTypeId;
+                out.tags.push((tag, doc.then_some(name)));
                 now = walk.GetParentElementBuildCache(&now, &req).ok()?;
             }
             None
@@ -401,9 +435,60 @@ pub fn ui_place() -> UiPlace {
             let name = e.CurrentName().map(|b| b.to_string()).unwrap_or_default();
             (e, name)
         };
-        Some(place_of(&name, &u.up(&e)?))
+        Some(place_of(&name, &u.up(&e)?.tags))
     })
     .unwrap_or(UiPlace::Unknown)
+}
+
+/// 화면의 그 자리에 있는 것.
+pub(crate) fn ui_at(x: i32, y: i32) -> Option<At> {
+    with(|u| {
+        // SAFETY: 형이 있는 COM 호출.
+        unsafe {
+            let e = u.auto.ElementFromPoint(POINT { x, y }).ok()?;
+            let name = e.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+            let c = u.up(&e)?;
+            let kind = c.item.as_ref().and_then(|i| {
+                // 탐색기는 칸마다 속성 이름을 번호로 단다.
+                let want = u
+                    .auto
+                    .CreatePropertyCondition(
+                        UIA_AutomationIdPropertyId,
+                        &VARIANT::from("System.ItemTypeText"),
+                    )
+                    .ok()?;
+                let cell = i.FindFirst(TreeScope_Descendants, &want).ok()?;
+                let v = cell
+                    .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .and_then(|p| p.CurrentValue())
+                    .map(|b| b.to_string());
+                v.ok().filter(|v| !v.is_empty())
+            });
+            Some(At {
+                place: place_of(&name, &c.tags),
+                file: c.item.is_some(),
+                names: c.names,
+                kind: kind.unwrap_or_default(),
+            })
+        }
+    })
+}
+
+/// 켜고 끄는 단추가 켜져 있나.
+pub fn ui_toggled(key: u64) -> Option<bool> {
+    with(|u| {
+        if key >> 32 != u.gen {
+            return None;
+        }
+        let e = u.last.get(key as u32 as usize)?;
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출.
+        let s = unsafe {
+            e.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                .and_then(|p| p.CurrentToggleState())
+                .ok()?
+        };
+        Some(s == ToggleState_On)
+    })
 }
 
 /// 마지막 목록의 하나가 웹 페이지 본문 안에 있나.
@@ -413,7 +498,7 @@ pub fn ui_in_page(key: u64) -> bool {
             return None;
         }
         let e = u.last.get(key as u32 as usize)?.clone();
-        Some(u.up(&e)?.iter().any(|x| x.1.is_some()))
+        Some(u.up(&e)?.tags.iter().any(|x| x.1.is_some()))
     })
     .unwrap_or(false)
 }

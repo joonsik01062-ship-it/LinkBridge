@@ -9,7 +9,8 @@ use crate::voice_words::{self as words, Pick, Site};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 pub use lb_os::voice_os::{
-    Acted, AppEntry as App, FrontGate as Gate, UiFocus as Focus, UiPlace as Place, UiRole as Role,
+    Acted, AppEntry as App, FrontGate as Gate, Pointer, UiFocus as Focus, UiPlace as Place,
+    UiRole as Role,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -86,6 +87,13 @@ pub enum Media {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mouse {
+    Left,
+    Right,
+    Middle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Arrange {
     Min,
     Max,
@@ -134,6 +142,13 @@ pub trait VoiceOs: Send + Sync {
 
     /// 그 항목이 웹 페이지 본문 안에 있나(브라우저의 다운로드 목록·도구 모음이면 거짓).
     fn in_page(&self, key: u64) -> bool;
+
+    /// 켜고 끄는 단추가 지금 켜져 있나(마지막 `items`의 번호). 알 수 없으면 `None`.
+    fn toggled(&self, key: u64) -> Option<bool>;
+    /// 마우스 바로 밑에 있는 것.
+    fn pointer(&self) -> Option<Pointer>;
+    /// 마우스가 아직 그 창 그 자리에 있을 때만 `times`번 누른다.
+    fn mouse(&self, button: Mouse, times: u8, at: &Pointer) -> bool;
 
     fn focus(&self) -> Focus;
     /// 커서가 있는 곳이 어떤 곳인가.
@@ -196,6 +211,18 @@ pub enum Op {
     Forward,
     Reload,
     Fullscreen,
+    /// (단추, 몇 번).
+    Mouse(Mouse, u8),
+    /// 자막: 켜기·끄기, `None`은 바꾸기.
+    Caption(Option<bool>),
+    /// 영상 빠르기: 위·아래·`Set`은 보통.
+    Speed(Dir),
+    /// 브라우저 새 창(참이면 비공개 창).
+    WinNew(bool),
+    TabCloseAll,
+    WinCloseAll,
+    /// 슬라이드쇼 시작(참)·끝.
+    Slide(bool),
     Find(String),
     WinGo(String),
     WinClose(Option<String>),
@@ -285,7 +312,7 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide ";
 /// 숫자(n)를 받는 op.
 const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright ";
 
@@ -358,6 +385,34 @@ fn parse_step(v: &Value) -> Option<Op> {
         "forward" => Op::Forward,
         "reload" => Op::Reload,
         "fullscreen" => Op::Fullscreen,
+        "mouse" => match s? {
+            "left" => Op::Mouse(Mouse::Left, 1),
+            "double" => Op::Mouse(Mouse::Left, 2),
+            "right" => Op::Mouse(Mouse::Right, 1),
+            "middle" => Op::Mouse(Mouse::Middle, 1),
+            _ => return None,
+        },
+        "caption" => match s? {
+            "on" => Op::Caption(Some(true)),
+            "off" => Op::Caption(Some(false)),
+            "toggle" => Op::Caption(None),
+            _ => return None,
+        },
+        "speed" => match s? {
+            "up" => Op::Speed(Dir::Up),
+            "down" => Op::Speed(Dir::Down),
+            "reset" => Op::Speed(Dir::Set),
+            _ => return None,
+        },
+        "win_new" => Op::WinNew(false),
+        "win_private" => Op::WinNew(true),
+        "tab_close_all" => Op::TabCloseAll,
+        "win_close_all" => Op::WinCloseAll,
+        "slide" => match s? {
+            "start" => Op::Slide(true),
+            "stop" => Op::Slide(false),
+            _ => return None,
+        },
         "find" => Op::Find(text()?),
         "win_go" => Op::WinGo(text()?),
         "win_close" => Op::WinClose(maybe()?),
@@ -914,6 +969,9 @@ struct Ctx<'a> {
     moved: Moved,
     /// 다른 창이 가려서 한 번 앞으로 꺼냈나.
     pulled: bool,
+    /// 이 일에서 연 브라우저 새 창(번호, 아직 빈 창인가). 이 창이 앞에 있는 동안은 주소를 그 창에서 연다:
+    /// 비공개 창에서 이어 말한 주소가 보통 창에 열리지 않게.
+    here: Option<(u64, bool)>,
     /// 앞 단계가 연 사이트.
     site: Option<&'static Site>,
     /// 방금 연 페이지가 아직 다 안 떴을 수 있는 때까지.
@@ -956,6 +1014,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         target: None,
         moved: Moved::No,
         pulled: false,
+        here: None,
         site: None,
         loading_until: 0,
         lost: false,
@@ -969,6 +1028,12 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         cx.last = i == at;
         if let Some(r) = lock(&me.st).running.as_mut().filter(|r| r.gen == job.gen) {
             r.beat = Instant::now();
+        }
+        if let Some(h) = &mut cx.here {
+            h.1 &= matches!(
+                op,
+                Op::Open(_) | Op::Url(_) | Op::Search(_) | Op::SearchOn(..) | Op::TabNew(1)
+            );
         }
         let r = match (op, job.steps.get(i + 1)) {
             _ if !me.enabled.load(Ordering::SeqCst) => Err(Stop::Cancelled),
@@ -1042,6 +1107,9 @@ const NO_FRONT: &str = "앞에 열린 창이 없어요.";
 const OWN: &str = "LinkBridge 창에는 말로 누르거나 적지 않아요. 다른 창을 앞으로 가져와 주세요.";
 const MOVED: &str = "다른 창이 앞에 나와서 멈췄어요. 그 창에는 아무것도 하지 않았어요.";
 const NO_BOX: &str = "글자 칸을 확인하지 못해서 적지 않았어요. 적을 곳을 먼저 눌러 주세요.";
+const NOT_VIDEO: &str = "유튜브 영상이 앞에 있을 때만 할 수 있어요.";
+const MAYBE_RUNS: &str =
+    "실행되는 파일일 수 있어서 말로는 두 번 누르지 않아요. 노트북에서 직접 해 주세요.";
 const RUNS: &str =
     "여기에 적거나 누르면 프로그램이 실행될 수 있어서 말로는 하지 않아요. 노트북에서 직접 해 주세요.";
 const CODE: &str = "코드를 적는 칸인지 확인하지 못해서 하지 않았어요. 노트북에서 직접 해 주세요.";
@@ -1167,6 +1235,11 @@ fn is_ide(exe: &str) -> bool {
     )
 }
 
+/// 파워포인트와 그 보기 프로그램.
+fn is_slides(exe: &str) -> bool {
+    matches!(exe, "powerpnt.exe" | "pptview.exe")
+}
+
 /// 글자 칸을 알려 주지 않아도 적어도 되는 글 프로그램.
 fn is_writer(exe: &str) -> bool {
     matches!(
@@ -1235,6 +1308,61 @@ fn opens_file(name: &str) -> bool {
                 | "그래도계속"
                 | "keepanyway"
         )
+}
+
+/// 탐색기의 '유형' 글로 보아 열어도 프로그램이 실행되지 않는 것인가(폴더·글·그림·소리·영상).
+fn opens_quietly(kind: &str) -> bool {
+    let k = words::norm(kind);
+    let any = |v: &[&str]| v.iter().any(|x| k.contains(x));
+    let bad = [
+        "응용",
+        "application",
+        "프로그램",
+        "바로가기",
+        "shortcut",
+        "스크립트",
+        "script",
+        "배치",
+        "batch",
+        "installer",
+        "설치",
+        "매크로",
+        "macro",
+        "html",
+        "보호기",
+        "saver",
+        "명령",
+        "command",
+    ];
+    let good = [
+        "폴더",
+        "folder",
+        "텍스트문서",
+        "textdocument",
+        "pdf",
+        "워크시트",
+        "worksheet",
+        "프레젠테이션",
+        "presentation",
+        "word문서",
+        "worddocument",
+        "한글문서",
+        "한컴",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "그림",
+        "이미지",
+        "image",
+        "mp3",
+        "mp4",
+        "비디오",
+        "video",
+        "오디오",
+        "audio",
+    ];
+    !any(&bad) && any(&good)
 }
 
 /// 주소창에서 엔터를 눌러도 되는 글인가: 웹 주소나 그냥 검색어만(`file:`·`javascript:` 같은 것은 안 됨).
@@ -1596,6 +1724,21 @@ impl Ctx<'_> {
                 ok("새로 고쳐 달라고 보냈어요.")
             }
             Op::Fullscreen => self.fullscreen(),
+            Op::Mouse(b, n) => self.mouse(*b, *n),
+            Op::Caption(on) => self.caption(*on),
+            Op::Speed(d) => self.speed(*d),
+            Op::WinNew(private) => self.new_browser_window(*private),
+            Op::TabCloseAll => {
+                let w = self.hands()?;
+                if !self.os.is_browser(&w.exe) {
+                    return fail("브라우저가 앞에 있을 때만 탭을 모두 닫아요.");
+                }
+                self.shut(&w, "그 브라우저 창의 탭을 모두 닫았어요.")
+            }
+            Op::WinCloseAll => fail(
+                "창을 한꺼번에 닫지는 않아요. 저장 안 한 것이 사라질 수 있어요. 하나씩 닫아 달라고 말해 주세요.",
+            ),
+            Op::Slide(start) => self.slide(*start),
             Op::Find(s) => {
                 let w = self.hands()?;
                 let class = self.os.class(w.id);
@@ -1619,20 +1762,7 @@ impl Ctx<'_> {
             }
             Op::WinClose(s) => {
                 let w = self.window(s.as_deref())?;
-                if self.target.as_ref().is_some_and(|t| same(t, &w)) {
-                    self.target = None;
-                }
-                if !self.os.close_window(w.id) {
-                    return fail("그 창을 닫지 못했어요.");
-                }
-                let gone = self.until(1_500, || {
-                    (!self.os.windows().iter().any(|x| x.id == w.id)).then_some(())
-                })?;
-                ok(if gone.is_some() {
-                    "창을 닫았어요."
-                } else {
-                    "닫아 달라고 보냈어요. 저장할지 묻고 있을 수 있어요."
-                })
+                self.shut(&w, "창을 닫았어요.")
             }
             Op::WinArrange(how, s) => {
                 if *how == Arrange::OtherMonitor && self.os.monitor_count() < 2 {
@@ -2025,6 +2155,12 @@ impl Ctx<'_> {
 
     /// 주소를 기본 브라우저로 열고 그 페이지가 앞에 나올 때까지 기다린다.
     fn go(&mut self, url: &str, host: Option<&str>, did: &str, sent: &str) -> Done {
+        if let (Some((id, blank)), Some(t)) = (self.here, &self.target) {
+            if id == t.id {
+                self.here = Some((id, false));
+                return self.go_here(!blank, url, host, did, sent);
+            }
+        }
         let os = self.os;
         let old = os.windows();
         if !os.open_url(url) {
@@ -2202,6 +2338,321 @@ impl Ctx<'_> {
         } else {
             fail("그 탭으로 가지 못했어요.")
         }
+    }
+
+    /// 창을 보통 방법으로 닫는다(저장 안 한 것은 그 프로그램이 묻는다).
+    fn shut(&mut self, w: &Win, did: &str) -> Done {
+        if self.target.as_ref().is_some_and(|t| same(t, w)) {
+            self.target = None;
+        }
+        if !self.os.close_window(w.id) {
+            return fail("그 창을 닫지 못했어요.");
+        }
+        let gone = self.until(1_500, || {
+            (!self.os.windows().iter().any(|x| x.id == w.id)).then_some(())
+        })?;
+        ok(if gone.is_some() {
+            did
+        } else {
+            "닫아 달라고 보냈어요. 저장할지, 정말 닫을지 묻고 있을 수 있어요."
+        })
+    }
+
+    /// 지금 마우스가 있는 자리를 누른다.
+    fn mouse(&mut self, button: Mouse, times: u8) -> Done {
+        let moved = std::mem::replace(&mut self.moved, Moved::No);
+        if self.lost {
+            return fail(NOT_READY);
+        }
+        let Some(p) = self.os.pointer() else {
+            return fail("마우스가 어디 있는지 알 수 없어요.");
+        };
+        match p.gate {
+            Gate::Free => {}
+            Gate::Own => return fail(OWN),
+            Gate::Locked => return Err(Stop::Locked),
+            Gate::Admin | Gate::Security => {
+                return fail("관리자 창이나 보안 프로그램에는 말로 누르지 않아요.")
+            }
+        }
+        let w = Win {
+            id: p.win,
+            title: String::new(),
+            exe: p.exe.clone(),
+            minimized: false,
+        };
+        // 앞 단계에서 정한 창이 있으면 그 창(과 그 창이 띄운 메뉴) 위에서만 누른다.
+        if let Some(t) = &self.target {
+            let menu = w.exe == t.exe && (p.class == "#32768" || self.os.belongs(w.id, t.id));
+            let next = moved == Moved::Click && w.exe == t.exe;
+            if !same(&w, t) && !menu && !next {
+                return fail("마우스가 그 창 위에 있지 않아서 누르지 않았어요.");
+            }
+        }
+        self.may_mouse(&p, button, times)?;
+        if self.cancelled() {
+            return Err(Stop::Cancelled);
+        }
+        if !self.os.mouse(button, times, &p) {
+            return fail("누르는 사이에 마우스나 창이 움직여서 누르지 않았어요.");
+        }
+        if button != Mouse::Right && self.target.is_some() {
+            self.target = Some(w);
+        }
+        self.moved = Moved::Click;
+        ok(match (button, times) {
+            (Mouse::Right, _) => "오른쪽 단추를 눌러 달라고 보냈어요.",
+            (Mouse::Middle, _) => "가운데 단추를 눌러 달라고 보냈어요.",
+            (_, 2) => "두 번 눌러 달라고 보냈어요.",
+            _ => "마우스 자리를 눌러 달라고 보냈어요.",
+        })
+    }
+
+    /// 거기를 눌러도 되는가: 프로그램이 실행되거나(탐색기·받은 파일) 붙여 넣기가 되는 곳(명령 창의 오른쪽 단추)은 거절.
+    fn may_mouse(&self, p: &Pointer, button: Mouse, times: u8) -> Result<(), Stop> {
+        let typed = is_shell(&p.exe, &p.class) || p.place == Place::Terminal;
+        if button != Mouse::Left {
+            // 명령 창에서는 오른쪽·가운데 단추가 붙여 넣기일 때가 있다.
+            if typed || (is_ide(&p.exe) && p.place == Place::Unknown) {
+                return fail(SHELL);
+            }
+            return Ok(());
+        }
+        let runs = p.names.iter().any(|n| names_program(n) || opens_file(n));
+        if self.os.is_browser(&p.exe) {
+            let front = self.os.address(p.win).unwrap_or_default().to_lowercase();
+            let inner = front.contains("://") && !front.starts_with("http");
+            return if p.place == Place::Unknown || (runs && (p.place != Place::Page || inner)) {
+                fail(RUNS)
+            } else {
+                Ok(())
+            };
+        }
+        if !is_runner(&p.exe) {
+            return Ok(());
+        }
+        let bar = p.class.ends_with("TrayWnd"); // 작업 표시줄은 늘 누르던 프로그램들이다
+        let gone = p
+            .names
+            .iter()
+            .any(|n| matches!(words::norm(n).as_str(), "삭제" | "delete" | "휴지통비우기"));
+        let blind = p.names.is_empty() && !bar;
+        if p.exe != "explorer.exe" || p.class == "#32770" || runs || gone || blind {
+            return fail(RUNS);
+        }
+        if p.file && (times == 2 || p.one_click) && !opens_quietly(&p.kind) {
+            return fail(MAYBE_RUNS);
+        }
+        Ok(())
+    }
+
+    /// 유튜브 영상이 앞에 있고 단축키가 글자로 들어가지 않을 때만 그 창을 준다.
+    fn video(&mut self) -> Result<Win, Stop> {
+        let w = self.hands()?;
+        let os = self.os;
+        let watching = || {
+            let u = omnibox_url(&os.address(w.id)?)?;
+            let path = ["/watch", "/shorts/", "/live/"]
+                .iter()
+                .any(|p| u.contains(p));
+            (words::site_of_url(&u)?.names[0] == "유튜브" && path).then_some(())
+        };
+        if !os.is_browser(&w.exe) || self.until(self.patience(), watching)?.is_none() {
+            return fail(NOT_VIDEO);
+        }
+        if os.place() != Place::Page || matches!(os.focus(), Focus::Edit | Focus::Password) {
+            return fail("글자 칸에 커서가 있어서 하지 않았어요. 영상을 한 번 눌러 주세요.");
+        }
+        Ok(w)
+    }
+
+    /// 유튜브의 자막 단추: (켜져 있나, 누를 수 있나). 못 찾으면 `None`.
+    fn caption_state(&self, w: &Win) -> Option<(Option<bool>, bool)> {
+        // 이름은 "자막(c)"·"Subtitles/closed captions keyboard shortcut c"처럼 때마다 다르다. 켜고 끄는 단추인 것을 고른다.
+        let all = self.os.items(w.id);
+        let named = |i: &&Item| {
+            let n = i.name.to_lowercase();
+            ["자막", "subtitles", "captions"]
+                .iter()
+                .any(|x| n.contains(x))
+        };
+        let on = |i: &Item| self.os.toggled(i.key);
+        if let Some(b) = all.iter().filter(named).find(|i| on(i).is_some()) {
+            return Some((on(b), b.enabled));
+        }
+        let b = all.iter().filter(named).find(|i| i.name.contains("(c)"))?;
+        Some((None, b.enabled))
+    }
+
+    fn caption(&mut self, want: Option<bool>) -> Done {
+        let w = self.video()?;
+        let before = self.caption_state(&w);
+        if before.is_some_and(|b| !b.1) {
+            return fail("이 영상에는 켤 자막이 없어요.");
+        }
+        let was = before.and_then(|b| b.0);
+        if want.is_some() && want == was {
+            return ok(if want == Some(true) {
+                "자막이 이미 켜져 있어요."
+            } else {
+                "자막이 이미 꺼져 있어요."
+            });
+        }
+        self.press_keys(&w, &[b'C' as u16], 1)?;
+        let Some(was) = was else {
+            return ok(if want.is_some() {
+                "자막이 켜져 있는지 읽지 못해서, 켜고 끄는 키를 한 번 보냈어요."
+            } else {
+                "자막을 바꿔 달라고 보냈어요."
+            });
+        };
+        let now = self.until(1_500, || {
+            self.caption_state(&w).filter(|b| b.0 == Some(!was))
+        })?;
+        ok(match (now.is_some(), was) {
+            (true, false) => "자막을 켰어요.",
+            (true, true) => "자막을 껐어요.",
+            _ => "자막을 바꿔 달라고 보냈어요.",
+        })
+    }
+
+    fn speed(&mut self, d: Dir) -> Done {
+        let w = self.video()?;
+        let (faster, slower) = ([SHIFT, 0xBE], [SHIFT, 0xBC]);
+        match d {
+            Dir::Up => self.press_keys(&w, &faster, 1)?,
+            Dir::Down => self.press_keys(&w, &slower, 1)?,
+            // '보통'으로 가는 키는 없다: 가장 느린 0.25배까지 내린 뒤 세 칸(0.5·0.75·1) 올린다.
+            _ => {
+                self.press_keys(&w, &slower, 16)?;
+                self.press_keys(&w, &faster, 3)?;
+            }
+        }
+        ok(match d {
+            Dir::Up => "더 빠르게 해 달라고 보냈어요.",
+            Dir::Down => "더 느리게 해 달라고 보냈어요.",
+            _ => "보통 빠르기로 해 달라고 보냈어요.",
+        })
+    }
+
+    /// 브라우저 새 창. 새 창이 앞에 나온 것을 봐야 다음 단계를 한다.
+    fn new_browser_window(&mut self, private: bool) -> Done {
+        let front = self.target.clone().or_else(|| self.os.front());
+        let w = if front.is_some_and(|f| self.os.is_browser(&f.exe)) {
+            self.hands()?
+        } else if self.os.windows().iter().any(|w| self.os.is_browser(&w.exe)) {
+            self.browser_window()?
+        } else if private {
+            return fail("열린 브라우저가 없어요. 브라우저를 먼저 열어 주세요.");
+        } else {
+            return self.open_site(&words::SITES[0]); // 브라우저를 켜면 그것이 새 창이다
+        };
+        let old: Vec<u64> = self.os.windows().iter().map(|w| w.id).collect();
+        let keys: &[u16] = match (private, w.exe.as_str()) {
+            (false, _) => &[CTRL, b'N' as u16],
+            (true, "firefox.exe") => &[CTRL, SHIFT, b'P' as u16],
+            (true, _) => &[CTRL, SHIFT, b'N' as u16],
+        };
+        self.press_keys(&w, keys, 1)?;
+        let os = self.os;
+        let seen = self.until(OPEN_WAIT_MS, || {
+            os.front()
+                .filter(|f| f.exe == w.exe && !old.contains(&f.id))
+        })?;
+        self.site = None;
+        self.lost = seen.is_none();
+        if private && seen.is_none() {
+            return fail("비공개 창이 열렸는지 확인하지 못했어요. 노트북을 봐 주세요.");
+        }
+        self.here = seen.as_ref().map(|w| (w.id, true));
+        self.target = seen;
+        ok(match (self.lost, private) {
+            (false, false) => "새 창을 열었어요.",
+            (false, true) => "비공개 창을 열었어요.",
+            (true, _) => "새 창을 열어 달라고 보냈어요.",
+        })
+    }
+
+    /// 방금 연 새 창의 주소창에 적어서 연다(비공개 창에서 이어 말한 주소가 보통 창에 열리지 않게).
+    fn go_here(&mut self, tab: bool, url: &str, host: Option<&str>, did: &str, sent: &str) -> Done {
+        let w = self.hands()?;
+        let os = self.os;
+        if tab {
+            self.press_keys(&w, &[CTRL, b'T' as u16], 1)?;
+            self.pause(300)?;
+        }
+        self.press_keys(&w, &[CTRL, b'L' as u16], 1)?;
+        if self
+            .until(FOCUS_MS, || (os.place() == Place::Bar).then_some(()))?
+            .is_none()
+        {
+            return fail("새 창의 주소창을 찾지 못했어요.");
+        }
+        self.on(&w)?;
+        if !os.type_text(url) {
+            return fail("주소를 적지 못했어요.");
+        }
+        self.press_keys(&w, &[DELETE], 1)?; // 브라우저가 뒤에 저절로 붙인 글을 지운다
+        self.may_enter(&w)?;
+        self.press_keys(&w, &[ENTER], 1)?;
+        self.loading_until = os.now_ms() + OPEN_WAIT_MS;
+        let want = host.map(|h| h.trim_start_matches("www.").to_string());
+        let begin = &w.title;
+        let came = self.until(OPEN_WAIT_MS, || {
+            let f = os.front().filter(|f| same(f, &w) && f.title != *begin)?;
+            let x = validate_url(&omnibox_url(&os.address(f.id)?)?).ok()?.host;
+            let h = want.as_ref()?;
+            (x == *h || x.ends_with(&format!(".{h}"))).then_some(())
+        })?;
+        ok(if came.is_some() { did } else { sent })
+    }
+
+    /// 파워포인트의 슬라이드쇼 창인가(발표자 화면도).
+    fn showing(&self, w: &Win) -> bool {
+        is_slides(&w.exe)
+            && ["screenclass", "podiumparent"]
+                .contains(&self.os.class(w.id).to_lowercase().as_str())
+    }
+
+    fn slide(&mut self, start: bool) -> Done {
+        let w = self.hands()?;
+        if !is_slides(&w.exe) {
+            return fail("파워포인트가 앞에 있을 때만 할 수 있어요.");
+        }
+        let os = self.os;
+        let show = |me: &Self| {
+            let mut all = os.windows();
+            all.extend(os.front());
+            all.into_iter().find(|x| me.showing(x))
+        };
+        let now = show(self);
+        if start {
+            if now.is_some() {
+                return ok("이미 슬라이드쇼를 하고 있어요.");
+            }
+            self.press_keys(&w, &[0x74], 1)?;
+            let seen = self.until(OPEN_WAIT_MS, || os.front().filter(|f| self.showing(f)))?;
+            self.moved = Moved::Click;
+            if let Some(f) = seen {
+                self.target = Some(f);
+                return ok("슬라이드쇼를 시작했어요.");
+            }
+            return ok("슬라이드쇼를 시작해 달라고 보냈어요.");
+        }
+        let Some(s) = now else {
+            return fail("슬라이드쇼를 하고 있지 않아요.");
+        };
+        if !same(&s, &w) {
+            self.bring(s.id)?;
+        }
+        self.press_keys(&s, &[ESC], 1)?;
+        self.moved = Moved::Click;
+        let gone = self.until(2_000, || show(self).is_none().then_some(()))?;
+        ok(if gone.is_some() {
+            "슬라이드쇼를 끝냈어요."
+        } else {
+            "슬라이드쇼를 끝내 달라고 보냈어요."
+        })
     }
 
     fn fullscreen(&mut self) -> Done {

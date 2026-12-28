@@ -46,6 +46,10 @@ struct World {
     place: Place,
     class: &'static str,
     in_page: bool,
+    toggle: Option<bool>,
+    under: Option<Pointer>,
+    /// 새 창 단축키를 누르면 뜨는 창.
+    fresh: Option<Win>,
     /// 글을 적기 바로 전에 이 창이 앞을 가로챈다(몇 번째 `focus` 물음 뒤에).
     steal: Option<(u32, Win)>,
     /// 이 이름의 단추를 누르면 이 창이 뜬다.
@@ -115,6 +119,9 @@ impl Fake {
             place: Place::Page,
             class: "",
             in_page: true,
+            toggle: None,
+            under: None,
+            fresh: None,
             steal: None,
             opens: None,
             owner: (0, 0),
@@ -269,6 +276,15 @@ impl VoiceOs for Fake {
     fn in_page(&self, _key: u64) -> bool {
         self.w().in_page
     }
+    fn toggled(&self, _key: u64) -> Option<bool> {
+        self.w().toggle
+    }
+    fn pointer(&self) -> Option<Pointer> {
+        self.w().under.clone()
+    }
+    fn mouse(&self, b: Mouse, n: u8, _at: &Pointer) -> bool {
+        self.log(format!("mouse {b:?} {n}"))
+    }
     fn place(&self) -> Place {
         self.w().place
     }
@@ -296,7 +312,20 @@ impl VoiceOs for Fake {
         w.focus
     }
     fn chord(&self, keys: &[u16]) -> bool {
-        self.log(format!("keys {keys:x?}"))
+        self.log(format!("keys {keys:x?}"));
+        let mut w = self.w();
+        if keys.last() == Some(&u16::from(b'C')) {
+            w.toggle = w.toggle.map(|t| !t);
+        }
+        if keys.contains(&u16::from(b'N')) || keys.contains(&u16::from(b'P')) {
+            if let Some(n) = w.fresh.take() {
+                w.wins.insert(0, n);
+            }
+        }
+        if keys.last() == Some(&u16::from(b'L')) {
+            w.place = Place::Bar;
+        }
+        true
     }
     fn type_text(&self, t: &str) -> bool {
         self.log(format!("type {t}"))
@@ -1247,6 +1276,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         target: None,
         moved: Moved::No,
         pulled: false,
+        here: None,
         site: None,
         loading_until: 0,
         lost: false,
@@ -1416,4 +1446,213 @@ fn a_flood_gets_few_answers_but_cancel_still_works() {
     r.svc.handle("p1", &json!({"id": "c1", "cancel": true}));
     assert_eq!(r.os.did(), ["abort"]);
     assert_eq!(lock(&r.out.0).len(), FLOOD);
+}
+
+fn under(id: u64, exe: &str, class: &str, names: &[&str]) -> Pointer {
+    Pointer {
+        at: (10, 10),
+        win: id,
+        exe: exe.into(),
+        class: class.into(),
+        gate: Gate::Free,
+        place: Place::Page,
+        names: names.iter().map(|n| n.to_string()).collect(),
+        file: false,
+        kind: String::new(),
+        one_click: false,
+    }
+}
+
+#[test]
+fn mouse_clicks_where_the_pointer_is() {
+    let r = rig();
+    let go = |s: &str| last(&r.run(json!([{"op": "mouse", "s": s}]))).0.to_string();
+    assert_eq!(go("left"), "fail", "마우스 자리를 모르면 안 한다");
+    r.os.w().under = Some(under(1, "chrome.exe", "Chrome_WidgetWin_1", &["링크"]));
+    for s in ["left", "double", "right", "middle"] {
+        assert_eq!(go(s), "done", "{s}");
+    }
+    assert_eq!(
+        r.os.did(),
+        [
+            "mouse Left 1",
+            "mouse Left 2",
+            "mouse Right 1",
+            "mouse Middle 1"
+        ]
+    );
+    // 앞 단계가 연 창이 아닌 곳은 누르지 않는다.
+    let v = r.run(json!([{"op": "open", "s": "메모장"}, {"op": "mouse", "s": "left"}]));
+    assert_eq!((last(&v).0, last(&v).1), ("fail", 1));
+    r.os.did();
+    for g in [Gate::Own, Gate::Admin, Gate::Security] {
+        r.os.w().under.as_mut().unwrap().gate = g;
+        assert_eq!(go("left"), "fail");
+    }
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn mouse_does_not_start_programs_or_paste_into_terminals() {
+    let r = rig();
+    let go = |s: &str, p: Pointer| {
+        r.os.w().under = Some(p);
+        last(&r.run(json!([{"op": "mouse", "s": s}]))).0 == "done"
+    };
+    let ex = "explorer.exe";
+    let file = |name: &str, kind: &str| Pointer {
+        file: true,
+        kind: kind.into(),
+        ..under(3, ex, "CabinetWClass", &[name])
+    };
+    assert!(go("left", file("보고서", "")));
+    assert!(go("double", file("사진", "파일 폴더")));
+    assert!(go("double", file("글", "텍스트 문서")));
+    for (n, k) in [
+        ("setup", "응용 프로그램"),
+        ("invoice.pdf", "바로 가기"),
+        ("a", "Windows 배치 파일"),
+        ("b", "JavaScript 파일"),
+        ("모름", ""),
+    ] {
+        assert!(!go("double", file(n, k)), "{n} {k}");
+    }
+    // 한 번 눌러 여는 설정이면 한 번도 같은 규칙.
+    let one = Pointer {
+        one_click: true,
+        ..file("setup", "")
+    };
+    assert!(!go("left", one));
+    assert!(!go("left", file("setup.exe", "")));
+    assert!(go("right", file("setup.exe", "")));
+    assert!(!go("left", under(3, ex, "#32770", &["확인"])));
+    assert!(!go("left", under(3, ex, "#32768", &["열기"])));
+    assert!(go("left", under(3, ex, "Shell_TrayWnd", &["Chrome"])));
+    assert!(!go("left", under(3, "searchhost.exe", "", &["cmd"])));
+    // 명령 창: 왼쪽은 되고, 붙여 넣기가 되는 오른쪽·가운데는 안 된다.
+    let cmd = || under(3, "cmd.exe", "ConsoleWindowClass", &[]);
+    assert!(go("left", cmd()));
+    assert!(!go("right", cmd()) && !go("middle", cmd()));
+    let ide = |place| Pointer {
+        place,
+        ..under(3, "code.exe", "", &[])
+    };
+    assert!(!go("right", ide(Place::Terminal)) && !go("right", ide(Place::Unknown)));
+    assert!(go("right", ide(Place::Code)));
+    // 브라우저: 페이지 안의 링크는 되고 받은 파일은 안 된다.
+    let web = |place| Pointer {
+        place,
+        ..under(1, "chrome.exe", "", &["setup.exe"])
+    };
+    assert!(go("left", web(Place::Page)));
+    assert!(!go("left", web(Place::Bar)) && !go("left", web(Place::Unknown)));
+    r.os.w().addr = "edge://downloads/all".into();
+    assert!(!go("left", web(Place::Page)));
+}
+
+#[test]
+fn captions_and_speed_only_on_a_youtube_video() {
+    let r = rig();
+    let go = |op: &str, s: &str| last(&r.run(json!([{"op": op, "s": s}]))).2.to_string();
+    r.os.w().focus = Focus::Other;
+    for a in ["naver.com/", "youtube.com/", "a.com/watch?u=youtube.com"] {
+        r.os.w().addr = a.into();
+        assert_eq!(go("caption", "on"), NOT_VIDEO, "{a}");
+        assert_eq!(go("speed", "up"), NOT_VIDEO, "{a}");
+    }
+    r.os.w().addr = "youtube.com/watch?v=1".into();
+    r.os.w().focus = Focus::Edit;
+    assert!(go("caption", "on").contains("글자 칸"));
+    r.os.w().focus = Focus::Other;
+    r.os.w().place = Place::Bar;
+    assert!(go("speed", "up").contains("글자 칸"));
+    assert!(r.os.did().is_empty());
+    r.os.w().place = Place::Page;
+    // 상태를 못 읽으면 바꿨다고만 말한다.
+    assert!(go("caption", "on").contains("읽지 못해서"));
+    assert_eq!(r.os.did(), ["keys [43]"]);
+    r.os.w().items = vec![item(5, "자막(c)", Role::Other, (0, 0, 9, 9))];
+    r.os.w().toggle = Some(false);
+    assert_eq!(go("caption", "off"), "자막이 이미 꺼져 있어요.");
+    assert!(r.os.did().is_empty());
+    assert_eq!(go("caption", "on"), "자막을 켰어요.");
+    assert_eq!(go("caption", "on"), "자막이 이미 켜져 있어요.");
+    assert_eq!(go("caption", "toggle"), "자막을 껐어요.");
+    assert_eq!(r.os.did().len(), 2);
+    r.os.w().items[0].enabled = false;
+    assert_eq!(go("caption", "on"), "이 영상에는 켤 자막이 없어요.");
+    go("speed", "up");
+    go("speed", "down");
+    assert_eq!(r.os.did(), ["keys [10, be]", "keys [10, bc]"]);
+    go("speed", "reset");
+    let log = r.os.did();
+    assert_eq!((log.len(), log[18].as_str()), (19, "keys [10, be]"));
+}
+
+#[test]
+fn a_private_window_keeps_the_next_page_inside() {
+    let r = rig();
+    r.os.w().fresh = Some(win(2, "새 시크릿 탭", "chrome.exe"));
+    let v = r.run(json!([{"op": "win_private"}, {"op": "url", "s": "https://a.com/"}]));
+    assert_eq!(v[0]["msg"], "비공개 창을 열었어요.");
+    assert_eq!(
+        r.os.did()[..3],
+        ["keys [11, 10, 4e]", "keys [11, 4c]", "type https://a.com/"]
+    );
+    // 새 창을 못 봤으면 보통 창에서 이어 하지 않는다.
+    let r = rig();
+    let v = r.run(json!([{"op": "win_private"}, {"op": "url", "s": "https://a.com/"}]));
+    assert_eq!((last(&v).0, last(&v).1), ("fail", 0));
+    assert_eq!(r.os.did(), ["keys [11, 10, 4e]"]);
+    // 이어지는 두 번째 주소도 그 창의 새 탭에서.
+    let r = rig();
+    r.os.w().fresh = Some(win(2, "새 시크릿 탭", "chrome.exe"));
+    r.os.w().addr = "https://a.com/".into();
+    r.run(
+        json!([{"op": "win_private"}, {"op": "url", "s": "https://a.com/"},
+        {"op": "tab_new"}, {"op": "search", "s": "고양이"}]),
+    );
+    let log = r.os.did();
+    assert!(!log.iter().any(|l| l.starts_with("url ")), "{log:?}");
+    assert_eq!(log.iter().filter(|l| *l == "keys [11, 54]").count(), 1);
+    let r = rig();
+    r.os.w().wins[0] = win(1, "a", "firefox.exe");
+    r.os.w().wins.push(win(4, "b", "chrome.exe"));
+    r.run(json!([{"op": "win_new"}]));
+    assert_eq!(r.os.did(), ["focus 4", "keys [11, 4e]"]);
+    r.os.w().wins.clear();
+    assert_eq!(last(&r.run(json!([{"op": "win_private"}]))).0, "fail");
+    r.run(json!([{"op": "win_new"}]));
+    assert_eq!(r.os.did(), ["url https://www.google.com/"]);
+}
+
+#[test]
+fn closing_all_tabs_needs_a_browser_and_all_windows_is_refused() {
+    let r = rig();
+    r.os.w().wins.insert(0, win(9, "보고서", "winword.exe"));
+    assert_eq!(last(&r.run(json!([{"op": "tab_close_all"}]))).0, "fail");
+    let v = r.run(json!([{"op": "win_close_all"}]));
+    assert!(last(&v).2.contains("하나씩"));
+    assert!(r.os.did().is_empty());
+    r.os.w().wins.remove(0);
+    let v = r.run(json!([{"op": "tab_close_all"}]));
+    assert_eq!(last(&v).2, "그 브라우저 창의 탭을 모두 닫았어요.");
+    assert_eq!(r.os.did(), ["close 1"]);
+}
+
+#[test]
+fn slideshow_keys_go_only_to_powerpoint() {
+    let r = rig();
+    let go = |s: &str| last(&r.run(json!([{"op": "slide", "s": s}]))).2.to_string();
+    assert!(go("start").contains("파워포인트가 앞에"));
+    r.os.w().wins.insert(0, win(9, "발표", "powerpnt.exe"));
+    r.os.w().class = "PPTFrameClass";
+    assert_eq!(go("stop"), "슬라이드쇼를 하고 있지 않아요.");
+    assert!(r.os.did().is_empty());
+    assert_eq!(go("start"), "슬라이드쇼를 시작해 달라고 보냈어요.");
+    assert_eq!(r.os.did(), ["keys [74]"]);
+    r.os.w().class = "screenClass";
+    assert_eq!(go("start"), "이미 슬라이드쇼를 하고 있어요.");
+    assert_eq!(go("stop"), "슬라이드쇼를 끝내 달라고 보냈어요.");
+    assert_eq!(r.os.did(), ["keys [1b]"]);
 }

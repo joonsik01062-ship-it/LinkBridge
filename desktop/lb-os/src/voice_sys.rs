@@ -1,5 +1,5 @@
 //! 말로 조작: 앞 창 확인, 단축키, 소리 크기, 화면 밝기, 재생, 잠자기·끄기, 네트워크 이름(Windows).
-use crate::voice_os::{Acted, FrontGate};
+use crate::voice_os::{Acted, FrontGate, Pointer, UiPlace};
 use crate::Rect;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -41,10 +41,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC_EX, VIRTUAL_KEY,
 };
+use windows::Win32::UI::Shell::{SHGetSetSettings, SHELLSTATEA, SSF_DOUBLECLICKINWEBVIEW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindow, PostMessageW,
-    SetCursorPos, WindowFromPoint, GA_ROOT, GW_OWNER, HWND_BROADCAST, SC_MONITORPOWER,
-    WM_SYSCOMMAND,
+    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindow,
+    PostMessageW, SetCursorPos, WindowFromPoint, GA_ROOT, GW_OWNER, HWND_BROADCAST,
+    SC_MONITORPOWER, SM_SWAPBUTTON, WM_SYSCOMMAND,
 };
 
 fn com() {
@@ -93,9 +94,10 @@ pub fn front_gate() -> FrontGate {
     if crate::input_desktop().as_deref() != Some("Default") {
         return FrontGate::Locked;
     }
-    let Some(f) = crate::front_info() else {
-        return FrontGate::Free;
-    };
+    crate::front_info().map_or(FrontGate::Free, |f| gate_of(&f))
+}
+
+fn gate_of(f: &crate::selfdiag::Front) -> FrontGate {
     if f.exe
         .as_deref()
         .is_some_and(|e| e.eq_ignore_ascii_case("lockapp.exe"))
@@ -103,7 +105,7 @@ pub fn front_gate() -> FrontGate {
         FrontGate::Locked
     } else if f.ours {
         FrontGate::Own
-    } else if f.security().is_some() || guards(&f) {
+    } else if f.security().is_some() || guards(f) {
         FrontGate::Security
     } else if f.denied || f.integrity.is_some_and(|r| r >= 0x3000) {
         FrontGate::Admin
@@ -211,6 +213,64 @@ pub fn wheel_on(win: Option<u64>, notches: i32) -> bool {
         }
     }
     crate::mouse_wheel(notches)
+}
+
+/// 마우스 자리와 그 밑의 가장 바깥 창.
+fn cursor() -> Option<((i32, i32), u64)> {
+    let mut p = POINT::default();
+    // SAFETY: 지역 변수 주소와 값만 넘긴다.
+    let w = unsafe {
+        GetCursorPos(&mut p).ok()?;
+        GetAncestor(WindowFromPoint(p), GA_ROOT)
+    };
+    (!w.is_invalid()).then_some(((p.x, p.y), w.0 as usize as u64))
+}
+
+/// 마우스 바로 밑에 있는 것.
+pub fn pointer() -> Option<Pointer> {
+    if crate::input_desktop().as_deref() != Some("Default") {
+        return None;
+    }
+    let (at, win) = cursor()?;
+    let f = crate::under_cursor_info()?;
+    let ui = crate::voice_uia::ui_at(at.0, at.1);
+    // SAFETY: 지역 구조체에 값을 받기만 한다(`false` = 바꾸지 않고 읽기).
+    let one_click = unsafe {
+        let mut s = SHELLSTATEA::default();
+        SHGetSetSettings(Some(&mut s), SSF_DOUBLECLICKINWEBVIEW, false);
+        s._bitfield1 & (1 << 5) == 0
+    };
+    let (place, names, file, kind) = ui.map_or_else(
+        || (UiPlace::Unknown, Vec::new(), false, String::new()),
+        |a| (a.place, a.names, a.file, a.kind),
+    );
+    Some(Pointer {
+        at,
+        win,
+        exe: f.exe.as_deref().unwrap_or_default().to_ascii_lowercase(),
+        class: window_class(win),
+        gate: gate_of(&f),
+        place,
+        names,
+        file,
+        kind,
+        one_click,
+    })
+}
+
+/// 마우스가 아직 그 자리 그 창 위에 있을 때만 `times`번 누른다(`l`·`r`·`m`). 왼손잡이 설정이면 좌우를 맞춘다.
+pub fn click_at(button: char, times: u8, at: &Pointer) -> bool {
+    if cursor() != Some((at.at, at.win)) {
+        return false;
+    }
+    // SAFETY: 값 하나를 읽는다.
+    let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    let b = match button {
+        'l' if swapped => 'r',
+        'r' if swapped => 'l',
+        b => b,
+    };
+    (0..times).all(|_| crate::mouse_button(b, true) & crate::mouse_button(b, false))
 }
 
 /// 화면 전체 한 장(너비, 높이, BGRA).

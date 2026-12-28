@@ -64,6 +64,28 @@ pub enum UiPlace {
     Unknown,
 }
 
+/// 마우스 바로 밑에 있는 것.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pointer {
+    /// 화면 자리.
+    pub at: (i32, i32),
+    /// 가장 바깥 창.
+    pub win: u64,
+    /// 소문자 실행 파일 이름.
+    pub exe: String,
+    pub class: String,
+    pub gate: FrontGate,
+    pub place: UiPlace,
+    /// 그 자리의 것부터 바깥으로의 이름들(창·문서·탭 제목은 뺀다).
+    pub names: Vec<String>,
+    /// 파일 목록의 항목 위인가.
+    pub file: bool,
+    /// 그 항목의 '유형' 글(탐색기를 '자세히'로 볼 때만 알 수 있다).
+    pub kind: String,
+    /// 한 번 눌러도 열리게 설정된 컴퓨터인가.
+    pub one_click: bool,
+}
+
 /// 커서 자리의 이름표로 어떤 곳인지 가른다. `up`은 자신부터 바깥으로 (종류 이름+번호, 문서면 그 제목).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn place_of(name: &str, up: &[(String, Option<String>)]) -> UiPlace {
@@ -175,13 +197,13 @@ pub(crate) fn exe_of_id(id: &str) -> String {
 pub use crate::voice_shell::{apps, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
-    brightness, chord, front_gate, front_window, grab_desktop, media_playing, monitor_count,
-    network, owned_by, power_abort, power_off, set_brightness, set_volume, sleep_now, volume,
-    wheel_on, window_class,
+    brightness, chord, click_at, front_gate, front_window, grab_desktop, media_playing,
+    monitor_count, network, owned_by, pointer, power_abort, power_off, set_brightness, set_volume,
+    sleep_now, volume, wheel_on, window_class,
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs, ui_text,
+    ui_focus, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs, ui_text, ui_toggled,
 };
 
 #[cfg(not(windows))]
@@ -270,6 +292,16 @@ mod stub {
     }
     /// 마지막 목록의 하나가 웹 페이지 본문 안에 있나.
     pub fn ui_in_page(_key: u64) -> bool {
+        false
+    }
+    pub fn ui_toggled(_key: u64) -> Option<bool> {
+        None
+    }
+    pub fn pointer() -> Option<Pointer> {
+        None
+    }
+    /// 마우스가 아직 그 자리 그 창 위에 있을 때만 `times`번 누른다(`l`·`r`·`m`).
+    pub fn click_at(_button: char, _times: u8, _at: &Pointer) -> bool {
         false
     }
     pub fn ui_place() -> UiPlace {
