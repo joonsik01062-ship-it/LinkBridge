@@ -17,6 +17,10 @@ TESTS="tabs zones rowsSend rowsFind rowsGuard rowsAuto rowsStudy rowsControl rin
 DEVSHOTS=/sdcard/Android/data/app.linkbridge/files/shots
 failed=""
 
+# 가상 폰의 홈 화면 앱이 멈췄다는 창이 우리 화면을 가리지 않게 한다. 우리 앱이 멈춘 것은 아래에서 기록으로 잡는다.
+adb shell settings put global hide_error_dialogs 1
+adb shell am force-stop com.google.android.apps.nexuslauncher
+
 run() { # run <글자 크기> <시험...>
   local scale=$1; shift
   adb shell settings put system font_scale "$scale"
@@ -25,7 +29,11 @@ run() { # run <글자 크기> <시험...>
     adb logcat -c
     log="$OUT/$scale-$t.txt"
     adb shell am instrument -w -e class "app.linkbridge.ScreenTourTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$log" 2>&1
-    if grep -q "OK (1 test)" "$log"; then
+    adb logcat -d > "$OUT/last-logcat.txt"
+    if grep -qE "ANR in app\.linkbridge|FATAL EXCEPTION" "$OUT/last-logcat.txt" && grep -qE "ANR in app\.linkbridge|Process: app\.linkbridge" "$OUT/last-logcat.txt"; then
+      echo "우리 앱이 멈추거나 꺼졌어요: $t"; echo "APP_BROKEN" >> "$log"
+    fi
+    if grep -q "OK (1 test)" "$log" && ! grep -q APP_BROKEN "$log"; then
       echo "OK   font=$scale $t"
     else
       echo "FAIL font=$scale $t"; failed="$failed $scale/$t"
