@@ -1,0 +1,341 @@
+//! 말로 조작의 진짜 노트북([`VoiceOs`]): `lb-os`의 함수를 이어 줄 뿐이다. Windows가 아니면 `supported()`가 거짓이다.
+use crate::snap::encode_png;
+use crate::tab_bridge::TabBridge;
+use crate::voice::{Acted, App, Arrange, Focus, Gate, Item, Media, Place, VoiceOs, Win};
+use lb_os::voice_os as os;
+use lb_os::Rect;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub struct RealOs {
+    /// 브라우저 확장(있으면 탭 이름 찾기에 덧붙인다).
+    bridge: Option<TabBridge>,
+    begin: Instant,
+}
+
+impl RealOs {
+    pub fn new(bridge: Option<TabBridge>) -> RealOs {
+        RealOs {
+            bridge,
+            begin: Instant::now(),
+        }
+    }
+}
+
+fn win(w: lb_os::WinInfo) -> Win {
+    Win {
+        id: w.id,
+        title: w.title,
+        exe: w.exe,
+        minimized: w.minimized,
+    }
+}
+
+fn items(v: Vec<os::UiItem>) -> Vec<Item> {
+    v.into_iter()
+        .map(|i| Item {
+            key: i.key,
+            name: i.name,
+            role: i.role,
+            rect: (i.rect.left, i.rect.top, i.rect.right, i.rect.bottom),
+            visible: i.visible,
+            enabled: i.enabled,
+        })
+        .collect()
+}
+
+/// 창이 놓인 화면의 자리.
+fn monitor_of(r: Rect, all: &[lb_os::MonitorArea]) -> Option<usize> {
+    let area = |m: Rect| {
+        let w = i64::from(r.right.min(m.right)) - i64::from(r.left.max(m.left));
+        let h = i64::from(r.bottom.min(m.bottom)) - i64::from(r.top.max(m.top));
+        w.max(0) * h.max(0)
+    };
+    (0..all.len()).max_by_key(|i| area(all[*i].work))
+}
+
+/// 다른 화면의 같은 자리로 옮긴 네모(작은 화면이면 줄인다).
+fn moved(r: Rect, from: Rect, to: Rect) -> Rect {
+    let w = (r.right - r.left).min(to.right - to.left);
+    let h = (r.bottom - r.top).min(to.bottom - to.top);
+    let left = (to.left + r.left - from.left).clamp(to.left, to.right - w);
+    let top = (to.top + r.top - from.top).clamp(to.top, to.bottom - h);
+    Rect {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+/// `WINDOWPLACEMENT`의 보이기 방식: 최대화.
+const SHOW_MAXIMIZED: u32 = 3;
+
+fn maximize(id: u64) -> bool {
+    let Some(mut p) = lb_os::get_placement(id) else {
+        return false;
+    };
+    p.show_cmd = SHOW_MAXIMIZED;
+    lb_os::set_placement(id, &p)
+        && lb_os::get_placement(id).is_some_and(|p| p.show_cmd == SHOW_MAXIMIZED)
+}
+
+fn tap(vk: u16) -> Acted {
+    if os::chord(&[vk]) {
+        Acted::Sent
+    } else {
+        Acted::Failed
+    }
+}
+
+impl VoiceOs for RealOs {
+    fn supported(&self) -> bool {
+        cfg!(windows)
+    }
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.begin.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+    fn sleep(&self, ms: u64) {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+    fn gate(&self) -> Gate {
+        os::front_gate()
+    }
+    fn front(&self) -> Option<Win> {
+        os::front_window().map(win)
+    }
+    fn windows(&self) -> Vec<Win> {
+        lb_os::list_windows().into_iter().map(win).collect()
+    }
+    fn is_browser(&self, exe: &str) -> bool {
+        lb_os::is_browser_exe(exe)
+    }
+    fn address(&self, id: u64) -> Option<String> {
+        lb_os::browser_url::read_address_bar(id)
+    }
+
+    fn open_url(&self, url: &str) -> bool {
+        lb_os::cmdrun::open_url(url)
+    }
+    fn apps(&self) -> Vec<App> {
+        os::apps()
+    }
+    fn launch(&self, app: &App) -> bool {
+        os::launch_app(&app.id)
+    }
+    fn open_place(&self, target: &'static str) -> bool {
+        os::open_fixed(target)
+    }
+
+    fn focus_window(&self, id: u64) -> bool {
+        lb_os::focus_window(id)
+    }
+    fn close_window(&self, id: u64) -> bool {
+        lb_os::close_window(id)
+    }
+    fn arrange(&self, id: u64, how: Arrange) -> Acted {
+        let ok = |b| if b { Acted::Done } else { Acted::Failed };
+        match how {
+            Arrange::Min => return ok(lb_os::minimize_window(id)),
+            Arrange::Max => return ok(maximize(id)),
+            _ => {}
+        }
+        let mons = lb_os::monitors();
+        let (Some(p), Some(r)) = (lb_os::get_placement(id), lb_os::window_rect(id)) else {
+            return Acted::Failed;
+        };
+        let Some(i) = monitor_of(r, &mons) else {
+            return Acted::Failed;
+        };
+        let m = mons[i].work;
+        let mid = (m.left + m.right) / 2;
+        match how {
+            Arrange::Left => ok(lb_os::place_window(id, Rect { right: mid, ..m })),
+            Arrange::Right => ok(lb_os::place_window(id, Rect { left: mid, ..m })),
+            _ => {
+                let to = mons[(i + 1) % mons.len()].work;
+                let big = p.show_cmd == SHOW_MAXIMIZED;
+                let from = if big { p.normal } else { r };
+                ok(lb_os::place_window(id, moved(from, m, to)) && (!big || maximize(id)))
+            }
+        }
+    }
+    fn monitor_count(&self) -> usize {
+        os::monitor_count()
+    }
+    fn show_desktop(&self) -> bool {
+        #[cfg(windows)]
+        {
+            lb_os::shell_minimize_all(false)
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    fn tabs(&self, id: u64) -> Vec<Item> {
+        items(os::ui_tabs(id))
+    }
+    fn items(&self, id: u64) -> Vec<Item> {
+        items(os::ui_items(id))
+    }
+    fn page_links(&self, id: u64) -> Vec<Item> {
+        items(os::ui_page_links(id))
+    }
+    fn press(&self, key: u64) -> Acted {
+        os::ui_press(key)
+    }
+    fn ext_tabs(&self) -> Vec<(i64, String)> {
+        let ask = json!({"cmd": "tabs", "args": {}});
+        let Some(Ok(r)) = self
+            .bridge
+            .as_ref()
+            .map(|b| b.request(ask, Duration::from_millis(1_500)))
+        else {
+            return Vec::new();
+        };
+        let tabs = crate::web_control::sanitize_tabs(&r["data"]);
+        let one = |t: &Value| Some((t["id"].as_i64()?, t["title"].as_str()?.to_string()));
+        tabs.as_array()
+            .map(|a| a.iter().filter_map(one).collect())
+            .unwrap_or_default()
+    }
+    fn ext_select(&self, id: i64) -> bool {
+        let ask = json!({"cmd": "activate_tab", "tab_id": id, "args": {"restore": true}});
+        self.bridge
+            .as_ref()
+            .and_then(|b| b.request(ask, Duration::from_millis(1_500)).ok())
+            .is_some_and(|r| r["status"] == "ok")
+    }
+
+    fn focus(&self) -> Focus {
+        os::ui_focus()
+    }
+    fn in_page(&self, key: u64) -> bool {
+        os::ui_in_page(key)
+    }
+    fn place(&self) -> Place {
+        os::ui_place()
+    }
+    fn class(&self, id: u64) -> String {
+        os::window_class(id)
+    }
+    fn belongs(&self, id: u64, parent: u64) -> bool {
+        os::owned_by(id, parent)
+    }
+    fn chord(&self, keys: &[u16]) -> bool {
+        os::chord(keys)
+    }
+    fn type_text(&self, text: &str) -> bool {
+        #[cfg(windows)]
+        {
+            lb_os::type_text(text)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = text;
+            false
+        }
+    }
+    fn wheel(&self, id: Option<u64>, notches: i32) -> bool {
+        os::wheel_on(id, notches)
+    }
+
+    fn media(&self, m: Media) -> Acted {
+        match m {
+            Media::Play => match os::media_playing(true) {
+                Acted::Failed => tap(0xB3),
+                a => a,
+            },
+            // 재생 중인 것이 없을 때 재생/멈춤 키를 보내면 거꾸로 재생될 수 있어 보내지 않는다.
+            Media::Pause => os::media_playing(false),
+            Media::Toggle => tap(0xB3),
+            Media::Next => tap(0xB0),
+            Media::Prev => tap(0xB1),
+            Media::Stop => tap(0xB2),
+        }
+    }
+    fn volume(&self) -> Option<(u8, bool)> {
+        os::volume()
+    }
+    fn set_volume(&self, level: Option<u8>, mute: Option<bool>) -> bool {
+        os::set_volume(level, mute)
+    }
+    fn brightness(&self) -> Option<u8> {
+        os::brightness()
+    }
+    fn set_brightness(&self, level: u8) -> bool {
+        os::set_brightness(level)
+    }
+    fn lock_screen(&self) -> bool {
+        lb_os::lock_workstation()
+    }
+    fn sleep_now(&self) -> bool {
+        os::sleep_now()
+    }
+    /// 사진 폴더의 Screenshots에 png로 저장한다(윈도의 화면 캡처와 같은 곳).
+    fn screenshot(&self) -> Option<String> {
+        let dir = os::pictures_dir()?.join("Screenshots");
+        let (w, h, px) = os::grab_desktop()?;
+        let rgb: Vec<u8> = px
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take(w as usize * h as usize)
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        let png = encode_png(w, h, &rgb).ok()?;
+        std::fs::create_dir_all(&dir).ok()?;
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        std::fs::write(dir.join(format!("LinkBridge {}.png", t.as_millis())), png).ok()?;
+        Some("사진 > Screenshots".into())
+    }
+    fn power_off(&self, restart: bool, delay_s: u32) -> bool {
+        os::power_off(restart, delay_s)
+    }
+    fn power_abort(&self) -> bool {
+        os::power_abort()
+    }
+    fn battery(&self) -> Option<(u8, bool)> {
+        let p = lb_os::power_status()?;
+        Some((p.percent?, p.ac == Some(true)))
+    }
+    fn clock(&self) -> Option<(u8, u8)> {
+        lb_os::local_time().map(|t| (t.hour, t.minute))
+    }
+    fn network(&self) -> Option<(String, bool)> {
+        os::network()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn moving_to_another_monitor_keeps_it_inside() {
+        let r = |l, t, r, b| Rect {
+            left: l,
+            top: t,
+            right: r,
+            bottom: b,
+        };
+        let (a, b) = (r(0, 0, 1920, 1040), r(1920, 0, 3200, 700));
+        assert_eq!(moved(r(100, 50, 900, 650), a, b), r(2020, 50, 2820, 650));
+        // 더 작은 화면이면 줄여서 넣는다.
+        assert_eq!(moved(r(500, 200, 2420, 1240), a, b), r(1920, 0, 3200, 700));
+        let m = [
+            lb_os::MonitorArea {
+                work: a,
+                primary: true,
+            },
+            lb_os::MonitorArea {
+                work: b,
+                primary: false,
+            },
+        ];
+        assert_eq!(monitor_of(r(1800, 0, 3000, 500), &m), Some(1));
+        assert_eq!(monitor_of(a, &m), Some(0));
+    }
+}

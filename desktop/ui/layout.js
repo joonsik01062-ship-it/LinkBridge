@@ -28,6 +28,7 @@
     "quick-card": { lead: "폰이 보낸 글·서명·그림을 받고, 선택된 창에 입력하게 허락해요.", danger: true },
     "standby-card": { lead: "노트북이 먼저 폰을 찾지 않게 해서 배터리와 네트워크를 아껴요." },
     "cmd-card": { lead: "폰이 친 명령을 이 노트북이 대신 실행하게 허락해요.", danger: true },
+    "voice-card": { lead: "폰에 말하면 이 노트북이 프로그램·사이트를 열고 누르고 적게 허락해요.", danger: true },
     "audio-card": { lead: "이 노트북에서 나는 소리를 폰 이어폰·스피커로 보내 줘요." },
     "vault-card": { lead: "고른 폴더 파일의 이전 버전을 폰에 보관해 실수를 되돌려요.", caution: true },
     "uni-card": { lead: "이 노트북 키보드·마우스로 폰을 조작해요(Windows)." },
