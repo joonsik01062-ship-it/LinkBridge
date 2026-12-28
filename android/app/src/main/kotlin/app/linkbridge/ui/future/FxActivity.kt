@@ -193,7 +193,7 @@ private fun FxScreen(c: FxController, hudView: FxHudView, penView: FxPenView, fo
             val expOpen = showExp || c.autoOn || c.clapOn || c.presenceOn || focus in setOf("auto", "clap", "presence")
             TextButton(onClick = { showExp = !expOpen }, modifier = Modifier.minTouch()) { Text((if (expOpen) "▼" else "▶") + " 실험 (폰·주변에 따라 잘 안 될 수 있어요): 자세로 자동 켜기 · 박수 명령 · 자리 비우면 잠금") }
             if (expOpen) {
-            FxCard("눕히면 마우스", "폰을 눕히면 → 핸드폰 마우스 화면, 다시 들면 → 원래 화면으로 돌아와요. 주머니에 넣으면 전송이 멈춰요. 끄는 곳은 이 스위치와 마우스 화면 위쪽 줄이에요.", c.autoOn, c.sensors.hasAccel, if (c.sensors.hasAccel) "" else "이 폰에는 가속도 센서가 없어요.", { toggle("auto", it) }) {
+            FxCard("눕히면 마우스", "폰을 눕히면 → 핸드폰 마우스 화면, 다시 들면 → 원래 화면으로 돌아와요. 주머니에 넣으면 전송이 멈춰요. 끄는 곳은 이 스위치, 조종 탭의 같은 스위치, 마우스 화면 위쪽 줄이에요.", c.autoOn, c.sensors.hasAccel, if (c.sensors.hasAccel) "" else "이 폰에는 가속도 센서가 없어요.", { toggle("auto", it) }) {
                 Text("지금: ${c.mode.label} — ${c.mode.suggest}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Text("눕힌 채로 켰다면 한 번 세웠다가 눕혀 주세요. " + c.modeInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!c.sensors.hasProx) Text("근접 센서가 없어 주머니 판정을 못 해요.", style = MaterialTheme.typography.bodySmall, color = LB.Danger)

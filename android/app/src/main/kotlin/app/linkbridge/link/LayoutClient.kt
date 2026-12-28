@@ -26,12 +26,16 @@ object LayoutClient {
 
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "lb-layout-io").apply { isDaemon = true } }
-    private class Pending(val what: String, val device: String, val timeout: Runnable)
+    /** [cb]가 있으면 그 요청의 답은 [listener]가 아니라 거기로만 간다. */
+    private class Pending(val what: String, val device: String, val timeout: Runnable, val cb: ((LayoutMessages.ListReply?) -> Unit)? = null)
     private val pending = ConcurrentHashMap<String, Pending>()
 
     @Volatile var listener: Listener? = null
 
     fun requestList(device: String) = send(device, "list", MsgType.LAYOUT_LIST_REQUEST) { LayoutMessages.listRequest(it) }
+
+    /** 목록을 한 번만 받아 [cb]에 준다(실패·시간 초과는 null). 다른 화면이 듣고 있는 [listener]는 건드리지 않는다. */
+    fun requestList(device: String, cb: (LayoutMessages.ListReply?) -> Unit) = send(device, "list", MsgType.LAYOUT_LIST_REQUEST, cb) { LayoutMessages.listRequest(it) }
 
     fun apply(device: String, monitor: Int, cells: List<Cell>, windowIds: List<String?>, minimizeRest: Boolean) =
         send(device, "apply", MsgType.LAYOUT_APPLY) { LayoutMessages.apply(it, monitor, cells, windowIds, minimizeRest) }
@@ -42,15 +46,16 @@ object LayoutClient {
 
     fun undo(device: String, undoId: String) = send(device, "undo", MsgType.LAYOUT_UNDO) { LayoutMessages.undo(it, undoId) }
 
-    private fun send(device: String, what: String, type: MsgType, body: (String) -> ByteArray) {
+    private fun send(device: String, what: String, type: MsgType, cb: ((LayoutMessages.ListReply?) -> Unit)? = null, body: (String) -> ByteArray) {
         val rid = LayoutMessages.newRequestId()
         val bytes = body(rid)
-        val t = Runnable { if (pending.remove(rid) != null) listener?.onFailed(what, "timeout") }
-        pending[rid] = Pending(what, device, t)
+        fun failed(why: String) { if (cb != null) cb(null) else listener?.onFailed(what, why) }
+        val t = Runnable { if (pending.remove(rid) != null) failed("timeout") }
+        pending[rid] = Pending(what, device, t, cb)
         main.postDelayed(t, if (what == "apply") APPLY_TIMEOUT_MS else TIMEOUT_MS)
         io.execute {
             if (!LinkRuntime.sendScreenFrame(device, type, bytes) && pending.remove(rid) != null) {
-                main.post { main.removeCallbacks(t); listener?.onFailed(what, "send_failed") }
+                main.post { main.removeCallbacks(t); failed("send_failed") }
             }
         }
     }
@@ -61,7 +66,7 @@ object LayoutClient {
             MsgType.LAYOUT_LIST -> {
                 val r = LayoutMessages.parseList(body) ?: return
                 val p = take(r.requestId, peerId, "list") ?: return
-                main.post { main.removeCallbacks(p.timeout); listener?.onList(r) }
+                main.post { main.removeCallbacks(p.timeout); if (p.cb != null) p.cb.invoke(r) else listener?.onList(r) }
             }
             MsgType.LAYOUT_RESULT -> {
                 val r = LayoutMessages.parseResult(body) ?: return
@@ -78,10 +83,9 @@ object LayoutClient {
         return if (pending.remove(rid) != null) p else null
     }
 
-    /** 화면을 떠날 때: 기다리는 요청과 수신자를 모두 치운다. */
+    /** 화면을 떠날 때: 기다리는 요청과 수신자를 모두 치운다. 따로 받는 곳([Pending.cb])이 있는 요청은 남긴다. */
     fun clear(owner: Listener) {
         if (listener === owner) listener = null
-        pending.values.forEach { main.removeCallbacks(it.timeout) }
-        pending.clear()
+        for ((id, p) in pending) if (p.cb == null) { main.removeCallbacks(p.timeout); pending.remove(id) }
     }
 }

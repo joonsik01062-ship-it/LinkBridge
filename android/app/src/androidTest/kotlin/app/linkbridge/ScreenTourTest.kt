@@ -18,6 +18,8 @@ import app.linkbridge.ui.RingHost
 import app.linkbridge.ui.RingMode
 import app.linkbridge.ui.buildToolEntries
 import app.linkbridge.ui.future.FxActivity
+import app.linkbridge.ui.voice.VoiceControl
+import app.linkbridge.ui.voice.VoiceUi
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -180,6 +182,28 @@ class ScreenTourTest {
     @Test fun holo() = open("holo", HoloActivity.intent(app, fakeDevice))
     @Test fun touchpad() = open("touchpad", TouchpadActivity.intent(app, fakeDevice))
     @Test fun viewer() = open("viewer", ScreenViewerActivity.intent(app, fakeDevice))
+    /** 말로 조작 큰 화면: 꺼짐·듣는 중(됨과 안 됨)·고르기. 마이크는 켜지 않는다. */
+    @Test fun voice() {
+        val v = VoiceControl
+        fun row(l: String, m: VoiceUi.Mark, msg: String = "") = VoiceUi.Row(l, m, msg)
+        val m = VoiceUi.Mark.OK
+        val i = VoiceActivity.intent(app).putExtra(VoiceActivity.EXTRA_STAY_OFF, true)
+        ActivityScenario.launch<VoiceActivity>(i).use {
+            settle(); shot("voice_off"); assertOnScreen("켜기", "voice_off")
+            inst.runOnMainSync {
+                v.showForTest(VoiceUi(on = true, heard = "유튜브 열고 아이유 검색해서 첫 번째 거 눌러 줘", note = "첫 번째 것을 못 찾았어요.",
+                    rows = listOf(row("유튜브에서 '아이유' 검색", m, "열었어요."), row("1번째 누르기", VoiceUi.Mark.FAIL)), earTrouble = true, news = 1))
+            }
+            settle(); shot("voice_steps"); assertOnScreen("끄기", "voice_steps")
+            inst.runOnMainSync { v.showForTest(VoiceUi(on = true, heard = "로그인 눌러", choices = listOf("로그인", "네이버 아이디로 로그인", "다른 방법으로 로그인"), news = 2)) }
+            settle(); shot("voice_choices"); assertOnScreen("1. 로그인", "voice_choices")
+            inst.runOnMainSync { v.showForTest(VoiceUi(on = true, problem = v.NOT_LINKED, note = v.NOT_LINKED.help, news = 3)) }
+            settle(); shot("voice_not_linked"); assertOnScreen("노트북 연결 안 됨", "voice_not_linked")
+            inst.runOnMainSync { v.showForTest(VoiceUi(needMic = true, news = 4)) }
+            settle(); shot("voice_no_mic"); assertOnScreen("허락하러 가기", "voice_no_mic")
+            inst.runOnMainSync { v.showForTest(VoiceUi()) }
+        }
+    }
     @Test fun cmd() = open("cmd", CmdActivity.intent(app, fakeDevice))
     @Test fun layout() = open("layout", LayoutActivity.intent(app, fakeDevice))
     @Test fun windows() = open("windows", WindowsActivity.intent(app, fakeDevice))

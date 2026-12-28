@@ -39,13 +39,16 @@ import app.linkbridge.core.ScreenMessages
 import app.linkbridge.core.WinBox
 import app.linkbridge.link.LayoutClient
 import app.linkbridge.link.LinkRuntime
+import app.linkbridge.ui.voice.VoiceControl
 
 /**
- * 허공 지휘봉 + 자비스 음성(핸드폰 마우스 화면 위). 판단은 lbcore 의 [AirWandEngine]·[HoloModel]·[app.linkbridge.core.JarvisCommand] 이 하고,
+ * 허공 지휘봉(핸드폰 마우스 화면 위). 판단은 lbcore 의 [AirWandEngine]·[HoloModel] 이 하고,
  * 여기서는 센서·화면 층·노트북 전송·권한만 잇는다.
  *
  * 안전: **미래 터치의 잠금 규칙을 그대로 쓴다.** [canRun] 이 false(미래 터치 꺼짐·잠김·세션 미준비)이면 센서를 모두 풀고 아무것도 보내지 않는다.
  * 기본 꺼짐(켤 때마다 직접 켠다). 화면을 떠나면(포커스 잃음·onPause·종료) 센서·마이크를 푼다. 켜는 순간 3초 뒤에 기준을 맞춘다.
+ *
+ * 말로 조작([VoiceControl])이 켜져 있을 때 창을 가리키며 "이거 닫아"처럼 말하면 그 창에 바로 한다([app.linkbridge.core.JarvisCommand] 의 여덟 가지 뜻).
  *
  * 가리키기는 `ptr move`(0~10000 정규화 절대 좌표), 휘두르기 동작은 기존 키 입력과 창 목록·창 동작(layout)을 쓴다. 새 메시지 종류는 없다.
  * 실기기에서 돌려 보지 못했다 → docs/제작-미래-지휘봉홀로그램.md 의 확인 순서·문턱 조정법 참고.
@@ -60,7 +63,7 @@ class AirWand(
     private val onChanged: () -> Unit,
     /** 확대 스캔 화면으로 가기(창 번호). */
     private val openZoom: (String) -> Unit,
-) : SensorEventListener, LayoutClient.Listener, JarvisVoice.Host {
+) : SensorEventListener, LayoutClient.Listener {
     private val main = Handler(Looper.getMainLooper())
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, act.resources.displayMetrics).toInt()
 
@@ -72,12 +75,9 @@ class AirWand(
 
     private val engine = AirWandEngine()
     val overlay = AirWandOverlay(act)
-    private val voice = JarvisVoice(act, this)
     /** 화면 쪽 연결: 누르면 미래 터치를 켜고 잠금을 푼다 / 권한창 동안 잠그지 않는다. */
     var makeReady: () -> Unit = {}
     var holdForDialog: () -> Unit = {}
-    var dialogClosed: () -> Unit = {}
-    var holdForSpeech: () -> Unit = {}
     private lateinit var chips: LinearLayout
     private lateinit var modeChip: TextView
     private lateinit var micChip: TextView
@@ -88,7 +88,6 @@ class AirWand(
     /** 사용자가 켰는가(잠겨 있으면 켠 채로 기다린다). */
     var wanted = false; private set
     var running = false; private set
-    var jarvisOn = false; private set
     private var focused = true
     private var counting = false
     private var released = false
@@ -106,14 +105,11 @@ class AirWand(
     val modeLabel: String get() = engine.mode.label
     val axisLabel: String get() = engine.aim.axis.label
     val axisShort: String get() = if (engine.aim.axis == AirAxis.TOP) "윗변" else "뒷면"
-    val voiceReason: String? get() = voice.reason()
-    val voiceSupported: Boolean get() = voice.supported
 
     init {
         engine.mode = WandMode.values()[prefs.getInt("wand_mode", 0).coerceIn(0, 1)]
         engine.aim.axis = AirAxis.values()[prefs.getInt("wand_axis", 0).coerceIn(0, 1)]
         engine.sensitivity = prefs.getInt("ft_sens", 3)
-        voice.onDialogClosed = { dialogClosed() }
     }
 
     // ── 화면 ──
@@ -127,7 +123,7 @@ class AirWand(
             setOnClickListener { click() }
         }
         modeChip = chip("", "지휘봉과 발표 모드 바꾸기") { cycleMode() }
-        micChip = chip("🎤 말하기", "가리킨 창에 말로 명령하기") { makeReady(); refresh(); voice.start() }
+        micChip = chip("🎤 말로", "말로 조작 켜기·끄기. 창을 가리키며 이거 닫아 처럼 말해요") { toggleVoice() }
         chips = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; visibility = View.GONE
             addView(chip("◎ 기준", "지금 겨눈 곳을 화면 가운데로 다시 맞추기") { makeReady(); refresh(); recenter() }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
@@ -136,7 +132,7 @@ class AirWand(
             addView(chip("✕ 끄기", "지휘봉 끄기") { setWanted(false) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(dp(4f), 0, dp(4f), 0) })
         }
         root.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12f) })
-        voice.attach(root)
+        VoiceControl.watch(voiceWatch)
         updateUi()
     }
 
@@ -145,7 +141,8 @@ class AirWand(
         val show = wanted
         overlay.visibility = if (show) View.VISIBLE else View.GONE
         chips.visibility = if (show) View.VISIBLE else View.GONE
-        micChip.visibility = if (jarvisOn) View.VISIBLE else View.GONE
+        micChip.visibility = if (VoiceControl.reason() == null) View.VISIBLE else View.GONE
+        micChip.text = if (VoiceControl.on) "🎤 끄기" else "🎤 말로"
         modeChip.text = "모드: " + engine.mode.label
         overlay.mode = engine.mode
         overlay.locked = wanted && !running && !counting
@@ -176,7 +173,6 @@ class AirWand(
         wanted = on
         if (on) makeReady()
         if (on) hub?.claim(app.linkbridge.core.PointerKind.WAND) else hub?.release(app.linkbridge.core.PointerKind.WAND)
-        if (!on) { voice.cancel(); jarvisOn = false }
         refresh(); onChanged()
         if (on && !canRun()) app.linkbridge.ui.Notice.show(act, "노트북과 연결 중이에요. 연결되면 가리키기가 시작돼요.")
     }
@@ -199,17 +195,22 @@ class AirWand(
 
     private fun legendLine() = if (engine.mode == WandMode.PRESENT) " (오른쪽=다음 · 왼쪽=이전 · 위=레이저 · 아래=화면 검게)" else " (위=앞으로 · 아래=최소화 · 좌우=옆 모니터로, 1대면 화면 절반)"
 
-    fun setJarvis(on: Boolean) {
-        if (on == jarvisOn) return
-        if (on) {
-            val why = voice.reason()
-            if (why != null) { app.linkbridge.ui.Notice.show(act, why); return }
-            if (!wanted) setWanted(true)
-            if (!wanted) return
-        } else voice.cancel()
-        jarvisOn = on
-        if (on) { makeReady(); voice.prepare() }
-        updateUi(); onChanged()
+    private val voiceWatch: () -> Unit = { updateUi() }
+
+    /** 말로 조작을 켜고 끈다. 마이크 허락 창이 뜰 때는 미래 터치가 그동안 잠기지 않게 한다. */
+    fun toggleVoice() {
+        if (!VoiceControl.on && !VoiceControl.micGranted()) holdForDialog()
+        VoiceControl.toggle(act)
+    }
+
+    /** 말로 조작이 들은 말이 말을 시작할 때 가리킨 창에 대한 것이면 그 창에 하고 결과 한 줄을 돌려준다. */
+    private val pointed = object : app.linkbridge.ui.voice.VoicePointer {
+        override fun grab(): Any? = target?.takeIf { allowed() }
+        override fun act(target: Any, alternatives: List<String>): String? {
+            val box = target as? WinBox ?: return null
+            val cmd = (if (allowed()) app.linkbridge.core.JarvisCommand.pointed(alternatives) else null) ?: return null
+            return execute(cmd.cmd, box, cmd.note)
+        }
     }
 
     /** 지금 겨눈 곳을 가운데로(카운트다운 후). */
@@ -252,6 +253,7 @@ class AirWand(
         rot?.let { sm?.registerListener(this, it, ROT_PERIOD_US, 0) }
         (lin ?: acc)?.let { sm?.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         LayoutClient.listener = this
+        VoiceControl.pointer = pointed
         requestList()
         main.postDelayed(listTick, 6000)
         startCountdown()
@@ -261,7 +263,7 @@ class AirWand(
         running = false; counting = false
         runCatching { sm?.unregisterListener(this) }
         main.removeCallbacks(listTick); main.removeCallbacksAndMessages(COUNT)
-        voice.pause()
+        if (VoiceControl.pointer === pointed) VoiceControl.pointer = null
         if (LayoutClient.listener === this) LayoutClient.clear(this)
         overlay.countdown = 0
     }
@@ -275,17 +277,12 @@ class AirWand(
     }
 
     fun release() {
-        released = true; wanted = false; jarvisOn = false
+        released = true; wanted = false
         hub?.release(app.linkbridge.core.PointerKind.WAND)
-        stop(); voice.release()
+        stop(); VoiceControl.unwatch(voiceWatch)
         overlay.clear()
         updateUi()
     }
-
-    fun onPermissionResult(code: Int, granted: Boolean) = voice.onPermissionResult(code, granted)
-    /** 음성 입력 창(시스템)이 떠 있는가: 그동안 화면이 가려져도 세션을 끝내지 않는다. */
-    val voiceDialogOpen: Boolean get() = voice.dialogOpen
-    fun onActivityResult(code: Int, resultCode: Int, data: android.content.Intent?) = voice.onActivityResult(code, resultCode, data)
 
     // ── 센서 이벤트 ──
     override fun onSensorChanged(e: SensorEvent) {
@@ -401,13 +398,10 @@ class AirWand(
         if (running) overlay.flash(if (reason == "timeout") "노트북이 답하지 않아요" else "보내지 못했어요")
     }
 
-    // ── 자비스 ──
-    override fun target(): WinBox? = target
-    override fun allowed(): Boolean = running && !counting
-    override fun beforePermission() = if (voice.dialogOpen) holdForSpeech() else holdForDialog()
+    // ── 가리킨 창에 말로 시키기 ──
+    private fun allowed(): Boolean = running && !counting
 
-    override fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String {
-        if (!allowed()) return app.linkbridge.core.JarvisFlow.LOCKED // 실행 직전 재확인(잠금·꺼짐·기준 맞추는 중)
+    private fun execute(cmd: JarvisCmd, box: WinBox, note: String?): String {
         val d = device ?: return "노트북과 연결이 없어요."
         if (boxes.isNotEmpty() && boxes.none { it.id == box.id }) return "그 창이 사라졌어요. 다시 가리켜 주세요."
         val name = box.name.take(20)

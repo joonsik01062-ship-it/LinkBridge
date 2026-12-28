@@ -51,6 +51,15 @@ open class AndroidRingHost(protected val ctx: Context, protected val device: Str
         android.widget.Toast.makeText(ctx.applicationContext, "폰 음량 $v / $max", android.widget.Toast.LENGTH_SHORT).show()
     }
 
+    // 말로 조작: 핸드폰 마우스와 화면 보기가 같은 것 하나를 켜고 끈다.
+    override fun jarvisReason() = when {
+        app.linkbridge.ui.voice.VoiceControl.reason() != null -> DialModel.WHY_UNSUPPORTED
+        device?.let { LinkRuntime.peerPlatform(it) } == app.linkbridge.core.Platform.MACOS -> DialModel.WHY_WINDOWS_ONLY
+        else -> null
+    }
+    override fun jarvisOn() = app.linkbridge.ui.voice.VoiceControl.on
+    override fun toggleJarvis() { (ctx as? android.app.Activity)?.let { app.linkbridge.ui.voice.VoiceControl.toggle(it) } }
+
     override fun uniActive() = UniInput.ui.phase == UniInput.Phase.ACTIVE
     override fun uniStop() {
         if (UniInput.ui.phase != UniInput.Phase.ACTIVE) { android.widget.Toast.makeText(ctx, "지금은 노트북이 이 폰을 조작하고 있지 않아요.", android.widget.Toast.LENGTH_SHORT).show(); return }

@@ -1,0 +1,172 @@
+package app.linkbridge.ui.voice
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.linkbridge.AppVisibility
+import app.linkbridge.VoiceActivity
+import app.linkbridge.core.LayoutMessages
+import app.linkbridge.core.Platform
+import app.linkbridge.core.VoiceMessages
+import app.linkbridge.core.VoiceStep
+import app.linkbridge.link.LayoutClient
+import app.linkbridge.link.LinkRuntime
+import app.linkbridge.link.VoiceClient
+import app.linkbridge.ui.future.FxRuntime
+import app.linkbridge.ui.openAppSettings
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * '말로 조작'을 앱 전체에서 하나만 돌리는 곳: 한 번 켜면 앱 안의 어느 화면으로 옮겨도 계속 듣고, 끌 때까지 이어진다.
+ * 앱이 뒤로 가면 마이크를 놓고, 돌아오면 이어 듣는다. 다른 기능이 마이크를 쓰면 비켜 준다([FxRuntime.holdMic]).
+ * 판단은 [VoiceBrain]·[app.linkbridge.core.VoiceListen]이 하고 여기서는 마이크 권한·화면 수명·노트북 연결만 잇는다.
+ */
+object VoiceControl : Application.ActivityLifecycleCallbacks {
+    /** 마이크 허락 창의 번호(화면들이 제 권한 답과 헷갈리지 않게). */
+    const val REQ_MIC = 4120
+    private const val NO_SERVICE = "이 폰에는 말 인식 서비스가 없어요. 'Google' 앱을 켜고 업데이트해 주세요."
+    private const val NO_MIC = "마이크 허락이 필요해요"
+    val NOT_LINKED = VoiceProblem("노트북 연결 안 됨", "[연결] 탭에서 노트북을 연결해 주세요. 연결되면 바로 쓸 수 있어요.")
+    private val FAR = VoiceProblem("노트북과 같은 Wi-Fi가 아니에요", "폰과 노트북을 같은 Wi-Fi에 연결해 주세요. 연결되면 바로 쓸 수 있어요.")
+
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var app: Application
+    private val ear by lazy { PhoneEar(app) }
+    private var made: VoiceBrain? = null
+    private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime).also { b ->
+        made = b
+        b.onChange = ::changed
+        b.pointer = object : VoicePointer {
+            override fun grab() = pointer?.grab()
+            override fun act(target: Any, alternatives: List<String>) = pointer?.act(target, alternatives)
+        }
+        VoiceClient.onState = b::state
+    }
+
+    /** 화면이 읽는 상태. */
+    var ui by mutableStateOf(VoiceUi()); private set
+    val on: Boolean get() = made?.on == true
+    /** 화면 둘러보기 시험이 여러 모습을 찍을 때만 쓴다. */
+    internal fun showForTest(u: VoiceUi) { ui = u }
+
+    /** 폰으로 창을 가리키는 동안의 창구([app.linkbridge.ui.future.AirWand]가 넣는다). */
+    var pointer: VoicePointer? = null
+
+    /** 켜짐·글이 바뀔 때마다(View 화면의 단추를 다시 그리는 데 쓴다). */
+    private val watchers = CopyOnWriteArrayList<() -> Unit>()
+    fun watch(w: () -> Unit) { if (w !in watchers) watchers.add(w) }
+    fun unwatch(w: () -> Unit) { watchers.remove(w) }
+
+    private var wantAfterPermission = false
+    private var wasOn = false
+
+    fun install(a: Application) {
+        app = a
+        a.registerActivityLifecycleCallbacks(this)
+        BeepHush(a, main).restore()
+        AppVisibility.addOnHidden { made?.hidden(true) }
+        FxRuntime.onMicHolds = { made?.otherMic(FxRuntime.micHeldByOther(this)) }
+    }
+
+    /** 쓸 수 없는 이유. 쓸 수 있으면 null. */
+    fun reason(): String? = if (ear.supported) null else NO_SERVICE
+
+    fun micGranted() = app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    fun toggle(act: Activity) { if (on) turnOff() else turnOn(act) }
+
+    /** 켠다. 마이크 권한이 없으면 그때 한 번 묻고, 허락하면 바로 듣는다. */
+    fun turnOn(act: Activity) {
+        if (on) return
+        reason()?.let { if (act !is VoiceActivity) FxRuntime.tell(it); brain.noEar(it); return }
+        if (!micGranted()) {
+            wantAfterPermission = true
+            act.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            return
+        }
+        brain.otherMic(FxRuntime.micHeldByOther(this))
+        brain.hidden(!AppVisibility.visible)
+        brain.call(calling())
+        brain.turnOn()
+    }
+
+    fun turnOff() { made?.turnOff() }
+
+    /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
+    fun said(alternatives: List<String>) = brain.said(alternatives)
+    fun choose(i: Int) = brain.choose(i)
+
+    /** 전화가 울리거나 통화 중인가(권한이 필요 없는 소리 상태로만 본다). */
+    private fun calling() = when (app.getSystemService(AudioManager::class.java)?.mode) {
+        AudioManager.MODE_RINGTONE, AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION, 4 /* 통화 걸러 받기 */ -> true
+        else -> false
+    }
+
+    private val tick = object : Runnable {
+        override fun run() { val b = made ?: return; b.call(calling()); b.tick(); if (b.alive) main.postDelayed(this, 1000) }
+    }
+
+    private fun changed() {
+        val b = brain
+        ui = b.ui
+        if (b.on != wasOn) { wasOn = b.on; FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
+        main.removeCallbacks(tick)
+        if (b.alive) main.postDelayed(tick, 1000)
+        watchers.forEach { it() }
+        FxRuntime.redraw()
+    }
+
+    // ── 노트북 ──
+
+    private val laptop = object : VoiceLaptop {
+        private fun device() = LinkRuntime.directPeer(VoiceMessages.FEATURE)?.deviceId
+
+        override fun problem(): VoiceProblem? {
+            val d = device() ?: return if (LinkRuntime.reachable().isEmpty()) NOT_LINKED else FAR
+            val f = LinkRuntime.peerFeatures(d) ?: return NOT_LINKED
+            return if (VoiceMessages.FEATURE in f) null
+            else if (LinkRuntime.peerPlatform(d) == Platform.MACOS) VoiceProblem("이 노트북에서는 안 돼요", "말로 조작은 윈도우 노트북에서만 돼요.")
+            else VoiceProblem("노트북 앱이 오래됐어요", "노트북 앱을 업데이트해 주세요. 지금 것은 말로 조작을 몰라요.")
+        }
+        override fun probe(id: String) { device()?.let { VoiceClient.probe(it, id) } }
+
+        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { val d = device(); if (d == null) main.post(failed) else VoiceClient.run(d, id, steps, failed) }
+        override fun cancel(id: String) { device()?.let { VoiceClient.cancel(it, id) } }
+
+        override fun windows(cb: (List<VoiceWindow>?) -> Unit) {
+            val d = device()
+            // 화면 보기 허용이 꺼져 있으면 창 목록을 못 받는다. 그래도 말로 조작은 되고 창 이름만 모른다.
+            if (d == null || LinkRuntime.peerFeatures(d)?.contains(LayoutMessages.FEATURE) != true) { cb(null); return }
+            LayoutClient.requestList(d) { r -> cb(r?.takeIf { it.ok }?.windows?.map { VoiceWindow(it.title, it.exe, it.minimized) }) }
+        }
+    }
+
+    // ── 화면 수명 ──
+
+    override fun onActivityStarted(a: Activity) { made?.hidden(false) }
+    override fun onActivityResumed(a: Activity) {
+        if (!wantAfterPermission) { if (made?.ui?.needMic == true && micGranted()) brain.needMic(false); return }
+        wantAfterPermission = false
+        if (micGranted()) { turnOn(a); return }
+        brain.needMic(true)
+        // 큰 화면에는 단추가 늘 있다. 다른 화면에서는 닫을 때까지 알림을 둔다.
+        if (a !is VoiceActivity) FxRuntime.tell(NO_MIC, "허락하러 가기" to { openMicSettings() }, keep = true)
+    }
+
+    /** 허락하러 간다. 허락하고 돌아오면 바로 듣는다. */
+    fun openMicSettings() { wantAfterPermission = true; app.openAppSettings() }
+    override fun onActivityCreated(a: Activity, b: Bundle?) {}
+    override fun onActivityPaused(a: Activity) {}
+    override fun onActivityStopped(a: Activity) {}
+    override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+    override fun onActivityDestroyed(a: Activity) {}
+}

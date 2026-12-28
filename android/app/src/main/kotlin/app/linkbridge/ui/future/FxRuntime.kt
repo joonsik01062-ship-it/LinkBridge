@@ -52,6 +52,8 @@ import app.linkbridge.ui.RingCatalog
 import app.linkbridge.ui.busyNow
 import app.linkbridge.ui.tools.cam.camBg
 import app.linkbridge.ui.tools.cam.uprightBitmap
+import app.linkbridge.ui.voice.VoiceChip
+import app.linkbridge.ui.voice.VoiceControl
 
 /**
  * 미래 도구를 **앱 전체에서** 돌리는 곳: [FxController] 하나를 갖고, 지금 상황에 맞춰 센서·마이크·카메라를 켜고 끄며,
@@ -103,7 +105,7 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
     fun controller(): FxController = controller ?: FxController(app, FxPrefs(app)).also { c ->
         controller = c
         c.say = { text, action -> say(text, action) }
-        c.openPadRequest = { openPad() }
+        c.openPadRequest = { openPad(it) }
         c.appVisible = { started > 0 }
         c.motionBusy = { (current as? TouchpadActivity)?.motionBusy() == true }
         c.onChanged = { main.post { refresh(); current?.let { decorate(it) }; onLabelsChanged?.invoke() } }
@@ -119,7 +121,15 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
     /** 다른 카메라 화면이 쓰는 동안 자리 지킴이 카메라를 놓는다(주 스레드). */
     fun holdCamera(who: Any, on: Boolean) { if (on) cameraHolds.add(who) else cameraHolds.remove(who); refresh() }
     /** 음성 인식 등이 마이크를 쓰는 동안 박수 듣기를 쉰다(주 스레드). */
-    fun holdMic(who: Any, on: Boolean) { if (on) micHolds.add(who) else micHolds.remove(who); refresh() }
+    fun holdMic(who: Any, on: Boolean) { if (on) micHolds.add(who) else micHolds.remove(who); refresh(); onMicHolds?.invoke() }
+    /** 마이크를 쓰는 곳이 바뀔 때(말로 조작이 비켜 주려고 본다). */
+    var onMicHolds: (() -> Unit)? = null
+    fun micHeldByOther(who: Any) = micHolds.any { it !== who }
+
+    /** 어느 화면에서든 한 줄 알린다(단추는 있어도 되고 없어도 된다). [keep]이면 닫을 때까지 남는다. */
+    fun tell(text: String, action: Pair<String, () -> Unit>? = null, keep: Boolean = false) = say(text, action, keep)
+    /** 화면 위에 얹은 것(말로 조작 표시 등)을 지금 상태로 다시 그린다. */
+    fun redraw() { current?.let { decorate(it) } }
 
     private fun granted(p: String) = app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -135,10 +145,10 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
     }
 
     // ───── 알림 ─────
-    private fun say(text: String, action: Pair<String, () -> Unit>?) {
+    private fun say(text: String, action: Pair<String, () -> Unit>?, keep: Boolean = false) {
         if (text.isBlank()) return
         val act = current
-        if (act != null && screenOn) banner(act, text, action) else notifyUser(text, null)
+        if (act != null && screenOn) banner(act, text, action, keep) else notifyUser(text, null)
     }
 
     private fun notifyUser(text: String, open: Intent?) {
@@ -151,10 +161,13 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
         }
     }
 
-    private fun openPad() {
+    /** [asked]는 사용자가 단추로 직접 연 것(말로 조작이 켜져 있어도 연다). */
+    private fun openPad(asked: Boolean) {
         val c = controller ?: return
         val act = current
         if (act is TouchpadActivity) return
+        // 말로 조작은 폰을 내려놓고 쓰는 것이라, 켜져 있으면 눕혀도 그 화면을 그대로 둔다.
+        if (!asked && VoiceControl.on) { say("말로 조작이 켜져 있어 마우스로 바꾸지 않았어요.", "마우스 열기" to { openPad(true) }); return }
         if (act is ScreenViewerActivity || busyNow()) { say("화면 보기 중에는 눕혀도 마우스로 바꾸지 않아요.", null); return }
         val d = c.device.ifBlank { say("노트북과 연결되면 눕혀서 마우스를 쓸 수 있어요.", null); return }
         val i = DialMenuView.build(app, RingCatalog.CLS_PAD, d)?.putExtra(FxController.EXTRA_AUTO_FLIP, true) ?: return
@@ -177,7 +190,7 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
 
     private fun root(a: Activity) = a.window?.decorView as? ViewGroup
 
-    private fun banner(a: Activity, text: String, action: Pair<String, () -> Unit>?) {
+    private fun banner(a: Activity, text: String, action: Pair<String, () -> Unit>?, keep: Boolean) {
         val root = root(a) ?: return
         root.findViewWithTag<View>(TAG_BANNER)?.let { root.removeView(it) }
         val row = LinearLayout(a).apply {
@@ -188,22 +201,28 @@ object FxRuntime : Application.ActivityLifecycleCallbacks {
                 this.text = action.first; textSize = 15f; setTextColor(0xFF00E5FF.toInt()); minHeight = dp(a, 44f); minWidth = dp(a, 64f); gravity = Gravity.CENTER
                 setOnClickListener { action.second(); (this@apply.parent as? View)?.let { root.removeView(it) } }
             })
+            if (keep) addView(TextView(a).apply {
+                this.text = "닫기"; textSize = 15f; setTextColor(Color.WHITE); minHeight = dp(a, 48f); minWidth = dp(a, 56f); gravity = Gravity.CENTER
+                setOnClickListener { (this@apply.parent as? View)?.let { root.removeView(it) } }
+            })
             setOnClickListener { root.removeView(this) }
         }
         root.addView(row, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply { setMargins(dp(a, 12f), dp(a, 64f), dp(a, 12f), 0) })
-        main.postDelayed({ root.removeView(row) }, 4500)
+        if (!keep) main.postDelayed({ root.removeView(row) }, 4500)
     }
 
     /** 지금 화면에 맞춰 그리기 단추·상태 줄·화면 켜 두기를 붙이거나 뗀다. 여러 번 불러도 같은 결과. */
     private fun decorate(a: Activity) {
         if (skip(a)) return
-        val c = controller ?: return
+        val c = controller
         val root = root(a) ?: return
-        val wantScreen = c.presenceOn || c.clapOn || (a is FxActivity && c.anyOn())
+        VoiceChip.sync(a, root)
+        val wantScreen = VoiceControl.on || c != null && (c.presenceOn || c.clapOn || (a is FxActivity && c.anyOn()))
         // 다른 화면이 스스로 켜 둔 '화면 켜 두기'는 건드리지 않는다: 내가 켠 것만 끈다.
         val marked = root.getTag(R.id.fx_keep_on) == true
         if (wantScreen && !marked) { root.setTag(R.id.fx_keep_on, a.window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON == 0); if (root.getTag(R.id.fx_keep_on) == true) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         else if (!wantScreen && marked) { root.setTag(R.id.fx_keep_on, null); a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (c == null) return
 
         var hud = root.findViewWithTag<TextView>(TAG_HUD)
         val line = if (c.hudOn && a !is FxActivity) c.hudLine else ""

@@ -53,6 +53,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     UNI_START(0x0801), UNI_ACCEPT(0x0802), UNI_FOCUS(0x0803), UNI_STATE(0x0804), UNI_BEAT(0x0805), UNI_STOP(0x0806), UNI_CLIP(0x0807),
     // 필요할 때만 켜기(제작팀 N): 대기 모드 상태·깨우기 정보(직접 연결만, features `standby`), 화면 영상 수신확인(features `screen_ack`).
     STANDBY_STATE(0x0E01), STANDBY_CMD(0x0E02), SCREEN_ACK(0x0E11),
+    // 말로 조작: 폰이 해석한 단계 목록과 노트북의 진행 상태. 직접 연결만, `features`에 `voice`.
+    VOICE_RUN(0x0E21), VOICE_STATE(0x0E22),
     // 규격 2.24: 제작팀 D(작업 바통·타임캡슐·동작 녹화), 0x1101~0x11FF, 직접 연결만, `features`에 `capsule`.
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     // 규격 2.25: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.

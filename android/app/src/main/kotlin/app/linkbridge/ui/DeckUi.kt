@@ -99,7 +99,7 @@ internal fun featureIcon(id: String): ImageVector = when (ToolDeck.part(id)) {
     "pushinbox" -> Icons.Filled.MailOutline
     "pocket", "clipsend" -> Icons.AutoMirrored.Filled.List
     "textcap", "signature" -> Icons.Filled.Create
-    "dictation", "ctl:audio", "noise" -> Icons.Filled.Notifications
+    "dictation", "ctl:voice", "ctl:audio", "noise" -> Icons.Filled.Notifications
     "preflight", "doctor" -> Icons.Filled.CheckCircle
     "throw" -> Icons.AutoMirrored.Filled.ArrowForward
     "cutout", "color", "object" -> Icons.Filled.Face

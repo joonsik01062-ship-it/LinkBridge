@@ -1,0 +1,181 @@
+package app.linkbridge.ui.voice
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.linkbridge.core.VoiceIntent
+import app.linkbridge.ui.ExitButton
+import app.linkbridge.ui.LB
+import app.linkbridge.ui.minTouch
+
+@OptIn(ExperimentalLayoutApi::class)
+/** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
+@Composable
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}) {
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+        val wide = maxWidth >= 600.dp && maxWidth > maxHeight
+        Column(Modifier.fillMaxSize()) {
+            // 나가기와 켜기·끄기는 스크롤해도 늘 같은 자리에 있다.
+            // 글자를 크게 하면 두 줄로 나뉜다.
+            FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                ExitButton(onClick = onExit)
+                Button(
+                    onClick = onToggle, modifier = Modifier.heightIn(min = 56.dp),
+                    colors = if (ui.on) ButtonDefaults.buttonColors(containerColor = LB.DangerSoft, contentColor = LB.OnDangerSoft) else ButtonDefaults.buttonColors(),
+                ) { Text(if (ui.on) "끄기" else "🎤 켜기", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+            }
+            if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings) }
+                Scroll(Modifier.weight(1f)) { Examples(ui, onSay) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings); Examples(ui, onSay) }
+        }
+    }
+}
+
+/** 새 소식([reset])이 오면 맨 위로 돌아온다(예시를 훑는 중에도 결과가 보이게). */
+@Composable
+private fun Scroll(modifier: Modifier, reset: Int = 0, content: @Composable ColumnScope.() -> Unit) {
+    val s = rememberScrollState()
+    LaunchedEffect(reset) { s.animateScrollTo(0) }
+    Column(modifier.fillMaxWidth().verticalScroll(s).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onMicSettings: () -> Unit) {
+    val listening = ui.on && ui.resting == null && ui.problem == null
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Dot(listening)
+        Text(
+            when { !ui.on -> "말로 조작 꺼짐"; ui.problem != null -> ui.problem.title; ui.resting != null -> "쉬는 중"; ui.busy -> "하는 중 · 듣고 있어요"; else -> "듣고 있어요" },
+            fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
+        )
+    }
+    if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
+    if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+    if (ui.needMic) {
+        Text("마이크 허락이 필요해요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+        Text("권한 > 마이크 > ‘앱 사용 중에만 허용’을 고르고 돌아오면 바로 들어요.", fontSize = 20.sp, lineHeight = 28.sp)
+        Button(onClick = onMicSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("허락하러 가기", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
+    }
+
+    val said = ui.partial.ifEmpty { ui.heard }
+    when {
+        said.isNotEmpty() -> Text("“$said”", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, color = if (ui.partial.isEmpty()) LB.Text else LB.TextMuted)
+        ui.needMic -> {}
+        ui.on && ui.problem == null && ui.resting == null -> Text("바로 말하세요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+        !ui.on -> Text("[켜기]를 누르고 폰을 내려놓은 채 말하세요", fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+    }
+
+    for (r in ui.rows) Column {
+        Text(rowText(r), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = if (r.mark == VoiceUi.Mark.DOING) FontWeight.Bold else FontWeight.Normal,
+            color = when (r.mark) { VoiceUi.Mark.OK -> LB.Accent; VoiceUi.Mark.FAIL -> LB.Danger; VoiceUi.Mark.DOING -> LB.Text; VoiceUi.Mark.WAIT -> LB.TextMuted },
+            modifier = Modifier.semantics { contentDescription = r.label + when (r.mark) { VoiceUi.Mark.OK -> " 됐어요"; VoiceUi.Mark.FAIL -> " 안 됐어요"; VoiceUi.Mark.DOING -> " 하는 중"; VoiceUi.Mark.WAIT -> " 기다리는 중" } })
+        if (r.msg.isNotEmpty() && r.msg != ui.note) Text(r.msg, style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted, modifier = Modifier.padding(start = 28.dp))
+    }
+
+    // 할 일의 이름은 위 줄에 이미 보이므로 되풀이하지 않는다.
+    val bad = ui.rows.any { it.mark == VoiceUi.Mark.FAIL }
+    if (ui.note.isNotEmpty() && ui.note != ui.problem?.help && ui.note != ui.rows.joinToString(" → ") { it.label }) Text(ui.note, fontSize = if (bad) 26.sp else 20.sp, lineHeight = if (bad) 34.sp else 28.sp, fontWeight = if (bad) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+
+    if (ui.choices.isNotEmpty()) {
+        Text("어느 것인가요? 누르거나 “두 번째”처럼 말하세요.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+        ui.choices.forEachIndexed { i, c ->
+            Button(onClick = { onChoose(i) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = LB.SurfaceHigh, contentColor = LB.Text)) {
+                Text("${i + 1}. $c", fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    if (ui.tips.isNotEmpty()) { Text("이런 뜻인가요?", style = MaterialTheme.typography.titleMedium); Chips(ui.tips, onSay) }
+    if (ui.earTrouble) {
+        Text("말 인식이 자꾸 멈춰요. 아래 단추로 폰의 음성 입력 창을 열어 한마디씩 시킬 수 있어요. 'Google' 앱을 업데이트하면 나아질 수 있어요.", style = MaterialTheme.typography.bodyLarge)
+        OutlinedButton(onClick = onDialog, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("음성 입력 창으로 말하기") }
+    }
+}
+
+@Composable
+private fun Dot(on: Boolean) {
+    if (!on) { Box(Modifier.size(22.dp).background(LB.LineStrong, CircleShape)); return }
+    val t = rememberInfiniteTransition(label = "listen")
+    val a by t.animateFloat(1f, 0.35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "dot")
+    Box(Modifier.size(22.dp).alpha(a).background(LB.Accent, CircleShape))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Chips(items: List<String>, onSay: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (x in items) OutlinedButton(onClick = { onSay(x) }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("“$x”", fontSize = 17.sp, lineHeight = 22.sp) }
+    }
+}
+
+@Composable
+private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit) {
+    Text("이렇게 말해 보세요", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp).semantics { heading() })
+    Text("테두리가 있는 말은 눌러도 바로 해요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
+    val (top, rest) = remember(ui.examples) { VoiceIntent.exampleLayout(ui.examples) }
+    Chips(top, onSay)
+    var more by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { more = !more }, modifier = Modifier.minTouch()) { Text(if (more) "▲ 예시 접기" else "▼ 예시 더 보기", fontSize = 17.sp) }
+    if (more) for (g in rest) {
+        Text(g.title, style = MaterialTheme.typography.titleMedium, color = LB.Accent, modifier = Modifier.padding(top = 4.dp).semantics { heading() })
+        // 되돌리기 어려운 것은 눌러서 되지 않고 읽기만 한다(훑다가 잘못 눌러 노트북이 꺼지지 않게).
+        val (read, tap) = g.items.partition { it in READ_ONLY }
+        if (tap.isNotEmpty()) Chips(tap, onSay)
+        if (read.isNotEmpty()) Text(read.joinToString("  ·  ") { "“$it”" }, style = MaterialTheme.typography.bodyLarge)
+    }
+    Text(HELP, style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted, modifier = Modifier.padding(top = 8.dp))
+}
+
+private val READ_ONLY = setOf("노트북 꺼", "노트북 절전 모드", "화면 잠가", "말로 조작 꺼")
+
+private const val HELP = "• 다시 묻지 않고 바로 해요. 잘못했으면 “되돌려”나 “닫은 탭 다시 열어”라고 하세요. 노트북 끄기는 10초 안에 “취소”라고 하면 멈춰요.\n" +
+    "• 이 화면을 나가도 앱 안에서는 계속 들어요. 앱에서 나가면 마이크를 놓고, 돌아오면 이어 들어요.\n" +
+    "• 켜져 있는 동안에는 폰을 눕혀도 핸드폰 마우스로 바뀌지 않아요.\n" +
+    "• 10분 동안 시킨 말이 없으면 저절로 꺼져요.\n" +
+    "• 말소리와 들은 글은 저장하지 않아요. 노트북에는 할 일만 보내요. 폰의 음성 인식 서비스가 말소리를 인터넷으로 보낼 수 있어요."

@@ -54,7 +54,7 @@ class RingRegistryTest {
         }
         for (mode in RingMode.values()) {
             val r = ring(mode)
-            val want = if (mode == RingMode.PAD) listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound") else listOf("g_window", "g_keys", "scroll", "touchpad", "future", "exit", "g_sound")
+            val want = if (mode == RingMode.PAD) listOf("g_window", "g_keys", "g_mouse", "g_fut", "g_sound") else listOf("g_window", "g_keys", "scroll", "ft_voice", "touchpad", "future", "exit", "g_sound")
             assertEquals(want, r.map { it.id }, "[$mode]")
             for (g in r.filterIsInstance<DialAction.Group>()) check(mode, g, 1)
             for (k in leaves(r).filterIsInstance<DialAction.Keys>()) assertTrue(k.keys.none { DialModel.keyBlocked(it) })

@@ -59,6 +59,15 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     private lateinit var kbPanel: LinearLayout
     private lateinit var airArea: TextView
     private lateinit var bar: LinearLayout
+    private lateinit var mic: Button
+    private val micWatch: () -> Unit = { showMic(); if (::dial.isInitialized) dial.refresh() }
+
+    private fun showMic() {
+        val on = app.linkbridge.ui.voice.VoiceControl.on
+        mic.text = if (on) "🎤 켜짐" else "🎤"
+        mic.setTextColor(if (on) 0xFF9CE8A8.toInt() else Color.WHITE)
+        mic.contentDescription = if (on) "말로 조작 끄기" else "말로 조작 켜기"
+    }
     private lateinit var air: AirMouse
     private var airOn = false
     private lateinit var future: app.linkbridge.ui.FutureTouch
@@ -149,8 +158,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         wand.onUse = { future.keepAlive() }
         wand.makeReady = { future.ready() }
         wand.holdForDialog = { future.holdForDialog() }
-        wand.holdForSpeech = { future.holdForSpeech() }
-        wand.dialogClosed = { future.speechClosed() }
         pad.touchHook = { e -> future.onPadTouch(e) }
         pad.suppressTwo = { future.suppressTwoFinger }
         pad.onManual = { wand.manualUse() }
@@ -173,7 +180,14 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             contentDescription = "커서를 노트북 화면 가운데로 옮기고 포인터 상태 초기화"
             setOnClickListener { centerCursor() }
         }
-        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(center) }
+        // 말로 조작: 늘 보이는 작은 단추. 켜면 초록 글자로 바뀐다.
+        mic = Button(this).apply {
+            isAllCaps = false; alpha = 0.7f; minimumHeight = dp(48f).toInt(); minWidth = 0; minimumWidth = dp(48f).toInt()
+            setPadding(dp(10f).toInt(), 0, dp(10f).toInt(), 0)
+            setOnClickListener { wand.toggleVoice() }
+        }
+        showMic()
+        bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(mic); addView(center) }
         ImmersiveBars.fitKeyboard(window)
         kbPanel = KeyboardPanel.build(this)
         airArea = TextView(this).apply {
@@ -371,13 +385,7 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
             override fun wandCalibrate() = wand.recenter()
             override fun wandAxisLabel() = wand.axisShort
             override fun cycleWandAxis() = wand.cycleAxis()
-            override fun jarvisReason() = when {
-                !wand.voiceSupported -> app.linkbridge.ui.DialModel.WHY_UNSUPPORTED
-                this@TouchpadActivity.device?.let { app.linkbridge.link.LinkRuntime.peerPlatform(it) } == app.linkbridge.core.Platform.MACOS -> app.linkbridge.ui.DialModel.WHY_WINDOWS_ONLY
-                else -> null
-            }
-            override fun jarvisOn() = wand.jarvisOn
-            override fun toggleJarvis() { if (!wand.jarvisOn) future.ready(); wand.setJarvis(!wand.jarvisOn) }
+            override fun toggleJarvis() = wand.toggleVoice() // 허락 창이 떠도 미래 터치가 잠기지 않게
             override fun cameraSupported() = future.cameraSupported
             override fun cameraOn() = future.cameraOn
             override fun toggleCamera() = future.setCamera(!future.cameraOn)
@@ -416,14 +424,15 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
 
     override fun onStart() {
         super.onStart()
-        main.removeCallbacks(voiceAbandoned); main.removeCallbacks(graceEnd)
+        main.removeCallbacks(graceEnd)
         wifiLock.acquire(); app.linkbridge.link.RefreshRequest.apply(this)
         if (!duplicate) { ScreenViewer.inputHeld = false; resume?.setVisible(true) }
     }
 
-    override fun onResume() { super.onResume(); flip?.start() }
+    override fun onResume() { super.onResume(); flip?.start(); app.linkbridge.ui.voice.VoiceControl.watch(micWatch); if (::mic.isInitialized) showMic() }
 
     override fun onPause() {
+        app.linkbridge.ui.voice.VoiceControl.unwatch(micWatch)
         flip?.stop()
         pad.cancelDrag(); air.stop(); future.onFocus(false); wand.onFocus(false)
         super.onPause()
@@ -483,8 +492,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         super.onStop()
         wifiLock.release(); app.linkbridge.link.RefreshRequest.clear(this)
         resume?.setVisible(false)
-        // 우리가 연 음성 입력 창이 화면을 덮은 것은 떠난 것이 아니다. 창을 둔 채 홈으로 나간 경우를 위해 1분 뒤에는 끝낸다.
-        if (::wand.isInitialized && wand.voiceDialogOpen && !isFinishing) { pad.cancelDrag(); air.stop(); main.postDelayed(voiceAbandoned, 60_000); return }
         if (::wand.isInitialized) holdSensors()
         if (ended || duplicate) return
         pad.cancelDrag()
@@ -500,19 +507,8 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
         else { Toast.makeText(applicationContext, R.string.session_left_ended, Toast.LENGTH_LONG).show(); endSession() }
     }
 
-    private val voiceAbandoned = Runnable {
-        air.stop(); future.release(); wand.release()
-        if (!ended && !duplicate) endSession()
-    }
-
-    @Suppress("OVERRIDE_DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        if (::wand.isInitialized) wand.onActivityResult(requestCode, resultCode, data)
-    }
-
     override fun onDestroy() {
-        main.removeCallbacks(voiceAbandoned); main.removeCallbacks(graceEnd)
+        main.removeCallbacks(graceEnd)
         val mine = resume?.ownsSession != false
         resume?.cancel()
         wifiLock.release()
@@ -531,7 +527,6 @@ class TouchpadActivity : Activity(), ScreenViewer.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         future.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-        wand.onPermissionResult(requestCode, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
     @Suppress("OVERRIDE_DEPRECATION")

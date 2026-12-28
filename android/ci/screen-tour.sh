@@ -13,7 +13,7 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 
-TESTS="tabs zones rowsSend rowsFind rowsGuard rowsAuto rowsStudy rowsControl ring future holo touchpad viewer cmd layout windows web cardsAudio cardsRemote cardsFuture"
+TESTS="tabs zones rowsSend rowsFind rowsGuard rowsAuto rowsStudy rowsControl ring future holo touchpad viewer voice cmd layout windows web cardsAudio cardsRemote cardsFuture"
 DEVSHOTS=/sdcard/Android/data/app.linkbridge/files/shots
 failed=""
 
@@ -39,7 +39,7 @@ run() { # run <글자 크기> <시험...>
 
 # shellcheck disable=SC2086
 run 1.0 $TESTS
-run 1.3 tabs zones rowsSend rowsGuard rowsControl ring future
+run 1.3 tabs zones rowsSend rowsGuard rowsControl ring future voice
 adb shell settings put system font_scale 1.0
 
 if [ -n "$failed" ]; then echo "실패:$failed"; exit 1; fi

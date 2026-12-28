@@ -286,7 +286,7 @@ fun ToolsScreen(visible: Boolean = true) {
                 } else {
                     val order = ToolDeck.Zone.entries.flatMap { z -> ToolDeck.ITEMS.getValue(z).flatMap(ToolDeck::partsOf).map { byId.getValue(it) to z } }
                     val hits = order.filter { (e, z) -> ToolFilter.matches(q, e.title, e.purpose, e.keywords, z.title, bigTitle(byId.getValue(ToolDeck.canonical(e.id)))) }
-                    val ctlHit: (ControlTools.Tool) -> Boolean = { ToolFilter.matches(q, it.title, it.purpose, "조종", "조종 도구") }
+                    val ctlHit: (ControlTools.Tool) -> Boolean = { ToolFilter.matches(q, it.title, it.purpose, it.keywords, "조종", "조종 도구") }
                     val ctlHits = ControlTools.ALL.count(ctlHit)
                     val navHits = NavTargets.search(q)
                     if (hits.isNotEmpty() || ctlHits > 0) Text("${hits.size + ctlHits}개 찾았어요", style = MaterialTheme.typography.titleMedium)

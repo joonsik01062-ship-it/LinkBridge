@@ -66,48 +66,6 @@ class FixUOTest {
         assertNull(m.claim(PointerKind.TOUCH).displaced)
     }
 
-    // ───── #8 확인 답 ─────
-    @Test fun `확인 YES 는 짧은 전체 일치만`() {
-        for (s in listOf("응", "네", "예", "예 닫아", "확인", "그래", "실행", "실행해줘", "해줘", "네!", "응.", "OK", "닫아줘", "맞아요")) assertEquals(true, JarvisCommand.confirmAnswer(s), s)
-    }
-    @Test fun `부정어가 어디에든 있으면 NO`() {
-        for (s in listOf("그래도 하지마", "그래 취소해", "응 아니 취소", "네 근데 하지 마", "하지마", "아니", "아니요", "취소", "그만", "말고", "안 해", "안 닫아", "응 안돼", "예 그만해", "그래 그런데 싫어", "노", "no", "stop", "닫지 말고 그냥 둬", "실행 취소", "그래 말고")) assertEquals(false, JarvisCommand.confirmAnswer(s), s)
-    }
-    @Test fun `모호하면 NO 도 YES 도 아니라 null(실행 안 함)`() {
-        for (s in listOf("글쎄", "", "  ", "음", "그래도 될까", "응 그런데", "닫아 볼까", "네 알겠는데 잠깐만", "잠깐")) assertNull(JarvisCommand.confirmAnswer(s), s)
-    }
-
-    // ───── #7 자비스 흐름 ─────
-    @Test fun `잠긴 상태에서는 확인 불필요 명령도 실행하지 않는다`() {
-        val f = JarvisFlow()
-        val s = f.heard("최소화", allowed = false); assertTrue(s is JarvisFlow.Step.Say)
-        assertTrue(f.heard("최소화", allowed = true) is JarvisFlow.Step.Execute)
-    }
-    @Test fun `닫기는 확인을 거치고 확인 때 다시 잠겨 있으면 실행 안 한다`() {
-        val f = JarvisFlow()
-        assertTrue(f.heard("이거 닫아", true) is JarvisFlow.Step.Ask); assertTrue(f.confirming)
-        assertTrue(f.answer(true, allowed = false) is JarvisFlow.Step.Say); assertFalse(f.confirming)
-    }
-    @Test fun `확인 말에 응 하면 실행, 그래도 하지마면 취소`() {
-        val a = JarvisFlow(); a.heard("이거 닫아", true)
-        val ex = a.heard("응", true); assertTrue(ex is JarvisFlow.Step.Execute); assertEquals(JarvisCmd.CLOSE, (ex as JarvisFlow.Step.Execute).cmd)
-        val b = JarvisFlow(); b.heard("이거 닫아", true)
-        val no = b.heard("그래도 하지마", true); assertTrue(no is JarvisFlow.Step.Say); assertFalse(b.confirming)
-    }
-    @Test fun `모호한 대답은 다시 묻고 대기는 유지`() {
-        val f = JarvisFlow(); f.heard("이거 닫아", true)
-        assertTrue(f.heard("글쎄", true) is JarvisFlow.Step.Reask); assertTrue(f.confirming)
-    }
-    @Test fun `인식 오류는 확인 대기를 지운다`() {
-        val f = JarvisFlow(); f.heard("이거 닫아", true)
-        val s = f.error("마이크를 쓸 수 없어요.") as JarvisFlow.Step.Say
-        assertFalse(f.confirming); assertTrue(s.text.contains("취소"))
-        assertFalse((JarvisFlow().error("x") as JarvisFlow.Step.Say).text.contains("취소"))
-    }
-    @Test fun `권한 승인 뒤에는 allowed 일 때만 듣는다`() {
-        assertFalse(JarvisFlow().mayListenAfterPermission(false)); assertTrue(JarvisFlow().mayListenAfterPermission(true))
-    }
-
     // ───── #10 자리 지킴이 '모름' ─────
     @Test fun `얼굴 검사가 연속 실패하면 UNKNOWN 이고 자동 잠금 제안을 하지 않는다`() {
         val e = FxPresenceEngine(); var t = 0L

@@ -41,7 +41,7 @@ interface RingHost {
     fun cycleTilt() {}
     fun calibrate() {}
     fun showFutureLegend() {}
-    // 미래 · 허공·카메라·음성: 폰으로 가리키기·말로 조작·카메라 손짓. 쓸 수 없으면 한 단어 이유, 쓸 수 있으면 null.
+    // 미래 · 허공·카메라: 폰으로 가리키기·카메라 손짓. 쓸 수 없으면 한 단어 이유, 쓸 수 있으면 null.
     fun wandReason(): String? = null
     fun wandOn(): Boolean = false
     fun toggleWand() {}
@@ -52,6 +52,7 @@ interface RingHost {
     fun wandCalibrate() {}
     fun wandAxisLabel(): String = "윗변"
     fun cycleWandAxis() {}
+    /** 말로 조작(앱 전체에서 하나). */
     fun jarvisReason(): String? = null
     fun jarvisOn(): Boolean = false
     fun toggleJarvis() {}
@@ -100,6 +101,7 @@ object RingCatalog {
     const val CLS_VIEW = "app.linkbridge.ScreenViewerActivity"
     const val CLS_WINDOWS = "app.linkbridge.WindowsActivity"
     const val CLS_HOLO = "app.linkbridge.HoloActivity"
+    const val CLS_VOICE = "app.linkbridge.VoiceActivity"
 
     /** 편집 단축키(허용되는 조합만; 막힌 조합은 [DialModel.resolve] 가 다시 거른다). */
     fun editKeys(): List<DialAction> {
@@ -139,11 +141,14 @@ object RingCatalog {
                 DialAction.Toggle("audio_vol_down", { "소리\n작게" }, "폰 소리 작게", { false }, { h.volumeStep(-1) }),
             )
         }
-        if (!pad) return urgent(h) + listOf(
+        val now = urgent(h)
+        if (!pad) return now + listOfNotNull(
             window, keys, scrollItem(h),
+            // 급한 칸이 둘 생기면(조종 허용·거절) 잠깐 비켜 아홉 칸을 지킨다.
+            voiceItem(h).takeIf { now.size < 2 },
             DialAction.Open("touchpad", "핸드폰\n마우스", "핸드폰을 마우스로 쓰는 화면으로 가기", CLS_PAD),
             h.padReason().let { why ->
-                val desc = "카메라 손짓·폰으로 가리키기·기울기·공중 마우스·말로 조작. 누르면 핸드폰 마우스 화면으로 가서 바로 골라요"
+                val desc = "카메라 손짓·폰으로 가리키기·기울기·공중 마우스. 누르면 핸드폰 마우스 화면으로 가서 바로 골라요"
                 if (why != null) DialAction.Disabled("future", "✨\n미래", desc, why) else DialAction.Run("future", "✨\n미래", desc) { h.openFuture() }
             },
             DialAction.Run("exit", "나가기", "노트북 화면 보기 끝내기", h::exitScreen),
@@ -163,9 +168,9 @@ object RingCatalog {
             listOf(
                 DialAction.Group("g_future_air", "손짓·\n카메라", "발표·카메라 손짓·폰으로 가리키기") { handItems(h) },
                 DialAction.Group("g_future", "기울기·\n흔들기", "미래 터치: 여러 손가락·기울기·흔들기") { futureItems(h) },
-            ) + airItems(h) + voiceItems(h)
+            ) + airItems(h) + voiceItem(h)
         }
-        return urgent(h) + listOf(window, keys, mouse, future, sound)
+        return now + listOf(window, keys, mouse, future, sound)
     }
 
     /** 노트북이 이 폰을 조종하거나 보려고 할 때만 맨 앞에 잠깐 생긴다. 바로 멈출 수 있어야 안전하다. 평소의 허용 켜기·끄기는 도구 탭이 맡는다. */
@@ -220,14 +225,12 @@ object RingCatalog {
         if (h.cameraSupported()) addAirSettings(h)
     }
 
-    /** [미래]의 말로 조작(핸드폰 마우스에서만). */
-    fun voiceItems(h: RingHost): List<DialAction> {
+    /** 말로 조작: 핸드폰 마우스에서는 [미래] 안에, 화면 보기에서는 1단계에 한 칸. */
+    fun voiceItem(h: RingHost): DialAction {
         val jr = h.jarvisReason()
-        val desc = "켜면 → 🎤를 누르고 \"이거 닫아\"처럼 말하면 가리킨 창이 그대로 움직여요(Windows 노트북, 마이크는 듣는 동안만)"
-        return listOf(
-            if (jr != null) DialAction.Disabled("ft_voice", "말로\n조작", desc, jr)
-            else DialAction.Toggle("ft_voice", { "말로\n조작" }, desc, h::jarvisOn, h::toggleJarvis, keepOpen = false),
-        )
+        val desc = "켜면 끌 때까지 계속 들어요 → \"구글 열어서 유튜브 검색\"처럼 말하면 바로 해요. 폰으로 창을 가리키며 \"이거 닫아\"도 돼요(Windows 노트북)"
+        return if (jr != null) DialAction.Disabled("ft_voice", "말로\n조작", desc, jr)
+        else DialAction.Toggle("ft_voice", { "말로\n조작" }, desc, h::jarvisOn, h::toggleJarvis, keepOpen = false)
     }
 
     const val WHY_FUTURE_OFF = "미래터치꺼짐"
@@ -247,7 +250,7 @@ private fun MutableList<DialAction>.addPresentShortcut(h: RingHost) {
     else add(DialAction.Run("ft_present", "발표\n시작", desc) { h.startPresent() })
 }
 
-/** 폰으로 가리키기·말로 창 조작 항목. 센서·음성 인식이 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
+/** 폰으로 가리키기 항목. 센서가 없으면 사라지지 않고 이유와 함께 회색으로 남는다. */
 private fun MutableList<DialAction>.addWandItems(h: RingHost) {
     val wr = h.wandReason()
     val wandDesc = "켜면 → 폰으로 겨눈 곳에 노트북 커서가 따라오고, 손목을 휙 휘두르면 창을 던지거나 슬라이드를 넘겨요"
@@ -296,7 +299,7 @@ object ControlFeatures {
         Feature("ft_sens", "미래 민감도", PAD), Feature("ft_tilt", "미래 터치 기울기", PAD), Feature("ft_cal", "기울기 맞추기", PAD),
         Feature("ft_shake", "미래 터치 흔들기", PAD, absorbedBy = "ft_more"), Feature("ft_swipe", "미래 터치 세 손가락", PAD, absorbedBy = "ft_more"),
         Feature("ft_wand", "미래 · 폰으로 가리키기", PAD), Feature("ft_wand_mode", "지휘봉 모드(지휘봉·발표)", PAD), Feature("ft_present", "발표 모드 한 번에 시작", PAD), Feature("ft_wand_cal", "지휘봉 기준 맞추기", PAD),
-        Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "미래 · 말로 창 조작", PAD),
+        Feature("ft_wand_axis", "지휘봉 가리키는 쪽", PAD), Feature("ft_voice", "말로 조작"),
         Feature("ft_legend", "미래 터치 제스처 도움말", PAD), Feature("ft_cam", "미래 · 카메라 손짓", PAD), Feature("ft_air_set", "허공 포인터 설정·보정", PAD), Feature("ft_more", "미래 터치 세부 설정", PAD),
         Feature("fx_hud", "노트북 상태판", TOOLS), Feature("fx_auto", "눕히면 마우스", TOOLS), Feature("fx_fling", "던져서 보내기·가져오기", TOOLS),
         Feature("fx_pen", "허공에 그려 명령", TOOLS), Feature("fx_clap", "박수 명령", TOOLS), Feature("fx_presence", "자리 비우면 잠금", TOOLS),

@@ -88,6 +88,8 @@ internal fun openControlTool(ctx: Context, t: ControlTools.Tool) {
 }
 
 private fun open(ctx: Context, t: ControlTools.Tool) {
+    // 말로 조작 화면은 노트북이 없어도 열린다(그 안에서 무엇을 할지 알려 준다).
+    if (t.target == RingCatalog.CLS_VOICE) { ctx.startActivity(app.linkbridge.VoiceActivity.intent(ctx)); return }
     when (t.via) {
         // 세션 상태는 누른 시점에 다시 읽는다(화면에 그려진 값은 최대 1초 낡을 수 있다).
         ControlTools.Via.RING -> if (ScreenViewer.active) ctx.startActivity(ScreenViewerActivity.resumeIntent(ctx)) else startScreen(ctx)

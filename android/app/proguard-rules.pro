@@ -34,6 +34,8 @@
 -keep class app.linkbridge.TouchpadActivity$Companion { *; }
 -keep class app.linkbridge.HoloActivity { *; }
 -keep class app.linkbridge.HoloActivity$Companion { *; }
+-keep class app.linkbridge.VoiceActivity { *; }
+-keep class app.linkbridge.VoiceActivity$Companion { *; }
 # 같은 이유로 링(RingCatalog.CLS_*)·도구 목록(ControlTools)이 이름으로 여는 나머지 화면도 지킨다(ProguardKeepTest 가 누락을 검사한다).
 -keep class app.linkbridge.CmdActivity { *; }
 -keep class app.linkbridge.CmdActivity$Companion { *; }

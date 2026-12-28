@@ -27,6 +27,12 @@ class ToolsCatalogTest {
         assertTrue(ctl.count { !ToolDeck.isMore(it) } in 3..6)
     }
 
+    @Test fun `말로 조작과 눕히면 마우스는 떠오르는 말로 찾힌다`() {
+        fun ids(q: String) = ControlTools.ALL.filter { app.linkbridge.core.ToolFilter.matches(q, it.title, it.purpose, it.keywords) }.map { it.id }
+        for (q in listOf("음성", "말", "마이크", "책상")) assertTrue("voice" in ids(q), q)
+        for (q in listOf("눕히기", "눕히면", "책상", "마우스")) assertTrue("fx" in ids(q), q)
+    }
+
     @Test fun `합친 기능은 옛 이름과 옛 말로 찾힌다`() {
         for ((q, id) in listOf("검색" to "pagesend", "바통" to "capsule", "발표 타이머" to "coach", "소환" to "find", "휙 던지기" to "throw", "지킴이" to "guard", "지킴이" to "posture")) {
             val e = entries.first { it.id == id }

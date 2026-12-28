@@ -17,6 +17,7 @@ object LaptopLabels {
     const val CMD = "폰이 보낸 명령 실행 허용"
     const val UNI = "폰을 키보드·마우스로 조작 허용"
     const val AUDIO = "폰의 소리 넘겨받기 허용"
+    const val VOICE = "말로 조작 허용"
 
     // [도구 허용] 탭
     const val QUICK = "폰이 보낸 글·그림 받기"
@@ -38,7 +39,7 @@ object LaptopLabels {
 
     val TABS = listOf(TAB_DEVICES, TAB_CONTROL, TAB_TOOLS)
     val SWITCHES = listOf(
-        SCREEN, WEB, CMD, UNI, AUDIO, QUICK, QUICK_PASTE, HANDOFF, CAPSULE, FIND, SNAP, VAULT, MACRO, SUMMON,
+        SCREEN, WEB, CMD, UNI, AUDIO, VOICE, QUICK, QUICK_PASTE, HANDOFF, CAPSULE, FIND, SNAP, VAULT, MACRO, SUMMON,
         GUARD, WATCH, PERF, RESCUE, FOCUS, APPROVE, SCHED,
     )
 }

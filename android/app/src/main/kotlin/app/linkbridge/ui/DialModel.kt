@@ -201,7 +201,7 @@ object DialModel {
         "g_keys" -> 0xF08D4E1F.toInt()
         "g_mouse", "scroll", "touchpad" -> 0xF0283593.toInt()
         "g_fut", "future" -> 0xF06A1B9A.toInt()
-        "g_sound" -> 0xF000695C.toInt()
+        "g_sound", "ft_voice" -> 0xF000695C.toInt()
         else -> 0xF0B71C1C.toInt()
     }
 

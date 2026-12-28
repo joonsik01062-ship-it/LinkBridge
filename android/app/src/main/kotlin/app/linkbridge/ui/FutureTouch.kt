@@ -198,11 +198,6 @@ class FutureTouch(
     /** 권한창이 떠 있는 동안은 잠그지 않는다. [onPermissionResult] 가 푼다. */
     fun holdForDialog() { ownDialog = true }
 
-    /** 음성 입력 창이 떠 있는 동안: 잠그지는 않되 카메라 손짓은 멈춘다. */
-    private var speechDialog = false
-    fun holdForSpeech() { ownDialog = true; speechDialog = true; updateCamera() }
-    fun speechClosed() { speechDialog = false; ownDialog = false; keepAlive() }
-
     fun setEnabled(on: Boolean) {
         if (on == engine.enabled) return
         prefs.edit().putBoolean("ft_on", on).apply()
@@ -352,7 +347,7 @@ class FutureTouch(
     }
 
     fun onPermissionResult(code: Int, granted: Boolean) {
-        if (code == app.linkbridge.ui.future.JarvisVoice.REQ_MIC) { ownDialog = false; return }
+        if (code == app.linkbridge.ui.voice.VoiceControl.REQ_MIC) { ownDialog = false; return }
         if (code != REQ_CAMERA) return
         ownDialog = false
         if (granted) updateCamera() else { camWanted = false; hub?.release(app.linkbridge.core.PointerKind.HAND); lastCamError = app.linkbridge.ui.future.AirFail.PERMISSION.msg; showPermissionDenied() }
@@ -361,7 +356,7 @@ class FutureTouch(
 
     /** 카메라는 켜기를 원했고, 잠금이 풀렸고, 창이 앞에 있고, 권한이 있을 때만 돈다. */
     private fun updateCamera() {
-        val ok = camWanted && engine.enabled && !engine.locked && (focused || ownDialog) && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED && !speechDialog
+        val ok = camWanted && engine.enabled && !engine.locked && (focused || ownDialog) && act.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         if (!ok) { hand?.stop(); updateUi(); return }
         val h = hand ?: makeHand()
         if (!h.running) h.start()
@@ -387,7 +382,7 @@ class FutureTouch(
     }
 
     fun release() {
-        focused = false; ownDialog = false; speechDialog = false
+        focused = false; ownDialog = false
         camWanted = false
         hub?.release(app.linkbridge.core.PointerKind.HAND); hub?.release(app.linkbridge.core.PointerKind.TILT)
         main.removeCallbacks(tickRun)

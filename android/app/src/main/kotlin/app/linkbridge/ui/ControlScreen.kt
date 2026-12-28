@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
@@ -41,6 +42,8 @@ import app.linkbridge.link.LinkRuntime
 private const val SCREEN_SWITCH = LaptopLabels.SCREEN
 
 private const val CONTROL_HELP = "• [마우스]는 폰을 터치패드로, [노트북 화면]은 노트북 화면을 보면서, [파일 보내기]는 사진·파일을 골라 노트북으로 보내요.\n" +
+    "• [🎤 말로 조작]은 폰을 내려놓고 “구글 열어서 유튜브 검색”처럼 말하면 바로 해요. 한 번 켜면 끌 때까지 앱 안에서 계속 듣고, 앱에서 나가면 마이크를 놓아요. 노트북 앱 [${LaptopLabels.TAB_CONTROL}]에서 '${LaptopLabels.VOICE}'을 켜야 해요.\n" +
+    "• [눕히면 마우스]를 켜면 폰을 책상에 눕힐 때 저절로 마우스가 열리고, 들면 돌아와요.\n" +
     "• 마우스·화면 안의 둥근 [기능] 버튼(링)에는 노트북을 만지는 동안 바로 누르는 것만 있어요. 웹 페이지·글과 명령·창 카드·미래 도구·폰 쓰기는 [도구] 탭의 [조종]에 있어요.\n" +
     "• 링은 화면 옆에 펼쳐져요: 화면·창 / 글자·복사 / 마우스 / 미래 / 소리. 손가락을 대고 위아래로 돌리고, 누르면 그 안의 작은 기능이 나와요.\n" +
     "• 마우스 손동작: 밀기=커서, 톡=클릭, 두 손가락 톡=오른쪽 클릭, 두 손가락 밀기=위아래, 길게 눌렀다 밀기=끌기.\n" +
@@ -49,7 +52,7 @@ private const val CONTROL_HELP = "• [마우스]는 폰을 터치패드로, [�
     "• 같은 Wi-Fi로 직접 연결돼 있어야 해요(인터넷으로만 연결되면 조종은 안 돼요)."
 
 /**
- * "조종" 탭: 연결 상태 한 줄 + 큰 버튼 셋([마우스]·[노트북 화면]·[파일 보내기])과 동작 중 배너만 둔다.
+ * "조종" 탭: 연결 상태 한 줄 + 큰 버튼 넷([마우스]·[노트북 화면]·[말로 조작]·[파일 보내기]), [눕히면 마우스] 스위치와 동작 중 배너만 둔다.
  * 마우스·키보드·화면 나누기·창 목록·웹·명령, 미래(미래 터치·공중 마우스·폰으로 가리키기·카메라 손짓·미래 도구), 소리·통합 입력(폰 이동)·내 폰 보여 주기는 모두 화면 안의 링에 있다([ControlFeatures]).
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -97,6 +100,7 @@ fun ControlScreen() {
             else if (d != null) ctx.startActivity(app.linkbridge.TouchpadActivity.intent(ctx, d.deviceId))
             else tell(reason ?: offReason(direct?.deviceId))
         }
+        FlatMouseSwitch()
         BigButton(ControlTools.screenButtonLabel(viewerOn), enabled = ControlTools.screenButtonEnabled(viewerOn, reach.isNotEmpty())) {
             // 눌린 순간의 세션 상태로 정한다(낡은 값으로 돌아가기를 보내 첫 클릭이 먹통이 되지 않게).
             when (ControlTools.screenAction(app.linkbridge.link.ScreenViewer.active, viewer != null)) {
@@ -106,6 +110,9 @@ fun ControlScreen() {
                 ControlTools.ScreenAction.NONE -> tell(reason ?: if (pad != null) ctx.getString(R.string.control_no_view) else offReason(direct?.deviceId))
             }
         }
+        // 말로 조작은 연결이 안 돼 있어도 열린다(무엇을 해야 하는지 그 화면이 알려 준다).
+        val voice = app.linkbridge.ui.voice.VoiceControl.ui
+        BigButton(if (voice.on) "🎤 말로 조작 (듣는 중)" else "🎤 말로 조작", enabled = true, desc = "폰을 내려놓고 말로 시켜요. 예: “구글 열어서 유튜브 검색”") { ctx.startActivity(app.linkbridge.VoiceActivity.intent(ctx)) }
         // 파일은 화면 세션과 무관하다. 연결 안 됨 같은 이유는 보내기 창이 알려 준다.
         BigButton(stringResource(R.string.transfer_send_file), enabled = true) {
             if (!app.linkbridge.link.LinkPrefs.hasPeers(ctx)) tell(ctx.getString(R.string.handoff_no_peers))
@@ -123,9 +130,41 @@ fun ControlScreen() {
 }
 
 @Composable
-private fun BigButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun BigButton(label: String, enabled: Boolean, desc: String? = null, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)) {
-        Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.titleLarge, maxLines = 2)
+            if (desc != null) Text(desc, style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+/** '눕히면 마우스' 스위치: 미래 도구 화면의 것과 같은 값이라 어느 쪽에서 바꿔도 함께 바뀐다. 앱 안 어느 화면에서나 동작한다. */
+@Composable
+private fun FlatMouseSwitch() {
+    val c = app.linkbridge.ui.future.FxRuntime.controller()
+    val able = c.sensors.hasAccel
+    val voiceOn = app.linkbridge.ui.voice.VoiceControl.ui.on
+    Card(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.toggleable(value = c.autoOn, enabled = able, role = androidx.compose.ui.semantics.Role.Switch) { c.userSet("auto", it) }
+                .fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("눕히면 마우스", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    when {
+                        !able -> "이 폰에는 기울기 센서가 없어 쓸 수 없어요."
+                        c.autoOn && voiceOn -> "켜져 있어요. 지금은 말로 조작 중이라 눕혀도 마우스로 바뀌지 않아요."
+                        c.autoOn -> "켜져 있어요. 폰을 책상에 눕히면 마우스가 되고, 들면 돌아와요."
+                        else -> "켜면 폰을 책상에 눕힐 때 마우스가 되고, 들면 돌아와요."
+                    },
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(checked = c.autoOn, onCheckedChange = null, enabled = able)
+        }
     }
 }
 

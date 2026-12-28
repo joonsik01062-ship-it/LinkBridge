@@ -1,0 +1,205 @@
+package app.linkbridge.ui.voice
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognitionService
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import app.linkbridge.core.VoiceListen.Fail
+
+/** 인식기 종류. 폰 안에서 푸는 것을 먼저 쓴다(빠르고 인터넷이 없어도 된다). */
+enum class EarKind { ON_DEVICE, DEFAULT, GOOGLE }
+
+/** 어느 인식기를 쓸지 고르는 규칙(순수). 되던 것을 계속 쓰고, 안 되면 바로 다음 것으로 바꿔 보며, 다 안 되면 한 번 실패로 친다. */
+class EarPicker(kinds: List<EarKind>) {
+    private val list = kinds.distinct().toMutableList()
+    private var i = 0
+    private var tried = 0
+    val current: EarKind? get() = list.getOrNull(i)
+
+    /** 알아들었거나 조용했다: 이 인식기는 멀쩡하다. */
+    fun ok() { tried = 0 }
+
+    /** 안 됐다. [never]면 다시는 안 고른다(한국어를 모름 등). 바로 다음 것으로 해 볼 만하면 true. */
+    fun failed(never: Boolean): Boolean {
+        if (list.isEmpty()) return false
+        if (never && list.size > 1) list.removeAt(i) else { tried++; i++ }
+        if (i >= list.size) i = 0
+        if (tried >= list.size) { tried = 0; return false }
+        return true
+    }
+}
+
+/** 인식기의 오류 번호 → 뜻(순수). [granted]는 이 앱의 마이크 권한. */
+internal fun earFail(code: Int, granted: Boolean): Fail = when (code) {
+    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Fail.SILENCE
+    // 권한이 있는데도 이 오류면 인식 서비스 쪽 문제라 다른 인식기로 해 본다.
+    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> if (granted) Fail.TROUBLE else Fail.NO_PERMISSION
+    else -> Fail.TROUBLE
+}
+
+/** 이 인식기로는 앞으로도 안 되는 오류인가: 한국어를 모르거나(12) 한국어를 아직 안 받아 둔 것(13). */
+internal fun earNever(code: Int): Boolean = code == 12 || code == 13
+
+/**
+ * 폰의 음성 인식으로 듣는다. 한마디마다 새 인식기를 만들고(다시 쓰면 먹통이 되는 폰이 있다), 답이 없으면 스스로 끊는다.
+ * 소리도 글도 저장하지 않는다. 메인 스레드에서만 부른다.
+ */
+class PhoneEar(private val ctx: Context) : VoiceEar {
+    private val main = Handler(Looper.getMainLooper())
+    private val hush = BeepHush(ctx, main)
+    private val google: ComponentName? = findGoogle()
+    private val picker = EarPicker(buildList {
+        if (Build.VERSION.SDK_INT >= 33 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)) add(EarKind.ON_DEVICE)
+        if (SpeechRecognizer.isRecognitionAvailable(ctx)) add(EarKind.DEFAULT)
+        if (google != null) add(EarKind.GOOGLE)
+    })
+    private var rec: SpeechRecognizer? = null
+    private var gen = 0
+
+    val supported: Boolean get() = picker.current != null
+
+    /** 기본 인식기가 말썽인 폰(제조사 것)을 위한 다른 길. */
+    private fun findGoogle(): ComponentName? = runCatching {
+        ctx.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }
+            .firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }?.let { ComponentName(it.packageName, it.name) }
+    }.getOrNull()
+
+    override fun listen(turn: Int, delayMs: Long, out: VoiceEar.Out) {
+        stop()
+        val g = gen
+        main.postDelayed({ if (g == gen) open(turn, out) }, delayMs)
+    }
+
+    override fun stop() {
+        gen++
+        main.removeCallbacksAndMessages(null)
+        hush.endSoon()
+        rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
+        rec = null
+    }
+
+    private fun granted() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun open(turn: Int, out: VoiceEar.Out) {
+        stop()
+        val g = gen
+        if (!granted()) { out.failed(turn, Fail.NO_PERMISSION); return }
+        val kind = picker.current ?: run { out.failed(turn, Fail.UNSUPPORTED); return }
+
+        fun bad(never: Boolean) {
+            if (g != gen) return
+            stop()
+            // 다른 인식기가 남아 있으면 같은 차례 안에서 바로 바꿔 해 본다.
+            if (picker.failed(never)) { val n = gen; main.postDelayed({ if (n == gen) open(turn, out) }, SWAP_MS) } else out.failed(turn, Fail.TROUBLE)
+        }
+        val stuck = Runnable { bad(false) }
+        /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
+        val quiet = Runnable { if (g == gen) { stop(); picker.ok(); out.failed(turn, Fail.SILENCE) } }
+        fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, ms) }
+
+        val r = runCatching {
+            when (kind) {
+                EarKind.ON_DEVICE -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                EarKind.DEFAULT -> SpeechRecognizer.createSpeechRecognizer(ctx)
+                EarKind.GOOGLE -> SpeechRecognizer.createSpeechRecognizer(ctx, google)
+            }
+        }.getOrNull() ?: run { bad(true); return }
+        rec = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) { if (g == gen) { hush.endSoon(); waitFor(quiet, QUIET_MS) } }
+            override fun onBeginningOfSpeech() { if (g == gen) { waitFor(quiet, QUIET_MS); out.began(turn) } }
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() { if (g == gen) { hush.begin(); waitFor(quiet, END_MS) } }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(b: Bundle?) {
+                if (g != gen) return
+                val t = texts(b).firstOrNull().orEmpty()
+                if (t.isNotEmpty()) { waitFor(quiet, QUIET_MS); out.partial(turn, t) }
+            }
+            override fun onError(error: Int) {
+                if (g != gen) return
+                when (val why = earFail(error, granted())) {
+                    Fail.TROUBLE -> bad(earNever(error))
+                    else -> { stop(); picker.ok(); out.failed(turn, why) }
+                }
+            }
+            override fun onResults(b: Bundle?) {
+                if (g != gen) return
+                val l = texts(b)
+                stop(); picker.ok()
+                if (l.isEmpty()) out.failed(turn, Fail.SILENCE) else out.result(turn, l)
+            }
+        })
+        hush.begin()
+        waitFor(stuck, READY_MS)
+        runCatching { r.startListening(intent()) }.onFailure { bad(false) }
+    }
+
+    private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
+
+    companion object {
+        private const val SWAP_MS = 250L
+        /** 이 안에 준비됐다는 답이 없으면 먹통으로 본다. */
+        private const val READY_MS = 6_000L
+        private const val QUIET_MS = 20_000L
+        private const val END_MS = 8_000L
+
+        fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+    }
+}
+
+/**
+ * 인식기의 '띵' 소리 줄이기: 소리가 나는 짧은 동안(1초 안쪽)만 미디어 소리를 끈다. 폰에서 음악·영상이 나오는 중이거나
+ * 사용자가 이미 꺼 두었으면 손대지 않는다. 끈 채로 앱이 죽었을 때를 위해 표시를 남기고 다음에 켤 때 되돌린다.
+ */
+internal class BeepHush(ctx: Context, private val main: Handler) {
+    private val am = ctx.getSystemService(AudioManager::class.java)
+    private val sp = ctx.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    private var mine = false
+    // 귀의 예약을 통째로 지워도 되돌리기는 남도록 따로 쓴다.
+    private val own = Handler(main.looper)
+    private val undo = Runnable { end() }
+
+    /** 끈 채로 앱이 죽었으면 되돌린다(앱이 켜질 때마다 부른다). */
+    fun restore() { if (!mine && sp.getBoolean(KEY, false)) { mine = true; end() } }
+
+    fun begin() {
+        own.removeCallbacks(undo)
+        if (!mine) {
+            val a = am ?: return
+            if (a.isMusicActive || a.isStreamMute(AudioManager.STREAM_MUSIC)) return
+            // 앱이 바로 죽어도 표시가 남게 다 적은 뒤에 끈다. 못 적으면 끄지 않는다.
+            if (!sp.edit().putBoolean(KEY, true).commit()) return
+            mine = true
+            runCatching { a.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0) }.onFailure { end(); return }
+        }
+        own.postDelayed(undo, MAX_MS)
+    }
+
+    fun endSoon() { if (mine) { own.removeCallbacks(undo); own.postDelayed(undo, 300) } }
+
+    fun end() {
+        own.removeCallbacks(undo)
+        if (!mine) return
+        mine = false
+        runCatching { am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+        sp.edit().putBoolean(KEY, false).apply()
+    }
+
+    private companion object { const val KEY = "beep_hushed"; const val MAX_MS = 1_000L }
+}

@@ -1,0 +1,196 @@
+package app.linkbridge.core
+
+import java.security.SecureRandom
+
+/** 말로 조작의 op(닫힌 목록, docs/말로조작-설계.md). 여기 없는 것은 보내지도 받지도 않는다. */
+enum class VoiceOp(
+    val wire: String,
+    /** 글(s) 규칙. */
+    val s: Text = Text.NONE,
+    /** s 로 쓸 수 있는 낱말([Text.WORD]일 때). */
+    val words: Set<String> = emptySet(),
+    /** 숫자(n) 범위. null 이면 숫자를 받지 않는다. */
+    val n: IntRange? = null,
+    /** 숫자가 꼭 있어야 하는가. */
+    val nRequired: Boolean = false,
+) {
+    OPEN("open", Text.NEED), URL("url", Text.NEED), SEARCH("search", Text.NEED), SEARCH_ON("search_on", Text.NEED),
+    TAB_NEW("tab_new", n = 1..20), TAB_CLOSE("tab_close", n = 1..20), TAB_REOPEN("tab_reopen", n = 1..20),
+    TAB_NEXT("tab_next", n = 1..20), TAB_PREV("tab_prev", n = 1..20), TAB_LAST("tab_last", n = 1..20),
+    TAB_N("tab_n", n = 1..20, nRequired = true), TAB_GO("tab_go", Text.NEED),
+    BACK("back"), FORWARD("forward"), RELOAD("reload"), FULLSCREEN("fullscreen"), FIND("find", Text.NEED),
+    WIN_GO("win_go", Text.NEED), WIN_CLOSE("win_close", Text.MAY), WIN_MIN("win_min", Text.MAY), WIN_MAX("win_max", Text.MAY),
+    WIN_LEFT("win_left", Text.MAY), WIN_RIGHT("win_right", Text.MAY), WIN_NEXT("win_next", Text.MAY), DESKTOP("desktop", Text.MAY),
+    WIN_OTHER_MON("win_other_mon", Text.MAY),
+    CLICK("click", Text.NEED), CLICK_N("click_n", n = 1..20, nRequired = true), TYPE("type", Text.NEED),
+    KEY("key", Text.WORD, setOf("enter", "esc", "tab", "space", "backspace", "delete", "up", "down", "left", "right", "home", "end"), 1..20),
+    EDIT("edit", Text.WORD, setOf("copy", "paste", "cut", "undo", "redo", "all", "save", "print", "bold")),
+    SCROLL("scroll", Text.WORD, setOf("up", "down", "top", "bottom"), 1..20),
+    ZOOM("zoom", Text.WORD, setOf("in", "out", "reset"), 1..20),
+    MEDIA("media", Text.WORD, setOf("playpause", "play", "pause", "next", "prev", "stop", "seekf", "seekb")),
+    VOL("vol", Text.WORD, setOf("up", "down", "mute", "unmute", "set"), 0..100),
+    BRIGHT("bright", Text.WORD, setOf("up", "down", "set"), 0..100),
+    LOCK("lock"), SLEEP("sleep"), SCREENSHOT("screenshot"), SHUTDOWN("shutdown"), RESTART("restart"),
+    INFO("info", Text.WORD, setOf("battery", "time", "wifi", "window"));
+
+    enum class Text { NONE, MAY, NEED, WORD }
+
+    companion object {
+        private val byWire = entries.associateBy { it.wire }
+        fun of(wire: String): VoiceOp? = byWire[wire]
+    }
+}
+
+/** 단계 하나. */
+data class VoiceStep(val op: VoiceOp, val s: String? = null, val n: Int? = null)
+
+/**
+ * 말로 조작 메시지(VOICE_RUN 0x0E21 / VOICE_STATE 0x0E22)의 만들기·읽기. 직접 연결만(중계 금지), features `voice`.
+ * 하나라도 틀리면 통째로 거절한다. 노트북이 같은 규칙으로 한 번 더 검사한다(공유 벡터 core/tests/vectors/voice_messages.json).
+ */
+object VoiceMessages {
+    const val FEATURE = "voice"
+    const val MAX_BODY = 4096
+    const val MAX_STEPS = 8
+    const val MAX_TEXT = 500
+    const val MAX_CHOICES = 5
+    const val MAX_MSG = 300
+    const val MAX_CHOICE = 200
+
+    private val rng = SecureRandom()
+
+    /** 요청 번호: `v` + 무작위 16자리 16진수. */
+    fun newId(): String = "v" + ByteArray(8).also { rng.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    fun validId(s: String): Boolean = s.length in 1..32 && s.all { it in 'a'..'z' || it in '0'..'9' }
+
+    /** 제어 글자·보이지 않는 글자·방향 조작 글자. */
+    private fun badChar(c: Char): Boolean =
+        c.isISOControl() || c in '\u200B'..'\u200F' || c in '\u2028'..'\u202E' || c in '\u2066'..'\u2069' || c == '\uFEFF'
+
+    private fun goodText(t: String, max: Int): Boolean =
+        t.isNotBlank() && t.codePointCount(0, t.length) <= max && t.none { badChar(it) } && wellFormed(t)
+
+    /** 짝이 깨진 글자(반쪽 이모지)가 없는가. */
+    private fun wellFormed(t: String): Boolean {
+        var i = 0
+        while (i < t.length) {
+            if (t[i].isHighSurrogate()) { if (i + 1 >= t.length || !t[i + 1].isLowSurrogate()) return false; i += 2 }
+            else if (t[i].isLowSurrogate()) return false
+            else i++
+        }
+        return true
+    }
+
+    private val URL_OK = Regex("(?i)https?://[^\\s/?#@]+([/?#]\\S*)?")
+
+    fun validStep(st: VoiceStep): Boolean {
+        val s = st.s
+        val textOk = when (st.op.s) {
+            VoiceOp.Text.NONE -> s == null
+            VoiceOp.Text.MAY -> s == null || goodText(s, MAX_TEXT)
+            VoiceOp.Text.WORD -> s != null && s in st.op.words
+            VoiceOp.Text.NEED -> s != null && when (st.op) {
+                VoiceOp.SEARCH_ON -> s.codePointCount(0, s.length) <= MAX_TEXT && s.split("\n").let { p -> p.size == 2 && p.all { goodText(it, MAX_TEXT) } }
+                VoiceOp.URL -> goodText(s, MAX_TEXT) && URL_OK.matches(s)
+                else -> goodText(s, MAX_TEXT)
+            }
+        }
+        if (!textOk) return false
+        val n = st.n
+        if (n != null && (st.op.n == null || n !in st.op.n)) return false
+        // 숫자로 맞추기(set)는 숫자가 꼭 있어야 한다.
+        if (n == null && (st.op.nRequired || s == "set" && (st.op == VoiceOp.VOL || st.op == VoiceOp.BRIGHT))) return false
+        return true
+    }
+
+    /** 실행 요청 본문. 하나라도 올바르지 않거나 4KB 를 넘으면 null(보내지 않는다). */
+    fun run(id: String, steps: List<VoiceStep>): ByteArray? {
+        if (!validId(id) || steps.size !in 1..MAX_STEPS || !steps.all { validStep(it) }) return null
+        val arr = steps.map { st ->
+            val m = linkedMapOf<String, Json>("op" to Json.Str(st.op.wire))
+            st.s?.let { m["s"] = Json.Str(it) }
+            st.n?.let { m["n"] = Json.num(it.toLong()) }
+            Json.Obj(m)
+        }
+        return Json.Obj(linkedMapOf("id" to Json.Str(id), "steps" to Json.Arr(arr))).toBytes().takeIf { it.size <= MAX_BODY }
+    }
+
+    /** 하던 것과 예약된 끄기를 멈추는 본문. */
+    fun cancel(id: String): ByteArray? =
+        if (validId(id)) Json.Obj(linkedMapOf("id" to Json.Str(id), "cancel" to Json.Bool(true))).toBytes() else null
+
+    /** 할 일이 없는 물음: 아무것도 시키지 않고 노트북 스위치가 꺼져 있는지만 본다(꺼짐이면 off, 켜짐이면 bad 로 답한다). */
+    fun probe(id: String): ByteArray? =
+        if (validId(id)) Json.Obj(linkedMapOf("id" to Json.Str(id), "steps" to Json.Arr(emptyList()))).toBytes() else null
+
+    /** 읽은 요청. [steps]가 null 이면 멈추기. */
+    data class Run(val id: String, val steps: List<VoiceStep>?)
+
+    private fun int(j: Json?): Int? = (j as? Json.Num)?.asU64()?.takeIf { it <= 1000u }?.toInt()
+
+    /** 요청 읽기(노트북과 같은 규칙). 틀리면 null. */
+    fun parseRun(body: ByteArray): Run? {
+        if (body.size > MAX_BODY) return null
+        val o = runCatching { Json.parseObject(body) }.getOrNull() ?: return null
+        val id = (o["id"] as? Json.Str)?.v?.takeIf { validId(it) } ?: return null
+        if (o.map.containsKey("cancel")) {
+            return if ((o["cancel"] as? Json.Bool)?.v == true && !o.map.containsKey("steps")) Run(id, null) else null
+        }
+        val arr = (o["steps"] as? Json.Arr)?.items ?: return null
+        if (arr.size !in 1..MAX_STEPS) return null
+        val steps = arr.map { j ->
+            val m = j as? Json.Obj ?: return null
+            if (m.map.keys.any { it != "op" && it != "s" && it != "n" }) return null
+            val op = (m["op"] as? Json.Str)?.v?.let { VoiceOp.of(it) } ?: return null
+            val s = if (m.map.containsKey("s")) ((m["s"] as? Json.Str)?.v ?: return null) else null
+            val n = if (m.map.containsKey("n")) (int(m["n"]) ?: return null) else null
+            VoiceStep(op, s, n).takeIf { validStep(it) } ?: return null
+        }
+        return Run(id, steps)
+    }
+
+    enum class St(val wire: String) {
+        OK("ok"), FAIL("fail"), DONE("done"), OFF("off"), BAD("bad"), BUSY("busy"), LOCKED("locked"), CANCELLED("cancelled");
+
+        /** 이 요청이 끝났는가(더 올 소식이 없다). ok 만 다음 단계로 이어진다. */
+        val terminal: Boolean get() = this != OK
+    }
+
+    data class State(val id: String, val i: Int, val st: St, val msg: String? = null, val choices: List<String> = emptyList())
+
+    /** 상태 본문 만들기(시험과 가짜 노트북용). */
+    fun state(s: State): ByteArray? {
+        if (!validState(s)) return null
+        val m = linkedMapOf<String, Json>("id" to Json.Str(s.id), "i" to Json.num(s.i.toLong()), "st" to Json.Str(s.st.wire))
+        s.msg?.let { m["msg"] = Json.Str(it) }
+        if (s.choices.isNotEmpty()) m["choices"] = Json.Arr(s.choices.map { Json.Str(it) })
+        return Json.Obj(m).toBytes().takeIf { it.size <= MAX_BODY }
+    }
+
+    private fun validState(s: State) = validId(s.id) && s.i in 0 until MAX_STEPS && (s.msg == null || goodText(s.msg, MAX_MSG)) &&
+        s.choices.size <= MAX_CHOICES && s.choices.all { goodText(it, MAX_CHOICE) }
+
+    /** 노트북이 보낸 상태 읽기. 틀리면 null(버린다). */
+    fun parseState(body: ByteArray): State? {
+        if (body.size > MAX_BODY) return null
+        val o = runCatching { Json.parseObject(body) }.getOrNull() ?: return null
+        val st = (o["st"] as? Json.Str)?.v?.let { w -> St.entries.firstOrNull { it.wire == w } } ?: return null
+        val msg = if (o.map.containsKey("msg")) ((o["msg"] as? Json.Str)?.v ?: return null) else null
+        val choices = if (o.map.containsKey("choices")) {
+            ((o["choices"] as? Json.Arr)?.items ?: return null).map { (it as? Json.Str)?.v ?: return null }
+        } else emptyList()
+        return State((o["id"] as? Json.Str)?.v ?: return null, int(o["i"]) ?: return null, st, msg, choices).takeIf { validState(it) }
+    }
+
+    /** 노트북이 쉬운 말을 함께 보내지 않았을 때 보일 말. */
+    fun stateText(s: State): String = s.msg ?: when (s.st) {
+        St.OK, St.DONE -> "보냈어요"
+        St.FAIL -> "못 했어요. 다르게 말해 보세요."
+        St.OFF -> "노트북 앱에서 '말로 조작 허용'을 켜 주세요."
+        St.BAD -> "노트북이 모르는 명령이에요. 노트북 앱을 새로 고쳐 주세요."
+        St.BUSY -> "앞에 시킨 일을 하는 중이에요."
+        St.LOCKED -> "노트북이 잠겨 있어서 안 했어요."
+        St.CANCELLED -> "멈췄어요"
+    }
+}

@@ -27,6 +27,8 @@ class FxFixTest {
 
     @Test fun `눕힌 채로 켜거나 눕힌 적 없이 세우면 화면이 튀지 않는다`() {
         assertFalse(FxFlip.toPad(FxMode.UNKNOWN, FxMode.FLAT))
+        assertTrue(FxFlip.alreadyFlat(true, FxMode.UNKNOWN, FxMode.FLAT)) // 눕힌 채 켰다: 방법을 알려 준다
+        assertFalse(FxFlip.alreadyFlat(false, FxMode.UNKNOWN, FxMode.FLAT) || FxFlip.alreadyFlat(true, FxMode.UPRIGHT, FxMode.FLAT))
         assertFalse(FxFlip.back(false, FxMode.UPRIGHT))
         assertTrue(FxFlip.raised(50f)) // 손에 든 각도
         assertFalse(FxFlip.raised(20f))

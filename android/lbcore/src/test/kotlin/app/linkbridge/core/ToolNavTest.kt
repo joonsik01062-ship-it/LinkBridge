@@ -25,6 +25,7 @@ class ToolNavTest {
 
     @Test fun navSearchFindsByNameAliasInitialsAndEmptyIsNone() {
         assertTrue(NavTargets.search("").isEmpty())
+        for (q in listOf("음성", "말", "마이크", "책상", "눕히기", "마우스")) assertTrue(NavTargets.search(q).any { it.id == "voice_flat" }, q)
         assertEquals("open_screen", NavTargets.search("화면 열기").first().id)
         assertTrue(NavTargets.search("권한").any { it.id == "set_perm" })
         assertTrue(NavTargets.search("ㄱㅎ ㅈㄱ").any { it.id == "set_perm" })

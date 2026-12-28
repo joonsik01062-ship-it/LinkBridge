@@ -177,6 +177,14 @@
             android:excludeFromRecents="true"
             android:theme="@style/Theme.LinkBridge" />
 
+        <!-- 말로 조작의 큰 화면: 폰을 내려놓고 멀리서 보며 말한다. 마이크는 앱이 화면에 있는 동안만 쓴다. -->
+        <activity
+            android:name=".VoiceActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode|fontScale"
+            android:theme="@style/Theme.LinkBridge" />
+
         <!-- 지문 열쇠: 노트북 앱의 승인 요청을 보여 주고 지문(BiometricPrompt)으로 승인한다. 잠금 화면 위에도 뜬다. -->
         <activity
             android:name=".ToolsApprovalActivity"

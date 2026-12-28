@@ -66,7 +66,8 @@ class FxController(private val app: Context, val prefs: FxPrefs) {
     // ───── [FxRuntime] 이 넣어 주는 연결부 ─────
     /** 어느 화면이든 눈에 보이게 알린다(배너, 앱이 뒤에 있으면 알림). 둘째 값은 단추(글, 동작). */
     var say: (String, Pair<String, () -> Unit>?) -> Unit = { _, _ -> }
-    var openPadRequest: () -> Unit = {}
+    /** 핸드폰 마우스 열기. true 면 사용자가 단추로 연 것. */
+    var openPadRequest: (Boolean) -> Unit = {}
     /** 앱이 화면에 보이는가(클립보드 읽기·다른 화면 열기 제한). */
     var appVisible: () -> Boolean = { true }
     /** 다른 기능이 폰 움직임을 쓰는 중(지휘봉·공중 마우스 등): 휙·눕히기를 쉰다. */
@@ -223,7 +224,15 @@ class FxController(private val app: Context, val prefs: FxPrefs) {
 
     private fun applyFlingSens() { fling.thresholdMs2 = when (prefs.flingSens) { 1 -> 11f; 3 -> 5.5f; else -> 7.5f } }
 
-    fun setAuto(on: Boolean) { autoOn = on; if (!on) { locked = false; mode = FxMode.UNKNOWN; ctxEngine.reset() }; applySensors() }
+    fun setAuto(on: Boolean) {
+        autoOn = on; justOn = on
+        if (on) prefs.autoOpenPad = true
+        mode = FxMode.UNKNOWN; ctxEngine.reset()
+        if (!on) locked = false
+        applySensors()
+    }
+    /** '눕히면 마우스'를 방금 켰고 아직 자세를 못 읽었다. */
+    private var justOn = false
     fun setFling(on: Boolean) {
         flingOn = on; fling.reset(); pendingSend = null; flingCountdown = null; pulled = null
         applyFlingSens()
@@ -296,11 +305,14 @@ class FxController(private val app: Context, val prefs: FxPrefs) {
         if (m == FxMode.POCKET) { abortPens(); pendingSend = null; flingCountdown = null; presenceAsk = null }
         // 화면을 바꾸는 것은 '눕히면 마우스' 하나뿐이다(다른 기능을 멋대로 켜지 않는다).
         if (FxFlip.toPad(previous, m) && prefs.autoOpenPad) openPad()
+        // 이미 눕혀 둔 채 켰으면 자세가 바뀌지 않아 아무 일도 없어 보인다: 어떻게 하는지 알려 준다.
+        else if (FxFlip.alreadyFlat(justOn, previous, m) && appVisible()) say("이미 눕혀져 있어요. 한 번 들었다가 다시 눕히면 마우스가 열려요.", "마우스 열기" to { openPad(true) })
+        if (m != FxMode.UNKNOWN) justOn = false
     }
 
-    private fun openPad() {
+    private fun openPad(asked: Boolean = false) {
         abortPens(); releaseKeys() // 그리던 획·입력 세션을 놓고 넘어간다
-        openPadRequest()
+        openPadRequest(asked)
     }
 
     // ───── 던져서 보내기/가져오기 ─────
