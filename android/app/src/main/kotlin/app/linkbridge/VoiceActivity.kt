@@ -8,6 +8,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,8 +39,10 @@ class VoiceActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // 앱 바탕은 늘 어둡다: 폰이 밝은 모드여도 시계·배터리·아래 막대를 밝은 색으로.
+        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT).let { enableEdgeToEdge(it, it) }
         LinkRuntime.init(this)
+        VoiceControl.loadSpeak()
         val demo = intent.getBooleanExtra(EXTRA_STAY_OFF, false)
         start = savedInstanceState == null && !demo
         setContent {
@@ -67,6 +70,7 @@ class VoiceActivity : ComponentActivity() {
                         },
                         onExit = { finish() },
                         onMicSettings = { VoiceControl.openMicSettings() },
+                        onSpeak = { VoiceControl.speak(it) },
                     )
                 }
             }
@@ -77,7 +81,7 @@ class VoiceActivity : ComponentActivity() {
     private var start = false
     override fun onResume() { super.onResume(); if (start) { start = false; VoiceControl.turnOn(this) } }
 
-    override fun onUserInteraction() { super.onUserInteraction(); touched++ }
+    override fun onUserInteraction() { super.onUserInteraction(); touched++; VoiceControl.hush() }
 
     private fun bright(on: Boolean) {
         val lp = window.attributes

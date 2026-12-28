@@ -64,9 +64,15 @@ class VoiceListen(
     private var cancelId: String? = null
     /** "한 번 더"에 다시 할 것. 되돌리기 어려운 일 뒤에는 비운다. */
     private var again: List<VoiceStep> = emptyList()
+    /** "그 다음 거"·"방금 연 거"를 풀 때 보는 마지막 일. [MEMORY_MS]가 지나거나 끄면 잊는다. 받아쓴 글은 담지 않는다. */
+    private var prev: List<VoiceStep> = emptyList()
+    private var noAgain: String? = null
+    private var prevAt = 0L
+    /** "무엇을 할까요?"라고 물은 뒤 할 일만 말해도 되는 때까지. */
+    private var askUntil = 0L
 
     /** 지금 상태를 얹은 해석 도움말. */
-    fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again)
+    fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil)
 
     fun turnOn(now: Long): List<Act> {
         if (on) return emptyList()
@@ -77,15 +83,18 @@ class VoiceListen(
     /** 끈다. 이미 노트북에 보낸 일은 그대로 끝난다. */
     fun turnOff(why: String = "말로 조작을 껐어요"): List<Act> {
         if (!on) return emptyList()
-        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList()
+        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList(); prev = emptyList(); noAgain = null; askUntil = 0
         return listOf(Act.StopMic, Act.Off(why))
     }
 
     /** 인식 결과. [alternatives]는 좋은 것부터. */
-    fun heard(turn: Int, alternatives: List<String>, base: VoiceContext, now: Long): List<Act> {
-        if (!on || !listening || turn != this.turn) return emptyList()
+    fun heard(turn: Int, alternatives: List<String>, base: VoiceContext, now: Long): List<Act> = heard(turn, base, now) { VoiceIntent.parse(alternatives, it) }
+
+    /** 위와 같되 뜻풀이를 [read]가 한다(이름을 떼고 대화와 나누는 [VoiceRoute]). */
+    fun heard(turn: Int, base: VoiceContext, now: Long, read: (VoiceContext) -> VoiceResult): List<Act> {
+        if (!current(turn)) return emptyList()
         listening = false; trouble = 0
-        val r = VoiceIntent.parse(alternatives, context(base, now))
+        val r = read(context(base, now))
         return take(r, now) + (if (on) listen(0) else emptyList())
     }
 
@@ -103,12 +112,16 @@ class VoiceListen(
     fun tapped(text: String, base: VoiceContext, now: Long): List<Act> = tapped(listOf(text), base, now)
 
     /** 음성 입력 창으로 한 번 말했을 때(후보 여럿). */
-    fun tapped(alternatives: List<String>, base: VoiceContext, now: Long): List<Act> = take(VoiceIntent.parse(alternatives, context(base, now)), now)
+    fun tapped(alternatives: List<String>, base: VoiceContext, now: Long): List<Act> = tapped(base, now) { VoiceIntent.parse(alternatives, it) }
+    fun tapped(base: VoiceContext, now: Long, read: (VoiceContext) -> VoiceResult): List<Act> = take(read(context(base, now)), now)
+
+    /** 시킨 일이 아니라 우리에게 건 말([text])이다: 조용해서 꺼지지 않게 하고 화면에 보일 말로 둔다. */
+    fun talked(text: String, now: Long) { command(now); last = text }
 
     private fun take(r: VoiceResult, now: Long): List<Act> {
         when (r) {
             is VoiceResult.Ignore -> return emptyList()
-            is VoiceResult.Unknown -> { last = r.heard; return (if (running == null) listOf(Act.Clear) else emptyList()) + Act.Show(r.say ?: "\"${r.heard}\" 못 알아들었어요", r.suggestions) }
+            is VoiceResult.Unknown -> { last = r.heard; if (r.say == VoicePoint.ASK) askUntil = now + ASK_MS; return (if (running == null) listOf(Act.Clear) else emptyList()) + Act.Show(r.say ?: "\"${r.heard}\" 못 알아들었어요", r.suggestions) }
             is VoiceResult.StopListening -> return if (on) turnOff() else emptyList()
             is VoiceResult.Cancel -> {
                 command(now); last = r.heard; queued = null; running = null; powerUntil = 0; heavyId = null; choices = emptyList()
@@ -133,7 +146,11 @@ class VoiceListen(
         val id = newId()
         running = id; sentAt = now; choices = emptyList()
         if (r.steps.any { it.op in POWER }) heavyId = id
-        again = if (r.steps.any(VoiceIntent::heavy)) emptyList() else r.steps
+        val heavy = r.steps.any(VoiceIntent::heavy)
+        val typed = r.steps.any { it.op == VoiceOp.TYPE }
+        again = if (heavy || typed) emptyList() else r.steps
+        noAgain = if (heavy) VoicePoint.NOT_HEAVY else if (typed) VoicePoint.NOT_TYPING else null
+        prev = r.steps.filter { it.op != VoiceOp.TYPE }; prevAt = now; askUntil = 0
         return listOf(Act.Run(id, r.steps, r.labels), Act.Show(r.labels.joinToString(" → ")))
     }
 
@@ -227,6 +244,8 @@ class VoiceListen(
         const val START = "끄려면 “말로 조작 꺼”"
         const val LOST = "노트북과 연결이 끊겼어요. 다시 연결한 뒤 말해 주세요."
         const val NO_REPLY = "노트북이 답이 없어요. 연결을 확인한 뒤 다시 말해 주세요."
+        const val MEMORY_MS = 60_000L
+        const val ASK_MS = 10_000L
         const val SILENCE_MS = 200L
         const val RESUME_MS = 300L
         const val FIRST_WAIT_MS = 500L

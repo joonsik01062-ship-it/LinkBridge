@@ -16,6 +16,7 @@ import app.linkbridge.AppVisibility
 import app.linkbridge.VoiceActivity
 import app.linkbridge.core.LayoutMessages
 import app.linkbridge.core.Platform
+import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.link.LayoutClient
@@ -35,14 +36,29 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     const val REQ_MIC = 4120
     private const val NO_SERVICE = "이 폰에는 말 인식 서비스가 없어요. 'Google' 앱을 켜고 업데이트해 주세요."
     private const val NO_MIC = "마이크 허락이 필요해요"
-    val NOT_LINKED = VoiceProblem("노트북 연결 안 됨", "[연결] 탭에서 노트북을 연결해 주세요. 연결되면 바로 쓸 수 있어요.")
-    private val FAR = VoiceProblem("노트북과 같은 Wi-Fi가 아니에요", "폰과 노트북을 같은 Wi-Fi에 연결해 주세요. 연결되면 바로 쓸 수 있어요.")
+    val NOT_LINKED = VoiceProblem("노트북 연결 안 됨", "[연결] 탭에서 노트북을 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북이 연결되어 있지 않습니다.")
+    private val FAR = VoiceProblem("노트북과 같은 Wi-Fi가 아니에요", "폰과 노트북을 같은 Wi-Fi에 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북과 같은 와이파이가 아닙니다.")
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Application
     private val ear by lazy { PhoneEar(app) }
+    private val mouth by lazy { PhoneMouth(app, main, before = { ear.unhush() }, calling = ::calling) { none -> made?.noVoice(none) } }
     private var made: VoiceBrain? = null
-    private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime).also { b ->
+    private fun prefs() = app.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
+    private const val KEY_SPEAK = "speak"
+
+    /** 대화하는 머리를 넣는 곳. 지금은 비어 있다. */
+    var talk: TalkBrain? = null
+        set(v) { field = v; made?.talk = v }
+
+    /** '소리로 대답'을 켜고 끈다(기억한다). */
+    fun speak(on: Boolean) { prefs().edit().putBoolean(KEY_SPEAK, on).apply(); brain.speak(on); if (on) mouth.warm() }
+    /** 화면을 만졌다: 말하던 것을 그친다. */
+    fun hush() { made?.hush() }
+    /** 화면을 그리기 전에 기억해 둔 스위치를 [ui]에 넣는다. */
+    fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null && ui.speak != on) ui = ui.copy(speak = on) }
+
+    private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime, mouth = mouth).also { b ->
         made = b
         b.onChange = ::changed
         b.pointer = object : VoicePointer {
@@ -50,6 +66,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
             override fun act(target: Any, alternatives: List<String>) = pointer?.act(target, alternatives)
         }
         VoiceClient.onState = b::state
+        b.talk = talk
+        b.speak(prefs().getBoolean(KEY_SPEAK, true))
     }
 
     /** 화면이 읽는 상태. */
@@ -96,13 +114,14 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         brain.otherMic(FxRuntime.micHeldByOther(this))
         brain.hidden(!AppVisibility.visible)
         brain.call(calling())
+        if (brain.ui.speak) mouth.warm()
         brain.turnOn()
     }
 
     fun turnOff() { made?.turnOff() }
 
     /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
-    fun said(alternatives: List<String>) = brain.said(alternatives)
+    fun said(alternatives: List<String>) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives) }
     fun choose(i: Int) = brain.choose(i)
 
     /** 전화가 울리거나 통화 중인가(권한이 필요 없는 소리 상태로만 본다). */
@@ -118,7 +137,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private fun changed() {
         val b = brain
         ui = b.ui
-        if (b.on != wasOn) { wasOn = b.on; FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
+        if (b.on != wasOn) { wasOn = b.on; if (!b.on) mouth.release(); FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
         main.removeCallbacks(tick)
         if (b.alive) main.postDelayed(tick, 1000)
         watchers.forEach { it() }

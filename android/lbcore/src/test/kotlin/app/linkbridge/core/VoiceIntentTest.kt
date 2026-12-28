@@ -113,7 +113,7 @@ class VoiceIntentTest {
         assertEquals("tab_close", p("탭 닫아", "탭 달라", "창 닫아")) // 서로 달라도 첫 후보
         assertEquals("무시", p("탭 닫지 마", "탭 닫아")) // 첫 후보가 부정이면 뒤는 안 본다
         assertEquals("open 카카오톡", p("카카오독 열어", "카카오톡 열어")) // 모르는 이름보다 아는 이름
-        assertEquals("open 카카오독", p("카카오독 열어", "탭 닫아")) // 다른 일로는 바꾸지 않는다
+        assertEquals("open 카카오톡", p("카카오독 열어", "탭 닫아")) // 다른 일로는 바꾸지 않는다
         assertEquals("무시", p())
         assertEquals("무시", p("", " "))
     }
@@ -170,6 +170,8 @@ class VoiceIntentTest {
             마우스 클릭해 줘 => mouse left
             마우스로 클릭해 => mouse left
             여기 클릭해 줘 => mouse left
+            이거 눌러 => mouse left
+            아니 유튜브 말고 네이버 열어 => open 네이버
             클릭해 줘 => mouse left
             왼쪽 버튼 클릭 => mouse left
             마우스 눌러 줘 => mouse left
@@ -466,7 +468,7 @@ class VoiceIntentTest {
             유튜브 켜서 아이유 노래 틀어 줘 => search_on 유튜브/아이유 노래 | click_n #1
             유튜브 열고 아이유 틀어 줘 => search_on 유튜브/아이유 | click_n #1
             유튜브 켜서 노래 틀어 줘 => open 유튜브 | media play
-            네이버에서 증권 열어 => open 네이버 | click 증권
+            네이버에서 증권 열어 => open 네이버 증권
             크롬 열어 줘 네이버도 열어 줘 => open 크롬 | open 네이버
             구글 열어서 유튜브 검색 그 다음 첫 번째 거 눌러 줘 => search_on 구글/유튜브 | click_n #1
             유튜브 열고 검색창 눌러서 아이유라고 쓰고 엔터 눌러 => open 유튜브 | click 검색창 | type 아이유 | key enter
@@ -495,7 +497,7 @@ class VoiceIntentTest {
             유튜브 띄워 줘 => open 유튜브
             유튜브 보여 줘 => open 유튜브
             유튜브 실행 => open 유튜브
-            유튜브 닷컴 들어가 => open 유튜브
+            유튜브 닷컴 들어가 => url https://youtube.com
             네이버 열어 봐 => open 네이버
             naver 열어 => open 네이버
             다음 열어 => open 다음
@@ -978,7 +980,6 @@ class VoiceIntentTest {
             선풍기 틀어 줘
             전부 닫아
             비밀번호 입력해
-            아니 유튜브 말고 네이버 열어
             입 닫아
             눈 감아
             피자 시켜
@@ -1026,7 +1027,6 @@ class VoiceIntentTest {
             이거 검색해
             뭐 검색해
             눌러
-            이거 눌러
             꾹 눌러
             두 번 눌러
             뭐라고 써

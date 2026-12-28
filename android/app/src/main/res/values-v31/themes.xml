@@ -8,6 +8,7 @@
         <item name="android:colorBackground">@color/lb_bg</item>
         <item name="android:statusBarColor">@color/lb_bg</item>
         <item name="android:navigationBarColor">@color/lb_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
         <item name="android:colorAccent">@color/lb_accent</item>
         <item name="android:textColorPrimary">#E6ECF5</item>
         <item name="android:windowSplashScreenBackground">@color/lb_bg</item>

@@ -1,0 +1,115 @@
+package app.linkbridge.ui.voice
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
+import java.util.Locale
+
+/** 목소리 하나(고르는 규칙을 시험하려고 필요한 것만). */
+internal data class MouthVoice(val name: String, val lang: String, val network: Boolean, val missing: Boolean, val quality: Int)
+
+/** 한국어 목소리 고르기(순수): 폰에 받아 둔 것이 먼저고, 없으면 인터넷 목소리. 하나도 없으면 null. */
+internal fun pickVoice(all: List<MouthVoice>): MouthVoice? =
+    all.filter { (it.lang == "ko" || it.lang == "kor") && !it.missing }.sortedWith(compareBy<MouthVoice> { it.network }.thenByDescending { it.quality }.thenBy { it.name }).firstOrNull()
+
+/**
+ * 폰의 읽어 주기(TTS)로 짧게 대답한다. 준비가 안 됐으면 기다리지 않고 글로만 둔다. 소리는 저장하지 않는다. 메인 스레드에서만 부른다.
+ * 말하는 동안 폰에서 나던 소리는 끄지 않고 잠깐 작게만 한다.
+ */
+internal class PhoneMouth(private val ctx: Context, private val main: Handler, private val before: () -> Unit, private val calling: () -> Boolean, private val onNoVoice: (Boolean) -> Unit) : VoiceMouth {
+    private val am = ctx.getSystemService(AudioManager::class.java)
+    private val how = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(how).build()
+    private var tts: TextToSpeech? = null
+    private var gen = 0
+    private var able = false
+    private var no = 0
+    private var done: (() -> Unit)? = null
+    private val late = Runnable { finish(no, stop = true) }
+
+    /** 미리 준비한다(처음 말할 때 늦지 않게). */
+    fun warm() {
+        if (tts != null) return
+        val g = ++gen
+        tts = runCatching { TextToSpeech(ctx) { st -> main.post { if (g == gen) ready(st == TextToSpeech.SUCCESS) } } }.getOrNull()
+        if (tts == null) onNoVoice(true)
+    }
+
+    fun release() {
+        stop()
+        gen++; able = false
+        tts?.let { t -> runCatching { t.shutdown() } }
+        tts = null
+    }
+
+    private fun ready(ok: Boolean) {
+        val t = tts ?: return
+        able = ok && runCatching { korean(t) }.getOrDefault(false)
+        if (able) {
+            t.setAudioAttributes(how)
+            t.setSpeechRate(RATE)
+            t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                private fun on(id: String?, f: (Int) -> Unit) { main.post { id?.toIntOrNull()?.let { if (it == no) f(it) } } }
+                override fun onStart(id: String?) = on(id) { main.removeCallbacks(late); main.postDelayed(late, limit) }
+                override fun onDone(id: String?) = on(id) { finish(it) }
+                @Deprecated("옛 폰") override fun onError(id: String?) = on(id) { finish(it) }
+                override fun onError(id: String?, code: Int) = on(id) { finish(it) }
+                override fun onStop(id: String?, interrupted: Boolean) = on(id) { finish(it) }
+            })
+        }
+        onNoVoice(!able)
+        if (!able) { gen++; runCatching { t.shutdown() }; tts = null } // 목소리를 받은 뒤 다시 켜면 새로 찾는다
+    }
+
+    private fun korean(t: TextToSpeech): Boolean {
+        if (t.setLanguage(Locale.KOREA) < TextToSpeech.LANG_AVAILABLE) return false
+        val all: List<Voice> = runCatching { t.voices?.filterNotNull() }.getOrNull().orEmpty()
+        // 목록을 안 주는 엔진은 기본 한국어 목소리를 그대로 쓴다.
+        val best = pickVoice(all.map { MouthVoice(it.name, it.locale.language, it.isNetworkConnectionRequired, TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED in it.features.orEmpty(), it.quality) }) ?: return all.isEmpty()
+        all.firstOrNull { it.name == best.name }?.let { t.voice = it }
+        return true
+    }
+
+    private var limit = 0L
+
+    override fun ready() = able && !calling()
+
+    override fun say(text: String, maxMs: Long, done: () -> Unit) {
+        val t = tts
+        if (t == null || !ready()) { main.post(done); return }
+        val n = ++no
+        this.done = done
+        limit = maxMs
+        before()
+        runCatching { am?.requestAudioFocus(focus) }
+        main.removeCallbacks(late)
+        main.postDelayed(late, START_MS) // 이 안에 소리가 안 나오면 글로만 둔다
+        if (runCatching { t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "$n") }.getOrDefault(TextToSpeech.ERROR) != TextToSpeech.SUCCESS) main.post { finish(n) }
+    }
+
+    private fun finish(n: Int, stop: Boolean = false) {
+        if (n != no) return
+        val d = done ?: return
+        done = null
+        main.removeCallbacks(late)
+        if (stop) runCatching { tts?.stop() }
+        runCatching { am?.abandonAudioFocusRequest(focus) }
+        d()
+    }
+
+    override fun stop() {
+        if (done == null) return
+        no++; done = null
+        main.removeCallbacks(late)
+        runCatching { tts?.stop() }
+        runCatching { am?.abandonAudioFocusRequest(focus) }
+    }
+
+    private companion object { const val RATE = 1.15f; const val START_MS = 1_500L }
+}

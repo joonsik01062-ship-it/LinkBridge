@@ -1,5 +1,8 @@
 package app.linkbridge.ui.voice
 
+import app.linkbridge.core.TalkBrain
+import app.linkbridge.core.TalkReply
+import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceListen
 import app.linkbridge.core.VoiceMessages.St
 import app.linkbridge.core.VoiceMessages.State
@@ -23,7 +26,7 @@ class VoiceBrainTest {
     }
     private class Laptop : VoiceLaptop {
         var why: VoiceProblem? = null; var probes = ArrayList<String>(); val runs = ArrayList<Pair<String, List<VoiceStep>>>(); var cancels = 0; var asked = 0; var fail: () -> Unit = {}
-        var open: List<VoiceWindow>? = listOf(VoiceWindow("받은 파일", "explorer.exe", true), VoiceWindow("날씨 - Chrome", "chrome.exe", false), VoiceWindow("이마트몰 - 엣지", "msedge.exe", false))
+        var open: List<VoiceWindow>? = listOf(VoiceWindow("받은 파일", "explorer.exe", true), VoiceWindow("날씨 - Chrome", "chrome.exe", false), VoiceWindow("우리반 게시판 - 엣지", "msedge.exe", false))
         override fun problem() = why
         override fun probe(id: String) { probes += id }
         override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { runs += id to steps; fail = failed }
@@ -145,7 +148,7 @@ class VoiceBrainTest {
         val from = pc.asked
         repeat(60) { now += 1000; ear.hear("소리 줄여"); if (b.ui.busy) reply(0, St.DONE); b.tick() }
         assertTrue(pc.asked - from in 1..7, "${pc.asked - from}번")
-        ear.hear("이마트몰 열어"); assertEquals(VoiceOp.WIN_GO, pc.runs.last().second.single().op)
+        ear.hear("우리반 게시판 열어"); assertEquals(VoiceOp.WIN_GO, pc.runs.last().second.single().op)
         pc.open = null; now += 60_000; ear.out.partial(ear.turn, "가"); assertNull(b.context().front, "오래된 목록은 모르는 것으로 친다")
         val sent = pc.runs.size; reply(0, St.DONE); ear.hear("닫아"); assertEquals(sent, pc.runs.size); assertTrue("창 닫아" in ui.note)
     }
@@ -182,6 +185,97 @@ class VoiceBrainTest {
 
     @Test fun `취소는 바로 멈춘다`() {
         b.turnOn(); ear.hear("노트북 꺼"); ear.hear("취소"); assertEquals(1, pc.cancels); assertFalse(ui.busy); assertTrue(ui.rows.isEmpty())
+    }
+
+    // ── 소리로 대답 ──
+
+    private class Mouth(val log: MutableList<String>) : VoiceMouth {
+        var ok = true; val said = ArrayList<String>(); var end: () -> Unit = {}; var stops = 0
+        override fun ready() = ok
+        override fun say(text: String, maxMs: Long, done: () -> Unit) { said += text; log += "말"; end = done }
+        override fun stop() { stops++ }
+    }
+    private val log = ArrayList<String>()
+    private val mouth = Mouth(log)
+    private val pc2 = object : VoiceLaptop by pc { override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { log += "보냄"; pc.run(id, steps, failed) } }
+    private val t = VoiceBrain(ear, pc2, { now }, mouth = mouth)
+    private fun back(st: St, msg: String? = null, choices: List<String> = emptyList(), i: Int = 0) = t.state(State(pc.runs.last().first, i, st, msg, choices))
+
+    @Test fun `먼저 보내고 말하며 말하는 동안 듣지 않고 끝나면 바로 듣는다`() {
+        t.turnOn(); val n = ear.starts; val old = ear.turn
+        ear.hear("이지스, 구글 열어서 유튜브 검색")
+        assertEquals(listOf("보냄", "말"), log); assertEquals("네, 구글을 열고 유튜브를 검색하겠습니다.", mouth.said.single()); assertEquals(mouth.said.single(), t.ui.reply)
+        assertTrue(t.ui.speaking); assertEquals(n, ear.starts, "말하는 동안에는 듣기를 시작하지 않는다")
+        ear.out.result(old, listOf("창 닫아")); assertEquals(1, pc.runs.size)
+        back(St.DONE, "했어요."); assertEquals(1, mouth.said.size, "됐으면 ✓만")
+        mouth.end(); assertFalse(t.ui.speaking); assertEquals(n + 1, ear.starts)
+        mouth.end(); assertEquals(n + 1, ear.starts, "끝났다는 소식이 두 번 와도 한 번만")
+    }
+
+    @Test fun `안 되면 까닭을 말하고 가벼운 일은 조용하다`() {
+        t.turnOn(); ear.hear("크롬 앞으로 가져와"); back(St.FAIL, "그 이름의 창을 찾지 못했어요."); assertEquals(1, mouth.said.size, "앞의 말이 끝난 뒤에")
+        mouth.end(); assertEquals("크롬 창을 찾지 못했습니다.", mouth.said.last()); mouth.end()
+        val n = mouth.said.size
+        repeat(4) { now += 1_000; ear.hear("소리 줄여"); if (t.ui.speaking) mouth.end(); back(St.DONE) }
+        assertEquals(n + 1, mouth.said.size); assertEquals("네.", mouth.said.last())
+        ear.hear("배터리 얼마나 남았어"); assertEquals(n + 1, mouth.said.size); back(St.DONE, "배터리가 80퍼센트 남았어요."); assertEquals("배터리가 80퍼센트 남았습니다.", mouth.said.last()); mouth.end()
+        // 말하는 도중에 온 실패는 끼어들지 않는다.
+        ear.hear("소리 줄여"); if (t.ui.speaking) mouth.end(); ear.out.partial(ear.turn, "유튜브"); val m = mouth.said.size; back(St.FAIL, "열지 못했어요."); assertEquals(m, mouth.said.size); assertEquals("열지 못했어요.", t.ui.note)
+    }
+
+    @Test fun `만지거나 새로 누르거나 전화가 오면 말을 그친다`() {
+        t.turnOn(); ear.hear("유튜브 열어"); val n = ear.starts
+        t.hush(); assertEquals(1, mouth.stops); assertFalse(t.ui.speaking); assertEquals(n + 1, ear.starts)
+        back(St.DONE); ear.hear("구글 열어"); back(St.DONE); t.said(listOf("네이버 열어")); assertEquals(2, mouth.stops); assertEquals("네, 네이버를 열겠습니다.", mouth.said.last()); back(St.DONE)
+        t.call(true); assertEquals(3, mouth.stops); assertFalse(t.ui.speaking); val m = mouth.said.size
+        t.said(listOf("구글 열어")); assertEquals(m, mouth.said.size, "통화 중에는 소리 내지 않는다"); assertEquals("네, 구글을 열겠습니다.", t.ui.reply); back(St.DONE)
+        t.call(false); ear.hear("유튜브 열어"); assertTrue(t.ui.speaking); t.turnOff(); assertFalse(t.ui.speaking); assertEquals(4, mouth.stops)
+        val k = ear.starts; t.turnOn(); assertEquals(k + 1, ear.starts, "끈 뒤 다시 켜면 바로 듣는다")
+    }
+
+    @Test fun `입이 먹통이어도 듣기가 돌아온다`() {
+        t.turnOn(); ear.hear("유튜브 열어"); val n = ear.starts; t.tick(); assertEquals(n, ear.starts)
+        now += 9_000; t.tick(); assertFalse(t.ui.speaking); assertEquals(n + 1, ear.starts)
+    }
+
+    @Test fun `스위치를 끄거나 목소리가 없으면 글로만 답한다`() {
+        t.turnOn(); t.speak(false); ear.hear("유튜브 열어"); assertTrue(mouth.said.isEmpty()); assertEquals("네, 유튜브를 열겠습니다.", t.ui.reply); back(St.DONE)
+        t.turnOff(); assertFalse(t.ui.speak, "꺼도 스위치는 그대로"); t.speak(true); t.turnOn()
+        mouth.ok = false; t.noVoice(true); assertEquals(VoiceBrain.NO_VOICE, t.ui.note); val n = t.ui.news; t.noVoice(true); assertEquals(n, t.ui.news, "한 번만 말한다")
+        ear.hear("구글 열어"); assertTrue(mouth.said.isEmpty()); assertEquals("네, 구글을 열겠습니다.", t.ui.reply)
+    }
+
+    @Test fun `시킬 수 없으면 하겠다고 하지 않고 까닭을 말한다`() {
+        pc.why = VoiceProblem("연결 안 됨", "연결해 주세요.", "노트북이 연결되어 있지 않습니다."); t.turnOn(); ear.hear("유튜브 열어")
+        assertEquals(listOf("노트북이 연결되어 있지 않습니다."), mouth.said); assertEquals("", t.ui.reply); assertTrue(pc.runs.isEmpty())
+    }
+
+    @Test fun `제 목소리 끝자락은 버린다`() {
+        t.turnOn(); ear.hear("유튜브 열어"); back(St.DONE); mouth.end(); ear.hear("열겠습니다"); assertEquals(1, pc.runs.size); assertEquals("네, 유튜브를 열겠습니다.", t.ui.reply)
+    }
+
+    @Test fun `대화할 머리가 없으면 부른 때만 솔직히 말한다`() {
+        t.turnOn(); ear.hear("오늘 너무 힘들었어"); assertEquals("", t.ui.reply)
+        ear.hear("이지스 오늘 너무 힘들었어"); assertEquals("아직 대화는 못 합니다.", t.ui.reply); assertTrue(mouth.said.isEmpty() && pc.runs.isEmpty())
+        ear.hear("이지스"); assertEquals("네, 말씀하세요.", mouth.said.single()); mouth.end()
+        ear.hear("이지스 피곤한데 조용한 노래 틀어 줘"); assertEquals(1, pc.runs.size); assertEquals("네, 유튜브에서 조용한 노래를 틀겠습니다.", mouth.said.last())
+    }
+
+    @Test fun `대화할 머리가 있으면 일을 먼저 하고 이어서 답한다`() {
+        val asked = ArrayList<String>(); var late: ((TalkReply?) -> Unit)? = null; var wait = false
+        t.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) { asked += text; if (wait) late = done else done(TalkReply("무리하신 것 같네요.")) } }
+        t.turnOn(); ear.hear("이지스 피곤한데 조용한 노래 틀어 줘")
+        assertEquals("보냄", log.first()); assertEquals(listOf("피곤한데"), asked); assertEquals(1, mouth.said.size); mouth.end(); assertEquals("무리하신 것 같네요.", mouth.said.last()); mouth.end(); back(St.DONE)
+        // 답한 뒤 10초 동안은 이름이 없어도 된다.
+        now += 9_000; ear.hear("맞아 좀 그랬어"); assertEquals("맞아 좀 그랬어", asked.last()); mouth.end()
+        now += 11_000; ear.hear("맞아 좀 그랬어"); assertEquals(2, asked.size)
+        // 늦게 온 옛 대답은 버린다.
+        wait = true; ear.hear("이지스 심심하다"); ear.hear("유튜브 열어"); val n = mouth.said.size; late!!(TalkReply("늦은 답")); assertEquals(n, mouth.said.size)
+    }
+
+    @Test fun `목소리는 폰에 있는 한국어가 먼저다`() {
+        val a = MouthVoice("net", "ko", true, false, 500); val b = MouthVoice("local", "ko", false, false, 300); val c = MouthVoice("gone", "ko", false, true, 500); val d = MouthVoice("en", "en", false, false, 500)
+        assertEquals(b, pickVoice(listOf(a, b, c, d))); assertEquals(a, pickVoice(listOf(a, c, d))); assertNull(pickVoice(listOf(c, d)))
     }
 
     @Test fun `인식이 거듭 안 되면 다른 길을 보이고 되면 지운다`() {

@@ -3,6 +3,7 @@ package app.linkbridge
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.ui.AppRoot
@@ -11,7 +12,8 @@ import app.linkbridge.ui.LinkBridgeTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // 앱 바탕은 늘 어둡다: 폰이 밝은 모드여도 시계·배터리·아래 막대를 밝은 색으로.
+        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT).let { enableEdgeToEdge(it, it) }
         LinkRuntime.init(this)
         if (savedInstanceState == null) handleTab(intent) // 화면을 다시 만들 때는 보던 곳을 그대로 둔다
         // 앱 아이콘으로 새로 켰을 때마다 인트로(누르면 건너뜀). 알림·바로가기로 열면 틀지 않는다.

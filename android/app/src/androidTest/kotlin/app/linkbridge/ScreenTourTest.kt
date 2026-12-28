@@ -11,6 +11,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.linkbridge.core.NavTargets
 import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.HandlePrefs
+import app.linkbridge.ui.PhoneAi
 import app.linkbridge.ui.AppNav
 import app.linkbridge.ui.DialMenuView
 import app.linkbridge.ui.RingCatalog
@@ -81,6 +82,26 @@ class ScreenTourTest {
             s.go { AppNav.requestTab = tab }
             shot("tab_$tab")
         }
+    }
+
+    /** 설정의 '폰 안의 AI': 폰 AI 부품이 없는 에뮬레이터에서 [확인]을 눌러도 죽지 않고 안 된다고 보인다. */
+    @Test fun phoneAi() = main { s ->
+        s.go { AppNav.requestTab = NavTargets.SETTINGS }
+        fun find(n: android.view.accessibility.AccessibilityNodeInfo, ok: (android.view.accessibility.AccessibilityNodeInfo) -> Boolean): android.view.accessibility.AccessibilityNodeInfo? =
+            if (ok(n)) n else (0 until n.childCount).firstNotNullOfOrNull { i -> n.getChild(i)?.let { find(it, ok) } }
+        fun root() = inst.uiAutomation.rootInActiveWindow
+        for (i in 0 until 12) {
+            if (root()?.let { hasText(it, "이 폰에 들어 있는 AI") && find(it) { n -> n.text?.toString() == "확인" } != null } == true) break
+            root()?.let { r -> find(r) { it.isScrollable } }?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            settle(700)
+        }
+        assertOnScreen("이 폰에 들어 있는 AI", "phone_ai"); shot("phone_ai_before")
+        inst.runOnMainSync { PhoneAi.check() }
+        val end = SystemClock.elapsedRealtime() + 30_000
+        while (PhoneAi.ui.busy && SystemClock.elapsedRealtime() < end) SystemClock.sleep(250)
+        settle(); shot("phone_ai_after")
+        assertTrue(!PhoneAi.ui.busy, "폰 안의 AI 확인이 끝나지 않아요")
+        assertOnScreen(PhoneAi.ui.title, "phone_ai_after")
     }
 
     @Test fun zones() = main { s ->
@@ -195,6 +216,11 @@ class ScreenTourTest {
                     rows = listOf(row("유튜브에서 '아이유' 검색", m, "열었어요."), row("1번째 누르기", VoiceUi.Mark.FAIL)), earTrouble = true, news = 1))
             }
             settle(); shot("voice_steps"); assertOnScreen("끄기", "voice_steps")
+            inst.runOnMainSync {
+                v.showForTest(VoiceUi(on = true, heard = "이지스, 구글 열어서 유튜브 검색", reply = "네, 구글을 열고 유튜브를 검색하겠습니다.", speaking = true,
+                    rows = listOf(row("구글에서 '유튜브' 검색", VoiceUi.Mark.DOING)), note = "구글에서 '유튜브' 검색", busy = true, news = 5))
+            }
+            settle(); shot("voice_reply"); assertOnScreen("네, 구글을 열고 유튜브를 검색하겠습니다.", "voice_reply")
             inst.runOnMainSync { v.showForTest(VoiceUi(on = true, heard = "로그인 눌러", choices = listOf("로그인", "네이버 아이디로 로그인", "다른 방법으로 로그인"), news = 2)) }
             settle(); shot("voice_choices"); assertOnScreen("1. 로그인", "voice_choices")
             inst.runOnMainSync { v.showForTest(VoiceUi(on = true, problem = v.NOT_LINKED, note = v.NOT_LINKED.help, news = 3)) }

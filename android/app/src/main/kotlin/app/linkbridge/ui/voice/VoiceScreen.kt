@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -57,7 +60,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -72,8 +75,8 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings) }
-                Scroll(Modifier.weight(1f)) { Examples(ui, onSay) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings); Examples(ui, onSay) }
+                Scroll(Modifier.weight(1f)) { Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings); Examples(ui, onSay, onSpeak) }
         }
     }
 }
@@ -88,12 +91,12 @@ private fun Scroll(modifier: Modifier, reset: Int = 0, content: @Composable Colu
 
 @Composable
 private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onMicSettings: () -> Unit) {
-    val listening = ui.on && ui.resting == null && ui.problem == null
+    val listening = ui.on && ui.resting == null && ui.problem == null && !ui.speaking
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Dot(listening)
         Text(
-            when { !ui.on -> "말로 조작 꺼짐"; ui.problem != null -> ui.problem.title; ui.resting != null -> "쉬는 중"; ui.busy -> "하는 중 · 듣고 있어요"; else -> "듣고 있어요" },
-            fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
+            when { !ui.on -> "말로 조작 꺼짐"; ui.problem != null -> ui.problem.title; ui.resting != null -> "쉬는 중"; ui.speaking -> "대답하는 중"; ui.busy -> "하는 중 · 듣고 있어요"; else -> "듣고 있어요" },
+            fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening || ui.speaking) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
         )
     }
     if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
@@ -111,6 +114,8 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         ui.on && ui.problem == null && ui.resting == null -> Text("바로 말하세요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
         !ui.on -> Text("[켜기]를 누르고 폰을 내려놓은 채 말하세요", fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
     }
+
+    if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
 
     for (r in ui.rows) Column {
         Text(rowText(r), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = if (r.mark == VoiceUi.Mark.DOING) FontWeight.Bold else FontWeight.Normal,
@@ -138,6 +143,21 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
 }
 
+/** '소리로 대답' 스위치. 줄 전체를 눌러도 된다. */
+@Composable
+private fun SpeakSwitch(ui: VoiceUi, onSpeak: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = ui.speak, role = Role.Switch, onValueChange = onSpeak),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("소리로 대답", fontSize = 20.sp, lineHeight = 28.sp)
+            if (ui.noVoice && ui.speak) Text(VoiceBrain.NO_VOICE + " 폰 설정의 '글자 읽어주기(TTS)'에서 한국어를 받을 수 있어요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
+        }
+        Switch(checked = ui.speak, onCheckedChange = null)
+    }
+}
+
 @Composable
 private fun Dot(on: Boolean) {
     if (!on) { Box(Modifier.size(22.dp).background(LB.LineStrong, CircleShape)); return }
@@ -155,7 +175,8 @@ private fun Chips(items: List<String>, onSay: (String) -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit) {
+private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit, onSpeak: (Boolean) -> Unit) {
+    SpeakSwitch(ui, onSpeak)
     Text("이렇게 말해 보세요", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp).semantics { heading() })
     Text("테두리가 있는 말은 눌러도 바로 해요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
     val (top, rest) = remember(ui.examples) { VoiceIntent.exampleLayout(ui.examples) }
@@ -175,6 +196,7 @@ private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit) {
 private val READ_ONLY = setOf("노트북 꺼", "노트북 절전 모드", "화면 잠가", "말로 조작 꺼")
 
 private const val HELP = "• 다시 묻지 않고 바로 해요. 잘못했으면 “되돌려”나 “닫은 탭 다시 열어”라고 하세요. 노트북 끄기는 10초 안에 “취소”라고 하면 멈춰요.\n" +
+    "• 앞에 “이지스”를 붙여도 되고 안 붙여도 돼요. 대답하는 동안에는 듣지 않아요. 화면을 누르면 대답을 그쳐요.\n" +
     "• 이 화면을 나가도 앱 안에서는 계속 들어요. 앱에서 나가면 마이크를 놓고, 돌아오면 이어 들어요.\n" +
     "• 켜져 있는 동안에는 폰을 눕혀도 핸드폰 마우스로 바뀌지 않아요.\n" +
     "• 10분 동안 시킨 말이 없으면 저절로 꺼져요.\n" +

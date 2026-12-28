@@ -88,6 +88,9 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         rec = null
     }
 
+    /** 우리가 말하기 바로 앞: '띵' 소리를 줄이느라 꺼 둔 소리를 곧바로 되돌린다. */
+    fun unhush() = hush.end()
+
     private fun granted() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun open(turn: Int, out: VoiceEar.Out) {

@@ -22,6 +22,12 @@ data class VoiceContext(
     val playFirst: Boolean = true,
     val last: List<VoiceStep> = emptyList(),
     val light: Boolean = false,
+    /** 1분 안에 마지막으로 시킨 일(받아쓴 글은 뺀다). */
+    val prev: List<VoiceStep> = emptyList(),
+    /** 되풀이하면 안 되는 까닭. */
+    val noAgain: String? = null,
+    /** 방금 "무엇을 할까요?"라고 물었다. */
+    val asked: Boolean = false,
 )
 
 sealed class VoiceResult {
@@ -91,18 +97,25 @@ object VoiceIntent {
 
     private fun one(raw: String, ctx: VoiceContext): VoiceResult {
         val question = raw.trimEnd().endsWith("?")
+        // 띄어쓰기 없이 끝없이 이어진 글은 말이 아니다(풀려고 하면 오래 걸린다).
+        if (raw.split(" ").any { it.length > MAX_WORD }) return VoiceResult.Ignore(raw)
         val words = clean(raw)
         if (words.isEmpty()) return VoiceResult.Ignore(raw)
         val q = words.joinToString("").lowercase()
+        whole(words)?.let { return if (it) VoiceResult.Cancel(raw) else VoiceResult.StopListening(raw) }
         if (hit(STOP_LISTEN, q)) return VoiceResult.StopListening(raw)
         if (hit(CANCEL, q) || ctx.busy && hit(HALT, q)) return VoiceResult.Cancel(raw)
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
-        if (hit(AGAIN, q)) return if (ctx.last.isEmpty()) VoiceResult.Unknown(raw, emptyList(), "다시 할 일이 없어요. 시킬 말을 해 주세요.") else done(ctx.last, raw)
-        if (!refuses(raw)) cannot(q)?.let { (what, tips) -> return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
-        val short = if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question) else null
+        if (VoicePoint.colored(q)) return VoiceResult.Unknown(raw, emptyList(), VoicePoint.COLOR)
+        VoicePoint.read(q, raw, ctx, ctx.front?.let { isBrowser(it) })?.let { return it }
+        if (hit(AGAIN, q) || VoicePoint.wantsAgain(q)) return if (ctx.last.isEmpty()) VoiceResult.Unknown(raw, emptyList(), ctx.noAgain ?: "다시 할 일이 없어요. 시킬 말을 해 주세요.") else done(ctx.last, raw)
+        if (!refuses(raw)) (cannot(q) ?: cannot(VoiceTidy.plain(words.joinToString(" ")).replace(" ", "")) ?: VoiceTidy.loose(words.joinToString(" ")).firstNotNullOfOrNull { cannot(it.replace(" ", "")) })?.let { (what, tips) -> return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
+        val short = if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question)?.let { unstuck(words, it, ctx, question) } ?: repaired(words, raw, ctx, question) else null
         // "지금 가고 있어요 써 줘": 받아쓸 글의 첫머리는 군말처럼 보여도 떼지 않는다.
         val read = if (short?.first()?.op == VoiceOp.TYPE) clean(raw, whole = true).let { w -> if (w.size in words.size + 1..MAX_WORDS) seq(w, 0, emptyList(), ctx, question)?.takeIf { it.first().op == VoiceOp.TYPE } else null } ?: short else short
         val steps = read?.let { saveFirst(it) ?: return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.") }
+        if (steps != null && steps.any { it.op in NAMED && (DANGLING.containsMatchIn(it.s ?: "") || VoiceWords.known(it.s ?: "") == null && VoiceGist.leftover(it.s ?: "")) } || steps != null && steps.any { it.op == VoiceOp.CLICK || heavy(it) } && has("주십시오[.!]*$", raw.trim())) return VoiceResult.Unknown(raw, suggest(words, q))
+        if (steps != null && (TELLS.containsMatchIn(raw.trim()) || !ctx.asked && hit("두번눌러.{0,3}", q))) return VoiceResult.Ignore(raw)
         if (steps != null && ctx.light && steps.any(::heavy)) return VoiceResult.Ignore(raw)
         // "노트북 끄고 …" 하다 말이 끊긴 것: 되돌리기 어려운 일은 끝맺은 말일 때만 한다.
         if (steps != null && steps.last().op in HEAVY && tail(q)?.second?.kind == Kind.LINK) return VoiceResult.Unknown(raw, suggest(words, q))
@@ -112,6 +125,50 @@ object VoiceIntent {
         if (closesWhat(q)) return VoiceResult.Unknown(raw, listOf("탭 닫아", "창 닫아"), "무엇을 닫을지 몰라서 안 했어요. “탭 닫아”나 “창 닫아”라고 말해 주세요.")
         if (!commandish(q, words)) return VoiceResult.Ignore(raw)
         return VoiceResult.Unknown(raw, suggest(words, q))
+    }
+
+    /** "하는 거 취소해"·"듣기 좀 꺼": 멈추라는 말(true)과 그만 들으라는 말(false). 말끝과 군말이 달라도 알아듣는다. */
+    private fun whole(words: List<String>): Boolean? {
+        if (words.size > 9) return null
+        if (hit("(?:방금|아까|지금)?(?:그거|이거|끄는거|종료하는거|재시작하는거|하는거|.{1,6}는거)?하지(?:마|말고|말고그냥|마그냥)취소.{0,6}", words.joinToString(""))) return true
+        if (hit("(?:이제)?(?:나|내가|제가)?(?:하는)?말(?:은)?(?:이제)?그만들어.{0,3}|(?:이제)?(?:그만들어도돼|내말그만들어).?", words.joinToString(""))) return false
+        for (x in listOf(words.joinToString(" ")) + VoiceTidy.loose(words.joinToString(" "))) {
+            val q = x.replace(" ", "").lowercase()
+            val (k, f) = tail(q) ?: (q.length to null)
+            val b = q.substring(0, k).removeSuffix("좀").removeSuffix("한번")
+            if (f == null || f.v == V.DO) {
+                if (hit("(?:아니)?(?:지금|방금|아까)?(?:하는거|하던거|한거|시킨거|말한거|시킨일|하라고한거|하고있는거|$DEV?(?:끄는거|끄기|종료하는거|종료|재시작|재시작하는거|재부팅|재부팅하는거|다시시작|다시시작하는거|꺼지는거|켜는거|다시켜는거)|종료예약|예약종료|예약|명령|전부|다)?(?:를|을)?취소", b)) return true
+                if (hit("$HEARING(?:을|를|은)?(?:중지|종료|정지|그만|중단|끝)", b)) return false
+            } else if (f.v in setOf(V.OFF, V.STOP, V.CLOSE, V.END) && hit("$HEARING(?:을|를|은|는)?(?:그만|이제)?", b)) return false
+        }
+        return null
+    }
+    private const val HEARING = "(?:말로조작|말로하기|음성명령|음성인식|음성조작|음성|듣기|듣는거|말듣는거|듣기모드|마이크)"
+
+    /** 붙여 적힌 말("구글들어가서서울날씨검색")은 통째로 찾을 말이 되기 쉽다. 띄어 보니 아는 곳이 더 드러나면 그쪽을 쓴다. */
+    private fun unstuck(words: List<String>, s: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep> {
+        // "엔타 눌러"·"자먹 켜": 이름이 아니라 잘못 적힌 "엔터"·"자막"이다.
+        if (s.any { (it.op == VoiceOp.OPEN || it.op == VoiceOp.WIN_GO || it.op == VoiceOp.CLICK) && VoiceWords.known(it.s ?: "") == null })
+            VoiceTidy.fuzzy(words.joinToString(" "), only = true)?.let { t -> seq(clean(t), 0, emptyList(), ctx, question)?.let { y -> if (y.none(::heavy) && y.none { it.op in FREE }) return y } }
+        if (s.none { it.op in FREE } || words.none { it.length >= 5 }) return s
+        fun one(t: VoiceStep): Int = when (t.op) { VoiceOp.SEARCH_ON -> 3; VoiceOp.OPEN, VoiceOp.WIN_GO -> if (VoiceWords.known(t.s ?: "") != null) 2 else -1; VoiceOp.CLICK -> 0; else -> 1 }
+        val t = VoiceTidy.spaced(words.joinToString(" ")) ?: return s
+        val y = seq(clean(t), 0, emptyList(), ctx, question) ?: return s
+        // 찾을 말·쓸 글 속에 "유튜브가서…", "답장좀누르고…"가 붙은 채 들어 있으면 잘못 나눈 것이다.
+        fun stuck(l: List<VoiceStep>) = l.count { it.op in FREE && (it.s ?: "").split(" ", "\n").any { x -> x.length >= 6 && VoiceTidy.glued(x) } }
+        if (y.none(::heavy) && stuck(y) < stuck(s)) return y
+        return if (y.none(::heavy) && y.sumOf(::one) > s.sumOf(::one)) y else s
+    }
+
+    /** 그대로는 못 알아들은 말을 고쳐 읽는다(말끝 "죠"→"줘", 붙여 적힌 말 띄우기). 짐작이 섞이므로 되돌리기 어려운 일은 하지 않는다. */
+    private fun repaired(words: List<String>, raw: String, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
+        if (refuses(words.joinToString(" "))) return null
+        VoiceTidy.spaced(words.joinToString(" "))?.let { t -> seq(clean(t), 0, emptyList(), ctx, question)?.let { return it } }
+        for (t in VoiceTidy.repairs(words.joinToString(" "))) {
+            val s = seq(clean(t), 0, emptyList(), ctx, question) ?: continue
+            return s.takeIf { it.none(::heavy) }
+        }
+        return null
     }
 
     private fun done(all: List<VoiceStep>, raw: String): VoiceResult.Do {
@@ -155,12 +212,32 @@ object VoiceIntent {
         Triple(Regex("(?:이탭|지금탭|이거)?(?:빼고|말고)?(?:다른|나머지|다른모든)탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|몽땅)?(?:닫아|닫기|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "다른 탭만 닫기", listOf("탭 닫아", "다음 탭")),
         Triple(Regex("(?:(?:지금|열린|열려있는|켜진)*창(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅)|(?:모든|전체)(?:창|프로그램|앱)(?:들)?(?:을|를)?(?:다|전부|모두)?|(?:프로그램|앱)(?:들)?(?:을|를)?(?:모두|다|전부|싹))(?:닫아|닫기|꺼|종료해|종료|끝내)(?:줘|주세요|줄래|봐|버려)?"), "창 모두 닫기(저장 안 한 것이 사라질 수 있어요)", listOf("창 닫아", "모든 창 최소화")),
     )
-    private fun cannot(q: String): Pair<String, List<String>>? = CANNOT.firstOrNull { it.first.matches(q) }?.let { it.second to it.third }
+    /** 이름이 아니라 노트북에 아직 없는 일들. 비슷한 다른 일(이름으로 열기·누르기)로 바꿔 하지 않는다. */
+    private val NOT_YET: List<Pair<Regex, String>> = listOf(
+        Regex(".*[0-9영일이삼사오육칠팔구십백한두세네몇]+(?:초|분|시간)(?:반)?(?:뒤|후|있다|이따|지나)(?:에|가|서)?.*(?:꺼|끄기|종료|재시작|재부팅|절전|잠가|잠금|재워|알려|알람|깨워).{0,6}") to "시간을 맞춰 두고 하기",
+        Regex(".*(?:[가-힣]어로|[가-힣]어)번역(?:해|해줘|해주세요|좀)?") to "번역하기",
+        Regex(".+강제(?:로)?(?:종료|닫|꺼).*") to "강제로 끝내기",
+        Regex(".+관리자(?:권한(?:으로|로)?|으로|로)(?:실행|열|켜|띄).*") to "관리자 권한으로 열기",
+        Regex("[0-9일이삼사오육칠팔구](?:번|번째)?(?:데스크톱|데스크탑|바탕화면).{0,8}|(?:데스크톱|데스크탑)[0-9]번?.{0,8}|(?:다크|라이트|어두운|밝은|비행기|집중|성능|고성능|균형|게임|태블릿)모드(?:로|를|좀)?(?:켜|꺼|바꿔|변경|전환|해|해제|실행).{0,4}|(?:핫스팟|방해금지|방해금지모드|야간조명|블루라이트필터|배터리세이버|배터리절약|절전모드설정|셔플|반복재생|자동스크롤|화면보호기|자동회전)(?:를|을|좀)?(?:켜|꺼|실행|시작|멈춰|끝|중지|해제).{0,4}|(?:와이파이|블루투스|무선랜|인터넷연결)(?:를|을|좀)?(?:꺼|끄|끊).{0,4}|(?:화면만|모니터|디스플레이)(?:를|을|좀)?(?:꺼|끄).{0,4}") to "그 설정 바꾸기",
+        Regex("(?:화면)?녹화(?:를|좀)?(?:시작|해|중지|멈춰|끝|꺼|켜|종료).{0,4}") to "화면 녹화",
+        Regex("바이러스검사.*|(?:휴지통|클립보드|캐시|임시파일)(?:을|를)?(?:비워|비우|지워|정리).{0,4}") to "청소하기",
+        Regex("마우스(?:를|가로)?[0-9]+.*|마우스.*[0-9]+(?:열|행|픽셀|칸).*|마우스(?:를)?(?:위|아래|왼쪽|오른쪽)(?:으로|로)[0-9]*(?:옮겨|움직여|이동해)?.{0,3}") to "마우스를 자리로 옮기기",
+        Regex("[0-9]+(?:번째|번)?(?:줄|페이지|쪽|행)(?:으로|로)(?:가|이동).{0,4}") to "몇 쪽·몇 줄로 가기",
+        Regex("(?:깃|git|도커|docker|얀|yarn|엔피엠|npm|피엔피엠|피아이피|pip|파이썬|노드|카고|브루|쿠버네티스|엘에스|테라폼|그레이들|메이븐)(?:정보|상태|버전|설치|피에스|풀|푸시|커밋|로그|목록|빌드|시작|테스트|업데이트|스테이터스|브랜치|이미지|컴포즈업|런|인스톨|애드|클론|체크아웃|머지|스태시|디프|패치|개발서버).*") to "터미널 명령 실행하기",
+        Regex("(?:(?:컨트롤|알트|시프트|쉬프트|윈도우|컨트롤키)(?:플러스|키)?)+(?!탭|에프포|에프4|f4|디|엘|씨|시|브이|엑스|제트|젯|지|와이|에이|에스|피|비|티|더블유|더블류|알|[cvxzyaspbtwrdl]).{1,6}(?:키)?(?:눌러|누르기|쳐|키).{0,3}|(?:에프|f)(?!5|11|오|파이브|십일(?!이)|일일)(?:[0-9]{1,2}|일|이|삼|사|육|칠|팔|구|십|십일|십이)(?:키|번)?(?:을|를)?(?:눌러|누르기)?.{0,3}") to "그 단축키 누르기",
+        Regex("(?:지금|현재)?(?:씨피유|cpu|램|메모리|디스크|그래픽카드|지피유|gpu)(?:사용량|온도|용량|상태|점유율|남은공간)?(?:를|을|이|가|은|는|좀)?(?:알려|보여|얼마|몇).*") to "그 정보 알려 주기",
+    )
+    /** 노트북에 "처음부터 다시"는 없다. */
+    private val FROM_START = Regex("(?:노래|음악|영상|동영상|유튜브)?(?:을|를)?처음(?:부터|으로)(?:다시)?(?:틀어|재생|켜|돌려|보여|시작).{0,5}")
+    private fun cannot(q: String): Pair<String, List<String>>? = known(q) ?: (if (FROM_START.matches(q)) "영상 처음부터 다시 틀기" to listOf("뒤로 감아") else null) ?: NOT_YET.takeIf { !has("검색|찾아|라고|알아봐|틀어|들려|써|입력|적어|타자|재생해", q) }?.firstOrNull { it.first.matches(q) }?.let { it.second to emptyList() }
+    private fun known(q0: String): Pair<String, List<String>>? = listOf(q0, q0.replace("좀", "").replace(ENDING, "$1")).firstNotNullOfOrNull { q -> CANNOT.firstOrNull { it.first.matches(q) } }?.let { it.second to it.third }
+
+    private val ENDING = Regex("(닫아|꺼|종료해|끝내)(?:줄|주|줬|봐|버)[가-힣]*$")
 
     /** 닫으라는데 무엇인지 말하지 않았다(맨 앞에 무엇이 있는지도 모를 때 온다). */
     private fun closesWhat(q: String): Boolean {
         val (k, f) = tail(q) ?: return false
-        return f.v == V.CLOSE && hit("(?:.+(?:고|서|다음|다음에|뒤에))?(?:이거|이것|여기)?(?:좀|를|을|바로|빨리)*", q.substring(0, k))
+        return (f.v == V.CLOSE || f.v == V.OFF && q.startsWith("이거")) && hit("(?:.+(?:고|서|다음|다음에|뒤에))?(?:이거|이것|여기)?(?:좀|를|을|바로|빨리)*", q.substring(0, k))
     }
 
     private const val AGAIN = "(?:방금거|방금한거|아까거|같은거|똑같이|그거|이거)?(?:를|을)?(?:한번더|한번만더|다시한번|다시한번더|또한번|한번더다시)(?:해|해줘|해주세요|해봐|해줄래|부탁해|만|요)?|(?:방금거|방금한거|아까거|같은거)(?:를|을)?(?:또|다시)(?:해|해줘|해주세요|해봐)|똑같이(?:또|다시)?(?:해|해줘|해주세요|해봐)|또해줘"
@@ -175,27 +252,48 @@ object VoiceIntent {
 
     // ── 다듬기 ──
 
-    private val FILLER_HEAD = setOf("아", "어", "음", "흠", "자", "야", "저기", "저기요", "이제", "그럼", "그러면", "좀", "빨리", "얼른", "일단", "먼저", "우선", "바로", "혹시", "그냥", "네", "응", "그래", "오케이", "노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로", "지금", "있잖아", "미안한데", "그리고", "그다음에", "그다음", "다음에는")
+    private val FILLER_HEAD = setOf("아", "어", "음", "흠", "자", "야", "저기", "저기요", "이제", "그럼", "그러면", "좀", "빨리", "얼른", "일단", "먼저", "우선", "바로", "혹시", "그냥", "네", "응", "그래", "오케이", "노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로", "지금", "있잖아", "미안한데", "그리고", "아니", "있지", "오키", "그니까", "그러니까", "이제는", "얘", "맞다", "잠깐만", "잠깐", "잠시만", "죄송한데", "미안하지만", "죄송하지만", "부탁인데", "여기서", "이번에는", "이번엔", "이번에", "가능하면", "괜찮으면", "되면", "에이", "아이고", "어디", "보자", "좋아", "좋았어", "자자", "뭐냐", "뭐더라", "뭐지", "여보세요", "헤이", "컴퓨터야", "노트북아", "그거", "하나만", "빨랑", "후딱", "어서", "당장", "제발", "참", "글쎄", "거시기", "에", "가만", "저기요", "컴터야", "오케이", "옳지", "됐고", "그건", "근데", "그런데", "그다음에", "그다음", "다음에는")
+    /** 뒤에 할 일이 따로 있을 때만 군말인 것: "그거 눌러", "컴퓨터 꺼"에서는 군말이 아니다. */
+    private val LEAN = setOf("그거", "하나만", "여기서", "보자", "어디", "좋아", "참", "이번에", "맞다", "잠깐", "그건")
     /** 받아쓸 글에서도 떼는 부름말. */
-    private val ADDRESS = setOf("노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로")
-    private val FILLER_TAIL = setOf("좀", "빨리", "얼른", "지금", "당장", "바로", "제발", "응", "요", "어", "알겠지", "알았지", "오케이", "그냥", "쫌")
+    private val ADDRESS = setOf("음", "어", "흠", "저기", "저기요", "있잖아", "오케이", "일단", "그러니까", "여보세요", "헤이", "컴퓨터야", "노트북아", "노트북에서", "컴퓨터에서", "노트북에", "컴퓨터에", "노트북으로", "컴퓨터로")
+    private val FILLER_TAIL = setOf("좀", "빨리", "얼른", "지금", "당장", "바로", "제발", "응", "요", "어", "알겠지", "알았지", "오케이", "그냥", "쫌", "고마워", "고마워요", "고맙다", "감사합니다", "감사해요", "감사", "땡큐", "부탁이야", "부탁이에요", "알았어", "알겠어", "플리즈", "어서", "이제", "후딱", "빨랑", "그럼", "응응", "됐지", "오키")
 
     /** 자주 잘못 받아 적히는 꼴을 바로잡고, 문장부호를 떼고, 앞뒤 군말을 뗀 낱말들. */
     private fun clean(raw: String, whole: Boolean = false): List<String> {
         var t = raw.trim().replace(rx("[\"'“”‘’…~!?]+"), " ").replace(rx("[.,](?=\\s|$)"), " ")
         for ((a, b) in TYPO) t = t.replace(a, b)
         var w = t.split(rx("\\s+")).filter { it.isNotEmpty() }
-        while (w.size > 1 && w[0] in (if (whole) ADDRESS else FILLER_HEAD) && !w[1].startsWith("감") && !(w[0] == "네" && has("^(?:번|개|칸|시)", w[1]))) w = w.drop(1)
+        if (!whole) w = VoiceTidy.unglue(VoiceTidy.unstick(w))
+        // "켜 줘 부탁해"의 부탁해. "검색 부탁해"는 시키는 말이다.
+        while (w.size > 2 && hit("부탁(?:해|해요|드려요|드립니다|할게)?", w.last()) && has("(?:줘|줘요|주세요|봐|줄래)$", w[w.size - 2])) w = w.dropLast(1)
+        val wait = rx("^(?:\\S{1,2} )?가만(?: ?있어)? ?(?:봐|보자|있자)[ ,]+(?=\\S)")
+        w.joinToString(" ").let { x -> wait.find(x)?.let { m -> w = x.substring(m.range.last + 1).split(" ") } }
+        fun filler(x: String) = x in FILLER_HEAD && (x !in LEAN || w.size > 2 && tail(w[1])?.first != 0)
+        while (w.size > 1 && ((if (whole) w[0] in ADDRESS else filler(w[0])) && !w[1].startsWith("감") && !(w[0] == "바로" && has("^가기", w[1])) && !(w[0] == "여기서" && has("찾아|찾기|찾고|검색", w.joinToString(""))) && !(w[0] == "지금" && has("^(?:뜨는|나오는|인기|유행|핫한|잘나가는|상영|방송|방영|몇|뭐|무슨|어떤)", w[1])) && !(w[0] == "네" && has("^(?:번|개|칸|시)", w[1])) || !whole && (w[0] == "그" || w[0] == "저") && !VoiceTidy.pointing(w[1]) && !hit("(?:버튼|단추|아이콘|링크|글|영상|메뉴|칸|그림|게시물|게시글|기사|썸네일)(?:을|를)?", w[1]))) w = w.drop(1).let { if (whole) it else VoiceTidy.unstick(it) }
+        // "좀 이따 말고 지금 …"
+        if (!whole) rx("^(?:좀 )?(?:이따가?|나중에) 말고 (?:지금 |바로 |당장 )*(?=\\S)").find(w.joinToString(" "))?.let { m -> w = w.joinToString(" ").substring(m.range.last + 1).split(" ") }
+        // "크롬 말고 엣지 열어", "이번 곡 말고 다음 거": 앞의 것은 버린다. "열지 말고"는 다르다.
+        if (!whole) rx("^(?:\\S+ ){0,2}\\S*?[^지\\s] ?말고 (?=\\S+ \\S)").find(w.joinToString(" "))?.let { m -> if (!has("지 ?말고|좀 ?말고", m.value)) w = w.joinToString(" ").substring(m.range.last + 1).split(" ") }
         while (w.size > 1 && w.last() in FILLER_TAIL) w = w.dropLast(1)
+        if (!whole && quoted(w.joinToString(" ")) == null) w = VoiceGist.of(w.joinToString(" ")).split(" ")
         return w
     }
 
     private val TYPO: List<Pair<Regex, String>> = listOf(
-        Regex("(?i)you ?tube") to "유튜브", Regex("유투브|유트브|유튜부|유튭(?!브)|유투부") to "유튜브", Regex("(^|\\s)(새 ?|다음 ?|이전 ?|옆 ?|앞 ?)?(텝|태브|탭브|테브)(?=\\s|$|을|를|으로)") to "$1$2탭",
+        Regex("(?<=라고) (?:(?:좀|하나|한 줄|한줄|한번|짧게) )+(?=써|적|쳐|입력|타이핑)") to " ", Regex("뒤로 과(?= )") to "뒤로 가", Regex("구롬(?= )") to "크롬",
+        Regex("뒤러(?= ?가)") to "뒤로", Regex("나춰|낫춰") to "낮춰", Regex("즐여") to "줄여", Regex("[먐멈]처|먐춰") to "멈춰", Regex("볼름|볼룜|볼름") to "볼륨", Regex("스크로(?= )") to "스크롤", Regex("붙어 ?넣기|붙여 ?넣키") to "붙여넣기", Regex("붙여 ?너어") to "붙여넣어",
+        Regex("스크린 ?샤(?=\\s|$)") to "스크린샷", Regex("검색 ?(?:케|캐|헤) ?(?=줘|주)") to "검색해 ", Regex("(?<=해|어|아|려|여|켜|꺼) ?조$") to " 줘", Regex("(크롬|유튜브|네이버|메모장)으(?=\\s|$)") to "$1", Regex("(텝|탭|창) 다자(?= |$)") to "탭 닫아", Regex("(?<=뒤로 가|앞으로 가)죠$") to " 줘",
+        Regex("(?:그롬|크럼|크론|크름)(?= ?(?:창|탭|브라우저|시크릿|을|으로|에서|다른|최소|최대|닫|열|켜|꺼|띄))") to "크롬", Regex("크릭|클맄") to "클릭", Regex("홈패이지|홈폐이지") to "홈페이지", Regex("음소꺼") to "음소거",
+        Regex("놀러(?= ?(?:줘|주|줄|봐|저|죠))") to "눌러", Regex("네려(?=$|\\s|줘|주|줄|봐)") to "내려", Regex("여러(?= ?(?:줘|주|줄|봐|줬))") to "열어", Regex("(?<=^|\\s)껴(?= ?(?:줘|주|줄|자|봐|놔))") to "켜",
+        Regex("(?<=[가-힣]) ?(?:저|죠|조)라(?=$|\\s)") to " 줘라", Regex("(?<=(?:러|려|아|어|해|여|켜|꺼|와|워|가)) (?:저|죠|조)(?= 그리고)") to " 줘",
+        Regex("(?<=새로운 |빈 |새 |첫 |번째 |마지막 )탑(?=$|\\s|을|으로)") to "탭", Regex("(?<=^|\\s)탑(?= ?(?:닫|하나|두 |세 |을|으로|좀|꺼|없애))") to "탭",
+        Regex("여러서(?=\\s|$)") to "열어서", Regex("(^|\\s)껴(서|고)(?=\\s|$)") to "$1켜$2", Regex("(닫았던|닫은|지금|이|새|다음|이전|옆|모든|보던|보는|있는) ?(?:탑|텝|태브|탭브)(?=\\s|$|을|으로)") to "$1 탭",
+        Regex("(?i)you ?tube(?!\\.)") to "유튜브", Regex("유투브|유트브|유튜부|유튭(?!브)|유투부") to "유튜브", Regex("(^|\\s)(새 ?|다음 ?|이전 ?|옆 ?|앞 ?)?(텝|태브|탭브|테브)(?=\\s|$|을|를|으로)") to "$1$2탭",
         Regex("여러 ?(줘|주세요|줄래)") to "열어 $1", Regex("탭 ?(달아|다다|다아)(?=\\s|$)") to "탭 닫아", Regex("창 ?(달아|다다|다아)(?=\\s|$)") to "창 닫아",
         Regex("새로 ?고침|세로 ?고침|새로 ?고치기") to "새로고침", Regex("전채 ?화면|전체 ?하면") to "전체 화면", Regex("캡쳐|켑처|캡쳐") to "캡처", Regex("스크린 ?샷|스크린 ?샵") to "스크린샷",
-        Regex("번째 ?(?:꺼|껄|걸|께)(?=\\s|$|를|로)") to "번째 거", Regex("(번|째) 꺼(?=\\s|$|를|로)") to "$1 거", Regex("볼륨|볼룸|보륨") to "볼륨", Regex("컨트럴|콘트롤") to "컨트롤", Regex("줘용|줘여") to "줘",
-        Regex("검섹|검색 ?헤") to "검색해",
+        Regex("번째 ?(?:꺼|껄|걸|께)(?=\\s|$|를|로)") to "번째 거", Regex("(째|[0-9]번|첫번|[일이삼사오]번) 꺼(?=\\s|$|를|로)(?! ?(?:줘|주))") to "$1 거", Regex("볼륨|볼룸|보륨") to "볼륨", Regex("컨트럴|콘트롤") to "컨트롤", Regex("줘용|줘여") to "줘",
+        Regex("검섹") to "검색", Regex("검색 ?헤") to "검색해",
     )
 
     /** 띄어쓰기를 뺀 글자 [k]개까지의 원래 글. */
@@ -208,7 +306,7 @@ object VoiceIntent {
     // ── 이어 말하기 ──
 
     private val CONJ = setOf("그리고", "그다음", "그다음에", "그런다음", "그런다음에", "그러고", "그러고나서", "그리고나서", "그담에", "이어서", "그다음엔", "그리고는", "또")
-    private val NOT_LINK = Regex("^(싶|있|없|계시|말고|나니|난|보니|봤|왔|갔|했|나왔|줘|주세요|줄래|줄 |주고|주라|주시|주실|주겠|줬)")
+    private val NOT_LINK = Regex("^(싶|놓은|놓|둔 |둔$|논 |있|없|계시|말고|나니|난|보니|봤|왔|갔|했|나왔|줘|주세요|줄래|줄 |주고|주라|주시|주실|주겠|줬)")
 
     /** 낱말 [i]부터 끝까지를 단계로. 다 안 풀리면 null. */
     private fun seq(w: List<String>, i: Int, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
@@ -219,7 +317,7 @@ object VoiceIntent {
         val said = quoted(whole)
         if (said != null && prev.isEmpty()) {
             val inner = seq(clean(said), 0, emptyList(), ctx.copy(front = ctx.front ?: "메모장"), false)
-            if (inner != null && inner.first().op !in OPENERS) return listOf(VoiceStep(VoiceOp.TYPE, said))
+            if (inner != null && inner.first().op !in OPENERS && !(inner.size > 1 && inner.first().op == VoiceOp.MOUSE)) return listOf(VoiceStep(VoiceOp.TYPE, said))
         }
         for (e in 1 until rest.size) {
             var end = e
@@ -237,15 +335,26 @@ object VoiceIntent {
             val link = linked || form?.second?.kind == Kind.LINK
             val bare = !link && form != null && form.first > 0
             if (!link && !bare) { newTabThen(seg, w[next])?.let { n -> seq(w, next, prev + n, ctx, question)?.let { return it } }; continue }
+            // "열고 나서 음 그 …": 앞 명령을 끝맺은 뒤의 군말은 뒤 이름이나 글에 붙이지 않는다.
+            if (sq.endsWith("고") && next + 1 < w.size) when {
+                w[next] in setOf("나서", "나서는", "나서도", "나면", "나니까") -> { next++; linked = true }
+                w[next] == "난" && hit("(?:다음|뒤|후|담)(?:에|에는|엔)?", w[next + 1]) && next + 2 < w.size -> { next += 2; linked = true }
+            }
+            while (next + 1 < w.size && (w[next] in VoiceTidy.HUM || w[next] in CONJ || w[next] in setOf("저기", "이제", "바로", "얼른", "빨리", "일단", "지금", "곧바로", "좀") && quoted(w.subList(next, w.size).joinToString(" ")) == null || (w[next] == "그" || w[next] == "저") && !VoiceTidy.pointing(w[next + 1]))) next++
+            if (next + 1 < w.size && w[next] in setOf("거기서", "거기에서", "거기에다", "거기에다가", "여기서")) next++
             if (NOT_LINK.containsMatchIn(w[next])) continue
             val a = clause(seg.joinToString(" "), prev, ctx, false) ?: continue
+            // "검색해서 보여 줘"의 보여 줘는 검색 결과를 말한다.
+            if (a.last().op in SEARCHES && hit("(?:결과)?(?:를|좀)?(?:보여|알려|띄워)(?:줘|줘요|줘봐|주세요|줄래|봐|주라)?", w.subList(next, w.size).joinToString(""))) return a
             val b = seq(w, next, a, ctx, question) ?: continue
             val mine = a.drop(if (merged(prev, a)) prev.size - 1 else prev.size)
             val tail = b.drop(a.size - (if (b.size < a.size || b.subList(0, a.size) != a) 1 else 0))
             if (bare && !linked) {
                 // "소리 줄여 전체 화면"처럼 잇는 말이 없으면 자유로운 글이 없을 때만, 또는 아는 것을 연 뒤에만 나눈다.
                 val opened = mine.firstOrNull()?.let { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "") != null } == true
-                if (!opened && (mine + tail).any { it.op in FREE }) continue
+                // "… 줘"로 분명히 끝맺었으면 뒤에는 찾을 말이 와도 된다.
+                val ended = has("(?:줘|주세요|줄래|줘요)$", sq) && mine.none { it.op in FREE }
+                if (!opened && !ended && (mine + tail).any { it.op in FREE }) continue
             }
             // "문 열고 나갔다라고 써": 모르는 것을 '열고'는 받아쓸 글로 본다.
             if (said != null && sq.endsWith("고") && mine.any { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "") == null }) continue
@@ -263,8 +372,8 @@ object VoiceIntent {
      */
     private fun orders(seg: String, s: List<VoiceStep>, ctx: VoiceContext, prev: List<VoiceStep>): Boolean {
         val q = seg.replace(" ", "").lowercase()
-        if (has("(?<!주)세요$|시오$|니다$|자$|끝내[가-힣]*$", q)) return false
-        if (q.endsWith("종료") && s.any { it.op == VoiceOp.WIN_CLOSE }) return false // "프로그램 종료"는 안내 글이나 방송에도 나온다
+        if (has("(?<!주)세요$|(?<!주십|주)시오$|(?<!겠습)니다$|자$", q) || has("끝내[가-힣]*$", q) && !(has("끝내(?:줘|줘요|주세요|줄래)$", q) && s.any { it.op == VoiceOp.WIN_CLOSE && it.s != null && VoiceWords.known(it.s)?.type == Type.APP }) || VoiceWords.soft(q)) return false
+        if (q.endsWith("종료") && s.any { it.op == VoiceOp.WIN_CLOSE && it.s == null }) return false // "프로그램 종료"는 안내 글이나 방송에도 나온다
         if (has("(?:종료|닫기)$", q) && s.any { it.op == VoiceOp.TAB_CLOSE_ALL }) return false
         val x = s.firstOrNull { it.op == VoiceOp.WIN_CLOSE && it.s != null }?.s ?: return true
         val k = VoiceWords.key(x)
@@ -277,15 +386,16 @@ object VoiceIntent {
 
     /** "새 탭에 네이버 열어"의 앞부분. */
     private fun newTabThen(seg: List<String>, next: String): VoiceStep? =
-        if (next.lowercase() !in VoiceWords.forms && !hit("(?:${VoiceWords.NATIVE_RE}|\\d+)(?:개|번)?|만들.*|추가.*", next) && hit("새(?:로운)?탭(?:에|에서|에다|에다가|으로)?", seg.joinToString(""))) VoiceStep(VoiceOp.TAB_NEW) else null
+        if (next.lowercase() !in VoiceWords.forms && next !in setOf("좀", "하나", "한") && !hit("(?:켠|연|만든|띄운|추가한|킨)", next) && !hit("(?:${VoiceWords.NATIVE_RE}|\\d+)(?:개|번)?|만들.*|추가.*", next) && hit("새(?:로운)?탭(?:에|에서|에다|에다가|으로)?", seg.joinToString(""))) VoiceStep(VoiceOp.TAB_NEW) else null
 
     /** 앞에서 연 곳과 검색이 한 단계로 합쳐졌는가. */
     private fun merged(prev: List<VoiceStep>, now: List<VoiceStep>) = prev.isNotEmpty() && (now.size < prev.size || now.subList(0, prev.size) != prev)
 
     /** [prev] 뒤에 조각 하나를 붙인 전체 단계. */
-    private fun clause(seg: String, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
-        val s = Clause(seg, prev, ctx, question).read().also { if (it != null && it.any(::heavy) && !orders(seg, it, ctx, prev)) return null }
-            ?: (if (" 좀 " in seg) Clause(seg.replace(" 좀 ", " "), prev, ctx, question).read() else null) ?: return null
+    private fun clause(seg0: String, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
+        val seg = hurry(if (quoted(seg0) != null) seg0 else VoiceGist.of(seg0))
+        val s = Clause(if (quoted(seg) != null) seg else VoiceTidy.plain(seg), prev, ctx, question).read().also { if (it != null && it.any(::heavy) && !orders(seg, it, ctx, prev)) return null }
+            ?: loosely(seg, prev, ctx, question) ?: return null
         if (s.isEmpty()) return null
         val open = prev.lastOrNull()
         // 사이트를 열고 바로 검색 = 그 사이트의 검색 결과를 한 번에 연다.
@@ -296,6 +406,38 @@ object VoiceIntent {
         // "유튜브 켜서 아이유 노래 틀어 줘": 같은 사이트를 두 번 열지 않는다.
         if (s[0].op == VoiceOp.SEARCH_ON && open?.op == VoiceOp.OPEN && s[0].s!!.substringBefore('\n') == open.s) return prev.dropLast(1) + s
         return prev + s
+    }
+
+    /** 동사 바로 앞의 군말을 뺀다. 이름씨+해("최소화 해") 앞도 본다. */
+    private fun hurry(seg: String): String {
+        val w = seg.split(" ").toMutableList()
+        if (w.size < 3 || w.none { it in VoiceTidy.HASTE }) return seg
+        val q = w.joinToString("").lowercase()
+        val (k, f) = tail(q) ?: (q.length to null)
+        var c = 0
+        var at = w.size
+        for (i in w.indices) { if (c + w[i].length > k) { at = i; break }; c += w[i].length }
+        if (f == null) at = w.size - 1
+        fun drop(i: Int): Boolean {
+            if (i < 1 || w[i] !in VoiceTidy.HASTE || (w[i] == "하나" || w[i] == "하나만") && hit(".*(?:창|탭)", w[i - 1]) || w[i] == "빨리" && (f == null || f.v in setOf(V.WIND, V.PLAY, V.REPLAY, V.DO) && !hit("(?:검색|저장|실행|복사|종료|클릭|재시작)", w.getOrElse(i + 1) { "" }.take(3).removeSuffix("해")))) return false
+            w.removeAt(i); return true
+        }
+        while (drop(at - 1)) at--
+        if (f?.v == V.DO && at in 2 until w.size && w.take(at).sumOf { it.length } == k) while (w[at - 2] !in setOf("그", "저", "음", "어", "막", "이제", "지금") && drop(at - 2)) at--
+        return w.joinToString(" ")
+    }
+
+    /** 군말·토씨를 빼고 다시 읽는다. 찾을 말·쓸 글이 든 일은 "좀"만 뺀 꼴까지만 믿는다. */
+    private fun loosely(seg: String, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
+        if (" 좀 " in seg) VoiceTidy.plain(seg.replace(" 좀 ", " ")).let { x -> Clause(x, prev, ctx, question).read()?.let { return it.takeIf { s -> s.none(::heavy) || orders(x, s, ctx, prev) } } }
+        if (quoted(seg) != null) return null
+        for (x in VoiceTidy.loose(seg, bare = tail(seg.replace(" ", "")) == null)) {
+            val s = Clause(x, prev, ctx, question).read() ?: continue
+            if (s.any { it.op in FREE && it.op != VoiceOp.CLICK && (it.op != VoiceOp.OPEN || VoiceWords.known(it.s ?: "") == null) }) continue
+            if (s.any(::heavy) && !orders(x, s, ctx, prev)) continue
+            return s
+        }
+        return null
     }
 
     /** 끝에 붙은 가장 긴 동사 꼴: (앞에 남는 글자 수, 꼴). */
@@ -319,17 +461,21 @@ object VoiceIntent {
             val m = rx("(?:입력|타이핑|타자|작성)$").find(b) ?: return null
             body = b.substring(0, m.range.first)
         }
-        body = body.removeSuffix("좀")
+        body = VoiceTidy.unhurried(body).removeSuffix("좀").replace(rx("(?:타자|타이핑|글자로|글로|키보드로)(?:를|을)?$"), "").removeSuffix("좀")
+        // "안녕 이렇게 써 줘"
+        if (body.length > 4 && body.endsWith("이렇게")) body = body.removeSuffix("이렇게").let { b -> if (has("(?:라고|라구)$", b)) b else return head(seg, b.length).takeIf { it.isNotEmpty() } }
         // "만나자고 써 줘", "좋다고 적어 줘"도 옮겨 적을 말이다.
         val m = rx("(?:이라고|라고|라구|이라구)$|(?<=[가-힣](?:자|다|냐))고$").find(body) ?: return null
         val at = body.length - m.value.length
         if (at == 0) return null
         val withI = m.value.startsWith("이")
         // "안녕이라고"는 안녕, "고양이라고"는 고양이, "오이라고"는 오이.
-        val keepI = withI && (!batchim(body[at - 1]) || has("(?:고양|호랑|어린|원숭|지팡|떡볶|늙은|젊은|목걸|손잡|같|많|깊|높|길|넓)$", body.substring(0, at)))
+        val keepI = withI && (!batchim(body[at - 1]) || has(KEEP_I, body.substring(0, at)))
         return head(seg, if (keepI) at + 1 else at).takeIf { it.isNotEmpty() }
     }
 
+    /** 받침 뒤의 '이'가 낱말의 것인 말. */
+    private const val KEEP_I = "(?:고양|호랑|어린|원숭|지팡|떡볶|늙은|젊은|목걸|손잡|같|많|깊|높|넓|계란말|김말|옷걸|책꽂|멍멍|야옹|달팽|올챙|거북|곰탱|꼬맹|쟁|장난꾸러기맹)$"
     private fun batchim(c: Char) = c in '가'..'힣' && (c - '가') % 28 != 0 || c in '0'..'9' && c in "013678"
 
     // ── 숫자 꼴 ──
@@ -380,22 +526,26 @@ object VoiceIntent {
         private val starts: Set<Int> = HashSet<Int>().also { set -> var c = 0; for (x in seg.split(" ")) { set += c; c += x.length } }
 
         fun read(): List<VoiceStep>? {
-            if (q.isEmpty()) return null
+            if (q.isEmpty() || has("(?<!주)십시오$|(?<!주십|주)시오$", q)) return null // 설명서 말투
             info(q)?.let { return it }
             loud(q)?.let { return it }
             val t = tail(q)
+            if (t != null && (t.second.v == V.TELL || t.second.v == V.SHOW || t.second.v == V.DO)) trim(q.substring(0, t.first)).removeSuffix("확인").let { b -> (info(b) ?: info(b + "알려줘"))?.let { return it } }
             // "유튜브 열어?"는 물음, "열어 줄래?"는 시킴.
             if (question && t?.second?.asks != true) return null
             typing(t)?.let { return it }
             if (quoted(seg) != null) return null
             if (hit(".*(?:더블|두번)클릭하세요", q)) return null // 영상 속 설명
             inNewWindow()?.let { return it }
+            if (t == null || t.second.v == V.DO) trim(if (t == null) q else q.substring(0, t.first)).let { b -> if (has("(?:빠르게|빨리|느리게|천천히)재생$", b)) extra(b.removeSuffix("재생"), V.REPLAY)?.let { return it } }
             // "영상 천천히 틀어 줘"는 찾을 제목이 아니라 빠르기다.
+            if (t?.second?.v == V.PLAY) { val b = trim(q.substring(0, t.first)); if (hit("(?:다음|담|이전|전)(?:거|것|걸|걸로|거로)?|이어서", b)) media(b, V.PLAY)?.let { return it } }
             if (t?.second?.v == V.PLAY) extra(trim(q.substring(0, t.first)), V.PLAY)?.let { return it }
             searching(t)?.let { return it }
             inApp()?.let { return it }
             if (t != null) read(q.substring(0, t.first), t.second.v, t.first)?.let { return it }
             read(q, V.NONE, q.length)?.let { return it }
+            searchFirst()?.let { return it }
             // "내려 두 번"처럼 횟수가 맨 뒤에 온 말.
             val c = takeCount(q) ?: return null
             if (c.first.isEmpty() || q.startsWith(c.first).not()) return null
@@ -432,6 +582,7 @@ object VoiceIntent {
                 val m = rx("(?:좀|한번만|한번|그냥|빨리|얼른|바로|이제|당장|쫌)$").find(s)
                     ?: rx("(?:을|를|은|는)$").find(s)?.takeIf { s.length > 1 && batchim(s[it.range.first - 1]) == (it.value == "을" || it.value == "은") }
                     ?: return s
+                if (m.value == "바로" && VoiceWords.known(s.dropLast(1)) != null) return s // "캔바로 들어가"
                 if (m.range.first == 0 && m.value != "좀" && m.value != "빨리" && m.value != "한번") return s
                 s = s.substring(0, m.range.first)
             }
@@ -464,9 +615,9 @@ object VoiceIntent {
             if (k == 0 || k !in starts) return null
             val body = head(seg, k)
             // "안녕하세요 써 줘"처럼 말 한마디로 보이면 그대로 쓴다("모자 써 줘"는 아니다).
-            val speech = f?.polite == true && has("(?:요|니다|니까|안녕|사랑해|미안해|고마워|축하해|할게|했어|었어|았어)$", body) && !has("(?:이거|그거|저거|제발|좀)$", body)
-            if (!sure && !speech && prev.none { it.op in OPENERS } && place(body)?.let { it.size > 1 || it[0].op != VoiceOp.TYPE } != true) return null
-            if (has("비밀번호|패스워드|여기|이거|그거|뭐|이름을|번호를", body)) return null
+            val speech = (f?.polite == true || f?.kind == Kind.LINK) && has("(?:요|니다|니까|안녕|사랑해|미안해|고마워|축하해|할게|했어|었어|았어)$", body) && !has("(?:이거|그거|저거|제발|좀)$", body)
+            if (!sure && !speech && !hit("숫자 ?[0-9]+", body) && prev.none { it.op in OPENERS } && place(body)?.let { it.size > 1 || it[0].op != VoiceOp.TYPE } != true) return null
+            if (has("비밀번호|패스워드|암호|코드|인증|아이디|이름을|번호를|^(?:여기|이거|그거|저거|뭐|뭘)(?:에|에다|를|을|좀)?(?: |$)", body)) return null
             val p = place(body) ?: return null
             val last = p.last().s ?: return null
             if (last.length > 1 && has("(?:을|를|에|에다|에다가)$", last) || last.length < 2) return null
@@ -474,7 +625,10 @@ object VoiceIntent {
         }
 
         /** "메모장에 안녕이라고"처럼 쓸 곳이 앞에 있으면 거기를 먼저 연다. */
-        private fun place(text: String): List<VoiceStep>? {
+        private fun place(text0: String): List<VoiceStep>? {
+            // "여기에 …라고 써 줘", "글자로 …라고 써 줘"의 앞말은 쓸 글이 아니다.
+            val text = rx("^(?:(?:음|어|아|그|저|자|야|저기|이제|아니|일단|그럼|그러면|지금|빨리|좀|있잖아|오케이|네|저기요|그리고) )*(?:음|어|아|자|야)?(?:(?:여기|거기|요기|이 ?칸|이 ?자리|빈 ?칸|입력 ?칸)(?:에다가|에다|에|다가|다)|글자로|글로|타자로|키보드로) ?(?:좀 |이렇게 )?(?=\\S)").replace(text0, "")
+            rx("^(?:숫자|번호) ?([0-9][0-9 .\\-]*)$").matchEntire(text)?.let { return st(VoiceOp.TYPE, it.groupValues[1].trim()) }
             val w = text.split(" ")
             for (i in 1..minOf(3, w.size - 1)) {
                 val h = w.take(i).joinToString("")
@@ -499,79 +653,113 @@ object VoiceIntent {
 
         // ── 검색 ──
 
+        /** "검색 강릉 맛집", "검색해 줘 잡채 만드는 법": 시키는 말이 앞에 온 것. */
+        private fun searchFirst(): List<VoiceStep>? {
+            val m = rx("^(?:(인터넷|구글|네이버|유튜브)(?:에서|에) )?(?:검색|검색해|검색하기|검색해서|찾아)(?: ?(?:좀|줘|줘요|주세요|봐|줄래|주라|죠|저|져))* (\\S.*)$").matchEntire(seg) ?: return null
+            val x = query(m.groupValues[2])
+            if (tail(x.replace(" ", ""))?.let { it.second.v != V.NONE && it.first == 0 } == true || hit("(?:봤.*|보니.*|봐도|볼까|봐야.*|보면|봤자|창|칸|란|결과|기록|어|엔진|버튼|해|하|안|이|을|를|기능|사이트|할|할수|하는거|하는것|됐어|돼|되|가능|완료|끝|중)(?:을|를|에|에서|로|으로|은|는|이|가)?", x.split(" ")[0]) || !queryOk(x, false)) return null
+            val site = m.groupValues[1].takeIf { it.isNotEmpty() && it != "인터넷" }
+            return if (site != null) st(VoiceOp.SEARCH_ON, site + "\n" + x) else st(VoiceOp.SEARCH, x)
+        }
+
         private fun searching(t: Pair<Int, VoiceWords.Form>?): List<VoiceStep>? {
             val f = t?.second
             var play = false
             var needSite = false
             val k = when (f?.v) {
-                V.FIND -> { needSite = !f.polite && !f.asks && f.kind == Kind.END && prev.lastOrNull()?.let { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "")?.search == true } != true; t.first }
+                V.FIND -> { needSite = !f.polite && !f.asks && f.kind == Kind.END && head(seg, t.first).trim().split(" ").size < 2 && prev.lastOrNull()?.let { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "")?.search == true } != true; t.first }
                 V.PLAY, V.TELL, V.SHOW, V.HIT -> t.first
                 else -> {
                     // "검색해서"의 검색, 말끝이 없는 "검색"
                     val b = if (f?.v == V.DO) q.substring(0, t.first) else q
-                    val m = rx("(?:검색|서치|재생)$").find(b.removeSuffix("을").removeSuffix("좀")) ?: return null
+                    val m = rx("(?:검색|서치|재생)$").find(b.replace(rx("(?:을|좀|한번|한번만|바로|빨리)+$"), "")) ?: return null
                     if (m.value == "재생") play = true
                     m.range.first
                 }
             }
             if (f?.v == V.PLAY) play = true
+            if (play && has("(?:그만|이제그만)$", q.substring(0, k))) return null
+            if (f?.v == V.FIND && q.substring(0, k).let { it.endsWith("탭") || it.endsWith("탭을") || it.endsWith("창") }) return null
             var body = head(seg, k)
             if (body.isEmpty()) return null
+            if (has("에 ?(?:대해|대해서|관해|관해서)$", body)) needSite = false
             // "검색창에 고양이 쳐 줘", "주소창에 네이버 닷컴 쳐 줘"
             if (f?.v == V.HIT && hit("(?:.*)(?:검색창|검색칸|검색란|주소창|주소칸)(?:에|에다|에다가)", body.split(" ").take(3).let { w -> (1..w.size).map { w.take(it).joinToString("") }.firstOrNull { rx("(?:창|칸|란)(?:에|에다|에다가)$").containsMatchIn(it) } ?: "" })) return place(body)
             if (f?.v == V.SHOW) rx("^(.+?)에서 (.+)$").matchEntire(body)?.let { m ->
                 val x = query(m.groupValues[2])
                 val y = x.replace(" ", "")
                 val k = VoiceWords.known(m.groupValues[1])
-                if (k?.search == true && queryOk(x, true) && !hit("(?:$ORD_IN|다음|이전|이|그|저)?(?:거|것|$OBJ)?|.*(?:탭|창|화면|페이지|메뉴|목록|댓글|설명|설정)", y)) return st(VoiceOp.SEARCH_ON, k.name + "\n" + x)
+                if (k?.type == Type.SITE && queryOk(x, true) && !hit("(?:$ORD_IN|다음|이전|이|그|저)?(?:거|것|$OBJ)?|.*(?:탭|창|화면|페이지|메뉴|목록|댓글|설명|설정)", y)) return onSite(k, x, false)
+            }
+            // "유튜브 열어서 뉴스 생방송 보여 줘"
+            if (f?.v == V.SHOW && f.polite) prev.lastOrNull()?.takeIf { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "")?.search == true }?.let {
+                val x = query(body)
+                if (queryOk(x, true) && VoiceWords.known(x) == null && !hit("(?:$ORD_IN|다음|이전|이|그|저|맨)?(?:거|것|$OBJ)?|.*(?:탭|창|화면|페이지|메뉴|목록|댓글|설명|설정|자막|위|아래|위로|아래로|결과)", x.replace(" ", ""))) return st(VoiceOp.SEARCH, x)
             }
             if (f?.v == V.TELL || f?.v == V.SHOW) {
                 return if (has("(?:날씨|환율|주가|뉴스|맛집|순위|뜻|가는 ?길|경기 ?결과|시세)$", body.trimEnd().removeSuffix("좀").trim()) && queryOk(body, false)) st(VoiceOp.SEARCH, query(body)) else null
             }
+            // "네이버 검색창에 … 검색해 줘"
+            rx("^(?:(.+?) ?)?(?:검색창|검색칸|검색란|주소창|주소칸)(?:에서|에다가|에다|에) ?(\\S.*)$").matchEntire(body)?.let { m ->
+                val x = query(m.groupValues[2])
+                if (!queryOk(x, true)) return null
+                if (m.groupValues[1].isEmpty()) return st(VoiceOp.SEARCH, x)
+                return VoiceWords.heard(m.groupValues[1])?.let { onSite(it, x, play) }
+            }
             // 이 페이지 안에서 찾기
-            rx("^(?:이 ?|현재 ?)?(?:페이지|문서|본문|화면|글|여기)(?: ?안)?(?:에서|서) +(.+)$").matchEntire(body)?.let { m ->
+            rx("^(?:이 ?|현재 ?|지금 ?)?(?:페이지|문서|화면|글|본문)(?: ?안)?(?:에|에서|서) +(.+?)(?:이|가)? ?있는지$").matchEntire(body)?.let { m -> return query(m.groupValues[1]).takeIf { queryOk(it, true) }?.let { st(VoiceOp.FIND, it) } }
+            rx("^(?:이 ?|현재 ?|지금 ?)?(?:페이지|문서|본문|화면|글|여기)(?: ?안)?(?:에서|서) +(.+)$").matchEntire(body)?.let { m ->
                 return if (play) null else query(m.groupValues[1]).takeIf { queryOk(it, true) }?.let { st(VoiceOp.FIND, it) }
             }
-            site(body, loose = !play && f?.v != V.HIT && f?.v != V.FIND)?.let { (site, rest) ->
+            site(body, loose = f?.v != V.HIT && prev.lastOrNull()?.let { it.op == VoiceOp.OPEN && VoiceWords.known(it.s ?: "")?.search == true } != true, play)?.let { (site, rest) ->
                 if (play && hit("(?:$ORD_IN)(?:거|것|영상|동영상|노래|곡|결과)?(?:을|를)?", rest.replace(" ", ""))) return null
                 if (play && hit("(?:다음|이전)?$OBJ(?:을|를)?|다시|계속|이어서", rest.replace(" ", ""))) return null
                 val x = query(rest)
                 if (!queryOk(x, true)) return null
-                val more = if (play && ctx.playFirst) st(VoiceOp.CLICK_N, n = 1) else emptyList()
-                return when {
-                    site.search -> st(VoiceOp.SEARCH_ON, site.name + "\n" + x) + more
-                    site.type == Type.SITE || site.type == Type.APP -> st(VoiceOp.OPEN, site.name) + VoiceStep(VoiceOp.SEARCH, x) + more
-                    else -> null
-                }
+                return onSite(site, x, play)
             }
             if (f?.v == V.HIT || needSite) return null
             if (play) {
                 // "아이유 노래 틀어 줘": 영상·노래는 유튜브에서 찾는다. 아는 이름("유튜브 틀어")이나 "노래 틀어"는 여기서 다루지 않는다.
                 val x = query(body)
+                VoiceWords.heard(x)?.takeIf { VoiceWords.known(x) == null && it.type == Type.SITE }?.let { return st(VoiceOp.OPEN, it.name) }
                 if (hit("(?:음악|노래)(?:소리)?(?:좀|더|조금)*(?:크게|작게)", x.replace(" ", ""))) return null // 소리를 키우라는 말
-                if (VoiceWords.known(x) != null || !has("(?:노래|음악|영상|뮤비|뮤직비디오)$", x) && (f?.v != V.PLAY || !nameOk(x))) return null
-                if (hit("(?:이|그|저|다음|이전|다른|아무|지난|첫|$ORD_IN)?(?:거|)$OBJ|(?:다시|계속|이어서)", x.replace(" ", "")) || !queryOk(x, false)) return null
+                if (VoiceWords.known(x) != null || !has("(?:노래|음악|영상|뮤비|뮤직비디오)$", x) && !(f != null && titleOk(x))) return null
+                if (has("^(?:이 ?중|여기|위에서|아래에서|$ORD_IN(?:로|에)?(?:있는|나온|뜬|보이는))", x.replace(" ", "")) || hit("(?:이|그|저|다음|이전|다른|아무|지난|첫|마지막|방금|아까|$ORD_IN)?(?:거|)$OBJ|(?:다시|계속|이어서)", x.replace(" ", "")) || !queryOk(x, false)) return null
                 return st(VoiceOp.SEARCH_ON, "유튜브\n$x") + (if (ctx.playFirst) st(VoiceOp.CLICK_N, n = 1) else emptyList())
             }
-            if (f?.v == V.FIND && has("폰|지갑|열쇠|사람|엄마|아빠|답을?$|방법을?$", body)) return null
+            if (f?.v == V.FIND && has("(?:^|\\s|내)(?:폰|핸드폰|휴대폰|지갑|열쇠|리모컨|양말|가방|안경|사람|엄마|아빠|답|방법)(?:을|를|좀| )*$", body)) return null
             body = query(body)
             return if (queryOk(body, false)) st(VoiceOp.SEARCH, body) else null
         }
 
+        private fun onSite(site: VoiceWords.Known, x: String, play: Boolean): List<VoiceStep>? {
+            val more = if (play && ctx.playFirst) st(VoiceOp.CLICK_N, n = 1) else emptyList()
+            return when {
+                site.search -> st(VoiceOp.SEARCH_ON, site.name + "\n" + x) + more
+                site.name == "인터넷" -> st(VoiceOp.SEARCH, x) + more
+                site.type == Type.SITE || site.type == Type.APP -> st(VoiceOp.OPEN, site.name) + VoiceStep(VoiceOp.SEARCH, x) + more
+                else -> null
+            }
+        }
+
         /** 앞머리의 사이트: "유튜브에서 …". 토씨 없는 "네이버 날씨"는 [loose]이고 큰 세 곳일 때만. */
-        private fun site(body: String, loose: Boolean): Pair<VoiceWords.Known, String>? {
+        private fun site(body: String, loose: Boolean, play: Boolean): Pair<VoiceWords.Known, String>? {
             val w = body.split(" ")
             for (i in minOf(3, w.size - 1) downTo 1) {
                 val h = w.take(i).joinToString("").lowercase()
                 val rest = w.drop(i).joinToString(" ")
                 val m = rx("^(.+?)(?:에서|에다가|에다|에|으로|로|서)$").matchEntire(h)
                 if (m != null) VoiceWords.known(m.groupValues[1])?.let { return it to rest }
-                if (loose) VoiceWords.known(h)?.let { if (it.name == "구글" || it.name == "네이버" || it.name == "유튜브") return it to rest }
+                // "올리브영 가서 립밤", "번개장터 열고 등산화"
+                rx("^(.+?)(?:(?:에|으로|로)?(?:들어가서|들어가고|가서)|켜서|열어서|열고|켜고|띄워서|띄우고)$").matchEntire(h)?.let { g -> VoiceWords.heard(g.groupValues[1])?.let { return it to rest } }
+                if (m != null) VoiceWords.heard(m.groupValues[1])?.let { return it to rest }
+                if (loose) VoiceWords.known(h)?.let { if (h.length >= 2 && (!play || it.name in PLAYERS) && (it.search && it.name !in PLAIN_WORDS && !hit("지도|웹툰", h) || it.name in SHOPS || it.name in MUSIC && has("노래|신곡|앨범|차트|음악|ost|OST|콘서트|가수", rest))) return it to rest }
             }
             // "아이유 유튜브에서 틀어 줘"
-            for (i in 1..minOf(2, w.size - 1)) {
-                val m = rx("^(.+?)에서$").matchEntire(w.takeLast(i).joinToString("").lowercase()) ?: continue
-                VoiceWords.known(m.groupValues[1])?.let { return it to w.dropLast(i).joinToString(" ") }
+            for (i in minOf(2, w.size - 1) downTo 1) {
+                val m = rx("^(.+?)(?:에서|에다가|에다|에|으로|로)$").matchEntire(w.takeLast(i).joinToString("").lowercase()) ?: continue
+                (VoiceWords.known(m.groupValues[1]) ?: VoiceWords.heard(m.groupValues[1]))?.takeIf { it.type == Type.SITE || it.type == Type.APP }?.let { return it to w.dropLast(i).joinToString(" ") }
             }
             return null
         }
@@ -579,12 +767,24 @@ object VoiceIntent {
         private fun query(s: String): String {
             var x = s.trim()
             while (true) {
-                val y = x.removeSuffix(" 좀").removeSuffix(" 한번").removeSuffix(" 다시").removeSuffix(" 빨리").trim()
+                val y = x.removeSuffix(" 좀").removeSuffix(" 한번").removeSuffix(" 한 번만").removeSuffix(" 한 번").removeSuffix(" 다시").let { z -> z.split(" ").let { if (it.size > 1 && it.last() in VoiceTidy.HASTE) z.substringBeforeLast(" ") else z } }.trim()
                 if (y == x) break
                 x = y
             }
-            rx("^(.+?)(?:이라고|라고|에 ?대해서?|에 ?관해서?)$").matchEntire(x)?.let { x = it.groupValues[1].trim() }
-            if (x.length > 2) {
+            if (x.length > 3 && x.endsWith("좀")) x = x.dropLast(1).trim()
+            rx("^(.+?)(?:라고|에 ?대해서?|에 ?관해서?)$").matchEntire(x)?.let { m ->
+                val y = m.groupValues[1].trim()
+                // "조용필이라고"는 조용필, "고양이라고"는 고양이.
+                x = if (y.length > 1 && x.endsWith("라고") && y.endsWith("이") && batchim(y[y.length - 2]) && !has(KEEP_I, y.dropLast(1))) y.dropLast(1) else y
+            }
+            // "샌드위치 칼로리로 검색해 줘"의 '로'. "을지로"·"미로"처럼 이름의 '로'는 둔다.
+            if (x.length > 2 && x.endsWith("로") && !x.endsWith("로로") && !ROAD.containsMatchIn(x)) {
+                val y = x.dropLast(1)
+                fun end(c: Char) = if (c in '가'..'힣') (c - '가') % 28 else if (c.isLetterOrDigit()) 0 else -1
+                if (y.endsWith("으") && y.length > 2 && end(y[y.length - 2]) !in setOf(-1, 0, 8)) x = y.dropLast(1)
+                else if (!y.endsWith("으") && end(y.last()) in setOf(0, 8)) x = y
+            }
+            if (x.length > 1) {
                 val c = x[x.length - 2]
                 if (x.endsWith("을") && batchim(c) || x.endsWith("를") && c in '가'..'힣' && !batchim(c)) x = x.dropLast(1)
             }
@@ -593,7 +793,9 @@ object VoiceIntent {
 
         private fun queryOk(x: String, sited: Boolean): Boolean {
             val k = x.replace(" ", "")
+            if (hit("(?:.* )?(?:안|못|잘|더|또|왜)", x) || k.endsWith("에서") && VoiceWords.known(k.removeSuffix("에서")) != null || has("^(?:내|네|니|제|우리) ?(?:말|얘기|이야기|목소리|소리|고민)(?:을|를|좀|도)?$", x) || hit("얘기|이야기|말", k)) return false
             if (k.isEmpty() || x.length > 60 || x.split(" ").size > 10) return false
+            if (hit("(?:줘|줘요|주세요|줄래|줄래요|주라)", k)) return false
             if (hit("(?:뭐|뭘|뭐를|무엇|무엇을|왜|어디|어디서|언제|누구|어떻게|이거|이걸|그거|그걸|저거|이것|그것|이걸로|그걸로|다시|좀|안|못|또|빨리|같이|직접|한번|더|계속|네가|내가|바로|먼저|자동|음성)+", k)) return false
             if (has("지 ?말고|지 ?마(?: |$)|지 ?않", x)) return false
             return sited || !has("^(?:제가|내가|나는|난|저는|전|우리가|우리는|네가|니가|걔가|얘가|여러분|사람들이|어제|아까|그래서|근데|그런데|왜냐|만약|일단|누가)(?: |$)", x)
@@ -606,12 +808,21 @@ object VoiceIntent {
             for (i in 1..minOf(3, w.size - 1)) {
                 val m = rx("^(.+?)(?:창|앱)?(?:에서|에다가|에다|에)$").matchEntire(w.take(i).joinToString("").lowercase()) ?: continue
                 val k = VoiceWords.known(m.groupValues[1]) ?: continue
+                if (k.name in PLAIN_WORDS && w.take(i).joinToString("").endsWith("에")) continue // "다음에 하기"
                 if (k.type != Type.APP && k.type != Type.SITE) return null
-                val rest = Clause(w.drop(i).joinToString(" "), prev + VoiceStep(VoiceOp.OPEN, k.name), ctx, question).read() ?: return null
+                val rest = Clause(w.drop(i).joinToString(" "), prev + VoiceStep(VoiceOp.OPEN, k.name), ctx, question).read()
+                if (rest == null) {
+                    // "유튜브에서 콩나물국 만드는 법 켜 줘"
+                    val t = tail(q)?.takeIf { it.second.v == V.ON && it.second.polite && k.name in PLAYERS && k.search } ?: return null
+                    val x = query(head(seg, t.first).split(" ").drop(i).joinToString(" "))
+                    return if (x.isNotEmpty() && titleOk(x)) st(VoiceOp.SEARCH_ON, k.name + "\n" + x) + (if (ctx.playFirst) st(VoiceOp.CLICK_N, n = 1) else emptyList()) else null
+                }
                 val op = rest.first().op
                 // "네이버에서 메일 열어" = 네이버 메일, "네이버에서 증권 열어" = 네이버를 열고 '증권' 누르기
                 if (k.type == Type.SITE && op == VoiceOp.OPEN) rest[0].s?.let { x ->
                     VoiceWords.known(k.name + x)?.let { return st(VoiceOp.OPEN, it.name) + rest.drop(1) }
+                    // "유튜브에서 아이유 직캠 켜 줘"는 틀어 달라는 말
+                    if (VoiceWords.known(x) == null && k.name in PLAYERS && k.search && has("(?:켜|킨|키고|켠)[가-힣]{0,8}$", q)) return st(VoiceOp.SEARCH_ON, k.name + "\n" + x) + (if (ctx.playFirst) st(VoiceOp.CLICK_N, n = 1) else emptyList()) + rest.drop(1)
                     if (VoiceWords.known(x) == null) return st(VoiceOp.OPEN, k.name) + VoiceStep(VoiceOp.CLICK, x) + rest.drop(1)
                 }
                 if (op == VoiceOp.WIN_CLOSE || op == VoiceOp.SHUTDOWN || op == VoiceOp.RESTART) return null
@@ -635,7 +846,7 @@ object VoiceIntent {
                 hit("(?:지금|현재)?(?:시간|시각)?(?:이|은)?(?:지금)?몇시(?:야|에요|예요|지|인지|나됐어|됐어|인가|니)?$say", x) || hit("(?:지금|현재)?(?:시간|시각)(?:을|좀)?(?:알려줘|말해줘|알려주세요|확인|확인해줘)", x) -> st(VoiceOp.INFO, "time")
                 hit("(?:지금|현재)?(?:무슨|어떤|어느)?(?:와이파이|wifi)(?:가|이|는|은|에)?(?:지금)?(?:이름|상태|연결상태|뭐|어디|무슨|연결|연결은)(?:가|이|을|를)?(?:뭐)?(?:야|이야|에요|예요|됐어|됐나|됐는지|돼있어|되어있어|돼있나|어때|연결됐어|연결돼있어)?$say", x) ||
                     hit("(?:지금)?(?:무슨|어떤|어느)와이파이(?:야|에연결됐어|에연결돼있어|쓰고있어)?", x) || hit("(?:와이파이|wifi)(?:확인해줘|확인|됐어|돼|연결됐어)", x) -> st(VoiceOp.INFO, "wifi")
-                hit("(?:지금|현재)?(?:무슨|어떤|뭔)(?:창|프로그램|앱)(?:이|을)?(?:야|이야|떠있어|열려있어|켜져있어|쓰고있어|이지)?$say", x) || hit("(?:지금|현재)?(?:맨)?(?:앞에)?뭐가?(?:떠있어|열려있어|켜져있어|띄워져있어)", x) || hit("(?:현재|지금)?창(?:이름|제목)(?:이뭐야|을|이)?$say", x) -> st(VoiceOp.INFO, "window")
+                hit("(?:지금|현재)?(?:무슨|어떤|뭔)(?:창|프로그램|앱)(?:이|을)?(?:지금)?(?:맨)?(?:앞에)?(?:있어|있지|나와있어|실행중이야|실행중|돌아가고있어|보고있어)|(?:지금|현재)?(?:맨)?앞에(?:있는)?(?:거|게|창|프로그램)?(?:뭐|무슨창|무슨프로그램)(?:야|이야|있어)?$say", x) || hit("(?:지금|현재)?(?:무슨|어떤|뭔)(?:창|프로그램|앱)(?:이|을)?(?:야|이야|떠있어|열려있어|켜져있어|쓰고있어|이지)?$say", x) || hit("(?:지금|현재)?(?:맨)?(?:앞에)?뭐가?(?:떠있어|열려있어|켜져있어|띄워져있어)", x) || hit("(?:현재|지금)?창(?:이름|제목)(?:이뭐야|을|이)?$say", x) -> st(VoiceOp.INFO, "window")
                 else -> null
             }
         }
@@ -722,7 +933,8 @@ object VoiceIntent {
             val at = "(?:(?:마우스|여기|여기서|이거|지금위치|이자리)(?:로|를|을|에서)?)?"
             val press = v == V.PRESS
             val click = v in doing
-            fun btn(side: String) = click && hit("$at(?:$side)(?:마우스)?(?:버튼|키)?(?:을|를)?클릭(?:한번)?", b) || press && hit("(?:마우스)?(?:$side)(?:마우스)?버튼(?:을|를)?(?:한번)?", b)
+            VoicePoint.press(b, v, click)?.let { return listOf(it) }
+            fun btn(side: String) = click && hit("$at(?:$side)(?:마우스)?(?:버튼|키)?(?:을|를)?클릭(?:한번)?", b) || press && hit("마우스(?:$side)(?:을|를)?", b) || press && hit("(?:여기|여기서)?(?:마우스)?(?:$side)(?:마우스)?버튼(?:으로|을|를)?(?:한번)?", b)
             // "오른쪽 버튼을 클릭하세요"는 영상 속 설명이다. "클릭해 주세요"만 시키는 말로 본다.
             val told = q.endsWith("세요") && !q.endsWith("주세요")
             if (!told) when {
@@ -748,16 +960,16 @@ object VoiceIntent {
             val rate = "$clip(?:재생)?(?:속도|배속)(?:를|을)?(?:좀|더|조금|한칸|살짝)*"
             val run = v in doing || v in setOf(V.PLAY, V.REPLAY, V.WIND, V.CHANGE, V.SET, V.SHOW)
             val some = "(?:유튜브|영상|동영상|유튜브영상)(?:을|를)?(?:좀|더|조금|한칸|살짝)*"
-            if ((v == V.UP || v == V.MORE) && hit(rate, b) || run && hit("(?:$rate|$some)(?:빠르게|빨리)", b)) return st(VoiceOp.SPEED, "up")
-            if ((v == V.DOWN || v == V.LESS) && hit(rate, b) || run && hit("(?:$rate|$some)(?:느리게|천천히)", b)) return st(VoiceOp.SPEED, "down")
+            if ((v == V.UP || v == V.MORE) && hit(rate, b) || run && hit("(?:$rate|$some)(?:빠르게|빨리)", b) || (v == V.PLAY || v == V.REPLAY) && hit("(?:좀|더|조금|살짝)*빠르게", b)) return st(VoiceOp.SPEED, "up")
+            if ((v == V.DOWN || v == V.LESS) && hit(rate, b) || run && hit("(?:$rate|$some)(?:느리게|천천히)", b) || (v == V.PLAY || v == V.REPLAY) && hit("(?:좀|더|조금|살짝)*(?:느리게|천천히)", b)) return st(VoiceOp.SPEED, "down")
             if ((run || v == V.REVERT || v == V.RETURN) && hit("(?:$rate)(?:원래|보통|정상|기본|처음)(?:대로|으로|속도로)?|$clip(?:원래|보통|정상|기본)(?:재생)?(?:속도|배속)(?:로|으로)?|$clip(?:1|일|한)배속(?:으로|로)?|$rate(?:해제|취소)", b) || v in setOf(V.OFF, V.FREE, V.REVERT) && hit("$clip(?:재생)?배속", b)) return st(VoiceOp.SPEED, "reset")
             // 브라우저 새 창·비공개 창
             val make = v in setOf(V.OPEN, V.ON, V.MAKE, V.ADD) || click
             rx("(.*?)(?:에서|으로)?(새|새로운|$SECRET)창(?:으로)?(?:하나|한개|하나만)?(?:더)?(?:을)?").matchEntire(b)?.takeIf { make }?.let { return inBrowser(it.groupValues[1], if (hit("새|새로운", it.groupValues[2])) VoiceOp.WIN_NEW else VoiceOp.WIN_PRIVATE) }
-            rx("(.*?)(?:에서)?(?:$SECRET)(?:으로|로)?").matchEntire(b)?.takeIf { v in setOf(V.OPEN, V.ON) }?.let { return inBrowser(it.groupValues[1], VoiceOp.WIN_PRIVATE) }
+            rx("(.*?)(?:에서)?(?:$SECRET)(?:으로|로)?").matchEntire(b)?.takeIf { v in setOf(V.OPEN, V.ON, V.ENTER, V.GO, V.CHANGE, V.RUN) }?.let { return inBrowser(it.groupValues[1], VoiceOp.WIN_PRIVATE) }
             rx("(.+?)(?:창)?(?:하나|한개)더").matchEntire(b)?.takeIf { v == V.OPEN || v == V.ON }?.let { m -> if (VoiceWords.known(m.groupValues[1])?.name in BROWSERS) return inBrowser(m.groupValues[1], VoiceOp.WIN_NEW) }
             // 탭 모두 닫기 = 앞에 있는 브라우저 창 하나를 닫는다
-            if (v == V.CLOSE || v == V.OFF || v == V.END) rx("(.*?)(?:에서|에)?(?:(?:지금|열린|열려있는|켜진)*탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅|전체)|(?:모든|전체)탭(?:들)?(?:을|를)?(?:다|전부|모두)?)").matchEntire(b)?.let { m ->
+            if (v == V.CLOSE || v == V.OFF || v == V.END || v == V.ERASE) rx("(.*?)(?:에서|에)?(?:(?:지금|열린|열려있는|켜진)*탭(?:들)?(?:을|를)?(?:모두|다|전부|싹|싹다|몽땅|전체)|(?:모든|전체)탭(?:들)?(?:을|를)?(?:다|전부|모두)?)").matchEntire(b)?.let { m ->
                 val name = m.groupValues[1]
                 if (name.isEmpty()) return st(VoiceOp.TAB_CLOSE_ALL)
                 return VoiceWords.known(name)?.takeIf { it.name in BROWSERS }?.let { st(VoiceOp.WIN_GO, it.name) + VoiceStep(VoiceOp.TAB_CLOSE_ALL) }
@@ -767,7 +979,7 @@ object VoiceIntent {
                 val go = if (m.groupValues[1].isNotEmpty()) st(VoiceOp.WIN_GO, "파워포인트") else emptyList()
                 val show = m.groupValues[2] == "슬라이드쇼"
                 if (v == V.RUN || show && v in setOf(V.ON, V.PLAY, V.OPEN, V.SHOW, V.REPLAY)) return go + VoiceStep(VoiceOp.SLIDE, "start")
-                if (show && v in setOf(V.OFF, V.END, V.CLOSE, V.STOP, V.EXIT)) return go + VoiceStep(VoiceOp.SLIDE, "stop")
+                if ((show || m.groupValues[2].endsWith("발표") || m.groupValues[2].endsWith("젠테이션")) && v in setOf(V.OFF, V.END, V.CLOSE, V.STOP, V.EXIT)) return go + VoiceStep(VoiceOp.SLIDE, "stop")
             }
             if (v == V.EXIT && b == "슬라이드쇼에서" || click && hit("슬라이드쇼그만", b)) return st(VoiceOp.SLIDE, "stop")
             return null
@@ -792,7 +1004,8 @@ object VoiceIntent {
         }
 
         private fun tabs(b: String, v: V): List<VoiceStep>? {
-            if (v == V.CLOSE || v == V.OFF || v == V.END) {
+            if ((v == V.ERASE || v == V.HIDE) && hit("${DET}탭(?:하나|한개|하나만)?", b)) return st(VoiceOp.TAB_CLOSE)
+            if (v == V.CLOSE || v == V.OFF || v == V.END || v == V.ERASE && b.endsWith("탭")) {
                 if (hit("$DET(?:탭|페이지|사이트|웹페이지)(?:하나|한개|하나만)?", b)) return st(VoiceOp.TAB_CLOSE)
                 rx("(.+?)(?:에있는)?탭").matchEntire(b)?.let { m -> relTab(m.groupValues[1])?.let { return it + VoiceStep(VoiceOp.TAB_CLOSE) } }
                 return null
@@ -836,6 +1049,7 @@ object VoiceIntent {
                 val by = (up || down) && g.groupValues[3].isEmpty()
                 return if (by) st(op, if (up) "up" else "down", n.coerceAtLeast(1)) else st(op, "set", n)
             }
+            if (v == V.NONE || v == V.DO) { if (hit("업|플러스", x)) return st(op, "up"); if (hit("다운|마이너스", x)) return st(op, "down") }
             val fixed = when {
                 hit("(?:최대|최대한|끝|맨끝|제일크게|가장크게|제일밝게|가장밝게|맥스)(?:으로|로|까지)?", x) && !down -> 100
                 hit("(?:절반|반|중간)(?:정도|만)?(?:으로|로|까지)?", x) -> 50
@@ -869,7 +1083,11 @@ object VoiceIntent {
         }
 
         private fun media(b: String, v: V): List<VoiceStep>? {
-            val go = v in doing || v in setOf(V.REPLAY, V.PLAY, V.GO, V.TURN, V.ON, V.SHOW)
+            val go = v in doing || v in setOf(V.REPLAY, V.PLAY, V.GO, V.TURN, V.ON, V.SHOW, V.CHANGE, V.SKIP)
+            if ((go || v == V.RETURN) && hit("(?:이전|전|지난|앞)$OBJ(?:으로|로)?", b)) return st(VoiceOp.MEDIA, "prev")
+            if ((v == V.PLAY || v == V.REPLAY) && hit("(?:다음|담)(?:거|것|걸|걸로|거로)?", b)) return st(VoiceOp.MEDIA, "next")
+            if ((v == V.PLAY || v == V.REPLAY) && hit("(?:이전|전)(?:거|것|걸|걸로|거로)", b)) return st(VoiceOp.MEDIA, "prev")
+            if (v == V.PLAY && b == "이어서") return st(VoiceOp.MEDIA, "play")
             if (go && hit("(?:다음|담)$OBJ(?:으로|로)?", b)) return st(VoiceOp.MEDIA, "next")
             if (go && hit("(?:이전|전|지난|앞)$OBJ(?:으로|로)?", b)) return st(VoiceOp.MEDIA, "prev")
             if (v == V.TURN && hit("$DET$OBJ", b)) return st(VoiceOp.MEDIA, "next")
@@ -884,8 +1102,8 @@ object VoiceIntent {
             val sec = "(?:(?:\\d{1,3}|${VoiceWords.NATIVE_RE}|${VoiceWords.SINO_RE})초(?:정도|만|만큼)?)"
             val moved = v in doing || v in setOf(V.GO, V.TURN, V.WIND, V.SKIP)
             if (moved) {
-                if (hit("$OBJ?${sec}앞으로|$OBJ?앞으로$sec|$OBJ(?:조금|좀)?앞으로", b) || v == V.WIND && hit("$OBJ?(?:앞으로|빨리)(?:조금)?", b) || v == V.SKIP && hit("$OBJ?$sec", b)) return st(VoiceOp.MEDIA, "seekf")
-                if (hit("$OBJ?${sec}(?:뒤로|전으로)|$OBJ?뒤로$sec|$OBJ(?:조금|좀)?뒤로", b) || v == V.WIND && hit("$OBJ?(?:뒤로|되)(?:조금)?", b)) return st(VoiceOp.MEDIA, "seekb")
+                if (hit("$OBJ?${sec}앞으로|$OBJ?앞으로$sec|$OBJ(?:조금|좀)?앞으로", b) || v == V.WIND && hit("(?:$OBJ|조금|좀|살짝)*(?:앞으로|빨리)(?:조금)?", b) || v == V.SKIP && hit("$OBJ?$sec", b)) return st(VoiceOp.MEDIA, "seekf")
+                if (hit("$OBJ?${sec}(?:뒤로|전으로)|$OBJ?뒤로$sec|$OBJ(?:조금|좀)?뒤로", b) || v == V.WIND && hit("(?:$OBJ|조금|좀|살짝)*(?:뒤로|되)(?:조금)?", b)) return st(VoiceOp.MEDIA, "seekb")
             }
             if (v == V.SKIP && b == "광고") return st(VoiceOp.CLICK, "건너뛰기")
             return null
@@ -895,8 +1113,8 @@ object VoiceIntent {
             val win = "(?:$DET(?:창|윈도우창)(?:하나)?|이거|이것|이프로그램|이앱)"
             val send = v == V.SEND || v == V.PUT
             when {
-                (v == V.CLOSE || v == V.OFF) && hit(win, b) && b.contains("창") || v == V.END && hit(win, b) && b.contains("창") || (v == V.CLOSE || v == V.END) && hit("$DET(?:프로그램|앱)", b) -> return st(VoiceOp.WIN_CLOSE)
-                v == V.CLOSE && hit("(?:이거|이것|여기)?", b) -> return browser()?.let { st(if (it) VoiceOp.TAB_CLOSE else VoiceOp.WIN_CLOSE) }
+                (v == V.CLOSE || v == V.OFF) && hit(win, b) && b.contains("창") || v == V.END && hit(win, b) && b.contains("창") || v == V.ERASE && hit("${DET}창", b) || (v == V.CLOSE || v == V.END || v == V.OFF) && hit("$DET(?:프로그램|앱)", b) -> return st(VoiceOp.WIN_CLOSE)
+                (v == V.CLOSE && hit("(?:지금)?(?:이거|이것|여기|보는거)?", b) || v == V.OFF && hit("(?:지금)?(?:이거|이것|보는거)", b)) -> return browser()?.let { st(if (it) VoiceOp.TAB_CLOSE else VoiceOp.WIN_CLOSE) }
                 hit("(?:창|윈도우)?(?:을|를)?(?:모두|다|전부|싹|모든창|전체창|창전체)(?:최소화)?", b) && (v == V.DOWN || v == V.HIDE || v in doing && b.endsWith("최소화")) -> return st(VoiceOp.DESKTOP)
                 v == V.HIDE && hit("$win?", b) || v == V.DOWN && hit(win, b) || v in doing && hit("(?:$win(?:을|를)?|화면)?(?:최소화|작게내려)", b) -> return st(VoiceOp.WIN_MIN)
                 v in doing && hit("(?:$win(?:을|를)?|화면)?최대화|(?:$win)(?:을|를)?(?:더|제일)?크게", b) || v == V.MORE && hit(win, b) -> return st(VoiceOp.WIN_MAX)
@@ -904,7 +1122,8 @@ object VoiceIntent {
                 send && hit("(?:$win(?:을|를)?|화면)?(?:왼쪽|좌측)(?:반|절반|편)?(?:으로|로|에|에다|에다가)?", b) || v in doing && hit("$win(?:을|를)?(?:왼쪽|좌측)(?:반|절반)?(?:으로|로|에)|왼쪽(?:반|절반)(?:으로|로|에)", b) -> return st(VoiceOp.WIN_LEFT)
                 send && hit("(?:$win(?:을|를)?|화면)?(?:오른쪽|우측)(?:반|절반|편)?(?:으로|로|에|에다|에다가)?", b) || v in doing && hit("$win(?:을|를)?(?:오른쪽|우측)(?:반|절반)?(?:으로|로|에)|오른쪽(?:반|절반)(?:으로|로|에)", b) -> return st(VoiceOp.WIN_RIGHT)
                 v in move && hit("(?:다음|다른|옆|이전|전)(?:창|프로그램|앱)(?:으로|로)?|창넘기기|창전환", b) || (v == V.CHANGE || v == V.TURN) && hit("창", b) -> return st(VoiceOp.WIN_NEXT)
-                hit("(?:바탕화면|데스크톱|데스크탑)(?:으로|로|에)?", b) && (v in move || v == V.RETURN) -> return st(VoiceOp.DESKTOP)
+                hit("(?:바탕화면|데스크톱|데스크탑)(?:으로|로|에)?", b) && (v in move || v == V.EXIT) -> return st(VoiceOp.DESKTOP)
+                hit("(?:브라우저)?창(?:하나|한개|하나만)(?:더)?|창더", b) && v in setOf(V.OPEN, V.ON, V.MAKE, V.ADD) -> return st(VoiceOp.WIN_NEW)
             }
             return null
         }
@@ -914,7 +1133,7 @@ object VoiceIntent {
             when {
                 walk && hit("뒤로|뒤로가기|이전으로|(?:이전|전|앞|바로전|방금)(?:페이지|화면)(?:으로|로)?", b) || v == V.RETURN && b.isEmpty() || v == V.PRESS && b == "뒤로가기버튼" -> return st(VoiceOp.BACK)
                 walk && hit("앞으로|앞으로가기|다음(?:페이지|화면)(?:으로|로)?", b) || v == V.PRESS && b == "앞으로가기버튼" -> return st(VoiceOp.FORWARD)
-                (v in doing || v == V.PRESS) && hit("(?:페이지|화면|이페이지|사이트)?(?:을|를)?(?:새로고침|리로드|리프레시)(?:버튼)?", b) || v == V.REFRESH && hit("(?:이)?(?:페이지|화면|사이트)?", b) || v == V.BRING && hit("(?:이)?(?:페이지|화면|사이트)(?:를|을)?다시|다시", b) -> return st(VoiceOp.RELOAD)
+                (v in doing || v == V.PRESS) && hit("(?:페이지|화면|이페이지|사이트)?(?:을|를)?(?:새로고침|리로드|리로딩|리프레시|갱신|다시로드|다시로딩|재로드)(?:버튼)?", b) || v == V.REFRESH && hit("(?:이)?(?:페이지|화면|사이트)?", b) || v == V.BRING && hit("(?:이)?(?:페이지|화면|사이트)(?:를|을)?다시|다시", b) -> return st(VoiceOp.RELOAD)
             }
             val full = "$DET(?:$OBJ|유튜브|화면)?(?:을|를)?(?:전체화면|풀스크린|풀화면|화면전체|큰화면|꽉찬화면)(?:모드)?"
             if (hit("$full(?:으로|로)?", b) && (v in doing || v in setOf(V.ON, V.CHANGE, V.OPEN, V.SHOW, V.PRESS, V.SET, V.MORE, V.ENTER, V.PLAY, V.REPLAY)) ||
@@ -928,6 +1147,7 @@ object VoiceIntent {
             fun sc(dir: String, m: MatchResult) = st(VoiceOp.SCROLL, dir, if (m.groupValues[1].isNotEmpty()) 2 else if (m.groupValues[2].isNotEmpty()) 10 else null)
             val top = "(?:맨|제일|가장|젤|완전)(?:위|처음|꼭대기)(?:쪽)?"
             val bottom = "(?:맨|제일|가장|젤|완전)(?:아래|밑|끝|마지막)(?:쪽)?|바닥"
+            if (q.startsWith("위로해") && !seg.startsWith("위로 ")) return null // "위로해 줘"는 달래 달라는 말
             val roll = v in doing || v in setOf(V.GO, V.SHOW, V.TURN)
             if ((roll || v == V.UP) && hit("$area(?:$top)(?:으로|로|까지)|(?:페이지|글|문서)?처음으로|꼭대기로", b)) return st(VoiceOp.SCROLL, "top")
             if ((roll || v == V.DOWN) && hit("$area(?:$bottom)(?:으로|로|까지)|$area?끝까지|페이지끝으로", b)) return st(VoiceOp.SCROLL, "bottom")
@@ -954,7 +1174,7 @@ object VoiceIntent {
             }
             if (v == V.MORE) rx("$part$more").matchEntire(b)?.let { return zm("in", it) }
             if (v == V.LESS && !hit("(?:더|좀|$SMALL|$BIG)*", b)) rx("$part$more").matchEntire(b)?.let { return zm("out", it) }
-            if ((v in doing || v in setOf(V.SET, V.CHANGE, V.REVERT)) && hit("$part(?:(?:원래|기본|보통|본래)(?:대로|크기|배율|크기대로|사이즈)(?:으로|로)?|(?:100|백)(?:%|퍼센트|프로)(?:로|으로)?|(?:확대|축소)취소)", b) && !hit("원래대로", b)) return st(VoiceOp.ZOOM, "reset")
+            if ((v in doing || v in setOf(V.SET, V.CHANGE, V.REVERT, V.WIND, V.RETURN)) && hit("$part(?:(?:원래|기본|보통|본래)(?:대로|크기|배율|크기대로|사이즈)(?:으로|로)?|(?:100|백)(?:%|퍼센트|프로)(?:로|으로)?|(?:확대|축소)취소)", b) && !hit("원래대로", b)) return st(VoiceOp.ZOOM, "reset")
             return null
         }
 
@@ -967,6 +1187,7 @@ object VoiceIntent {
                 v == V.CHANGE && b == "줄" || v in doing && b == "줄바꿈" || v == V.CHANGE && b == "다음줄로" -> return st(VoiceOp.KEY, "enter")
                 v in doing && hit("$it0(?:복사|카피)", b) -> return st(VoiceOp.EDIT, "copy")
                 v == V.PASTE && hit("${it0}(?:복사한거|복사한것|복사한글)?(?:여기에|여기에다)?", b) || v == V.SEND && b == "" && q.startsWith("붙") -> return st(VoiceOp.EDIT, "paste")
+                v in doing && hit("$it0(?:복사한거|복사한것|복사한글)?(?:여기에|여기에다|여기다)?(?:붙여넣기|붙이기)", b) -> return st(VoiceOp.EDIT, "paste")
                 v == V.CUT && hit(it0, b) || v in doing && hit("${it0}잘라내기", b) -> return st(VoiceOp.EDIT, "cut")
                 v in doing && hit("실행취소|되돌리기|방금(?:거|한거)?실행취소", b) || v == V.REVERT && hit("(?:방금거|방금한거|방금|이거|하나|마지막거|원래대로)?(?:다시)?", b) || v == V.ERASE && hit("방금(?:쓴|적은|입력한|친)(?:거|것|글)", b) -> return st(VoiceOp.EDIT, "undo")
                 v in doing && hit("다시실행|되돌리기취소|실행취소취소", b) -> return st(VoiceOp.EDIT, "redo")
@@ -984,7 +1205,7 @@ object VoiceIntent {
         private fun power(b: String, v: V): List<VoiceStep>? = when {
             v in doing && hit("(?:화면|$DEV)?(?:을|를)?잠금", b) || v == V.LOCK && hit("(?:화면|$DEV)?", b) || v in setOf(V.ON, V.CHANGE) && hit("(?:화면)?잠금(?:화면)?(?:으로)?", b) -> st(VoiceOp.LOCK)
             hit("$DEV?(?:을|를)?(?:절전|절전모드|잠자기|잠자기모드|대기모드|슬립모드|슬립)(?:으로|로)?", b) && (v in doing || v in setOf(V.ENTER, V.CHANGE, V.ON, V.GO)) || v == V.SLEEP && hit(DEV, b) -> st(VoiceOp.SLEEP)
-            v in doing && hit("(?:이|지금)?(?:화면)?(?:을|를)?(?:스크린샷|캡처|화면사진)", b) || v == V.SHOOT && hit("(?:이|지금)?(?:화면|스크린샷|화면사진|캡처)", b) -> st(VoiceOp.SCREENSHOT)
+            v in doing && hit("(?:이|지금|$DEV)?(?:화면)?(?:을|를)?(?:스크린샷|캡처|화면사진)", b) || v == V.SHOOT && hit("(?:이|지금)?(?:화면|스크린샷|화면사진|캡처)", b) -> st(VoiceOp.SCREENSHOT)
             v == V.OFF && hit("$DEV(?:전원)?|전원", b) || v == V.END && hit("$DEV(?:전원)?", b) || v in doing && b == "전원끄기" -> st(VoiceOp.SHUTDOWN)
             v in doing && hit("$DEV(?:을|를)?(?:재시작|재부팅|다시시작|리부팅|리부트)|재부팅|리부팅", b) || v == V.RUN && hit("$DEV(?:을|를)?다시", b) || v == V.ON && hit("$DEV(?:을|를)?(?:껐다|껐다가|다시|껐다다시)", b) -> st(VoiceOp.RESTART)
             else -> null
@@ -993,10 +1214,10 @@ object VoiceIntent {
         /** "첫 번째 거 눌러 줘". */
         private fun picks(b: String, v: V): List<VoiceStep>? {
             val use = v in setOf(V.PRESS, V.PICK, V.OPEN, V.PLAY, V.REPLAY, V.SHOW, V.ENTER, V.GO, V.ON)
-            val said = v in doing && ctx.choices.isNotEmpty()
+            val said = v in doing && (ctx.choices.isNotEmpty() || v == V.DO && hit("$ORD_IN(?:걸로|거로|것으로)", b))
             if (!use && !said) return null
             if (b.isEmpty() && prev.lastOrNull()?.op in SEARCHES && v != V.GO) return st(VoiceOp.CLICK_N, n = 1)
-            val m = rx("(?:검색결과|결과|목록)?(?:에서|중에|중에서)?($ORD_IN)(?:에)?(?:있는|나온)?(?:거|것|영상|동영상|비디오|링크|결과|항목|버튼|사진|글|기사|노래|곡|상품|검색결과|사이트|파일)?(?:을|를)?(?:으로|로)?").matchEntire(b) ?: return null
+            val m = rx("(?:검색결과|결과|목록)?(?:에서|중에|중에서)?($ORD_IN)(?:에)?(?:있는|나온)?(?:거|걸|것|영상|동영상|비디오|링크|결과|물건|제품|항목|버튼|사진|글|기사|노래|곡|상품|검색결과|사이트|파일)?(?:을|를)?(?:으로|로)?").matchEntire(b) ?: return null
             if (b.length <= 1 || (v == V.GO || v == V.ON) && hit(ORD_IN, b)) return null
             return ordinal(m.groupValues[1])?.let { st(VoiceOp.CLICK_N, n = it) }
         }
@@ -1010,6 +1231,7 @@ object VoiceIntent {
             fun name(s: String, must: Boolean = false): String? {
                 val t = s.trim()
                 VoiceWords.known(t)?.let { return it.name }
+                if (v !in setOf(V.CLOSE, V.OFF, V.END)) VoiceWords.heard(t)?.let { return it.name }
                 if (t.endsWith("도") || t.endsWith("만")) VoiceWords.known(t.dropLast(1))?.let { return it.name }
                 (ctx.tabs + ctx.windows).firstOrNull { t.length >= 2 && VoiceWords.key(it).contains(VoiceWords.key(t)) }?.let { return t }
                 return if (must || glued || !nameOk(t)) null else t
@@ -1018,22 +1240,25 @@ object VoiceIntent {
             fun cut(suffix: String): String? = rx("^(.+?)(?:$suffix)$").matchEntire(b)?.let { head(raw, it.groupValues[1].length) }
 
             // 탭·창을 이름으로
-            if (v in move || v in setOf(V.CLOSE, V.OFF, V.END)) {
+            if (v in move || v == V.FIND || v == V.SEND || v in setOf(V.CLOSE, V.OFF, V.END)) {
                 cut("(?:이|가)?(?:켜져|열려|떠|띄워져)?(?:있는)?탭(?:으로|로)?(?:다시)?")?.let { x ->
                     val n = if (x.replace(" ", "").endsWith("새")) null else name(x)
                     if (n != null) return if (v in setOf(V.CLOSE, V.OFF, V.END)) st(VoiceOp.TAB_GO, n) + VoiceStep(VoiceOp.TAB_CLOSE) else st(VoiceOp.TAB_GO, n)
                 }
             }
-            if (v !in setOf(V.PRESS, V.PICK)) cut("창(?:을)?(?:맨)?(?:앞)?(?:으로|로)?")?.takeIf { VoiceWords.known(b) == null }?.let { x ->
+            if (v !in setOf(V.PRESS, V.PICK)) cut("창(?:을)?(?:맨)?(?:앞)?(?:으로|로)?")?.takeIf { VoiceWords.known(b) == null && (" 창" in raw || VoiceWords.known(it) != null || v != V.NONE) }?.let { x ->
                 val n = name(x)
                 if (n != null) when (v) {
-                    in move, V.UP -> return st(VoiceOp.WIN_GO, n)
+                    in move, V.UP -> return st(if (VoiceWords.known(n)?.type == Type.SETTING) VoiceOp.OPEN else VoiceOp.WIN_GO, n)
                     V.CLOSE, V.OFF, V.END -> return st(VoiceOp.WIN_CLOSE, n)
                     V.DOWN, V.HIDE -> return st(VoiceOp.WIN_MIN, n)
                     V.MORE -> return st(VoiceOp.WIN_MAX, n)
                     else -> {}
                 }
             }
+            if (v == V.DOWN || v == V.HIDE) cut("(?:을|를)?(?:아래로|밑으로|작업표시줄로|아래쪽으로)")?.let { x -> name(x, must = true)?.let { return st(VoiceOp.WIN_MIN, it) } }
+            // "메모장 창 크게 해 줘", "크롬 최대로 키워"
+            if (v in doing || v == V.MORE || v == V.SHOW) cut("(?:창)?(?:을|를)?(?:제일|가장|더|최대한|아주|맨)?(?:크게|최대로|꽉차게)")?.let { x -> VoiceWords.known(x)?.let { if (it.type == Type.APP) return st(VoiceOp.WIN_MAX, it.name) } }
             // "크롬 앞으로 가져와"
             if (v in doing || v in setOf(V.FETCH, V.BRING, V.SEND, V.UP, V.OPEN, V.SHOW)) cut("(?:을|를)?(?:맨|제일)?앞으로")?.let { x -> return name(x, must = v in doing)?.let { st(VoiceOp.WIN_GO, it) } }
             // 창 크기·자리
@@ -1044,8 +1269,8 @@ object VoiceIntent {
             if (v == V.SEND || v == V.PUT || v in doing) {
                 val to = "(?:창)?(?:을|를)?"
                 cut("$to$OTHER(?:으로|로|에|에다)")?.let { x -> name(x, v in doing)?.let { return st(VoiceOp.WIN_OTHER_MON, it) } }
-                cut("$to(?:왼쪽|좌측)(?:반|절반)?(?:으로|로|에|에다)")?.let { x -> name(x, v in doing)?.let { return st(VoiceOp.WIN_LEFT, it) } }
-                cut("$to(?:오른쪽|우측)(?:반|절반)?(?:으로|로|에|에다)")?.let { x -> name(x, v in doing)?.let { return st(VoiceOp.WIN_RIGHT, it) } }
+                cut("$to(?:왼쪽|좌측)(?:반|절반)?(?:으로|로|에|에다)" + if (v == V.PUT || v == V.SEND) "?" else "")?.let { x -> name(x, v in doing)?.let { return st(VoiceOp.WIN_LEFT, it) } }
+                cut("$to(?:오른쪽|우측)(?:반|절반)?(?:으로|로|에|에다)" + if (v == V.PUT || v == V.SEND) "?" else "")?.let { x -> name(x, v in doing)?.let { return st(VoiceOp.WIN_RIGHT, it) } }
             }
             if (v == V.DOWN || v == V.HIDE || v == V.MORE) VoiceWords.known(b)?.let { if (it.type == Type.APP) return st(if (v == V.MORE) VoiceOp.WIN_MAX else VoiceOp.WIN_MIN, it.name) }
 
@@ -1058,30 +1283,33 @@ object VoiceIntent {
                         Type.SETTING -> if (v == V.CLOSE) st(VoiceOp.WIN_CLOSE, "설정") else null
                         else -> st(VoiceOp.WIN_CLOSE, x.name)
                     }
-                    return if (v == V.OFF) name(raw, must = true)?.let { st(VoiceOp.WIN_CLOSE, it) } else name(raw)?.let { st(VoiceOp.WIN_CLOSE, it) }
+                    return if (v == V.OFF) name(raw, must = true)?.let { st(VoiceOp.WIN_CLOSE, it) } else if (v == V.END && tail(q)?.second?.polite != true) null else name(raw)?.let { st(VoiceOp.WIN_CLOSE, it) }
                 }
                 V.OPEN, V.ON, V.RUN, V.ENTER, V.GO, V.PLAY, V.BRING, V.FETCH, V.SHOW, V.CHANGE, V.RETURN -> {
                     val swap = v == V.CHANGE || v == V.RETURN
                     val go = v == V.ENTER || v == V.GO || swap
                     // 여러 개 한꺼번에: "크롬이랑 메모장 열어"
-                    if (!go) several(raw)?.let { return it }
+                    if (!go) several(raw.replace(rx(" (?:같이|둘 ?다|모두|다|함께|한꺼번에|동시에)$"), ""))?.let { return it }
                     var x = raw
-                    if (go && VoiceWords.known(x) == null) x = cut("(?:으로|로|에)") ?: if (v == V.GO || swap) return null else raw
+                    if (go && VoiceWords.known(x) == null) x = cut("(?:으로|로|에)") ?: if (swap || v == V.GO && VoiceWords.known(raw)?.type != Type.SITE) return null else raw
                     // 말끝의 "새 탭에"
                     if (!go) cut("새탭(?:에|에서|으로)")?.let { y -> return name(y, true)?.let { st(VoiceOp.TAB_NEW) + VoiceStep(VoiceOp.OPEN, it) } }
-                    url(x)?.let { return st(VoiceOp.URL, it) }
+                    url(x.replace(rx("(?:의)? ?(?:주소|사이트|홈페이지)$"), ""))?.let { return st(VoiceOp.URL, it) }
+                    if (rx("^(.+?) ?(?:닷컴|점 ?컴|쩜 ?컴)(?: ?(?:주소|사이트|홈페이지))?$").matchEntire(x)?.let { ENGLISH[VoiceWords.known(it.groupValues[1])?.name] }?.let { return st(VoiceOp.URL, "https://$it.com") } != null) return null
+                    rx("^다음 ?(?:닷넷|점 ?넷|쩜 ?넷)(?: ?(?:주소|사이트|홈페이지))?$").matchEntire(x)?.let { return st(VoiceOp.URL, "https://daum.net") }
                     val sq = x.replace(" ", "")
                     val m = rx("^(.+?)(?:앱|프로그램|사이트|홈페이지|웹사이트|페이지)$").matchEntire(sq)
                     if (VoiceWords.known(x) == null && m != null) x = head(x, m.groupValues[1].length)
                     x = x.trim().removeSuffix(" 다시").removeSuffix(" 하나").trim()
                     if (swap) return name(x, true)?.let { st(if (VoiceWords.known(it)?.type == Type.SITE) VoiceOp.TAB_GO else VoiceOp.WIN_GO, it) }
-                    if (VoiceWords.known(x) == null) {
+                    if (VoiceWords.known(x).let { it == null || it.name in VoiceNames.all }) {
                         // 열린 탭·창 이름이면 새로 열지 않고 그리로 간다.
                         val key = VoiceWords.key(x)
                         if (key.length >= 2 && ctx.tabs.any { VoiceWords.key(it).contains(key) }) return st(VoiceOp.TAB_GO, x)
                         if (key.length >= 2 && ctx.windows.any { VoiceWords.key(it).contains(key) }) return st(VoiceOp.WIN_GO, x)
                     }
-                    val loose = v == V.OPEN || v == V.ON || v == V.RUN || v == V.ENTER
+                    // "공부 시작", "방어막 가동"은 프로그램 이름이 아니다.
+                    val loose = v == V.OPEN || v == V.ON || v == V.RUN && !has("(?:시작|가동|작동|구동)[가-힣]{0,5}$", q) || v == V.ENTER
                     return name(x, must = !loose)?.let { st(VoiceOp.OPEN, it) }
                 }
                 V.PRESS, V.PICK -> {
@@ -1091,9 +1319,9 @@ object VoiceIntent {
                     val shown = cut("(?:이)?라고(?:써|적혀|쓰여|되어|돼)(?:있는|진|져있는)(?:거|것|버튼|곳|데|글자)")
                     if (shown != null) return st(VoiceOp.CLICK, shown)
                     var x = raw
-                    if (VoiceWords.key(x).length > 2) x = rx("^(.+?) ?(?:버튼|링크|메뉴|아이콘|글자)(?:을|를)?$").matchEntire(x)?.groupValues?.get(1) ?: x
+                    if (VoiceWords.key(x).length > 2 && !hit("(?:전체|메인|시작|빠른|사용자|주) ?메뉴|바로 ?가기 ?(?:링크|메뉴)?", x)) x = rx("^(.+?) ?(?:버튼|링크|메뉴|아이콘|글자)(?:을|를)?$").matchEntire(x)?.groupValues?.get(1) ?: x
                     x = query(x)
-                    return if (nameOk(x.removePrefix("다른 ")) || hit("다음|이전|처음|마지막|홈|메뉴", x)) st(VoiceOp.CLICK, x) else null
+                    return if (nameOk(x.removePrefix("다른 ")) || clickOk(x) || hit("(?:\\S+ )?파일|첨부 ?파일", x) && !has("구독|요$", b) || hit("다음|이전|처음|마지막|홈|메뉴", x)) st(VoiceOp.CLICK, x) else null
                 }
                 V.NONE -> return null
                 else -> return null
@@ -1112,7 +1340,18 @@ object VoiceIntent {
         }
     }
 
+    /** "유튜브 점 컴"처럼 한글로 말한 주소. */
+    private val ENGLISH = mapOf("구글" to "google", "유튜브" to "youtube", "네이버" to "naver", "쿠팡" to "coupang", "넷플릭스" to "netflix", "아마존" to "amazon", "페이스북" to "facebook", "인스타그램" to "instagram", "트위터" to "twitter", "깃허브" to "github", "무신사" to "musinsa", "왓챠" to "watcha", "티스토리" to "tistory", "티빙" to "tving", "노션" to "notion", "스포티파이" to "spotify", "멜론" to "melon", "테무" to "temu", "캔바" to "canva", "틱톡" to "tiktok")
     private const val OTHER = "(?:다른|저쪽|옆|옆쪽|왼쪽|오른쪽|반대|반대쪽|반대편|두번째|2번|보조|첫번째|1번|큰|작은|외부)(?:모니터|화면|디스플레이)"
+    /** 보통말이기도 한 사이트: "다음 월드컵 검색"은 다음에서 찾으라는 말이 아닐 때가 많다. */
+    private val PLAIN_WORDS = setOf("다음")
+    /** "올리브영 립밤 검색"처럼 이름만 대도 거기서 찾으라는 말인 곳. 은행·관공서("국민연금 조회 검색")는 아니다. */
+    private val SHOPS = setOf("무신사", "올리브영", "오늘의집", "번개장터", "마켓컬리", "당근", "인스타그램", "핀터레스트", "티빙", "인프런", "예스24", "교보문고", "알리익스프레스", "테무", "틱톡", "레딧", "쿠팡플레이", "디즈니플러스", "지그재그", "에이블리", "중고나라", "카카오페이지", "카카오웹툰", "리디북스", "유데미", "사운드클라우드", "옥션", "스포티파이", "트위터", "페이스북", "네이버 카페", "이베이", "에펨코리아", "디시인사이드")
+    /** "넷플릭스 킹덤 틀어"처럼 이름만 대고 틀 수 있는 곳. "디즈니 노래"는 디즈니플러스가 아니다. */
+    private val PLAYERS = setOf("유튜브", "유튜브 뮤직", "넷플릭스", "치지직", "트위치", "왓챠", "멜론", "벅스", "지니뮤직", "플로뮤직")
+    private val MUSIC = setOf("멜론", "벅스", "지니뮤직", "플로뮤직")
+    /** '로'로 끝나는 이름(길 이름·물건·외래어). */
+    private val ROAD = Regex("(?:^|\\s)(?:구|미|피|프|제|히어|대|가|세|도|수|진|경|통|항|회|선|화|난|유|튜|바|서|따|새|네이|아폴|멜|종|어디|이|그|저|위|아래|뒤|앞)로$|(?:을지|충무|퇴계|대|고속도|활주|산책|마이크|매크|메트|레트|니트|하이드|모차렐|마르코 ?폴|스스|함부|실제|진짜|자전거도|횡단보도|차도|해안도|지방도|국도|유성우로|탄수화물제|칼로리제)로$")
     private const val SECRET = "시크릿모드|시크릿|비공개모드|비공개|사생활보호모드|사생활보호|인프라이빗|인코그니토"
     private val NATIVE_N = setOf(VoiceOp.TAB_NEW, VoiceOp.TAB_CLOSE, VoiceOp.TAB_REOPEN, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.KEY)
     private val SEARCHES = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON)
@@ -1121,21 +1360,55 @@ object VoiceIntent {
 
     /** 이름이 될 수 없는 말(집안일·몸·가리키는 말·물음). 마지막 낱말이 이것이면 열거나 누르지 않는다. */
     private val NOT_NAME = Regex(
-        "(?:.*(?:창문|대문|현관문|방문|자동문|뚜껑|냉장고|에어컨|선풍기|히터|난방|난로|라디오|온풍기|보일러|티비|텔레비전|가스|수도|형광등|전등|마음|입|눈|귀|지갑|가방|서랍|상자|자동차|시동|차문|잔치|파티|대회|회의|가게|택배|봉투|밥|물|술)|문|불|등|차|손|책|탭|창|페이지|화면|버튼|링크|메뉴|파일|폴더|프로그램|앱|사이트|거|것|꺼|이거|그거|저거|이것|그것|저것|여기|저기|거기|" +
+        "(?:.*(?:창문|대문|현관문|방문|자동문|뚜껑|냉장고|에어컨|선풍기|히터|난방|난로|라디오|온풍기|보일러|티비|텔레비전|가스|수도|형광등|전등|마음|지갑|가방|서랍|상자|자동차|시동|차문|잔치|파티|대회|회의|가게|택배|봉투)|입|눈|귀|밥|물|술|문|불|등|차|손|책|탭|창|페이지|화면|버튼|링크|메뉴|파일|폴더|프로그램|앱|사이트|거|것|꺼|이거|그거|저거|이것|그것|저것|여기|저기|거기|" +
             "뭐|뭘|왜|어디|언제|누구|어떻게|무엇|어느거|아무거나|다|모두|전부|모든|다른|나머지|새|다시|또|안|못|빨리|같이|먼저|계속|그냥|직접|한번|하나|하나만|한개만|좀|더|이|그|저|나|너|우리|제가|내가|이제|지금|소리|볼륨|밝기|음악|노래|영상|이번|다음|이전|옆|앞|뒤|위|아래|왼쪽|오른쪽|처음|마지막|자기|사람|고개|몸|방아쇠|벨|초인종|경적|한|두|세|네|두번|세번|한번더|여러번|꾹|꼭|살살|세게|구글링|시크릿|비공개|열려|켜져|떠|열린|켜진)",
     )
     private val BAD_WORD = Regex("제가|내가|나는|저는|네가|니가|너는|우리가|우리는|여러분|여러분이|그래서|근데|그런데|그러니까|왜|뭐|뭘|어디|어떻게|누가|누구|언제|무슨|어떤|어느|모든|다른|안|못|말고|만약|아까|어제|내일|절대|아무|이런|그런|저런|먼저|직접|제|네|그|저|이|한|두|잘|또|막|꼭|꾹|및")
     private val BAD_TAIL = Regex(".+(?:은|는|을|를|에서|에게|한테|니까|지만|는데|다가|더니|하고|열고|아서|어서|해서|려고|면서|처럼|부터|이라|라고|고요|네요|어요|습니다|잖아|거든)")
+
+    /** 틀어 달라는 제목이 될 수 있는가. "소주 한 잔", "모든 날 모든 순간"처럼 꾸미는 말이 들어 있어도 된다. */
+    private fun titleOk(s: String): Boolean {
+        if (nameOk(s)) return true
+        val w = s.trim().split(" ").filter { it.isNotEmpty() }
+        if (w.size !in 2..8 || NOT_NAME.matches(w.last()) || APPLIANCE.containsMatchIn(s)) return false
+        return !has("(?:니까|지만|다가|더니|습니다|려고|거든|잖아|네요|어요|나요|까요)$", w.last()) && w.none { hit("제가|내가|나는|저는|네가|니가|너는|우리가|우리는|여러분|왜|누가|엄마가|아빠가|안|못|말고", it) }
+    }
+
+    /** 집에서 켜고 끄는 물건. 노트북 일이 아니다. */
+    private val APPLIANCE = Regex("(?:지퍼|단추|우산|텀블러|금고|도시락|청정기|[제가]습기|세탁기|건조기|레인지|장판|청소기|세척기|밥솥|정수기|오븐|인덕션|다리미|믹서기?|드라이기|드라이어|안마기|비데|무드등|조명|전구|스탠드|커튼|냉장고|에어컨|에어콘|선풍기|히터|난로|온풍기|보일러|티비|텔레비전|라디오|환풍기|후드|가스불|가스|수도|현관|도어락|냉방|난방|온수|매트|찜질기|토스터기?|커피머신|에어프라이어|공청기)$")
+
+    /** 화면 글자 이름: "마이 페이지", "받은 편지함", "전체 메뉴"처럼 이름 하나로는 못 쓰는 낱말도 둘째 자리에는 온다. */
+    private fun clickOk(s: String): Boolean {
+        val w = s.trim().split(" ").filter { it.isNotEmpty() }
+        if (w.size !in 2..4 || s.length > 18 || STUFF.containsMatchIn(s.replace(" ", "")) || APPLIANCE.containsMatchIn(s)) return false
+        return hit("메뉴|페이지|화면|탭|링크|영상|동영상|노래|음악|사이트|앱|프로그램|폴더|창|처음|마지막|더", w.last()) && w.dropLast(1).none { BAD_WORD.matches(it) || hit("(?:이|그|저|지금|현재|보던|아무|$ORD_IN|다음|이전|새|빈|옆|앞|뒤)", it) || tail(it)?.second?.kind == Kind.LINK } ||
+            hit("받은|보낸|지난|최근|저장된|저장한|찜한|담은|본|쓴|좋아요한|구독한|숨긴|삭제된", w[0]) && w.size <= 3 && nameOk(w.drop(1).joinToString(" "))
+    }
+
+    private const val MAX_WORD = 80
+    /** 설명하거나 바라기만 하는 말끝: "누르면 돼요", "닫아 주시면 됩니다", "열고 싶어". */
+    private val TELLS = Regex("면 ?(?:나와|나온다|나옵니다|나오는데|뜬다|뜹니다|돼|됩니다|된다|되죠|되지|되거든)요?[.!~]*$|[열켜틀끄닫보하]고 ?싶(?:어|다|네|은데)요?[.!~]*$")
+    private val NAMED = setOf(VoiceOp.OPEN, VoiceOp.CLICK, VoiceOp.TAB_GO, VoiceOp.WIN_GO, VoiceOp.WIN_CLOSE, VoiceOp.WIN_MIN, VoiceOp.WIN_MAX, VoiceOp.WIN_LEFT, VoiceOp.WIN_RIGHT, VoiceOp.WIN_OTHER_MON)
+    /** 이름이 토씨 조각이나 자리말로 시작하면 잘못 자른 것이다: "서 블로그", "화면에 라인", "왼". 하지 않고 못 알아들었다고 한다. */
+    private val DANGLING = Regex("^(?:서|에|에서|로|으로|을|를|은|는|왼|오른|왼쪽에|오른쪽에|(?:화면|여기|거기|저기)(?:에|에서|에다|에다가|서)|이|그|저|지금|이제|방금|아까)(?: |$)|(?:고|서) \\S*(?:창|탭)$")
+
+    /** 이름에 할 일이 섞여 남은 것: "오토캐드 관리자 권한으로", "메가스터디 왼쪽에", "알트 시프트 티". */
+    private val STUFF = Regex("관리자권한|(?:새창|시크릿모드|시크릿창|시크릿|비공개창|비공개)(?:으로|에서|에)|(?:왼쪽|오른쪽|옆|위|아래)(?:창)?(?:에|으로|로)$|강제로?$|^(?:알트|컨트롤|시프트|쉬프트)|^(?:에프|[fF])[0-9]|^마우스.*[0-9]")
 
     private fun nameOk(s: String): Boolean {
         val t = s.trim()
         val w = t.split(" ").filter { it.isNotEmpty() }
         val sq = w.joinToString("")
         if (sq.length !in 1..(if (sq.any { it in '가'..'힣' }) 18 else 40) || w.size > 4 || t.any { it == '\n' }) return false
+        if (APPLIANCE.containsMatchIn(sq) || STUFF.containsMatchIn(sq)) return false
         if (NOT_NAME.matches(sq) || w.last() != "폴더" && NOT_NAME.matches(w.last())) return false
         if (has("(?:번째|번| 개| 칸)$", t)) return false
+        if (has(".(?:에서|에다가|에다)$", w.last()) || w.last().endsWith("에") && VoiceWords.known(sq.dropLast(1)) != null) return false
         if (w.any { BAD_WORD.matches(it) } || w.size > 1 && has("(?:해서|어서|아서|하고|열고|닫고|끄고|켜고|다가|면서|껐다|했다)$", w.last()) || w.dropLast(1).any { BAD_TAIL.matches(it) }) return false
         if (w.size == 1 && sq.length > 3 && has("(?:니까|지만|는데|더니|습니다|지마|지말고|려고)$", sq)) return false
+        // "삽입 누르고 이미지", "프로그램 끄고 웨일": 이름 하나가 아니라 두 가지 일이다.
+        for (i in 1 until w.size) if (tail(w.take(i).joinToString(""))?.let { it.first > 0 && it.second.kind == Kind.LINK && it.second.v != V.NONE } == true) return false
+        if (w.size > 1 && has("(?:있다|했다|한다|간다|온다|.고|자|까)$", w.last())) return false
         return !has("지 ?말고|말고 |지 ?마$|지 ?않", t)
     }
 
@@ -1163,7 +1436,7 @@ object VoiceIntent {
     private fun commandish(q: String, words: List<String>): Boolean {
         if (q.length > 25 || words.size > 7 || !HINT.containsMatchIn(q) && words.none { it != "다음" && VoiceWords.known(it) != null }) return false
         if (words.dropLast(1).any { hit("(?:컴퓨터|노트북|소리|화면|유튜브|크롬|영상|노래|탭|창|버튼|와이파이)(?:가|이)", it) } || q.contains("구독")) return false
-        if (has("(?<!주)(?:세요|십시오)$|시오$", q)) return false // 안내하는 말투
+        if (has("(?<!주)(?:세요|십시오)$|(?<!주십|주)시오$", q)) return false // 안내하는 말투
         // "숙제 끝내", "경기 종료": 노트북 일이 아니다.
         if (has("종료(?:해|하자|할게|해줘)?$|끝내[가-힣]{0,3}$|끝$", q) && !has("창|탭|프로그램|앱|노트북|컴퓨터|시스템", q) && words.none { VoiceWords.known(it.replace(rx("(?:을|를)$"), "")) != null }) return false
         if (has("(?:습니다|거든요?|네요?|잖아요?|는데요?|어요|아요|해요|예요|이에요|다고|했다|었다|았다|한다|이다|있다|없다|됩니다|보세요|거야|지요?|군요?|구나|까요?|까지|에서|에는|부터|보면|면)$", q)) return false

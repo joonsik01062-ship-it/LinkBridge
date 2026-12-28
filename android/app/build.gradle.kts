@@ -103,6 +103,8 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("com.google.mlkit:pose-detection:18.0.0-beta5")
     implementation("com.google.mediapipe:tasks-vision:0.10.21")
+    // 폰에 들어 있는 AI를 쓸 수 있는지 확인(설정 화면의 버튼을 눌렀을 때만 부른다)
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")

@@ -58,9 +58,12 @@ internal object VoiceChip {
         else if (ui.choices.isEmpty() && seenChoices.isNotEmpty()) closeCard(root) // 골랐거나 다른 것을 시켰다
         seenChoices = ui.choices
         if (ui.partial.isNotEmpty()) toast(a, root, "“${ui.partial}”")
-        else if (ui.news != seenNews) toast(a, root, listOf(ui.heard.takeIf { it.isNotEmpty() && it !in ui.note }?.let { "“$it”" }, ui.note).filterNotNull().joinToString("\n"))
+        else if (ui.news != seenNews) toast(a, root, listOf(ui.heard.takeIf { it.isNotEmpty() && it !in ui.note }?.let { "“$it”" }, said(ui)).filterNotNull().joinToString("\n"))
         seenNews = ui.news
     }
+
+    /** 대답이 있으면 대답을, 안 됐거나 물어볼 것이 있으면 그 말을. 할 일의 이름은 대답에 이미 들어 있다. */
+    private fun said(ui: VoiceUi) = if (ui.reply.isNotEmpty() && (ui.note.isEmpty() || ui.note == ui.rows.joinToString(" → ") { it.label })) ui.reply else ui.note
 
     @SuppressLint("ClickableViewAccessibility")
     private fun chip(a: Activity, root: ViewGroup): TextView {
@@ -71,7 +74,7 @@ internal object VoiceChip {
             tag = TAG_CHIP; textSize = 12f; maxLines = 2; gravity = Gravity.CENTER; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
             minWidth = dp(a, 56f); minHeight = dp(a, 56f); setPadding(dp(a, 6f), dp(a, 4f), dp(a, 6f), dp(a, 4f))
             background = box(a, 0xD9102A43.toInt()); elevation = dp(a, 21f).toFloat()
-            setOnClickListener { if (root.findViewWithTag<View>(TAG_CARD) == null) openCard(a, root) else closeCard(root) }
+            setOnClickListener { VoiceControl.hush(); if (root.findViewWithTag<View>(TAG_CARD) == null) openCard(a, root) else closeCard(root) }
         }
         val slop = ViewConfiguration.get(a).scaledTouchSlop
         fun key() = (if (over) "chip" else "chip_app") + if (root.width > root.height) "_land" else "_port"
@@ -130,7 +133,7 @@ internal object VoiceChip {
     private fun fill(a: Activity, root: ViewGroup, card: LinearLayout) {
         val ui = VoiceControl.ui
         // 1초마다 다시 불린다: 바뀐 것이 없으면 그대로 둔다(누르는 도중에 단추가 새로 만들어지지 않게).
-        val now = listOf(ui.problem, ui.resting, ui.heard, ui.note, ui.rows, ui.choices)
+        val now = listOf(ui.problem, ui.resting, ui.heard, ui.note, ui.rows, ui.choices, ui.reply)
         if (card.getTag(R.id.voice_hide) == now) return
         card.setTag(R.id.voice_hide, now)
         card.removeAllViews()
@@ -143,6 +146,7 @@ internal object VoiceChip {
         body.addView(text(ui.problem?.title ?: ui.resting ?: "듣고 있어요. 바로 말하세요.", 15f, BLUE))
         ui.problem?.let { if (it.help != ui.note) body.addView(text(it.help, 16f)) }
         if (ui.heard.isNotEmpty()) body.addView(text("“${ui.heard}”", 20f, bold = true))
+        if (ui.reply.isNotEmpty()) body.addView(text(ui.reply, 17f, BLUE, bold = true))
         for (r in ui.rows) body.addView(text(rowText(r), 16f, rowColor(r)))
         if (ui.note.isNotEmpty() && ui.choices.isEmpty()) body.addView(text(ui.note, 16f))
         if (ui.choices.isNotEmpty()) {

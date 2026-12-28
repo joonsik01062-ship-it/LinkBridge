@@ -1,8 +1,16 @@
 package app.linkbridge.ui.voice
 
+import app.linkbridge.core.TalkBrain
+import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceContext
+import app.linkbridge.core.VoiceEcho
 import app.linkbridge.core.VoiceListen
 import app.linkbridge.core.VoiceMessages
+import app.linkbridge.core.VoiceName
+import app.linkbridge.core.VoiceOp
+import app.linkbridge.core.VoiceReply
+import app.linkbridge.core.VoiceResult
+import app.linkbridge.core.VoiceRoute
 import app.linkbridge.core.VoiceStep
 
 /** 말을 듣는 귀(진짜는 폰의 음성 인식, 시험에서는 가짜). 결과는 같은 스레드로 돌려준다. */
@@ -19,6 +27,15 @@ interface VoiceEar {
     fun stop()
 }
 
+/** 말하는 입(진짜는 폰의 읽어 주기, 시험에서는 가짜). */
+interface VoiceMouth {
+    /** 지금 소리 낼 수 있는가(한국어 목소리가 있고 통화 중이 아니다). */
+    fun ready(): Boolean
+    /** 읽고, 끝나거나 안 되거나 [maxMs]가 지나면 [done]을 한 번 부른다. [stop] 뒤에는 부르지 않아도 된다. */
+    fun say(text: String, maxMs: Long, done: () -> Unit)
+    fun stop()
+}
+
 /** 노트북 쪽. */
 interface VoiceLaptop {
     /** 지금 시킬 수 없는 이유. 되면 null. */
@@ -32,7 +49,7 @@ interface VoiceLaptop {
 }
 
 /** 시킬 수 없는 이유: 크게 보일 제목과 어떻게 하면 되는지. */
-data class VoiceProblem(val title: String, val help: String)
+data class VoiceProblem(val title: String, val help: String, /** 소리로 할 짧은 말. */ val say: String = "지금은 노트북에 시킬 수 없습니다.")
 
 /** 폰으로 창 가리키기: 말하기 시작할 때 [grab]으로 겨눈 창을 붙잡고, 말이 끝나면 그 창에 [act] 한다. */
 interface VoicePointer {
@@ -67,6 +84,14 @@ data class VoiceUi(
     val examples: List<String> = emptyList(),
     /** 무언가 새로 보여 줄 때마다 오르는 번호(잠깐 뜨는 말풍선용). */
     val news: Int = 0,
+    /** 시킨 말이나 건 말에 하는 대답(소리로도 나간다). */
+    val reply: String = "",
+    /** 지금 소리 내어 말하는 중(그동안 마이크는 쉰다). */
+    val speaking: Boolean = false,
+    /** 스위치 '소리로 대답'. */
+    val speak: Boolean = true,
+    /** 이 폰에 한국어 목소리가 없다. */
+    val noVoice: Boolean = false,
 ) {
     enum class Mark { WAIT, DOING, OK, FAIL }
     data class Row(val label: String, val mark: Mark, val msg: String = "")
@@ -76,9 +101,28 @@ data class VoiceUi(
  * 말로 조작의 가운데: [VoiceListen]이 시키는 일을 귀·노트북에 잇고 화면 상태([ui])를 만든다. 안드로이드를 모른다(시험 대상).
  * 모두 한 스레드에서 부르고 [now]는 뒤로 가지 않는 시계(ms). 들은 말은 [ui]에만 있고 끄면 지운다.
  */
-class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, private val now: () -> Long, private val listen: VoiceListen = VoiceListen()) {
+class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, private val now: () -> Long, private val listen: VoiceListen = VoiceListen(), private val mouth: VoiceMouth? = null) {
     var ui = VoiceUi(); private set
     var onChange: () -> Unit = {}
+
+    /** 대화하는 머리. 없으면 시키는 일만 한다. */
+    var talk: TalkBrain? = null
+    private var talkUntil = NEVER
+    /** 묻는 말의 번호: 늦게 온 옛 대답을 버린다. */
+    private var asked = 0
+
+    private val replies = VoiceReply()
+    private val echo = VoiceEcho()
+    /** 소리 낼 말들. 앞의 말이 끝나면 다음 것을 한다. */
+    private val lines = ArrayDeque<String>()
+    private var line = ""
+    private var lineNo = 0
+    private var lineEnds = 0L
+    /** 묶어서 처리하는 동안(>0) 듣기를 미뤄 둔다: 곧 말할 것이면 마이크를 열지 않는다. */
+    private var depth = 0
+    private var mic: VoiceListen.Act.Listen? = null
+    /** 보낸 일의 단계들(안 된 까닭에 이름을 넣어 말하려고). */
+    private var sent: List<VoiceStep> = emptyList()
 
     /** 폰으로 창을 가리키는 동안만 있다. */
     var pointer: VoicePointer? = null
@@ -88,7 +132,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     val on get() = listen.on
     /** [tick]이 필요한가. */
-    val alive get() = listen.on || listen.running != null || wantWindows
+    val alive get() = listen.on || listen.running != null || wantWindows || ui.speaking
 
     private var rowsId: String? = null
     private var hidden = false
@@ -139,7 +183,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     fun turnOn() {
         if (listen.on) return
         fails = 0
-        ui = VoiceUi(on = true, resting = resting(), examples = ui.examples, news = ui.news)
+        ui = VoiceUi(on = true, resting = resting(), examples = ui.examples, news = ui.news, speaking = ui.speaking, speak = ui.speak, noVoice = ui.noVoice)
         act(listen.turnOn(now()))
         switchOff = false; probeAt = NEVER
         check(); probe()
@@ -169,6 +213,63 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     fun turnOff(why: String = "말로 조작을 껐어요") = act(listen.turnOff(why))
 
+    // ── 소리로 대답 ──
+
+    /** 스위치 '소리로 대답'. */
+    fun speak(on: Boolean) { if (!on) hush(); set(ui.copy(speak = on)) }
+
+    /** 한국어 목소리를 못 찾았다(true). 글로만 대답하고, 처음 알았을 때 한 번 말해 준다. */
+    fun noVoice(none: Boolean) {
+        if (none == ui.noVoice) return
+        set(ui.copy(noVoice = none, note = if (none && ui.speak) NO_VOICE else ui.note, news = if (none && ui.speak) ui.news + 1 else ui.news))
+    }
+
+    /** 말하던 것을 바로 그친다(화면을 만졌거나, 새로 시켰거나, 전화가 왔다). */
+    fun hush() {
+        lines.clear()
+        if (!ui.speaking) return
+        lineNo++
+        mouth?.stop()
+        spoken()
+        rest()
+    }
+
+    private fun canSpeak() = ui.speak && !hidden && !otherMic && !call && mouth?.ready() == true
+
+    private fun say(text: String) { if (canSpeak()) lines.addLast(text) }
+
+    private inline fun batch(f: () -> Unit) {
+        depth++
+        try { f() } finally { depth-- }
+        if (depth > 0) return
+        val m = mic
+        mic = null
+        if (lines.isNotEmpty() && !ui.speaking) nextLine() else if (m != null) ear.listen(m.turn, m.delayMs, out)
+    }
+
+    /** 다음 말을 한다. 말하는 동안에는 마이크를 놓는다. */
+    private fun nextLine() {
+        val t = lines.removeFirst()
+        line = t; lineEnds = now() + VoiceReply.limitMs(t)
+        val no = ++lineNo
+        set(ui.copy(speaking = true))
+        rest()
+        mouth?.say(t, VoiceReply.limitMs(t)) { if (no == lineNo && ui.speaking) lineDone() }
+    }
+
+    private fun lineDone() {
+        lineNo++
+        if (lines.isNotEmpty()) { echo.said(line, now()); nextLine(); return }
+        spoken()
+        rest()
+    }
+
+    private fun spoken() {
+        echo.said(line, now())
+        if (talkUntil > now()) talkUntil = now() + TALK_MS // 대답을 다 들은 때부터 센다
+        set(ui.copy(speaking = false))
+    }
+
     /** 앱이 뒤로 갔다(true)·돌아왔다(false). 뒤에 있는 동안에는 마이크를 놓는다. */
     fun hidden(h: Boolean) { hidden = h; rest() }
     /** 받아쓰기 같은 다른 기능이 마이크를 쓴다. */
@@ -181,8 +282,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun resting() = when { hidden -> "앱이 뒤에 있어 마이크를 놓았어요"; call -> "통화 중이라 쉬어요"; otherMic -> "다른 기능이 마이크를 쓰고 있어 잠깐 쉬어요"; else -> null }
 
     private fun rest() {
+        if (ui.speaking && (hidden || otherMic || call)) { hush(); return }
         if (listen.on) set(ui.copy(resting = resting(), partial = if (resting() != null) "" else ui.partial))
-        act(listen.micTaken(hidden || otherMic || call))
+        act(listen.micTaken(hidden || otherMic || call || ui.speaking))
     }
 
     // ── 들은 말 ──
@@ -193,8 +295,48 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         out.began(turn)
         fails = 0
         ui = ui.copy(partial = "", earTrouble = false)
-        if (!light && point(alternatives)) { act(listen.handled(turn, alternatives.first(), now())); return }
-        act(listen.heard(turn, alternatives, context().copy(light = light), now()))
+        if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
+        val mine = echo.hears(alternatives.first(), now())
+        var h: VoiceRoute.Heard? = null
+        batch {
+            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else VoiceRoute.route(alternatives, c, now() < talkUntil).also { h = it }.result })
+            h?.let { answer(it, alternatives.first()) }
+        }
+    }
+
+    /** 노트북에 보낸 다음: 이름을 불렀거나 대화 중이면 그 말에도 답한다. */
+    private fun answer(h: VoiceRoute.Heard, text: String) {
+        val did = h.result is VoiceResult.Do
+        if (h.onlyName) { show(VoiceReply.CALLED, text); say(VoiceReply.CALLED); return }
+        val t = h.talk
+        val b = talk
+        if (t != null && b != null) {
+            val no = ++asked
+            if (!did) listen.talked(text, now())
+            b.reply(t, now(), TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty())) { r ->
+                if (no != asked || hidden) return@reply
+                if (r != null && r.text.isNotBlank()) talkUntil = now() + TALK_MS
+                val a = r?.text?.trim()?.ifEmpty { null } ?: if (did || !h.called) return@reply else VoiceReply.NO_ANSWER
+                batch {
+                    if (did) set(ui.copy(reply = listOf(ui.reply, a).filter { it.isNotEmpty() }.joinToString(" "), news = ui.news + 1)) else show(a, text)
+                    say(a)
+                }
+            }
+            return
+        }
+        if (!h.called) return
+        when (val r = h.result) {
+            is VoiceResult.Ignore -> show(VoiceReply.NO_TALK, text)
+            is VoiceResult.Unknown -> say(if (r.say != null) VoiceReply.CANNOT else VoiceReply.NOT_HEARD)
+            else -> {}
+        }
+    }
+
+    /** 시킨 일 없이 대답만 보인다. */
+    private fun show(reply: String, text: String) {
+        listen.talked(text, now())
+        val busy = listen.running != null
+        set(ui.copy(heard = text, reply = reply, note = if (busy) ui.note else "", tips = emptyList(), rows = if (busy) ui.rows else emptyList(), news = ui.news + 1))
     }
 
     private fun point(alternatives: List<String>): Boolean {
@@ -211,7 +353,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val l = alternatives.filter { it.isNotBlank() }
         if (l.isEmpty()) return
         check()
-        act(listen.tapped(l, context(), now()))
+        hush()
+        var h: VoiceRoute.Heard? = null
+        batch {
+            act(listen.tapped(context(), now()) { c -> VoiceRoute.route(l, c, now() < talkUntil).also { h = it }.result })
+            h?.let { answer(it, l.first()) }
+        }
     }
 
     /** 보기의 [i]번째(0부터)를 눌렀다. */
@@ -231,10 +378,28 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (s.id == probeId) { probeId = null; switchOff = s.st == VoiceMessages.St.OFF; check(); return }
         val mine = s.id == listen.running
         if (s.id == rowsId) mark(s)
-        act(listen.state(s, now()))
+        val steps = sent
+        batch {
+            if (mine && s.st.terminal) after(s, steps)
+            act(listen.state(s, now()))
+        }
         if (s.st == VoiceMessages.St.OFF && s.id == rowsId) set(ui.copy(note = OFF_HELP))
         if (mine) { switchOff = s.st == VoiceMessages.St.OFF; check() }
         if (s.st.terminal) { rowsId = rowsId.takeIf { it != s.id }; refresh(AFTER_MS) } // 일이 끝난 뒤의 새 창 목록
+    }
+
+    /** 끝난 뒤: 됐으면 조용히 ✓만, 안 됐으면 까닭을 짧게, 물어본 것이면 그 답을 말한다. */
+    private fun after(s: VoiceMessages.State, steps: List<VoiceStep>) {
+        val t = when (s.st) {
+            VoiceMessages.St.DONE -> if (steps.lastOrNull()?.op == VoiceOp.INFO) (s.msg ?: ui.rows.lastOrNull()?.msg)?.ifEmpty { null }?.let(VoiceReply::formal) else null
+            VoiceMessages.St.CANCELLED -> null
+            VoiceMessages.St.OFF -> OFF_SAY
+            VoiceMessages.St.BAD -> BAD_SAY
+            else -> if (s.choices.isNotEmpty()) CHOOSE else VoiceReply.failure(VoiceMessages.stateText(s), steps.getOrNull(s.i))
+        } ?: return
+        ui = ui.copy(reply = if (s.st == VoiceMessages.St.DONE) t else "")
+        // 사용자가 말하는 도중이면 끼어들지 않는다. 글은 화면에 있다.
+        if (ui.partial.isEmpty()) say(t)
     }
 
     private fun mark(s: VoiceMessages.State) {
@@ -267,40 +432,49 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     /** 1초마다. */
-    fun tick() { check(); probe(); ask(); act(listen.tick(now())) }
+    fun tick() { if (ui.speaking && now() > lineEnds + 1_000) { mouth?.stop(); lineDone() }; check(); probe(); ask(); act(listen.tick(now())) }
 
     // ── 시키는 일 하기 ──
 
     private fun set(n: VoiceUi) { if (n != ui) { ui = n; onChange() } }
 
-    private fun act(acts: List<VoiceListen.Act>) {
+    private fun act(acts: List<VoiceListen.Act>) = batch { perform(acts) }
+
+    private fun perform(acts: List<VoiceListen.Act>) {
         var blocked: String? = null
         var u = ui
         for (a in acts) when (a) {
-            is VoiceListen.Act.Listen -> ear.listen(a.turn, a.delayMs, out)
-            is VoiceListen.Act.StopMic -> { ear.stop(); u = u.copy(partial = "") }
+            is VoiceListen.Act.Listen -> mic = a
+            is VoiceListen.Act.StopMic -> { mic = null; ear.stop(); u = u.copy(partial = "") }
             is VoiceListen.Act.Run -> {
                 val why = laptop.problem()
                 rowsId = null
-                if (why != null) { blocked = why.help; listen.sendFailed(a.id); u = u.copy(rows = emptyList(), choices = emptyList()) }
+                if (why != null) { blocked = why.help; listen.sendFailed(a.id); u = u.copy(rows = emptyList(), choices = emptyList(), reply = ""); say(why.say) }
                 else {
                     rowsId = a.id
                     u = u.copy(rows = a.labels.mapIndexed { i, l -> VoiceUi.Row(l, if (i == 0) VoiceUi.Mark.DOING else VoiceUi.Mark.WAIT) }, choices = emptyList())
+                    sent = a.steps
                     laptop.run(a.id, a.steps) { act(listen.sendFailed(a.id)) }
+                    // 먼저 보내고 나서 대답한다. 됐다고는 말하지 않는다.
+                    asked++
+                    val t = replies.of(a.steps, listen.last, now())
+                    u = u.copy(reply = t.orEmpty())
+                    if (t != null) say(t)
                 }
             }
             is VoiceListen.Act.Cancel -> {
                 if (laptop.problem() == null) laptop.cancel(a.id)
-                rowsId = null; u = u.copy(rows = emptyList(), choices = emptyList())
+                rowsId = null; asked++; u = u.copy(rows = emptyList(), choices = emptyList(), reply = VoiceReply.STOPPING); say(VoiceReply.STOPPING)
             }
             is VoiceListen.Act.Show -> if (blocked == null) u = u.copy(note = a.text, tips = a.tips, news = u.news + 1)
-            is VoiceListen.Act.Clear -> { rowsId = null; u = u.copy(rows = emptyList()) }
+            is VoiceListen.Act.Clear -> { rowsId = null; u = u.copy(rows = emptyList(), reply = "") }
             is VoiceListen.Act.Lost -> {
                 rowsId = null
+                if (u.partial.isEmpty()) say(VoiceReply.failure(a.text, null))
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1)
+            is VoiceListen.Act.Off -> { asked++; talkUntil = NEVER; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -320,6 +494,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         private const val NEVER = Long.MIN_VALUE / 2
         /** 노트북 스위치가 켜졌는지 다시 묻는 간격. */
         const val PROBE_MS = 5_000L
+        /** 대화에 답한 뒤 이만큼은 이름을 부르지 않아도 대화로 받는다. */
+        const val TALK_MS = 10_000L
+        const val NO_VOICE = "폰에 한국어 목소리가 없어 글로만 대답합니다."
+        private const val OFF_SAY = "노트북에서 말로 조작이 꺼져 있습니다."
+        private const val BAD_SAY = "노트북 앱을 업데이트해 주세요."
+        private const val CHOOSE = "여러 개가 있습니다. 골라 주세요."
         const val READY = "이제 돼요. 바로 말하세요."
         val OFF_HELP = "노트북 앱 [${app.linkbridge.ui.LaptopLabels.TAB_CONTROL}]에서 '${app.linkbridge.ui.LaptopLabels.VOICE}'을 켜 주세요. 켠 다음 다시 말하면 돼요."
         val OFF = VoiceProblem("노트북에서 꺼져 있어요", OFF_HELP)
