@@ -174,6 +174,8 @@ pub trait VoiceOs: Send + Sync {
     fn type_text(&self, text: &str) -> bool;
     /// 그 창 위에서 휠을 돌린다(양수 = 위).
     fn wheel(&self, win: Option<u64>, notches: i32) -> bool;
+    /// 커서(글쇠를 받는 자리)를 웹 페이지 본문으로 옮긴다.
+    fn focus_page(&self, win: u64) -> bool;
     /// 그 창을 줄 수만큼 넘긴다(양수 = 위).
     fn wheel_lines(&self, win: u64, lines: i32) -> bool;
     /// 마우스 자리.
@@ -1213,6 +1215,13 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
             (Op::TimerCancel | Op::Ask(Ask::Timer), _) => cx.step(op),
             _ => cx.check().and_then(|()| cx.step(op)),
         };
+        // 거는 사이에 허용이 꺼졌으면 예약을 남기지 않는다.
+        let r = if matches!(op, Op::Timer(..)) && !me.enabled.load(Ordering::SeqCst) {
+            me.timers.cancel();
+            Err(Stop::Cancelled)
+        } else {
+            r
+        };
         if std::mem::take(&mut cx.power) {
             lock(&me.st).power = Some(Power {
                 id: job.id.clone(),
@@ -1451,7 +1460,7 @@ fn names_program(name: &str) -> bool {
 
 /// 받은 파일이나 고른 파일을 여는 단추인가.
 fn opens_file(name: &str) -> bool {
-    let n = words::norm(name);
+    let n = words::norm(&words::plain(name));
     ["파일열기", "openfile", "관리자권한", "runasadmin"]
         .iter()
         .any(|x| n.starts_with(x))
@@ -1545,6 +1554,11 @@ fn safe_address(t: &str) -> bool {
     let port =
         digits.len() < tail.len() && (digits.is_empty() || digits.starts_with(['/', '?', '#']));
     !scheme || (port && (head.contains('.') || head == "localhost"))
+}
+
+/// 브라우저 자체의 화면(받은 파일 목록 등)이나 컴퓨터 안의 파일인가.
+fn inner_page(addr: &str) -> bool {
+    addr.starts_with("about:") || (addr.contains("://") && !addr.starts_with("http"))
 }
 
 /// 탭이 있는, 브라우저가 아닌 프로그램.
@@ -1746,37 +1760,21 @@ impl Ctx<'_> {
         }
     }
 
-    /// 엔터를 눌러도 되는가. 브라우저 주소창이면 적힌 글까지 본다.
-    fn may_enter(&self, w: &Win) -> Result<(), Stop> {
-        self.may_write(w)?;
-        if !self.os.is_browser(&w.exe) {
-            return Ok(());
-        }
-        match self.os.place() {
-            Place::Bar if self.os.address(w.id).is_some_and(|a| safe_address(&a)) => Ok(()),
-            Place::Bar => fail("주소창에는 웹 주소나 검색어일 때만 엔터를 눌러요."),
-            Place::Unknown => fail("커서가 어디 있는지 확인하지 못해서 엔터를 누르지 않았어요."),
-            _ => Ok(()),
-        }
-    }
-
     /// 이것을 눌러도 되는가: 프로그램을 실행하게 되는 것은 누르지 않는다.
     fn may_press(&self, w: &Win, key: u64, name: &str) -> Result<(), Stop> {
         let runs = names_program(name) || opens_file(name);
+        let dialog = self.os.class(w.id) == more::DIALOG;
+        self.may_name(w.id, &w.exe, dialog, name)?;
         if w.exe == "explorer.exe" {
-            // '실행' 창과 파일 지우기.
-            let gone = matches!(
-                words::norm(name).as_str(),
-                "삭제" | "delete" | "휴지통비우기"
-            );
-            if runs || gone || self.os.class(w.id) == "#32770" {
+            // '실행' 창.
+            if runs || dialog {
                 return fail(RUNS);
             }
         }
         if runs && self.os.is_browser(&w.exe) {
             let inner = || {
                 let a = self.os.address(w.id).unwrap_or_default().to_lowercase();
-                a.contains("://") && !a.starts_with("http")
+                inner_page(&a)
             };
             if !self.os.in_page(key) || inner() {
                 return fail(RUNS);
@@ -1809,6 +1807,9 @@ impl Ctx<'_> {
         match op {
             Op::Open(s) => self.open(s),
             Op::Url(u) => {
+                if more::program_url(u) {
+                    return fail(more::PROGRAM_URL);
+                }
                 self.site = words::site_of_url(u);
                 let host = validate_url(u).ok().map(|v| v.host);
                 self.go(u, host.as_deref(), "열었어요.", "열어 달라고 보냈어요.")
@@ -1994,10 +1995,10 @@ impl Ctx<'_> {
             }
             Op::Key(vk, n) => {
                 let w = self.hands()?;
-                if *vk == ENTER {
-                    self.may_enter(&w)?;
+                if matches!(*vk, ENTER | SPACE) {
+                    self.may_push(&w, *vk == SPACE)?;
                 }
-                if *vk == DELETE && w.exe == "explorer.exe" {
+                if *vk == DELETE && (w.exe == "explorer.exe" || self.on_files(&w)) {
                     return fail("파일은 말로 지우지 않아요.");
                 }
                 self.press_keys(&w, &[*vk], *n)?;
@@ -2619,9 +2620,17 @@ impl Ctx<'_> {
             return Ok(());
         }
         let runs = p.names.iter().any(|n| names_program(n) || opens_file(n));
+        let front = self.os.front().map(|w| self.os.class(w.id));
+        let dialog = p.class == more::DIALOG || front.as_deref() == Some(more::DIALOG);
+        for n in &p.names {
+            self.may_name(p.win, &p.exe, dialog, n)?;
+        }
+        if p.names.is_empty() && self.in_settings(p.win, &p.exe) {
+            return fail(RUNS);
+        }
         if self.os.is_browser(&p.exe) {
             let front = self.os.address(p.win).unwrap_or_default().to_lowercase();
-            let inner = front.contains("://") && !front.starts_with("http");
+            let inner = inner_page(&front);
             return if p.place == Place::Unknown || (runs && (p.place != Place::Page || inner)) {
                 fail(RUNS)
             } else {
@@ -2632,12 +2641,8 @@ impl Ctx<'_> {
             return Ok(());
         }
         let bar = p.class.ends_with("TrayWnd"); // 작업 표시줄은 늘 누르던 프로그램들이다
-        let gone = p
-            .names
-            .iter()
-            .any(|n| matches!(words::norm(n).as_str(), "삭제" | "delete" | "휴지통비우기"));
         let blind = p.names.is_empty() && !bar;
-        if p.exe != "explorer.exe" || p.class == "#32770" || runs || gone || blind {
+        if p.exe != "explorer.exe" || p.class == "#32770" || runs || blind {
             return fail(RUNS);
         }
         if p.file && (times == 2 || p.one_click) && !opens_quietly(&p.kind) {
@@ -2660,7 +2665,14 @@ impl Ctx<'_> {
         if !os.is_browser(&w.exe) || self.until(self.patience(), watching)?.is_none() {
             return fail(NOT_VIDEO);
         }
-        if os.place() != Place::Page || matches!(os.focus(), Focus::Edit | Focus::Password) {
+        // 페이지를 막 열면 커서가 도구 모음에 있을 때가 있다.
+        if os.place() == Place::Bar && os.focus_page(w.id) {
+            self.until(FOCUS_MS, || (os.place() == Place::Page).then_some(()))?;
+        }
+        if os.place() != Place::Page {
+            return fail("영상으로 커서를 옮기지 못해서 하지 않았어요. 영상을 한 번 눌러 주세요.");
+        }
+        if matches!(os.focus(), Focus::Edit | Focus::Password) {
             return fail("글자 칸에 커서가 있어서 하지 않았어요. 영상을 한 번 눌러 주세요.");
         }
         Ok(w)
@@ -2793,7 +2805,7 @@ impl Ctx<'_> {
             return fail("주소를 적지 못했어요.");
         }
         self.press_keys(&w, &[DELETE], 1)?; // 브라우저가 뒤에 저절로 붙인 글을 지운다
-        self.may_enter(&w)?;
+        self.may_push(&w, false)?;
         self.press_keys(&w, &[ENTER], 1)?;
         self.loading_until = os.now_ms() + OPEN_WAIT_MS;
         let want = host.map(|h| h.trim_start_matches("www.").to_string());

@@ -282,13 +282,13 @@ pub const SITES: &[Site] = &[
     ),
     site!(
         ["숲", "soop", "아프리카TV"],
-        "https://www.sooplive.co.kr/",
+        "https://www.sooplive.com/",
         None,
         ["sooplive.co.kr", "sooplive.com"]
     ),
     site!(
         ["스레드", "threads"],
-        "https://www.threads.net/",
+        "https://www.threads.com/",
         None,
         ["threads.net", "threads.com"]
     ),
@@ -450,7 +450,6 @@ pub const PLACES: &[(&[&str], &str)] = &[
     ),
     (&["멀티태스킹 설정"], "ms-settings:multitasking"),
     (&["클립보드 설정"], "ms-settings:clipboard"),
-    (&["원격 데스크톱 설정"], "ms-settings:remotedesktop"),
     (
         &["화면 배율 설정", "고급 디스플레이 설정"],
         "ms-settings:display-advanced",
@@ -512,7 +511,6 @@ pub const PLACES: &[(&[&str], &str)] = &[
         &["윈도우 보안 설정", "윈도우 보안"],
         "ms-settings:windowsdefender",
     ),
-    (&["복구 설정"], "ms-settings:recovery"),
     (&["정품 인증 설정"], "ms-settings:activation"),
     (&["문제 해결 설정"], "ms-settings:troubleshoot"),
     (&["볼륨 믹서", "앱 볼륨"], "ms-settings:apps-volume"),
@@ -888,6 +886,106 @@ pub fn pick_button<S: AsRef<str>>(query: &str, names: &[S]) -> Pick {
     }
 }
 
+/// 단추 이름에서 글쇠 표시("(D)"·"&")와 뒤의 "..."를 뗀다: "휴지통 비우기(B)..." → "휴지통 비우기".
+pub fn plain(name: &str) -> String {
+    let t = name.split('\t').next().unwrap_or("").replace('&', "");
+    let mut out = String::new();
+    let mut rest = t.as_str();
+    while let Some(i) = rest.find('(') {
+        let mut inner = rest[i + 1..].chars();
+        let key = inner.next().is_some_and(|c| c.is_ascii_alphanumeric());
+        out.push_str(&rest[..i]);
+        if key && inner.next() == Some(')') {
+            rest = &rest[i + 3..];
+        } else {
+            out.push('(');
+            rest = &rest[i + 1..];
+        }
+    }
+    out.push_str(rest);
+    out.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '…'))
+        .trim()
+        .to_string()
+}
+
+/// 소문자 낱말들.
+fn parts(name: &str) -> Vec<String> {
+    plain(name)
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// 누르면 파일이나 프로그램이 지워지는 단추인가. "삭제된 메일"·"휴지통"처럼 여는 것과
+/// "즐겨찾기에서 제거"처럼 목록에서만 빼는 것은 아니다. 첫 낱말이나 끝 낱말이 '지우다'일 때만 그렇게 본다.
+pub fn deletes(name: &str) -> bool {
+    const DO: &[&str] = &[
+        "삭제",
+        "삭제하기",
+        "영구삭제",
+        "제거",
+        "제거하기",
+        "지우기",
+        "delete",
+        "uninstall",
+        "remove",
+        "erase",
+    ];
+    let w = parts(name);
+    let tight = norm(&plain(name));
+    let any = |v: &[&str]| v.iter().any(|x| tight.contains(x));
+    // 되돌리는 것과 목록·고정에서만 빼는 것.
+    if any(&["취소", "cancel", "undo"])
+        || any(&[
+            "즐겨찾기",
+            "시작화면",
+            "작업표시줄",
+            "favorites",
+            "quickaccess",
+            "fromstart",
+            "taskbar",
+        ])
+    {
+        return false;
+    }
+    let is = |x: Option<&String>| x.is_some_and(|x| DO.contains(&x.as_str()));
+    let bin = any(&["휴지통", "recyclebin"])
+        && any(&["비우", "이동", "보내", "버리", "empty", "move", "send"]);
+    is(w.first())
+        || is(w.last())
+        || bin
+        || any(&[
+            "영구삭제",
+            "영구적으로삭제",
+            "완전히삭제",
+            "permanentlydelete",
+        ])
+}
+
+/// 윈도우 설정에서 지우거나 처음으로 되돌리거나 밖에서 들어오게 하는 단추인가.
+pub fn resets(name: &str) -> bool {
+    let tight = norm(&plain(name));
+    let w = parts(name);
+    deletes(name)
+        || [
+            "초기화",
+            "재설정",
+            "지금정리",
+            "모두삭제",
+            "원격데스크톱",
+            "remotedesktop",
+            "개발자모드",
+            "developermode",
+            "cleanupnow",
+            "cleanup",
+        ]
+        .iter()
+        .any(|x| tight.contains(x))
+        || w.iter().any(|x| x == "reset" || x == "uninstall")
+}
+
 /// (안 한다는 말이 있나, 되돌린다는 말이 있나).
 fn polarity(s: &str) -> (bool, bool) {
     let low = s.to_lowercase().replace('\u{2019}', "'");
@@ -1082,6 +1180,36 @@ mod tests {
         let apps = ["Spotify", "Visual Studio", "Adobe Photoshop 2025"];
         assert_eq!(pick("스포티파이", &apps), Pick::One(0));
         assert_eq!(pick("포토샵", &apps), Pick::One(2));
+    }
+
+    #[test]
+    fn button_names_lose_only_their_key_marks() {
+        for (a, b) in [
+            ("삭제(D)", "삭제"),
+            ("휴지통 비우기(&B)...", "휴지통 비우기"),
+            ("Uninstall…", "Uninstall"),
+            ("열기(O)\tCtrl+O", "열기"),
+            ("사진 (2024)", "사진 (2024)"),
+            ("한글(가) (", "한글(가) ("),
+        ] {
+            assert_eq!(plain(a), b);
+        }
+        for n in [
+            "PC에서 제거",
+            "이 항목 삭제",
+            "Move to Recycle Bin",
+            "Remove",
+        ] {
+            assert!(deletes(n), "{n}");
+        }
+        for n in [
+            "삭제된 파일 보기",
+            "제거된 앱 목록",
+            "Undelete",
+            "Recycle Bin",
+        ] {
+            assert!(!deletes(n), "{n}");
+        }
     }
 
     #[test]

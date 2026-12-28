@@ -86,6 +86,20 @@ pub struct Pointer {
     pub one_click: bool,
 }
 
+/// 가장 바깥 문서가 웹 페이지가 아닌 브라우저 자체의 화면(받은 파일 목록·설정)인가. 앞에 보이는 주소와 다를 수 있다
+/// (받은 파일 알림은 보통 페이지 위에 뜬다). 문서가 주소를 안 알려 주면 이름으로 본다.
+#[cfg(any(windows, test))]
+pub(crate) fn browser_own(url: &str, title: &str) -> bool {
+    let u = url.trim().to_lowercase();
+    let web = ["http://", "https://", "blob:http"]
+        .iter()
+        .any(|x| u.starts_with(x));
+    let t = title.trim().to_lowercase();
+    (u.contains("://") && !web)
+        || (u.starts_with("about:") && u != "about:blank")
+        || (!web && ["downloads", "다운로드"].contains(&t.as_str()))
+}
+
 /// 커서 자리의 이름표로 어떤 곳인지 가른다. `up`은 자신부터 바깥으로 (종류 이름+번호, 문서면 그 제목).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn place_of(name: &str, up: &[(String, Option<String>)]) -> UiPlace {
@@ -206,7 +220,8 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs, ui_text, ui_toggled,
+    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_tabs,
+    ui_text, ui_toggled,
 };
 
 #[cfg(not(windows))]
@@ -243,6 +258,9 @@ mod stub {
         false
     }
     pub fn wheel_on(_win: Option<u64>, _notches: i32) -> bool {
+        false
+    }
+    pub fn ui_focus_page(_win: u64) -> bool {
         false
     }
     pub fn wheel_lines(_win: Option<u64>, _lines: i32) -> bool {
@@ -425,5 +443,27 @@ mod tests {
             p("", &[("q", None), ("", Some("고속버스 터미널"))]),
             UiPlace::Page
         );
+    }
+
+    #[test]
+    fn the_browsers_own_pages_are_not_web_pages() {
+        for (u, t) in [
+            ("edge://downloads-hub/", "x"),
+            ("chrome://downloads/", ""),
+            ("about:downloads", ""),
+            ("file:///C:/a", "a"),
+            ("", "Downloads"),
+            ("", "다운로드"),
+        ] {
+            assert!(browser_own(u, t), "{u} {t}");
+        }
+        for (u, t) in [
+            ("https://a.com/", "Downloads"),
+            ("http://a.com/", ""),
+            ("about:blank", ""),
+            ("", "고양이 - YouTube"),
+        ] {
+            assert!(!browser_own(u, t), "{u} {t}");
+        }
     }
 }

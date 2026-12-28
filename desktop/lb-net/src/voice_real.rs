@@ -276,6 +276,9 @@ impl VoiceOs for RealOs {
         os::wheel_on(id, notches)
     }
 
+    fn focus_page(&self, id: u64) -> bool {
+        os::ui_focus_page(id)
+    }
     fn wheel_lines(&self, id: u64, lines: i32) -> bool {
         os::wheel_lines(Some(id), lines)
     }

@@ -221,17 +221,32 @@ pub fn wheel_lines(win: Option<u64>, lines: i32) -> bool {
     over_window(win) && crate::mouse_wheel_by(lines * 120 / per as i32)
 }
 
+/// 휠이 그 창에 가게 마우스를 놓는다. 브라우저에서는 페이지 위여야 한다(탭 줄·주소창 위에서는 넘어가지 않는다).
 fn over_window(win: Option<u64>) -> bool {
     let Some(id) = win else {
         return true;
     };
+    let class = window_class(id);
+    let web = class.starts_with("Chrome_WidgetWin") || class.starts_with("MozillaWindow");
+    let page = web.then(|| crate::voice_uia::ui_page_rect(id)).flatten();
     // SAFETY: 지역 변수 주소와 값만 넘긴다.
     unsafe {
         let mut p = POINT::default();
         let over = GetCursorPos(&mut p).is_ok()
-            && GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64 == id;
-        over || crate::window_rect(id)
-            .is_some_and(|r| SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2).is_ok())
+            && GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64 == id
+            && page.is_none_or(|r| {
+                (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
+            });
+        if over {
+            return true;
+        }
+        let Some(r) = page.or_else(|| crate::window_rect(id)) else {
+            return false;
+        };
+        let moved = SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2).is_ok();
+        // 프로그램이 마우스가 온 것을 알 틈.
+        std::thread::sleep(Duration::from_millis(60));
+        moved
     }
 }
 

@@ -28,7 +28,7 @@ macro_rules! pages {
 const SETTINGS: &[&str] = pages![
     "about", "activation", "apps-volume", "appsfeatures", "appsforwebsites", "autoplay",
     "batterysaver", "bluetooth", "camera", "clipboard", "colors", "dateandtime", "defaultapps",
-    "delivery-optimization", "developers", "devices-touchpad", "deviceusage", "display",
+    "delivery-optimization", "devices-touchpad", "deviceusage", "display",
     "display-advanced", "easeofaccess-closedcaptioning", "easeofaccess-colorfilter",
     "easeofaccess-display", "easeofaccess-highcontrast", "easeofaccess-magnifier",
     "easeofaccess-mousepointer", "easeofaccess-narrator", "easeofaccess-speechrecognition",
@@ -39,8 +39,8 @@ const SETTINGS: &[&str] = pages![
     "notifications", "optionalfeatures", "pen", "personalization", "personalization-background",
     "personalization-start", "powersleep", "printers", "privacy", "privacy-accountinfo",
     "privacy-activityhistory", "privacy-contacts", "privacy-feedback", "privacy-location",
-    "privacy-microphone", "privacy-notifications", "privacy-webcam", "quiethours", "recovery",
-    "regionformatting", "regionlanguage", "remotedesktop", "search", "search-permissions",
+    "privacy-microphone", "privacy-notifications", "privacy-webcam", "quiethours",
+    "regionformatting", "regionlanguage", "search", "search-permissions",
     "signinoptions", "sound", "speech", "startupapps", "storagesense", "taskbar", "themes",
     "troubleshoot", "typing", "usb", "videoplayback", "windowsdefender", "windowsinsider",
     "windowsupdate", "windowsupdate-history", "windowsupdate-options", "workplace", "yourinfo",
@@ -101,7 +101,6 @@ const HOTKEYS: &[(&str, &[u16], On, bool)] = &[
     ("ctrl+g", &[CTRL, 0x47], On::Code, false),
     ("ctrl+h", &[CTRL, 0x48], On::Code, false),
     ("ctrl+i", &[CTRL, 0x49], On::App, false),
-    ("ctrl+j", &[CTRL, 0x4A], On::App, false),
     ("ctrl+k", &[CTRL, 0x4B], On::App, false),
     ("ctrl+l", &[CTRL, 0x4C], On::App, false),
     ("ctrl+n", &[CTRL, 0x4E], On::Any, false),
@@ -178,6 +177,79 @@ fn gb(b: u64) -> String {
 
 fn percent(part: u64, all: u64) -> u64 {
     part.saturating_mul(100).checked_div(all).unwrap_or(0)
+}
+
+/// 윈도우의 물음 창·파일을 고르는 창.
+pub(super) const DIALOG: &str = "#32770";
+pub(super) const NO_DELETE: &str =
+    "파일이나 프로그램을 지우는 것은 말로 하지 않아요. 노트북에서 직접 해 주세요.";
+const SETTING: &str =
+    "지우거나 처음으로 되돌리는 설정은 말로 누르지 않아요. 노트북에서 직접 해 주세요.";
+const SETTING_KEY: &str =
+    "설정 화면에서는 무엇이 눌릴지 몰라서 키로 누르지 않아요. 단추 이름을 말해 주세요.";
+const NOT_WEB: &str =
+    "커서가 웹 페이지 안에 있는지 확인하지 못해서 누르지 않았어요. 페이지를 한 번 눌러 주세요.";
+pub(super) const PROGRAM_URL: &str =
+    "프로그램 파일을 받는 주소라서 말로는 열지 않아요. 노트북에서 직접 열어 주세요.";
+
+/// 주소의 길이 프로그램 파일로 끝나나(물음표 뒤는 검색어일 수 있어 보지 않는다).
+pub(super) fn program_url(url: &str) -> bool {
+    const EXT: &[&str] = &[
+        "exe",
+        "msi",
+        "msix",
+        "msixbundle",
+        "appx",
+        "appxbundle",
+        "appinstaller",
+        "application",
+        "bat",
+        "cmd",
+        "scr",
+        "pif",
+        "ps1",
+        "psm1",
+        "vbs",
+        "vbe",
+        "jse",
+        "wsf",
+        "wsh",
+        "hta",
+        "lnk",
+        "reg",
+        "jar",
+        "cpl",
+        "msc",
+        "chm",
+        "iso",
+        "vhd",
+        "vhdx",
+    ];
+    let t = url.trim();
+    let t = t.split_once("://").map_or(t, |x| x.1);
+    let Some((_, path)) = t.split(['?', '#']).next().unwrap_or("").split_once('/') else {
+        return false;
+    };
+    // %2E 같은 표시를 푼다.
+    let mut b = Vec::new();
+    let raw = path.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        let hex = raw
+            .get(i + 1..i + 3)
+            .filter(|_| raw[i] == b'%')
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        b.push(hex.unwrap_or(raw[i]));
+        i += if hex.is_some() { 3 } else { 1 };
+    }
+    let low = String::from_utf8_lossy(&b).to_lowercase();
+    let end = |c: char| c.is_whitespace() || c == '.' || c == '/';
+    let last = low.trim_end_matches(end).rsplit('/').next().unwrap_or("");
+    last.split(';').any(|x| {
+        let ext = x.trim_end_matches(end).rsplit_once('.').map(|e| e.1);
+        ext.is_some_and(|e| EXT.contains(&e))
+    })
 }
 
 const SECRET: &str = "비밀번호 칸이 앞에 있어서 하지 않았어요. 노트북에서 직접 해 주세요.";
@@ -365,6 +437,71 @@ impl Ctx<'_> {
         )
     }
 
+    /// 파일을 고르는 창(열기·저장)에서 글자 칸이 아닌 곳에 커서가 있나.
+    pub(super) fn on_files(&self, w: &Win) -> bool {
+        self.os.class(w.id) == DIALOG && self.os.focus() != Focus::Edit
+    }
+
+    /// 윈도우 설정 창인가. 겉 창(`applicationframehost.exe`)은 다른 앱도 쓰므로 제목까지 본다.
+    pub(super) fn in_settings(&self, id: u64, exe: &str) -> bool {
+        let named = || {
+            let all = self.os.windows();
+            let w = all.iter().find(|w| w.id == id);
+            w.is_none_or(|w| ["설정", "Settings"].contains(&w.title.trim()))
+        };
+        exe == "systemsettings.exe" || (exe == "applicationframehost.exe" && named())
+    }
+
+    /// 지우거나 되돌리는 단추면 거절한다. `dialog` = 파일을 고르는 창이나 물음 창.
+    pub(super) fn may_name(
+        &self,
+        id: u64,
+        exe: &str,
+        dialog: bool,
+        name: &str,
+    ) -> Result<(), Stop> {
+        if self.in_settings(id, exe) && words::resets(name) {
+            return fail(SETTING);
+        }
+        if (dialog || is_runner(exe)) && words::deletes(name) {
+            return fail(NO_DELETE);
+        }
+        Ok(())
+    }
+
+    /// 엔터나 스페이스를 눌러도 되는가. 둘 다 커서가 있는 단추를 누르는 키다.
+    pub(super) fn may_push(&self, w: &Win, space: bool) -> Result<(), Stop> {
+        self.may_write(w)?;
+        let os = self.os;
+        if self.in_settings(w.id, &w.exe) && os.focus() != Focus::Edit {
+            return fail(SETTING_KEY);
+        }
+        if !os.is_browser(&w.exe) {
+            return Ok(());
+        }
+        let addr = os.address(w.id).unwrap_or_default();
+        let web = omnibox_url(&addr).is_some();
+        let mut place = os.place();
+        if place == Place::Bar && os.focus() == Focus::Edit {
+            // 주소창이나 찾기 칸: 스페이스는 글자다.
+            return if space || (safe_address(&addr) && !program_url(&addr)) {
+                Ok(())
+            } else {
+                fail("주소창에는 웹 주소나 검색어일 때만 엔터를 눌러요.")
+            };
+        }
+        // 페이지를 막 열면 커서가 도구 모음에 있을 때가 있다. 스페이스(영상 멈추기)는 페이지로 옮긴 뒤 누른다.
+        if space && web && place == Place::Bar && os.focus_page(w.id) {
+            self.until(FOCUS_MS, || (os.place() == Place::Page).then_some(()))?;
+            place = os.place();
+        }
+        if place == Place::Page && web {
+            Ok(())
+        } else {
+            fail(NOT_WEB)
+        }
+    }
+
     fn no_secret(&self) -> Result<(), Stop> {
         if self.os.focus() == Focus::Password {
             return fail(SECRET);
@@ -437,6 +574,14 @@ impl Ctx<'_> {
             return fail(NO);
         }
         self.no_secret()?;
+        // 파일을 고르는 창에서는 파일이 지워지거나 이름이 바뀐다.
+        let edits = matches!(
+            name.as_str(),
+            "ctrl+d" | "ctrl+delete" | "ctrl+backspace" | "f2"
+        );
+        if edits && self.on_files(&w) {
+            return fail(NO_DELETE);
+        }
         self.press_keys(&w, keys, n)?;
         self.moved = Moved::Key;
         ok("단축키를 보냈어요.")
@@ -491,6 +636,7 @@ mod tests {
             "ctrl+shift+p",
             "win+1",
             "win+h",
+            "ctrl+j",
         ] {
             assert!(!seen.iter().any(|x| **x == tidy(no)), "{no}");
         }

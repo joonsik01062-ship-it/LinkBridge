@@ -48,6 +48,10 @@ struct World {
     in_page: bool,
     toggle: Option<bool>,
     admin: Option<u64>,
+    /// 페이지로 커서를 옮길 수 있나.
+    page_focus: bool,
+    /// 다음에 앞 창을 확인할 때 한 번 하는 일.
+    on_gate: Option<Box<dyn FnOnce() + Send>>,
     cursor: (i32, i32),
     seek: Acted,
     screens: usize,
@@ -125,6 +129,8 @@ impl Fake {
             in_page: true,
             toggle: None,
             admin: None,
+            page_focus: false,
+            on_gate: None,
             cursor: (100, 100),
             seek: Acted::Failed,
             screens: 1,
@@ -172,6 +178,10 @@ impl VoiceOs for Fake {
         std::thread::yield_now();
     }
     fn gate(&self) -> Gate {
+        let f = self.w().on_gate.take();
+        if let Some(f) = f {
+            f();
+        }
         self.w().gate
     }
     fn front(&self) -> Option<Win> {
@@ -298,6 +308,13 @@ impl VoiceOs for Fake {
     }
     fn mouse(&self, b: Mouse, n: u8, _at: &Pointer) -> bool {
         self.log(format!("mouse {b:?} {n}"))
+    }
+    fn focus_page(&self, win: u64) -> bool {
+        if !self.w().page_focus {
+            return false;
+        }
+        self.w().place = Place::Page;
+        self.log(format!("page {win}"))
     }
     fn wheel_lines(&self, win: u64, n: i32) -> bool {
         self.log(format!("lines {win} {n}"))
@@ -1239,8 +1256,8 @@ fn enter_in_the_address_bar_depends_on_what_is_written() {
     r.os.w().place = Place::Bar;
     r.os.w().addr = "고양이".into();
     assert_eq!(last(&r.run(enter.clone())).0, "done");
-    // 페이지 안에서는 주소와 상관없다.
     r.os.w().place = Place::Page;
+    r.os.w().addr = "naver.com/".into();
     assert_eq!(last(&r.run(enter)).0, "done");
     assert_eq!(r.os.did(), ["keys [d]", "keys [d]"]);
 }
@@ -1606,8 +1623,10 @@ fn mouse_does_not_start_programs_or_paste_into_terminals() {
     };
     assert!(go("left", web(Place::Page)));
     assert!(!go("left", web(Place::Bar)) && !go("left", web(Place::Unknown)));
-    r.os.w().addr = "edge://downloads/all".into();
-    assert!(!go("left", web(Place::Page)));
+    for a in ["edge://downloads/all", "about:downloads"] {
+        r.os.w().addr = a.into();
+        assert!(!go("left", web(Place::Page)));
+    }
 }
 
 #[test]
@@ -1625,8 +1644,12 @@ fn captions_and_speed_only_on_a_youtube_video() {
     assert!(go("caption", "on").contains("글자 칸"));
     r.os.w().focus = Focus::Other;
     r.os.w().place = Place::Bar;
-    assert!(go("speed", "up").contains("글자 칸"));
+    assert!(go("speed", "up").contains("커서를 옮기지 못해서"));
     assert!(r.os.did().is_empty());
+    // 막 연 페이지처럼 커서가 도구 모음에 있으면 페이지로 옮기고 한다.
+    r.os.w().page_focus = true;
+    go("speed", "up");
+    assert_eq!(r.os.did(), ["page 1", "keys [10, be]"]);
     r.os.w().place = Place::Page;
     // 상태를 못 읽으면 바꿨다고만 말한다.
     assert!(go("caption", "on").contains("읽지 못해서"));
@@ -2024,4 +2047,230 @@ fn a_window_run_as_admin_is_not_closed_and_says_why() {
         );
     }
     assert!(r.os.did().is_empty());
+}
+
+// ── 보안 점검에서 나온 것 ──
+
+fn one_step(r: &Rig, op: Value) -> (String, String) {
+    let v = r.run(json!([op]));
+    (last(&v).0.to_string(), last(&v).2.to_string())
+}
+
+#[test]
+fn a_downloaded_file_is_never_started_from_the_browser() {
+    let r = rig();
+    let key = |s: &str| one_step(&r, json!({"op": "key", "s": s})).0;
+    assert_eq!(
+        one_step(&r, json!({"op": "hotkey", "s": "ctrl+j"})).0,
+        "fail"
+    );
+    r.os.w().focus = Focus::Other;
+    for (addr, place) in [
+        ("chrome://downloads", Place::Page),
+        ("edge://downloads/all", Place::Page),
+        ("about:downloads", Place::Page),
+        ("file:///C:/Users/a/Downloads/", Place::Page),
+        ("", Place::Page),
+        // 도구 모음·받은 파일 알림: 주소는 보통 페이지여도 안 된다.
+        ("naver.com/", Place::Bar),
+        ("naver.com/", Place::Unknown),
+    ] {
+        r.os.w().addr = addr.into();
+        r.os.w().place = place;
+        for k in ["enter", "space"] {
+            assert_eq!(key(k), "fail", "{addr} {place:?} {k}");
+        }
+    }
+    assert!(r.os.did().is_empty());
+    // 늘 하던 것은 된다: 페이지의 글자 칸에서 엔터, 영상에서 스페이스.
+    r.os.w().place = Place::Page;
+    for addr in ["youtube.com/watch?v=1", "https://a.com/", "http://a.com/"] {
+        r.os.w().addr = addr.into();
+        assert_eq!((key("enter"), key("space")), ("done".into(), "done".into()));
+    }
+    // 연 직후처럼 커서가 도구 모음에 있으면 스페이스는 페이지로 옮긴 뒤 누른다.
+    r.os.did();
+    r.os.w().place = Place::Bar;
+    r.os.w().page_focus = true;
+    assert_eq!(key("space"), "done");
+    assert_eq!(r.os.did(), ["page 1", "keys [20]"]);
+}
+
+#[test]
+fn addresses_of_programs_are_not_opened() {
+    let r = rig();
+    for u in [
+        "https://a.com/setup.exe",
+        "https://a.com/x/SETUP.EXE?v=1",
+        "https://a.com/a.msi#x",
+        "https://a.com/a%2Eexe",
+        "https://a.com/a.e%78e",
+        "https://a.com/a.bat/",
+        "https://a.com/a.exe;x",
+        "https://a.com/a.pdf.lnk",
+        "https://a.com/a.cmd",
+        "https://a.com/a.scr",
+        "https://a.com/a.ps1",
+        "https://a.com/a.vbs",
+    ] {
+        let (st, msg) = one_step(&r, json!({"op": "url", "s": u}));
+        assert!(st == "fail" && msg.contains("프로그램 파일"), "{u}: {msg}");
+        r.os.w().place = Place::Bar;
+        r.os.w().addr = u.into();
+        assert_eq!(
+            one_step(&r, json!({"op": "key", "s": "enter"})).0,
+            "fail",
+            "{u}"
+        );
+    }
+    assert!(r.os.did().is_empty());
+    for u in [
+        "https://a.com/",
+        "https://a.com/exe",
+        "https://a.com/a.exe.html",
+        "https://github.com/a/b/blob/main/setup.py",
+        "https://a.com/?q=a.exe",
+    ] {
+        assert_eq!(one_step(&r, json!({"op": "url", "s": u})).0, "done", "{u}");
+    }
+}
+
+#[test]
+fn file_dialogs_do_not_delete_files() {
+    let r = rig();
+    r.os.w().wins = vec![win(9, "다른 이름으로 저장", "winword.exe")];
+    r.os.w().class = "#32770";
+    r.os.w().focus = Focus::Other;
+    let steps = [
+        json!({"op": "hotkey", "s": "ctrl+d"}),
+        json!({"op": "hotkey", "s": "ctrl+delete"}),
+        json!({"op": "hotkey", "s": "shift+delete"}),
+        json!({"op": "hotkey", "s": "f2"}),
+        json!({"op": "key", "s": "delete"}),
+    ];
+    for focus in [Focus::Other, Focus::Unknown] {
+        r.os.w().focus = focus;
+        for s in &steps {
+            assert_eq!(one_step(&r, s.clone()).0, "fail", "{s} {focus:?}");
+        }
+    }
+    r.os.w().items = vec![item(5, "삭제(D)", Role::Other, (0, 0, 9, 9))];
+    assert_eq!(
+        one_step(&r, json!({"op": "click", "s": "삭제(D)"})).0,
+        "fail"
+    );
+    assert!(r.os.did().is_empty());
+    // 파일 이름 칸에서는 글자를 지운다.
+    r.os.w().focus = Focus::Edit;
+    assert_eq!(one_step(&r, json!({"op": "key", "s": "delete"})).0, "done");
+    r.os.w().class = "OpusApp";
+    r.os.w().focus = Focus::Other;
+    assert_eq!(one_step(&r, json!({"op": "key", "s": "delete"})).0, "done");
+}
+
+#[test]
+fn delete_buttons_in_explorer_are_recognised_by_meaning() {
+    let r = rig();
+    r.os.w().wins = vec![win(3, "문서", "explorer.exe")];
+    let click = |n: &str| {
+        r.os.w().items = vec![item(5, n, Role::Other, (0, 0, 9, 9))];
+        let a = one_step(&r, json!({"op": "click", "s": n})).0;
+        r.os.w().under = Some(under(3, "explorer.exe", "CabinetWClass", &[n]));
+        let b = one_step(&r, json!({"op": "mouse", "s": "left"})).0;
+        assert_eq!(a, b, "{n}");
+        a
+    };
+    for n in [
+        "삭제",
+        "삭제(D)",
+        "삭제(&D)...",
+        "휴지통 비우기(B)",
+        "Delete",
+        "Delete (Del)",
+        "Uninstall",
+        "Uninstall…",
+        "Empty Recycle Bin",
+        "선택한 항목 영구 삭제",
+        "휴지통으로 이동",
+        "제거(U)",
+    ] {
+        assert_eq!(click(n), "fail", "{n}");
+    }
+    for n in [
+        "삭제된 메일",
+        "Deleted Items",
+        "휴지통",
+        "Recycle Bin",
+        "즐겨찾기에서 제거",
+        "Unpin from taskbar",
+        "삭제 취소",
+        "새로 만들기(N)",
+    ] {
+        assert_eq!(click(n), "done", "{n}");
+    }
+}
+
+#[test]
+fn settings_that_remove_or_reset_are_left_to_the_person() {
+    let r = rig();
+    for (exe, title) in [
+        ("systemsettings.exe", "설정"),
+        ("applicationframehost.exe", "Settings"),
+    ] {
+        r.os.w().wins = vec![win(4, title, exe)];
+        r.os.w().focus = Focus::Other;
+        let try_all = |n: &str| {
+            r.os.w().items = vec![item(5, n, Role::Other, (0, 0, 9, 9))];
+            let a = one_step(&r, json!({"op": "click", "s": n})).0;
+            r.os.w().under = Some(under(4, exe, "", &[n]));
+            let b = one_step(&r, json!({"op": "mouse", "s": "left"})).0;
+            assert_eq!(a, b, "{n}");
+            a
+        };
+        for n in [
+            "제거",
+            "삭제",
+            "초기화",
+            "PC 초기화",
+            "지금 정리",
+            "네트워크 재설정",
+            "원격 데스크톱",
+            "Uninstall",
+            "Reset PC",
+            "Remote Desktop",
+            "Clean up now",
+        ] {
+            assert_eq!(try_all(n), "fail", "{n}");
+        }
+        for n in ["블루투스", "디스플레이", "Preset"] {
+            assert_eq!(try_all(n), "done", "{n}");
+        }
+        r.os.did();
+        for k in ["enter", "space"] {
+            assert_eq!(one_step(&r, json!({"op": "key", "s": k})).0, "fail");
+        }
+        assert!(r.os.did().is_empty());
+    }
+    for p in ["remotedesktop", "developers", "recovery"] {
+        let (st, _) = one_step(&r, json!({"op": "settings", "s": p}));
+        assert_eq!(st, "fail", "{p}");
+    }
+    for s in ["원격 데스크톱 설정", "복구 설정"] {
+        assert_eq!(words::place_named(s), None, "{s}");
+    }
+}
+
+#[test]
+fn a_timer_set_while_the_switch_goes_off_does_not_stay() {
+    let r = rig();
+    let svc = r.svc.clone();
+    // 허용을 본 뒤, 예약을 걸기 바로 전에 사람이 스위치를 끈다.
+    r.os.w().on_gate = Some(Box::new(move || svc.set_enabled(false)));
+    r.svc.handle(
+        "p1",
+        &json!({"id": "a1", "steps": [{"op": "timer", "s": "shutdown", "n": 30}]}),
+    );
+    r.idle();
+    assert!(r.os.w().on_gate.is_none());
+    assert!(r.svc.timer().is_none());
 }

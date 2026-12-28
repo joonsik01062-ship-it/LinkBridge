@@ -1,6 +1,6 @@
 //! 말로 조작: 화면의 탭·단추·링크를 UI Automation으로 읽고 누른다(Windows).
 //! 한 번 묻는 시간에 한도를 두고(연결 1초, 답 1.5초), 필요한 속성만 한꺼번에 받아 온다. 읽은 글은 기록하지 않는다.
-use crate::voice_os::{place_of, Acted, UiFocus, UiItem, UiPlace, UiRole};
+use crate::voice_os::{browser_own, place_of, Acted, UiFocus, UiItem, UiPlace, UiRole};
 use crate::Rect;
 use std::cell::RefCell;
 use windows::core::{Interface, VARIANT};
@@ -22,6 +22,8 @@ struct Chain {
     tags: Vec<(String, Option<String>)>,
     /// 창·문서·탭이 아닌 것들의 이름.
     names: Vec<String>,
+    /// 가장 바깥 문서의 (주소, 제목).
+    page: (String, String),
     /// 목록의 항목.
     item: Option<IUIAutomationElement>,
 }
@@ -32,6 +34,14 @@ pub(crate) struct At {
     pub names: Vec<String>,
     pub file: bool,
     pub kind: String,
+}
+
+/// 어떤 자리인가. 받은 파일 알림처럼 브라우저가 스스로 띄운 문서는 웹 페이지로 치지 않는다.
+fn place(name: &str, c: &Chain) -> UiPlace {
+    match place_of(name, &c.tags) {
+        UiPlace::Page if browser_own(&c.page.0, &c.page.1) => UiPlace::Bar,
+        p => p,
+    }
 }
 
 struct Uia {
@@ -292,6 +302,14 @@ impl Uia {
                     out.names.push(name.clone());
                 }
                 let doc = kind == UIA_DocumentControlTypeId;
+                if doc {
+                    // 브라우저는 문서의 값으로 주소를 준다.
+                    let url = now
+                        .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
+                        .and_then(|v| windows::core::BSTR::try_from(&v))
+                        .map(|b| b.to_string());
+                    out.page = (url.unwrap_or_default(), name.clone());
+                }
                 out.tags.push((tag, doc.then_some(name)));
                 now = walk.GetParentElementBuildCache(&now, &req).ok()?;
             }
@@ -440,7 +458,7 @@ pub fn ui_place() -> UiPlace {
             let name = e.CurrentName().map(|b| b.to_string()).unwrap_or_default();
             (e, name)
         };
-        Some(place_of(&name, &u.up(&e)?.tags))
+        Some(place(&name, &u.up(&e)?))
     })
     .unwrap_or(UiPlace::Unknown)
 }
@@ -470,7 +488,7 @@ pub(crate) fn ui_at(x: i32, y: i32) -> Option<At> {
                 v.ok().filter(|v| !v.is_empty())
             });
             Some(At {
-                place: place_of(&name, &c.tags),
+                place: place(&name, &c),
                 file: c.item.is_some(),
                 names: c.names,
                 kind: kind.unwrap_or_default(),
@@ -503,9 +521,42 @@ pub fn ui_in_page(key: u64) -> bool {
             return None;
         }
         let e = u.last.get(key as u32 as usize)?.clone();
-        Some(u.up(&e)?.tags.iter().any(|x| x.1.is_some()))
+        let c = u.up(&e)?;
+        Some(c.tags.iter().any(|x| x.1.is_some()) && !browser_own(&c.page.0, &c.page.1))
     })
     .unwrap_or(false)
+}
+
+/// 창에서 가장 크게 보이는 문서(웹 페이지)와 그 자리.
+fn page(u: &Uia, win: u64) -> Option<(IUIAutomationElement, Rect)> {
+    let c = u.is(UIA_DocumentControlTypeId)?;
+    // SAFETY: 형이 있는 COM 호출.
+    let all = unsafe { u.root(win)?.FindAll(TreeScope_Descendants, &c) }.ok()?;
+    // SAFETY: 위와 같다.
+    let n = unsafe { all.Length() }.ok()?.min(20);
+    (0..n)
+        .filter_map(|i| {
+            // SAFETY: 위와 같다.
+            let e = unsafe { all.GetElement(i) }.ok()?;
+            // SAFETY: 위와 같다.
+            let r = rect(unsafe { e.CurrentBoundingRectangle() }.ok()?);
+            (r.right > r.left && r.bottom > r.top).then_some((e, r))
+        })
+        .max_by_key(|(_, r)| i64::from(r.right - r.left) * i64::from(r.bottom - r.top))
+}
+
+pub(crate) fn ui_page_rect(win: u64) -> Option<Rect> {
+    with(|u| Some(page(u, win)?.1))
+}
+
+/// 글쇠를 받는 자리를 웹 페이지 본문으로 옮긴다.
+pub fn ui_focus_page(win: u64) -> bool {
+    with(|u| {
+        let (e, _) = page(u, win)?;
+        // SAFETY: 형이 있는 COM 호출.
+        unsafe { e.SetFocus() }.ok()
+    })
+    .is_some()
 }
 
 /// 창의 글 칸에 적힌 글(시험용).

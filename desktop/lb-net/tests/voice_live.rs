@@ -154,6 +154,7 @@ impl VoiceOs for Runner {
         open_place(t: &'static str) -> bool;
         focus_window(id: u64) -> bool;
         admin_window(id: u64) -> bool;
+        focus_page(id: u64) -> bool;
         wheel_lines(id: u64, n: i32) -> bool;
         cursor_at() -> Option<(i32, i32)>;
         cursor_to(x: i32, y: i32) -> Option<(i32, i32)>;
@@ -851,6 +852,12 @@ fn voice_live_youtube() {
         .collect();
     println!("LIVE 유튜브 자막 단추: {names:?}");
     println!("LIVE 유튜브 앞 자리: {:?} {:?}", os.place(), os.focus());
+    println!(
+        "LIVE 페이지로 옮기기: {} → {:?} {:?}",
+        os.focus_page(w.id),
+        os.place(),
+        os.focus()
+    );
     let mut all = Vec::new();
     for (op, s) in [
         ("caption", "on"),
@@ -1082,9 +1089,25 @@ fn voice_live_exact_page() {
         }
     };
     let base = read("z=").unwrap_or(100);
+    println!(
+        "LIVE 마우스 {:?}, 창 {:?}",
+        os.cursor_at(),
+        lb_os::window_rect(w.id)
+    );
+    // 마우스가 탭 줄 위에 있어도 페이지가 넘어가야 한다.
+    if let Some(r) = lb_os::window_rect(w.id) {
+        lb_os::grab::warp_cursor((r.left + r.right) / 2, r.top + 12);
+    }
     me.say(json!([{"op": "scroll_lines", "s": "down", "n": 6}]));
     let some = until(4_000, || read("y=").filter(|y| *y > 0));
     must(some.is_some(), "줄 단위로 넘기기");
+    std::thread::sleep(Duration::from_millis(700));
+    let y = read("y=").unwrap_or(0);
+    me.say(json!([{"op": "scroll", "s": "down", "n": 2}]));
+    must(
+        until(4_000, || read("y=").filter(|n| *n > y)).is_some(),
+        "칸 단위로 넘기기",
+    );
     std::thread::sleep(Duration::from_millis(700));
     let y = read("y=").unwrap_or(0);
     me.say(json!([{"op": "scroll_pages", "s": "down", "n": 2}]));

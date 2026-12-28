@@ -48,7 +48,6 @@ pub const MORE_SITES: &[Site] = more![
     (["네이버항공권"], "https://flight.naver.com/", None, []);
     (["네이버예약"], "https://booking.naver.com/", None, []);
     (["네이버스포츠"], "https://sports.naver.com/", None, []);
-    (["네이버tv"], "https://tv.naver.com/", None, []);
     (["네이버밴드"], "https://band.us/", None, ["band.us"]);
     (["네이버치지직", "치지직웹"], "https://chzzk.naver.com/", None, []);
     (["다음카페"], "https://top.cafe.daum.net/", None, []);
@@ -175,16 +174,16 @@ pub const MORE_SITES: &[Site] = more![
     (["라인", "라인웹"], "https://line.me/", None, ["line.me"]);
     (["제미나이", "gemini"], "https://gemini.google.com/", None, []);
     (["퍼플렉시티"], "https://www.perplexity.ai/", None, ["perplexity.ai"]);
-    (["코파일럿"], "https://copilot.microsoft.com/", None, ["copilot.microsoft.com"]);
+    (["코파일럿"], "https://copilot.com/", None, ["copilot.com", "copilot.microsoft.com"]);
     (["뤼튼"], "https://wrtn.ai/", None, ["wrtn.ai"]);
     (["미드저니"], "https://www.midjourney.com/", None, ["midjourney.com"]);
     (["캔바"], "https://www.canva.com/", None, ["canva.com"]);
-    (["노션", "노션웹"], "https://www.notion.so/", None, ["notion.so"]);
+    (["노션", "노션웹"], "https://www.notion.com/", None, ["notion.com", "notion.so"]);
     (["트렐로"], "https://trello.com/", None, ["trello.com"]);
     (["아사나"], "https://asana.com/", None, ["asana.com"]);
     (["지라"], "https://www.atlassian.com/software/jira", None, []);
     (["컨플루언스"], "https://www.atlassian.com/software/confluence", None, []);
-    (["줌", "줌웹"], "https://zoom.us/", None, ["zoom.us"]);
+    (["줌", "줌웹"], "https://www.zoom.com/", None, ["zoom.com", "zoom.us"]);
     (["팀즈", "팀즈웹"], "https://teams.microsoft.com/", None, ["teams.microsoft.com"]);
     (["아웃룩", "아웃룩웹"], "https://outlook.live.com/", None, ["outlook.live.com"]);
     (["원드라이브", "원드라이브웹"], "https://onedrive.live.com/", None, ["onedrive.live.com"]);
@@ -267,7 +266,6 @@ pub const MORE_SITES: &[Site] = more![
     (["네이버날씨"], "https://weather.naver.com/", None, []);
     (["윈디"], "https://www.windy.com/", None, ["windy.com"]);
     (["국가재난안전"], "https://www.safekorea.go.kr/", None, ["safekorea.go.kr"]);
-    (["소방청"], "https://www.nfa.go.kr/", None, ["nfa.go.kr"]);
     (["경찰청"], "https://www.police.go.kr/", None, ["police.go.kr"]);
     (["고속버스"], "https://www.kobus.co.kr/", None, ["kobus.co.kr"]);
     (["시외버스"], "https://txbus.t-money.co.kr/", None, ["txbus.t-money.co.kr"]);
@@ -356,8 +354,6 @@ pub const MORE_SITES: &[Site] = more![
     (["어도비컬러"], "https://color.adobe.com/", None, ["color.adobe.com"]);
     (["드리블"], "https://dribbble.com/", None, ["dribbble.com"]);
     (["비핸스"], "https://www.behance.net/", None, ["behance.net"]);
-    (["아이콘파인더"], "https://www.iconfinder.com/", None, ["iconfinder.com"]);
-    (["리무브비지"], "https://www.remove.bg/", None, ["remove.bg"]);
     (["티니png"], "https://tinypng.com/", None, ["tinypng.com"]);
     (["스퀘어쉬"], "https://squoosh.app/", None, ["squoosh.app"]);
     (["아이러브pdf"], "https://www.ilovepdf.com/", None, ["ilovepdf.com"]);
