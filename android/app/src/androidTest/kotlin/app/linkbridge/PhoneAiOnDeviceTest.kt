@@ -73,6 +73,22 @@ class PhoneAiOnDeviceTest {
             assertTrue(got.await(600, TimeUnit.SECONDS), "답이 안 온다")
             Log.i(TAG, "앱 길의 답: $said")
             assertTrue(!said.isNullOrBlank(), "답이 없다")
+            // 그림 보기(사진 보고 누르기): 그림까지 켜졌는지 남기고, 켜졌으면 작은 그림 하나를 보인다.
+            var sees = false
+            inst.runOnMainSync { sees = PhoneAiModel.canSee() }
+            Log.i(TAG, "그림 보기 켜짐: $sees")
+            assertTrue(sees, "그림까지 켜지 못했다")
+            val png = java.io.ByteArrayOutputStream().also { o ->
+                val b = android.graphics.Bitmap.createBitmap(256, 256, android.graphics.Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(b).apply { drawColor(android.graphics.Color.WHITE); drawCircle(128f, 128f, 80f, android.graphics.Paint().apply { color = android.graphics.Color.RED }) }
+                b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o)
+            }.toByteArray()
+            val seen = CountDownLatch(1)
+            var what: String? = null
+            inst.runOnMainSync { PhoneAiModel.see("한 낱말로만 답한다.", png, "이 그림의 색은?", 8) { what = it; seen.countDown() } }
+            assertTrue(seen.await(600, TimeUnit.SECONDS), "그림 답이 안 온다")
+            Log.i(TAG, "그림 답: $what")
+            assertTrue(!what.isNullOrBlank(), "그림 답이 없다")
             inst.runOnMainSync { PhoneAiModel.close() }
             Thread.sleep(3_000)
         }
