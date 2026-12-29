@@ -15,10 +15,12 @@ import app.linkbridge.core.PhoneAlarm
 import app.linkbridge.core.RuleAnswer
 import app.linkbridge.core.RuleTalk
 import app.linkbridge.core.TalkState
+import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.say.SaySig
 import app.linkbridge.ui.voice.AegisTalk
+import app.linkbridge.ui.voice.PhoneSight
 import app.linkbridge.ui.voice.VoiceBrain
 import app.linkbridge.ui.voice.VoiceClock
 import app.linkbridge.ui.voice.VoiceControl
@@ -166,6 +168,38 @@ class SayOnDeviceTest {
             var heard = ""
             inst.runOnMainSync { heard = VoiceControl.ui.heard; VoiceControl.turnOff() }
             assertTrue(heard.isNotEmpty(), "말이 화면까지 가지 않았다")
+        }
+    }
+
+    /** 사진 보고 누르기의 그림 다루기(안드로이드 Bitmap)는 컴퓨터 시험이 못 돌린다: 그림 모음을 받아 AI에게 보일 PNG를 만든다. */
+    @Test fun iconSheet() {
+        val shown = ArrayList<ByteArray>()
+        val ai = object : PhoneAiEngine {
+            override fun ready() = true
+            override fun canSee() = true
+            override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) = end(null)
+            override fun see(system: String, png: ByteArray, text: String, tokens: Int, end: (String?) -> Unit) { shown += png; end("") }
+            override fun stop() {}
+        }
+        val sight = PhoneSight(ai)
+        fun size(b: ByteArray) = android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size).let { it.width to it.height }
+        // 하나, 한 줄이 안 차는 수, 많은 수.
+        for ((n, cols) in listOf(1 to 1, 5 to 3, 40 to 8)) {
+            val sheet = android.graphics.Bitmap.createBitmap(cols * 64, (n + cols - 1) / cols * 64, android.graphics.Bitmap.Config.ARGB_8888)
+            val jpg = java.io.ByteArrayOutputStream().also { sheet.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray()
+            val pic = VoiceLook.Pic("t", List(n) { 50 to 50 }, emptySet(), cols, 64, jpg)
+            shown.clear()
+            var answers = 0
+            sight.list(pic) { if (it != null) answers++ }
+            sight.again(pic, n) { if (it != null) answers++ }
+            assertTrue(answers == 2 && shown.size == 2, "$n: 그림이 안 만들어졌다")
+            assertTrue(size(shown[0]) == 768 to 768 && size(shown[1]) == 256 to 256, "$n: ${size(shown[0])} ${size(shown[1])}")
+        }
+        // 말한 크기와 다르거나 깨진 그림은 터지지 않고 버린다.
+        for (bad in listOf(ByteArray(10), ByteArray(0))) {
+            var got: String? = "안 불림"
+            sight.list(VoiceLook.Pic("t", listOf(1 to 1), emptySet(), 1, 64, bad)) { got = it }
+            assertTrue(got == null)
         }
     }
 

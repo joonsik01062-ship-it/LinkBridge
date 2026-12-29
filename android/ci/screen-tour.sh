@@ -51,7 +51,7 @@ run 1.3 tabs zones rowsSend rowsGuard rowsControl ring future voice talk
 adb shell settings put system font_scale 1.0
 
 # 폰에서만 터지는 것: 말 수만 개를 폰의 정규식으로 읽어 컴퓨터의 답과 견주고, 귀에서 대답까지 돌린다(SayOnDeviceTest).
-for t in everyCoreClass everySaying heardThroughBrain heardOnScreen; do
+for t in everyCoreClass iconSheet everySaying heardThroughBrain heardOnScreen; do
   adb logcat -c
   log="$OUT/say-$t.txt"
   adb shell am instrument -w -e class "app.linkbridge.SayOnDeviceTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$log" 2>&1
