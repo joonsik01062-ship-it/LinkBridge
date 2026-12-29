@@ -60,12 +60,13 @@ class SayOnDeviceTest {
     @Test fun everySaying() {
         assertTrue(corpus.size > 10_000, "말 목록이 모자라다: ${corpus.size}")
         val t = SystemClock.elapsedRealtime()
-        val bad = ArrayList<String>()
-        var n = 0
-        for ((said, want) in corpus) {
-            try { if (SaySig.hash(said) != want) { n++; if (bad.size < 20) bad += "$said\n    폰: ${SaySig.of(said)}" } }
-            catch (e: Throwable) { n++; if (bad.size < 20) bad += "$said\n    터짐: $e ${e.stackTrace.take(5).joinToString()}" }
-        }
+        // 한 줄씩 하면 에뮬레이터에서 26분이 걸려 여러 갈래로 나눈다(하나도 빼지 않는다).
+        val found = corpus.parallelStream().map { (said, want) ->
+            try { if (SaySig.hash(said) == want) "" else "$said\n    폰: ${SaySig.of(said)}" }
+            catch (e: Throwable) { "$said\n    터짐: $e ${e.stackTrace.take(5).joinToString()}" }
+        }.collect(java.util.stream.Collectors.toList()).filter { it.isNotEmpty() }
+        val n = found.size
+        val bad = found.take(20)
         Log.i(TAG, "말 ${corpus.size}개 ${SystemClock.elapsedRealtime() - t}ms, 다름·터짐 $n")
         assertTrue(n == 0, "컴퓨터와 다르거나 터진 말 $n/${corpus.size}\n" + bad.joinToString("\n"))
     }
