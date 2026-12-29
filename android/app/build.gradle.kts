@@ -74,6 +74,7 @@ android {
             throw GradleException("release 빌드 타입이 debug 서명 설정을 쓰고 있어요. 별도 릴리스 키를 쓰세요.")
         }
     }
+    sourceSets.getByName("androidTest").java.srcDir("../lbcore/src/say/kotlin")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

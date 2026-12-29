@@ -50,5 +50,21 @@ run 1.0 $TESTS
 run 1.3 tabs zones rowsSend rowsGuard rowsControl ring future voice talk
 adb shell settings put system font_scale 1.0
 
+# 폰에서만 터지는 것: 말 수만 개를 폰의 정규식으로 읽어 컴퓨터의 답과 견주고, 귀에서 대답까지 돌린다(SayOnDeviceTest).
+for t in everyCoreClass everySaying heardThroughBrain heardOnScreen; do
+  adb logcat -c
+  log="$OUT/say-$t.txt"
+  adb shell am instrument -w -e class "app.linkbridge.SayOnDeviceTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$log" 2>&1
+  adb logcat -d > "$OUT/say-$t-logcat.txt"
+  grep -E " LbSay " "$OUT/say-$t-logcat.txt"
+  if grep -q "OK (1 test)" "$log" && ! grep -qE "ANR in app\.linkbridge|Process: app\.linkbridge" "$OUT/say-$t-logcat.txt"; then
+    echo "OK   $t"
+  else
+    echo "FAIL $t"; failed="$failed $t"
+    cat "$log"
+    grep -A30 "FATAL EXCEPTION" "$OUT/say-$t-logcat.txt" | head -60
+  fi
+done
+
 if [ -n "$failed" ]; then echo "실패:$failed"; exit 1; fi
 echo "모든 화면이 열렸어요. 잘림은 $OUT 의 스크린샷을 눈으로 확인하세요."

@@ -59,6 +59,16 @@ jobs:
           LB_PAIR_CLI: ${{ github.workspace }}/desktop/target/debug/examples/pair_cli
           LB_LINK_CLI: ${{ github.workspace }}/desktop/target/debug/examples/link_cli
           LB_RELAY_MOCK: ${{ github.workspace }}/desktop/target/debug/examples/relay_mock
+      # 안드로이드의 정규식 엔진(ICU)이 거부하는 것이 하나라도 있으면 그 줄에서 앱이 꺼진다.
+      - name: 모든 정규식을 ICU로 검사
+        if: steps.chk.outputs.has == 'true'
+        run: bash ci/regex-check.sh
+        working-directory: android
+      # 컴퓨터에는 있고 폰(minSdk 29)에는 없는 자바 기능을 부르는 곳이 있으면 실패.
+      - name: 폰에 없는 자바 기능 검사
+        if: steps.chk.outputs.has == 'true'
+        run: python3 -I ci/api_check.py "$ANDROID_HOME/platforms/android-35/data/api-versions.xml" lbcore/build/classes/kotlin/main app/build/tmp/kotlin-classes/debug app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes
+        working-directory: android
       # 산출물 SHA-256 체크섬(내려받은 파일이 그대로인지 확인하는 용도; 서명이 아니다).
       - name: SHA-256 checksum
         if: steps.chk.outputs.has == 'true'

@@ -28,6 +28,8 @@ jobs:
       - name: 앱·시험 APK 빌드(x86_64 포함)
         run: |
           chmod +x ./gradlew
+          # 기기에서 견줄 말 목록과 컴퓨터의 답(SayOnDeviceTest)
+          LB_SAY_OUT="$PWD/app/src/androidTest/assets/say.tsv" ./gradlew :lbcore:test --tests app.linkbridge.core.SayCorpusTest --rerun
           ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Plb.ci.x86=true
         working-directory: android
       - name: 에뮬레이터에서 화면 둘러보기

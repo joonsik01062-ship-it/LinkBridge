@@ -1,0 +1,57 @@
+# 폰 안의 AI를 진짜 파일(2.5GB)로 x86_64 에뮬레이터에서 켜고 한 마디 묻는다. 라이브러리 판 충돌·네이티브 죽음을 잡는다.
+# 한계: CPU로만 돌린다(그림 부품·arm64 는 진짜 폰에서만 확인할 수 있다). 빠르기는 폰과 다르다.
+name: ai-device
+on:
+  push:
+    branches: ['**']
+    paths: ['android/app/src/main/java/app/linkbridge/ai/**', 'android/app/src/main/kotlin/app/linkbridge/ui/PhoneAiModel.kt', 'android/app/src/androidTest/kotlin/app/linkbridge/PhoneAiOnDeviceTest.kt', 'android/app/build.gradle.kts', 'android/build.gradle.kts', 'android/ci/ai-device.sh', '.github/workflows/ai-device.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-java@v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: 자리 비우기
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /; free -m
+      - name: KVM 사용 허용
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 앱·시험 APK 빌드(x86_64 포함)
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -Plb.ci.x86=true
+        working-directory: android
+      - name: AI 파일 받기
+        run: |
+          curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm
+          echo "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415  $RUNNER_TEMP/m.litertlm" | sha256sum -c
+      - name: 에뮬레이터에서 AI 켜고 묻기
+        uses: reactivecircus/android-emulator-runner@v2.34.0
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          ram-size: 8192M
+          disk-size: 16G
+          disable-animations: true
+          working-directory: android
+          script: bash ci/ai-device.sh "$RUNNER_TEMP/m.litertlm"
+      - uses: actions/upload-artifact@v4.6.2
+        if: always()
+        with:
+          name: ai-device-log
+          path: android/ci-out
+          if-no-files-found: warn
