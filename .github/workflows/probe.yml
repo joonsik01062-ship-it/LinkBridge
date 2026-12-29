@@ -1,0 +1,33 @@
+# 실험: AI 파일을 로그인 없이 받을 수 있는지, 가격 비교 화면의 글자가 읽히는지 본다. 앱을 만들지 않는다.
+name: probe
+on:
+  push:
+    branches: ['**']
+    paths: ['.github/workflows/probe.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          curl -s "https://huggingface.co/api/models/litert-community/gemma-4-E2B-it-litert-lm?blobs=true" | python3 -c "import json,sys;d=json.load(sys.stdin);print('INFO',d.get('sha'),'gated',d.get('gated'),d.get('cardData',{}).get('license'),d.get('error'));[print('FILE',s['rfilename'],s.get('size'),(s.get('lfs') or {}).get('sha256')) for s in d.get('siblings',[])]"
+          curl -sIL -r 0-99 "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm" | grep -iE '^HTTP|content-length|accept-ranges|content-range|^location' | cut -c1-120
+          curl -s "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/raw/main/README.md" | grep -iE 'S2[0-9]|GPU|NPU|memory|token' | head -30 | cut -c1-250
+  price:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - shell: python
+        run: |
+          import subprocess,re,html,urllib.parse,glob,sys
+          sys.stdout.reconfigure(encoding='utf8')
+          E=r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+          for name,u in [('danawa','https://search.danawa.com/dsearch.php?query=%s&sort=priceASC'),('danawa0','https://search.danawa.com/dsearch.php?query=%s'),('naver','https://search.shopping.naver.com/search/all?query=%s'),('enuri','https://www.enuri.com/search.jsp?keyword=%s')]:
+              try: o=subprocess.run([E,'--headless=new','--disable-gpu','--virtual-time-budget=9000','--dump-dom',u%urllib.parse.quote('로지텍 G304')],capture_output=True,timeout=90).stdout.decode('utf8','ignore')
+              except Exception as e: print('==',name,'ERR',e); continue
+              t=re.sub(r'(?s)<(script|style)[^>]*>.*?</\1>','',o); t=html.unescape(re.sub(r'<[^>]+>','\n',t)); t=[x.strip() for x in t.split('\n') if x.strip()]
+              w=[i for i,x in enumerate(t) if re.fullmatch(r'[\d,]{4,}원?',x)]
+              print('==',name,len(o),'글줄',len(t),'가격',len(w)); print('  첫 글:',' | '.join(t[:12])[:300])
+              for i in w[:12]: print('  ',' | '.join(t[max(0,i-4):i+3])[:220])
