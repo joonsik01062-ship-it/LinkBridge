@@ -963,6 +963,15 @@ fn nothing_happens_when_locked_or_admin() {
         assert_eq!(last(&r.run(json!([{"op": "vol", "s": "mute"}]))).0, "fail");
     }
     assert!(r.os.did().is_empty());
+    // 끄기·잠자기는 앞 창과 상관없어 관리자 창이 앞에 있어도 한다. 보안 프로그램 창이면 안 한다.
+    r.os.w().gate = Gate::Admin;
+    for op in ["shutdown", "restart", "sleep"] {
+        assert_eq!(last(&r.run(json!([{"op": op}]))).0, "done", "{op}");
+    }
+    r.os.did();
+    r.os.w().gate = Gate::Security;
+    assert_eq!(last(&r.run(json!([{"op": "shutdown"}]))).0, "fail");
+    assert!(r.os.did().is_empty());
     // 잠근 다음 단계는 하지 않는다.
     r.os.w().gate = Gate::Free;
     let v = r.run(json!([{"op": "lock"}, {"op": "type", "s": "a"}]));

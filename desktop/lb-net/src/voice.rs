@@ -1287,6 +1287,10 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
             }
             // 예약을 보고 없애는 것은 화면이 잠겨 있어도 된다.
             (Op::TimerCancel | Op::Ask(Ask::Timer), _) => cx.step(op),
+            // 끄기·다시 시작·잠자기는 앞 창에 손대지 않으므로 관리자 창이 앞에 있어도 한다(보안 프로그램 창은 그대로 막는다).
+            (Op::Power { .. } | Op::Sleep, _) if os.gate() == Gate::Admin && !cx.cancelled() => {
+                cx.step(op)
+            }
             _ => cx.check().and_then(|()| cx.step(op)),
         };
         // 거는 사이에 허용이 꺼졌으면 예약을 남기지 않는다.
