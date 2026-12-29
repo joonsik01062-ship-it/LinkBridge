@@ -1408,7 +1408,9 @@ fn voice_live_marks() {
 
     // 번호표 위에서 마우스를 누르면 밑의 창이 눌리고 번호표는 사라진다.
     show();
-    let label = me.marks.lock().unwrap()[number(ten[0]).unwrap_or(0)];
+    // 번호를 먼저 찾는다: 한 줄에서 marks 를 두 번 잠그면 끝없이 기다린다.
+    let first = number(ten[0]).unwrap_or(0);
+    let label = me.marks.lock().unwrap()[first];
     os.cursor_to(label.0 + 3, label.1 + 3);
     std::thread::sleep(Duration::from_millis(200));
     println!("LIVE 번호표 위에서 마우스 밑을 묻는다");

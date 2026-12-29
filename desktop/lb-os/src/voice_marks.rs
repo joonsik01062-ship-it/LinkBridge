@@ -107,8 +107,7 @@ fn watch(them: Anchors, stop: Arc<AtomicBool>) {
         });
 }
 
-// 마우스는 창의 WS_EX_LAYERED | WS_EX_TRANSPARENT 로 지나간다. WM_NCHITTEST 에 HTTRANSPARENT 로 답하면 안 된다:
-// 같은 프로그램의 다른 스레드가 WindowFromPoint 를 부를 때 끝나지 않았다(진짜 윈도우 시험에서 확인).
+// 마우스는 창의 WS_EX_LAYERED | WS_EX_TRANSPARENT 만으로 지나간다(HTTRANSPARENT 는 같은 스레드의 창 사이에서만 뜻이 있어 쓰지 않는다).
 unsafe extern "system" fn proc(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
     DefWindowProcW(h, m, a, b)
 }
