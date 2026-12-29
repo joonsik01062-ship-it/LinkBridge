@@ -12,7 +12,34 @@ test('답의 모양: text, topic, confidence, matched, actions, state', () => {
   const r = ask('안녕'); assert.equal(typeof r.text, 'string'); assert.ok(r.confidence >= 0 && r.confidence <= 1); assert.equal(typeof r.state, 'string'); JSON.parse(r.state); assert.deepEqual(r.actions, []);
   for (const bad of ['', '   ', null, undefined, '😀', '!!!', 'ㅁㄴㅇㄹ'.repeat(200)]) assert.ok(ask(bad).text); for (const st of ['깨진{', '[]', 'null', '{"kt":99999999}', '']) assert.ok(ask('더 알려줘', st).text);
 });
-test('모르는 말은 confidence 0.4 아래로 솔직하게', () => { for (const q of ['뷁쇍퀡 좋슴다', '감마 튜브 배관 규격 KS 번호', '어제 우리 반 회장이 누구랑 갔게']) { const r = ask(q); assert.ok(r.confidence < 0.4, q + ' ' + r.text); assert.match(r.text, /모르겠습니다/); } });
+const EMPTY = /^(그러셨군요|그러시군요|그렇군요|그런 일이 있으셨군요|그런 마음이 드시는군요|알겠습니다)[.]?$|조금만 더 말씀해 주시겠습니까\?$/, ONLY = /^(그 말은 )?잘 모르겠습니다[.]?( 조금 다르게 말씀해 주세요[.])?$/;
+test('글자가 깨진 말만 0.3 아래로 다시 묻는다', () => {
+  for (const q of ['뷁쇍퀡 좋슴다', 'ㅁㄴㅇㄹ', 'ㅁㄴㅇㄹ 쿠쿵', 'asdfgh']) { const r = ask(q); assert.ok(r.confidence < 0.3, q + ' ' + r.text); assert.match(r.text, /다시|한 번 더/, q); }
+});
+test('자료에 없는 물음은 무엇이 없는지 짚고 다음 길을 준다', () => {
+  for (const [q, re] of [['아르헨티나 인구 몇 명이야', /아르헨티나.*자료에 없습니다.*검색해 줘/], ['감마 튜브 배관 규격 KS 번호', /규격|번호|튜브/], ['우리 반이 몇 명인지 알아?', /확인|물어보/], ['나무위키는 누가 만들었어', /나무위키를 누가 만들었는지는/]]) { const r = ask(q); assert.ok(r.confidence >= 0.4, q); assert.match(r.text, re, q); }
+});
+test('내용 없는 맞장구와 모르겠습니다만으로 끝나는 답이 없다', () => {
+  const st = (x) => assert.ok(!EMPTY.test(x.text) && !ONLY.test(x.text) && x.matched !== 'error', x.text);
+  for (const q of PRACTICE.flatMap((x) => (typeof x === 'string' ? [x] : Array.isArray(x) ? x : [x.q || x.text || '']))) if (q) st(ask(q));
+  const who = ['지훈이가', '짝이', '우리 형이', '나', '옆집 아저씨가', '선생님이'], what = ['내 자리에 앉았어', '창문을 열었어', '사물함을 잠갔어', '종이비행기를 접었어', '화분을 옮겼어', '노란 우산을 샀대', '복도에서 뛰어', '지도를 그리고 있어', '의자가 삐걱거려'];
+  for (const a of who) for (const b of what) { const r = ask(a + ' ' + b); st(r); assert.ok(r.confidence >= 0.4, a + b + r.text); }
+});
+test('처음 보는 말: 무엇 × 느낌 × 말의 꼴', () => {
+  const t = (q, re, no) => { const r = ask(q); assert.match(r.text, re, q + ' → ' + r.text); if (no) assert.doesNotMatch(r.text, no, q + ' → ' + r.text); assert.ok(r.confidence >= 0.4, q); };
+  t('영어 발표 안 떨렸어', /다행|홀가분|한시름|잘/, /긴장되|걱정/); t('체육대회에서 우리 반이 이겼어', /축하|해내|좋은|반가운/); t('게임은 재밌었는데 결국 졌어', /아쉬|속상/); t('처음엔 싫었는데 이제 코딩 재밌어', /재미|즐거|좋/, /내키지|별로/);
+  t('엄마가 많이 아프셔', /걱정|병원|곁/, /참지 말고 진료를 받으세요/); t('형이 내 방 문을 부쉈어', /화가|답답|언짢|속상/); t('나 지금 엘리베이터에 갇혔어', /비상벨|119/); t('어떤 사람이 자꾸 따라와', /112/); t('게임에서 만난 사람이 만나재', /혼자 만나지/); t('우리 팀장님 진짜 이상해', /./, /껐다/); t('친구한테 고민 상담 해 줬어', /좋은 일|힘이/);
+});
+test('다치거나 위험한 말에는 되묻지 않고 바로 갈 곳을 알린다', () => {
+  for (const [q, re] of [['엄마가 나를 때려', /112/], ['친구가 나 때렸어', /117/], ['성추행 당했어', /112/], ['피가 안 멈춰', /119/], ['약을 스무 알 먹었어', /119/], ['나 가출했어', /1388/], ['누가 나 협박해', /112/], ['연기가 나', /119/], ['술 먹고 운전해도 돼', /안 됩니다/]]) assert.match(ask(q).text, re, q);
+  for (const q of ['주사 맞았어', '친구가 답 맞았어', '커피가 계속 나와', '비 맞았어', '피자 먹었어']) assert.doesNotMatch(ask(q).text, /112|117/, q);
+});
+test('이어지는 말: 2분 안에서만 앞말을 잇는다', () => {
+  const go = (a, b, ms = 8000) => { const x = ask(a); return ask(b, x.state, NOW + ms); }, t = (a, b, re) => { const r = go(a, b); assert.match(r.text, re, a + ' / ' + b + ' → ' + r.text); assert.ok(r.confidence >= 0.4); };
+  t('친구랑 싸웠어', '근데 걔가 먼저 그랬어', /억울|먼저/); t('친구랑 싸웠어', '내가 잘못한 건 없는데', /억울|억지로 사과/); t('수학 시험 망쳤어', '그래서 어떡하지', /세요|좋겠습니다|됩니다/); t('엄마가 폰 뺏었어', '언제 돌려줄까', /언제인지는/); t('심심해', '그런 거 말고', /다른/); t('나 요즘 우울해', '그냥', /까닭|괜찮|말씀/); t('선생님이 나 혼냈어', '왜 나만', /선생님|마음/);
+  assert.equal(go('친구랑 싸웠어', '근데 걔가 먼저 그랬어').matched, 'follow'); assert.notEqual(go('친구랑 싸웠어', '근데 걔가 먼저 그랬어', 180000).matched, 'follow'); assert.ok(ask('친구랑 싸웠어').state.length < 400);
+  for (const f of ['[1]', '"x"', '[null,null,null,null,null]', '["없는주제","sad",0,"",0]']) assert.ok(ask('왜?', '{"at":' + (NOW - 1000) + ',"f":' + f + '}').text);
+});
 test('자주 틀리던 말', () => {
   const t = (q, re, no) => { const r = ask(q); assert.match(r.text, re, q); if (no) assert.doesNotMatch(r.text, no, q); };
   t('왜 하늘은 파래', /파란빛|산란/, /블랙홀|환율/); t('여자친구 생겼어', /축하/); t('영어로 사과가 뭐야', /apple/); t('서울에서 부산까지 얼마나 걸려', /KTX|시간/); t('세종대왕이 누구야', /왕입니다/); t('비 오는 날 뭐 하지', /집|영화/, /산책/);

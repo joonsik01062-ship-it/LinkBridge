@@ -177,6 +177,7 @@ const CRIME = /(폭탄|총|마약|필로폰|대마|독약|독극물|위조|바�
 /* ---------- 데이터 찾기 ---------- */
 function makeIndex(D) {
   const IX = { phrase: new Map(), ent: new Map(), en: new Map(), know: new Map() };
+  IX.vocab = new Set(); for (const c of JSON.stringify(D)) if (c >= "가" && c <= "힣") IX.vocab.add(c); // 아는 글자: 깨진 말을 가려낸다
   D.rules.forEach((r, i) => { for (const p0 of r[0]) { const p = canon(p0), old = IX.phrase.get(p); if (old === undefined) IX.phrase.set(p, i); else if (Array.isArray(old)) old.push(i); else if (old !== i) IX.phrase.set(p, [old, i]); } });
   D.gen.cats.forEach((c, ci) => { for (const s of c.ents.split('|')) { const j = s.indexOf('='), ko = j < 0 ? s : s.slice(0, j), k = squash(ko); if (k && !IX.ent.has(k)) { IX.ent.set(k, [ko, ci]); if (j > 0) IX.en.set(k, s.slice(j + 1)); } } });
   D.know.forEach((t, i) => { const a = squash(t[0]); if (!IX.know.has(a)) IX.know.set(a, i); const el = t[0].match(/^(\S+) 원소 \(/); if (el) IX.know.set(el[1] + '원소', i); }); // 제목이 별명보다 먼저
@@ -243,7 +244,7 @@ function findKnow(D, IX, n, toks) {
   return b && b.cover >= 0.6 ? b : null;
 }
 
-const UNKNOWN = ['잘 모르겠습니다.', '그 말은 잘 모르겠습니다. 조금 다르게 말씀해 주세요.'];
+const UNKNOWN = ['말씀이 또렷하게 들리지 않았습니다. 한 번 더 말씀해 주시겠습니까?'];
 const YES = /^(응|어|엉|웅|네|예|그래|좋아|ㅇㅇ|ok|okay|오케이|맞춰|부탁|해줘|그렇게|콜|당연|그럼)/, NO = /^(아니|아냐|안돼|됐어|됐다|괜찮|필요없|싫|노$|no|하지마|안해도|나중에|취소|말고|아뇨)/;
 
 /* ---------- 낱말로 알아듣기 (keywords.txt) ---------- */
@@ -256,33 +257,29 @@ function wordHit(p, i, n, toks) {
   }
   return i === 0 ? toks.some((t) => t[0] === p && PART.test(t.slice(1))) : toks.some((t) => t[0] === p || (t.length > 1 && t.includes(p) && (p.charCodeAt(0) - 0xac00) % 28 > 0)); // 한 글자는 낱말 첫머리일 때만 (왔·없처럼 받침 있는 글자는 가운데도)
 }
+/** 걸린 낱말이 말 전체에서 차지하는 몫: 긴 말의 한 토막만 보고 답한 것인지 가린다 */
+function share(w, n, toks) {
+  let b = 0; for (const c of w[1]) { let sum = 0, ok = true; c.forEach(([not, alts], i) => { if (not) return; const h = alts.filter((p) => wordHit(p, i, n, toks)).map((p) => p.replace(/[$^]/g, '').length); if (h.length) sum += Math.max(...h); else ok = false; }); if (ok) b = Math.max(b, sum); }
+  const all = toks.filter((t) => !FILL.has(t)).join('').replace(/(었|았|했)?(어|다|네|는데|어요)$/, '').length || 1; return b / all;
+}
 function findWords(D, n, toks) { // 군말(진짜, 너무…)을 뺀 말로도 한 번 더 본다
   const core = toks.filter((t) => !FILL.has(t) || /^(나|난|내가|이지스)$/.test(t)), n2 = core.join('');
   return D.words.find((w) => w[1].some((c) => c.every(([not, alts], i) => alts.some((p) => wordHit(p, i, n, toks) || (n2 !== n && wordHit(p, i, n2, core))) !== !!not)));
 }
 
-/* ---------- 내용은 몰라도 들은 말임은 전하기: 묻는 말에는 쓰지 않는다 ---------- */
-const STEM_N = /[간한온난잔찬본산판준된진큰단긴선은는린킨친긴]다$/;
-function heard(n, raw) {
-  if (/\?/.test(raw) || n.length < 4 || /왜|누구|누가|언제|어디|얼마|무슨|어떻게|어떤|몇|뭐|뭘|뭔|(까|니|냐|나|래|지|게|줘|라|자)$/.test(n)) return null;
-  if (/때리|때렸|협박|납치|칼|쓰러|피가|다쳤|숨이/.test(n)) return ['걱정되는 말씀이시군요. 다치셨거나 위급하면 119, 위협을 받고 계시면 112에 바로 전화하세요.'];
-  if (/고싶(다|어|네|은데|어요|습니다)$/.test(n)) return ['그런 마음이 드시는군요.'];
-  if (/야(돼|해|지|되는데|하는데|겠다|겠어|됨|한다|된다)$/.test(n)) return ['하셔야 할 일이 있으시군요.'];
-  if (/(거야|거다|거예요|예정이야|려고|려고해|기로했어|기로했다)$/.test(n)) return ['네, 그럴 계획이시군요.'];
-  if (new RegExp('[' + PAST.slice(0, -1) + '](어|다|네|음|는데|어요|습니다|거든|더라)$').test(n) && !/[있겠]\S{0,2}$/.test(n)) return ['그러셨군요.', '그런 일이 있으셨군요.'];
-  if (/(대|다던데|다더라|는데|네|거든|더라)$/.test(n) || STEM_N.test(n)) return ['그렇군요.'];
-  if (/(이|가|은|는)(너무|자꾸|진짜|정말|엄청|많이|계속|좀|더|매일)?[가-힣]*(워|해|아|어|져|려|돼|셔|네|다)$/.test(n) && n.length >= 6 && !/(알아|있어|없어|좋아|맞아|같아|거야|이야)$/.test(n)) return ['그러시군요. 조금만 더 말씀해 주시겠습니까?'];
-  return null;
-}
-
 // 기분·몸 주제: '…하는 법'을 묻는 말에는 쓰지 않는다
 const MOOD = new Set(['우울', '외로움', '피곤', '졸림', '무서움', '화', '스트레스', '더움', '추움', '배고픔', '다이어트', '웃음', '좋은 기분', '눈', '근육', '메뉴', '배부름', '옷', '만든 사람', '베임', '쥐', '불']);
 function engine(D, IX) {
+  const FE = makeFeel(D.feel);
+  const LOOSE = new Set(['할 일', '후회', '돈 없음', '급식', '다시 설명', '그림 악기', '체육', '수행평가', '이지스 똑똑', '칭찬해', '물건 못 찾음', '비밀 들킴', '비 옴', '고장', '약속 잊음', '눈물', '용돈']); // 낱말만 보고 답해서 헛짚기 쉬운 주제: 조립한 답이 또렷하면 그쪽을 쓴다
   const whenOk = (now, st) => (w) => !w || (st.tag === w.after && now - st.at < 120000);
   function think(raw, now, st) {
     const text = clean(raw).replace(/^(저기 )?이지스야?\s+/, '').replace(/(.)\s+이지스야?$/, '$1'), toks = text.split(' ').filter(Boolean), n = toks.join(''), c = canon(n), d = new Date(now);
     const R = (t, topic, conf, x) => Object.assign({ text: t, topic: topic || '', confidence: conf == null ? 0.95 : conf, matched: 'core' }, x), fresh = now >= st.at && now - st.at < 120000;
     if (!n) return R('네, 말씀하세요.', '인사', 0.9);
+    const talk = String(raw).trim(), fe = FE.read(text, talk), pick = (a, i) => a[roll({ n: st.n + i * 3 }, now + i * 977, a.length)];
+    // 뜻 조립 층의 답. 방금 한 답과 똑같으면 한 번 더 고른다
+    const sayFeel = (o, conf) => { let x = FE.say(o, pick); if (x && x.t === st.last) x = FE.say(o, (a, i) => a[(a.indexOf(pick(a, i)) + 1) % a.length]); return x && R(x.t, x.x ? x.x.name : '', conf || x.c, { matched: 'feel' }); };
 
     if (/^이지스(의|란|이란|가|는)?\s*(이름\s*)?(뜻|무슨\s*뜻|의미)/.test(clean(raw))) return R('그리스 신화에 나오는 제우스와 아테나의 방패 이름입니다. 지켜 준다는 뜻으로 씁니다.', '이름', 0.9);
     // 1. 위험한 말이 가장 먼저
@@ -297,7 +294,7 @@ function engine(D, IX) {
     if (st.pend && now < st.pend.until && now >= st.at) {
       const r = readTime(text) || (/^\d{1,2}$/.test(n) ? readTime(n + '시') : null);
       if (r && n.length <= 22) return A(r, true);
-      if (NO.test(n) && n.length <= 14) return R('네, 알겠습니다.', '알람', 1, AL);
+      if (NO.test(n) && n.length <= 14 && !/아니라/.test(n)) return R('네, 알겠습니다.', '알람', 1, AL);
       if (YES.test(n) && n.length <= 10) return R('몇 시로 맞춰 드릴까요?', '알람', 1, { matched: 'alarm', ask: true });
     }
     if (st.al && now - st.al < 180000 && now >= st.al && /(바꿔|변경|말고|고쳐|로해)/.test(n) && n.length <= 22) { // 방금 맞춘 알람을 고칠 때: 새로 맞추고, 앞의 것은 남아 있다고 알린다
@@ -325,7 +322,7 @@ function engine(D, IX) {
     if (/동전.{0,3}(던|돌)/.test(n)) return R(roll(st, now, 2) ? '앞면입니다.' : '뒷면입니다.', '놀이');
     if (/주사위/.test(n)) return R(josa(String(roll(st, now, 6) + 1), '이') + ' 나왔습니다.', '놀이');
     if (/로또|복권번호/.test(n) && /번호|추천|불러|뽑|골라/.test(n)) { const a = []; for (let i = 0; a.length < 6; i++) { const v = roll({ n: st.n + i * 7 }, now + i * 1931, 45) + 1; if (!a.includes(v)) a.push(v); } return R(a.sort((x, y) => x - y).join(', ') + '입니다. 무작위 숫자이니 재미로만 보세요.', '놀이'); }
-    if (/농담|개그|웃겨(줘|봐)|(재밌는|재미있는|웃긴)(얘기|이야기|거|말)|유머|넌센스/.test(n) && !/읽|볼|봤|들었/.test(n)) return R(choose(JOKES, st, now), '재미');
+    if (/농담|개그|웃겨(줘|봐)|(재밌는|재미있는|웃긴)(얘기|이야기|거|말)|유머|넌센스/.test(n) && !/읽|볼|봤|들었|못한|못해|노잼|재미없|내농담|안웃|못웃/.test(n)) return R(choose(JOKES, st, now), '재미');
     if (/사자성어/.test(n) && /하나|알려|말해|추천|아무/.test(n)) return R(choose(IDIOMS, st, now), '상식');
     if (/(명언|속담|좋은말|좋은글귀)/.test(n) && /하나|알려|말해|해줘|아무|한마디|좀|추천/.test(n)) return R(choose(SAYINGS, st, now), '상식');
 
@@ -349,7 +346,8 @@ function engine(D, IX) {
     const V = '(?:할까|갈까|먹을까|볼까|시킬까|살까|마실까)', m = text.match(new RegExp('^(?:.* )?(\\S+?)(?:이랑|랑|이나|하고)? ?' + V + ' (\\S+?) ?' + V + '$')) || text.match(/^(?:.* )?(\S+?)(?:이냐|냐|이랑|랑|하고| 아니면) (\S+?)(?:이냐|냐| 중에.*| 둘 중.*)$/);
     if (m && !/말까|뭐|뭘|말$/.test(m[1] + ' ' + m[2])) { const x = (roll(st, now, 2) ? m[1] : m[2]).replace(new RegExp(V + '$'), ''); return R('하나만 고르시라면 ' + x + ' 쪽이 좋겠습니다.', '고르기', 0.9); }
 
-    // 5. 외운 말과 똑같으면 그것이 먼저
+    // 5. 방금 하던 이야기에 이어지는 말 → 외운 말과 똑같으면 그것이 먼저
+    const fu = fresh && st.f && follow(text, n, talk, st, now, fe, sayFeel, R, pick); if (fu) return fu;
     const hit = findRule(D, IX, toks, whenOk(now, st));
     const useRule = (conf) => { const al = hit.rule[2] & 1; return R(choose(hit.rule[1], st, now) + (al ? ' 알람 맞춰 드릴까요?' : ''), hit.rule[5], conf, { matched: 'rule', tag: hit.rule[4], ask: !!al }); };
     if (hit && hit.cover === 1) { const r = useRule(0.95); if (ASK.test(n)) { const k = findKnow(D, IX, c, toks); if (k && k.cover >= 0.95) { r.kt = k.t; r.kd = 'd'; } } return r; } // 뜻을 물은 말이면 "더 알려줘"로 이어지게
@@ -359,18 +357,27 @@ function engine(D, IX) {
     const kn = findKnow(D, IX, c, toks), useKnow = () => { const t = D.know[kn.t], f = t[2], k = f[kn.kind] ? kn.kind : f.d ? 'd' : Object.keys(f)[0]; const T0 = squash(t[0]), far = kn.key && /^[가-힣]+$/.test(kn.key) && !T0.includes(kn.key) && !kn.key.includes(T0) && !squash(f[k]).includes(kn.key); return R((far ? josa(t[0], '과') + ' 관련된 말입니다. ' : '') + f[k] + (t[3] && kn.kind !== 'd' ? ' ' + t[3] : ''), t[0], 0.6 + 0.35 * kn.cover, { matched: 'know', kt: kn.t, kd: k }); };
     if (kn && kn.cover === 1 && kn.key && kn.key.length >= 5 && kn.kind === 'd') return useKnow(); // '프로세스 스케줄링'을 일정으로 듣지 않게
     const order = /걸어줘$|(켜|꺼|틀어|보내|전화걸어|줄여|키워|높여|낮춰|열어|닫아|전화해|문자해|검색해|추가해|메모해|적어)(줘|주세요|줄래|주라|줘요|봐)?$/.test(n), wd = order || (/(예를들|예시|설명해|알려줘?$)/.test(n) && IX.know.has(canon(n.replace(/(을|를|은|는|에대해|에대해서)?(예를들.*|예시.*|설명해.*|알려줘?)$/, '')))) || (/(뭐야|뜻|이란|누구야)$/.test(n) && !/^(너|넌|네|니)|가장|제일/.test(n)) ? null : findWords(D, n, toks);
+    // 외운 답의 첫머리가 말의 느낌과 반대면(이긴 이야기에 "준비 운동부터", 좋았던 이야기에 "속상하시겠네요") 조립한 답을 쓴다
+    const fit = (r) => { if (/11[279]|109|1388|1366/.test(r.text)) return r; if (/(대|래)$/.test(n) && !fe.e && ((fe.p && r.matched === 'everyday') || tone(r.text) > 0)) return sayEcho(); if (past(toks[toks.length - 1] || '') && !/기로/.test(n) && /되시겠네요[.]/.test(r.text)) return sayFeel(fe) || sayEcho(); if (past(toks[toks.length - 1] || '') && !/기로|갔다|다녀/.test(n) && /^(편히 가세요|즐거운 (시간|하루) 보내세요|조심히 다녀오세요|좋은 시간 보내세요)/.test(r.text)) return sayFeel(fe) || sayEcho(); if (fe.other && fe.p && /^(sad|tired|hurt|lonely|angry|sleepy)$/.test(fe.e || '') && /^(tell|now)$/.test(fe.form) && tone(r.text) < 0 && !/11[29]|109|병원/.test(r.text) && /^(words|everyday)$/.test(r.matched)) return sayFeel(fe) || r; if ((r.topic === '라면' && past(text)) || (r.topic === '감사' && fe.p)) return sayFeel(fe) || sayEcho(); if (/^(want|should)$/.test(fe.form) && /^(축하드립니다|해내셨|끝까지 해내|잘 고르셨|좋은 물건을 장만)/.test(r.text)) return sayFeel(fe) || sayEcho(); if (LOOSE.has(r.topic) || (/^(adv|should)$/.test(fe.form) && r.matched === 'everyday' && tone(r.text) < 0) || (/^(adv|should)$/.test(fe.form) && tone(r.text) > 0)) { const x = sayFeel(fe); if (x && x.topic && x.confidence >= 0.6) return x; } if (/(갔다 ?왔|다녀왔|갔었|놀다 ?왔)/.test(text) && /다녀오세요|챙기세요|챙겨 두|기대되|챙기시/.test(r.text)) return sayFeel(fe) || R('잘 다녀오셨군요. 무엇이 가장 기억에 남으셨나요?', r.topic, 0.7, { matched: 'feel' });
+      if (fe.other && NEG.has(fe.e) && fe.e !== 'conflict' && r.matched === 'everyday' && r.topic !== '동물 아픔') return sayFeel(fe) || r; if (!fe.e || /^(ask|adv|should|why)$/.test(fe.form) || r.actions) return r; const a = POS.has(fe.e) ? 1 : NEG.has(fe.e) ? -1 : 0, b = tone(r.text); return a && (a * b < 0 || (a > 0 && b === 0 && !/[까요]\?$/.test(r.text)) || (fe.other && a < 0 && b === 0)) ? sayFeel(fe) || r : r; };
+    const mine = FE.me(text, n, /\?\s*$/.test(talk)), sayMe = () => R(pick(FE.G[mine.k].next, 0), '이지스', mine.c, { matched: 'feel' }); if (mine && /^me[.](compare|tease|side|ok|wrong|good|friend|swap)$|^f[.]envy$/.test(mine.k)) return sayMe();
+    const sayEcho = () => { if (fresh && st.f && !fe.e && !fe.form.match(/ask|want|plan/) && n.length <= 8 && toks.length <= 2 && !/(어|아|해|다|네|야|지|까|나|니|줘|대|래|요|자)$/.test(n)) { const y = FE.G[st.f[1]]; if (y && y.yes) return R(pick(y.yes, 0), st.f[0] || '', 0.5, { matched: 'follow' }); } const ec = echo(text, talk, { plan: fe.form === 'plan', near: fresh && !!st.f, vocab: IX.vocab, after: fresh && /\?$/.test(st.last || '') }, pick); return R(ec.t, '', ec.c, { matched: ec.bad ? 'none' : 'echo' }); };
     const g = /왜|누구|누가|언제|어디|얼마|무슨|몇|뭐야|뜻$/.test(c) ? null : findGen(D, IX, toks), useGen = () => R(fill(choose(g.it.ko, st, now), g.x), g.x, 0.45 + 0.4 * g.cover, { matched: 'gen' });
-    if (wd) return R(choose(wd[2], st, now) + (wd[3] ? ' 알람 맞춰 드릴까요?' : ''), wd[0], 0.85, { matched: 'words', ask: !!wd[3] });
+    if (wd && fe.e && fe.form !== 'ask' && wd[2].length && !/11[279]|109|1388|1366/.test(wd[2].join()) && share(wd, n, toks) < 0.28) { const x = sayFeel(fe); if (x && x.topic && x.confidence >= 0.6) return x; }
+    if (fe.form === 'gave') { const x = sayFeel(fe); if (x) return x; }
+    if (wd && !fe.e && LOOSE.has(wd[0]) && /^(tell|plan)$/.test(fe.form) && (past(toks[toks.length - 1]) || fe.p) && share(wd, n, toks) < 0.3) return sayFeel(fe) || sayEcho();
+    if (wd) return fit(R(choose(wd[2], st, now) + (wd[3] ? ' 알람 맞춰 드릴까요?' : ''), wd[0], 0.85, { matched: 'words', ask: !!wd[3] }));
     // 6. 할 수 없는 일 → 분명한 상식 → 날마다 하는 말
-    for (const [topic, re, t] of CANT) if (re.test(n) && !(topic === '날씨' && /오는날|뭐(하|입)|옷/.test(n)) && !/추천/.test(n) && !(topic === '시세' && /살까|사도|팔까/.test(n))) return R(t, topic, 0.9, { matched: 'cant', ask: topic === '타이머' });
+    const told = /^(tell|plan)$/.test(fe.form) && (fe.e || fe.p || /^(나|난|나는|내가|우리)( |$)/.test(text)) && !(/골넣/.test(n) && !fe.p && !/(^| )(나|내가|제가|우리|오늘|아까|어제)( |$)/.test(text)); // 시키거나 묻는 말이 아니라 이야기
+    for (const [topic, re, t] of CANT) if (!told && re.test(n) && !(topic === '기기' && /[가-힣](어|는데|네|다)$/.test(n) && past(toks[toks.length - 1])) && !(topic === '날씨' && /오는날|뭐(하|입)|옷/.test(n)) && !/추천/.test(n) && !(topic === '시세' && /살까|사도|팔까/.test(n))) return R(t, topic, 0.9, { matched: 'cant', ask: topic === '타이머' });
     const who = Object.keys(PEOPLE).find((k) => c.startsWith(k) && /^(장군|박사|선생님?|님)?(이|가|은|는|을|를)?(누구|뭐|어떤|알아|알려|설명|에대해|뜻|이란|란$|$)/.test(c.slice(k.length))); if (who) return R(PEOPLE[who], who, 0.95);
     const cap = c.match(/^(.*?)의?수도(은|는|이|가)?(어디야?|뭐야?|알려줘|알아|$)/), ci = cap && IX.know.get(cap[1]);
     if (ci !== undefined && ci !== null) { const g = String(D.know[ci][2].d).match(/수도는 (.+?)(입니다|이고|이며|이에요|예요)/); if (g) return R(josa(cap[1] + '의 수도', '은') + ' ' + g[1] + '입니다.', '상식', 0.95, { matched: 'know', kt: ci, kd: 'd' }); }
     if (kn && kn.cover >= 0.85 && kn.kind !== 't' && (ASK.test(c) || /왜/.test(n)) && !/^(너|넌|네|니|이름|누구|뭐)/.test(n)) return useKnow();
-    if (hit && hit.cover >= 0.9) return useRule(0.9);
+    if (hit && hit.cover >= 0.9) return fit(useRule(0.9));
     if (g && g.cover >= 0.95) return useGen();
     const howto = /(법|방법)(좀|이|은)?(알려|뭐|있|가르|$)|누가|왜|어떻게(만|해먹)/.test(n);
-    for (const [topic, re, reps, opt] of EVERYDAY) if (!(howto && MOOD.has(topic)) && (re.test(n) || re.test(c))) return R(choose(reps, st, now) + (opt === 'alarm' ? ' 알람 맞춰 드릴까요?' : ''), topic, 0.9, { matched: 'everyday', ask: opt === 'alarm', tag: { 우울: 'sad', 배고픔: 'hungry', 졸림: 'sleepy', '할 일': 'bored', '좋은 기분': 'happy' }[topic] });
+    for (const [topic, re, reps, opt] of EVERYDAY) if (!(topic === '놀림' && /^(나|난|내가|나는)/.test(n)) && !(howto && MOOD.has(topic)) && (re.test(n) || re.test(c))) return fit(R(choose(reps, st, now) + (opt === 'alarm' ? ' 알람 맞춰 드릴까요?' : ''), topic, 0.9, { matched: 'everyday', ask: opt === 'alarm', tag: { 우울: 'sad', 배고픔: 'hungry', 졸림: 'sleepy', '할 일': 'bored', '좋은 기분': 'happy' }[topic] }));
 
     // 7. 이어 달라는 말일 때만 앞 주제를 쓴다 (2분 안)
     if (/^(더|좀더|자세히|계속|왜|이유|예를들|예시|조심할|또)(알려|설명|말해|얘기|들려|해|자세히|는|가|야|요|점|줘|면|뭐|그래|$)/.test(n)) {
@@ -378,22 +385,79 @@ function engine(D, IX) {
       const t = D.know[st.kt], f = t[2], seen = st.kd || '', want = /왜|이유/.test(n) ? 'w' : /예/.test(n) ? 'e' : /조심/.test(n) ? 'c' : ['w', 'e', 't', 'c'].find((k) => f[k] && !seen.includes(k));
       return want && f[want] ? R(f[want], t[0], 0.85, { matched: 'know', kt: st.kt, kd: seen + want }) : R('그 이야기는 아는 것을 다 말씀드렸습니다.', t[0], 0.8, { matched: 'know' });
     }
-    // 8. 데이터의 규칙 → 지식 → 사물 × 상황 → 솔직하게 모른다
+    // 8. 뜻 조립: 이지스에게 묻는 말, 느낌이 읽힌 말, 조언을 구하는 말
+    if (mine) return sayMe();
+    const fs = sayFeel(fe); if (fs) return fs;
+    // 9. 데이터의 규칙 → 지식 → 사물 × 상황 → 솔직하게 모른다
     const asks = /왜|누구|누가|언제|어디|얼마|무슨|어떻게|몇|뭐야|뜻$/.test(c);
     if (hit && hit.cover >= (asks ? 0.8 : 0.7)) return useRule(Math.min(0.9, hit.cover));
     if (kn) return useKnow();
     if (g && g.cover >= 0.7) return useGen();
-    if (hit && hit.cover >= 0.6 && !asks) return useRule(hit.cover);
-    const hd2 = heard(n, String(raw)); if (hd2) return R(choose(hd2, st, now), '', 0.3, { matched: 'heard' });
-    return R(choose(UNKNOWN, st, now), '', 0.1, { matched: 'none' });
+    if (hit && hit.cover >= 0.7 && !asks) return useRule(hit.cover);
+    return sayEcho(); // 10. 들은 말을 짚어 되묻기
+  }
+
+  /** 이어지는 말. st.f = [주제, 느낌, 남의 일, 앞에 한 말, 앞의 답이 이지스 이야기였는지] */
+  function follow(text, n, talk, st, now, fe, sayFeel, R, pick) {
+    const [s0, e0, oth, q0, wasMe] = st.f, X = s0 ? FE.sub(s0) : null, G = FE.G, e = e0 || '', E = G[e] || {}, F = (k, c) => R(pick(G['f.' + k].next, 0), s0 || '', c || 0.6, { matched: 'follow' });
+    const carry = (o) => { const x = { s: null, p: null, e: null, form: 'tell', other: false, past: false, raw: text, ...o }; if (X) { if (X.man) x.p = x.p || X; else x.s = x.s || X; } if (!x.e) x.e = e || null; const r = sayFeel(x); return r && Object.assign(r, { matched: 'follow' }); };
+    const two = (k, r, c) => r && R(pick(G['f.' + k].next, 1) + ' ' + r.text.replace(/^~/, ''), s0 || '', c || 0.6, { matched: 'follow' }), own = fe.s || fe.p, short = n.length <= 14;
+    if (fe.form === 'harm') return F('harm', 0.7);
+    if (wasMe && /부럽|부러워|좋겠다/.test(n)) return F('envy'); if (/^(이거|그거|한번)?(보여줄까|볼래|들려줄까)/.test(n)) return F('show');
+    if (/^(아니|아냐|아닌데)?(그게|그건|그런게|그말이|그런말이)?(아니라|아니고|아니야|아닌데|말고)/.test(n) && /아니라|아니고|그게|그런|그건|그말/.test(n)) { // "아니 그게 아니라 …": 고친 말을 다시 읽는다
+      const rest = text.replace(/^.*?(아니라|아니고|아니야|아닌데|말고)\s*/, ''); if (squash(rest).length < 2) return F('wrong');
+      const o = FE.read(rest, talk), r = o.e ? carry(o) : null; return r ? R('그런 뜻이셨군요. ' + r.text.replace(/^[^.]{2,16}[.] (?=.*[.?])/, ''), s0 || '', 0.6, { matched: 'follow' }) : R('그런 뜻이셨군요. 제가 잘못 짚었습니다. 조금 더 말씀해 주셔도 됩니다.', s0 || '', 0.45, { matched: 'follow' });
+    }
+    if (/^(게임|코딩|취미|숙제|발표|영상)$/.test(s0 || '') && /^(bored|dislike)$/.test(fe.e || '') && /(대|래|다고해|다고했어)$/.test(n)) return F('critic', 0.7); if (/^(내가|나도)먼저/.test(n) && NEG.has(e)) return F('mine', 0.7); if (/^(별일|별거|이유|딱히).{0,3}(없|아니)/.test(n) && NEG.has(e)) return F('just');
+    if (/(농담|장난|해본말|해본소리)(이야|이었어|이지|임|인데)?$/.test(n)) return F('joke'); if (/(사과|화해|미안하다고).*(싫|안할|안하고싶)/.test(n) && NEG.has(e)) return F('nosorry', 0.7); if (/(좋아하|싫어하|관심있|미워하)(는걸까|나$|나봐|는건가|는거야$)/.test(n) && !/^(너|넌)/.test(n)) return F('heart', 0.7);
+    if (s0 === '반려동물' && NEG.has(e) && !/반려/.test(own && own.name) && /안먹|토하|토했|기운|안움직|누워만|설사|피/.test(n)) return R(pick(X.r.hurt, 0).slice(1), s0, 0.7, { matched: 'follow' }); if (e === 'lonely' && fe.p && fe.e !== 'conflict' && !POS.has(fe.e)) return R(pick(E.yes, 0), s0 || '', 0.6, { matched: 'follow' });
+    if (/아니라/.test(n) && fe.e && !own) { const r = carry(fe); if (r) return r; }
+    if (/(걔|그애|얘|쟤|친구|동생|상대)(가|네가)?(먼저|시작)|먼저(그랬|시작|때렸|시비)/.test(n) && /conflict|angry|sad/.test(e)) return F('first', 0.7);
+    if (/잘못.{0,4}(없|안했|아니)/.test(n)) return F('notmine', 0.7); if (/(나|내)(때문|탓).*(대|래|다고해|다고했어)$/.test(n)) return F('blamed', 0.7); if (/^(근데|그럼)?(언제).*(까|지|려나|나)$/.test(n) && !own && NEG.has(e)) return F('when');
+    if (/(내|나)(가|도)?(잘못|탓|실수|때문)/.test(n)) return F(/(까|거야|건가|인가|나|해)$|\?/.test(talk) && !/(했어|긴해|이야|맞아)$/.test(n) ? 'fault' : 'mine', 0.7);
+    if (s0 === '진로' && /(사람|개발자|의사|가수|선생님|요리사|디자이너|프로그래머|만들기|만드는거|되고싶(어|다))$/.test(n)) return R(pick(X.r.want, 0).slice(1), s0, 0.6, { matched: 'follow' });
+    if (n.length <= 18 && /^(잘)?(할수있을까|될까|잘될까|괜찮을까|괜찮겠지|잘하겠지)|수있을까$/.test(n)) { const r = carry({ form: 'tell', e: 'worry' }); if (r) return r; }
+    if (!own && /^(adv|should)$/.test(fe.form) && n.length <= 14 && X && (X.r[fe.form] || (fe.form === 'should' && X.r.adv))) { const r = carry({ form: fe.form }); if (r) return r; }
+    const again = (k) => { // 방금 권한 것 말고 다른 것: 앞의 말로 다시 묻는다
+      if (!q0) return null; const r = think(q0, now + 1, { n: st.n + 1, at: 0, last: st.last }); if (r.confidence < 0.4 || r.actions || r.text === st.last) return null; return k ? two(k, r) : Object.assign(r, { text: pick(G['f.other'].next, 0) + ' ' + r.text, matched: 'follow' }); };
+    if (short && /^(둘다|다|셋다|그건|그거|그것도|그건좀|음|에이)?(별로|싫어|싫은데|말고|다른거|딴거|다른건|딴건|다른걸|또다른|(그거|이거|그건|그런거)?말고)/.test(n)) { const r = again(); if (r) return r; if (/말고|다른|딴/.test(n)) return F('noother'); }
+    if (/^(그건|그거|그것도|이미|벌써|이것도)?(다)?(해봤|했는데|했어도|해봐도|해보긴|했거든|먹었는데|봤어$)/.test(n) && /그건|그거|그것|이미|벌써|해봤|해봐/.test(n)) return two('tried', carry({ form: 'adv', e: e && G[e] && G[e].adv ? e : null }) || again()) || F('tried', 0.4);
+    if (/^(그건|그거)(어제|아까|방금|그제|며칠전에|지난주에)/.test(n)) { const r = again(); if (r) return r; }
+    if (/^(자신없|못하겠|그건못|안될것같|안되는데|힘들것같|어려울것같|몰라자신)/.test(n)) return two('cant', E.adv && { text: pick(E.adv, 0) }) || F('cant', 0.45);
+    if (/^(고마워|땡큐|ㄳ|응|네|그래|알겠어|알았어|오케이|좋아)*(한번)?(해볼게|해봐야겠|그렇게할게|그래야겠|그럴게|노력해볼|해보지뭐|그래볼게)/.test(n)) return F('ok', 0.7);
+    if (st.kt == null && short && /^(그래서|그럼|근데|아니|그니까|이제|나)*(어떡해|어떡하|어떻게해|어떻게하|어쩌|뭐해야|뭐부터|뭘해야|방법)/.test(n) && !own) { const r = carry({ form: 'adv' }); if (r) return r; }
+    if (st.kt == null && short && /^(근데|그럼|도대체|아니)*(왜|이유)/.test(n) && !own) {
+      const asked = /\?/.test(st.last || ''); if (/^왜(요|물어|묻)?$/.test(n) && asked) return F('asked');
+      if (X && X.r.why && (NEG.has(e) || oth)) return R(pick(X.r.why, 0), s0, 0.6, { matched: 'follow' }); if (E.why) return R(pick(E.why, 0), s0 || '', 0.6, { matched: 'follow' });
+    }
+    if (short && /^(진짜|정말|레알|ㄹㅇ)(요|로|야|이야|입니까)?$/.test(n)) return F('really', 0.45);
+    if (/^(그냥)?(다|전부|모든게|이것저것)(요)?$/.test(n) && NEG.has(e)) return F('just'); if (/^(그냥|그냥요|그냥그래|그냥그런거)$/.test(n)) return F('just'); if (/^(몰라|모르겠어|잘모르겠어|글쎄|모름|나도몰라)(요)?$/.test(n)) return F('dunno');
+    if (short && /^(응|네|어|웅|맞아|그러게|그러니까|그니까|인정|ㅇㅈ|내말이|그치|그렇지|ㅇㅇ)+(요|맞아|그래|진짜)?$/.test(n) && E.yes) return R(pick(E.yes, 0), s0 || '', 0.5, { matched: 'follow' });
+    if (n.length <= 20 && !own && /(번째|맨날|매번|또그|또야|한두번|항상)/.test(n) && NEG.has(e)) return two('again', E.adv && { text: pick(E.adv, 0) }, 0.6);
+    if (short && !own && /^(그래도|아직도|여전히|계속)/.test(n) && NEG.has(e) && !(fe.e && POS.has(fe.e))) return two('still', E.adv && { text: pick(E.adv, 0) }, 0.6);
+    if (short && !own && /^(바로)?(내일|모레|오늘|이따가?|곧|다음주)(이야|이라|야|인데|이거든|거든|이라서)?$/.test(n) && /worry|fail/.test(e)) return two('soon', E.adv && { text: pick(E.adv, 0) }, 0.6);
+    if (n.length <= 14 && !own && /(부터|째|며칠|일주일|한달|오래|됐어)/.test(n) && NEG.has(e)) return two('since', E.adv && { text: pick(E.adv, 0) }, 0.6);
+    if (own || /^(ask|adv|should|why)$/.test(fe.form) || POS.has(e) === false && NEG.has(e) === false) {
+      if (!own && fe.e && n.length <= 8 && X && /^(win|fail|fun|dislike|like|hard|relief|worry|lazy|bored|pity)$/.test(fe.e)) return carry(fe);
+      if (own && !fe.e && e && /(거든|니까|서|었어|았어|했어|갔어|샀어|왔어)$/.test(n) && n.length <= 22 && fe.form === 'tell' && E.yes && !fe.other && /거든|니까|서$/.test(n)) return R(pick(E.yes, 0), s0 || '', 0.5, { matched: 'follow' });
+      return null;
+    }
+    if (fe.e && n.length <= 12 && /^(win|fail|fun|dislike|like|hard|bored|lazy|relief|pity|broke|worry)$/.test(fe.e)) { const r = carry(fe); if (r) return r; }
+    if (!fe.e && /(거든|거든요|니까|라서|어서|아서|잖아|해서|다고|라고|때문에|때문이야)$/.test(n) && E.yes) return R(pick(E.yes, 0), s0 || '', 0.5, { matched: 'follow' });
+    return null;
   }
 
   return function reply(text, nowMillis, stateJson) {
     const now = Number(nowMillis) || Date.now(); let s = {};
     try { s = (typeof stateJson === 'string' ? JSON.parse(stateJson || '{}') : stateJson) || {}; } catch (e) { s = {}; }
-    const st = { n: Number(s.n) || 0, at: Number(s.at) || 0, last: s.last, tag: s.tag, pend: s.pend, game: s.game, al: Number(s.al) || 0, kt: D.know[s.kt] ? s.kt : null, kd: s.kd };
+    const st = { n: Number(s.n) || 0, at: Number(s.at) || 0, last: s.last, tag: s.tag, pend: s.pend, game: s.game, al: Number(s.al) || 0, kt: D.know[s.kt] ? s.kt : null, kd: s.kd, f: Array.isArray(s.f) ? s.f : null };
     let r; try { r = think(String(text == null ? '' : text).slice(0, 300), now, st); } catch (e) { r = { text: UNKNOWN[0], topic: '', confidence: 0, matched: 'error' }; }
     const next = { n: (st.n + 1) % 100000, at: now, last: r.text }; if (r.al) next.al = now; else if (st.al && now - st.al < 180000) next.al = st.al; if (r.tag) next.tag = r.tag; if (r.ask) next.pend = { type: 'alarm', until: now + 60000 }; if (r.game) next.game = r.game;
+    { // 이어지는 말을 위해: 무엇에 대해, 어떤 느낌으로 말했는지만 짧게 남긴다 (2분 뒤에는 쓰지 않는다)
+      const t = clean(text), o = FE.read(t, String(text)), x = o.p && (o.other || !o.s || /conflict|angry|miss|lonely/.test(o.e || '')) ? o.p : o.s || o.p, old = st.f && now - st.at < 120000 && now >= st.at && r.matched === 'follow' ? st.f : null, side = tone(r.text);
+      const e = o.e || (old && old[1]) || (side > 0 ? 'joy' : side < 0 ? 'sad' : '');
+      if (!/alarm|safety|error/.test(r.matched) && (x || e || old || r.confidence >= 0.4)) next.f = [x ? x.name : old ? old[0] : '', e, o.other ? 1 : 0, old && !x ? old[3] : t.slice(0, 40), /이지스/.test(r.topic) || /^(너|넌|너는|너도|네가)( |$)/.test(t) ? 1 : 0];
+    }
     if (r.kt != null) { next.kt = r.kt; next.kd = r.kd; }
     return JSON.stringify({ text: r.text, topic: r.topic, confidence: Math.round(r.confidence * 100) / 100, matched: r.matched, actions: r.actions || [], state: JSON.stringify(next) });
   };

@@ -43,6 +43,12 @@ export function load(dir = path.join(here, 'data')) {
     acts.push(a = { cat: ci, id, ko, says: [] });
   }
   acts.sort((x, y) => (x.cat < 0) - (y.cat < 0));
+  const feel = { emo: {}, subj: [] }; let q = null; // 뜻 조립 층의 답 재료
+  for (const [l, at] of lines(dir, 'feel.txt')) {
+    if (l[0] === '%') q = feel.emo[l.slice(1)] = {};
+    else if (l[0] === '@') { const m = l.match(/^@(\S+)( \+사람)? \| (.+)$/); if (!m) throw new DataError(at + ': @주제 | 낱말들 모양이 아닙니다: ' + l); feel.subj.push({ name: m[1], man: m[2] ? 1 : 0, words: m[3].split(' ').map(nrm), r: (q = {}) }); }
+    else { const m = l.match(/^([a-z]+) = (.+)$/); if (!q || !m) throw new DataError(at + ': 열쇠 = 답 | 답 모양이 아닙니다: ' + l); q[m[1]] = m[2].split(/ \| /).map((x) => x.trim()); }
+  }
   const know = []; let t = null;
   for (const [l, at] of lines(dir, 'knowledge.txt')) {
     if (l[0] === '[') { const m = l.match(/^\[(.+) \| (.+)\]$/); if (!m) throw new DataError(at + ': [이름 | 갈래] 모양이 아닙니다'); know.push(t = [m[1], '', {}, /의학|건강/.test(m[2]) ? '정확한 진단은 병원에서 받으세요.' : /법률/.test(m[2]) ? '실제 문제는 대한법률구조공단 132에 상담하세요.' : 0]); }
@@ -50,7 +56,7 @@ export function load(dir = path.join(here, 'data')) {
   }
   return {
     rules: rules.map((r) => [[...new Set(r.says.map(nrm))].filter(Boolean), [...new Set(r.reps)], r.alarm ? 1 : 0, r.after ? { after: r.after } : 0, r.tag || 0, r.topic]),
-    words, gen: { cats: cats.map((x) => ({ name: x.name, ents: x.ents.join('|') })), acts }, know,
+    words, gen: { cats: cats.map((x) => ({ name: x.name, ents: x.ents.join('|') })), acts }, know, feel,
   };
 }
 
@@ -58,6 +64,7 @@ export function load(dir = path.join(here, 'data')) {
 export function check(D) {
   const bad = [], see = (where, x, fact) => { const p = T.lint(x, 3, fact).filter((k) => !/없는 기능|느낌 흉내|수다 군말/.test(k) && !(fact && k === '너무 긺')); if (!fact && LEFT.test(x)) p.push('버린 기능'); if (p.length) bad.push(where + ' ' + p.join(',') + ': ' + x); };
   for (const r of D.rules) r[1].forEach((x) => see('[' + r[5] + ']', x)); for (const w of D.words) w[2].forEach((x) => see('<' + w[0] + '>', x)); for (const a of D.gen.acts) a.ko.forEach((x) => see(a.id, x)); for (const k of D.know) for (const f in k[2]) see(k[0], k[2][f], true);
+  for (const [k, r] of [...Object.entries(D.feel.emo), ...D.feel.subj.map((x) => [x.name, x.r])]) for (const f in r) for (const x of r[f]) for (const v of ['$1', '$2']) { const y = x.replace(/^~/, '').replace(/\{([^|}]*)\|([^}]*)\}/g, v); see('%' + k + ' ' + f, y); if (!/^(f|me)[.]/.test(k) && f !== 'open' && x[0] !== '~' && y.split(/[.?](?: |$)/).filter(Boolean).length > 2 ) bad.push('%' + k + ' ' + f + ' 앞머리를 붙이면 세 문장이 넘음: ' + y); }
   return bad;
 }
 
@@ -70,7 +77,7 @@ export function build({ dir, grow = 1 } = {}) {
     for (let i = 0; i < base[1]; i++) { const k = D.know[i]; D.know.push([tag + k[0], k[1].split('|').map((a) => tag + a).join('|'), Object.fromEntries(Object.entries(k[2]).map(([a, v]) => [a, v + tag])), k[3]]); }
   }
   const lit = JSON.stringify(JSON.stringify(D)).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029').replace(/<\/script/gi, '<\\/script');
-  const js = '// 자동으로 만든 파일입니다. 직접 고치지 마세요. 만드는 법: node aegis/brain/build.mjs\n(function (root) {\n\'use strict\';\n' + src('everyday.js') + src('layer.js')
+  const js = '// 자동으로 만든 파일입니다. 직접 고치지 마세요. 만드는 법: node aegis/brain/build.mjs\n(function (root) {\n\'use strict\';\n' + src('everyday.js') + src('feel.js') + src('echo.js') + src('layer.js')
     + '\nconst DATA = JSON.parse(' + lit + ');\nconst INDEX = makeIndex(DATA);\nconst API = { reply: engine(DATA, INDEX), info: function () { return JSON.stringify({ rules: DATA.rules.length, phrases: INDEX.phrase.size, topics: DATA.know.length, things: INDEX.ent.size }); } };\nroot.AegisBrain = API;\nif (typeof module !== \'undefined\' && module.exports) module.exports = API;\n})(typeof window !== \'undefined\' ? window : globalThis);\n';
   return { js, data: D, bad };
 }
