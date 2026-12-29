@@ -11,7 +11,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.linkbridge.core.NavTargets
 import app.linkbridge.core.PhoneAlarm
 import app.linkbridge.core.TalkReply
+import app.linkbridge.core.PhoneAiOrder
+import app.linkbridge.core.PhoneAiText
 import app.linkbridge.core.TalkState
+import app.linkbridge.core.VoiceContext
+import app.linkbridge.core.VoiceRoute
 import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.HandlePrefs
 import app.linkbridge.ui.PhoneAi
@@ -262,6 +266,12 @@ class ScreenTourTest {
     }
     /** 진짜 웹 화면에 이지스를 올려 대답을 하나 받는다. 걸린 시간은 사진에 남는다. */
     @Test fun talk() {
+        // 폰의 정규식은 컴퓨터(시험)와 달라서, 말 읽기는 여기서도 돌려 본다. 안 되는 규칙이 하나라도 있으면 여기서 터진다.
+        for (said in listOf("안녕 반가워", "이지스 안녕 반가워", "반", "이지스 맨 위로 쭉 올려", "소리 키워 줘", "이지스 화면이 너무 눈부셔", "유튜브 켜고 아이유 검색해 줘", "이지스 7시에 알람 맞춰 줘", "이지스 어 그 메모장 켜 줘", "어제 컴퓨터 끄고 잤어")) {
+            VoiceRoute.route(listOf(said), VoiceContext(), open = true, clock = java.time.LocalDateTime.now())
+        }
+        PhoneAiOrder.plan("소리 키워 줘", "시끄럽게 해 줘", VoiceContext())
+        PhoneAiText.tidy("주인님, 반갑습니다! 좋은 하루예요.")
         ActivityScenario.launch<VoiceActivity>(VoiceActivity.intent(app).putExtra(VoiceActivity.EXTRA_STAY_OFF, true)).use {
             val main = android.os.Handler(android.os.Looper.getMainLooper())
             val aegis = AegisTalk(app, main)
