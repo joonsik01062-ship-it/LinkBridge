@@ -16,11 +16,19 @@ jobs:
       matrix:
         include:
           - { what: app, q: e, alt: '' }
-          - { what: ctl, q: f, alt: '' }
+          # 고치기 전의 앱(같은 문제)과 견준다.
+          - { what: app, q: e, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
+          - { what: app, q: b, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
+          - { what: ctl, q: f, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
     env:
       LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ matrix.ref }}
+      - name: 같은 문제 가져오기
+        if: matrix.ref
+        run: git fetch -q --depth 1 origin ${{ github.sha }} && git checkout ${{ github.sha }} -- tools/talk-ai/${{ matrix.q }}.json
       - uses: actions/setup-java@v4.7.1
         with:
           distribution: temurin

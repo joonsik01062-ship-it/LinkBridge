@@ -103,6 +103,11 @@ class PhoneAiTest {
         ai.answers += "못함"; say("화면 봐 줘", order = true); assertEquals(VoiceReply.CANNOT, text)
     }
 
+    @Test fun `모르는 이름과 해와 수는 지어내지 않는다`() {
+        rule = RuleAnswer(TalkReply("파이썬은 제가 가진 자료에 없습니다."), "echo", "", 0.5); say("파이썬은 누가 만들었어"); assertEquals(rule.reply!!.text, text); assertTrue(ai.asked.isEmpty())
+        ai.answers += "빛이 꺾여서입니다."; say("무지개는 왜 생겨"); assertEquals("빛이 꺾여서입니다.", text)
+    }
+
     @Test fun `못 해 주는 일을 해 주겠다는 문장은 뺀다`() {
         assertEquals("힘드셨겠네요.", PhoneAiText.tidy("힘드셨겠네요. 따뜻한 차를 준비해 드릴까요?"))
         assertEquals("고양이가 사용자님을 좋아합니다.", PhoneAiText.tidy("고양이가 당신을 좋아합니다."))

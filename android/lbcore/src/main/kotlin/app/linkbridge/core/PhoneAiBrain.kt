@@ -25,6 +25,8 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
     fun known(order: Boolean): Boolean = first || reply != null && (matched == "know" && sure >= 0.9 || matched == "cant" && (topic !in LAPTOP || order))
     /** 짧은 말([text])에 미리 써 둔 답이 딱 맞았다: 폰 안의 작은 AI보다 낫다. 긴 말은 낱말 하나에 잘못 걸린 때가 많아 AI가 답한다(잰 것: tools/talk-ai). */
     fun fits(text: String): Boolean = reply != null && (matched in WRITTEN && sure >= 0.85 || topic == "이지스" && sure >= 0.6) && topic !in MAKER && text.count { it.isLetterOrDigit() } <= (if (matched == "everyday") MIDDLE else SHORT)
+    /** 이름·해·수를 묻는데 규칙에 없는 것: 작은 AI는 그럴듯하게 지어낸다("파이썬은 김…이 만들었습니다"). 모른다고 하고 노트북에서 찾는 법을 알려 주는 규칙의 답을 쓴다. */
+    fun unsure(text: String): Boolean = matched == "echo" && reply != null && "자료에 없" in reply.text && EXACT.containsMatchIn(text)
     /** 누가 만들었는지 물었다. 작은 AI는 이것을 자주 틀리게 말해서 사실대로 써 둔 말로 답한다. */
     val maker: Boolean get() = topic in MAKER
     /** 짚어 되묻거나 두루뭉술하게 맞장구친 답이다: 기다리더라도 AI의 답이 낫다. */
@@ -38,6 +40,7 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
         private val VAGUE = setOf("고르기", "다시")
         private val WRITTEN = setOf("rule", "words", "everyday", "gen")
         private const val SHORT = 12
+        private val EXACT = Regex("누가|누구|언제|며칠|몇 ?[년월일살명개킬미도번층]|얼마")
         private const val MIDDLE = 16 // 코피·화상·감기처럼 바르게 써 둔 것
         /** 규칙은 AI가 있는 줄 모르고 답한다. */
         private val MAKER = setOf("이지스 만든 이")
@@ -93,7 +96,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                 my != no -> done(Answer.Say(r.reply))
                 r.again && last != null -> done(Answer.Say(TalkReply(last)))
                 r.maker && ai.ready() -> say(TalkReply(MADE_BY))
-                r.first || !may || !ai.ready() || order == null && (r.known(false) || r.fits(text)) -> say(r.reply)
+                r.first || !may || !ai.ready() || order == null && (r.known(false) || r.fits(text) || r.unsure(text)) -> say(r.reply)
                 order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, ::say)
                 else -> order(my, text, order, LONG_MS) { g, left ->
                     when {
