@@ -241,6 +241,9 @@ impl VoiceOs for Runner {
         show_desktop() -> bool;
         tabs(id: u64) -> Vec<Item>;
         items(id: u64) -> Vec<Item>;
+        spot(key: u64) -> Option<(i32, i32)>;
+        link_info(key: u64) -> Option<(String, String)>;
+        fills_screen(id: u64) -> Option<bool>;
         page_links(id: u64) -> Vec<Item>;
         mark_items(id: u64) -> (Vec<Item>, Option<bool>);
         keep_marks(keys: &[u64]) -> ();

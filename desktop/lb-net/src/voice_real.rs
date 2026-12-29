@@ -319,6 +319,15 @@ impl VoiceOs for RealOs {
     fn press(&self, key: u64) -> Acted {
         os::ui_press(key)
     }
+    fn spot(&self, key: u64) -> Option<(i32, i32)> {
+        os::ui_spot(key)
+    }
+    fn link_info(&self, key: u64) -> Option<(String, String)> {
+        os::ui_link_info(key)
+    }
+    fn fills_screen(&self, id: u64) -> Option<bool> {
+        os::ui_fills_screen(id)
+    }
     fn ext_tabs(&self) -> Vec<(i64, String)> {
         let ask = json!({"cmd": "tabs", "args": {}});
         let Some(Ok(r)) = self

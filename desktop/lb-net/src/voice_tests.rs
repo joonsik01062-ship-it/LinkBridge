@@ -51,6 +51,19 @@ struct World {
     paint: Vec<(R, [u8; 3])>,
     links: Vec<Item>,
     links_at: u64,
+    /// (이 시각부터) 링크가 이것으로 바뀐다(늦게 끼는 광고).
+    links_then: Option<(u64, Vec<Item>)>,
+    /// 링크의 (번호, 가는 주소, 바깥 이름표)와 화면 자리.
+    infos: Vec<(u64, &'static str, &'static str)>,
+    spots: Vec<(u64, (i32, i32))>,
+    /// 커서가 지나간 (때, 자리)와 누를 때의 자리.
+    moves: Vec<(u64, (i32, i32))>,
+    pressed_at: Vec<(u64, (i32, i32))>,
+    /// 이 번호를 누르면 주소가 바뀐다.
+    goes: Option<(u64, String)>,
+    /// 화면 전체를 덮었나, 'f'를 받기 시작하는 때.
+    full: Option<bool>,
+    player_at: u64,
     /// 최저가 찾기가 읽을 페이지와 남긴 기록.
     tree: Option<PageTree>,
     record: String,
@@ -142,6 +155,14 @@ impl Fake {
             paint: Vec::new(),
             links: Vec::new(),
             links_at: 0,
+            links_then: None,
+            infos: Vec::new(),
+            spots: Vec::new(),
+            moves: Vec::new(),
+            pressed_at: Vec::new(),
+            goes: None,
+            full: None,
+            player_at: 0,
             tree: None,
             record: String::new(),
             tabs: vec!["고양이 - YouTube", "강아지 - YouTube", "NAVER"],
@@ -344,6 +365,9 @@ impl VoiceOs for Fake {
     }
     fn page_links(&self, _win: u64) -> Vec<Item> {
         let w = self.w();
+        if let Some((_, v)) = w.links_then.as_ref().filter(|t| w.now >= t.0) {
+            return v.clone();
+        }
         if w.now >= w.links_at {
             w.links.clone()
         } else {
@@ -357,9 +381,26 @@ impl VoiceOs for Fake {
         self.w().record = text.to_string();
         None
     }
+    fn spot(&self, key: u64) -> Option<(i32, i32)> {
+        self.w().spots.iter().find(|x| x.0 == key).map(|x| x.1)
+    }
+    fn link_info(&self, key: u64) -> Option<(String, String)> {
+        let w = self.w();
+        let x = w.infos.iter().find(|x| x.0 == key)?;
+        Some((x.1.to_string(), x.2.to_string()))
+    }
+    fn fills_screen(&self, _win: u64) -> Option<bool> {
+        self.w().full
+    }
     fn press(&self, key: u64) -> Acted {
         self.log(format!("press {key}"));
         let mut w = self.w();
+        let at = (w.now, w.cursor);
+        w.pressed_at.push(at);
+        if let Some((_, to)) = w.goes.take_if(|g| g.0 == key) {
+            w.addr = to;
+            w.player_at = w.now + 1_500;
+        }
         if let Some(n) = w.opens.take() {
             w.wins.insert(0, n);
         }
@@ -396,7 +437,10 @@ impl VoiceOs for Fake {
     }
     fn cursor_to(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         let to = (x.clamp(0, 1919), y.clamp(0, 1079));
-        self.w().cursor = to;
+        let mut w = self.w();
+        w.cursor = to;
+        let at = w.now;
+        w.moves.push((at, to));
         Some(to)
     }
     fn main_screen(&self) -> Option<(i32, i32)> {
@@ -456,6 +500,9 @@ impl VoiceOs for Fake {
     fn chord(&self, keys: &[u16]) -> bool {
         self.log(format!("keys {keys:x?}"));
         let mut w = self.w();
+        if keys == [u16::from(b'F')] && w.now >= w.player_at {
+            w.full = w.full.map(|f| !f);
+        }
         if keys.last() == Some(&u16::from(b'C')) {
             w.toggle = w.toggle.map(|t| !t);
         }
@@ -576,6 +623,11 @@ fn last(v: &[Value]) -> (&str, u64, &str) {
         x["i"].as_u64().unwrap(),
         x["msg"].as_str().unwrap_or(""),
     )
+}
+
+/// 둘째 일(글 적기)에서 멈춘 말.
+fn stopped(why: &str) -> String {
+    format!("2번째 일(글 적기)에서 멈췄어요. {why}")
 }
 
 fn step(v: Value) -> Option<Op> {
@@ -749,7 +801,7 @@ fn says_done_only_when_the_page_was_seen() {
     // 확인 못 한 창에는 이어서 적거나 누르지 않는다.
     r.os.did();
     let v = r.run(json!([{"op": "open", "s": "네이버"}, {"op": "type", "s": "비밀"}]));
-    assert_eq!(last(&v), ("fail", 1, NOT_READY));
+    assert_eq!(last(&v), ("fail", 1, stopped(NOT_READY).as_str()));
     assert_eq!(r.os.did(), ["url https://www.naver.com/"]);
 }
 
@@ -1372,7 +1424,10 @@ fn a_popup_never_receives_the_text() {
     r.os.w().launch_ms = None;
     let at = r.os.w().now + 1_100;
     r.os.w().due.push((at, chat(), String::new()));
-    assert_eq!(last(&r.run(steps.clone())), ("fail", 1, NOT_READY));
+    assert_eq!(
+        last(&r.run(steps.clone())),
+        ("fail", 1, stopped(NOT_READY).as_str())
+    );
     assert!(!typed(&r.os.did()));
     // 적기 직전에 가로채면 한 번은 되가져오고, 못 가져오면 보내지 않는다.
     for n in 0..5 {
@@ -1386,7 +1441,8 @@ fn a_popup_never_receives_the_text() {
         let v = r.run(json!([{"op": "type", "s": "비밀"}, {"op": "key", "s": "enter"}]));
         let w = r.os.w();
         if w.wins[0].id == 77 {
-            assert_eq!(last(&v), ("fail", 0, MOVED), "{n}");
+            let why = format!("1번째 일(글 적기)에서 멈췄어요. {MOVED}");
+            assert_eq!(last(&v), ("fail", 0, why.as_str()), "{n}");
             assert!(!typed(&w.log), "{n} {:?}", w.log);
         }
     }
@@ -1435,6 +1491,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         here: None,
         site: None,
         loading_until: 0,
+        video_next: false,
         lost: false,
         last: true,
         power: false,
@@ -2903,4 +2960,128 @@ fn a_screen_that_cannot_be_read_is_unsure() {
     let (st, _, msg) = last(&v);
     assert_eq!(st, "fail");
     assert!(msg.starts_with("최저가는 확실하지 않아요."), "{msg}");
+}
+
+/// 지어낸 유튜브 검색 결과: 채널·쇼츠·영상 셋. 광고는 1.7초 뒤에 맨 위에 낀다.
+fn youtube_like(r: &Rig) {
+    let row = |k: u64, n: &str, y: i32| {
+        [
+            item(k, n, Role::Link, (200, y, 600, y + 30)),
+            item(k + 100, n, Role::Heading, (200, y, 600, y + 30)),
+        ]
+    };
+    let mut w = r.os.w();
+    let organic: Vec<Item> = [
+        row(2, "지어낸 공식 채널", 200),
+        row(3, "지어낸 짧은 영상", 300),
+        row(4, "첫째 영상 제목", 400),
+        row(5, "둘째 영상 제목", 500),
+        row(6, "셋째 영상 제목", 600),
+    ]
+    .concat();
+    let mut late = row(1, "지어낸 광고 상품", 100).to_vec();
+    late.extend(organic.clone());
+    w.links = organic;
+    w.links_at = w.now + 2_200;
+    w.links_then = Some((w.now + 2_700, late));
+    w.infos = vec![
+        (1, "https://www.googleadservices.com/pagead/aclk?x", ""),
+        (2, "https://www.youtube.com/@iu", ""),
+        (3, "https://www.youtube.com/shorts/a", ""),
+        (4, "https://www.youtube.com/watch?v=1", ""),
+        (5, "https://www.youtube.com/watch?v=2", ""),
+        (6, "https://www.youtube.com/watch?v=3", ""),
+    ];
+    w.spots = vec![(5, (400, 515))];
+    w.goes = Some((5, "youtube.com/watch?v=2".into()));
+    w.full = Some(false);
+    w.focus = Focus::Other;
+}
+
+fn sentence() -> Value {
+    json!([
+        {"op": "search_on", "s": "유튜브\n아이유"},
+        {"op": "click_n", "n": 2},
+        {"op": "fullscreen"}
+    ])
+}
+
+#[test]
+fn search_then_second_video_then_full_screen() {
+    let r = rig();
+    youtube_like(&r);
+    let v = r.run(sentence());
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    let did = r.os.did();
+    // 둘째 '영상'을 한 번 누르고, 플레이어가 준비될 때까지 f를 다시 누른다.
+    assert_eq!(
+        did.iter()
+            .filter(|x| x.starts_with("press"))
+            .collect::<Vec<_>>(),
+        ["press 5"]
+    );
+    let w = r.os.w();
+    assert_eq!(w.full, Some(true), "{did:?}");
+    // 누르기 전에 커서가 여러 걸음으로 0.3~0.5초 걸려 그 자리에 갔다.
+    let (first, end) = (w.moves[0].0, w.moves[w.moves.len() - 1].0);
+    assert!(w.moves.len() >= 8, "{}", w.moves.len());
+    assert!((300..=500).contains(&(end - first)), "{}", end - first);
+    assert_eq!(w.moves[w.moves.len() - 1].1, (400, 515));
+    assert_eq!(w.pressed_at[0].1, (400, 515));
+    assert!(w.pressed_at[0].0 > end);
+}
+
+#[test]
+fn a_stop_says_which_step() {
+    let r = rig();
+    youtube_like(&r);
+    r.os.w().links_at = u64::MAX;
+    r.os.w().links_then = None;
+    let v = r.run(sentence());
+    let (st, i, msg) = last(&v);
+    assert_eq!((st, i), ("fail", 1));
+    assert!(
+        msg.starts_with("2번째 일(2번째 누르기)에서 멈췄어요."),
+        "{msg}"
+    );
+    assert!(r.os.did().iter().all(|x| !x.starts_with("press")));
+}
+
+#[test]
+fn a_video_that_never_grows_is_said() {
+    let r = rig();
+    youtube_like(&r);
+    r.os.w().goes = None;
+    let v = r.run(sentence());
+    let (st, i, msg) = last(&v);
+    assert_eq!((st, i), ("fail", 2), "{msg}");
+    assert!(msg.contains("영상 화면이 뜨지 않아서"), "{msg}");
+}
+
+#[test]
+fn ads_tabs_and_menus_are_not_results() {
+    let r = rig();
+    {
+        let mut w = r.os.w();
+        let l = |k, n: &str, y| item(k, n, Role::Link, (200, y, 600, y + 30));
+        let h = |n: &str, y| item(0, n, Role::Heading, (200, y, 600, y + 30));
+        w.links = vec![
+            l(1, "이미지", 10),
+            l(2, "지어낸 광고 도구", 100),
+            h("지어낸 광고 도구", 100),
+            l(3, "지어낸 스폰서 가게", 200),
+            h("지어낸 스폰서 가게", 200),
+            l(4, "진짜 첫 결과", 300),
+            h("진짜 첫 결과", 300),
+            l(5, "진짜 둘째 결과", 400),
+            h("진짜 둘째 결과", 400),
+        ];
+        w.infos = vec![
+            (2, "https://www.google.com/aclk?sa=l", ""),
+            (3, "https://shop.example/", "uEierd tads "),
+        ];
+    }
+    let v = r.run(json!([{"op": "search_on", "s": "구글\n유튜브"}, {"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    assert_eq!(r.os.did()[1], "press 4");
 }

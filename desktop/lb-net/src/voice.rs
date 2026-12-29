@@ -58,6 +58,13 @@ const FOCUS_MS: u64 = 1_500;
 /// 단추 하나를 찾는 한도.
 const FIND_MS: u64 = 1_500;
 const POLL_MS: u64 = 100;
+/// 누르기 전에 마우스 커서가 그 자리까지 가는 시간, 걸음 사이, 닿은 뒤 눈에 보이게 쉬는 시간.
+const GLIDE_MS: u64 = 400;
+const GLIDE_STEP_MS: u64 = 10;
+const GLIDE_REST_MS: u64 = 100;
+/// 방금 옮겨 간 화면은 찾는 것이 이만큼 그대로여야 다 뜬 것으로 본다. 그때까지 기다리는 한도.
+const SETTLE_MS: u64 = 1_000;
+const LOAD_MS: u64 = 15_000;
 /// 고를 목록을 기억하는 시간.
 const CHOICE_TTL_MS: u64 = 90_000;
 /// 끄기·다시 시작까지 남겨 두는 시간.
@@ -181,6 +188,18 @@ pub trait VoiceOs: Send + Sync {
     }
     /// 마지막 `tabs`·`items`·`page_links`·`mark_items`가 준 것 하나를 누른다.
     fn press(&self, key: u64) -> Acted;
+    /// 마지막 목록의 하나가 화면에서 있는 자리(한가운데). 화면 밖이면 보이게 넘긴 뒤의 자리.
+    fn spot(&self, _key: u64) -> Option<(i32, i32)> {
+        None
+    }
+    /// 마지막 목록의 링크 하나: (가는 주소, 바깥 것들의 이름표).
+    fn link_info(&self, _key: u64) -> Option<(String, String)> {
+        None
+    }
+    /// 그 브라우저 창의 페이지가 화면 전체를 덮었나(모르면 `None`).
+    fn fills_screen(&self, _win: u64) -> Option<bool> {
+        None
+    }
     /// 확장이 아는 탭들(번호, 제목). 확장이 없으면 빈 목록.
     fn ext_tabs(&self) -> Vec<(i64, String)>;
     fn ext_select(&self, id: i64) -> bool;
@@ -1168,6 +1187,8 @@ struct Ctx<'a> {
     site: Option<&'static Site>,
     /// 방금 연 페이지가 아직 다 안 떴을 수 있는 때까지.
     loading_until: u64,
+    /// 방금 유튜브 영상을 눌렀다: 다음의 '전체 화면'은 그 영상 화면이 뜬 뒤에 한다.
+    video_next: bool,
     /// 연 창이 앞에 오는 것을 확인하지 못했다: 엉뚱한 창에 누르거나 적지 않는다.
     lost: bool,
     last: bool,
@@ -1232,6 +1253,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         here: None,
         site: None,
         loading_until: 0,
+        video_next: false,
         lost: false,
         last: false,
         power: false,
@@ -1340,6 +1362,15 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
             }
         }
     }
+    // 여러 일 가운데 어디서 멈췄는지 말한다.
+    if end.0 == "fail" && job.steps.len() > 1 && end.2.is_empty() {
+        end.1 = format!(
+            "{}번째 일({})에서 멈췄어요. {}",
+            at + 1,
+            what(&job.steps[at]),
+            end.1
+        );
+    }
     // 끄기를 예약하는 사이에 취소가 왔으면 여기서 되돌린다.
     if job.cancel.load(Ordering::SeqCst) && me.abort_power(Some(&job.id)) {
         end = ("cancelled", "멈췄어요.".into(), Vec::new());
@@ -1357,6 +1388,49 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         os.sleep_now();
     }
     me.leave(job.gen);
+}
+
+/// 멈춘 곳을 말할 때의 짧은 이름.
+fn what(op: &Op) -> String {
+    match op {
+        Op::Open(_) | Op::Url(_) => "열기".into(),
+        Op::Search(_) | Op::SearchOn(..) => "검색".into(),
+        Op::ClickN(n) => format!("{n}번째 누르기"),
+        Op::Click(_) | Op::ClickNear(..) | Op::ClickColor(_) | Op::Mark(_) => "누르기".into(),
+        Op::Type(_) => "글 적기".into(),
+        Op::Fullscreen => "전체 화면".into(),
+        _ => "이어 하기".into(),
+    }
+}
+
+/// 광고 링크인가(가는 주소나 바깥 칸의 이름표로 안다).
+fn is_ad(url: &str, tags: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    [
+        "googleadservices.",
+        "doubleclick.net",
+        "/aclk?",
+        "/pagead/",
+        "adcr.naver.com",
+        "ader.naver.com",
+        "/aclick?",
+    ]
+    .iter()
+    .any(|x| u.contains(x))
+        || tags
+            .split_whitespace()
+            .any(|t| ["tads", "tadsb", "bottomads", "tvcap"].contains(&t))
+}
+
+/// 같은 것이 [`SETTLE_MS`] 동안 그대로였나.
+fn settled(seen: &mut Option<(Vec<String>, u64)>, now: Vec<String>, at: u64) -> bool {
+    match seen {
+        Some((was, since)) if *was == now => at >= *since + SETTLE_MS,
+        _ => {
+            *seen = Some((now, at));
+            false
+        }
+    }
 }
 
 const NOT_READY: &str = "연 창이 앞에 나온 것을 확인하지 못해서 멈췄어요. 다시 말해 주세요.";
@@ -2554,7 +2628,7 @@ impl Ctx<'_> {
         }
         match self.os.tabs(w.id).get(n as usize - 1) {
             Some(t) => self.acted(
-                self.os.press(t.key),
+                self.press_shown(t.key)?,
                 "그 탭으로 갔어요.",
                 "그 탭으로 보냈어요.",
                 "그 탭으로 가지 못했어요.",
@@ -2612,7 +2686,7 @@ impl Ctx<'_> {
     }
 
     fn tab_press(&mut self, win: u64, key: u64) -> Done {
-        let r = self.os.press(key);
+        let r = self.press_shown(key)?;
         self.bring(win)?;
         self.lost = false;
         self.acted(
@@ -2973,6 +3047,9 @@ impl Ctx<'_> {
 
     fn fullscreen(&mut self) -> Done {
         let w = self.hands()?;
+        if std::mem::take(&mut self.video_next) {
+            return self.video_full(&w);
+        }
         // 유튜브 영상을 볼 때는 영상만 크게(f). 글자 칸에 커서가 있으면 글자가 되므로 창을 크게 한다.
         let video = self.os.is_browser(&w.exe)
             && self
@@ -2989,6 +3066,39 @@ impl Ctx<'_> {
             self.press_keys(&w, &[0x7A], 1)?;
         }
         ok("전체 화면으로 보냈어요.")
+    }
+
+    /// 방금 누른 유튜브 영상이 뜨기를 기다려 영상만 크게 한다. 커진 것을 화면으로 확인한다.
+    fn video_full(&mut self, w: &Win) -> Done {
+        let os = self.os;
+        let up = || {
+            omnibox_url(&os.address(w.id)?)?
+                .contains("/watch")
+                .then_some(())
+        };
+        if self.until(LOAD_MS, up)?.is_none() {
+            return fail("영상 화면이 뜨지 않아서 전체 화면을 하지 않았어요.");
+        }
+        let w = self.video()?;
+        let full = || os.fills_screen(w.id);
+        let before = full();
+        if before == Some(true) {
+            return ok("이미 전체 화면이에요.");
+        }
+        // 막 뜬 플레이어는 키를 안 받을 때가 있다: 안 커졌으면 다시 누른다.
+        for _ in 0..4 {
+            self.press_keys(&w, &[b'F' as u16], 1)?;
+            if before.is_none() {
+                return ok("전체 화면으로 보냈어요.");
+            }
+            if self
+                .until(2_000, || full().filter(|f| *f).map(|_| ()))?
+                .is_some()
+            {
+                return ok("전체 화면으로 했어요.");
+            }
+        }
+        fail("영상은 틀었지만 전체 화면이 되지 않았어요.")
     }
 
     // ── 창 ──
@@ -3058,27 +3168,94 @@ impl Ctx<'_> {
             .max(FIND_MS)
     }
 
+    /// 마우스 커서를 누를 자리로 눈에 보이게 옮긴다(자리를 모르면 그대로 둔다).
+    fn glide(&self, key: u64) -> Result<(), Stop> {
+        let os = self.os;
+        let (Some(to), Some(from)) = (os.spot(key), os.cursor_at()) else {
+            return Ok(());
+        };
+        let begin = os.now_ms();
+        let all = i64::try_from(GLIDE_MS).unwrap_or(1);
+        loop {
+            let t = i64::try_from(os.now_ms().saturating_sub(begin).min(GLIDE_MS)).unwrap_or(all);
+            // 천천히 떠나 천천히 닿는다.
+            let at = |a: i32, b: i32| {
+                let way = i64::from(b - a) * t * t * (3 * all - 2 * t) / (all * all * all);
+                a + i32::try_from(way).unwrap_or(0)
+            };
+            os.cursor_to(at(from.0, to.0), at(from.1, to.1));
+            if t >= all {
+                break;
+            }
+            self.pause(GLIDE_STEP_MS)?;
+        }
+        self.pause(GLIDE_REST_MS)
+    }
+
+    /// 커서를 옮긴 뒤 누른다.
+    fn press_shown(&self, key: u64) -> Result<Acted, Stop> {
+        self.glide(key)?;
+        Ok(self.os.press(key))
+    }
+
+    fn youtube(&self, w: &Win) -> bool {
+        self.os.is_browser(&w.exe)
+            && self
+                .os
+                .address(w.id)
+                .and_then(|a| omnibox_url(&a))
+                .and_then(|u| words::site_of_url(&u))
+                .is_some_and(|s| s.names[0] == "유튜브")
+    }
+
+    /// 앞에서 n개까지의 검색 결과(광고를 빼고, 유튜브 검색 화면에서는 영상만).
+    fn results(&self, w: &Win, links: &[Item], n: usize) -> Vec<usize> {
+        let videos = self
+            .os
+            .address(w.id)
+            .is_some_and(|a| a.contains("youtube.com/results"));
+        main_links(links)
+            .into_iter()
+            .filter(|i| {
+                self.os.link_info(links[*i].key).is_none_or(|(url, tags)| {
+                    !is_ad(&url, &tags) && (!videos || url.is_empty() || url.contains("/watch?"))
+                })
+            })
+            .take(n)
+            .collect()
+    }
+
     fn click(&mut self, s: &str) -> Done {
         let w = self.hands()?;
         let os = self.os;
         let mut faded = false;
-        let found = self.until(self.patience(), || {
+        // 이 일에서 옮겨 간 화면이면 다 뜬 뒤에 누른다.
+        let loading = self.loading_until != 0;
+        let mut seen_before = None;
+        let wait = self.patience() + if loading { SETTLE_MS } else { 0 };
+        let found = self.until(wait, || {
             faded = false;
             // 화면에 보이는 것을 먼저, 없으면 화면 밖에 있는 것.
             let all = dedupe(os.items(w.id));
             let (seen, hidden): (Vec<Item>, Vec<Item>) = all.into_iter().partition(|i| i.visible);
-            [seen, hidden].into_iter().find_map(|v| {
-                let names: Vec<&str> = v.iter().map(|i| i.name.as_str()).collect();
-                let mut hit: Vec<Item> = match words::pick_button(s, &names) {
-                    Pick::One(i) => vec![v[i].clone()],
-                    Pick::Many(m) => m.iter().map(|i| v[*i].clone()).collect(),
-                    Pick::None => return None,
-                };
-                // 말한 단추가 흐리게 있으면 비슷한 이름의 다른 단추를 대신 누르지 않는다.
-                hit.retain(|i| i.enabled);
-                faded |= hit.is_empty();
-                (!hit.is_empty()).then_some(hit)
-            })
+            [seen, hidden]
+                .into_iter()
+                .find_map(|v| {
+                    let names: Vec<&str> = v.iter().map(|i| i.name.as_str()).collect();
+                    let mut hit: Vec<Item> = match words::pick_button(s, &names) {
+                        Pick::One(i) => vec![v[i].clone()],
+                        Pick::Many(m) => m.iter().map(|i| v[*i].clone()).collect(),
+                        Pick::None => return None,
+                    };
+                    // 말한 단추가 흐리게 있으면 비슷한 이름의 다른 단추를 대신 누르지 않는다.
+                    hit.retain(|i| i.enabled);
+                    faded |= hit.is_empty();
+                    (!hit.is_empty()).then_some(hit)
+                })
+                .filter(|hit| {
+                    let names = hit.iter().map(|i| i.name.clone()).collect();
+                    !loading || settled(&mut seen_before, names, os.now_ms())
+                })
         })?;
         match found.as_deref() {
             None if faded => fail("그 버튼은 지금 흐리게 되어 있어서 누를 수 없어요."),
@@ -3105,7 +3282,16 @@ impl Ctx<'_> {
         }
         self.may_press(w, key, name)?;
         self.on(w)?;
+        let video = self.youtube(w)
+            && self
+                .os
+                .link_info(key)
+                .is_some_and(|(u, _)| u.contains("/watch?"));
+        self.glide(key)?;
+        // 커서가 가는 사이에 다른 창이 앞에 왔으면 누르지 않는다.
+        self.on(w)?;
         let r = self.os.press(key);
+        self.video_next = video;
         self.moved = Moved::Click;
         if r != Acted::Failed && !self.last {
             if self.changed(w, 1_500)? {
@@ -3156,11 +3342,17 @@ impl Ctx<'_> {
             return fail("몇 번째인지 고를 목록이 없어요.");
         }
         let os = self.os;
-        let key = self.until(self.patience(), || {
+        let loading = self.loading_until != 0;
+        let wait = if loading { LOAD_MS } else { self.patience() };
+        let mut seen_before = None;
+        let key = self.until(wait, || {
             let links = os.page_links(w.id);
-            main_links(&links)
-                .get(n - 1)
-                .map(|i| (links[*i].key, links[*i].name.clone()))
+            let found = self.results(&w, &links, n);
+            let pick = found.get(n - 1)?;
+            // 늦게 끼어드는 것이 있을 수 있다: 앞의 n개가 그대로일 때까지 기다린다.
+            let names = found.iter().map(|i| links[*i].name.clone()).collect();
+            (!loading || settled(&mut seen_before, names, os.now_ms()))
+                .then(|| (links[*pick].key, links[*pick].name.clone()))
         })?;
         match key {
             Some((k, name)) => self.press_item(&w, k, &name),

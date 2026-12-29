@@ -32,13 +32,13 @@ jobs:
       - name: 말로 조작 시험 만들기
         run: cd desktop && cargo test -p lb-net --test voice_live --no-run
       # 파이프로 넘기면 시험이 띄운 창이 남았을 때 끝나지 않는다. 파일에 적고 다음 단계에서 보인다.
-      - name: 대표 문장 10번
-        timeout-minutes: 11
-        run: cd desktop && cargo test -p lb-net --test voice_live voice_live_sentence -- --ignored --nocapture --test-threads=1 > "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 말로 조작
-        if: always()
         timeout-minutes: 12
-        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 --skip voice_live_sentence >> "$RUNNER_TEMP/voice.txt" 2>&1
+        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 --skip voice_live_sentence > "$RUNNER_TEMP/voice.txt" 2>&1
+      - name: 대표 문장 10번
+        if: always()
+        timeout-minutes: 11
+        run: cd desktop && cargo test -p lb-net --test voice_live voice_live_sentence -- --ignored --nocapture --test-threads=1 >> "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 결과
         if: always()
         run: |

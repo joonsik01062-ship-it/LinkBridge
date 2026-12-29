@@ -7,6 +7,9 @@ use crate::Rect;
 use std::cell::RefCell;
 use windows::core::{Interface, VARIANT};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
@@ -602,6 +605,72 @@ pub fn ui_page_tree(win: u64) -> Option<PageTree> {
 /// 마지막 목록의 하나를 누른다. 목록이 바뀐 뒤의 옛 번호는 거절한다.
 pub fn ui_press(key: u64) -> Acted {
     with(|u| u.press(key)).unwrap_or(Acted::Failed)
+}
+
+/// 마지막 목록의 하나가 화면에서 있는 자리(한가운데). 화면 밖에 있으면 보이게 넘긴 뒤의 자리.
+pub fn ui_spot(key: u64) -> Option<(i32, i32)> {
+    with(|u| {
+        if key >> 32 != u.gen {
+            return None;
+        }
+        let e = u.last.get(key as u32 as usize)?;
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출뿐이다.
+        unsafe {
+            let off = || e.CurrentIsOffscreen().is_ok_and(|b| b.as_bool());
+            if off() {
+                let scroll: windows::core::Result<IUIAutomationScrollItemPattern> =
+                    e.GetCurrentPatternAs(UIA_ScrollItemPatternId);
+                scroll.ok()?.ScrollIntoView().ok()?;
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                if off() {
+                    return None;
+                }
+            }
+            let r = e.CurrentBoundingRectangle().ok()?;
+            (r.right > r.left && r.bottom > r.top)
+                .then_some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+        }
+    })
+}
+
+/// 마지막 목록의 링크 하나: (가는 주소, 자신과 바깥 것들의 이름표).
+pub fn ui_link_info(key: u64) -> Option<(String, String)> {
+    with(|u| {
+        if key >> 32 != u.gen {
+            return None;
+        }
+        let e = u.last.get(key as u32 as usize)?.clone();
+        // SAFETY: 살아 있는 요소의 값을 읽는다.
+        let url = unsafe { e.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }
+            .and_then(|v| windows::core::BSTR::try_from(&v))
+            .map(|b| b.to_string())
+            .unwrap_or_default();
+        let tags: Vec<String> = u.up(&e)?.tags.into_iter().map(|t| t.0).collect();
+        Some((url, tags.join(" ")))
+    })
+}
+
+/// 창의 웹 페이지가 그 창이 있는 화면 전체를 덮었나(영상 전체 화면·F11).
+pub fn ui_fills_screen(win: u64) -> Option<bool> {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: 창 번호 값과, 크기를 적어 둔 지역 구조체의 주소만 넘긴다.
+    let ok = unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(hwnd(win), MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    };
+    let page = ui_page_rect(win)?;
+    let m = info.rcMonitor;
+    ok.as_bool().then_some(
+        page.left <= m.left
+            && page.top <= m.top
+            && page.right >= m.right
+            && page.bottom >= m.bottom,
+    )
 }
 
 /// 지금 글자를 받는 곳.

@@ -238,8 +238,9 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_marks, ui_page_links, ui_page_tree,
-    ui_place, ui_press, ui_report, ui_same, ui_tabs, ui_text, ui_toggled, FocusTry,
+    ui_fills_screen, ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_link_info,
+    ui_marks, ui_page_links, ui_page_tree, ui_place, ui_press, ui_report, ui_same, ui_spot,
+    ui_tabs, ui_text, ui_toggled, FocusTry,
 };
 
 #[cfg(not(windows))]
@@ -378,6 +379,18 @@ mod stub {
     }
     pub fn ui_press(_key: u64) -> Acted {
         Acted::Failed
+    }
+    /// 마지막 목록의 하나가 화면에서 있는 자리(안 보이면 보이게 넘긴 뒤).
+    pub fn ui_spot(_key: u64) -> Option<(i32, i32)> {
+        None
+    }
+    /// 마지막 목록의 링크: (가는 주소, 바깥 것들의 이름표).
+    pub fn ui_link_info(_key: u64) -> Option<(String, String)> {
+        None
+    }
+    /// 창의 웹 페이지가 화면 전체를 덮었나.
+    pub fn ui_fills_screen(_win: u64) -> Option<bool> {
+        None
     }
     pub fn ui_focus() -> UiFocus {
         UiFocus::Unknown
