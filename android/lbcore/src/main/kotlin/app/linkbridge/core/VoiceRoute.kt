@@ -39,7 +39,7 @@ object AegisReply {
 
 /** 부르는 이름 "이지스"와 자주 잘못 받아 적히는 꼴. */
 object VoiceName {
-    private val NAME = Regex("^\\s*(?:(?:야|아|어|음|저기|헤이|자|네)[\\s,.!]+)?(?:(?:에이|에|이)\\s*지\\s*[스쓰즈]|aegis|이\\s?g스)\\s*(야|아|님|씨)?(?=[\\s,.!?~]|$)([,.!?~]*)\\s*", RegexOption.IGNORE_CASE)
+    private val NAME = Regex("^\\s*(?:(?:야|아|어|음|저기|헤이|자|네)[\\s,.!]+)?(?:(?:에이|에|이)\\s*지\\s*[스쓰즈]|이\\s*(?:집[사스]|제\\s*스)|aegis|이\\s?g스)\\s*(야|아|님|씨)?(?=[\\s,.!?~]|$)([,.!?~]*)\\s*", RegexOption.IGNORE_CASE)
 
     /** [rest]=이름을 뗀 말(이름만 불렀으면 빈 글), [sure]="이지스야"나 쉼표처럼 부른 것이 틀림없다. */
     class Called(val rest: String, val sure: Boolean)
@@ -57,6 +57,8 @@ object VoiceRoute {
     /** 나눈 조각은 또박또박 시킨 말만 받는다. 사람 말투는 [VoiceSense]가 한마디 전체를 보고 읽는다. */
     private fun said(x: String, ctx: VoiceContext) = VoiceIntent.strict(listOf(x), ctx)
     private fun said(x: List<String>, ctx: VoiceContext) = VoiceIntent.strict(x, ctx)
+
+    private val GREETING = Regex("(?:안녕(?:하세요|하십니까)?|반가워(?:요)?|좋은 ?아침(?:이야|이에요)?|하이|헬로)(?: ?이지스(?:야)?)?[\\s.!?~]*")
 
     /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
     fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =
@@ -84,7 +86,9 @@ object VoiceRoute {
         val first = raw.firstOrNull() ?: return Heard(VoiceResult.Ignore(""), false)
         if (!called && !open) {
             val r = VoiceIntent.strict(raw, ctx)
-            return Heard(VoiceSense.sure(first, VoiceSense.song(first, r) ?: VoiceSense.read(first, r, ctx) ?: reason(first, r, ctx) ?: r), false)
+            val x = VoiceSense.sure(first, VoiceSense.song(first, r) ?: VoiceSense.read(first, r, ctx) ?: reason(first, r, ctx) ?: r)
+            // 인사만 한 말에는 이름이 없어도 대답한다(다른 잡담은 옆 사람 말에 끼어들지 않게 이름이 있어야 한다).
+            return Heard(x, false, first.takeIf { x !is VoiceResult.Do && GREETING.matches(it.trim()) })
         }
         if (names.first()?.rest?.isEmpty() == true) return Heard(VoiceResult.Ignore(first), true, onlyName = true)
         // 이름만 남는 후보도 자리를 지킨다: 둘째 후보가 첫 후보 행세를 하면 안 된다(끄기 같은 일은 첫 후보만 된다).

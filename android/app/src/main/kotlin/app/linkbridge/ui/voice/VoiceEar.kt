@@ -83,6 +83,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     override fun stop() {
         gen++
         main.removeCallbacksAndMessages(null)
+        // 말이 없어 끊길 때의 '띵'은 onEndOfSpeech 없이 난다: 인식기를 내릴 때에도 줄인다.
+        if (rec != null) hush.begin()
         hush.endSoon()
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
@@ -163,6 +165,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            // 부르는 이름을 미리 알려 준다("이 집사"로 받아 적던 것). 받는 인식기(안드로이드 13부터)만 쓴다.
+            .apply { if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("이지스", "이지스야")) }
     }
 }
 
@@ -194,7 +198,7 @@ internal class BeepHush(ctx: Context, private val main: Handler) {
         own.postDelayed(undo, MAX_MS)
     }
 
-    fun endSoon() { if (mine) { own.removeCallbacks(undo); own.postDelayed(undo, 300) } }
+    fun endSoon() { if (mine) { own.removeCallbacks(undo); own.postDelayed(undo, 600) } }
 
     fun end() {
         own.removeCallbacks(undo)
