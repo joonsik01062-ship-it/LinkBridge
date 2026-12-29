@@ -86,11 +86,26 @@ const hidden = [
     [['세모 모양 눌러 줘', 'play'], ['폴더 눌러', 'folder'], ['위쪽 톱니바퀴 눌러 줘', 'gear', 'top'], ['휴지통 눌러', 'trash'], ['좋아요 손 눌러 줘', 'thumb'], ['달력 눌러', 'calendar'], ['사람 눌러 줘', 'user'], ['종이비행기 눌러', '']]],
 ];
 
+const hidden2 = [
+  ['store', '#0f1720', '#e6e6e6', box(60, 100, 700, 420, '#223', '소개') + row(['user', 'cart', 'bell', 'menu'], 1040, 18, 58, 44) + row(['download', 'bookmark', 'share'], 60, 550, 72, 52) + b('heart', 300, 550, 52) + col(['question', 'gear'], 1214, 660, 62, 48),
+    [['쇼핑 카트 눌러 줘', 'cart'], ['작은 종 눌러', 'bell'], ['톱니 모양 아이콘 눌러 줘', 'gear'], ['삼선 눌러', 'menu'], ['좋아하는 하트 눌러 줘', 'heart'], ['책갈피 모양 눌러', 'bookmark'], ['내려받기 화살표 눌러 줘', 'download'], ['달력 눌러', '']]],
+  ['recorder', '#fff', '#222', row(['mic', 'pause', 'play', 'next'], 480, 620, 84, 60) + col(['folder', 'trash', 'share', 'pencil'], 1180, 120, 70, 46) + b('back', 20, 20, 44) + row(['search', 'more'], 1160, 20, 56, 40) + box(200, 140, 880, 420, '#eee', '녹음 목록'),
+    [['녹음 마이크 눌러 줘', 'mic'], ['재생 버튼 모양 눌러', 'play'], ['일시정지 눌러 줘', 'pause'], ['폴더 아이콘 눌러', 'folder'], ['연필 눌러 줘', 'pencil'], ['점점점 눌러', 'more'], ['왼쪽 위 화살표 눌러 줘', 'back', 'tl'], ['별 눌러', '']]],
+  ['album', '#242424', '#ddd', box(100, 100, 1000, 600, '#333', '큰 사진') + row(['back', 'heart', 'share', 'trash', 'download', 'printer', 'full'], 340, 724, 88, 50) + row(['camera', 'filter', 'close'], 1100, 20, 58, 42),
+    [['휴지통 모양 눌러 줘', 'trash'], ['카메라 모양 눌러', 'camera'], ['깔때기 눌러 줘', 'filter'], ['닫기 엑스 눌러', 'close'], ['프린터 모양 눌러 줘', 'printer'], ['전체화면 모양 눌러', 'full'], ['종이비행기 눌러', ''], ['자물쇠 모양 눌러 줘', '']]],
+  ['travel', '#eaf4fb', '#134', row(['home', 'pin', 'calendar', 'clock', 'star', 'user'], 340, 724, 110, 54) + row(['sun', 'bell'], 1150, 16, 56, 42) + b('search', 560, 80, 52) + col(['plus', 'minus'], 1190, 320, 60, 46) + box(160, 160, 960, 520, '#fff', '일정'),
+    [['집 눌러 줘', 'home'], ['위치 핀 눌러', 'pin'], ['달력 모양 눌러 줘', 'calendar'], ['별표 눌러', 'star'], ['아래쪽 사람 모양 눌러 줘', 'user', 'bottom'], ['해님 눌러', 'sun'], ['마이너스 눌러 줘', 'minus'], ['눈 모양 눌러', '']]],
+  ['inbox', '#fff', '#333', col(['pencil', 'mail', 'send', 'bookmark', 'folder'], 16, 90, 62, 44) + row(['refresh', 'filter', 'question', 'gear'], 1040, 14, 56, 40) + box(90, 90, 1100, 660, '#f6f6f6', '목록'),
+    [['새로고침 화살표 눌러 줘', 'refresh'], ['편지 눌러', 'mail'], ['보내기 비행기 눌러 줘', 'send'], ['물음표 모양 눌러', 'question'], ['설정 톱니바퀴 눌러 줘', 'gear'], ['필터 모양 눌러', 'filter'], ['휴지통 눌러', ''], ['하트 모양 눌러 줘', '']]],
+  ['player2', '#000', '#fff', box(140, 60, 1000, 560, '#1a1a1a', '') + row(['pause', 'next', 'speaker', 'mic'], 160, 650, 76, 50) + row(['eye', 'moon', 'gear', 'full'], 860, 650, 76, 50) + b('thumb', 620, 730, 48) + b('close', 1224, 12, 40),
+    [['소리 모양 눌러 줘', 'speaker'], ['초승달 모양 눌러', 'moon'], ['눈 그림 눌러 줘', 'eye'], ['좋아요 눌러', 'thumb'], ['톱니 눌러 줘', 'gear'], ['엑스 눌러', 'close'], ['돋보기 눌러 줘', ''], ['집 모양 눌러', '']]],
+];
+
 (async () => {
   const br = await chromium.launch({ channel: process.env.CHANNEL || undefined, executablePath: process.env.CHROME || undefined });
   const pg = await br.newPage({ viewport: { width: 1280, height: 800 } });
   const set = [];
-  for (const [part, list] of [['practice', practice], ['hidden', hidden]]) for (const [name, bg, fg, body, qs] of list) {
+  for (const [part, list] of [['practice', practice], ['hidden', hidden], ['hidden2', hidden2]]) for (const [name, bg, fg, body, qs] of list) {
     await pg.setContent(`<meta charset="utf-8"><style>body{margin:0;width:1280px;height:800px;overflow:hidden;background:${bg};color:${fg};font:18px sans-serif}div,button{position:absolute;box-sizing:border-box}div{padding:12px}button{display:flex;align-items:center;justify-content:center;background:rgba(128,128,128,.12);border:0;border-radius:8px;padding:0;color:${fg}}</style>${body.replace(/<button data-id="up".*?<\/button>/, '')}`);
     await pg.screenshot({ path: path.join(out, name + '.png') });
     const items = await pg.$$eval('button', bs => bs.map(e => { const r = e.getBoundingClientRect(); return { id: e.dataset.id, r: [r.left, r.top, r.right, r.bottom].map(Math.round) }; }));
@@ -100,5 +115,5 @@ const hidden = [
   await br.close();
   // 자바 쪽에서 읽기 쉬운 줄 모양: S 묶음 화면 / I 이름 x1 y1 x2 y2 / Q 말 답 자리
   fs.writeFileSync(path.join(out, 'set.tsv'), set.map(s => [`S\t${s.part}\t${s.name}`, ...s.items.map(i => `I\t${i.id}\t${i.r.join('\t')}`), ...s.qs.map(q => `Q\t${q.q}\t${q.a || '-'}\t${q.where || '-'}`)].join('\n')).join('\n') + '\n');
-  for (const p of ['practice', 'hidden']) console.log(p, set.filter(s => s.part === p).length, 'screens', set.filter(s => s.part === p).reduce((n, s) => n + s.qs.length, 0), 'questions');
+  for (const p of ['practice', 'hidden', 'hidden2']) console.log(p, set.filter(s => s.part === p).length, 'screens', set.filter(s => s.part === p).reduce((n, s) => n + s.qs.length, 0), 'questions');
 })();
