@@ -2838,9 +2838,8 @@ fn shop(items: &[(&str, &str)]) -> PageTree {
     let cards = items
         .iter()
         .map(|(name, price)| PageNode {
-            item: true,
             kids: vec![text(name, true), text(price, true)],
-            ..PageNode::default()
+            ..text("", false)
         })
         .collect();
     PageTree {

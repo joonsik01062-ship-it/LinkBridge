@@ -549,7 +549,6 @@ unsafe fn copy_tree(
             .take(300)
             .collect(),
         link: kind == UIA_HyperlinkControlTypeId,
-        item: kind == UIA_ListItemControlTypeId,
         kids: Vec::new(),
     };
     // 자식이 없으면 오류로 돌아온다.

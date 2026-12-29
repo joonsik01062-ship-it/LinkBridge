@@ -384,7 +384,8 @@ const SHOP: &str = "<!doctype html><meta charset=utf-8><title>LBSHOP</title>\
 <li><div><a href='#a'><img alt='LB전자 버즈3 프로 화이트' width=60 height=60></a></div>\
 <div><p><a href='#a'>LB전자 버즈3 프로 화이트</a></p><div><a href='#s'>블루투스</a> / 무게: 5g</div></div>\
 <div><ul><li><span>일반</span> <p><a href='#p'><strong>219,000</strong>원</a></p></li>\
-<li><span>해외</span> <p><a href='#p'><strong>199,000</strong>원</a></p></li></ul></div></li>\
+<li><span>해외</span> <p><a href='#p'><strong>199,000</strong>원</a></p></li>\
+<li><span>중고</span> <p><a href='#p'><strong>99,000</strong>원</a></p></li></ul></div></li>\
 <li><div><p><a href='#b'>LB전자 버즈3 프로 케이스</a></p></div><div><em>9,000</em>원</div></li>\
 <li><div><p><a href='#c'>LB전자 버즈3 프로 실버</a></p></div><div><span>배송비 3,000원</span> <em>205,000</em>원</div></li></ul>";
 
@@ -484,7 +485,7 @@ fn voice_live_price() {
     shut(&os, w.id);
     assert!(
         got.as_ref()
-            .is_some_and(|a| a.starts_with("가장 싼 것은 199,000원")),
+            .is_some_and(|a| a.starts_with("가장 싼 것은 199,000원") && a.contains("해외")),
         "지어낸 가게 화면에서 최저가를 못 골랐다: {got:?} {last:.3000}"
     );
 }

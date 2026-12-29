@@ -212,8 +212,6 @@ pub(crate) fn exe_of_id(id: &str) -> String {
 pub struct PageNode {
     pub name: String,
     pub link: bool,
-    /// 목록의 한 칸.
-    pub item: bool,
     pub kids: Vec<PageNode>,
 }
 

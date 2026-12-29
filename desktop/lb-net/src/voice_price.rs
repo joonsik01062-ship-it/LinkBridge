@@ -261,7 +261,13 @@ impl Want {
     }
 
     /// 한 칸의 이름들 가운데 말한 물건인 것. 말한 낱말이 다 든 이름 중 하나라도 다른 물건 말이 있으면 뺀다.
-    fn judge(&self, names: &[String], row: &str) -> Result<String, &'static str> {
+    fn judge(&self, names: &[String], row: &str, before: &str) -> Result<String, &'static str> {
+        let near = flat(before).text();
+        let said = self.all.text();
+        // "중고 보상" 같은 말이 아니라 값 바로 앞에 붙은 조건만 본다.
+        if TERMS.iter().any(|w| near.ends_with(w) && !said.contains(w)) {
+            return Err("중고·렌탈·약정 같은 다른 조건");
+        }
         let mut good = None;
         let mut first = None;
         for n in names {
@@ -467,8 +473,8 @@ fn titles(d: &Doc, el: usize, out: &mut Vec<String>) {
 }
 
 /// 값이 속한 상품 칸: 위로 올라가다 처음 상품 이름이 있는 마디. 여러 상품을 함께 묶은 마디(목록)면 `None`.
-fn card(d: &Doc, at: usize) -> Option<(usize, Option<usize>)> {
-    let (mut from, mut now, mut row) = (usize::MAX, at, None);
+fn card(d: &Doc, at: usize) -> Option<usize> {
+    let (mut from, mut now) = (usize::MAX, at);
     loop {
         let e = &d.els[now];
         if e.title {
@@ -479,10 +485,7 @@ fn card(d: &Doc, at: usize) -> Option<(usize, Option<usize>)> {
             if many || (others >= 1 && from != usize::MAX) {
                 return None;
             }
-            return Some((now, row));
-        }
-        if e.node.item {
-            row = Some(now);
+            return Some(now);
         }
         if now == 0 {
             return None;
@@ -544,11 +547,24 @@ pub(super) fn read(want: &Want, tree: &PageTree) -> Read {
         ..Read::default()
     };
     let mut cards: Vec<(usize, Found)> = Vec::new();
-    for (price, at, before, after) in prices {
-        if not_a_price(&before, &after) {
-            continue;
+    let real: Vec<_> = prices
+        .into_iter()
+        .filter(|p| !not_a_price(&p.2, &p.3))
+        .collect();
+    // 마디마다 그 아래 물건값 수: 값이 하나뿐인 가장 큰 마디가 그 값의 줄이다.
+    let mut under = vec![0usize; d.els.len()];
+    for p in &real {
+        let mut now = p.1;
+        loop {
+            under[now] += 1;
+            if now == 0 {
+                break;
+            }
+            now = d.els[now].parent;
         }
-        let Some((card, row)) = card(&d, at) else {
+    }
+    for (price, at, before, _) in real {
+        let Some(card) = card(&d, at) else {
             out.loose += 1;
             continue;
         };
@@ -558,10 +574,17 @@ pub(super) fn read(want: &Want, tree: &PageTree) -> Read {
             out.loose += 1;
             continue;
         };
-        let row = row
-            .filter(|r| *r != card)
-            .map_or_else(String::new, |r| joined(&d, r));
-        match want.judge(&names, &row) {
+        let mut top = at;
+        while top != card && d.els[top].parent != card && under[d.els[top].parent] == 1 {
+            top = d.els[top].parent;
+        }
+        let row = if top == card {
+            String::new()
+        } else {
+            joined(&d, top)
+        };
+        // 값 바로 앞의 말("중고")도 본다: 한 줄에 값이 둘이면 줄 글만으로는 안 보인다.
+        match want.judge(&names, &row, &before) {
             Err(why) => {
                 let title = first;
                 if names.iter().any(|n| want.near(n))

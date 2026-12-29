@@ -13,7 +13,6 @@ fn link(s: &str) -> PageNode {
         name: s.into(),
         link: true,
         kids: vec![text(s)],
-        ..PageNode::default()
     }
 }
 
@@ -25,10 +24,7 @@ fn group(kids: Vec<PageNode>) -> PageNode {
 }
 
 fn li(kids: Vec<PageNode>) -> PageNode {
-    PageNode {
-        item: true,
-        ..group(kids)
-    }
+    group(kids)
 }
 
 /// 다나와 목록의 상품 칸 하나: 사진 링크, 이름, 사양, (줄 이름, 값)들.
@@ -234,4 +230,25 @@ fn record_holds_only_near_things() {
     );
     let out = record("갤럭시 S25", &r, "x");
     assert!(out.contains("케이스") && !out.contains("홍길동"));
+}
+
+#[test]
+fn a_used_row_is_left_out_even_without_list_marks() {
+    let row = |words: &str, price: &str| group(vec![text(words), link(price)]);
+    let c = group(vec![
+        link("소니 WH-1000XM5 블랙"),
+        group(vec![
+            row("해외", "350,000원"),
+            row("중고", "200,000원"),
+            group(vec![
+                text("새것"),
+                link("399,000원"),
+                text("중고"),
+                link("210,000원"),
+            ]),
+        ]),
+    ]);
+    let r = run("소니 WH-1000XM5", vec![c]);
+    assert_eq!(r.found[0].price, 350_000);
+    assert_eq!(r.found[0].row, "해외");
 }
