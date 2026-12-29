@@ -49,7 +49,7 @@ class VoiceListenTest {
         on()
         val a = say("내일 뭐 하지")
         assertEquals(1, a.size); assertNotNull(a.one<Act.Listen>()); assertEquals("", v.last)
-        val b = say("화면 꺼"); assertNotNull(b.one<Act.Clear>()) // 앞의 결과를 지운다
+        val b = say("소리 이백으로"); assertNotNull(b.one<Act.Clear>()) // 앞의 결과를 지운다
         assertTrue(b.one<Act.Show>()!!.tips.isNotEmpty()); assertNull(b.one<Act.Run>()); assertNotNull(b.one<Act.Listen>())
     }
 

@@ -8,7 +8,6 @@ import app.linkbridge.core.VoiceWords.V
  */
 object VoicePoint {
     const val ASK = "무엇을 할까요? “눌러 줘”, “닫아 줘”처럼 말씀해 주세요."
-    const val COLOR = "색으로는 아직 못 찾아요. 글자로 말씀해 주세요."
     const val NO_COUNT = "앞에서 몇 번째를 눌렀는지 몰라요. “두 번째 거 눌러”처럼 말씀해 주세요."
     const val NO_OPENED = "방금 연 것이 무엇인지 몰라서 안 했어요. “탭 닫아”나 “창 닫아”라고 말해 주세요."
     const val NOT_TYPING = "글 쓰기는 두 번 쓰일 수 있어 되풀이하지 않아요. 쓸 말을 다시 말해 주세요."
@@ -18,16 +17,12 @@ object VoicePoint {
     private val HERE = Regex("(?:$THIS)(?:을|를|에|에다)?(?:좀|한번)?")
     private val TWICE = Regex("(?:$THIS)(?:을|를|에|에다)?(?:좀)?(?:두번|더블|연속|따닥|두번연속)(?:으로)?")
     private val RIGHT = Regex("(?:$THIS)(?:을|를|에|에다|에서)?(?:좀)?(?:마우스)?오른쪽(?:버튼)?(?:으로|을|를)?")
-    private val COLORED = Regex("(?:빨간|빨강|파란|파랑|노란|노랑|초록|연두|녹|검은|검정|하얀|하양|흰|회|주황|보라|분홍|핑크|남|갈|하늘)색?(?:으로된|으로)?(?:버튼|단추|글씨|글자|아이콘|링크|네모|동그라미|점|거|것)(?:을|를)?(?:좀|한번)?(?:눌러|누르|클릭|터치)")
 
     /** 이름 없이 가리킨 자리 누르기. [b]=할 일 앞의 말. */
     internal fun press(b: String, v: V, click: Boolean): VoiceStep? {
         val x = if (click && b.endsWith("클릭")) b.removeSuffix("클릭") else if (v == V.PRESS || v == V.OPEN) b else return null
         return when { HERE.matches(x) -> VoiceStep(VoiceOp.MOUSE, "left"); TWICE.matches(x) -> VoiceStep(VoiceOp.MOUSE, "double"); RIGHT.matches(x) -> VoiceStep(VoiceOp.MOUSE, "right"); else -> null }
     }
-
-    /** 색으로 가리킨 단추. */
-    internal fun colored(q: String) = COLORED.containsMatchIn(q)
 
     private const val ORD = "(첫|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[0-9]{1,2})번째"
     private val NUMS = listOf("첫", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열")

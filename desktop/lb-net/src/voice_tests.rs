@@ -1101,11 +1101,9 @@ fn handler_takes_only_voice_run_and_is_direct_only() {
 /// 폰과 함께 쓰는 예시(`core/tests/vectors/voice_messages.json`)를 똑같이 받고 똑같이 거절한다.
 #[test]
 fn shared_examples_are_read_the_same_as_on_the_phone() {
-    // `_next`는 폰이 아직 모르는 새 op.
-    let files = [
-        include_str!("../../../core/tests/vectors/voice_messages.json"),
-        include_str!("../../../core/tests/vectors/voice_messages_next.json"),
-    ];
+    let files = [include_str!(
+        "../../../core/tests/vectors/voice_messages.json"
+    )];
     let v = files.map(|f| serde_json::from_str::<Value>(f).unwrap());
     let ok = |body: &str| {
         body.len() <= MAX_BODY && serde_json::from_str(body).is_ok_and(|b: Value| parse(&b).is_ok())

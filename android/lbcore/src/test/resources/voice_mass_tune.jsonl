@@ -694,7 +694,7 @@
 {"say": "저기 음 안드로이드 스튜디오 좀 띄워 줘", "want": [[{"op": "open", "s": ["안드로이드 스튜디오"]}]], "op": "open", "tpl": "open.16", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1017}
 {"say": "그럼 다른 창으로 바꿔 줘", "want": [[{"op": "win_next"}]], "op": "win_next", "tpl": "win_next.8", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1018}
 {"say": "새 탭 켜고 구글 열고 콜드플레이 프로필 찾아 줄래", "want": [[{"op": "tab_new"}, {"op": "open", "s": ["구글"]}, {"op": "search", "s": ["콜드플레이 프로필"]}], [{"op": "tab_new"}, {"op": "search_on", "s": ["구글\n콜드플레이 프로필"]}], [{"op": "open", "s": ["구글"]}, {"op": "search", "s": ["콜드플레이 프로필"]}], [{"op": "search_on", "s": ["구글\n콜드플레이 프로필"]}]], "op": "chain", "tpl": "chain.32", "split": "tune", "group": "chain3", "heavy": false, "mis": false, "id": 1019}
-{"say": "창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1020}
+{"say": "창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1020}
 {"say": "크롬으로 넘어가 주세요", "want": [[{"op": "win_go", "s": ["크롬"]}], [{"op": "open", "s": ["크롬"]}]], "op": "win_go", "tpl": "win_go.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1021}
 {"say": "인터넷에서 런던 날씨 찾아", "want": [[{"op": "search", "s": ["런던 날씨"]}], [{"op": "search_on", "s": ["구글\n런던 날씨"]}], [{"op": "open", "s": ["인터넷"]}, {"op": "search", "s": ["런던 날씨"]}]], "op": "search", "tpl": "search.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 1022}
 {"say": "이번 주말에 비 온대", "want": [[]], "op": "talk", "tpl": "talk.78", "split": "tune", "group": "talk", "heavy": false, "mis": false, "id": 1025}
@@ -2479,7 +2479,7 @@
 {"say": "이거 복사 해 줄래", "want": [[{"op": "edit", "s": ["copy"]}]], "op": "edit", "tpl": "edit.0", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "보고서.docx - Word WINWORD.EXE", "id": 3600}
 {"say": "파이어폭스 탭 다 닫고 발로란트 실행 해 주세요", "want": [[{"op": "tab_close_all"}, {"op": "open", "s": ["발로란트"]}], [{"op": "win_go", "s": ["파이어폭스"]}, {"op": "tab_close_all"}, {"op": "open", "s": ["발로란트"]}]], "op": "chain", "tpl": "chain.118", "split": "tune", "group": "chain2", "heavy": true, "mis": false, "id": 3601}
 {"say": "한글 창 좀 닫고 미리캔버스로 들어가 줘", "want": [[{"op": "win_close", "s": ["한글"]}, {"op": "open", "s": ["미리캔버스"]}]], "op": "chain", "tpl": "chain.54", "split": "tune", "group": "chain2", "heavy": true, "mis": false, "id": 3602}
-{"say": "이 창 두 번째 모니터로 보내 주라", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 3603}
+{"say": "이 창 두 번째 모니터로 보내 주라", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 3603}
 {"say": "빅뱅 신곡 틀어 봐", "want": [[{"op": "search_on", "s": ["유튜브\n빅뱅 신곡"]}, {"op": "click_n", "n": 1}], [{"op": "search_on", "s": ["유튜브 뮤직\n빅뱅 신곡"]}, {"op": "click_n", "n": 1}]], "op": "search_on", "tpl": "search_on.24", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 3604}
 {"say": "글 끝까지 내려 줘", "want": [[{"op": "scroll", "s": ["bottom"]}]], "op": "scroll", "tpl": "scroll.13", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "네이버 - Chrome chrome.exe", "id": 3605}
 {"say": "거기 두 번 연속 누른 다음에 복사", "want": [[{"op": "mouse", "s": ["double"]}, {"op": "edit", "s": ["copy"]}]], "op": "chain", "tpl": "chain.134", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 3606}
@@ -3469,7 +3469,7 @@
 {"say": "소리 꺼줘", "want": [[{"op": "vol", "s": ["mute"]}]], "op": "vol", "tpl": "vol.22", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4982}
 {"say": "현재 창 닫아줘", "want": [[{"op": "win_close"}]], "op": "win_close", "tpl": "win_close.13", "split": "tune", "group": "single", "heavy": true, "mis": false, "id": 4983}
 {"say": "축구경기 결과에 대해 찾아", "want": [[{"op": "search", "s": ["축구 경기 결과"]}], [{"op": "search_on", "s": ["구글\n축구 경기 결과"]}]], "op": "search", "tpl": "search.11", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4985}
-{"say": "이 창 두 번째 모니터로 보내 줘요", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4986}
+{"say": "이 창 두 번째 모니터로 보내 줘요", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4986}
 {"say": "계산기 좀 내려줘", "want": [[{"op": "win_min", "s": ["계산기"]}]], "op": "win_min", "tpl": "win_min.3", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4988}
 {"say": "소리 더 키워줘", "want": [[{"op": "vol", "s": ["up"], "n": "*"}]], "op": "vol", "tpl": "vol.11", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 4989}
 {"say": "네이버 들어가서 콩나물국 맛있게 하는 법 검색 좀 해 줘", "want": [[{"op": "open", "s": ["네이버"]}, {"op": "search", "s": ["콩나물국 맛있게 하는 법"]}], [{"op": "search_on", "s": ["네이버\n콩나물국 맛있게 하는 법"]}]], "op": "chain", "tpl": "chain.1", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 4990}
@@ -3957,7 +3957,7 @@
 {"say": "취소한 거 다시 되돌려주세요", "want": [[{"op": "edit", "s": ["redo"]}]], "op": "edit", "tpl": "edit.14", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "보고서.docx - Word WINWORD.EXE", "id": 5635}
 {"say": "영상 좀 일시 정지한 다음에 음량 이십 올려줘", "want": [[{"op": "media", "s": ["pause"]}, {"op": "vol", "s": ["up"], "n": 20}], [{"op": "media", "s": ["playpause"]}, {"op": "vol", "s": ["up"], "n": 20}], [{"op": "media", "s": ["stop"]}, {"op": "vol", "s": ["up"], "n": 20}]], "op": "chain", "tpl": "chain.63", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "front": "아이유 - 밤편지 - YouTube - Chrome chrome.exe", "id": 5636}
 {"say": "원노트 좀 띄워라", "want": [[{"op": "open", "s": ["원노트"]}]], "op": "open", "tpl": "open.16", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 5637}
-{"say": "음 창 두 번째 모니터로 보내 주세요", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 5641}
+{"say": "음 창 두 번째 모니터로 보내 주세요", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 5641}
 {"say": "웹툰 탭으로 바꾸고 페이지 내려", "want": [[{"op": "tab_go", "s": ["웹툰", "네이버 웹툰", "카카오웹툰", "웹툰 탭", "네이버 웹툰 탭", "카카오웹툰 탭"]}, {"op": "scroll", "s": ["down"], "n": "*"}]], "op": "chain", "tpl": "chain.92", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 5642}
 {"say": "엄마 생신 선물 입력해봐", "want": [[{"op": "type", "s": ["엄마 생신 선물"]}]], "op": "type", "tpl": "type.4", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 5643}
 {"say": "곰플레이어를 열고 이 창 오른쪽 절반에 놔줘", "want": [[{"op": "open", "s": ["곰플레이어"]}, {"op": "win_right"}]], "op": "chain", "tpl": "chain.107", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 5645}
@@ -5100,7 +5100,7 @@
 {"say": "유튜브 띄워서 뉴스 생방송 검색", "want": [[{"op": "open", "s": ["유튜브"]}, {"op": "search", "s": ["뉴스 생방송"]}], [{"op": "search_on", "s": ["유튜브\n뉴스 생방송"]}]], "op": "chain", "tpl": "chain.17", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 7212}
 {"say": "티스토리 탭으로 좀 가 줘", "want": [[{"op": "tab_go", "s": ["티스토리", "티스토리 탭"]}]], "op": "tab_go", "tpl": "tab_go.0", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7213}
 {"say": "웨일 켜서 다음 들어가서 대한민국 인구 검색해줘", "want": [[{"op": "open", "s": ["웨일"]}, {"op": "open", "s": ["다음"]}, {"op": "search", "s": ["대한민국 인구"]}], [{"op": "open", "s": ["웨일"]}, {"op": "search_on", "s": ["다음\n대한민국 인구"]}]], "op": "chain", "tpl": "chain.26", "split": "tune", "group": "chain3", "heavy": false, "mis": false, "id": 7214}
-{"say": "창 두 번째 모니터로 보내기", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7215}
+{"say": "창 두 번째 모니터로 보내기", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7215}
 {"say": "웨일 창을 닫고 피씨 종료", "want": [[{"op": "win_close", "s": ["웨일"]}, {"op": "shutdown"}]], "op": "chain", "tpl": "chain.120", "split": "tune", "group": "chain2", "heavy": true, "mis": false, "id": 7218}
 {"say": "밝기 좀낮추자", "want": [[{"op": "bright", "s": ["down"], "n": "*"}]], "op": "bright", "tpl": "bright.2", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7220}
 {"say": "위키백과 열고 세븐틴 검색해 주세요", "want": [[{"op": "search_on", "s": ["위키백과\n세븐틴"]}], [{"op": "open", "s": ["위키백과"]}, {"op": "search", "s": ["세븐틴"]}]], "op": "search_on", "tpl": "search_on.12", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7221}
@@ -5639,7 +5639,7 @@
 {"say": "케이티엑스 예매 검색 결과 보여줘", "want": [[{"op": "search", "s": ["케이티엑스 예매"]}], [{"op": "search_on", "s": ["구글\n케이티엑스 예매"]}]], "op": "search", "tpl": "search.12", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7969}
 {"say": "멜론 켜고 음량 십 올려", "want": [[{"op": "open", "s": ["멜론"]}, {"op": "vol", "s": ["up"], "n": 10}]], "op": "chain", "tpl": "chain.19", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 7970}
 {"say": "5칸 아래로 내려 줘", "want": [[{"op": "scroll", "s": ["down"], "n": 5}]], "op": "scroll", "tpl": "scroll.17", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "네이버 - Chrome chrome.exe", "id": 7971}
-{"say": "창 두 번째 모니터로 보내 줘요", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7973}
+{"say": "창 두 번째 모니터로 보내 줘요", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7973}
 {"say": "민수 나 배고파", "want": [[]], "op": "talk", "tpl": "talk.21", "split": "tune", "group": "talk", "heavy": false, "mis": false, "id": 7974}
 {"say": "음 보고 있는 탭 닫아줘", "want": [[{"op": "tab_close"}]], "op": "tab_close", "tpl": "tab_close.4", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 7975}
 {"say": "유튜브 켜서 크러쉬 뮤직비디오 좀 찾아줘", "want": [[{"op": "open", "s": ["유튜브"]}, {"op": "search", "s": ["크러쉬 뮤직비디오"]}], [{"op": "search_on", "s": ["유튜브\n크러쉬 뮤직비디오"]}]], "op": "chain", "tpl": "chain.13", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 7979}
@@ -8343,7 +8343,7 @@
 {"say": "사랑해라고 입력해", "want": [[{"op": "type", "s": ["사랑해"]}]], "op": "type", "tpl": "type.2", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 11862}
 {"say": "아래쪽 화살표 두번 눌러줘", "want": [[{"op": "key", "s": ["down"], "n": 2}]], "op": "key", "tpl": "key.17", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 11863}
 {"say": "팟플레이어창 좀 닫아 주이소", "want": [[{"op": "win_close", "s": ["팟플레이어"]}]], "op": "win_close", "tpl": "win_close.5", "split": "tune", "group": "single", "heavy": true, "mis": false, "id": 11865}
-{"say": "이 창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 11866}
+{"say": "이 창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 11866}
 {"say": "음 퇴근할 때 소리를 꺼야겠다", "want": [[]], "op": "talk", "tpl": "talk.4", "split": "tune", "group": "talk", "heavy": false, "mis": false, "id": 11870}
 {"say": "이전 영상 좀 틀어줘", "want": [[{"op": "media", "s": ["prev"]}]], "op": "media", "tpl": "media.17", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "아이유 - 밤편지 - YouTube - Chrome chrome.exe", "id": 11873}
 {"say": "전 페이지로돌아가 봐", "want": [[{"op": "back"}]], "op": "back", "tpl": "back.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 11874}
@@ -9190,7 +9190,7 @@
 {"say": "유튜브 봄날 틀어 줘", "want": [[{"op": "search_on", "s": ["유튜브\n봄날"]}, {"op": "click_n", "n": 1}], [{"op": "open", "s": ["유튜브"]}, {"op": "search", "s": ["봄날"]}, {"op": "click_n", "n": 1}]], "op": "search_on", "tpl": "search_on.21", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 13094}
 {"say": "고맙습니다라고 적자", "want": [[{"op": "type", "s": ["고맙습니다"]}]], "op": "type", "tpl": "type.1", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 13095}
 {"say": "뉴스를 클릭하고 나서 스크롤 3칸 내려 줘", "want": [[{"op": "click", "s": ["뉴스", "뉴스 버튼"]}, {"op": "scroll", "s": ["down"], "n": 3}]], "op": "chain", "tpl": "chain.151", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 13098}
-{"say": "창 두번째 모니터로 보내", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 13099}
+{"say": "창 두번째 모니터로 보내", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 13099}
 {"say": "이페이지 프린트 좀 해", "want": [[{"op": "edit", "s": ["print"]}]], "op": "edit", "tpl": "edit.22", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "보고서.docx - Word WINWORD.EXE", "id": 13101}
 {"say": "앞으로가죠", "want": [[{"op": "forward"}]], "op": "forward", "tpl": "forward.0", "split": "tune", "group": "single", "heavy": false, "mis": true, "front": "네이버 - Chrome chrome.exe", "id": 13102}
 {"say": "마지막에 닫은 탭 켜 줄래", "want": [[{"op": "tab_reopen"}]], "op": "tab_reopen", "tpl": "tab_reopen.5", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 13103}
@@ -13554,7 +13554,7 @@
 {"say": "어 지메일 켜고 쿠팡 들어가고 구글 번역 열어 줘", "want": [[{"op": "open", "s": ["지메일"]}, {"op": "open", "s": ["쿠팡"]}, {"op": "open", "s": ["구글 번역", "구글 번역기"]}]], "op": "chain", "tpl": "chain.163", "split": "tune", "group": "chain3", "heavy": false, "mis": false, "id": 19331}
 {"say": "슬랙 창 최소화", "want": [[{"op": "win_min", "s": ["슬랙"]}]], "op": "win_min", "tpl": "win_min.4", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 19332}
 {"say": "마우스 더블크릭하고 복사 해", "want": [[{"op": "mouse", "s": ["double"]}, {"op": "edit", "s": ["copy"]}]], "op": "chain", "tpl": "chain.152", "split": "tune", "group": "chain2", "heavy": false, "mis": true, "id": 19333}
-{"say": "창 두 번째 모니터로 보내", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 19335}
+{"say": "창 두 번째 모니터로 보내", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 19335}
 {"say": "페이지 좀 내려줘", "want": [[{"op": "scroll", "s": ["down"], "n": "*"}]], "op": "scroll", "tpl": "scroll.2", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "네이버 - Chrome chrome.exe", "id": 19336}
 {"say": "스튜디오에서 아빠였습니다", "want": [[]], "op": "talk", "tpl": "talk.45", "split": "tune", "group": "talk", "heavy": false, "mis": false, "id": 19337}
 {"say": "다섯번째 영상 틀고 볼륨 반으로 줄여 줘", "want": [[{"op": "click_n", "n": 5}, {"op": "vol", "s": ["set"], "n": 50}]], "op": "chain", "tpl": "chain.137", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 19338}
@@ -14579,7 +14579,7 @@
 {"say": "그 노트북 전원 종료", "want": [[{"op": "shutdown"}]], "op": "shutdown", "tpl": "shutdown.8", "split": "tune", "group": "single", "heavy": true, "mis": false, "id": 20834}
 {"say": "올리브영 검색창에 향수 검색해줘", "want": [[{"op": "search_on", "s": ["올리브영\n향수"]}], [{"op": "open", "s": ["올리브영"]}, {"op": "search", "s": ["향수"]}]], "op": "search_on", "tpl": "search_on.13", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20836}
 {"say": "바탕 화면으로 나가 줘유", "want": [[{"op": "desktop"}]], "op": "desktop", "tpl": "desktop.7", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20837}
-{"say": "창 두 번째 모니터로 보내 줘", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20838}
+{"say": "창 두 번째 모니터로 보내 줘", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20838}
 {"say": "아 그리고 바탕 화면 보여 줘", "want": [[{"op": "desktop"}]], "op": "desktop", "tpl": "desktop.0", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20839}
 {"say": "있잖아 열려 있는 프로그램 다 닫아 주세요", "want": [[{"op": "win_close_all"}], [{"op": "CANNOT"}]], "op": "win_close_all", "tpl": "win_close_all.5", "split": "tune", "group": "single", "heavy": true, "mis": false, "id": 20841}
 {"say": "gmarket.co.kr 접속해줘", "want": [[{"op": "url", "s": ["https://gmarket.co.kr", "https://www.gmarket.co.kr", "http://gmarket.co.kr", "http://www.gmarket.co.kr"]}]], "op": "url", "tpl": "url.3", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 20843}
@@ -15595,7 +15595,7 @@
 {"say": "다섯 번째 결과 들어간 다음에 전체 화면 해 주세요", "want": [[{"op": "click_n", "n": 5}, {"op": "fullscreen"}]], "op": "chain", "tpl": "chain.154", "split": "tune", "group": "chain2", "heavy": false, "mis": false, "id": 22285}
 {"say": "다 했으니까 컴퓨터 꺼줘", "want": [[{"op": "shutdown"}]], "op": "shutdown", "tpl": "shutdown.9", "split": "tune", "group": "single", "heavy": true, "mis": false, "id": 22286}
 {"say": "동영상 폴더로 들어가줘", "want": [[{"op": "open", "s": ["동영상", "동영상 폴더", "비디오 폴더", "비디오"]}]], "op": "open", "tpl": "open.25", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22287}
-{"say": "저기 창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22288}
+{"say": "저기 창 두 번째 모니터로 보내줘", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22288}
 {"say": "줌 실행 해 줘", "want": [[{"op": "open", "s": ["줌"]}]], "op": "open", "tpl": "open.17", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22289}
 {"say": "네이버지도에서 종로 시청 찾아", "want": [[{"op": "search_on", "s": ["네이버 지도\n종로 시청", "네이버지도\n종로 시청"]}], [{"op": "open", "s": ["네이버 지도", "네이버지도"]}, {"op": "search", "s": ["종로 시청"]}]], "op": "search_on", "tpl": "search_on.14", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22290}
 {"say": "이 창 오른쪽 절반에 놔 줘", "want": [[{"op": "win_right"}]], "op": "win_right", "tpl": "win_right.9", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22292}
@@ -16046,7 +16046,7 @@
 {"say": "글 끝까지 내려봐라", "want": [[{"op": "scroll", "s": ["bottom"]}]], "op": "scroll", "tpl": "scroll.13", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "네이버 - Chrome chrome.exe", "id": 22926}
 {"say": "삼촌이 노트북 끄라던데", "want": [[]], "op": "talk", "tpl": "talk.13", "split": "tune", "group": "talk", "heavy": false, "mis": false, "id": 22927}
 {"say": "전원 설정 좀 열어주세요", "want": [[{"op": "open", "s": ["배터리", "배터리 설정", "전원 설정", "전원"]}]], "op": "open", "tpl": "open.27", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22928}
-{"say": "이 창 두 번째 모니터로 보내 줘", "want": [[{"op": "win_other_mon"}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22930}
+{"say": "이 창 두 번째 모니터로 보내 줘", "want": [[{"op": "win_other_mon"}], [{"op": "win_mon", "n": 2}]], "op": "win_other_mon", "tpl": "win_other_mon.6", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22930}
 {"say": "자막 보여줘", "want": [[{"op": "caption", "s": ["on"]}]], "op": "caption", "tpl": "caption.2", "split": "tune", "group": "single", "heavy": false, "mis": false, "front": "아이유 - 밤편지 - YouTube - Chrome chrome.exe", "id": 22931}
 {"say": "지금까지 한 거 좀 저장한 다음에 엑셀 창을 닫아 줘", "want": [[{"op": "edit", "s": ["save"]}, {"op": "win_close", "s": ["엑셀"]}]], "op": "chain", "tpl": "chain.57", "split": "tune", "group": "chain2", "heavy": true, "mis": false, "id": 22932}
 {"say": "노트북에서 팀즈 좀 켜 봐", "want": [[{"op": "open", "s": ["팀즈"]}]], "op": "open", "tpl": "open.30", "split": "tune", "group": "single", "heavy": false, "mis": false, "id": 22935}

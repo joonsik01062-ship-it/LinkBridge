@@ -70,9 +70,14 @@ class VoiceListen(
     private var prevAt = 0L
     /** "무엇을 할까요?"라고 물은 뒤 할 일만 말해도 되는 때까지. */
     private var askUntil = 0L
+    /** 노트북 화면의 번호를 말해도 되는 때까지. */
+    private var numbersUntil = 0L
+    /** 보낸 일의 단계들(안 된 단계가 무엇이었는지 보려고). */
+    private var steps: List<VoiceStep> = emptyList()
 
     /** 지금 상태를 얹은 해석 도움말. */
-    fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil)
+    fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil,
+        numbers = now < numbersUntil, power = now < powerUntil || running != null && running == heavyId)
 
     fun turnOn(now: Long): List<Act> {
         if (on) return emptyList()
@@ -83,7 +88,7 @@ class VoiceListen(
     /** 끈다. 이미 노트북에 보낸 일은 그대로 끝난다. */
     fun turnOff(why: String = "말로 조작을 껐어요"): List<Act> {
         if (!on) return emptyList()
-        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList(); prev = emptyList(); noAgain = null; askUntil = 0
+        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList(); prev = emptyList(); noAgain = null; askUntil = 0; numbersUntil = 0; steps = emptyList()
         return listOf(Act.StopMic, Act.Off(why))
     }
 
@@ -150,7 +155,9 @@ class VoiceListen(
         val typed = r.steps.any { it.op == VoiceOp.TYPE }
         again = if (heavy || typed) emptyList() else r.steps
         noAgain = if (heavy) VoicePoint.NOT_HEAVY else if (typed) VoicePoint.NOT_TYPING else null
-        prev = r.steps.filter { it.op != VoiceOp.TYPE }; prevAt = now; askUntil = 0
+        prev = r.steps.filter { it.op != VoiceOp.TYPE && it.op != VoiceOp.TRANSLATE }; prevAt = now; askUntil = 0
+        for (s in r.steps) if (s.op in VoiceMore.NUMBERS) numbersUntil = if (s.s == "hide") 0 else now + MEMORY_MS else if (s.op in ELSEWHERE) numbersUntil = 0
+        steps = prev
         return listOf(Act.Run(id, r.steps, r.labels), Act.Show(r.labels.joinToString(" → ")))
     }
 
@@ -191,8 +198,13 @@ class VoiceListen(
         if (s.choices.isNotEmpty()) choices = s.choices
         sentAt = now // 소식이 오는 동안은 기다린다
         val out = ArrayList<Act>()
-        if (s.st.terminal || s.msg != null) out += Act.Show(VoiceMessages.stateText(s), s.choices)
+        val at = steps.getOrNull(s.i)?.op
+        val lost = s.st == VoiceMessages.St.FAIL && s.choices.isEmpty() && at in LOOKS
+        if (s.st.terminal || s.msg != null) out += Act.Show(VoiceMessages.stateText(s), if (lost) listOf(VoiceMore.SHOW_NUMBERS) else s.choices)
         if (s.st.terminal) {
+            // 안 눌러진 번호·옆·색 뒤에는 노트북이 번호를 새로 붙인다. 바로 눌렀으면 번호는 없다.
+            if (s.st == VoiceMessages.St.FAIL && (at == VoiceOp.MARK || at in VoiceMore.NUMBERS && s.choices.isNotEmpty())) numbersUntil = now + MEMORY_MS
+            else if (steps.lastOrNull { it.op in VoiceMore.NUMBERS }.let { it != null && it.op != VoiceOp.MARKS }) numbersUntil = 0
             running = null
             if (s.id == heavyId) { if (s.st == VoiceMessages.St.DONE) powerUntil = now + POWER_MS else heavyId = null }
             out += next(s.st == VoiceMessages.St.DONE, now)
@@ -241,6 +253,10 @@ class VoiceListen(
 
     companion object {
         private val POWER = setOf(VoiceOp.SHUTDOWN, VoiceOp.RESTART, VoiceOp.SLEEP)
+        /** 이름·색·순서로 찾아 누르는 일: 못 찾으면 번호를 권한다. */
+        private val LOOKS = setOf(VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR)
+        /** 다른 화면으로 가는 일: 앞의 번호는 더 쓰지 않는다. */
+        private val ELSEWHERE = setOf(VoiceOp.OPEN, VoiceOp.URL, VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TAB_NEW, VoiceOp.TAB_CLOSE, VoiceOp.TAB_REOPEN, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.TAB_LAST, VoiceOp.TAB_N, VoiceOp.TAB_GO, VoiceOp.WIN_GO, VoiceOp.WIN_CLOSE, VoiceOp.WIN_NEXT, VoiceOp.WIN_NEW, VoiceOp.WIN_PRIVATE, VoiceOp.DESKTOP)
         const val START = "끄려면 “말로 조작 꺼”"
         const val LOST = "노트북과 연결이 끊겼어요. 다시 연결한 뒤 말해 주세요."
         const val NO_REPLY = "노트북이 답이 없어요. 연결을 확인한 뒤 다시 말해 주세요."

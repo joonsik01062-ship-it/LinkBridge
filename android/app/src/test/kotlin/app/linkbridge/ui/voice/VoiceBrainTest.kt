@@ -98,7 +98,7 @@ class VoiceBrainTest {
 
     @Test fun `못 알아들으면 앞의 결과 줄을 지운다`() {
         b.turnOn(); ear.hear("소리 줄여"); reply(0, St.DONE); assertEquals(1, ui.rows.size)
-        ear.hear("화면 꺼"); assertTrue(ui.rows.isEmpty()); assertTrue(ui.tips.isNotEmpty())
+        ear.hear("소리 이백으로"); assertTrue(ui.rows.isEmpty()); assertTrue(ui.tips.isNotEmpty())
         ear.hear("소리 줄여"); now += 61_000; b.tick(); assertEquals(Mark.FAIL, ui.rows.single().mark); assertEquals(VoiceListen.NO_REPLY, ui.note)
     }
 

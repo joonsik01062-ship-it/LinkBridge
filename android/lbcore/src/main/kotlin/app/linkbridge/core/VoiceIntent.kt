@@ -28,6 +28,10 @@ data class VoiceContext(
     val noAgain: String? = null,
     /** 방금 "무엇을 할까요?"라고 물었다. */
     val asked: Boolean = false,
+    /** 노트북 화면에 번호표가 떠 있을 만하다: "7번"은 그 번호다. */
+    val numbers: Boolean = false,
+    /** 10초 뒤 끄기가 걸려 있다: "종료 예약 취소"도 그것을 멈추는 말이다. */
+    val power: Boolean = false,
 )
 
 sealed class VoiceResult {
@@ -55,7 +59,7 @@ object VoiceIntent {
     private const val MAX_WORDS = 40
 
     private val cache = ConcurrentHashMap<String, Regex>()
-    private fun rx(p: String) = cache.getOrPut(p) { Regex(p) }
+    internal fun rx(p: String) = cache.getOrPut(p) { Regex(p) }
     private fun hit(p: String, s: String) = rx(p).matches(s)
     private fun has(p: String, s: String) = rx(p).containsMatchIn(s)
 
@@ -102,23 +106,29 @@ object VoiceIntent {
         val words = clean(raw)
         if (words.isEmpty()) return VoiceResult.Ignore(raw)
         val q = words.joinToString("").lowercase()
+        if (VoiceMore.cancelsTimer(q)) return if (ctx.power) VoiceResult.Cancel(raw) else done(listOf(VoiceStep(VoiceOp.TIMER_CANCEL)), raw)
         whole(words)?.let { return if (it) VoiceResult.Cancel(raw) else VoiceResult.StopListening(raw) }
         if (hit(STOP_LISTEN, q)) return VoiceResult.StopListening(raw)
         if (hit(CANCEL, q) || ctx.busy && hit(HALT, q)) return VoiceResult.Cancel(raw)
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
-        if (VoicePoint.colored(q)) return VoiceResult.Unknown(raw, emptyList(), VoicePoint.COLOR)
+        if (VoiceMore.badColor(q)) return VoiceResult.Unknown(raw, listOf(VoiceMore.SHOW_NUMBERS), VoiceMore.NO_COLOR)
+        if (ctx.numbers && VoiceMore.otherClick(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.ONE_CLICK)
+        // "영어로 나 이제 갈게 번역해 줘": 옮길 글의 첫머리는 까닭이나 군말이 아니다.
+        if (has("번역(?:해[가-힣]{0,6})?$", q)) clean(raw, whole = true).let { w -> if (w.size <= MAX_WORDS) seq(w, 0, emptyList(), ctx, question)?.let { s -> if (s.size == 1 && s[0].op == VoiceOp.TRANSLATE && VoiceMessages.validStep(s[0])) return done(s, raw) } }
+        if (VoiceMore.noText(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.NO_TEXT)
         VoicePoint.read(q, raw, ctx, ctx.front?.let { isBrowser(it) })?.let { return it }
         if (hit(AGAIN, q) || VoicePoint.wantsAgain(q)) return if (ctx.last.isEmpty()) VoiceResult.Unknown(raw, emptyList(), ctx.noAgain ?: "다시 할 일이 없어요. 시킬 말을 해 주세요.") else done(ctx.last, raw)
-        if (!refuses(raw)) (cannot(q) ?: cannot(VoiceTidy.plain(words.joinToString(" ")).replace(" ", "")) ?: VoiceTidy.loose(words.joinToString(" ")).firstNotNullOfOrNull { cannot(it.replace(" ", "")) })?.let { (what, tips) -> return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
-        val short = if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question)?.let { unstuck(words, it, ctx, question) } ?: repaired(words, raw, ctx, question) else null
+        val parsed by lazy { if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question) else null }
+        if (!refuses(raw)) (cannot(q) ?: cannot(VoiceTidy.plain(words.joinToString(" ")).replace(" ", "")) ?: VoiceTidy.loose(words.joinToString(" ")).firstNotNullOfOrNull { cannot(it.replace(" ", "")) })?.let { (what, tips) -> if (parsed?.any(VoiceMore::mine) != true) return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
+        val short = if (words.size <= MAX_WORDS) parsed?.let { unstuck(words, it, ctx, question) } ?: repaired(words, raw, ctx, question) else null
         // "지금 가고 있어요 써 줘": 받아쓸 글의 첫머리는 군말처럼 보여도 떼지 않는다.
-        val read = if (short?.first()?.op == VoiceOp.TYPE) clean(raw, whole = true).let { w -> if (w.size in words.size + 1..MAX_WORDS) seq(w, 0, emptyList(), ctx, question)?.takeIf { it.first().op == VoiceOp.TYPE } else null } ?: short else short
+        val read = if (short?.first()?.op == VoiceOp.TYPE || short?.first()?.op == VoiceOp.TRANSLATE) clean(raw, whole = true).let { w -> if (w.size in words.size + 1..MAX_WORDS) seq(w, 0, emptyList(), ctx, question)?.takeIf { it.first().op == short.first().op } else null } ?: short else short
         val steps = read?.let { saveFirst(it) ?: return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.") }
         if (steps != null && steps.any { it.op in NAMED && (DANGLING.containsMatchIn(it.s ?: "") || VoiceWords.known(it.s ?: "") == null && VoiceGist.leftover(it.s ?: "")) } || steps != null && steps.any { it.op == VoiceOp.CLICK || heavy(it) } && has("주십시오[.!]*$", raw.trim())) return VoiceResult.Unknown(raw, suggest(words, q))
         if (steps != null && (TELLS.containsMatchIn(raw.trim()) || !ctx.asked && hit("두번눌러.{0,3}", q))) return VoiceResult.Ignore(raw)
         if (steps != null && ctx.light && steps.any(::heavy)) return VoiceResult.Ignore(raw)
         // "노트북 끄고 …" 하다 말이 끊긴 것: 되돌리기 어려운 일은 끝맺은 말일 때만 한다.
-        if (steps != null && steps.last().op in HEAVY && tail(q)?.second?.kind == Kind.LINK) return VoiceResult.Unknown(raw, suggest(words, q))
+        if (steps != null && heavy(steps.last()) && tail(q)?.second?.kind == Kind.LINK) return VoiceResult.Unknown(raw, suggest(words, q))
         if (steps != null && steps.size in 1..VoiceMessages.MAX_STEPS && steps.all { VoiceMessages.validStep(it) }) return done(steps, raw)
         if (steps != null && !refuses(raw)) return VoiceResult.Unknown(raw, suggest(words, q)) // 한 번에 할 수 있는 수를 넘었다
         if (refuses(raw)) return VoiceResult.Ignore(raw)
@@ -364,7 +374,7 @@ object VoiceIntent {
     }
 
     /** 되돌리기 어려운 단계(끄기·다시 시작·재우기·잠그기·창 닫기·탭 모두 닫기). */
-    fun heavy(s: VoiceStep): Boolean = s.op in HEAVY
+    fun heavy(s: VoiceStep): Boolean = s.op in HEAVY || s.op == VoiceOp.TIMER && s.s != "screen"
 
     /**
      * 되돌리기 어려운 일을 정말 시키는 말인가. 영상·안내 방송의 말투("종료하세요", "종료합니다")와 "끄자·끝내자"는 아니다.
@@ -381,8 +391,8 @@ object VoiceIntent {
     }
 
     private val HEAVY = setOf(VoiceOp.SHUTDOWN, VoiceOp.RESTART, VoiceOp.SLEEP, VoiceOp.LOCK, VoiceOp.WIN_CLOSE, VoiceOp.TAB_CLOSE_ALL)
-    private val OPENERS = setOf(VoiceOp.OPEN, VoiceOp.URL, VoiceOp.WIN_GO, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.WIN_NEW, VoiceOp.WIN_PRIVATE)
-    private val FREE = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TYPE, VoiceOp.FIND, VoiceOp.OPEN, VoiceOp.CLICK)
+    private val OPENERS = setOf(VoiceOp.OPEN, VoiceOp.URL, VoiceOp.WIN_GO, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.WIN_NEW, VoiceOp.WIN_PRIVATE, VoiceOp.MARK, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR)
+    private val FREE = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TYPE, VoiceOp.FIND, VoiceOp.OPEN, VoiceOp.CLICK, VoiceOp.CLICK_NEAR, VoiceOp.TRANSLATE)
 
     /** "새 탭에 네이버 열어"의 앞부분. */
     private fun newTabThen(seg: List<String>, next: String): VoiceStep? =
@@ -394,6 +404,7 @@ object VoiceIntent {
     /** [prev] 뒤에 조각 하나를 붙인 전체 단계. */
     private fun clause(seg0: String, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
         val seg = hurry(if (quoted(seg0) != null) seg0 else VoiceGist.of(seg0))
+        (more(seg0, prev, ctx, question) ?: if (seg != seg0) more(seg, prev, ctx, question) else null)?.let { return prev + it }
         val s = Clause(if (quoted(seg) != null) seg else VoiceTidy.plain(seg), prev, ctx, question).read().also { if (it != null && it.any(::heavy) && !orders(seg, it, ctx, prev)) return null }
             ?: loosely(seg, prev, ctx, question) ?: return null
         if (s.isEmpty()) return null
@@ -406,6 +417,20 @@ object VoiceIntent {
         // "유튜브 켜서 아이유 노래 틀어 줘": 같은 사이트를 두 번 열지 않는다.
         if (s[0].op == VoiceOp.SEARCH_ON && open?.op == VoiceOp.OPEN && s[0].s!!.substringBefore('\n') == open.s) return prev.dropLast(1) + s
         return prev + s
+    }
+
+    /** [VoiceMore]에 있는 일이면 그것. */
+    private fun more(seg0: String, prev: List<VoiceStep>, ctx: VoiceContext, question: Boolean): List<VoiceStep>? {
+        if (quoted(seg0) != null) return null
+        for (seg in listOf(seg0, VoiceTidy.plain(seg0)).distinct()) {
+            val q = seg.replace(" ", "").lowercase()
+            if (q.isEmpty() || has("(?:시오|세요)$", q) && !has("(?:주|누르)세요$", q)) return null // 설명서 말투
+            val t = tail(q)
+            if (question && t?.second?.asks != true) VoiceMore.read(q, 0, V.NONE, "", seg, prev, ctx).let { return it } // 물음은 물어보는 일만
+            val k = t?.first ?: q.length
+            VoiceMore.read(q, k, t?.second?.v ?: V.NONE, head(seg, k), seg, prev, ctx)?.let { return it.takeIf { s -> s.none(::heavy) || orders(seg, s, ctx, prev) } }
+        }
+        return null
     }
 
     /** 동사 바로 앞의 군말을 뺀다. 이름씨+해("최소화 해") 앞도 본다. */
@@ -1538,10 +1563,36 @@ object VoiceIntent {
             VoiceOp.TAB_CLOSE_ALL -> "앞 브라우저의 탭 모두 닫기"
             VoiceOp.WIN_CLOSE_ALL -> "창 모두 닫기"
             VoiceOp.SLIDE -> if (x == "stop") "슬라이드쇼 끝내기" else "슬라이드쇼 시작"
-            VoiceOp.INFO -> when (x) { "battery" -> "배터리 보기"; "time" -> "시간 보기"; "wifi" -> "와이파이 보기"; else -> "맨 앞 창 이름 보기" }
+            VoiceOp.INFO -> when (x) { "battery" -> "배터리 보기"; "time" -> "시간 보기"; "wifi" -> "와이파이 보기"; "cpu" -> "CPU 사용량 보기"; "ram" -> "메모리 사용량 보기"; "disk" -> "남은 저장 공간 보기"; "uptime" -> "켜 둔 시간 보기"; "os" -> "윈도우 버전 보기"; "ip" -> "아이피 주소 보기"; "timer" -> "걸어 둔 예약 보기"; else -> "맨 앞 창 이름 보기" }
+            VoiceOp.TIMER -> "${span(n ?: 0)} 뒤 " + when (x) { "restart" -> "다시 시작"; "sleep" -> "노트북 재우기"; "lock" -> "화면 잠그기"; "screen" -> "화면 끄기"; else -> "노트북 끄기" } + " ('예약 취소'로 없앰)"
+            VoiceOp.TIMER_CANCEL -> "예약 없애기"
+            VoiceOp.SCREEN_OFF -> "화면 끄기"
+            VoiceOp.TRANSLATE -> "'${x.substringAfter('\n')}' 번역"
+            VoiceOp.SEEK -> "${secs(n ?: 0)} " + if (x == "back") "뒤로" else "앞으로"
+            VoiceOp.SPEED_SET -> "${times(n ?: 0)}배속"
+            VoiceOp.SCROLL_LINES -> "${n}줄 " + if (x == "up") "위로" else "아래로"
+            VoiceOp.SCROLL_PAGES -> "${n}쪽 " + if (x == "up") "위로" else "아래로"
+            VoiceOp.ZOOM_SET -> "크기 $n%"
+            VoiceOp.SETTINGS -> "설정 화면 열기"
+            VoiceOp.MOUSE_MOVE -> "마우스 " + (WAY_LABEL[x] ?: x) + "으로".takeIf { x == "left" || x == "right" }.orEmpty() + "로".takeIf { x == "up" || x == "down" }.orEmpty()
+            VoiceOp.MOUSE_CELL -> if (x == "20,13") "마우스 가운데로" else "마우스 가로 ${x.substringBefore(',')}, 세로 ${x.substringAfter(',')}로"
+            VoiceOp.WIN_MON -> who("창 ${n}번 모니터로")
+            VoiceOp.HOTKEY -> x.split("+").joinToString("+") { HOT_LABEL[it] ?: it.uppercase() } + rep
+            VoiceOp.MARKS -> if (x == "hide") "번호 지우기" else "번호 보기"
+            VoiceOp.MARK -> "${n}번 누르기"
+            VoiceOp.CLICK_NEAR -> "'${x.substringAfter('\n')}' ${WAY_LABEL[x.substringBefore('\n')]} 누르기"
+            VoiceOp.CLICK_COLOR -> "${COLOR_LABEL[x]} 버튼 누르기"
         }
     }
 
+    /** "1시간 30분". */
+    internal fun span(m: Int) = listOfNotNull("${m / 60}시간".takeIf { m >= 60 }, "${m % 60}분".takeIf { m % 60 > 0 || m < 60 }).joinToString(" ")
+    internal fun secs(s: Int) = listOfNotNull("${s / 60}분".takeIf { s >= 60 }, "${s % 60}초".takeIf { s % 60 > 0 || s < 60 }).joinToString(" ")
+    /** 150 → "1.5". */
+    internal fun times(n: Int) = "${n / 100}" + (if (n % 100 == 0) "" else "." + "%02d".format(n % 100).trimEnd('0'))
+    internal val WAY_LABEL = mapOf("left" to "왼쪽", "right" to "오른쪽", "up" to "위", "down" to "아래", "next" to "옆")
+    internal val COLOR_LABEL = mapOf("red" to "빨간색", "orange" to "주황색", "yellow" to "노란색", "green" to "초록색", "blue" to "파란색", "purple" to "보라색", "pink" to "분홍색")
+    private val HOT_LABEL = mapOf("ctrl" to "컨트롤", "alt" to "알트", "shift" to "시프트", "win" to "윈도우", "left" to "왼쪽", "right" to "오른쪽", "up" to "위", "down" to "아래", "tab" to "탭", "period" to "마침표", "plus" to "플러스", "minus" to "마이너스")
     private val KEY_LABEL = mapOf("enter" to "엔터", "esc" to "ESC", "tab" to "탭 키", "space" to "스페이스", "backspace" to "지우기", "delete" to "딜리트", "up" to "위 화살표", "down" to "아래 화살표", "left" to "왼쪽 화살표", "right" to "오른쪽 화살표", "home" to "홈 키", "end" to "엔드 키")
     private val EDIT_LABEL = mapOf("copy" to "복사", "paste" to "붙여넣기", "cut" to "잘라내기", "undo" to "되돌리기", "redo" to "다시 실행", "all" to "전체 선택", "save" to "저장", "print" to "인쇄", "bold" to "굵게")
     private val MEDIA_LABEL = mapOf("playpause" to "재생·멈춤", "play" to "재생", "pause" to "영상 멈추기", "next" to "다음 곡", "prev" to "이전 곡", "stop" to "재생 끝내기", "seekf" to "영상 앞으로 조금", "seekb" to "영상 뒤로 조금")
@@ -1558,7 +1609,7 @@ object VoiceIntent {
         Group("탭", listOf("새 탭 열어", "탭 닫아", "탭 불러와", "다음 탭 두 번", "세 번째 탭", "유튜브 탭으로 가")),
         Group("창", listOf("크롬 앞으로 가져와", "창 닫아", "창 내려", "창 최대화", "창 왼쪽으로 보내", "다른 모니터로 보내", "바탕 화면 보여 줘")),
         Group("화면 움직이기", listOf("아래로 내려", "맨 위로", "뒤로 가기", "새로고침", "화면 확대", "전체 화면")),
-        Group("누르기·쓰기", listOf("로그인 눌러 줘", "두 번째 거 눌러", "안녕하세요라고 써 줘", "엔터", "복사해", "붙여 넣어", "되돌려")),
+        Group("누르기·쓰기", listOf("로그인 눌러 줘", "번호 보여 줘", "두 번째 거 눌러", "안녕하세요라고 써 줘", "엔터", "복사해", "붙여 넣어", "되돌려")),
         Group("소리·영상", listOf("영상 멈춰", "재생", "다음 곡", "소리 삼십으로", "영상 빠르게", "자막 켜 줘", "소리 꺼", "밝기 절반")),
         Group("노트북", listOf("화면 잠가", "화면 캡처", "배터리 얼마나 남았어", "노트북 절전 모드", "노트북 꺼", "취소")),
         Group("듣기 끄기", listOf("말로 조작 꺼")),

@@ -37,7 +37,22 @@ enum class VoiceOp(
     /** 노트북이 늘 거절한다. 폰은 보내지 않고 못 한다고 말한다. */
     WIN_CLOSE_ALL("win_close_all"),
     SLIDE("slide", Text.WORD, setOf("start", "stop")),
-    INFO("info", Text.WORD, setOf("battery", "time", "wifi", "window"));
+    INFO("info", Text.WORD, setOf("battery", "time", "wifi", "window", "cpu", "ram", "disk", "uptime", "os", "ip", "timer")),
+    /** 몇 분 뒤에 끄기 같은 예약. 하나만 둔다. */
+    TIMER("timer", Text.WORD, setOf("shutdown", "restart", "sleep", "lock", "screen"), 1..1440, true), TIMER_CANCEL("timer_cancel"), SCREEN_OFF("screen_off"),
+    /** s="언어\n글". */
+    TRANSLATE("translate", Text.NEED),
+    /** 몇 초 앞뒤로, 몇 % 빠르기로, 몇 줄·몇 쪽, 몇 % 크기로. */
+    SEEK("seek", Text.WORD, setOf("forward", "back"), 1..1800, true), SPEED_SET("speed_set", n = 1..1600, nRequired = true),
+    SCROLL_LINES("scroll_lines", Text.WORD, setOf("up", "down"), 1..100, true), SCROLL_PAGES("scroll_pages", Text.WORD, setOf("up", "down"), 1..20, true), ZOOM_SET("zoom_set", n = 10..500, nRequired = true),
+    /** s=`ms-settings:` 뒤의 이름. */
+    SETTINGS("settings", Text.NEED),
+    /** 마우스를 옮긴다. CELL 은 s="가로,세로"(화면을 40×25 로 나눈 칸). */
+    MOUSE_MOVE("mouse_move", Text.WORD, setOf("left", "right", "up", "down"), 1..2000), MOUSE_CELL("mouse_cell", Text.NEED),
+    WIN_MON("win_mon", Text.MAY, n = 1..9, nRequired = true), HOTKEY("hotkey", Text.NEED, n = 1..20),
+    /** 누를 수 있는 것마다 번호표를 붙이고, 그 번호·이름 옆·색으로 누른다. NEAR 는 s="쪽\n이름". */
+    MARKS("marks", Text.WORD, setOf("show", "hide")), MARK("mark", n = 1..200, nRequired = true),
+    CLICK_NEAR("click_near", Text.NEED), CLICK_COLOR("click_color", Text.WORD, setOf("red", "orange", "yellow", "green", "blue", "purple", "pink"));
 
     enum class Text { NONE, MAY, NEED, WORD }
 
@@ -90,6 +105,14 @@ object VoiceMessages {
 
     private val URL_OK = Regex("(?i)https?://[^\\s/?#@]+([/?#]\\S*)?")
 
+    private val LANGS = setOf("ko", "en", "ja", "zh-CN", "zh-TW", "es", "fr", "de", "ru", "vi", "th", "it", "pt", "ar", "id")
+    private val WAYS = setOf("left", "right", "up", "down", "next")
+    private val SETTING_OK = Regex("[a-z0-9-]{1,48}")
+    private val CELL_OK = Regex("(?:[1-9]|[1-3][0-9]|40),(?:[1-9]|1[0-9]|2[0-5])")
+    private val KEYS_OK = Regex("[a-z0-9]+(?:\\+[a-z0-9]+)*")
+    /** 첫 줄은 정해진 말, 둘째 줄은 글. */
+    private fun pair(s: String, first: Set<String>) = s.codePointCount(0, s.length) <= MAX_TEXT && s.split("\n").let { it.size == 2 && it[0] in first && goodText(it[1], MAX_TEXT) }
+
     fun validStep(st: VoiceStep): Boolean {
         val s = st.s
         val textOk = when (st.op.s) {
@@ -99,6 +122,11 @@ object VoiceMessages {
             VoiceOp.Text.NEED -> s != null && when (st.op) {
                 VoiceOp.SEARCH_ON -> s.codePointCount(0, s.length) <= MAX_TEXT && s.split("\n").let { p -> p.size == 2 && p.all { goodText(it, MAX_TEXT) } }
                 VoiceOp.URL -> goodText(s, MAX_TEXT) && URL_OK.matches(s)
+                VoiceOp.TRANSLATE -> pair(s, LANGS)
+                VoiceOp.CLICK_NEAR -> pair(s, WAYS)
+                VoiceOp.SETTINGS -> SETTING_OK.matches(s)
+                VoiceOp.MOUSE_CELL -> CELL_OK.matches(s)
+                VoiceOp.HOTKEY -> KEYS_OK.matches(s)
                 else -> goodText(s, MAX_TEXT)
             }
         }
@@ -133,7 +161,7 @@ object VoiceMessages {
     /** 읽은 요청. [steps]가 null 이면 멈추기. */
     data class Run(val id: String, val steps: List<VoiceStep>?)
 
-    private fun int(j: Json?): Int? = (j as? Json.Num)?.asU64()?.takeIf { it <= 1000u }?.toInt()
+    private fun int(j: Json?): Int? = (j as? Json.Num)?.asU64()?.takeIf { it <= 2000u }?.toInt()
 
     /** 요청 읽기(노트북과 같은 규칙). 틀리면 null. */
     fun parseRun(body: ByteArray): Run? {

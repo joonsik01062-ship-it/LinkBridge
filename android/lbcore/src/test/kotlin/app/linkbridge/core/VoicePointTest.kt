@@ -32,10 +32,6 @@ class VoicePointTest {
         all("이거 닫아" to "못함", "이거 꺼 줘" to "못함")
     }
 
-    @Test fun `색으로는 못 찾는다고 말한다`() {
-        for (t in listOf("파란색 버튼 눌러줘", "빨간 버튼 눌러", "네이버 열고 초록색 버튼 눌러")) assertEquals(VoicePoint.COLOR, (VoiceIntent.parse(t) as VoiceResult.Unknown).say, t)
-    }
-
     @Test fun `이어지는 긴 말`() = all(
         "네이버 메일 들어가서 제일 위에 있는 메일 열어줘" to "open:네이버 메일 + click_n#1",
         "이 글 전체 복사해서 메모장에 붙여줘" to "edit:all + edit:copy + open:메모장 + edit:paste",
@@ -101,7 +97,7 @@ class VoicePointTest {
     )
 
     @Test fun `못 하는 말과 시킨 것이 아닌 말`() {
-        all("오토캐드 관리자 권한으로 실행" to "못함", "도커 정보 실행" to "못함", "깃 상태 보여 줘" to "못함", "메모장 강제 종료해" to "못함", "10분 뒤에 컴퓨터 꺼" to "못함", "작업 관리자 켜 줘" to "open:작업 관리자")
+        all("오토캐드 관리자 권한으로 실행" to "못함", "도커 정보 실행" to "못함", "깃 상태 보여 줘" to "못함", "메모장 강제 종료해" to "못함", "10분 뒤에 컴퓨터 꺼" to "timer:shutdown#10", "작업 관리자 켜 줘" to "open:작업 관리자")
         for (t in listOf("검색해 봤는데 안 나와", "검색해 볼까 말까", "별표를 눌러 주십시오", "메뉴 맨 끝에 있는 아이콘을 누르면 돼", "컴퓨터 끌까 말까", "창 닫았는데 또 떠"))
             assertTrue(VoiceIntent.parse(t) !is VoiceResult.Do, t)
     }

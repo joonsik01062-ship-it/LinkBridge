@@ -67,7 +67,7 @@ class VoiceReply {
         private const val SORRY = "하지 못했습니다."
         private const val IN_ORDER = "네, 차례대로 하겠습니다."
 
-        private val LIGHT = setOf(VoiceOp.SCROLL, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.KEY, VoiceOp.ZOOM, VoiceOp.BACK, VoiceOp.FORWARD, VoiceOp.MOUSE, VoiceOp.WIN_NEXT, VoiceOp.SPEED, VoiceOp.MEDIA)
+        private val LIGHT = setOf(VoiceOp.MARKS, VoiceOp.MARK, VoiceOp.SEEK, VoiceOp.SPEED_SET, VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES, VoiceOp.ZOOM_SET, VoiceOp.MOUSE_MOVE, VoiceOp.MOUSE_CELL, VoiceOp.HOTKEY, VoiceOp.SCROLL, VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.KEY, VoiceOp.ZOOM, VoiceOp.BACK, VoiceOp.FORWARD, VoiceOp.MOUSE, VoiceOp.WIN_NEXT, VoiceOp.SPEED, VoiceOp.MEDIA)
         fun light(s: VoiceStep) = s.op in LIGHT || (s.op == VoiceOp.VOL || s.op == VoiceOp.BRIGHT) && s.s != "set"
 
         fun size(t: String) = t.count { !it.isWhitespace() && it !in ".,?!" }
@@ -157,7 +157,23 @@ class VoiceReply {
                 VoiceOp.TAB_CLOSE_ALL -> "탭을 모두 닫"
                 VoiceOp.WIN_CLOSE_ALL -> "창을 모두 닫"
                 VoiceOp.SLIDE -> if (x == "stop") "슬라이드쇼를 끝내" else "슬라이드쇼를 시작하"
-                VoiceOp.INFO -> when (x) { "battery" -> "배터리를 보"; "time" -> "시간을 보"; "wifi" -> "와이파이를 보"; else -> "앞 창을 보" }
+                VoiceOp.INFO -> when (x) { "battery" -> "배터리를 보"; "time" -> "시간을 보"; "wifi" -> "와이파이를 보"; "window" -> "앞 창을 보"; else -> "알아보" }
+                VoiceOp.TIMER -> VoiceIntent.span(s.n ?: 0) + " 뒤 " + when (x) { "restart" -> "다시 시작하"; "sleep" -> "노트북을 재우"; "lock" -> "화면을 잠그"; "screen" -> "화면을 끄"; else -> "노트북을 끄" }
+                VoiceOp.TIMER_CANCEL -> "예약을 없애"
+                VoiceOp.SCREEN_OFF -> "화면을 끄"
+                VoiceOp.TRANSLATE -> "번역하"
+                VoiceOp.SEEK -> VoiceIntent.secs(s.n ?: 0) + if (x == "back") " 뒤로 가" else " 앞으로 가"
+                VoiceOp.SPEED_SET -> VoiceIntent.times(s.n ?: 0) + "배속으로 하"
+                VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES -> if (x == "up") "위로 올리" else "아래로 내리"
+                VoiceOp.ZOOM_SET -> "크기를 ${Josa.ro("${s.n}%")} 맞추"
+                VoiceOp.SETTINGS -> "설정을 열"
+                VoiceOp.MOUSE_MOVE, VoiceOp.MOUSE_CELL -> "마우스를 옮기"
+                VoiceOp.WIN_MON -> win("보내", " ${s.n}번 모니터로")
+                VoiceOp.HOTKEY -> "단축키를 누르"
+                VoiceOp.MARKS -> if (x == "hide") "번호를 지우" else "번호를 붙이"
+                VoiceOp.MARK -> "${s.n}번을 누르"
+                VoiceOp.CLICK_NEAR -> x.split("\n").let { (w, a) -> (if (short(a)) a else "그") + " ${VoiceIntent.WAY_LABEL[w]} 것을 누르" }
+                VoiceOp.CLICK_COLOR -> "${VoiceIntent.COLOR_LABEL[x]} 버튼을 누르"
             }
         }
 
@@ -169,7 +185,9 @@ class VoiceReply {
             if (t.isEmpty()) return SORRY
             val name = step?.s?.takeIf { step.op != VoiceOp.TYPE && '\n' !in it && short(it) }
             val first = formal(t).let { f -> if (name == null) f else NAMED.replace(f) { m -> if (m.groupValues[1].startsWith("사이트")) Josa.eul(name) else name + " " + Josa.eul(m.groupValues[1]) } }
-            return if (size(first) > MAX + 4) SORRY else first
+            // 누를 것을 못 찾았으면 번호로 누르는 길을 알려 준다.
+            val tip = if (step?.op in setOf(VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR) && "번호" !in t && Regex("찾지 못|못 찾|알 수 없|고를 목록이 없").containsMatchIn(t)) " “${VoiceMore.SHOW_NUMBERS}”라고 해 보세요." else ""
+            return (if (size(first) > MAX + 4) SORRY else first) + tip
         }
 
         /** 노트북이 보낸 "-어요" 말의 첫 문장을 "-습니다"로. 모르는 꼴은 그대로 둔다. */

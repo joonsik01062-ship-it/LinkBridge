@@ -166,6 +166,27 @@ class VoiceIntentTest {
 
     companion object {
         const val NEW = """
+            2배속으로 해 줘 => speed_set #200
+            이배속으로 해 줘 => speed_set #200
+            두 배속으로 틀어 줘 => speed_set #200
+            1.5배속으로 바꿔 줘 => speed_set #150
+            영상 2배속으로 재생해 줘 => speed_set #200
+            30분 뒤에 노트북 꺼 줘 => timer shutdown #30
+            예약 취소 => timer_cancel
+            안녕하세요 영어로 번역해 줘 => translate en/안녕하세요
+            30초 앞으로 => seek forward #30
+            세 줄 내려 줘 => scroll_lines down #3
+            두 페이지 내려 => scroll_pages down #2
+            화면 125퍼센트로 => zoom_set #125
+            절전 설정 열어 => settings powersleep
+            마우스 왼쪽으로 100 옮겨 => mouse_move left #100
+            마우스 가운데로 => mouse_cell 20,13
+            크롬 2번 모니터로 보내 => win_mon 크롬 #2
+            컨트롤 시프트 에스 => hotkey ctrl+shift+s
+            번호 보여 줘 => marks show
+            번호 보여 주고 7번 눌러 => marks show | mark #7
+            로그인 옆에 있는 거 눌러 => click_near next/로그인
+            빨간 버튼 눌러 => click_color red
             마우스 클릭 => mouse left
             마우스 클릭해 줘 => mouse left
             마우스로 클릭해 => mouse left
@@ -347,11 +368,6 @@ class VoiceIntentTest {
         """
         /** 노트북에 그런 일이 없는 말: 다른 일로 바꿔 하지 않고 솔직히 말한다. */
         const val CANNOT = """
-            2배속으로 해 줘
-            이배속으로 해 줘
-            두 배속으로 틀어 줘
-            1.5배속으로 바꿔 줘
-            영상 2배속으로 재생해 줘
             다른 탭 다 닫아
             나머지 탭 닫아 줘
             창 다 닫아 줘
@@ -902,7 +918,7 @@ class VoiceIntentTest {
             화면 키워 => zoom in
             창 키워 => win_max
             소리 키워 => vol up
-            화면 꺼 => 모름
+            화면 꺼 => screen_off
             소리 꺼 => vol mute
             음악 꺼 => media pause
             크롬 꺼 => win_close 크롬
@@ -1078,7 +1094,6 @@ class VoiceIntentTest {
         const val UNKNOWN = """
             다른 탭 다 닫아
             앞으로 가져와
-            화면 꺼
             크롬 아이콘 바꿔 줘
             소리 이백으로
             유튜브 뒤집어 열어 다
