@@ -158,7 +158,13 @@ unsafe fn stay(win: u64, was: Rect, sheet: &Sheet, stop: &AtomicBool, tx: &mpsc:
     }
     let _ = tx.send(drawn && IsWindowVisible(h).as_bool() && front() == win);
     let t = Instant::now();
-    let held = || [1, 2, 4].iter().any(|b| GetAsyncKeyState(*b) < 0);
+    // 아랫자리는 "지난번 물은 뒤 눌린 적이 있다": 20ms 사이에 눌렀다 뗀 것(폰에서 온 누르기)도 놓치지 않는다.
+    let held = || {
+        [1, 2, 4]
+            .iter()
+            .fold(false, |was, b| GetAsyncKeyState(*b) != 0 || was)
+    };
+    held(); // 띄우기 전에 눌린 것은 잊는다
     let mut msg = MSG::default();
     while drawn && !stop.load(Ordering::SeqCst) && t.elapsed() < SHOW {
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {

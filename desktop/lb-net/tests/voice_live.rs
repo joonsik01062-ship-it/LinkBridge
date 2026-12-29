@@ -1522,6 +1522,12 @@ fn voice_live_marks_public_page() {
             && l.name.chars().next().is_some_and(char::is_lowercase)
             && all.contains(&l.rect)
     });
+    // 기부 안내가 글을 가렸을 때.
+    let link = link.or_else(|| {
+        links
+            .iter()
+            .find(|l| l.visible && l.name == "Create account" && all.contains(&l.rect))
+    });
     let Some(link) = link else {
         shut(&os, w.id);
         return skip("누를 링크를 고르지 못했다");
