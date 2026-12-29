@@ -99,6 +99,24 @@ struct Runner {
     strict: Arc<AtomicBool>,
     /// 마지막으로 띄운 번호표의 자리들(1번부터).
     marks: Spots,
+    /// 유튜브·구글 대신 지어낸 페이지를 여는 포트(0이면 진짜 주소 그대로).
+    site: Arc<AtomicU32>,
+    /// 커서를 옮긴 것과 누른 것의 기록.
+    trail: Trail,
+}
+
+/// (언제, 무엇, 자리).
+type Trail = Arc<Mutex<Vec<(Instant, &'static str, (i32, i32))>>>;
+
+/// 진짜 주소 ↔ 지어낸 페이지의 길.
+const FAKES: [(&str, &str); 2] = [("www.youtube.com/", "yt/"), ("www.google.com/", "g/")];
+
+fn edge(url: &str) -> bool {
+    let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+    quiet(edge)
+        .args(["--no-first-run", "--no-default-browser-check", url])
+        .spawn()
+        .is_ok()
 }
 
 type R = (i32, i32, i32, i32);
@@ -118,6 +136,48 @@ macro_rules! same_as_real {
 }
 
 impl VoiceOs for Runner {
+    fn open_url(&self, url: &str) -> bool {
+        let port = self.site.load(Ordering::SeqCst);
+        if port == 0 {
+            return self.os.open_url(url);
+        }
+        let fake = FAKES.iter().fold(url.to_string(), |u, (real, path)| {
+            u.replace(
+                &format!("https://{real}"),
+                &format!("http://127.0.0.1:{port}/{path}"),
+            )
+        });
+        edge(&fake)
+    }
+    fn address(&self, id: u64) -> Option<String> {
+        let a = self.os.address(id)?;
+        let port = self.site.load(Ordering::SeqCst);
+        if port == 0 {
+            return Some(a);
+        }
+        let a = a.trim_start_matches("http://");
+        Some(FAKES.iter().fold(a.to_string(), |u, (real, path)| {
+            u.replace(&format!("127.0.0.1:{port}/{path}"), real)
+        }))
+    }
+    fn cursor_to(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let got = self.os.cursor_to(x, y);
+        if let Some(at) = got {
+            self.trail
+                .lock()
+                .unwrap()
+                .push((Instant::now(), "move", at));
+        }
+        got
+    }
+    fn press(&self, key: u64) -> Acted {
+        let at = self.os.cursor_at().unwrap_or((-1, -1));
+        self.trail
+            .lock()
+            .unwrap()
+            .push((Instant::now(), "press", at));
+        self.os.press(key)
+    }
     fn close_window(&self, id: u64) -> bool {
         if self.strict.load(Ordering::SeqCst) {
             return self.os.close_window(id);
@@ -159,8 +219,6 @@ impl VoiceOs for Runner {
         front() -> Option<Win>;
         windows() -> Vec<Win>;
         is_browser(exe: &str) -> bool;
-        address(id: u64) -> Option<String>;
-        open_url(url: &str) -> bool;
         apps() -> Vec<App>;
         launch(app: &App) -> bool;
         open_place(t: &'static str) -> bool;
@@ -169,7 +227,6 @@ impl VoiceOs for Runner {
         focus_page(id: u64) -> bool;
         wheel_lines(id: u64, n: i32) -> bool;
         cursor_at() -> Option<(i32, i32)>;
-        cursor_to(x: i32, y: i32) -> Option<(i32, i32)>;
         main_screen() -> Option<(i32, i32)>;
         media_seek(d: i32) -> Acted;
         screen_off() -> bool;
@@ -190,7 +247,6 @@ impl VoiceOs for Runner {
         same_mark(old: u64, new: u64) -> bool;
         hide_marks() -> bool;
         sample(r: &[(i32, i32, i32, i32)]) -> Option<Vec<Vec<[u8; 3]>>>;
-        press(key: u64) -> Acted;
         ext_tabs() -> Vec<(i64, String)>;
         ext_select(id: i64) -> bool;
         in_page(key: u64) -> bool;
@@ -242,6 +298,8 @@ struct Phone {
     thief: Arc<Mutex<Option<u64>>>,
     strict: Arc<AtomicBool>,
     marks: Spots,
+    site: Arc<AtomicU32>,
+    trail: Trail,
 }
 
 impl Phone {
@@ -250,11 +308,15 @@ impl Phone {
         let thief = Arc::new(Mutex::new(None));
         let strict = Arc::new(AtomicBool::new(false));
         let marks = Spots::default();
+        let site = Arc::new(AtomicU32::new(0));
+        let trail = Trail::default();
         let os = Arc::new(Runner {
             os: RealOs::new(None),
             thief: thief.clone(),
             strict: strict.clone(),
             marks: marks.clone(),
+            site: site.clone(),
+            trail: trail.clone(),
         });
         Phone {
             svc: VoiceService::new(os, out.clone(), true, Box::new(|_| true)),
@@ -263,6 +325,8 @@ impl Phone {
             thief,
             strict,
             marks,
+            site,
+            trail,
         }
     }
     /// (끝난 꼴, 멈춘 단계, 말).
@@ -1610,4 +1674,177 @@ fn voice_live_marks_public_page() {
         st.0 == "done" && now.is_some(),
         "번호로 링크를 누르지 못했다"
     );
+}
+
+// ───────────── 대표 문장: "유튜브 열고 아이유 검색해서 두 번째 영상 틀고 전체 화면" ─────────────
+
+/// 지어낸 유튜브 검색 결과(진짜 유튜브가 아니다): 위 메뉴·칩, 늦게 뜨는 결과, 더 늦게 맨 위에 끼는 광고,
+/// 채널 결과, 쇼츠 줄, 영상(그림 링크와 제목 링크).
+const YT_RESULTS: &str = r#"<!doctype html><meta charset=utf-8><title>아이유 - YouTube</title>
+<style>body{margin:0;font:16px sans-serif}nav{position:fixed;left:0;top:60px;width:150px}nav a{display:block;margin:12px}
+header a,header button{margin:8px}#r{margin-left:170px;width:620px}.v{display:flex;gap:10px;margin:6px 0}
+.t{display:block;width:120px;height:66px;background:#bbb}h3{margin:4px 0;font-size:16px}</style>
+<header><a href="home">YouTube 홈</a><button>검색</button><a href="login">로그인</a></header>
+<nav><a href="home">홈</a><a href="shorts/menu">Shorts</a><a href="subs">구독 중인 채널 모음 보기</a></nav>
+<div id=r><p>불러오는 중</p></div>
+<script>
+const q=s=>document.querySelector(s);
+const row=(href,title)=>`<div class=v><a class=t href="${href}" aria-label="${title}"></a><h3><a href="${href}">${title}</a></h3></div>`;
+setTimeout(()=>{q('#r').innerHTML=
+ `<h3><a href="@iu">지어낸 아이유 공식 채널 바로 가기</a></h3>`+
+ `<h3><a href="shorts/s1">지어낸 짧은 영상 모음 첫째</a></h3>`+
+ [1,2,3,4].map(n=>row('watch?v='+n,'지어낸 아이유 영상 '+n+'번 제목입니다')).join('')},1200);
+setTimeout(()=>q('#r').insertAdjacentHTML('afterbegin',
+ `<div><span>광고</span><h3><a href="/pagead/aclk?ad=1">지어낸 광고 상품 지금 만나 보세요</a></h3></div>`),1700);
+</script>"#;
+
+/// 지어낸 영상 화면: 플레이어가 늦게 준비되고, 준비된 뒤에만 f 로 전체 화면이 된다. 일어난 일은 서버에 알린다.
+const YT_WATCH: &str = r#"<!doctype html><meta charset=utf-8><title>YouTube</title>
+<div id=movie_player style="width:640px;height:360px;background:#222;color:#fff">불러오는 중</div>
+<script>
+const v=new URLSearchParams(location.search).get('v'),p=document.getElementById('movie_player');
+const log=w=>fetch('/log?'+w+'='+v);
+log('watch');
+let ready=false;
+setTimeout(()=>{document.title='지어낸 영상 '+v+' - YouTube'},700);
+setTimeout(()=>{ready=true;p.textContent='재생 중';log('ready')},1500);
+addEventListener('keydown',e=>{if(e.key=='f'&&ready){document.fullscreenElement?document.exitFullscreen():p.requestFullscreen()}});
+addEventListener('fullscreenchange',()=>log(document.fullscreenElement?'fs':'unfs'));
+</script>"#;
+
+/// 지어낸 구글 결과: 위 탭, 광고, 늦게 뜨는 결과.
+const G_RESULTS: &str = r#"<!doctype html><meta charset=utf-8><title>유튜브 - Google 검색</title>
+<style>body{font:16px sans-serif}nav a{margin:8px}h3{margin:2px 0}div{margin:8px 0;width:600px}</style>
+<nav><a href="img">이미지</a><a href="vid">동영상</a><a href="news">뉴스</a><a href="login">로그인</a></nav>
+<div id=tads><span>스폰서</span><a href="/aclk?ad=1"><h3>지어낸 광고 유튜브 저장 도구</h3></a></div>
+<div id=rso></div>
+<script>setTimeout(()=>{document.getElementById('rso').innerHTML=[1,2,3].map(n=>
+ `<div><a href="hit?n=${n}"><h3>지어낸 검색 결과 ${n}번 유튜브</h3></a><span>설명 글</span></div>`).join('')},900)</script>"#;
+
+/// 지어낸 유튜브·구글만 주는 서버. 받은 길을 모두 적는다.
+fn serve_sites() -> std::io::Result<(u16, Arc<Mutex<Vec<String>>>)> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = l.local_addr()?.port();
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || {
+                let mut s = s;
+                let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut b = [0u8; 4096];
+                let n = s.read(&mut b).unwrap_or(0);
+                let ask = String::from_utf8_lossy(&b[..n]).into_owned();
+                let path = ask.split(' ').nth(1).unwrap_or("/").to_string();
+                let page = if path.starts_with("/yt/results") {
+                    YT_RESULTS
+                } else if path.starts_with("/yt/watch") {
+                    YT_WATCH
+                } else if path.starts_with("/g/search") {
+                    G_RESULTS
+                } else if path.starts_with("/favicon") || path.starts_with("/log") {
+                    ""
+                } else {
+                    "<!doctype html><title>LBOTHER</title>other"
+                };
+                if n > 0 {
+                    log.lock().unwrap().push(path);
+                }
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+            });
+        }
+    });
+    Ok((port, seen))
+}
+
+/// 마지막 누르기 앞에서 커서가 눈에 보이게 움직였나: (옮긴 횟수, 걸린 ms, 누를 때 마지막 자리에 있었나).
+fn glide(trail: &Trail) -> Option<(usize, u128, bool)> {
+    let t = trail.lock().unwrap();
+    let p = t.iter().rposition(|x| x.1 == "press")?;
+    let moves: Vec<_> = t[..p].iter().rev().take_while(|x| x.1 == "move").collect();
+    let (last, first) = (moves.first()?, moves.last()?);
+    let ms = last.0.duration_since(first.0).as_millis();
+    Some((moves.len(), ms, last.2 == t[p].2))
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_sentence() {
+    let (_tx, rx) = mpsc::channel::<()>();
+    let _keep = _tx;
+    std::thread::spawn(move || {
+        if rx.recv_timeout(Duration::from_secs(600)) == Err(mpsc::RecvTimeoutError::Timeout) {
+            println!("LIVE 600초가 지나도 안 끝난 시험: voice_live_sentence");
+            std::process::exit(3);
+        }
+    });
+    let Some(os) = desk() else { return };
+    let (port, seen) = serve_sites().expect("시험 페이지");
+    if !edge(&format!("http://127.0.0.1:{port}/start")) || titled(&os, "LBOTHER", 30_000).is_none()
+    {
+        return skip("시험 페이지가 엣지 창에 뜨지 않았다");
+    }
+    let me = Phone::new();
+    me.site.store(u32::from(port), Ordering::SeqCst);
+    let has = |w: &str| seen.lock().unwrap().iter().any(|p| p == w);
+    let close_tab = || {
+        if let Some(f) = os.front().filter(|f| os.is_browser(&f.exe)) {
+            os.focus_window(f.id);
+            os.chord(&[CTRL, u16::from(b'W')]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    };
+    let say = json!([
+        {"op": "search_on", "s": "유튜브\n아이유"},
+        {"op": "click_n", "n": 2},
+        {"op": "fullscreen"}
+    ]);
+    let (mut good, mut moved) = (0, 0);
+    for i in 1..=10 {
+        seen.lock().unwrap().clear();
+        me.trail.lock().unwrap().clear();
+        // 커서를 먼 곳에 두고 시작한다.
+        os.cursor_to(5, 500);
+        let st = me.say(say.clone());
+        let full = until(4_000, || has("/log?fs=2").then_some(())).is_some();
+        let g = glide(&me.trail);
+        let ok = st.0 == "done" && full;
+        let slid = g.is_some_and(|(n, ms, at)| n >= 8 && ms >= 250 && at);
+        good += u32::from(ok);
+        moved += u32::from(slid);
+        println!(
+            "LIVE 대표 문장 {i}번째: {} / 커서 {g:?} / 서버가 본 것 {:?}",
+            if ok { "끝까지 됨" } else { "안 됨" },
+            seen.lock().unwrap()
+        );
+        if full {
+            os.chord(&[0x1B]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        close_tab();
+    }
+    println!("LIVE 대표 문장 끝까지 {good}/10, 커서가 움직인 뒤 누름 {moved}/10");
+
+    let mut google = 0;
+    for i in 1..=5 {
+        seen.lock().unwrap().clear();
+        let st =
+            me.say(json!([{"op": "search_on", "s": "구글\n유튜브"}, {"op": "click_n", "n": 1}]));
+        let hit = until(4_000, || has("/g/hit?n=1").then_some(())).is_some();
+        google += u32::from(st.0 == "done" && hit);
+        println!(
+            "LIVE 구글 검색 1번째 {i}번째: {hit} / 서버가 본 것 {:?}",
+            seen.lock().unwrap()
+        );
+        close_tab();
+    }
+    println!("LIVE 구글 검색 1번째(광고·탭 아닌 첫 결과) {google}/5");
+    assert!(good >= 8, "대표 문장이 10번 중 {good}번만 끝까지 됐다");
+    assert!(moved >= 8, "커서가 움직인 뒤 누른 것이 10번 중 {moved}번");
+    assert!(google >= 4, "구글 첫 결과가 5번 중 {google}번");
 }

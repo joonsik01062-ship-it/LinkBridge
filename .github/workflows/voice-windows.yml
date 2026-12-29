@@ -1,6 +1,7 @@
 # 2026-12-29 전달 전 마지막 확인: 지금 코드로 한 번 더 돌린다.
 # 2026-12-29 최저가 찾기: 지어낸 가게 화면의 글을 읽어 가장 싼 값을 고르는 시험(voice_live_price). 중고 줄과 줄 이름도 본다(글 조각까지 받게 고침, 나무를 적는다).
 # 2026-12-29 번호표 시험이 스스로를 기다리던 것(시험 코드의 실수)과, 짧게 누르면 번호표가 남던 것을 고침. 줄 넘기기가 한 번 안 먹은 것이 또 나오는지 본다.
+# 2026-12-29 대표 문장("유튜브 열고 아이유 검색해서 두 번째 영상 틀고 전체 화면")을 지어낸 페이지에서 10번 이어 해 본다(voice_live_sentence).
 # 말로 조작을 진짜 윈도우에서 해 본다(메모장에 적고 읽기, 웹 페이지 단추 누르기, 새 창·탭 모두 닫기, 마우스 누르기, 명령 창 거절, 소리 크기, 예약, 컴퓨터 사정, 몇 줄·몇 %, 유튜브, 커서 옮기기 살펴보기, 번호표·옆·색으로 누르기). 이 파일이 바뀐 푸시에서만 돈다.
 # 엣지는 처음 켤 때 뜨는 안내 화면을 꺼 두고 시험한다.
 # '건너뜀'이라고 나온 것은 확인한 것이 아니다.
@@ -14,7 +15,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -31,9 +32,13 @@ jobs:
       - name: 말로 조작 시험 만들기
         run: cd desktop && cargo test -p lb-net --test voice_live --no-run
       # 파이프로 넘기면 시험이 띄운 창이 남았을 때 끝나지 않는다. 파일에 적고 다음 단계에서 보인다.
+      - name: 대표 문장 10번
+        timeout-minutes: 11
+        run: cd desktop && cargo test -p lb-net --test voice_live voice_live_sentence -- --ignored --nocapture --test-threads=1 > "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 말로 조작
+        if: always()
         timeout-minutes: 12
-        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 > "$RUNNER_TEMP/voice.txt" 2>&1
+        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 --skip voice_live_sentence >> "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 결과
         if: always()
         run: |
