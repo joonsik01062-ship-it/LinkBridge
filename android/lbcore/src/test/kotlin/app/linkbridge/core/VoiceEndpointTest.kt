@@ -22,6 +22,14 @@ class VoiceEndpointTest {
         repeat(20) { e.hear(frame(3000), 3200); repeat(8) { e.hear(frame(100), 3200) } }
         assertEquals(false, e.started)
     }
+    @Test fun `마이크가 켜질 때의 빈 소리 뒤에 방 소음이 있어도 끝을 찾는다`() = assertEquals(25, end(0 to 2, 300 to 5, 3000 to 8, 300 to 40))
+    @Test fun `빈 소리 뒤 방 소음만으로는 말이 시작되지 않는 크기를 배운다`() {
+        val e = VoiceEndpoint()
+        repeat(2) { e.hear(frame(0), 3200) }
+        repeat(100) { e.hear(frame(150), 3200) }
+        repeat(100) { e.hear(frame(300), 3200) }
+        assertEquals(false, e.started)
+    }
     @Test fun `처음부터 말해도 끝을 찾는다`() = assertEquals(18, end(3000 to 8, 100 to 40))
     @Test fun `시끄러워 조용해지지 않아도 15초쯤이면 끝`() = assertEquals(true, end(100 to 3, 3000 to 300) in 150..160)
 }

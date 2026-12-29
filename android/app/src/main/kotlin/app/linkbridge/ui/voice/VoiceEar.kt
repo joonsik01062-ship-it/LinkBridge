@@ -137,7 +137,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             if (!texted && ++deaf >= DEAF) {
                 deaf = 0; picker.next()
                 // 마이크를 흘려 넣는 길을 인식기가 못 받는 폰일 수 있다: 모든 인식기를 돌아도 글이 없으면 원래 방식으로.
-                if (own && ++rounds >= picker.size) saved.edit().putBoolean(OWN, false).apply()
+                if (own && !saved.getBoolean(OWN_OK, false) && ++rounds >= picker.size) saved.edit().putBoolean(OWN, false).apply()
             }
         }
 
@@ -214,12 +214,17 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         if (mic == null) { hush.begin(); start() } else status = "듣는 도구: $name, 마이크를 켜 두고 말소리를 기다려요 · 지난번: $last"
     }
 
-    private fun keep(kind: EarKind) { if (saved.getString(KIND, null) != kind.name) saved.edit().putString(KIND, kind.name).apply() }
+    private fun keep(kind: EarKind) {
+        // 흘려 넣는 길로 글을 받아 본 폰이다: 시끄러워 헛돌아도 그 길을 끄지 않는다.
+        if (usedOwn && !saved.getBoolean(OWN_OK, false)) saved.edit().putBoolean(OWN_OK, true).apply()
+        if (saved.getString(KIND, null) != kind.name) saved.edit().putString(KIND, kind.name).apply()
+    }
 
     private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
 
     companion object {
         private const val KIND = "ear_kind"
+        private const val OWN_OK = "ear_own_ok"
         /** '띵 없는 듣기(시험)' 스위치. */
         const val OWN = "ear_own_mic"
         /** 다음에 들을 때 다른 인식기로 바꾼다. */
@@ -236,7 +241,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         /** '띵' 한 번이 울리는 시간. */
         private const val BEEP_MS = 700L
         private const val SETTLE_MS = 1_500L
-        private const val CUT_MS = 2_500L
+        private const val CUT_MS = 4_000L
 
         fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

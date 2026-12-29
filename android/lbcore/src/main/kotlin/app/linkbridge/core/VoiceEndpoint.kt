@@ -25,9 +25,9 @@ class VoiceEndpoint(private val rate: Int = 16_000) {
         }
         val level = sqrt(sum / count)
         val ms = count * 1000L / rate
-        // 가장 조용했던 크기를 둘레 소리로 본다.
-        noise = minOf(noise, level)
-        val loud = level > (noise * OVER).coerceIn(LOW, HIGH)
+        // 둘레 소리: 더 조용해지면 바로, 시끄러워지면 천천히 따라간다. 마이크가 막 켜질 때의 빈 소리(0)는 빼고 본다.
+        val loud = level > (if (noise == Double.MAX_VALUE) LOW else (noise * OVER).coerceIn(LOW, HIGH))
+        if (level >= 1.0) noise = if (level < noise) level else if (!loud) noise + (level - noise) * RISE else noise
         if (loud) { voice += ms; hush = 0 } else hush += ms
         if (voice >= VOICE_MS) spoken += ms
         // 말이 나기 전에 뚝 끊어지는 잡음은 모으지 않는다.
@@ -38,6 +38,7 @@ class VoiceEndpoint(private val rate: Int = 16_000) {
     private companion object {
         const val OVER = 2.5
         const val LOW = 180.0
+        const val RISE = 0.1
         const val HIGH = 2_500.0
         /** 이만큼 소리가 나야 말로 친다. */
         const val VOICE_MS = 200L
