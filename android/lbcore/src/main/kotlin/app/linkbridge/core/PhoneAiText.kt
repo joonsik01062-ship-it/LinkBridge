@@ -77,7 +77,7 @@ object PhoneAiText {
             }
         }
         val plain = buildString { flat.codePoints().forEach { if (!emoji(it)) appendCodePoint(it) } }
-            .replace(MASTER, "").replace(Regex("[*_`#\"“”]+"), "").replace(Regex("~+"), "")
+            .replace(MASTER, "").replace("당신", "사용자님").replace(Regex("[*_`#\"“”]+"), "").replace(Regex("~+"), "")
             .replace(Regex("[!！]+"), ".").replace(Regex("\\?[.?]+"), "?").replace(Regex("[.…]{2,}|…"), ".")
             .replace(Regex("\\s+"), " ").replace(Regex(" ([.,?])"), "$1").trim().trimStart('.', ',', ' ')
         val said = ArrayList<String>()

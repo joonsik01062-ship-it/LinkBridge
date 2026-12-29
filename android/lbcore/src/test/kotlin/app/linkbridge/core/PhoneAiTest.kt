@@ -105,6 +105,7 @@ class PhoneAiTest {
 
     @Test fun `못 해 주는 일을 해 주겠다는 문장은 뺀다`() {
         assertEquals("힘드셨겠네요.", PhoneAiText.tidy("힘드셨겠네요. 따뜻한 차를 준비해 드릴까요?"))
+        assertEquals("고양이가 사용자님을 좋아합니다.", PhoneAiText.tidy("고양이가 당신을 좋아합니다."))
         assertNull(PhoneAiText.tidy("영화를 찾아 드릴까요?")); assertNull(PhoneAiText.tidy("약 9조 1000만 1000만 1000만 1000만"))
         assertEquals("방법을 알려 드릴까요?", PhoneAiText.tidy("방법을 알려 드릴까요?"))
         assertFalse(PhoneAiText.claims("도움이 되도록 노력하겠습니다."))
