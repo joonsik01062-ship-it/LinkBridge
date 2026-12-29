@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ['ggml-org/gemma-4-E2B-it-GGUF:Q4_0', 'ggml-org/gemma-4-E2B-it-GGUF:Q8_0', 'ggml-org/gemma-4-E4B-it-GGUF']
+        model: ['ggml-org/gemma-4-E2B-it-GGUF:Q4_0']
     steps:
       - uses: actions/checkout@v4.2.2
       - name: llama.cpp 받기
@@ -31,5 +31,5 @@ jobs:
           for i in $(seq 1 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; kill -0 $! 2>/dev/null || break; sleep 5; done
           curl -sf http://127.0.0.1:8080/health || { tail -30 srv.log; exit 1; }
           grep -iE 'model size|file type|ftype' srv.log | head -4 || true
-          python3 tools/talk-ai/ctl.py
+          python3 tools/talk-ai/ask.py
           ps -o rss= -p $! | awk '{print "RSS_MB", $1/1024}'
