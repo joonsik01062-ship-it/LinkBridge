@@ -26,12 +26,14 @@ import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.linkbridge.BuildConfig
 import app.linkbridge.MainActivity
 import app.linkbridge.R
 import app.linkbridge.ai.PhoneModel
 import app.linkbridge.core.PhoneAiEngine
 import app.linkbridge.core.PhoneAiFile
 import app.linkbridge.core.PhoneAiGuard
+import app.linkbridge.core.PhoneAiText
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -45,12 +47,17 @@ import java.util.concurrent.Executors
 object PhoneAiModel : PhoneAiEngine {
     enum class Get { /** 받지 않았다. */ NONE, /** 받는 중. */ GETTING, /** 와이파이를 기다린다. */ WAITING, /** 받은 파일이 맞는지 보는 중. */ CHECKING, /** 멈췄거나 끊겼다. */ PAUSED, READY }
     enum class Power { OFF, LOADING, ON, /** 메모리가 모자라 켜지 않았다. */ NO_MEMORY, /** 켜지지 않는다. */ FAILED, /** 지난번에 앱이 함께 꺼져서 켜지 않는다. */ STOPPED }
-    data class Ui(val get: Get = Get.NONE, val got: Long = 0, /** 멈춘 까닭 같은 한 줄. */ val note: String = "", val power: Power = Power.OFF, /** 와이파이가 아니어서 받을지 묻는 중. */ val askData: Boolean = false, /** 그림 부품(GPU)으로 도는 중. */ val gpu: Boolean = false, /** 켠 뒤로 AI가 답한 횟수, 늦거나 안 돼서 규칙이 대신 답한 횟수, 첫 글자까지 걸린 시간들의 가운데(ms). */ val answered: Int = 0, val missed: Int = 0, val firstMs: Long = 0)
+    data class Ui(val get: Get = Get.NONE, val got: Long = 0, /** 멈춘 까닭 같은 한 줄. */ val note: String = "", val power: Power = Power.OFF, /** 와이파이가 아니어서 받을지 묻는 중. */ val askData: Boolean = false, /** 그림 부품(GPU)으로 도는 중. */ val gpu: Boolean = false, /** 켠 뒤로 AI가 답한 횟수, 늦거나 안 돼서 규칙이 대신 답한 횟수, 첫 글자까지 걸린 시간들의 가운데(ms). */ val answered: Int = 0, val missed: Int = 0, val firstMs: Long = 0,
+        /** 켜지지 않은 까닭 그대로(없으면 빈 글). GPU가 안 돼 CPU로 켰으면 GPU가 안 된 까닭. */ val why: String = "",
+        /** 켜는 중에 지금 하는 일과 켜기 시작한 때(elapsedRealtime), 켜는 데 걸린 시간. */ val step: String = "", val since: Long = 0, val loadMs: Long = 0,
+        /** [AI에게 시험]의 모습. */ val trial: Trial? = null)
+    /** 정해 둔 말 하나를 물어본 시험. [error]가 있으면 답을 못 받은 것이다. */
+    data class Trial(val busy: Boolean = false, val since: Long = 0, val answer: String = "", val detail: String = "", val error: String = "")
 
     const val SIZE = PhoneAiFile.SIZE
     private const val JOB = 1_987_004_201
     /** 켤 때 비어 있어야 하는 메모리(AI가 쓸 몫과 폰이 쓸 여유). */
-    private const val MEMORY = 2_000_000_000L
+    private const val MEMORY = 1_500_000_000L
     /** 지시문·나눈 말·답을 모두 담는 칸 수. */
     private const val ROOM = 4096
 
@@ -78,7 +85,7 @@ object PhoneAiModel : PhoneAiEngine {
     fun look() {
         if (ui.get == Get.GETTING || ui.get == Get.CHECKING) return
         val g = when { file.ready != null -> Get.READY; jobWaiting() -> Get.WAITING; file.have > 0 -> Get.PAUSED; else -> Get.NONE }
-        ui = ui.copy(get = g, got = file.have, power = if (ui.power == Power.OFF && guard.stopped) Power.STOPPED else ui.power)
+        ui = ui.copy(get = g, got = file.have, power = if (ui.power == Power.OFF && guard.stopped) Power.STOPPED else ui.power, why = if (ui.power == Power.OFF && guard.stopped) died() else ui.why)
     }
 
     // ── 받기 ──
@@ -112,6 +119,7 @@ object PhoneAiModel : PhoneAiEngine {
     /** [지우기]. */
     fun delete() {
         pause()
+        endTrial(error = "AI를 지웠어요.")
         val on = want
         close()
         worker.execute { synchronized(file) { file.delete() }; File(dir, "no-eyes2").delete(); File(dir, "mark").delete(); guard.reset(); main.post { ui = Ui(); want = on } }
@@ -186,34 +194,102 @@ object PhoneAiModel : PhoneAiEngine {
     @Volatile private var sees = false
 
     /** 말로 조작을 켰거나 앱으로 돌아왔다. 파일이 없으면 아무 일도 하지 않는다. */
-    fun open() { want = true; load() }
+    fun open() { want = true; look(); load() }
 
-    /** 말로 조작을 껐다: 메모리에서 내린다. */
-    fun close() { want = false; unload() }
+    /** 말로 조작을 껐다: 메모리에서 내린다. 시험 중이면 시험이 끝난 뒤에 내린다. */
+    fun close() { want = false; if (!trying) unload() }
 
     /** 카드의 [다시 켜 보기]. */
-    fun again() { guard.again(); ui = ui.copy(power = Power.OFF); load() }
+    fun again() { guard.again(); fresh = true; ui = ui.copy(power = Power.OFF, why = ""); load() }
+    /** 말로 조작이 켜져 있어 [again]이 뜻이 있다. */
+    val wanted get() = want
+    /** 켜다 만 저장 조각이 남아 다시 켜기를 막을 수 있어, 다시 켤 때 한 번 비운다. */
+    private var fresh = false
+
+    // ── 시험 ──
+
+    private var trying = false
+    /** 시험으로 물어본 것의 번호. */
+    private var trialNo = 0
+
+    /** [AI에게 시험]: 말로 조작이 꺼져 있어도 AI를 켜고 정해 둔 말 하나를 물어, 나오는 글자를 그대로 보인다. */
+    fun tryOut() {
+        if (trying || ui.get != Get.READY) return
+        trying = true
+        ui = ui.copy(trial = Trial(busy = true, since = android.os.SystemClock.elapsedRealtime()))
+        when (ui.power) {
+            Power.ON -> question()
+            Power.LOADING -> {}
+            else -> again()
+        }
+    }
+
+    /** 켜기가 끝났다(됐든 안 됐든). */
+    private fun settled() {
+        if (!trying) return
+        if (ui.power == Power.ON) question() else endTrial(error = "켜지지 않았어요. " + ui.why)
+    }
+
+    private fun question() {
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        var first = 0L
+        var n = 0
+        val sys = PhoneAiText.TALK
+        val turns = PhoneAiText.TALK_EXAMPLES + PhoneAi.SENTENCE
+        run({ t ->
+            if (n == trialNo && n != 0) {
+                trialNo = 0
+                val all = android.os.SystemClock.elapsedRealtime() - t0
+                val said = t?.trim().orEmpty()
+                if (said.isEmpty()) endTrial(error = "답이 나오지 않았어요. " + (if (t == null) askWhy else "빈 답이 왔어요."))
+                else endTrial(said, "첫 글자까지 ${sec(first)}초, 다 답하는 데 ${sec(all)}초, 켜는 데 ${sec(ui.loadMs)}초. ${if (ui.gpu) "빠른 부품(GPU)으로 돌았어요." else "느린 부품(CPU)으로 돌았어요."}")
+            }
+        }) { m, my -> m.ask(sys, turns, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT) { s ->
+            if (first == 0L && s.isNotBlank()) first = android.os.SystemClock.elapsedRealtime() - t0
+            main.post { if (n == trialNo && n != 0) ui = ui.copy(trial = ui.trial?.copy(answer = s)) }
+            my == askNow
+        } }
+        n = asked; trialNo = n
+    }
+
+    private fun endTrial(answer: String = ui.trial?.answer.orEmpty(), detail: String = "", error: String = "") {
+        if (!trying) return
+        trying = false; trialNo = 0
+        ui = ui.copy(trial = Trial(answer = answer, detail = detail, error = error.trim()))
+        if (!want) unload()
+    }
+
+    private fun sec(ms: Long) = String.format(java.util.Locale.ROOT, "%.1f", ms / 1000.0)
+
+    /** 고칠 사람에게 보낼 글. 들은 말은 들어 있지 않다. */
+    fun report() = listOf("받아서 쓰는 AI: ${aiTitle(ui)}", ui.why, ui.trial?.detail.orEmpty(), ui.trial?.error.orEmpty(), if (ui.trial?.answer.isNullOrEmpty()) "" else "시험 답: ${ui.trial?.answer}", room(),
+        "${Build.MODEL} · ${if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE} · 안드로이드 ${Build.VERSION.RELEASE} · ${BuildConfig.BUILD_ID}").filter { it.isNotEmpty() }.joinToString("\n")
 
     private fun unload() {
+        endTrial(error = "앱이 뒤로 가거나 폰의 메모리가 모자라 AI를 내렸어요. 다시 눌러 주세요.")
         gen++; stop()
         val had = ui.power
         if (had == Power.ON || had == Power.LOADING) worker.execute { drop() }
-        if (had != Power.STOPPED) ui = ui.copy(power = Power.OFF)
+        if (had != Power.STOPPED) ui = ui.copy(power = Power.OFF, step = "")
     }
 
     private fun drop() { val m = model ?: return; model = null; runCatching { m.close() } }
 
     private fun load() {
-        if (!want || ui.power == Power.LOADING || ui.power == Power.ON) return
-        val path = file.ready?.path ?: return
-        if (guard.stopped) { ui = ui.copy(power = Power.STOPPED); return }
-        if (memory().let { it.lowMemory || it.availMem < MEMORY }) { ui = ui.copy(power = Power.NO_MEMORY); return }
+        if (!want && !trying || ui.power == Power.LOADING || ui.power == Power.ON) return
+        val path = file.ready?.path ?: return endTrial(error = "받은 AI 파일이 없어요.")
+        if (guard.stopped) { ui = ui.copy(power = Power.STOPPED, why = died()); return settled() }
+        if (memory().let { it.lowMemory || it.availMem < MEMORY }) { ui = ui.copy(power = Power.NO_MEMORY, why = room() + " 켜려면 ${gb(MEMORY)}가 비어 있어야 해요."); return settled() }
         val g = ++gen
         bad = 0
-        ui = ui.copy(power = Power.LOADING)
+        val clean = fresh; fresh = false
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        ui = ui.copy(power = Power.LOADING, why = "", step = "", since = t0)
         worker.execute {
             if (g != gen) return@execute
             drop()
+            if (clean) runCatching { file.cache.deleteRecursively() }
+            whys.clear()
             guard.enter()
             // 그림까지 보게 올려 보고, 안 되면 글만 보게 올린다. 올리다 앱이 꺼지면 표시가 남아 다음에는 글만 본다.
             val blind = File(dir, "no-eyes2")
@@ -236,19 +312,42 @@ object PhoneAiModel : PhoneAiEngine {
             guard.leave()
             model = m
             sees = eyes
-            main.post { if (g == gen) ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON, gpu = gpu) }
+            val ms = android.os.SystemClock.elapsedRealtime() - t0
+            val why = if (m == null || !gpu) whys.distinct().joinToString("\n").ifEmpty { if (m != null && guard.cpuOnly) "GPU로 켜다가 앱이 꺼진 적이 있어 CPU로 켰어요." else "" } else ""
+            main.post { if (g == gen) { ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON, gpu = gpu, step = "", why = why, loadMs = ms); settled() } }
         }
     }
 
     /** 켜고 한 마디 시켜 본다: 첫 답이 느린 것도 이때 치른다. */
     private fun start(path: String, gpu: Boolean, eyes: Boolean, eyesGpu: Boolean): PhoneModel? {
         var m: PhoneModel? = null
+        val how = if (gpu) "GPU" else "CPU"
+        main.post { if (ui.power == Power.LOADING) ui = ui.copy(step = if (gpu) "빠른 부품(GPU)으로 켜 보는 중" else "느린 부품(CPU)으로 켜 보는 중") }
         return try {
             file.cache.mkdirs()
             m = PhoneModel(path, file.cache.path, gpu, ROOM, true, eyes, eyesGpu)
-            m.ask("한 낱말로만 답한다.", listOf("안녕"), 4, 0.0) { true }
+            val said = m.ask("한 낱말로만 답한다.", listOf("대한민국의 수도는?"), 8, 0.0) { true }
+            // 켜지기는 해도 글자가 안 나오거나 엉뚱한 글자만 나오는 GPU가 있다: 그러면 다음 길로 간다.
+            if (said.isBlank() || gpu && "서울" !in said) throw IllegalStateException("켜졌지만 답이 이상함: '${said.take(40)}'")
             m
-        } catch (e: Throwable) { runCatching { m?.close() }; null }
+        } catch (e: Throwable) { whys += "$how${if (eyes) "+그림" else ""}: ${told(e)}"; runCatching { m?.close() }; null }
+    }
+
+    private val whys = ArrayList<String>()
+    /** 마지막으로 물은 것이 틀어진 까닭. */
+    private var askWhy = ""
+    private fun told(e: Throwable) = "${e.javaClass.simpleName} ${e.message.orEmpty()}".trim().replace(Regex("\\s+"), " ").take(300)
+
+    /** 지금 메모리를 쉬운 말로. */
+    private fun room() = memory().let { "빈 메모리 ${gb(it.availMem)} (모두 ${gb(it.totalMem)})" + if (it.lowMemory) ", 폰이 메모리가 모자라다고 해요." else "." }
+
+    /** 폰이 적어 둔, 마지막으로 앱이 꺼진 까닭. */
+    private fun died(): String {
+        if (Build.VERSION.SDK_INT < 30) return ""
+        val x = runCatching { app.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(app.packageName, 0, 5) }.getOrNull()
+            ?.firstOrNull { it.processName == app.packageName && it.reason != ApplicationExitInfo.REASON_USER_REQUESTED && it.reason != 16 } ?: return ""
+        val n = when (x.reason) { ApplicationExitInfo.REASON_CRASH_NATIVE -> "실행 도구가 고장 남"; ApplicationExitInfo.REASON_LOW_MEMORY -> "메모리가 모자람"; ApplicationExitInfo.REASON_ANR -> "앱이 멈춤"; ApplicationExitInfo.REASON_CRASH -> "앱이 고장 남"; ApplicationExitInfo.REASON_SIGNALED -> "폰이 끔(신호 ${x.status})"; else -> "까닭 번호 ${x.reason}" }
+        return "폰이 적어 둔 까닭: $n. ${x.description.orEmpty().take(200)}".trim()
     }
 
     private fun memory() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it) }
@@ -280,9 +379,11 @@ object PhoneAiModel : PhoneAiEngine {
             guard.enter()
             val t = runCatching { work(m, my) }
             guard.leave()
+            val broke = t.exceptionOrNull()?.let(::told)
             main.post {
+                if (broke != null) askWhy = broke
                 // 거듭 틀어지면 내려놓고 규칙으로만 답한다.
-                if (t.isFailure && ++bad >= 2 && ui.power == Power.ON) { unload(); ui = ui.copy(power = Power.FAILED) } else if (t.isSuccess) bad = 0
+                if (t.isFailure && ++bad >= 2 && ui.power == Power.ON) { if (my == askNow) end(null); unload(); ui = ui.copy(power = Power.FAILED, why = askWhy); return@post } else if (t.isSuccess) bad = 0
                 if (my == askNow) end(t.getOrNull())
             }
         }
@@ -297,7 +398,10 @@ object PhoneAiModel : PhoneAiEngine {
         ui = ui.copy(firstMs = firsts.sorted()[firsts.size / 2])
     }
 
-    override fun stop() { askNow = 0; model?.stop() }
+    override fun stop() {
+        askNow = 0; model?.stop()
+        if (trialNo != 0) endTrial(error = "말로 조작이 다른 말을 듣느라 시험을 멈췄어요. 조용할 때 다시 눌러 주세요.")
+    }
 
     /** 그때 뒤로 앱이 고장(네이티브 죽음·메모리 부족·멈춤)으로 꺼졌는가. 모르면 null. */
     private fun diedSince(since: Long): Boolean? {

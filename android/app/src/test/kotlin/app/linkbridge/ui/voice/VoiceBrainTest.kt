@@ -366,6 +366,12 @@ class VoiceBrainTest {
     private fun VoiceBrain.ok() = state(State(pc.runs.last().first, 0, St.DONE))
     private fun VoiceBrain.offer() { aiAnswers += "밝기 낮춰 줘"; ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); assertEquals("밝기를 줄일까요?", ui.reply); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips); assertTrue(pc.runs.isEmpty(), "묻기 전에는 하지 않는다"); mouth.end() }
 
+    @Test fun `AI가 한 답과 정해 둔 답을 가려 표시한다`() {
+        val v = withAi()
+        aiAnswers += "정말 잘하셨습니다."; ear.hear("이지스 나 오늘 상 받았어"); assertEquals("정말 잘하셨습니다.", v.ui.reply); assertEquals(v.ui.reply, v.ui.aiSaid); mouth.end()
+        ear.hear("이지스 나 오늘 상 받았어"); assertEquals("규칙의 답.", v.ui.reply); assertEquals("", v.ui.aiSaid)
+    }
+
     @Test fun `AI가 짐작한 일은 묻고 응일 때만 한다`() {
         val v = withAi(); v.offer(); ear.hear("응"); assertEquals(VoiceOp.BRIGHT, pc.runs.single().second.single().op); assertTrue(v.ui.tips.isEmpty()); assertEquals("네.", v.ui.reply)
         mouth.end(); v.ok(); ear.hear("응"); assertEquals(1, pc.runs.size, "한 번만 한다")

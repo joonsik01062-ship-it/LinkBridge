@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import app.linkbridge.core.VoiceIntent
 import app.linkbridge.ui.ExitButton
 import app.linkbridge.ui.LB
+import app.linkbridge.ui.PhoneAiModel
+import app.linkbridge.ui.aiLine
 import app.linkbridge.ui.minTouch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -132,6 +134,8 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
 
     if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+    if (ui.reply.isNotEmpty() && ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) Text("폰 안의 AI가 한 답", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+    if (ui.on) aiLine(PhoneAiModel.ui).let { if (it.isNotEmpty()) Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted) }
     if (ui.alarm.isNotEmpty()) Button(onClick = onAlarm, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("⏰ ${ui.alarm}", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
 
     for (r in ui.rows) Column {

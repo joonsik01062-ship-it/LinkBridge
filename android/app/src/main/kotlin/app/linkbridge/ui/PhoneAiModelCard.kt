@@ -1,5 +1,9 @@
 package app.linkbridge.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,11 +18,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import app.linkbridge.ui.PhoneAiModel.Get
 import app.linkbridge.ui.PhoneAiModel.Power
 
@@ -26,6 +34,7 @@ import app.linkbridge.ui.PhoneAiModel.Power
 @Composable
 internal fun PhoneAiModelPart() {
     val u = PhoneAiModel.ui
+    val ctx = LocalContext.current
     var sure by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { PhoneAiModel.look() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -39,14 +48,27 @@ internal fun PhoneAiModelPart() {
         }
         val more = aiHelp(u)
         if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.bodySmall)
+        if (u.get == Get.READY && u.power == Power.LOADING) Text(aiWait(u.step, u.since, u.power), style = MaterialTheme.typography.bodyMedium)
+        if (u.get == Get.READY && u.why.isNotEmpty()) Text((if (u.power == Power.ON) "GPU가 안 된 까닭: " else "") + u.why, style = MaterialTheme.typography.bodySmall)
         if (u.answered + u.missed > 0) Text(aiCount(u), style = MaterialTheme.typography.bodySmall)
         if (u.note.isNotEmpty()) Text(u.note, style = MaterialTheme.typography.bodyMedium)
+        if (u.get == Get.READY) u.trial?.let { t ->
+            Text("물은 말: ${PhoneAi.SENTENCE}", style = MaterialTheme.typography.bodySmall)
+            if (t.busy && t.answer.isEmpty() && u.power == Power.ON) Text(aiWait("답을 만드는 중", t.since, u.power), style = MaterialTheme.typography.bodyMedium)
+            if (t.answer.isNotEmpty()) Text("AI의 답: ${t.answer}", style = MaterialTheme.typography.bodyLarge)
+            if (t.detail.isNotEmpty()) Text(t.detail, style = MaterialTheme.typography.bodySmall)
+            if (t.error.isNotEmpty()) Text(t.error, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        if (u.get == Get.READY) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = PhoneAiModel::tryOut, enabled = u.trial?.busy != true) { Text("AI에게 시험") }
+            if (u.trial?.busy == false || u.why.isNotEmpty()) TextButton(onClick = { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("폰 안의 AI", PhoneAiModel.report())) }) { Text("결과 복사") }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (u.get) {
                 Get.NONE -> Button(onClick = { PhoneAiModel.get() }) { Text("받기 ${PhoneAiModel.gb(PhoneAiModel.SIZE)}") }
                 Get.GETTING, Get.WAITING, Get.CHECKING -> OutlinedButton(onClick = PhoneAiModel::pause) { Text("멈춤") }
                 Get.PAUSED -> Button(onClick = { PhoneAiModel.get() }) { Text("이어받기") }
-                Get.READY -> if (u.power == Power.STOPPED || u.power == Power.FAILED || u.power == Power.NO_MEMORY) Button(onClick = PhoneAiModel::again) { Text("다시 켜 보기") }
+                Get.READY -> if (PhoneAiModel.wanted && (u.power == Power.STOPPED || u.power == Power.FAILED || u.power == Power.NO_MEMORY)) OutlinedButton(onClick = PhoneAiModel::again) { Text("다시 켜 보기") }
             }
             if (u.get == Get.PAUSED || u.get == Get.READY) TextButton(onClick = { sure = true }) { Text("지우기") }
         }
@@ -84,6 +106,25 @@ internal fun aiTitle(u: PhoneAiModel.Ui) = when (u.get) {
     }
 }
 
+/** 켜거나 답하는 동안 몇 초째인지 보인다: 멈춘 것인지 하는 중인지 알 수 있게. */
+@Composable
+private fun aiWait(what: String, since: Long, power: Power): String {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(since, power) { while (true) { now = SystemClock.elapsedRealtime(); delay(1000) } }
+    val s = (maxOf(0, now - since) / 1000).toInt()
+    return "${what.ifEmpty { "준비하는 중" }} · ${s}초째" + if (power == Power.LOADING) aiSlow(s) else ""
+}
+
+internal fun aiSlow(s: Int) = if (s >= 120) ". 너무 오래 걸려요. 앱을 껐다가 켠 다음 다시 해 보세요." else if (s >= 20) ". 처음에는 1분쯤 걸릴 수 있어요." else ""
+
+/** 말로 조작 화면의 작은 한 줄: AI가 지금 답할 수 있는지. 받지 않았으면 아무것도 보이지 않는다. */
+internal fun aiLine(u: PhoneAiModel.Ui) = if (u.get != Get.READY) "" else when (u.power) {
+    Power.OFF -> ""
+    Power.LOADING -> "폰 안의 AI를 켜는 중이에요. 그동안에는 정해 둔 답만 해요."
+    Power.ON -> if (u.gpu) "폰 안의 AI 켜짐" else "폰 안의 AI 켜짐 (느린 CPU로)"
+    Power.NO_MEMORY, Power.FAILED, Power.STOPPED -> "폰 안의 AI가 안 켜졌어요. 정해 둔 답만 해요. 설정의 [폰 안의 AI]에서 까닭을 볼 수 있어요."
+}
+
 /** 정말 쓰이는지 눈으로 보게 한다. */
 internal fun aiCount(u: PhoneAiModel.Ui) = "지금까지 AI가 제때 답한 것 ${u.answered}번, 늦거나 안 돼서 원래 답을 쓴 것 ${u.missed}번" +
     (if (u.firstMs > 0) String.format(java.util.Locale.ROOT, ", 첫 글자까지 보통 %.1f초", u.firstMs / 1000.0) else "") + if (u.power == Power.ON) (if (u.gpu) " (빠른 부품 GPU로 도는 중)" else " (GPU가 안 돼서 느린 CPU로 도는 중)") else ""
@@ -92,9 +133,9 @@ internal fun aiHelp(u: PhoneAiModel.Ui) = when (u.get) {
     Get.GETTING -> "앱을 나가도 받아요. 앱을 완전히 닫으면 멈출 수 있어요."
     Get.WAITING -> "연결되면 받던 데부터 이어서 받아요."
     Get.READY -> when (u.power) {
-        Power.OFF -> "말로 조작을 켜면 함께 켜져요."
+        Power.OFF -> "말로 조작을 켜면 함께 켜져요. 지금 되는지 보려면 [AI에게 시험]을 누르세요."
         Power.LOADING -> "그동안에는 원래 하던 대로 답해요."
-        Power.ON -> "말로 조작을 끄면 함께 꺼져요."
+        Power.ON -> "말로 조작을 끄면 함께 꺼져요. “안녕” 같은 인사는 정해 둔 답이 먼저 나와요."
         Power.NO_MEMORY -> "다른 앱을 닫고 다시 켜 보세요. 그동안에는 원래 하던 대로 답해요."
         Power.FAILED -> "그동안에는 원래 하던 대로 답해요."
         Power.STOPPED -> "지난번에 AI를 쓰다가 앱이 꺼졌어요. 그래서 저절로 켜지 않아요. 말로 조작은 원래대로 돼요."

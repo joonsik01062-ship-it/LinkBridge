@@ -69,6 +69,10 @@ jobs:
         if: steps.chk.outputs.has == 'true'
         run: python3 -I ci/api_check.py "$ANDROID_HOME/platforms/android-35/data/api-versions.xml" lbcore/build/classes/kotlin/main app/build/tmp/kotlin-classes/debug app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes
         working-directory: android
+      # 폰(arm64)에서 AI가 켜지려면 앱 안에 있어야 하는 것: 압축 안 된 실행 도구와 GPU 라이브러리 선언.
+      - name: 앱 안의 AI 부품 검사
+        if: steps.chk.outputs.has == 'true'
+        run: python3 -I android/ci/ai_parts.py android/app/build/outputs/apk/debug/app-debug.apk
       # 산출물 SHA-256 체크섬(내려받은 파일이 그대로인지 확인하는 용도; 서명이 아니다).
       - name: SHA-256 checksum
         if: steps.chk.outputs.has == 'true'

@@ -106,7 +106,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
             val last = mine
             when {
                 my != no -> done(Answer.Say(r.reply))
-                r.again && last != null -> done(Answer.Say(TalkReply(last)))
+                r.again && last != null -> done(Answer.Say(TalkReply(last, ai = true)))
                 r.maker && ai.ready() -> say(TalkReply(MADE_BY))
                 !may || !ai.ready() -> say(r.reply)
                 r.astray(text) && order == null -> talk(my, text, r, LONG_MS, ::say)
@@ -140,7 +140,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                 t == null -> say(r.reply, false)
                 // 하지 않은 일을 했다고 하는 답은 들려주지 않는다.
                 PhoneAiText.claims(t) -> say(if (r.matched == "rule" || r.matched == "words" || r.matched == "everyday") r.reply else TalkReply(VoiceReply.CANNOT_DO), false)
-                else -> say(TalkReply(t), true)
+                else -> say(TalkReply(t, ai = true), true)
             }
         }
 

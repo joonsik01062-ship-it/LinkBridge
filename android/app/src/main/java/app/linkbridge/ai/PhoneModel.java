@@ -27,6 +27,8 @@ public final class PhoneModel implements AutoCloseable {
     public interface Out { boolean text(String soFar); }
 
     private static final long STOP_WAIT_S = 10;
+    /** 이만큼 글자가 하나도 더 안 나오면 멎은 것으로 본다. */
+    private static final long STUCK_S = 120;
     private final Engine engine;
     private volatile boolean stop;
 
@@ -79,14 +81,17 @@ public final class PhoneModel implements AutoCloseable {
                 @Override public void onError(Throwable e) { box.add(e); }
             });
             boolean cut = false;
-            long until = 0;
+            long until = 0, moved = System.nanoTime();
             while (true) {
                 Object x = box.poll(50, TimeUnit.MILLISECONDS);
                 if (x == end) break;
                 if (x instanceof Throwable) {
                     if (cut) break; // 그만하라고 해서 끝난 것이다
-                    throw new Exception(((Throwable) x).getClass().getSimpleName());
+                    throw new Exception(((Throwable) x).getClass().getSimpleName() + ": " + ((Throwable) x).getMessage());
                 }
+                if (x != null) moved = System.nanoTime();
+                boolean stuck = !cut && System.nanoTime() - moved > TimeUnit.SECONDS.toNanos(STUCK_S);
+                if (stuck) { talk.cancelProcess(); throw new Exception(STUCK_S + "초 동안 글자가 나오지 않음"); }
                 if (x != null && !cut) { all.append((String) x); if (!out.text(all.toString())) stop = true; }
                 if (stop && !cut) { cut = true; until = System.nanoTime() + TimeUnit.SECONDS.toNanos(STOP_WAIT_S); talk.cancelProcess(); }
                 if (cut && System.nanoTime() > until) throw new Exception("멈추지 않음");

@@ -94,5 +94,27 @@ class PhoneAiOnDeviceTest {
         }
     }
 
+    /** 설정의 [AI에게 시험] 단추 길: 말로 조작을 켜지 않아도 AI가 켜지고, 글자가 나오는 대로 보이고, 끝나면 내려간다. */
+    @Test fun tryButton() {
+        assertEquals(PhoneAiFile.SIZE, model.length(), "AI 파일이 없다: $model")
+        File(dir, "mark2").writeText("cpu")
+        ActivityScenario.launch<MainActivity>(android.content.Intent(app, MainActivity::class.java)).use {
+            inst.runOnMainSync { PhoneAiModel.look(); PhoneAiModel.tryOut() }
+            val end = SystemClock.elapsedRealtime() + 900_000
+            var u = PhoneAiModel.ui
+            val grew = LinkedHashSet<Int>()
+            while (SystemClock.elapsedRealtime() < end) {
+                inst.runOnMainSync { u = PhoneAiModel.ui }
+                u.trial?.answer?.length?.let { if (it > 0) grew += it }
+                if (u.trial?.busy != true) break
+                Thread.sleep(50)
+            }
+            Log.i(TAG, "시험 단추: 글자가 늘어난 걸음 ${grew.size}, ${u.trial}\n${PhoneAiModel.report()}")
+            assertTrue(u.trial != null && u.trial!!.error.isEmpty() && u.trial!!.answer.isNotBlank(), "시험이 답을 못 받았다: ${u.trial} ${u.why}")
+            assertTrue(grew.size > 1, "글자가 나오는 대로 보이지 않았다: $grew")
+            assertEquals(PhoneAiModel.Power.OFF, u.power, "끝난 뒤에도 켜져 있다")
+        }
+    }
+
     private companion object { const val TAG = "LbAi" }
 }

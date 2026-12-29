@@ -113,6 +113,8 @@ data class VoiceUi(
     val news: Int = 0,
     /** 시킨 말이나 건 말에 하는 대답(소리로도 나간다). */
     val reply: String = "",
+    /** 대답 가운데 폰 안의 AI가 만든 말. 없으면 정해 둔 답이다. */
+    val aiSaid: String = "",
     /** 지금 소리 내어 말하는 중(그동안 마이크는 쉰다). */
     val speaking: Boolean = false,
     /** 스위치 '소리로 대답'. */
@@ -377,7 +379,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun ask(o: PhoneAiOrder.Offer, text: String) {
         if (hidden || ui.partial.isNotEmpty() || laptop.problem() != null) return // 말하는 도중에는 끼어들지 않는다
         offer = o; offerUntil = now() + OFFER_MS; alarmUntil = NEVER
-        batch { show(o.question, text); set(ui.copy(tips = OFFER_TIPS)); say(o.question) }
+        batch { show(o.question, text); set(ui.copy(tips = OFFER_TIPS, aiSaid = o.question)); say(o.question) }
     }
 
     /** AI의 답을 다 기다렸다. */
@@ -419,7 +421,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 }
                 if (r?.asks == true) alarmUntil = now() + ALARM_MS
                 val a = r?.text?.trim()?.ifEmpty { null } ?: VoiceReply.NO_ANSWER
-                batch { tell(a, text, did) }
+                batch { tell(a, text, did); set(ui.copy(aiSaid = if (r?.ai == true) a else "")) }
             }
             if (ai == null) b.reply(t, now(), state) { got(it) }
             else {

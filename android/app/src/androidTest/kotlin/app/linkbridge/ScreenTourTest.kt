@@ -133,7 +133,9 @@ class ScreenTourTest {
             Triple("getting", PhoneAiModel.Ui(PhoneAiModel.Get.GETTING, 1_000_000_000), "받는 중이에요"),
             Triple("paused", PhoneAiModel.Ui(PhoneAiModel.Get.PAUSED, 1_000_000_000, "인터넷이 끊겨서 멈췄어요. 이어받기를 눌러 주세요."), "이어받기"),
             Triple("ready", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE), "다 받았어요"),
-            Triple("stopped", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE, power = PhoneAiModel.Power.STOPPED), "다시 켜 보기"),
+            Triple("stopped", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE, power = PhoneAiModel.Power.STOPPED), "AI에게 시험"),
+            Triple("tried", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE, trial = PhoneAiModel.Trial(answer = "정말 잘하셨습니다.", detail = "첫 글자까지 0.8초, 다 답하는 데 1.9초.")), "AI의 답: 정말 잘하셨습니다."),
+            Triple("failed", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE, power = PhoneAiModel.Power.FAILED, why = "GPU: LiteRtLmJniException INTERNAL\nCPU: LiteRtLmJniException INTERNAL", trial = PhoneAiModel.Trial(error = "켜지지 않았어요.")), "켜지지 않았어요."),
         )) { inst.runOnMainSync { PhoneAiModel.showForTest(u) }; settle(); assertOnScreen(text, "phone_ai_$name"); shot("phone_ai_$name") }
         inst.runOnMainSync { PhoneAiModel.showForTest(was) }
     }

@@ -133,7 +133,7 @@ internal object VoiceChip {
     private fun fill(a: Activity, root: ViewGroup, card: LinearLayout) {
         val ui = VoiceControl.ui
         // 1초마다 다시 불린다: 바뀐 것이 없으면 그대로 둔다(누르는 도중에 단추가 새로 만들어지지 않게).
-        val now = listOf(ui.problem, ui.resting, ui.heard, ui.note, ui.rows, ui.choices, ui.reply)
+        val now = listOf(ui.problem, ui.resting, ui.heard, ui.note, ui.rows, ui.choices, ui.reply, ui.aiSaid)
         if (card.getTag(R.id.voice_hide) == now) return
         card.setTag(R.id.voice_hide, now)
         card.removeAllViews()
@@ -146,7 +146,7 @@ internal object VoiceChip {
         body.addView(text(ui.problem?.title ?: ui.resting ?: "듣고 있어요. 바로 말하세요.", 15f, BLUE))
         ui.problem?.let { if (it.help != ui.note) body.addView(text(it.help, 16f)) }
         if (ui.heard.isNotEmpty()) body.addView(text("“${ui.heard}”", 20f, bold = true))
-        if (ui.reply.isNotEmpty()) body.addView(text(ui.reply, 17f, BLUE, bold = true))
+        if (ui.reply.isNotEmpty()) { body.addView(text(ui.reply, 17f, BLUE, bold = true)); if (ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) body.addView(text("폰 안의 AI가 한 답", 13f)) }
         for (r in ui.rows) body.addView(text(rowText(r), 16f, rowColor(r)))
         if (ui.note.isNotEmpty() && ui.choices.isEmpty()) body.addView(text(ui.note, 16f))
         if (ui.choices.isNotEmpty()) {

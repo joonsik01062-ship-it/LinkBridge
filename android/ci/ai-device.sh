@@ -15,7 +15,7 @@ adb shell rm /data/local/tmp/m.litertlm
 adb shell df -h /data
 adb shell cat /proc/meminfo | head -3
 failed=""
-for t in direct throughApp; do
+for t in direct throughApp tryButton; do
   adb logcat -c
   adb shell am instrument -w -e class "app.linkbridge.PhoneAiOnDeviceTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/ai-$t.txt" 2>&1
   adb logcat -d > "$OUT/ai-$t-logcat.txt"

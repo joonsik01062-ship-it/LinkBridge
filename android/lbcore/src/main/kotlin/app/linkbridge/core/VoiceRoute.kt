@@ -14,7 +14,7 @@ interface TalkBrain {
 /** [doing]=같은 말에서 시켜서 이미 보낸 일(보여 줄 말), [linked]=노트북에 시킬 수 있다, [asking]=알람을 물어 두고 대답을 기다린다. */
 data class TalkState(val linked: Boolean, val doing: List<String> = emptyList(), val asking: Boolean = false)
 /** [alarm]=맞출 알람(맞췄다고는 맞춘 뒤에만 말한다), [asks]=알람을 맞출지 물었다, [known]=뜻을 알고 한 대답이다. */
-data class TalkReply(val text: String, val alarm: PhoneAlarm? = null, val asks: Boolean = false, val known: Boolean = true)
+data class TalkReply(val text: String, val alarm: PhoneAlarm? = null, val asks: Boolean = false, val known: Boolean = true, /** 폰 안의 AI가 만든 말이다(화면에 표시한다). */ val ai: Boolean = false)
 
 /** 이지스의 대답 읽기. 모양이 다르면 null, 모르는 말이면 [TalkReply]도 null. */
 object AegisReply {
