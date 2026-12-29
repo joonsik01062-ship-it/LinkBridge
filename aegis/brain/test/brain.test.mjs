@@ -91,6 +91,11 @@ test('연습 문장: 속에서 고장 나지 않고, 90% 넘게 답한다 (맞�
 test('낱말 규칙이 엉뚱한 곳에서 걸리지 않는다', () => {
   for (const [q, no] of [['엄마한테 전화해줘', '화해'], ['고양이가 아파', '이 아픔'], ['영어 단어 외우는 게 제일 싫어', '출근 싫'], ['아침에 일어나기가 너무 힘들어', '감정'], ['연차휴가 예를 들면', '휴가']]) assert.notEqual(ask(q).topic, no, q); assert.equal(ask('멀미 설명해줘').matched, 'know');
 });
+test('낱말 하나로 딴 이야기를 하지 않는다: 매운 입, 혼자 라면, 동물 싸움, 수학, 노래 잘하는 법', () => {
+  for (const [q, topic] of [['매운 거 먹었더니 입에 불났어', '입에 불남'], ['혼자 라면 끓였어', '혼자 라면'], ['사자랑 호랑이랑 싸우면', '동물 싸움'], ['너 수학 잘해?', '이지스 수학'], ['노래 잘 부르는 법', '노래 잘하는 법']]) assert.equal(ask(q).topic, topic, q);
+  for (const q of ['집에 불났어', '부엌에 불났어', '불이 났어']) assert.match(ask(q).text, /119/, q);
+  for (const q of ['친구랑 싸웠어', '혼자라서 외로워', '노래방 다녀왔어', '우리 딸이 수학을 너무 잘해']) assert.doesNotMatch(ask(q).topic, /동물 싸움|혼자 라면|노래 잘하는 법|이지스 수학/, q);
+});
 test('바탕 답과 실제로 나온 답도 말투 검사', () => {
   const src = fs.readFileSync(path.join(here, '..', 'src', 'everyday.js'), 'utf8'), E = vm.runInNewContext(src + ';[EVERYDAY,PEOPLE]'), bad = [];
   for (const x of E[0].flatMap((e) => e[2]).concat(Object.values(E[1]))) if (/주인님|해요\.|!/.test(x) || T.split(x).length > 3 || T.lint(x, 3, true).length) bad.push(x); assert.deepEqual(bad, []);
