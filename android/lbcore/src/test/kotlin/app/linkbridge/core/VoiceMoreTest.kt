@@ -268,3 +268,23 @@ class VoiceMoreTest {
         assertNull(say("한 번 더")); assertEquals("timer_cancel", say("예약 취소"))
     }
 }
+
+/** 물어보는 꼴의 번역과 남은 시간. */
+class VoiceAskTest {
+    private fun ops(x: String, c: VoiceContext = VoiceContext()) = (VoiceIntent.parse(x, c) as? VoiceResult.Do)?.steps?.single()
+    @kotlin.test.Test fun `무엇이 다른 나라 말로 뭐냐고 물으면 번역한다`() {
+        for ((x, s) in listOf("고마워 일본어로 뭐야" to "ja\n고마워", "사과가 영어로 뭐야?" to "en\n사과", "안녕히 가세요 중국어로 뭐라고 해" to "zh-CN\n안녕히 가세요", "전문가 영어로 뭐예요" to "en\n전문가"))
+            kotlin.test.assertEquals(VoiceStep(VoiceOp.TRANSLATE, s), ops(x), x)
+        for (x in listOf("이거 영어로 뭐야", "그게 영어로 뭐야", "영어로 뭐야", "네 이름 영어로 뭐야")) kotlin.test.assertNull(ops(x), x)
+    }
+    @kotlin.test.Test fun `몇 분 남았는지는 예약해 두었을 때만 묻는다`() {
+        kotlin.test.assertNull(ops("몇 분 남았어"))
+        kotlin.test.assertEquals(VoiceStep(VoiceOp.INFO, "timer"), ops("몇 분 남았어", VoiceContext(timer = true)))
+        val v = VoiceListen(); val c = VoiceContext()
+        v.turnOn(0)
+        fun timer(now: Long) = v.context(c, now).timer
+        v.tapped("30분 뒤에 노트북 꺼 줘", c, 1_000); kotlin.test.assertTrue(timer(60_000)); kotlin.test.assertFalse(timer(31 * 60_000L))
+        v.state(VoiceMessages.State(v.running!!, 0, VoiceMessages.St.DONE, null, emptyList()), 2_000)
+        v.tapped("예약 취소", c, 20_000); kotlin.test.assertFalse(timer(60_000))
+    }
+}

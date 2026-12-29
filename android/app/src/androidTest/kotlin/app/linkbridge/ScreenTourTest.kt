@@ -9,6 +9,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.linkbridge.core.NavTargets
+import app.linkbridge.core.PhoneAlarm
+import app.linkbridge.core.TalkReply
+import app.linkbridge.core.TalkState
 import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.HandlePrefs
 import app.linkbridge.ui.PhoneAi
@@ -19,12 +22,16 @@ import app.linkbridge.ui.RingHost
 import app.linkbridge.ui.RingMode
 import app.linkbridge.ui.buildToolEntries
 import app.linkbridge.ui.future.FxActivity
+import app.linkbridge.ui.voice.AegisTalk
+import app.linkbridge.ui.voice.PhoneClock
+import app.linkbridge.ui.voice.VoiceClock
 import app.linkbridge.ui.voice.VoiceControl
 import app.linkbridge.ui.voice.VoiceUi
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -228,6 +235,53 @@ class ScreenTourTest {
             inst.runOnMainSync { v.showForTest(VoiceUi(needMic = true, news = 4)) }
             settle(); shot("voice_no_mic"); assertOnScreen("허락하러 가기", "voice_no_mic")
             inst.runOnMainSync { v.showForTest(VoiceUi()) }
+        }
+    }
+    /** 진짜 웹 화면에 이지스를 올려 대답을 하나 받는다. 걸린 시간은 사진에 남는다. */
+    @Test fun talk() {
+        ActivityScenario.launch<VoiceActivity>(VoiceActivity.intent(app).putExtra(VoiceActivity.EXTRA_STAY_OFF, true)).use {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            val aegis = AegisTalk(app, main)
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            inst.runOnMainSync { aegis.open() }
+            while (!aegis.isReady && android.os.SystemClock.elapsedRealtime() - t0 < 30_000) Thread.sleep(20)
+            val load = android.os.SystemClock.elapsedRealtime() - t0
+            assertTrue(aegis.isReady, "이지스가 30초 안에 준비되지 않았다")
+            fun ask(text: String, asking: Boolean = false): Pair<TalkReply?, Long> {
+                val got = java.util.concurrent.CountDownLatch(1); var r: TalkReply? = null; val a = android.os.SystemClock.elapsedRealtime(); var b = a
+                inst.runOnMainSync { aegis.reply(text, a, TalkState(false, asking = asking)) { r = it; b = android.os.SystemClock.elapsedRealtime(); got.countDown() } }
+                assertTrue(got.await(5, java.util.concurrent.TimeUnit.SECONDS), text)
+                return r to b - a
+            }
+            val (r, ms) = ask("나 피곤해")
+            assertTrue(r != null && r.known && r.asks && "알람 맞춰 드릴까요?" in r.text, "$r")
+            assertTrue(ask("내일 아침 7시에 일어나게 알람 부탁해").first.let { it == null || it.alarm?.hour == 7 })
+            assertEquals(null, ask("아브라카다브라 쿵짝").first)
+            inst.runOnMainSync {
+                aegis.close()
+                VoiceControl.showForTest(VoiceUi(on = true, heard = "이지스 나 피곤해", reply = r!!.text, speaking = true, note = "준비 ${load}ms · 대답 ${ms}ms", news = 6))
+            }
+            settle(); shot("voice_talk"); assertOnScreen("알람 맞춰 드릴까요?", "voice_talk")
+            inst.runOnMainSync { VoiceControl.showForTest(VoiceUi(on = true, heard = "7시에 알람 맞춰 줘", reply = "앱이 앞에 있지 않아 알람을 아직 맞추지 못했습니다. 말로 조작 화면의 단추를 눌러 주세요.", alarm = "내일 오전 7시 알람 맞추기", news = 7)) }
+            settle(); shot("voice_alarm"); assertOnScreen("내일 오전 7시 알람 맞추기", "voice_alarm")
+            inst.runOnMainSync { VoiceControl.showForTest(VoiceUi()) }
+        }
+    }
+
+    /** 폰의 시계 앱에 정말 알람이 생기는지 폰에게 되묻는다. */
+    @Test fun alarm() {
+        val at = java.time.LocalDateTime.now().plusHours(2)
+        ActivityScenario.launch<VoiceActivity>(VoiceActivity.intent(app).putExtra(VoiceActivity.EXTRA_STAY_OFF, true)).use {
+            settle()
+            var did: VoiceClock.Did? = null
+            inst.runOnMainSync { did = PhoneClock(app).set(PhoneAlarm(at.hour, at.minute)) }
+            assertEquals(VoiceClock.Did.DONE, did)
+            val am = app.getSystemService(android.app.AlarmManager::class.java)
+            fun next() = am.nextAlarmClock?.triggerTime?.let { java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), java.time.ZoneId.systemDefault()) }
+            val end = android.os.SystemClock.elapsedRealtime() + 15_000
+            while (next()?.let { it.hour == at.hour && it.minute == at.minute } != true && android.os.SystemClock.elapsedRealtime() < end) Thread.sleep(200)
+            shot("voice_alarm_set")
+            assertEquals(at.hour to at.minute, next()?.let { it.hour to it.minute })
         }
     }
     @Test fun cmd() = open("cmd", CmdActivity.intent(app, fakeDevice))

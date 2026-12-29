@@ -60,7 +60,16 @@ class VoiceReply {
 
         const val CALLED = "네, 말씀하세요."
         const val NO_TALK = "아직 대화는 못 합니다."
-        const val NO_ANSWER = "그 말에는 아직 답하지 못합니다."
+        const val NO_ANSWER = "그건 아직 잘 모르겠습니다."
+        /** 대화하는 머리가 제때 답하지 못했다. */
+        const val SLOW = "지금은 대답을 만들지 못했습니다. 잠시 뒤에 다시 말씀해 주세요."
+        /** 듣기를 켜야 대화한다. */
+        const val TALK_OFF = "말로 조작을 켠 뒤에 말씀해 주세요."
+        const val ALONE = "노트북 일은 따로 말씀해 주세요."
+        const val CANNOT_DO = "그 일은 제가 할 수 없습니다."
+        fun alarmSet(a: PhoneAlarm, now: java.time.LocalDateTime) = if (a.seconds > 0) "네, ${a.words(now)}에 울리게 맞췄습니다." else "네, ${a.words(now)} 알람을 맞췄습니다."
+        const val ALARM_BEHIND = "앱이 앞에 있지 않아 알람을 아직 맞추지 못했습니다. 말로 조작 화면의 단추를 눌러 주세요."
+        const val ALARM_NONE = "알람을 맞추지 못했습니다. 이 폰의 시계 앱이 받아 주지 않았습니다."
         const val NOT_HEARD = "알아듣지 못했습니다."
         const val CANNOT = "아직 못 하는 일입니다."
         const val STOPPING = "네, 멈추겠습니다."

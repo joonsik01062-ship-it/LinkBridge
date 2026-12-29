@@ -1,17 +1,41 @@
 package app.linkbridge.core
 
-/** 대화하는 머리(나중에 넣는다). 지금은 아무것도 등록되어 있지 않다. */
+import java.time.LocalDateTime
+
+/** 대화하는 머리. */
 interface TalkBrain {
     /**
-     * [text]에 대한 대답을 [done]으로 한 번 준다(같은 스레드. 바로 줘도, 조금 뒤에 줘도 된다). 할 말이 없으면 null.
+     * [text]에 대한 대답을 [done]으로 한 번 준다(같은 스레드. 바로 줘도, 조금 뒤에 줘도 된다). 모르는 말이면 null.
      * 노트북에 시킨 일은 이것을 기다리지 않는다. 여기서 노트북을 움직일 수는 없다.
      */
     fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit)
 }
 
-/** [doing]=같은 말에서 시켜서 이미 보낸 일(보여 줄 말), [linked]=노트북에 시킬 수 있다. */
-data class TalkState(val linked: Boolean, val doing: List<String> = emptyList())
-data class TalkReply(val text: String)
+/** [doing]=같은 말에서 시켜서 이미 보낸 일(보여 줄 말), [linked]=노트북에 시킬 수 있다, [asking]=알람을 물어 두고 대답을 기다린다. */
+data class TalkState(val linked: Boolean, val doing: List<String> = emptyList(), val asking: Boolean = false)
+/** [alarm]=맞출 알람(맞췄다고는 맞춘 뒤에만 말한다), [asks]=알람을 맞출지 물었다, [known]=뜻을 알고 한 대답이다. */
+data class TalkReply(val text: String, val alarm: PhoneAlarm? = null, val asks: Boolean = false, val known: Boolean = true)
+
+/** 이지스의 대답 읽기. 모양이 다르면 null, 모르는 말이면 [TalkReply]도 null. */
+object AegisReply {
+    class Read(val reply: TalkReply?, /** 다음에 돌려줄 상태. */ val state: String)
+    /** 이보다 낮으면 못 알아들은 것이다. 0.3은 "그런 일이 있으셨군요" 같은 맞장구다. */
+    private const val SURE = 0.3
+
+    fun read(raw: String): Read? = runCatching {
+        val o = Json.parseObject(raw.toByteArray())
+        val text = (o["text"] as? Json.Str)?.v?.trim().orEmpty()
+        val state = (o["state"] as? Json.Str)?.v ?: "{}"
+        val sure = ((o["confidence"] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0) >= SURE
+        if (!sure || text.isEmpty()) return Read(null, state)
+        val acts = (o["actions"] as? Json.Arr)?.items.orEmpty().map { it as? Json.Obj }
+        fun n(a: Json.Obj, k: String) = (a[k] as? Json.Num)?.text?.toIntOrNull()
+        val alarms = acts.map { a -> if (a != null && (a["type"] as? Json.Str)?.v == "alarm") { val h = n(a, "hour"); val m = n(a, "minute"); if (h in 0..23 && m in 0..59) PhoneAlarm(h!!, m!!, label = (a["label"] as? Json.Str)?.v.orEmpty().take(40)) else null } else null }
+        // 우리가 못 하는 일을 하겠다고 하면 그 말을 옮기지 않는다.
+        if (alarms.size > 1 || alarms.any { it == null }) return Read(TalkReply(VoiceReply.CANNOT_DO), state)
+        Read(TalkReply(text, alarms.firstOrNull(), asks = Json.parseObject(state.toByteArray())["pend"] is Json.Obj), state)
+    }.getOrNull()
+}
 
 /** 부르는 이름 "이지스"와 자주 잘못 받아 적히는 꼴. */
 object VoiceName {
@@ -26,12 +50,30 @@ object VoiceName {
 object VoiceRoute {
     /**
      * [result]=노트북 쪽 뜻, [called]=이름을 불렀다, [talk]=대화하는 머리에 줄 말(없으면 null),
-     * [onlyName]=이름만 불렀다.
+     * [onlyName]=이름만 불렀다, [alarm]=폰에서 할 알람 일.
      */
-    data class Heard(val result: VoiceResult, val called: Boolean, val talk: String? = null, val onlyName: Boolean = false)
+    data class Heard(val result: VoiceResult, val called: Boolean, val talk: String? = null, val onlyName: Boolean = false, val alarm: VoiceAlarm.Act? = null)
 
-    /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때. */
-    fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false): Heard {
+    /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
+    fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =
+        (if (clock != null) alternatives.firstOrNull { it.isNotBlank() }?.let { alarm(it, ctx, clock, open, asking) } else null) ?: split(alternatives, ctx, open)
+
+    private fun alarm(first: String, ctx: VoiceContext, now: LocalDateTime, open: Boolean, asking: Boolean): Heard? {
+        val name = VoiceName.strip(first)
+        val called = name != null
+        val text = name?.rest?.ifEmpty { null } ?: first
+        (VoiceAlarm.order(text, now, called) ?: if (asking && (open || called)) VoiceAlarm.answer(text, now) else null)?.let { return Heard(VoiceResult.Ignore(first), called, alarm = it) }
+        return VoiceAlarm.split(text, now) { w ->
+            val x = w.joinToString(" ")
+            when (val r = VoiceIntent.parse(x, ctx)) {
+                is VoiceResult.Do -> guard(r, first)
+                is VoiceResult.Unknown -> VoiceResult.Unknown(first, emptyList(), VoiceReply.ALONE) // "노트북 끄고": 알람만 하고 그렇게 말한다
+                else -> if (ends(w.last()) || w.last().endsWith("고")) VoiceResult.Ignore(first) else null
+            }
+        }?.let { (a, r) -> Heard(r, called, alarm = a) }
+    }
+
+    private fun split(alternatives: List<String>, ctx: VoiceContext, open: Boolean): Heard {
         val raw = alternatives.filter { it.isNotBlank() }
         val names = raw.map { VoiceName.strip(it) }
         val called = names.any { it != null }

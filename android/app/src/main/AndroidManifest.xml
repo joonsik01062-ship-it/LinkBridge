@@ -27,11 +27,16 @@
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <!-- 말로 알람 맞추기: 시계 앱이 있는지 보고 맡긴다. -->
+        <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+        <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
     </queries>
     <!-- 같은 와이파이의 노트북으로 가는 통신이 모바일 데이터로 새지 않게 소켓을 와이파이 네트워크에 묶고, 와이파이 변화를 지켜보기 위해(상시 연결 서비스·실험 화면) -->
     <!-- 배치 B: 책상 마법 스티커(NFC 읽기, 하드웨어 없는 폰도 설치 가능), 발표 코치·타이머 진동 -->
     <uses-permission android:name="android.permission.NFC" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 말로 알람 맞추기: 폰의 시계 앱에 알람을 맡긴다(설치할 때 묻지 않는 권한). -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
@@ -69,6 +74,10 @@
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
             android:value="barcode_ui" />
+
+        <!-- 이지스의 대답을 만드는 안 보이는 웹 화면: 폰 밖으로 아무것도 보내지 않게 사용 통계와 주소 검사를 끈다. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
 
         <activity
             android:name=".MainActivity"

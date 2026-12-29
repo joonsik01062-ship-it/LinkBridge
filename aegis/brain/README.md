@@ -9,7 +9,7 @@ AegisBrain.reply("나 피곤해", Date.now(), stateJson)
 
 - `state`는 다음에 부를 때 그대로 다시 넣는다. 그래야 "응 7시" 같은 이어지는 말을 안다. 알람 제안은 60초 뒤 사라진다.
 - `actions`는 지금 알람뿐이다: `{"type":"alarm","hour":7,"minute":0,"label":""}`
-- `confidence`가 0.4보다 낮으면 못 알아들은 것이다.
+- `confidence`가 0.3이면 뜻은 모르고 맞장구만 친 것, 0.3보다 낮으면 못 알아들은 것이다. 앱은 0.3부터 들려준다.
 
 ## 말을 더하는 법
 

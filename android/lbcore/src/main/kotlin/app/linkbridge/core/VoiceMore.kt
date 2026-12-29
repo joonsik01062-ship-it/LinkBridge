@@ -55,7 +55,7 @@ internal object VoiceMore {
         val ten = listOf(10, 20, 20, 30, 40, 50, 60, 70, 80, 90)[TEN.split("|").indexOf(t)]
         return if (s == t) ten else unit(s.removePrefix(t))?.let { ten + it }
     }
-    private fun num(s: String): Int? = s.toIntOrNull() ?: native(s) ?: sino(s)
+    internal fun num(s: String): Int? = s.toIntOrNull() ?: native(s) ?: sino(s)
 
     private const val HOURS = "(?:(?:$N)시간(반)?)?(?:$N(?:분)(반)?)?"
 
@@ -204,13 +204,29 @@ internal object VoiceMore {
         if (!(v in SAY && b.endsWith("번역") || (v == V.SHOW || v == V.TELL) && b.endsWith("번역해서"))) return null
         val t = body.trim().replace(VoiceIntent.rx(" ?번역(?:해서)?$"), "").replace(VoiceIntent.rx(" 좀$"), "")
         val g = m("(.+?) ?($LANG_RE)(?:으로|로)", t) ?: m("()($LANG_RE)(?:으로|로) (.+)", t) ?: return null
-        val raw = if (g.groupValues[1].isEmpty()) g.groupValues[3] else g.groupValues[1]
+        return to(if (g.groupValues[1].isEmpty()) g.groupValues[3] else g.groupValues[1], g.groupValues[2])
+    }
+
+    /** "고마워 일본어로 뭐야"·"사과가 영어로 뭐예요". */
+    fun asksWord(raw: String): List<VoiceStep>? {
+        val g = m("(.+?) ?($LANG_RE)(?:로|으로)는? ?(?:뭐야|뭐예요|뭐에요|뭐지|뭔지 ?알려 ?줘|뭐라고 ?해요?|뭐라고 ?하지|뭐라 ?그래|어떻게 ?말해요?|어떻게 ?해요?|말해 ?줘요?|알려 ?줘요?)[?.!~]*", raw.trim()) ?: return null
+        val w = g.groupValues[1].trim()
+        val j = w.lastOrNull(); val c = w.getOrNull(w.length - 2)
+        // "사과가"의 토씨만 뗀다("작가"·"전문가"는 그대로).
+        val x = if (w.length > 2 && !w.contains(' ') && c != null && c in '가'..'힣' && (if ((c - '가') % 28 == 0) j == '가' || j == '는' else j == '은')) w.dropLast(1) else w
+        return if (VoiceIntent.rx("(?:.* )?(?:이|그|저|이것|그것|저것|이걸|그걸|이게|그게|저게|이름|뜻|제목|내용|다른|아까|방금)(?:은|는|이|가|을|를)?").matches(x)) null else to(x, g.groupValues[2])
+    }
+
+    /** 끄기를 예약해 둔 동안의 "몇 분 남았어". */
+    fun asksLeft(q: String) = hit("(?:이제|지금|앞으로)?(?:몇분|몇초|얼마나|몇시간|시간얼마나|시간)(?:이나|정도)?남았(?:어|어요|지|지요|나|나요|니)", q)
+
+    private fun to(raw: String, lang: String): List<VoiceStep>? {
         val x = raw.replace(VoiceIntent.rx("(?:(?:이라는|라는) ?(?:말|단어|문장|글)|이라고|라고)(?:을|를)?$"), "").let { w ->
             val j = w.lastOrNull(); val c = w.getOrNull(w.length - 2)
             if (w.length > 2 && (j == '을' || j == '를') && c != null && c in '가'..'힣' && ((c - '가') % 28 != 0) == (j == '을')) w.dropLast(1) else w
         }.trim()
         if (x.isEmpty() || hit("(?:이|그|저)?(?:이거|그거|저거|거|것|페이지|글|화면|영상|문장|여기|단어)(?:를|을)?", x.replace(" ", ""))) return null
-        val to = LANG.entries.first { VoiceIntent.rx("(?:${it.key})").matches(g.groupValues[2]) }.value
+        val to = LANG.entries.first { VoiceIntent.rx("(?:${it.key})").matches(lang) }.value
         return st(VoiceOp.TRANSLATE, "$to\n$x")
     }
 

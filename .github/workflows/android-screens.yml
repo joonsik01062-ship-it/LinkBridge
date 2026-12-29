@@ -5,7 +5,7 @@ name: android-screens
 on:
   push:
     branches: ['**']
-    paths: ['android/**', '.github/workflows/android-screens.yml']
+    paths: ['android/**', 'aegis/brain/aegis-brain.js', '.github/workflows/android-screens.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
           cd android/ci-out 2>/dev/null || exit 0
-          for f in $(find . -name '*.png' | grep -iE 'voice_|tab_' | sort | head -24); do
+          for f in $(find . -name '*.png' | grep -iE 'voice_|tab_|alarm' | sort | head -32); do
             convert "$f" -resize 400x -quality 60 /tmp/s.jpg || continue
             echo "PIC $f"; base64 -w 3000 /tmp/s.jpg | sed 's/^/PICDATA /'
           done

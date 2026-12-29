@@ -86,6 +86,15 @@ android {
     lint { abortOnError = false }
 }
 
+// 이지스의 대답(대화하는 머리): 저장소의 한 파일(aegis/brain)을 빌드할 때 그대로 넣는다. 여기에 따로 베껴 두지 않는다.
+abstract class CopyBrain : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val from: RegularFileProperty
+    @get:OutputDirectory abstract val into: DirectoryProperty
+    @TaskAction fun copy() { from.get().asFile.copyTo(into.file("aegis-brain.js").get().asFile, overwrite = true) }
+}
+val copyBrain = tasks.register<CopyBrain>("copyBrain") { from.set(rootProject.file("../aegis/brain/aegis-brain.js")) }
+androidComponents { onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyBrain, CopyBrain::into) } }
+
 dependencies {
     implementation(project(":lbcore"))
     // TLS 1.3 exporter(규격 4.4)용 번들 Conscrypt. lbcore는 컴파일에만 uber를 참조한다.

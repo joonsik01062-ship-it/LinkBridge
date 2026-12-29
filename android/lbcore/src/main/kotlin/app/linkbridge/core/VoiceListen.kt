@@ -62,6 +62,8 @@ class VoiceListen(
     /** 마지막 끄기·다시 시작·재우기의 번호: 끝난 뒤에 멈췄다는 소식이 와도 알린다. */
     private var heavyId: String? = null
     private var cancelId: String? = null
+    /** 예약해 둔 끄기·잠그기가 될 때까지(몇 분 남았는지 물을 수 있다). */
+    private var timerUntil = 0L
     /** "한 번 더"에 다시 할 것. 되돌리기 어려운 일 뒤에는 비운다. */
     private var again: List<VoiceStep> = emptyList()
     /** "그 다음 거"·"방금 연 거"를 풀 때 보는 마지막 일. [MEMORY_MS]가 지나거나 끄면 잊는다. 받아쓴 글은 담지 않는다. */
@@ -77,7 +79,7 @@ class VoiceListen(
 
     /** 지금 상태를 얹은 해석 도움말. */
     fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil,
-        numbers = now < numbersUntil, power = now < powerUntil || running != null && running == heavyId)
+        numbers = now < numbersUntil, timer = now < timerUntil, power = now < powerUntil || running != null && running == heavyId)
 
     fun turnOn(now: Long): List<Act> {
         if (on) return emptyList()
@@ -129,7 +131,7 @@ class VoiceListen(
             is VoiceResult.Unknown -> { last = r.heard; if (r.say == VoicePoint.ASK) askUntil = now + ASK_MS; return (if (running == null) listOf(Act.Clear) else emptyList()) + Act.Show(r.say ?: "\"${r.heard}\" 못 알아들었어요", r.suggestions) }
             is VoiceResult.StopListening -> return if (on) turnOff() else emptyList()
             is VoiceResult.Cancel -> {
-                command(now); last = r.heard; queued = null; running = null; powerUntil = 0; heavyId = null; choices = emptyList()
+                command(now); last = r.heard; queued = null; running = null; powerUntil = 0; timerUntil = 0; heavyId = null; choices = emptyList()
                 val id = newId()
                 cancelId = id
                 return listOf(Act.Cancel(id), Act.Show("멈출게요"))
@@ -157,6 +159,7 @@ class VoiceListen(
         noAgain = if (heavy) VoicePoint.NOT_HEAVY else if (typed) VoicePoint.NOT_TYPING else null
         prev = r.steps.filter { it.op != VoiceOp.TYPE && it.op != VoiceOp.TRANSLATE }; prevAt = now; askUntil = 0
         for (s in r.steps) if (s.op in VoiceMore.NUMBERS) numbersUntil = if (s.s == "hide") 0 else now + MEMORY_MS else if (s.op in ELSEWHERE) numbersUntil = 0
+        for (s in r.steps) if (s.op == VoiceOp.TIMER) timerUntil = now + (s.n ?: 0) * 60_000L else if (s.op == VoiceOp.TIMER_CANCEL) timerUntil = 0
         steps = prev
         return listOf(Act.Run(id, r.steps, r.labels), Act.Show(r.labels.joinToString(" → ")))
     }

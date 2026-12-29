@@ -22,6 +22,8 @@ data class VoiceContext(
     val playFirst: Boolean = true,
     val last: List<VoiceStep> = emptyList(),
     val light: Boolean = false,
+    /** 노트북에 끄기·잠그기를 예약해 두었다. */
+    val timer: Boolean = false,
     /** 1분 안에 마지막으로 시킨 일(받아쓴 글은 뺀다). */
     val prev: List<VoiceStep> = emptyList(),
     /** 되풀이하면 안 되는 까닭. */
@@ -107,6 +109,8 @@ object VoiceIntent {
         if (words.isEmpty()) return VoiceResult.Ignore(raw)
         val q = words.joinToString("").lowercase()
         if (VoiceMore.cancelsTimer(q)) return if (ctx.power) VoiceResult.Cancel(raw) else done(listOf(VoiceStep(VoiceOp.TIMER_CANCEL)), raw)
+        if (ctx.timer && VoiceMore.asksLeft(q)) return done(listOf(VoiceStep(VoiceOp.INFO, "timer")), raw)
+        VoiceMore.asksWord(raw)?.let { if (VoiceMessages.validStep(it[0])) return done(it, raw) }
         whole(words)?.let { return if (it) VoiceResult.Cancel(raw) else VoiceResult.StopListening(raw) }
         if (hit(STOP_LISTEN, q)) return VoiceResult.StopListening(raw)
         if (hit(CANCEL, q) || ctx.busy && hit(HALT, q)) return VoiceResult.Cancel(raw)

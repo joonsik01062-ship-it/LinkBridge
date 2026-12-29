@@ -1,5 +1,6 @@
 package app.linkbridge.ui.voice
 
+import app.linkbridge.core.PhoneAlarm
 import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.TalkReply
 import app.linkbridge.core.TalkState
@@ -271,6 +272,53 @@ class VoiceBrainTest {
         now += 11_000; ear.hear("맞아 좀 그랬어"); assertEquals(2, asked.size)
         // 늦게 온 옛 대답은 버린다.
         wait = true; ear.hear("이지스 심심하다"); ear.hear("유튜브 열어"); val n = mouth.said.size; late!!(TalkReply("늦은 답")); assertEquals(n, mouth.said.size)
+    }
+
+    private class Clock : VoiceClock {
+        var did = VoiceClock.Did.DONE; val set = ArrayList<PhoneAlarm>()
+        override fun now(): java.time.LocalDateTime = java.time.LocalDateTime.of(2026, 12, 29, 22, 0)
+        override fun set(alarm: PhoneAlarm): VoiceClock.Did { set += alarm; return did }
+    }
+    private val clock = Clock()
+    private fun withClock(f: (String) -> TalkReply?) = VoiceBrain(ear, pc, { now }, mouth = mouth, clock = clock).also { v ->
+        v.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = done(f(text)) }
+        v.turnOn()
+    }
+
+    @Test fun `이름 없이 알람을 말해도 맞추고 받은 뒤에만 맞췄다고 한다`() {
+        val v = withClock { null }
+        ear.hear("내일 아침 7시에 깨워 줘"); assertEquals(PhoneAlarm(7, 0), clock.set.single()); assertEquals("네, 내일 오전 7시 알람을 맞췄습니다.", v.ui.reply); assertEquals(v.ui.reply, mouth.said.last()); mouth.end()
+        clock.did = VoiceClock.Did.NONE; ear.hear("10분 뒤에 알람 맞춰 줘"); assertEquals(600, clock.set.last().seconds); assertFalse("맞췄" in v.ui.reply); assertEquals("", v.ui.alarm); mouth.end()
+        clock.did = VoiceClock.Did.BEHIND; ear.hear("7시에 알람 맞춰 줘"); assertFalse("맞췄" in v.ui.reply); assertEquals("내일 오전 7시 알람 맞추기", v.ui.alarm); mouth.end()
+        clock.did = VoiceClock.Did.DONE; v.lateAlarm(); assertEquals("", v.ui.alarm); assertEquals("네, 내일 오전 7시 알람을 맞췄습니다.", v.ui.reply); val n = clock.set.size; v.lateAlarm(); assertEquals(n, clock.set.size)
+        assertTrue(pc.runs.isEmpty())
+    }
+
+    @Test fun `알람을 물은 뒤의 응과 아니`() {
+        val v = withClock { if ("피곤" in it) TalkReply("일찍 쉬시는 편이 좋겠습니다. 알람 맞춰 드릴까요?", asks = true) else null }
+        ear.hear("나 피곤해"); assertEquals("", v.ui.reply); ear.hear("응"); assertEquals("", v.ui.reply)
+        ear.hear("이지스 나 피곤해"); mouth.end(); ear.hear("아니"); assertEquals("네, 알겠습니다.", v.ui.reply); mouth.end(); assertTrue(clock.set.isEmpty())
+        ear.hear("이지스 나 피곤해"); mouth.end(); ear.hear("응"); assertEquals("몇 시로 맞춰 드릴까요?", v.ui.reply); mouth.end(); ear.hear("일곱 시"); assertEquals(PhoneAlarm(7, 0), clock.set.single()); mouth.end()
+        // 시간이 지나면 대답으로 치지 않는다.
+        ear.hear("이지스 나 피곤해"); mouth.end(); now += 11_000; ear.hear("응"); ear.hear("7시"); assertEquals(1, clock.set.size)
+        ear.hear("이지스 8시"); assertEquals(PhoneAlarm(8, 0), clock.set.last()) // 이름을 부르면 1분까지
+    }
+
+    @Test fun `노트북 일이 먼저 나가고 알람은 그 뒤다`() {
+        val v = withClock { null }
+        ear.hear("유튜브 열고 7시에 알람 맞춰 줘"); assertEquals(1, pc.runs.size); assertEquals(1, clock.set.size); assertEquals("네, 유튜브를 열겠습니다. 네, 내일 오전 7시 알람을 맞췄습니다.", v.ui.reply)
+    }
+
+    @Test fun `모르는 말에는 모른다고 하고 이름이 없으면 한 번만 한다`() {
+        val v = withClock { if (it == "안녕") TalkReply("안녕하세요.") else null }
+        ear.hear("이지스 아브라카다브라"); assertEquals("그건 아직 잘 모르겠습니다.", v.ui.reply); mouth.end()
+        ear.hear("이지스 안녕"); mouth.end(); ear.hear("쿵짝쿵짝"); assertEquals("그건 아직 잘 모르겠습니다.", v.ui.reply); mouth.end()
+        val n = mouth.said.size; ear.hear("쿵짝쿵짝"); assertEquals(n, mouth.said.size)
+    }
+
+    @Test fun `이지스가 준 알람도 시계 앱이 받은 뒤에 말한다`() {
+        val v = withClock { TalkReply("네, 맞추겠습니다.", alarm = PhoneAlarm(6, 30)) }
+        ear.hear("이지스 여섯 시 반쯤엔 일어나고 싶네"); assertEquals(PhoneAlarm(6, 30), clock.set.single()); assertEquals("네, 내일 오전 6시 30분 알람을 맞췄습니다.", v.ui.reply)
     }
 
     @Test fun `목소리는 폰에 있는 한국어가 먼저다`() {

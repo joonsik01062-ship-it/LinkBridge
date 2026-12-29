@@ -60,7 +60,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -74,9 +74,9 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
                 ) { Text(if (ui.on) "끄기" else "🎤 켜기", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings) }
+                Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
                 Scroll(Modifier.weight(1f)) { Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); Examples(ui, onSay, onSpeak) }
         }
     }
 }
@@ -90,7 +90,7 @@ private fun Scroll(modifier: Modifier, reset: Int = 0, content: @Composable Colu
 }
 
 @Composable
-private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onMicSettings: () -> Unit) {
+private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onMicSettings: () -> Unit, onAlarm: () -> Unit) {
     val listening = ui.on && ui.resting == null && ui.problem == null && !ui.speaking
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Dot(listening)
@@ -116,6 +116,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
 
     if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+    if (ui.alarm.isNotEmpty()) Button(onClick = onAlarm, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("⏰ ${ui.alarm}", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
 
     for (r in ui.rows) Column {
         Text(rowText(r), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = if (r.mark == VoiceUi.Mark.DOING) FontWeight.Bold else FontWeight.Normal,
@@ -197,6 +198,8 @@ private val READ_ONLY = setOf("노트북 꺼", "노트북 절전 모드", "화�
 
 private const val HELP = "• 다시 묻지 않고 바로 해요. 잘못했으면 “되돌려”나 “닫은 탭 다시 열어”라고 하세요. 노트북 끄기는 10초 안에 “취소”라고 하면 멈춰요.\n" +
     "• 앞에 “이지스”를 붙여도 되고 안 붙여도 돼요. 대답하는 동안에는 듣지 않아요. 화면을 누르면 대답을 그쳐요.\n" +
+    "• “이지스, 나 피곤해”처럼 말을 걸면 대답해요. 대답은 폰 안에서 인터넷 없이 만들고, 나눈 말은 끄면 지워요.\n" +
+    "• “내일 아침 7시에 깨워 줘”라고 하면 폰의 시계 앱에 알람을 맞춰요. 끄거나 지우는 것은 시계 앱에서 해 주세요.\n" +
     "• 이 화면을 나가도 앱 안에서는 계속 들어요. 앱에서 나가면 마이크를 놓고, 돌아오면 이어 들어요.\n" +
     "• 켜져 있는 동안에는 폰을 눕혀도 핸드폰 마우스로 바뀌지 않아요.\n" +
     "• 10분 동안 시킨 말이 없으면 저절로 꺼져요.\n" +

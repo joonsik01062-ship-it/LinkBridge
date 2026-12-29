@@ -71,6 +71,7 @@ class VoiceActivity : ComponentActivity() {
                         onExit = { finish() },
                         onMicSettings = { VoiceControl.openMicSettings() },
                         onSpeak = { VoiceControl.speak(it) },
+                        onAlarm = { VoiceControl.lateAlarm() },
                     )
                 }
             }

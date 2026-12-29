@@ -1,7 +1,9 @@
 package app.linkbridge.ui.voice
 
+import app.linkbridge.core.PhoneAlarm
 import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.TalkState
+import app.linkbridge.core.VoiceAlarm
 import app.linkbridge.core.VoiceContext
 import app.linkbridge.core.VoiceEcho
 import app.linkbridge.core.VoiceListen
@@ -12,6 +14,7 @@ import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
 import app.linkbridge.core.VoiceRoute
 import app.linkbridge.core.VoiceStep
+import java.time.LocalDateTime
 
 /** 말을 듣는 귀(진짜는 폰의 음성 인식, 시험에서는 가짜). 결과는 같은 스레드로 돌려준다. */
 interface VoiceEar {
@@ -46,6 +49,13 @@ interface VoiceLaptop {
     fun cancel(id: String)
     /** 열린 창(맨 앞부터). 못 받으면 null. */
     fun windows(cb: (List<VoiceWindow>?) -> Unit)
+}
+
+/** 폰의 시계 앱. */
+interface VoiceClock {
+    enum class Did { /** 시계 앱이 받았다. */ DONE, /** 우리 앱이 앞에 없어 시계 앱에 넘길 수 없다. */ BEHIND, /** 시계 앱이 없거나 받지 않았다. */ NONE }
+    fun now(): LocalDateTime
+    fun set(alarm: PhoneAlarm): Did
 }
 
 /** 시킬 수 없는 이유: 크게 보일 제목과 어떻게 하면 되는지. */
@@ -92,6 +102,8 @@ data class VoiceUi(
     val speak: Boolean = true,
     /** 이 폰에 한국어 목소리가 없다. */
     val noVoice: Boolean = false,
+    /** 아직 맞추지 못한 알람의 단추에 쓸 말(없으면 빈 글). */
+    val alarm: String = "",
 ) {
     enum class Mark { WAIT, DOING, OK, FAIL }
     data class Row(val label: String, val mark: Mark, val msg: String = "")
@@ -101,7 +113,7 @@ data class VoiceUi(
  * 말로 조작의 가운데: [VoiceListen]이 시키는 일을 귀·노트북에 잇고 화면 상태([ui])를 만든다. 안드로이드를 모른다(시험 대상).
  * 모두 한 스레드에서 부르고 [now]는 뒤로 가지 않는 시계(ms). 들은 말은 [ui]에만 있고 끄면 지운다.
  */
-class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, private val now: () -> Long, private val listen: VoiceListen = VoiceListen(), private val mouth: VoiceMouth? = null) {
+class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, private val now: () -> Long, private val listen: VoiceListen = VoiceListen(), private val mouth: VoiceMouth? = null, private val clock: VoiceClock? = null) {
     var ui = VoiceUi(); private set
     var onChange: () -> Unit = {}
 
@@ -110,6 +122,10 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private var talkUntil = NEVER
     /** 묻는 말의 번호: 늦게 온 옛 대답을 버린다. */
     private var asked = 0
+    /** 알람을 물어 두고 대답을 기다리는 때까지. */
+    private var alarmUntil = NEVER
+    /** 앱이 뒤에 있어 못 맞춘 알람. 단추를 누르면 맞춘다. */
+    private var late: PhoneAlarm? = null
 
     private val replies = VoiceReply()
     private val echo = VoiceEcho()
@@ -299,28 +315,43 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val mine = echo.hears(alternatives.first(), now())
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else VoiceRoute.route(alternatives, c, now() < talkUntil).also { h = it }.result })
+            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else route(alternatives, c).also { h = it }.result })
             h?.let { answer(it, alternatives.first()) }
         }
     }
+
+    private fun route(l: List<String>, c: VoiceContext) = VoiceRoute.route(l, c, now() < talkUntil, clock?.now(), now() < alarmUntil)
 
     /** 노트북에 보낸 다음: 이름을 불렀거나 대화 중이면 그 말에도 답한다. */
     private fun answer(h: VoiceRoute.Heard, text: String) {
         val did = h.result is VoiceResult.Do
         if (h.onlyName) { show(VoiceReply.CALLED, text); say(VoiceReply.CALLED); return }
+        h.alarm?.let {
+            alarm(it, text, h.result !is VoiceResult.Ignore)
+            if (h.result is VoiceResult.Unknown) say(VoiceReply.ALONE) // 까닭은 화면에 있다
+            return
+        }
         val t = h.talk
         val b = talk
         if (t != null && b != null) {
             val no = ++asked
             if (!did) listen.talked(text, now())
-            b.reply(t, now(), TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty())) { r ->
-                if (no != asked || hidden) return@reply
-                if (r != null && r.text.isNotBlank()) talkUntil = now() + TALK_MS
-                val a = r?.text?.trim()?.ifEmpty { null } ?: if (did || !h.called) return@reply else VoiceReply.NO_ANSWER
-                batch {
-                    if (did) set(ui.copy(reply = listOf(ui.reply, a).filter { it.isNotEmpty() }.joinToString(" "), news = ui.news + 1)) else show(a, text)
-                    say(a)
+            b.reply(t, now(), TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty(), now() < alarmUntil)) { r ->
+                if (no != asked) return@reply
+                r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), text, did) }; return@reply }
+                if (hidden) return@reply
+                val known = r != null && r.known && r.text.isNotBlank()
+                if (known) talkUntil = now() + TALK_MS
+                else {
+                    if (did) return@reply
+                    // 이름 없이 받은 모르는 말에는 한 번만 답한다: 옆 사람 말에 끝없이 끼어들지 않게.
+                    if (!h.called) talkUntil = NEVER
+                    // 노트북에 시키려던 말 같으면 권하는 말을 그대로 둔다.
+                    if (h.result is VoiceResult.Unknown) { batch { say(VoiceReply.NOT_HEARD) }; return@reply }
                 }
+                if (r?.asks == true) alarmUntil = now() + ALARM_MS
+                val a = r?.text?.trim()?.ifEmpty { null } ?: VoiceReply.NO_ANSWER
+                batch { tell(a, text, did) }
             }
             return
         }
@@ -331,6 +362,34 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             else -> {}
         }
     }
+
+    /** 대답을 보이고 말한다. [did]=같은 말에서 노트북에 시킨 일이 있어 그 대답 뒤에 잇는다. */
+    private fun tell(a: String, text: String, did: Boolean) {
+        if (did) set(ui.copy(reply = listOf(ui.reply, a).filter { it.isNotEmpty() }.joinToString(" "), news = ui.news + 1)) else show(a, text)
+        say(a)
+    }
+
+    /** 알람을 맞추거나 몇 시인지 묻는다. 시계 앱이 받은 뒤에만 맞췄다고 말한다. */
+    private fun alarm(a: VoiceAlarm.Act, text: String, did: Boolean) {
+        if (!did) listen.talked(text, now())
+        asked++; late = null
+        alarmUntil = if (a is VoiceAlarm.Act.Say && a.asks) now() + ALARM_MS else NEVER
+        talkUntil = now() + TALK_MS
+        when (a) {
+            is VoiceAlarm.Act.Say -> tell(a.text, text, did)
+            is VoiceAlarm.Act.Set -> tell(put(a.alarm), text, did)
+        }
+        set(ui.copy(alarm = late?.let { clock?.now()?.let { n -> it.words(n) + if (it.seconds > 0) "에 울리게 맞추기" else " 알람 맞추기" } }.orEmpty()))
+    }
+
+    private fun put(a: PhoneAlarm): String = when (clock?.set(a)) {
+        VoiceClock.Did.DONE -> VoiceReply.alarmSet(a, clock.now())
+        VoiceClock.Did.BEHIND -> { late = a; VoiceReply.ALARM_BEHIND }
+        else -> VoiceReply.ALARM_NONE
+    }
+
+    /** 못 맞춘 알람의 단추를 눌렀다. */
+    fun lateAlarm() { val a = late ?: return; batch { alarm(VoiceAlarm.Act.Set(a), ui.heard, false) } }
 
     /** 시킨 일 없이 대답만 보인다. */
     private fun show(reply: String, text: String) {
@@ -356,7 +415,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         hush()
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.tapped(context(), now()) { c -> VoiceRoute.route(l, c, now() < talkUntil).also { h = it }.result })
+            act(listen.tapped(context(), now()) { c -> route(l, c).also { h = it }.result })
             h?.let { answer(it, l.first()) }
         }
     }
@@ -474,7 +533,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { asked++; talkUntil = NEVER; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
+            is VoiceListen.Act.Off -> { asked++; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -496,6 +555,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val PROBE_MS = 5_000L
         /** 대화에 답한 뒤 이만큼은 이름을 부르지 않아도 대화로 받는다. */
         const val TALK_MS = 10_000L
+        /** 알람을 묻고 대답을 기다리는 시간. 이름을 안 부르면 [TALK_MS]까지만이다. */
+        const val ALARM_MS = 60_000L
         const val NO_VOICE = "폰에 한국어 목소리가 없어 글로만 대답합니다."
         private const val OFF_SAY = "노트북에서 말로 조작이 꺼져 있습니다."
         private const val BAD_SAY = "노트북 앱을 업데이트해 주세요."
