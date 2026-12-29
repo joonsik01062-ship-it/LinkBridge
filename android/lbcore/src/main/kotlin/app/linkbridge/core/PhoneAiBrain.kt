@@ -101,7 +101,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     }
 
     private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
-        ask(my, PhoneAiText.TALK, past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
+        ask(my, PhoneAiText.TALK, PhoneAiText.TALK_EXAMPLES + past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
             val t = raw?.let(PhoneAiText::tidy)
             when {
                 t == null -> say(r.reply, false)

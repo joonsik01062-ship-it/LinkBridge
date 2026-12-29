@@ -4,7 +4,7 @@ name: talk-ai
 on:
   push:
     branches: ['**']
-    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml', '!tools/talk-ai/see/**', 'android/app/src/main/java/app/linkbridge/ai/**', 'android/lbcore/src/main/kotlin/app/linkbridge/core/PhoneAiText.kt']
+    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml', '!tools/talk-ai/see/**', '!tools/talk-ai/b.json', '!tools/talk-ai/d.json', 'android/app/src/main/java/app/linkbridge/ai/**', 'android/lbcore/src/main/kotlin/app/linkbridge/core/PhoneAiText.kt']
 permissions:
   contents: read
 jobs:
@@ -15,8 +15,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: ask, q: a.json }
-          - { what: ctl, q: c.json }
+          - { what: app, q: a, alt: '' }
+          - { what: app, q: a, alt: 1 }
+          - { what: app, q: a, alt: 2 }
+          - { what: ctl, q: c, alt: '' }
+          - { what: ctl, q: c, alt: 1 }
     env:
       LC_ALL: C.UTF-8
     steps:
@@ -34,4 +37,6 @@ jobs:
           cd android && ./gradlew -q :lbcore:jar && ./gradlew -q -p ../tools/talk-ai installDist
       - name: 묻기
         run: |
-          tools/talk-ai/build/install/talk-ai/bin/talk-ai "$RUNNER_TEMP/m.litertlm" ${{ matrix.what }} tools/talk-ai/${{ matrix.q }}
+          cd tools/talk-ai && [ -z "${{ matrix.alt }}" ] || ALT="try/${{ matrix.alt }}.json"
+          if [ ${{ matrix.what }} = app ]; then node rules.mjs ${{ matrix.q }}.json > "$RUNNER_TEMP/r.json"; R="$RUNNER_TEMP/r.json"; fi
+          build/install/talk-ai/bin/talk-ai "$RUNNER_TEMP/m.litertlm" ${{ matrix.what }} ${{ matrix.q }}.json $R $ALT
