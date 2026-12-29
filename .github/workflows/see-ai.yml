@@ -1,4 +1,5 @@
 # 실험: 폰 안의 AI와 같은 파일·실행 도구로 화면 사진의 이름 없는 단추를 고를 수 있는지 잰다. 앱을 만들지 않는다.
+# 아이콘은 직접 그린 것(practice·hidden·hidden2)과 lucide(practice3)·material(hidden3)이다.
 # 여기는 컴퓨터의 CPU라 빠르기는 폰과 다르다. 맞힌 수만 본다.
 name: see-ai
 on:
