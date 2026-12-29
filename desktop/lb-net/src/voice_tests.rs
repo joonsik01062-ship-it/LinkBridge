@@ -33,6 +33,16 @@ struct World {
     addr: String,
     apps: Vec<App>,
     items: Vec<Item>,
+    /// 번호를 붙일 것들이 `items`와 다를 때(이름 없는 것까지).
+    marks: Vec<Item>,
+    /// `mark_items`를 이만큼 부르고 나면 목록이 이것으로 바뀐다.
+    marks_then: Option<(u32, Vec<Item>)>,
+    /// 화면에 띄운 번호표.
+    shown: Option<Vec<R>>,
+    /// 기억한 것과 같은 것이라고 답하나.
+    same_mark: bool,
+    /// 네모마다 칠해진 색(없으면 흰색).
+    paint: Vec<(R, [u8; 3])>,
     links: Vec<Item>,
     links_at: u64,
     tabs: Vec<&'static str>,
@@ -116,6 +126,11 @@ impl Fake {
                 app("한글 2022 사전", ""),
             ],
             items: Vec::new(),
+            marks: Vec::new(),
+            marks_then: None,
+            shown: None,
+            same_mark: true,
+            paint: Vec::new(),
             links: Vec::new(),
             links_at: 0,
             tabs: vec!["고양이 - YouTube", "강아지 - YouTube", "NAVER"],
@@ -283,6 +298,34 @@ impl VoiceOs for Fake {
     }
     fn items(&self, _win: u64) -> Vec<Item> {
         self.w().items.clone()
+    }
+    fn mark_items(&self, _win: u64) -> (Vec<Item>, Option<bool>) {
+        let mut w = self.w();
+        if let Some((n, v)) = w.marks_then.take() {
+            if n == 0 {
+                w.marks = v;
+            } else {
+                w.marks_then = Some((n - 1, v));
+            }
+        }
+        (w.marks.clone(), Some(true))
+    }
+    fn keep_marks(&self, _keys: &[u64]) {}
+    fn same_mark(&self, _old: u64, _new: u64) -> bool {
+        self.w().same_mark
+    }
+    fn show_marks(&self, _win: u64, r: &[R]) -> bool {
+        self.w().shown = Some(r.to_vec());
+        true
+    }
+    fn hide_marks(&self) -> bool {
+        self.w().shown.take().is_some()
+    }
+    fn sample(&self, rects: &[R]) -> Option<Vec<Vec<[u8; 3]>>> {
+        let w = self.w();
+        assert!(w.shown.is_none(), "번호표가 떠 있는데 색을 읽었다");
+        let of = |r: &R| w.paint.iter().find(|p| p.0 == *r).map_or([255; 3], |p| p.1);
+        Some(rects.iter().map(|r| vec![of(r); 100]).collect())
     }
     fn page_links(&self, _win: u64) -> Vec<Item> {
         let w = self.w();
@@ -1356,6 +1399,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         os,
         cancel,
         choices,
+        marks: Box::leak(Box::default()),
         target: None,
         moved: Moved::No,
         pulled: false,
@@ -2281,4 +2325,424 @@ fn a_timer_set_while_the_switch_goes_off_does_not_stay() {
     r.idle();
     assert!(r.os.w().on_gate.is_none());
     assert!(r.svc.timer().is_none());
+}
+
+// ── 번호표·옆·색 ──
+
+const BLUE: [u8; 3] = [26, 115, 232];
+const RED: [u8; 3] = [229, 57, 53];
+
+/// 가로로 40씩 떨어진 32×32 단추.
+fn at(i: i32) -> R {
+    (100 + i * 40, 100, 132 + i * 40, 132)
+}
+
+/// 이름 없는 단추 `n`개.
+fn icons(n: i32) -> Vec<Item> {
+    (0..n)
+        .map(|i| item(500 + i as u64, "", Role::Other, at(i)))
+        .collect()
+}
+
+fn choices(v: &[Value]) -> Vec<String> {
+    v.last().unwrap()["choices"]
+        .as_array()
+        .map(|a| a.iter().map(|x| x.as_str().unwrap().to_string()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn numbers_are_shown_and_the_numbered_thing_is_pressed() {
+    let r = rig();
+    r.os.w().marks = icons(10);
+    let v = r.run(json!([{"op": "marks", "s": "show"}]));
+    assert_eq!(
+        last(&v),
+        (
+            "done",
+            0,
+            "10개에 번호를 붙였어요. 누를 번호를 말해 주세요."
+        )
+    );
+    assert_eq!(r.os.w().shown.as_ref().map(Vec::len), Some(10));
+    // 소리를 바꾸는 동안은 그대로 있다.
+    r.run(json!([{"op": "vol", "s": "up"}]));
+    assert!(r.os.w().shown.is_some());
+    let v = r.run(json!([{"op": "mark", "n": 7}]));
+    assert_eq!(last(&v), ("done", 0, "눌렀어요."));
+    assert_eq!(r.os.did(), ["press 506"]);
+    assert!(r.os.w().shown.is_none());
+    // 누른 뒤에는 옛 번호를 쓰지 않는다.
+    let v = r.run(json!([{"op": "mark", "n": 8}]));
+    assert!(last(&v).0 == "fail" && last(&v).2.contains("번호 보여 줘"));
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn numbers_go_away_when_asked_or_stopped_or_when_something_else_is_done() {
+    let r = rig();
+    r.os.w().marks = icons(3);
+    let show = || {
+        r.run(json!([{"op": "marks", "s": "show"}]));
+        assert!(r.os.w().shown.is_some());
+    };
+    let gone = || r.os.w().shown.is_none();
+    show();
+    let v = r.run(json!([{"op": "marks", "s": "hide"}]));
+    assert!(last(&v) == ("done", 0, "번호를 지웠어요.") && gone());
+    show();
+    r.run(json!([{"op": "scroll", "s": "down"}]));
+    assert!(gone());
+    let v = r.run(json!([{"op": "mark", "n": 1}]));
+    assert_eq!(last(&v).0, "fail");
+    show();
+    r.svc.handle("p1", &json!({"id": "zz", "cancel": true}));
+    assert!(gone());
+    show();
+    r.svc.set_enabled(false);
+    assert!(gone());
+}
+
+#[test]
+fn a_numbered_thing_that_moved_or_changed_is_not_pressed() {
+    // (누를 때 화면에 있는 것들, 정말 같은 것이라고 하나).
+    let moved: Vec<Item> = icons(5)
+        .into_iter()
+        .map(|mut i| {
+            i.rect.1 += 60;
+            i.rect.3 += 60;
+            i
+        })
+        .collect();
+    let mut faded = icons(5);
+    faded[2].enabled = false;
+    let mut named = icons(5);
+    named[2].name = "삭제".into();
+    for (then, same) in [
+        (moved, true),
+        (icons(2), true),
+        (faded, true),
+        (named, true),
+        (icons(5), false),
+    ] {
+        let r = rig();
+        r.os.w().marks = icons(5);
+        r.run(json!([{"op": "marks", "s": "show"}]));
+        {
+            let mut w = r.os.w();
+            w.marks = then;
+            w.same_mark = same;
+        }
+        let v = r.run(json!([{"op": "mark", "n": 3}]));
+        assert_eq!(last(&v).0, "fail", "{v:?}");
+        assert!(last(&v).2.contains("번호를 새로 붙였"), "{v:?}");
+        assert!(r.os.did().is_empty());
+        assert!(r.os.w().shown.is_some(), "다시 보여 줘야 한다");
+    }
+}
+
+/// 줄마다 같은 이름의 단추가 있고 꼭 한 줄만큼 넘어가면 자리와 이름이 같다.
+#[test]
+fn a_row_scrolled_by_exactly_one_is_a_different_thing() {
+    let rows = || {
+        (0..5)
+            .map(|i| {
+                item(
+                    i as u64,
+                    "더보기",
+                    Role::Other,
+                    (0, i * 40, 60, i * 40 + 30),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let r = rig();
+    r.os.w().marks = rows();
+    r.run(json!([{"op": "marks", "s": "show"}]));
+    r.os.w().same_mark = false;
+    let v = r.run(json!([{"op": "mark", "n": 2}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn numbers_of_another_window_or_too_old_are_refused() {
+    let r = rig();
+    r.os.w().marks = icons(3);
+    r.run(json!([{"op": "marks", "s": "show"}]));
+    r.os.w().wins.insert(0, win(9, "메모", "notepad.exe"));
+    let v = r.run(json!([{"op": "mark", "n": 1}]));
+    assert!(last(&v).0 == "fail" && last(&v).2.contains("앞 창이 바뀌어서"));
+    r.run(json!([{"op": "marks", "s": "show"}]));
+    r.os.w().now += 70_000;
+    let v = r.run(json!([{"op": "mark", "n": 1}]));
+    assert_eq!(last(&v).0, "fail");
+    r.run(json!([{"op": "marks", "s": "show"}]));
+    let v = r.run(json!([{"op": "mark", "n": 9}]));
+    assert_eq!(last(&v).2, "번호는 1번부터 3번까지예요.");
+    assert!(r.os.did().is_empty());
+    let v = r.run(json!([{"op": "mark", "n": 2}]));
+    assert_eq!(last(&v).0, "done", "틀린 번호 뒤에도 다시 말할 수 있다");
+}
+
+#[test]
+fn nameless_things_are_not_pressed_where_a_name_is_needed_to_be_safe() {
+    let deny = |f: &dyn Fn(&mut World)| {
+        let r = rig();
+        r.os.w().marks = icons(3);
+        f(&mut r.os.w());
+        r.run(json!([{"op": "marks", "s": "show"}]));
+        let v = r.run(json!([{"op": "mark", "n": 1}]));
+        assert_eq!(last(&v), ("fail", 0, marks::NAMELESS));
+        assert!(r.os.did().is_empty());
+    };
+    deny(&|w| w.in_page = false); // 도구 모음·받은 파일 알림
+    deny(&|w| w.addr = "chrome://downloads/".into());
+    deny(&|w| w.wins = vec![win(3, "문서", "explorer.exe")]);
+    deny(&|w| w.wins = vec![win(3, "설정", "systemsettings.exe")]);
+    deny(&|w| w.wins = vec![win(3, "x", "windowsterminal.exe")]);
+    deny(&|w| w.class = more::DIALOG);
+}
+
+#[test]
+fn numbers_keep_the_same_guards_as_names() {
+    for (name, exe, class) in [
+        ("삭제", "explorer.exe", ""),
+        ("setup.exe", "explorer.exe", ""),
+        ("삭제", "notepad.exe", more::DIALOG),
+        ("이 PC 초기화", "systemsettings.exe", ""),
+    ] {
+        let r = rig();
+        {
+            let mut w = r.os.w();
+            w.wins = vec![win(3, "x", exe)];
+            w.class = class;
+            w.marks = vec![item(1, name, Role::Other, at(0))];
+            w.paint = vec![(at(0), BLUE)];
+        }
+        r.run(json!([{"op": "marks", "s": "show"}]));
+        let v = r.run(json!([{"op": "mark", "n": 1}]));
+        assert_eq!(last(&v).0, "fail", "{name}");
+        r.run(json!([{"op": "click_color", "s": "blue"}]));
+        r.run(json!([{"op": "click_n", "n": 1}]));
+        assert!(r.os.did().is_empty(), "{name}");
+    }
+    for gate in [Gate::Admin, Gate::Security, Gate::Locked, Gate::Own] {
+        let r = rig();
+        r.os.w().marks = icons(2);
+        r.os.w().gate = gate;
+        for s in [
+            json!([{"op": "marks", "s": "show"}]),
+            json!([{"op": "click_near", "s": "next\n가"}]),
+            json!([{"op": "click_color", "s": "red"}]),
+        ] {
+            let v = r.run(s);
+            assert!(["fail", "locked"].contains(&last(&v).0));
+        }
+        assert!(r.os.w().shown.is_none() && r.os.did().is_empty());
+    }
+}
+
+#[test]
+fn only_what_can_be_seen_and_pressed_gets_a_number() {
+    let i = |k, n: &str, r| item(k, n, Role::Other, r);
+    let mut off = i(8, "화면 밖", (0, 0, 50, 50));
+    off.visible = false;
+    let mut gray = i(9, "흐림", (0, 500, 50, 550));
+    gray.enabled = false;
+    let v = marks::markable(vec![
+        i(1, "", (0, 0, 100, 40)), // 이름 없는 겉과 이름 있는 속: 이름 있는 쪽
+        i(2, "로그인", (2, 2, 98, 38)),
+        i(3, "로그인", (30, 10, 70, 30)), // 단추 안의 같은 글자
+        i(4, "탭", (200, 0, 400, 40)),
+        i(5, "탭 닫기", (370, 10, 390, 30)), // 안에 있지만 다른 일을 하는 단추
+        i(6, "본문으로", (0, 0, 1, 1)),
+        i(7, "", (500, 0, 530, 30)),
+        off,
+        gray,
+    ]);
+    let keys: Vec<u64> = v.iter().map(|x| x.key).collect();
+    assert_eq!(keys, [2, 4, 5, 7]);
+}
+
+#[test]
+fn the_thing_beside_a_name_is_found() {
+    let i = |k, n: &str, r| item(k, n, Role::Other, r);
+    // 위: 검색. 가운데 줄: 도움말 [로그인] 그림 더보기. 아래: 회원가입.
+    let all = vec![
+        i(0, "검색", (100, 0, 160, 30)),
+        i(1, "로그인", (100, 100, 160, 130)),
+        i(2, "", (170, 100, 200, 130)),
+        i(3, "더보기", (210, 100, 260, 130)),
+        i(4, "회원가입", (100, 140, 160, 170)),
+        i(5, "먼 것", (900, 100, 960, 130)),
+    ];
+    use marks::{near, Side::*};
+    assert_eq!(near(&all, &[1], Right), [2]);
+    assert_eq!(near(&all, &[1], Next), [2]);
+    assert_eq!(near(&all, &[1], Up), [0]);
+    assert_eq!(near(&all, &[1], Down), [4]);
+    assert!(near(&all, &[1], Left).is_empty());
+    assert!(
+        near(&all, &[3], Right).is_empty(),
+        "멀리 있는 것은 옆이 아니다"
+    );
+    assert_eq!(near(&all, &[2], Next), [1, 3], "양쪽에 있으면 둘 다");
+    // 큰 것 하나의 오른쪽에 위아래로 둘.
+    let tall = vec![
+        i(0, "사진", (0, 0, 100, 100)),
+        i(1, "가", (110, 0, 150, 40)),
+        i(2, "나", (112, 60, 150, 100)),
+    ];
+    assert_eq!(near(&tall, &[0], Right), [1, 2]);
+}
+
+#[test]
+fn beside_presses_one_and_asks_about_two() {
+    let i = |k, n: &str, x| item(k, n, Role::Other, at(x));
+    let r = rig();
+    r.os.w().marks = vec![i(1, "로그인", 0), i(2, "", 1), i(3, "로그인 도움말", 5)];
+    let v = r.run(json!([{"op": "click_near", "s": "next\n로그인"}]));
+    assert_eq!(last(&v), ("done", 0, "눌렀어요."));
+    assert_eq!(r.os.did(), ["press 2"]);
+
+    r.os.w().marks = vec![i(1, "가", 0), i(2, "로그인", 1), i(3, "", 2)];
+    let v = r.run(json!([{"op": "click_near", "s": "next\n로그인"}]));
+    assert_eq!(last(&v).0, "fail");
+    assert_eq!(choices(&v), ["가", "이름 없는 버튼"]);
+    assert_eq!(r.os.w().shown, Some(vec![at(0), at(2)]));
+    assert!(r.os.did().is_empty());
+    let v = r.run(json!([{"op": "mark", "n": 2}]));
+    assert_eq!(last(&v).0, "done");
+    assert_eq!(r.os.did(), ["press 3"]);
+    // `click_n`으로 골라도 같은 것이 눌린다.
+    r.run(json!([{"op": "click_near", "s": "next\n로그인"}]));
+    r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(r.os.did(), ["press 1"]);
+
+    let v = r.run(json!([{"op": "click_near", "s": "right\n없는 이름"}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(r.os.did().is_empty());
+}
+
+#[test]
+fn weighty_things_are_asked_about_when_found_by_place_or_color() {
+    for name in [
+        "삭제",
+        "메일 보내기",
+        "결제하기",
+        "Send",
+        "Buy now",
+        "Pay $3",
+        "주문하기",
+    ] {
+        let r = rig();
+        {
+            let mut w = r.os.w();
+            w.marks = vec![
+                item(1, "뒤로", Role::Other, at(0)),
+                item(2, name, Role::Other, at(1)),
+            ];
+            w.paint = vec![(at(1), RED)];
+        }
+        for s in [
+            json!([{"op": "click_near", "s": "right\n뒤로"}]),
+            json!([{"op": "click_color", "s": "red"}]),
+        ] {
+            let v = r.run(s);
+            assert_eq!(last(&v).0, "fail", "{name}");
+            assert_eq!(choices(&v), [name]);
+            assert_eq!(r.os.w().shown, Some(vec![at(1)]));
+            assert!(r.os.did().is_empty(), "{name}");
+        }
+        // 번호를 말하면 그때 누른다.
+        r.run(json!([{"op": "mark", "n": 1}]));
+        assert_eq!(r.os.did(), ["press 2"]);
+    }
+    for name in ["다음", "로그인", "재생", "Post office map"] {
+        assert_eq!(words::weighty(name), name.starts_with("Post"), "{name}");
+    }
+}
+
+#[test]
+fn one_color_is_pressed_and_two_are_numbered() {
+    let r = rig();
+    r.os.w().marks = icons(12);
+    r.os.w().paint = vec![(at(3), BLUE), (at(5), RED), (at(6), RED)];
+    let v = r.run(json!([{"op": "click_color", "s": "blue"}]));
+    assert_eq!(last(&v).0, "done");
+    assert_eq!(r.os.did(), ["press 503"]);
+    let v = r.run(json!([{"op": "click_color", "s": "red"}]));
+    assert_eq!(
+        last(&v),
+        (
+            "fail",
+            0,
+            "2개가 있어서 번호를 붙였어요. 몇 번인지 말해 주세요."
+        )
+    );
+    assert_eq!(r.os.w().shown, Some(vec![at(5), at(6)]));
+    let v = r.run(json!([{"op": "click_color", "s": "green"}]));
+    assert_eq!(last(&v).2, "초록색 버튼을 찾지 못했어요.");
+    assert!(r.os.did().is_empty());
+    // 다섯이 넘어도 번호로는 모두 고를 수 있다.
+    r.os.w().paint = (0..9).map(|i| (at(i), BLUE)).collect();
+    let v = r.run(json!([{"op": "click_color", "s": "blue"}]));
+    assert_eq!(choices(&v).len(), 5);
+    r.run(json!([{"op": "mark", "n": 9}]));
+    assert_eq!(r.os.did(), ["press 508"]);
+}
+
+#[test]
+fn colors_are_named_as_people_name_them() {
+    use marks::{tint, Color::*, Tint};
+    let all = [Red, Orange, Yellow, Green, Blue, Purple, Pink];
+    let of = |p: [u8; 3]| -> Vec<Color> {
+        all.into_iter()
+            .filter(|c| tint(&[p; 50], *c) == Tint::Full)
+            .collect()
+    };
+    for (p, want) in [
+        ([255, 0, 0], Red),
+        ([234, 67, 53], Red),
+        ([255, 152, 0], Orange),
+        ([254, 229, 0], Yellow),
+        ([3, 199, 90], Green),
+        ([40, 167, 69], Green),
+        ([26, 115, 232], Blue),
+        ([0, 188, 242], Blue),
+        ([20, 30, 120], Blue),
+        ([128, 0, 128], Purple),
+        ([111, 66, 193], Purple),
+        ([255, 192, 203], Pink),
+        ([255, 64, 160], Pink),
+    ] {
+        assert!(of(p).contains(&want), "{p:?} {:?}", of(p));
+        assert!(of(p).len() <= 2, "{p:?} {:?}", of(p));
+    }
+    for p in [[255, 255, 255], [0, 0, 0], [128, 128, 128], [232, 240, 254]] {
+        assert!(of(p).is_empty(), "{p:?}");
+    }
+    // 흰 바탕의 파란 글자와 파란 바탕의 흰 글자, 여러 색 사진.
+    let mix = |v: &[([u8; 3], usize)]| -> Vec<[u8; 3]> {
+        v.iter().flat_map(|(p, n)| vec![*p; *n]).collect()
+    };
+    let white = [255; 3];
+    assert_eq!(tint(&mix(&[(white, 88), (BLUE, 12)]), Blue), Tint::Thin);
+    assert_eq!(tint(&mix(&[(white, 30), (BLUE, 70)]), Blue), Tint::Full);
+    assert_eq!(tint(&mix(&[(RED, 50), (BLUE, 50)]), Blue), Tint::No);
+    assert_eq!(tint(&[], Blue), Tint::No);
+}
+
+#[test]
+fn blue_text_links_do_not_hide_the_one_blue_button() {
+    use marks::{colored, Tint::*};
+    let v = [
+        item(1, "글 링크", Role::Link, at(0)),
+        item(2, "확인", Role::Other, at(1)),
+        item(3, "다른 링크", Role::Link, at(2)),
+    ];
+    assert_eq!(colored(&v, &[Thin, Full, Thin]), [1]);
+    assert_eq!(colored(&v, &[Thin, No, No]), [0]);
+    assert_eq!(colored(&v, &[Full, Thin, No]), [0, 1]);
 }

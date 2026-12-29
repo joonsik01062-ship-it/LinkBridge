@@ -50,6 +50,8 @@ struct Uia {
     last: Vec<IUIAutomationElement>,
     win: u64,
     gen: u64,
+    /// 번호표를 붙인 것들(붙일 때의 번호, 요소).
+    kept: Vec<(u64, IUIAutomationElement)>,
 }
 
 thread_local! {
@@ -106,6 +108,7 @@ impl Uia {
                 last: Vec::new(),
                 win: 0,
                 gen: 0,
+                kept: Vec::new(),
             })
         }
     }
@@ -143,6 +146,7 @@ impl Uia {
         win: u64,
         from: &IUIAutomationElement,
         cond: &IUIAutomationCondition,
+        nameless: bool,
         keep: impl Fn(Rect) -> bool,
     ) -> Option<Vec<UiItem>> {
         self.gen += 1;
@@ -173,12 +177,13 @@ impl Uia {
                     right: 0,
                     bottom: 0,
                 });
-                if name.trim().is_empty() || !keep(r) {
+                let kind = e.CachedControlType().unwrap_or_default();
+                // 이름 없는 목록 칸은 누르는 것이 아니라 묶음일 때가 많다.
+                let group = [UIA_ListItemControlTypeId, UIA_TreeItemControlTypeId];
+                if (name.trim().is_empty() && (!nameless || group.contains(&kind))) || !keep(r) {
                     continue;
                 }
-                let link = e
-                    .CachedControlType()
-                    .is_ok_and(|t| t == UIA_HyperlinkControlTypeId);
+                let link = kind == UIA_HyperlinkControlTypeId;
                 let role = if link { UiRole::Link } else { UiRole::Other };
                 out.push(UiItem {
                     key: self.gen << 32 | self.last.len() as u64,
@@ -348,7 +353,7 @@ pub fn ui_tabs(win: u64) -> Vec<UiItem> {
             .map(rect);
         let c = u.is(UIA_TabItemControlTypeId)?;
         let root = u.root(win)?;
-        u.scan(win, &root, &c, |r| {
+        u.scan(win, &root, &c, false, |r| {
             let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
             !page.is_some_and(|p| p.left <= x && x < p.right && p.top <= y && y < p.bottom)
         })
@@ -356,26 +361,139 @@ pub fn ui_tabs(win: u64) -> Vec<UiItem> {
     .unwrap_or_default()
 }
 
+/// 누르는 것들의 종류.
+const PRESSABLE: [UIA_CONTROLTYPE_ID; 11] = [
+    UIA_ButtonControlTypeId,
+    UIA_HyperlinkControlTypeId,
+    UIA_MenuItemControlTypeId,
+    UIA_TabItemControlTypeId,
+    UIA_ListItemControlTypeId,
+    UIA_TreeItemControlTypeId,
+    UIA_CheckBoxControlTypeId,
+    UIA_RadioButtonControlTypeId,
+    UIA_ComboBoxControlTypeId,
+    UIA_SplitButtonControlTypeId,
+    UIA_EditControlTypeId,
+];
+
 /// 창 안에서 누를 수 있는 것들.
 pub fn ui_items(win: u64) -> Vec<UiItem> {
     with(|u| {
-        let c = u.any_of(&[
-            UIA_ButtonControlTypeId,
-            UIA_HyperlinkControlTypeId,
-            UIA_MenuItemControlTypeId,
-            UIA_TabItemControlTypeId,
-            UIA_ListItemControlTypeId,
-            UIA_TreeItemControlTypeId,
-            UIA_CheckBoxControlTypeId,
-            UIA_RadioButtonControlTypeId,
-            UIA_ComboBoxControlTypeId,
-            UIA_SplitButtonControlTypeId,
-            UIA_EditControlTypeId,
-        ])?;
+        let c = u.any_of(&PRESSABLE)?;
         let root = u.root(win)?;
-        u.scan(win, &root, &c, |_| true)
+        u.scan(win, &root, &c, false, |_| true)
     })
     .unwrap_or_default()
+}
+
+/// 번호표를 붙일 것들: 이름 없는 것까지. 다른 창이 덮은 것은 안 보이는 것으로 친다.
+/// 둘째 값은 웹 페이지가 안의 것을 알려 주기 시작했나(문서가 없으면 `None`).
+pub fn ui_marks(win: u64) -> (Vec<UiItem>, Option<bool>) {
+    let area = crate::window_rect(win);
+    let shown = |r: Rect| {
+        let Some(a) = area else {
+            return false;
+        };
+        let (l, t) = (r.left.max(a.left), r.top.max(a.top));
+        let (rr, b) = (r.right.min(a.right), r.bottom.min(a.bottom));
+        let p = POINT {
+            x: (l + rr) / 2,
+            y: (t + b) / 2,
+        };
+        // SAFETY: 자리 값만 넘기고 창 번호를 견준다.
+        rr > l && b > t && unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } == hwnd(win)
+    };
+    with(|u| {
+        let ready = u.document(win).map(|d| {
+            // SAFETY: 형이 있는 COM 호출.
+            unsafe {
+                let all = u.auto.CreateTrueCondition();
+                all.and_then(|c| d.FindFirst(TreeScope_Children, &c))
+                    .is_ok()
+            }
+        });
+        let c = u.any_of(&PRESSABLE)?;
+        let root = u.root(win)?;
+        let mut v = u.scan(win, &root, &c, true, |_| true)?;
+        for i in v.iter_mut().filter(|i| i.visible) {
+            i.visible = shown(i.rect);
+        }
+        Some((v, ready))
+    })
+    .unwrap_or_default()
+}
+
+/// 번호표를 붙인 것들을 기억한다(마지막 목록의 번호로).
+pub fn ui_keep(keys: &[u64]) {
+    let _ = with(|u| {
+        let one = |k: &u64| {
+            let e = u
+                .last
+                .get(*k as u32 as usize)
+                .filter(|_| k >> 32 == u.gen)?;
+            Some((*k, e.clone()))
+        };
+        u.kept = keys.iter().filter_map(one).collect();
+        Some(())
+    });
+}
+
+/// 기억해 둔 것(`old`)과 마지막 목록의 하나(`new`)가 정말 같은 것인가.
+pub fn ui_same(old: u64, new: u64) -> bool {
+    with(|u| {
+        let a = &u.kept.iter().find(|k| k.0 == old)?.1;
+        let b = u
+            .last
+            .get(new as u32 as usize)
+            .filter(|_| new >> 32 == u.gen)?;
+        // SAFETY: 살아 있는 요소 둘을 견주는 COM 호출.
+        Some(unsafe { u.auto.CompareElements(a, b) }.ok()?.as_bool())
+    })
+    .unwrap_or(false)
+}
+
+/// 화면이 넘어가는지 보려고 고른 몇 개와 처음 자리.
+pub(crate) struct Anchors(Vec<(IUIAutomationElement, RECT)>);
+
+// SAFETY: 만든 스레드와 보는 스레드가 모두 다중 스레드 방식(MTA)으로 COM을 열어, 요소를 그대로 넘겨 써도 된다.
+unsafe impl Send for Anchors {}
+
+impl Anchors {
+    /// 이 스레드에서 [`Anchors::moved`]를 부르기 전에 한 번.
+    pub(crate) fn ready(&self) {
+        // SAFETY: 이 스레드의 COM을 연다. 스레드가 끝날 때까지 열어 둔다.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+    }
+
+    /// 고른 것 가운데 둘 이상이 움직였거나 사라졌나(하나뿐이면 그 하나). 하나만 움직이는 것은 움직이는 그림일 수 있어 두고 본다.
+    pub(crate) fn moved(&self) -> bool {
+        let off = |(e, r): &&(IUIAutomationElement, RECT)| {
+            // SAFETY: 형이 있는 COM 호출.
+            match unsafe { e.CurrentBoundingRectangle() } {
+                Ok(n) => n.left.abs_diff(r.left) > 3 || n.top.abs_diff(r.top) > 3,
+                // 답이 늦은 것과 없어진 것을 가른다.
+                Err(x) => x.code().0 as u32 != UIA_E_TIMEOUT,
+            }
+        };
+        let n = self.0.iter().filter(off).count();
+        n > 0 && (n >= 2 || self.0.len() == 1)
+    }
+}
+
+/// 번호표를 붙인 것들에서 고르게 여섯 개까지.
+pub(crate) fn anchors() -> Anchors {
+    let all = with(|u| {
+        let n = u.kept.len();
+        let pick = (0..n.min(6)).map(|i| &u.kept[(i + 1) * n / n.min(6) - 1].1);
+        // SAFETY: 받아 온(cached) 속성만 읽는다.
+        let one = |e: &IUIAutomationElement| {
+            Some((e.clone(), unsafe { e.CachedBoundingRectangle() }.ok()?))
+        };
+        Some(pick.filter_map(one).collect())
+    });
+    Anchors(all.unwrap_or_default())
 }
 
 /// 웹 페이지 본문의 링크와 제목(문서 차례).
@@ -395,7 +513,7 @@ pub fn ui_page_links(win: u64) -> Vec<UiItem> {
             u.auto.CreateOrCondition(&link, &head).ok()?
         };
         let doc = u.document(win)?;
-        let mut all = u.scan(win, &doc, &c, |_| true)?;
+        let mut all = u.scan(win, &doc, &c, false, |_| true)?;
         // 링크가 아니면서 이 조건에 걸린 것은 모두 제목이다.
         for i in all.iter_mut().filter(|i| i.role != UiRole::Link) {
             i.role = UiRole::Heading;

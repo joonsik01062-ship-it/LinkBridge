@@ -17,6 +17,7 @@ mod imp {
         fn GetThreadDpiAwarenessContext() -> Ctx;
         fn AreDpiAwarenessContextsEqual(a: Ctx, b: Ctx) -> i32;
         fn GetDpiForSystem() -> u32;
+        fn GetDpiForWindow(h: Ctx) -> u32;
     }
 
     /// 프로세스 전체를 모니터별 v2 인식으로. 이미 정해졌으면 윈도가 거절한다(해 없음).
@@ -30,6 +31,15 @@ mod imp {
         // SAFETY: 정해진 상수 값 하나를 넘기고 이전 값은 쓰지 않는다.
         unsafe {
             SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2 as Ctx);
+        }
+    }
+
+    /// 그 창이 놓인 화면의 배율(96 = 100%).
+    pub fn of_window(id: u64) -> u32 {
+        // SAFETY: 창 번호 값만 넘긴다. 없는 창이면 0을 준다.
+        match unsafe { GetDpiForWindow(id as usize as Ctx) } {
+            0 => 96,
+            d => d,
         }
     }
 
@@ -54,7 +64,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{describe, make_process_aware, make_thread_aware};
+pub use imp::{describe, make_process_aware, make_thread_aware, of_window};
 
 #[cfg(not(windows))]
 pub fn make_process_aware() -> bool {

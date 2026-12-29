@@ -255,6 +255,70 @@
   {
    "name": "sleep_timer_chain",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"win_new\"},{\"op\":\"translate\",\"s\":\"en\\n안녕\"},{\"op\":\"timer\",\"s\":\"sleep\",\"n\":30}]}"
+  },
+  {
+   "name": "marks_show",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"marks\",\"s\":\"show\"}]}"
+  },
+  {
+   "name": "marks_hide",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"marks\",\"s\":\"hide\"}]}"
+  },
+  {
+   "name": "mark_1",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\",\"n\":1}]}"
+  },
+  {
+   "name": "mark_200",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\",\"n\":200}]}"
+  },
+  {
+   "name": "click_near_left",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"left\\n로그인\"}]}"
+  },
+  {
+   "name": "click_near_right",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"right\\n로그인\"}]}"
+  },
+  {
+   "name": "click_near_up",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"up\\n로그인\"}]}"
+  },
+  {
+   "name": "click_near_down",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"down\\n로그인\"}]}"
+  },
+  {
+   "name": "click_near_next",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"next\\n로그인\"}]}"
+  },
+  {
+   "name": "click_color_red",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"red\"}]}"
+  },
+  {
+   "name": "click_color_orange",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"orange\"}]}"
+  },
+  {
+   "name": "click_color_yellow",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"yellow\"}]}"
+  },
+  {
+   "name": "click_color_green",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"green\"}]}"
+  },
+  {
+   "name": "click_color_blue",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"blue\"}]}"
+  },
+  {
+   "name": "click_color_purple",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"purple\"}]}"
+  },
+  {
+   "name": "click_color_pink",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"pink\"}]}"
   }
  ],
  "run_bad": [
@@ -477,6 +541,70 @@
   {
    "name": "hotkey_21",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"hotkey\",\"s\":\"alt+up\",\"n\":21}]}"
+  },
+  {
+   "name": "marks_no_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"marks\"}]}"
+  },
+  {
+   "name": "marks_other",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"marks\",\"s\":\"on\"}]}"
+  },
+  {
+   "name": "marks_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"marks\",\"s\":\"show\",\"n\":1}]}"
+  },
+  {
+   "name": "mark_no_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\"}]}"
+  },
+  {
+   "name": "mark_0",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\",\"n\":0}]}"
+  },
+  {
+   "name": "mark_201",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\",\"n\":201}]}"
+  },
+  {
+   "name": "mark_s",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mark\",\"n\":1,\"s\":\"가\"}]}"
+  },
+  {
+   "name": "click_near_no_way",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"로그인\"}]}"
+  },
+  {
+   "name": "click_near_bad_way",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"beside\\n로그인\"}]}"
+  },
+  {
+   "name": "click_near_no_name",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"right\\n \"}]}"
+  },
+  {
+   "name": "click_near_3_lines",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"right\\n로그인\\n가\"}]}"
+  },
+  {
+   "name": "click_near_dir_key",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"로그인\",\"dir\":\"right\"}]}"
+  },
+  {
+   "name": "click_color_none",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\"}]}"
+  },
+  {
+   "name": "click_color_korean",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"파란색\"}]}"
+  },
+  {
+   "name": "click_color_gray",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"gray\"}]}"
+  },
+  {
+   "name": "click_color_n",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"blue\",\"n\":1}]}"
   }
  ]
 }

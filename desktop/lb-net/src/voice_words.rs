@@ -964,6 +964,82 @@ pub fn deletes(name: &str) -> bool {
         ])
 }
 
+/// 지우기·보내기·돈 내기처럼 되돌리기 어려운 단추일 수 있나. 자리나 색으로 찾았을 때는 누르지 않고 묻는다.
+/// 넓게 본다(한 번 더 묻게 될 뿐이다).
+pub fn weighty(name: &str) -> bool {
+    const HAS: &[&str] = &[
+        "삭제",
+        "지우",
+        "제거",
+        "비우",
+        "보내",
+        "전송",
+        "발송",
+        "제출",
+        "결제",
+        "결재",
+        "구매",
+        "구입",
+        "주문",
+        "송금",
+        "이체",
+        "입금",
+        "출금",
+        "충전",
+        "후원",
+        "탈퇴",
+        "해지",
+        "예약",
+        "신청",
+        "게시",
+        "올리기",
+        "등록",
+        "초기화",
+        "재설정",
+        "동의",
+        "승인",
+        "구독",
+        "checkout",
+        "placeorder",
+        "unsubscribe",
+    ];
+    const WORDS: &[&str] = &[
+        "delete",
+        "remove",
+        "erase",
+        "clear",
+        "empty",
+        "trash",
+        "discard",
+        "send",
+        "submit",
+        "pay",
+        "payment",
+        "paypal",
+        "buy",
+        "purchase",
+        "order",
+        "transfer",
+        "donate",
+        "subscribe",
+        "post",
+        "publish",
+        "tweet",
+        "confirm",
+        "agree",
+        "accept",
+        "approve",
+        "reset",
+        "uninstall",
+        "book",
+    ];
+    let tight = norm(&plain(name));
+    HAS.iter().any(|x| tight.contains(x))
+        || parts(name).iter().any(|w| WORDS.contains(&w.as_str()))
+        || deletes(name)
+        || resets(name)
+}
+
 /// 윈도우 설정에서 지우거나 처음으로 되돌리거나 밖에서 들어오게 하는 단추인가.
 pub fn resets(name: &str) -> bool {
     let tight = norm(&plain(name));

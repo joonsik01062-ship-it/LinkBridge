@@ -210,6 +210,9 @@ pub(crate) fn exe_of_id(id: &str) -> String {
 #[cfg(windows)]
 pub use crate::voice_info::{memory, os_name, system_disk, uptime_s};
 #[cfg(windows)]
+pub use crate::voice_marks::{marks_hide, marks_show};
+pub use crate::voice_paint::Mark;
+#[cfg(windows)]
 pub use crate::voice_shell::{apps, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
@@ -220,8 +223,8 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_page_links, ui_place, ui_press, ui_report,
-    ui_tabs, ui_text, ui_toggled, FocusTry,
+    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_marks, ui_page_links, ui_place,
+    ui_press, ui_report, ui_same, ui_tabs, ui_text, ui_toggled, FocusTry,
 };
 
 #[cfg(not(windows))]
@@ -334,6 +337,20 @@ mod stub {
     }
     pub fn ui_items(_win: u64) -> Vec<UiItem> {
         Vec::new()
+    }
+    /// 번호표를 붙일 것들과, 웹 페이지가 안의 것을 알려 주기 시작했나.
+    pub fn ui_marks(_win: u64) -> (Vec<UiItem>, Option<bool>) {
+        (Vec::new(), None)
+    }
+    pub fn ui_keep(_keys: &[u64]) {}
+    pub fn ui_same(_old: u64, _new: u64) -> bool {
+        false
+    }
+    pub fn marks_show(_win: u64, _marks: &[Mark]) -> bool {
+        false
+    }
+    pub fn marks_hide() -> bool {
+        false
     }
     pub fn ui_page_links(_win: u64) -> Vec<UiItem> {
         Vec::new()

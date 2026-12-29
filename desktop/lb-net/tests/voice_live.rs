@@ -97,7 +97,12 @@ struct Runner {
     thief: Arc<Mutex<Option<u64>>>,
     /// 닫기를 제품 규칙 그대로 한다.
     strict: Arc<AtomicBool>,
+    /// 마지막으로 띄운 번호표의 자리들(1번부터).
+    marks: Spots,
 }
+
+type R = (i32, i32, i32, i32);
+type Spots = Arc<Mutex<Vec<R>>>;
 
 fn not_admin(g: Gate) -> Gate {
     match g {
@@ -118,6 +123,10 @@ impl VoiceOs for Runner {
             return self.os.close_window(id);
         }
         shut(&self.os, id)
+    }
+    fn show_marks(&self, id: u64, r: &[R]) -> bool {
+        *self.marks.lock().unwrap() = r.to_vec();
+        self.os.show_marks(id, r)
     }
     fn gate(&self) -> Gate {
         not_admin(self.os.gate())
@@ -173,6 +182,11 @@ impl VoiceOs for Runner {
         tabs(id: u64) -> Vec<Item>;
         items(id: u64) -> Vec<Item>;
         page_links(id: u64) -> Vec<Item>;
+        mark_items(id: u64) -> (Vec<Item>, Option<bool>);
+        keep_marks(keys: &[u64]) -> ();
+        same_mark(old: u64, new: u64) -> bool;
+        hide_marks() -> bool;
+        sample(r: &[(i32, i32, i32, i32)]) -> Option<Vec<Vec<[u8; 3]>>>;
         press(key: u64) -> Acted;
         ext_tabs() -> Vec<(i64, String)>;
         ext_select(id: i64) -> bool;
@@ -224,6 +238,7 @@ struct Phone {
     n: AtomicU32,
     thief: Arc<Mutex<Option<u64>>>,
     strict: Arc<AtomicBool>,
+    marks: Spots,
 }
 
 impl Phone {
@@ -231,10 +246,12 @@ impl Phone {
         let out = Arc::new(Out::default());
         let thief = Arc::new(Mutex::new(None));
         let strict = Arc::new(AtomicBool::new(false));
+        let marks = Spots::default();
         let os = Arc::new(Runner {
             os: RealOs::new(None),
             thief: thief.clone(),
             strict: strict.clone(),
+            marks: marks.clone(),
         });
         Phone {
             svc: VoiceService::new(os, out.clone(), true, Box::new(|_| true)),
@@ -242,6 +259,7 @@ impl Phone {
             n: AtomicU32::new(0),
             thief,
             strict,
+            marks,
         }
     }
     /// (끝난 꼴, 멈춘 단계, 말).
@@ -361,6 +379,22 @@ const LONG: &str = "<!doctype html><meta charset=utf-8><title>LBLONG</title>\
 <body style='height:90000px'><script>setInterval(()=>{document.title=\
 'LBLONG y='+Math.round(scrollY)+' z='+Math.round(devicePixelRatio*100)},100)</script>";
 
+/// 이름 없는 단추 열 개(두 줄), 이름 있는 단추와 그 옆의 이름 없는 단추, 뒤로와 그 옆의 결제.
+/// 눌린 것과 눌린 수를 제목에 적는다. 'm'을 누르면 열 개가 꼭 한 칸씩 자리를 바꾼다.
+const ICONS: &str = "<!doctype html><meta charset=utf-8><title>LBICON 0</title>\
+<style>body{height:9000px;margin:0;font:16px sans-serif}button{position:absolute;width:44px;height:44px;border:0}\
+.t{width:120px;background:#eee}</style><div id=g></div>\
+<button class=t style='left:40px;top:260px' onclick=p('login')>LBLOGIN</button>\
+<button style='left:170px;top:260px;background:#28a745' onclick=p('beside')></button>\
+<button class=t style='left:40px;top:340px' onclick=p('back')>LBBACK</button>\
+<button class=t style='left:170px;top:340px;background:#8e44ad;color:#fff' onclick=p('pay')>결제</button>\
+<script>let k=0,s=0;function p(x){k++;document.title='LBICON '+k+' ['+x+']'}\
+const c=['#1a73e8','#ddd','#e53935','#999','#ddd','#ddd','#e53935','#999','#ddd','#999'];\
+function d(){g.innerHTML='';for(let i=0;i<10;i++){const b=document.createElement('button');b.style.background=c[i];\
+const j=(i+s)%10;b.style.left=40+(j%5)*90+'px';b.style.top=60+(j/5|0)*90+'px';b.onclick=()=>p(i);g.append(b)}}\
+function v(){s++;[...g.children].forEach((b,i)=>{const j=(i+s)%10;b.style.left=40+(j%5)*90+'px';\
+b.style.top=60+(j/5|0)*90+'px'})}d();onkeydown=e=>{if(e.key=='m')v()}</script>";
+
 /// 이 컴퓨터 안에서만 보이는 작은 페이지. `/2`의 제목은 LBPAGE2. 받은 횟수를 센다.
 fn serve() -> std::io::Result<(u16, Arc<AtomicU32>)> {
     let l = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -378,6 +412,7 @@ fn serve() -> std::io::Result<(u16, Arc<AtomicU32>)> {
                 "/" => PAGE.to_string(),
                 "/2" | "/3" => PAGE.replace("LBVOICE", &format!("LBPAGE{}", &path[1..])),
                 "/long" => LONG.to_string(),
+                "/icons" => ICONS.to_string(),
                 _ => String::new(),
             };
             if !page.is_empty() {
@@ -1276,4 +1311,227 @@ fn voice_live_exact_page() {
     must(st.0 == "done" && seen.is_some(), "번역 화면 열기");
     shut(&os, w.id);
     assert!(bad.is_empty(), "안 된 것: {bad:?}");
+}
+
+/// 번호표: 이름 없는 단추 열 개를 번호로, 옆으로, 색으로 누른다. 잘못 누른 것은 하나도 없어야 한다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_marks() {
+    let _limit = limit("voice_live_marks");
+    let Some(os) = desk() else { return };
+    let (port, _) = serve().expect("시험 페이지");
+    let me = Phone::new();
+    me.say(json!([{"op": "url", "s": format!("http://127.0.0.1:{port}/icons")}]));
+    let Some(w) = titled(&os, "LBICON", 30_000) else {
+        return skip("시험 페이지가 뜨지 않았다");
+    };
+    let front = || {
+        until(3_000, || {
+            os.focus_window(w.id);
+            os.front().filter(|f| f.id == w.id)
+        })
+    };
+    front();
+    let mut bad: Vec<String> = Vec::new();
+    let mut must = |ok: bool, what: &str| {
+        println!("LIVE {what}: {}", if ok { "됨" } else { "안 됨" });
+        if !ok {
+            bad.push(what.to_string());
+        }
+    };
+    let title = || {
+        os.windows()
+            .into_iter()
+            .find(|x| x.id == w.id)
+            .map_or_else(String::new, |x| x.title)
+    };
+    // 제목에 적힌 (눌린 수, 눌린 것).
+    let hits = || -> (u32, String) {
+        let t = title();
+        let rest = t.split("LBICON ").nth(1).unwrap_or("");
+        let n = rest.split(|c: char| !c.is_ascii_digit()).next();
+        let what = rest.split(['[', ']']).nth(1).unwrap_or("");
+        (n.and_then(|n| n.parse().ok()).unwrap_or(0), what.into())
+    };
+    let show = || me.say(json!([{"op": "marks", "s": "show"}]));
+    // 이름 없는 페이지 단추들을 위에서 아래로, 왼쪽에서 오른쪽으로.
+    let grid = |os: &RealOs| -> Vec<R> {
+        let mut v: Vec<R> = os
+            .mark_items(w.id)
+            .0
+            .iter()
+            .filter(|i| i.name.trim().is_empty() && i.visible && os.in_page(i.key))
+            .map(|i| i.rect)
+            .collect();
+        v.sort_by_key(|r| (r.1, r.0));
+        v
+    };
+    let st = show();
+    println!("LIVE 번호표 {}개", me.marks.lock().unwrap().len());
+    std::thread::sleep(Duration::from_millis(300));
+    picture("marks");
+    must(st.0 == "done", "번호 보여 줘");
+    must(
+        os.front().is_some_and(|f| f.id == w.id),
+        "번호표가 앞 창을 빼앗지 않기",
+    );
+    let ten = grid(&os);
+    println!("LIVE 이름 없는 단추 {}개: {ten:?}", ten.len());
+    must(
+        ten.len() == 11,
+        "이름 없는 단추를 모두 찾기(열 개 + 로그인 옆)",
+    );
+    let number = |r: R| me.marks.lock().unwrap().iter().position(|m| *m == r);
+    let (mut right, mut wrong) = (0, 0);
+    for (i, r) in ten.iter().take(10).enumerate() {
+        if i > 0 {
+            show();
+        }
+        let before = hits().0;
+        let Some(n) = number(*r) else {
+            println!("LIVE {i}번째 단추에 번호가 없다");
+            continue;
+        };
+        me.say(json!([{"op": "mark", "n": n + 1}]));
+        let now = until(1_500, || Some(hits()).filter(|h| h.0 > before));
+        match now {
+            Some((k, what)) if k == before + 1 && what == i.to_string() => right += 1,
+            Some(h) => {
+                println!("LIVE 잘못 누름: {i}번째 대신 {h:?}");
+                wrong += 1;
+            }
+            None => println!("LIVE {i}번째 단추: 안 눌림"),
+        }
+    }
+    println!("LIVE 이름 없는 단추 10개: 맞음 {right}, 잘못 누름 {wrong}");
+    must(right >= 9 && wrong == 0, "이름 없는 단추를 번호로 누르기");
+
+    // 번호표 위에서 마우스를 누르면 밑의 창이 눌리고 번호표는 사라진다.
+    show();
+    let label = me.marks.lock().unwrap()[number(ten[0]).unwrap_or(0)];
+    os.cursor_to(label.0 + 3, label.1 + 3);
+    std::thread::sleep(Duration::from_millis(200));
+    let p = os.pointer();
+    must(
+        p.as_ref().is_some_and(|p| p.win == w.id),
+        "마우스가 번호표를 지나가기",
+    );
+    let before = hits().0;
+    let clicked = p.is_some_and(|p| os.mouse(Mouse::Left, 1, &p));
+    let now = until(1_500, || Some(hits()).filter(|h| h.0 > before));
+    must(
+        clicked && now.is_some_and(|h| h.1 == "0"),
+        "번호표 위를 눌러도 밑의 단추가 눌리기",
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    must(!os.hide_marks(), "마우스를 누르면 번호표가 사라지기");
+
+    // 단추들이 꼭 한 칸씩 자리를 바꾸면 자리와 크기는 같지만 다른 단추다.
+    show();
+    let before = hits().0;
+    os.chord(&[u16::from(b'M')]);
+    std::thread::sleep(Duration::from_millis(900));
+    let st = me.say(json!([{"op": "mark", "n": number(ten[2]).unwrap_or(0) + 1}]));
+    std::thread::sleep(Duration::from_millis(300));
+    must(
+        st.0 == "fail" && st.2.contains("새로") && hits().0 == before,
+        "자리를 바꾼 단추는 누르지 않고 번호를 새로 붙이기",
+    );
+    must(os.hide_marks(), "새로 붙인 번호표가 보이기");
+
+    let press = |steps: Value| {
+        let before = hits().0;
+        let st = me.say(steps);
+        let now = until(1_000, || Some(hits()).filter(|h| h.0 > before));
+        (st, now.map(|h| h.1))
+    };
+    let (_, got) = press(json!([{"op": "click_near", "s": "next\nLBLOGIN"}]));
+    must(
+        got.as_deref() == Some("beside"),
+        "로그인 옆에 있는 것 누르기",
+    );
+    let (st, got) = press(json!([{"op": "click_near", "s": "right\nLBBACK"}]));
+    must(
+        st.0 == "fail" && got.is_none(),
+        "옆이 결제면 누르지 않고 묻기",
+    );
+    let (_, got) = press(json!([{"op": "click_color", "s": "blue"}]));
+    must(got.as_deref() == Some("0"), "파란색 버튼 누르기");
+    let (st, got) = press(json!([{"op": "click_color", "s": "purple"}]));
+    must(
+        st.0 == "fail" && got.is_none(),
+        "보라색이 결제면 누르지 않고 묻기",
+    );
+    let (st, got) = press(json!([{"op": "click_color", "s": "red"}]));
+    must(
+        st.0 == "fail" && got.is_none() && me.marks.lock().unwrap().len() == 2,
+        "빨간색이 둘이면 둘에만 번호 붙이기",
+    );
+    picture("marks-red");
+    let (_, got) = press(json!([{"op": "mark", "n": 2}]));
+    must(
+        got.as_deref().is_some_and(|g| ["2", "6"].contains(&g)),
+        "둘 가운데 하나를 번호로 누르기",
+    );
+
+    show();
+    os.wheel(Some(w.id), -5);
+    std::thread::sleep(Duration::from_millis(1_500));
+    must(!os.hide_marks(), "화면을 넘기면 번호표가 사라지기");
+    show();
+    std::thread::sleep(Duration::from_millis(20_800));
+    must(!os.hide_marks(), "20초 뒤 번호표가 사라지기");
+    shut(&os, w.id);
+    assert!(bad.is_empty(), "안 된 것: {bad:?}");
+}
+
+/// 보통 웹 페이지 하나에서 번호를 붙이고 글 속의 링크 하나를 번호로 누른다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_marks_public_page() {
+    let _limit = limit("voice_live_marks_public_page");
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    me.say(json!([{"op": "url", "s": "https://en.wikipedia.org/wiki/Cat"}]));
+    let Some(w) = titled(&os, "Cat - Wikipedia", 30_000) else {
+        picture("public-missing");
+        return skip("위키백과가 뜨지 않았다");
+    };
+    until(3_000, || {
+        os.focus_window(w.id);
+        os.front().filter(|f| f.id == w.id)
+    });
+    std::thread::sleep(Duration::from_secs(2));
+    let st = me.say(json!([{"op": "marks", "s": "show"}]));
+    let all = me.marks.lock().unwrap().clone();
+    println!("LIVE 보통 페이지 번호표 {}개", all.len());
+    std::thread::sleep(Duration::from_millis(300));
+    picture("marks-public");
+    assert!(st.0 == "done" && all.len() > 20, "번호가 너무 적다");
+    // 이 문서 밖으로 가는, 이름이 뚜렷한 링크.
+    let links = os.page_links(w.id);
+    let link = links.iter().find(|l| {
+        l.visible
+            && l.name.len() > 4
+            && l.name.is_ascii()
+            && l.name.chars().next().is_some_and(char::is_lowercase)
+            && all.contains(&l.rect)
+    });
+    let Some(link) = link else {
+        shut(&os, w.id);
+        return skip("누를 링크를 고르지 못했다");
+    };
+    let n = all.iter().position(|r| *r == link.rect).unwrap() + 1;
+    println!("LIVE {n}번 = {:?}", link.name);
+    let was = os.address(w.id);
+    let st = me.say(json!([{"op": "mark", "n": n}]));
+    let now = until(8_000, || {
+        os.address(w.id).filter(|a| Some(a) != was.as_ref())
+    });
+    println!("LIVE 주소 {was:?} → {now:?}");
+    shut(&os, w.id);
+    assert!(
+        st.0 == "done" && now.is_some(),
+        "번호로 링크를 누르지 못했다"
+    );
 }

@@ -12,6 +12,8 @@ pub use lb_os::voice_os::{
     Acted, AppEntry as App, FrontGate as Gate, Pointer, UiFocus as Focus, UiPlace as Place,
     UiRole as Role,
 };
+use marks::Marks;
+pub use marks::{Color, Side};
 pub use more::Ask;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -19,6 +21,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[path = "voice_marks.rs"]
+mod marks;
 #[path = "voice_more.rs"]
 mod more;
 #[path = "voice_timer.rs"]
@@ -146,7 +150,19 @@ pub trait VoiceOs: Send + Sync {
     fn items(&self, win: u64) -> Vec<Item>;
     /// 웹 페이지 본문의 링크와 제목(문서 차례).
     fn page_links(&self, win: u64) -> Vec<Item>;
-    /// 마지막 `tabs`·`items`·`page_links`가 준 것 하나를 누른다.
+    /// 번호를 붙일 것들(이름 없는 것까지)과, 웹 페이지가 안의 것을 알려 주기 시작했나(페이지가 없으면 `None`).
+    fn mark_items(&self, win: u64) -> (Vec<Item>, Option<bool>);
+    /// 마지막 `mark_items`의 이것들을 기억한다.
+    fn keep_marks(&self, keys: &[u64]);
+    /// 기억한 것(`old`)과 마지막 `mark_items`의 하나가 정말 같은 것인가.
+    fn same_mark(&self, old: u64, new: u64) -> bool;
+    /// 기억한 것들 위에 1번부터 번호표를 띄운다. 정말 보이면 참.
+    fn show_marks(&self, win: u64, rects: &[(i32, i32, i32, i32)]) -> bool;
+    /// 번호표를 없앤다(어느 스레드에서나). 떠 있었으면 참.
+    fn hide_marks(&self) -> bool;
+    /// 화면을 한 번 보고 각 네모 안의 점들(빨강·초록·파랑)을 준다. 사진은 저장하거나 보내지 않는다.
+    fn sample(&self, rects: &[(i32, i32, i32, i32)]) -> Option<Vec<Vec<[u8; 3]>>>;
+    /// 마지막 `tabs`·`items`·`page_links`·`mark_items`가 준 것 하나를 누른다.
     fn press(&self, key: u64) -> Acted;
     /// 확장이 아는 탭들(번호, 제목). 확장이 없으면 빈 목록.
     fn ext_tabs(&self) -> Vec<(i64, String)>;
@@ -309,6 +325,13 @@ pub enum Op {
     /// (가로 칸, 세로 칸).
     MouseCell(u32, u32),
     Hotkey(String, u32),
+    /// 번호표 보이기(참)·지우기.
+    Marks(bool),
+    /// 번호표의 그 번호를 누른다.
+    Mark(u32),
+    /// (어느 쪽, 기준이 되는 것의 이름).
+    ClickNear(Side, String),
+    ClickColor(Color),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -368,9 +391,9 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color ";
 /// 숫자(n)를 받는 op.
-const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey ";
+const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey mark ";
 
 /// 폰(`VoiceMessages.kt`)과 같은 규칙: 모르는 칸, 그 op가 쓰지 않는 글·숫자도 거절한다.
 fn parse_step(v: &Value) -> Option<Op> {
@@ -627,6 +650,13 @@ fn parse_step(v: &Value) -> Option<Op> {
             maybe()?,
         ),
         "hotkey" => Op::Hotkey(name()?, times()?),
+        "marks" => Op::Marks(way("show", "hide")?),
+        "mark" => Op::Mark(num(1, marks::MAX_MARKS as i64, None)?),
+        "click_near" => {
+            let (to, t) = s?.split_once('\n')?;
+            Op::ClickNear(Side::named(to)?, line(t)?)
+        }
+        "click_color" => Op::ClickColor(Color::named(s?)?),
         _ => return None,
     })
 }
@@ -696,14 +726,16 @@ fn worker(me: Arc<Inner>) -> mpsc::Sender<Job> {
     let _ = std::thread::Builder::new()
         .name("lb-voice".into())
         .spawn(move || {
-            let mut choices = None;
+            let (mut choices, mut marks) = (None, None);
             if me.enabled.load(Ordering::SeqCst) && me.os.supported() {
                 let _ = me.os.apps(); // 첫 명령이 늦지 않게 미리 읽어 둔다
             }
             while let Ok(job) = rx.recv() {
-                let run = std::panic::AssertUnwindSafe(|| run_job(&me, &job, &mut choices));
+                let run =
+                    std::panic::AssertUnwindSafe(|| run_job(&me, &job, &mut choices, &mut marks));
                 if std::panic::catch_unwind(run).is_err() {
-                    choices = None;
+                    (choices, marks) = (None, None);
+                    me.os.hide_marks();
                     if job.cancel.load(Ordering::SeqCst) {
                         me.abort_power(Some(&job.id));
                     }
@@ -728,6 +760,7 @@ fn replace_worker(me: &Arc<Inner>, jobs: &Jobs, gen: u64) {
     };
     old.cancel.store(true, Ordering::SeqCst);
     me.abort_power(Some(&old.id));
+    me.os.hide_marks();
     *lock(jobs) = worker(me.clone());
     me.send_last(&old.device, state_body(&old.id, 0, "fail", BROKEN, &[]));
 }
@@ -908,14 +941,15 @@ impl VoiceService {
         }
     }
 
-    /// 하던 것과 예약된 끄기를 멈춘다.
+    /// 하던 것과 예약된 끄기를 멈추고 번호표를 없앤다.
     pub fn stop(&self) -> bool {
+        let marks = self.inner.os.hide_marks();
         let running = lock(&self.inner.st)
             .running
             .as_ref()
             .map(|r| r.cancel.store(true, Ordering::SeqCst))
             .is_some();
-        self.inner.abort_power(None) | running
+        self.inner.abort_power(None) | running | marks
     }
 
     /// 예약까지 모두 멈춘다(허용을 끌 때·앱을 끝낼 때).
@@ -1081,6 +1115,8 @@ enum Target {
     Tab(u64, u64),
     ExtTab(i64),
     App(App),
+    /// 번호표의 번호.
+    Mark(usize),
 }
 
 struct Choices {
@@ -1095,6 +1131,7 @@ struct Ctx<'a> {
     os: &'a dyn VoiceOs,
     cancel: &'a AtomicBool,
     choices: &'a mut Option<Choices>,
+    marks: &'a mut Option<Marks>,
     /// 앞 단계가 연(또는 처음 손댄) 창. 누르고 적는 것은 이 창에만 한다.
     target: Option<Win>,
     /// 방금 누른 것 때문에 창이 바뀌었을 수 있나.
@@ -1152,7 +1189,7 @@ fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
     }
 }
 
-fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
+fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Option<Marks>) {
     let os = &*me.os;
     if !matches!(job.steps[0], Op::ClickN(_)) {
         *choices = None;
@@ -1161,6 +1198,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
         os,
         cancel: &job.cancel,
         choices,
+        marks,
         target: None,
         moved: Moved::No,
         pulled: false,
@@ -1190,6 +1228,13 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>) {
                     | Op::Translate(..)
                     | Op::TabNew(1)
             );
+        }
+        // 화면을 바꿀 일을 하기 전에 번호표를 치운다("3번 눌러"의 번호는 `click_n`이 받을 수도 있어 기억은 둔다).
+        if !marks::leaves_marks(op) {
+            os.hide_marks();
+            if !matches!(op, Op::ClickN(_)) {
+                *cx.marks = None;
+            }
         }
         let r = match (op, job.steps.get(i + 1)) {
             _ if !me.enabled.load(Ordering::SeqCst) => Err(Stop::Cancelled),
@@ -1765,6 +1810,9 @@ impl Ctx<'_> {
         let runs = names_program(name) || opens_file(name);
         let dialog = self.os.class(w.id) == more::DIALOG;
         self.may_name(w.id, &w.exe, dialog, name)?;
+        if words::norm(name).is_empty() {
+            self.may_nameless(w, key, dialog)?;
+        }
         if w.exe == "explorer.exe" {
             // '실행' 창.
             if runs || dialog {
@@ -2178,6 +2226,10 @@ impl Ctx<'_> {
             Op::MouseMove(dx, dy) => self.mouse_move(*dx, *dy),
             Op::MouseCell(c, r) => self.mouse_cell(*c, *r),
             Op::Hotkey(k, n) => self.hotkey(k, *n),
+            Op::Marks(show) => self.marks(*show),
+            Op::Mark(n) => self.mark(*n as usize),
+            Op::ClickNear(to, s) => self.click_near(*to, s),
+            Op::ClickColor(c) => self.click_color(*c),
         }
     }
 
@@ -3049,6 +3101,7 @@ impl Ctx<'_> {
                 },
                 Target::ExtTab(id) => self.ext_go(id),
                 Target::App(a) => self.open_app(&a),
+                Target::Mark(n) => self.mark(n),
             };
         }
         // 고를 목록이 없으면 웹 페이지의 n번째 큰 링크(검색 결과).

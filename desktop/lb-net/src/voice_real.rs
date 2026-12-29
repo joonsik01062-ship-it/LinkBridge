@@ -46,6 +46,31 @@ fn items(v: Vec<os::UiItem>) -> Vec<Item> {
         .collect()
 }
 
+fn area(r: (i32, i32, i32, i32)) -> Rect {
+    Rect {
+        left: r.0,
+        top: r.1,
+        right: r.2,
+        bottom: r.3,
+    }
+}
+
+/// 사진에서 그 네모 안을 고르게 짚은 점들(가로세로 40개까지, 색 차례는 빨강·초록·파랑).
+fn dots(r: (i32, i32, i32, i32), (w, h): (usize, usize), px: &[u8]) -> Vec<[u8; 3]> {
+    let cut = |v: i32, max: usize| usize::try_from(v).unwrap_or(0).min(max);
+    let (l, t, rr, b) = (cut(r.0, w), cut(r.1, h), cut(r.2, w), cut(r.3, h));
+    let step = |a: usize, z: usize| (z.saturating_sub(a) / 40).max(1);
+    let mut out = Vec::new();
+    for y in (t..b).step_by(step(t, b)) {
+        for x in (l..rr).step_by(step(l, rr)) {
+            if let Some(p) = px.get((y * w + x) * 4..(y * w + x) * 4 + 3) {
+                out.push([p[2], p[1], p[0]]);
+            }
+        }
+    }
+    out
+}
+
 /// 창이 놓인 화면의 자리.
 fn monitor_of(r: Rect, all: &[lb_os::MonitorArea]) -> Option<usize> {
     let area = |m: Rect| {
@@ -202,6 +227,34 @@ impl VoiceOs for RealOs {
     }
     fn page_links(&self, id: u64) -> Vec<Item> {
         items(os::ui_page_links(id))
+    }
+    fn mark_items(&self, id: u64) -> (Vec<Item>, Option<bool>) {
+        let (v, page) = os::ui_marks(id);
+        (items(v), page)
+    }
+    fn keep_marks(&self, keys: &[u64]) {
+        os::ui_keep(keys);
+    }
+    fn same_mark(&self, old: u64, new: u64) -> bool {
+        os::ui_same(old, new)
+    }
+    fn show_marks(&self, id: u64, rects: &[(i32, i32, i32, i32)]) -> bool {
+        let one = |(n, r): (u32, &(i32, i32, i32, i32))| os::Mark { n, rect: area(*r) };
+        os::marks_show(id, &(1..).zip(rects).map(one).collect::<Vec<_>>())
+    }
+    fn hide_marks(&self) -> bool {
+        os::marks_hide()
+    }
+    fn sample(&self, rects: &[(i32, i32, i32, i32)]) -> Option<Vec<Vec<[u8; 3]>>> {
+        // 방금 지운 번호표가 화면에서 정말 사라질 틈.
+        self.sleep(80);
+        let o = lb_os::desktop_bounds()?;
+        let (w, h, px) = os::grab_desktop()?;
+        let shot = |r: &(i32, i32, i32, i32)| {
+            let r = (r.0 - o.left, r.1 - o.top, r.2 - o.left, r.3 - o.top);
+            dots(r, (w as usize, h as usize), &px)
+        };
+        Some(rects.iter().map(shot).collect())
     }
     fn press(&self, key: u64) -> Acted {
         os::ui_press(key)
