@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: hidden2, how: LN, tokens: 0 }
+          - { part: practice3, how: LN, tokens: 0 }
     env:
       LC_ALL: C.UTF-8
     steps:
@@ -27,8 +27,8 @@ jobs:
       - name: 시험 화면 그리기
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
-          npm install --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
-          PW="$RUNNER_TEMP/pw/node_modules/playwright-core" CHANNEL=chrome node tools/talk-ai/see/make.js "$RUNNER_TEMP/shots"
+          npm install --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1 lucide-static@0.460.0 @material-design-icons/svg@0.14.15
+          ICONS="$RUNNER_TEMP/pw/node_modules" PW="$RUNNER_TEMP/pw/node_modules/playwright-core" CHANNEL=chrome node tools/talk-ai/see/make.js "$RUNNER_TEMP/shots"
       - name: AI 파일 받기
         run: |
           curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm

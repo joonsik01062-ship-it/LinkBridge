@@ -51,7 +51,16 @@ const I = {
   full: P('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'),
   back: P('M20 12H4M10 6l-6 6 6 6'),
 };
-const b = (id, x, y, s = 40, color = '') => `<button data-id="${id}" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px;${color ? 'color:' + color : ''}"><svg viewBox="0 0 24 24" width="${Math.round(s * .6)}" height="${Math.round(s * .6)}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[id]}</svg></button>`;
+// 다른 사람이 그린 진짜 아이콘으로도 잰다: ICONS=두 꾸러미를 받은 node_modules. lucide(선)·material(채운 모양).
+const LU = { gear: 'settings', trash: 'trash-2', home: 'house', share: 'share-2', next: 'skip-forward', close: 'x', speaker: 'volume-2', refresh: 'refresh-cw', cart: 'shopping-cart', more: 'ellipsis', thumb: 'thumbs-up', pin: 'map-pin', question: 'circle-help', full: 'maximize', back: 'arrow-left' };
+const MA = { heart: 'favorite', gear: 'settings', trash: 'delete', bell: 'notifications', download: 'file_download', upload: 'file_upload', play: 'play_arrow', next: 'skip_next', plus: 'add', minus: 'remove', pencil: 'edit', camera: 'photo_camera', speaker: 'volume_up', user: 'person', cart: 'shopping_cart', more: 'more_horiz', thumb: 'thumb_up', calendar: 'calendar_month', clock: 'schedule', pin: 'place', filter: 'filter_alt', printer: 'print', eye: 'visibility', moon: 'dark_mode', sun: 'light_mode', question: 'help', full: 'fullscreen', back: 'arrow_back' };
+let style = '';
+const real = (id, s) => {
+  const f = style === 'lucide' ? `lucide-static/icons/${LU[id] || id}.svg` : `@material-design-icons/svg/filled/${MA[id] || id}.svg`;
+  return fs.readFileSync(path.join(process.env.ICONS, f), 'utf8').replace(/<!--.*?-->/s, '').replace(/<svg/, `<svg style="width:${s}px;height:${s}px" ${style === 'lucide' ? '' : 'fill="currentColor"'}`);
+};
+const b0 = (id, x, y, s = 40, color = '') => `<button data-id="${id}" style="left:${x}px;top:${y}px;width:${s}px;height:${s}px;${color ? 'color:' + color : ''}"><svg viewBox="0 0 24 24" width="${Math.round(s * .6)}" height="${Math.round(s * .6)}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[id]}</svg></button>`;
+const b = (id, x, y, s = 40, color = '') => style ? b0(id, x, y, s, color).replace(/<svg.*<\/svg>/s, real(id, Math.round(s * .6))) : b0(id, x, y, s, color);
 const box = (x, y, w, h, bg, t = '', c = '') => `<div style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${bg};color:${c}">${t}</div>`;
 const row = (ids, x, y, gap, s, color) => ids.map((id, i) => b(id, x + i * gap, y, s, color)).join('');
 const col = (ids, x, y, gap, s, color) => ids.map((id, i) => b(id, x, y + i * gap, s, color)).join('');
@@ -101,12 +110,35 @@ const hidden2 = [
     [['소리 모양 눌러 줘', 'speaker'], ['초승달 모양 눌러', 'moon'], ['눈 그림 눌러 줘', 'eye'], ['좋아요 눌러', 'thumb'], ['톱니 눌러 줘', 'gear'], ['엑스 눌러', 'close'], ['돋보기 눌러 줘', ''], ['집 모양 눌러', '']]],
 ];
 
+style = process.env.ICONS ? 'lucide' : '';
+const practice3 = !style ? [] : [
+  ['video3', '#111', '#eee', box(40, 40, 900, 560, '#333', '영상 제목') + row(['play', 'next', 'speaker'], 50, 610, 56, 44) + row(['gear', 'full'], 840, 610, 56, 44) + row(['thumb', 'share', 'download', 'bookmark', 'more'], 50, 690, 70, 44) + row(['search', 'bell', 'user'], 1100, 16, 56, 40), practice[0][4]],
+  ['mail3', '#fff', '#444', col(['menu', 'pencil', 'mail', 'star', 'trash'], 20, 80, 60, 40) + row(['refresh', 'filter', 'gear'], 1110, 12, 52, 38), practice[1][4]],
+  ['shop3', '#fafafa', '#222', row(['home', 'search', 'cart', 'user'], 1060, 20, 52, 42) + b('heart', 360, 130, 46, '#d22') + row(['share', 'eye', 'question'], 80, 540, 60, 44) + row(['plus', 'minus'], 1100, 700, 60, 48), practice[2][4]],
+  ['chat3', '#1e1f26', '#ddd', row(['plus', 'camera', 'mic'], 290, 730, 54, 42) + b('send', 1200, 730, 42) + row(['pin', 'bell', 'gear'], 1110, 14, 52, 40) + b('close', 214, 10, 36), practice[3][4]],
+  ['docs3', '#e9e9ee', '#333', row(['back', 'folder', 'printer', 'download', 'upload'], 16, 8, 52, 40) + col(['plus', 'minus'], 1200, 640, 56, 44) + row(['lock', 'share', 'more'], 1100, 8, 52, 40) + col(['clock', 'calendar', 'question'], 16, 640, 52, 40), practice[4][4]],
+  ['feed3', '#fff', '#333', row(['home', 'search', 'plus', 'heart', 'user'], 460, 730, 80, 48) + row(['camera', 'send'], 720, 10, 56, 44) + row(['thumb', 'bookmark', 'more'], 470, 500, 60, 42) + row(['sun', 'moon'], 20, 20, 60, 44), practice[5][4]],
+];
+if (style) style = 'material';
+// 마지막에 한 번만 잰다. 문제와 답은 재기 전에 적었다.
+const hidden3 = !style ? [] : [
+  ['tube4', '#0f0f0f', '#fff', box(60, 80, 860, 480, '#222', '영상') + row(['menu', 'back', 'home'], 16, 14, 54, 42) + row(['pause', 'next', 'speaker', 'gear', 'full'], 70, 580, 70, 46) + row(['heart', 'share', 'download', 'more'], 560, 650, 70, 46) + row(['mic', 'bell', 'user'], 1090, 14, 58, 42),
+    [['톱니바퀴 모양 눌러 줘', 'gear'], ['전체 화면 모양 눌러', 'full'], ['종 모양 눌러 줘', 'bell'], ['마이크 모양 눌러', 'mic'], ['내려받기 눌러 줘', 'download'], ['스피커 모양 눌러', 'speaker'], ['돋보기 눌러 줘', ''], ['별 모양 눌러', '']]],
+  ['drive4', '#fff', '#444', row(['search', 'filter', 'question', 'gear'], 1030, 16, 56, 42) + col(['plus', 'folder', 'clock', 'star', 'trash'], 20, 90, 66, 46) + row(['share', 'printer', 'pencil', 'lock'], 700, 110, 60, 44) + box(120, 180, 1080, 560, '#f3f3f3', '파일'),
+    [['깔때기 모양 눌러 줘', 'filter'], ['연필 모양 눌러', 'pencil'], ['프린터 눌러 줘', 'printer'], ['시계 눌러', 'clock'], ['자물쇠 모양 눌러 줘', 'lock'], ['별 눌러', 'star'], ['카메라 눌러 줘', ''], ['달 모양 눌러', '']]],
+  ['shop4', '#fdf6ec', '#333', row(['menu', 'home'], 16, 16, 56, 44) + row(['search', 'heart', 'cart', 'user'], 1000, 16, 60, 44) + row(['eye', 'bookmark', 'share'], 200, 560, 64, 46) + row(['minus', 'plus'], 900, 560, 64, 46) + row(['pin', 'calendar'], 200, 700, 64, 46) + box(200, 100, 860, 420, '#eee', '상품'),
+    [['하트 모양 눌러 줘', 'heart'], ['장바구니 모양 눌러', 'cart'], ['눈 모양 눌러 줘', 'eye'], ['책갈피 눌러', 'bookmark'], ['달력 모양 눌러 줘', 'calendar'], ['지도 핀 모양 눌러', 'pin'], ['더하기 모양 눌러 줘', 'plus'], ['종이비행기 눌러', '']]],
+  ['talk4', '#17212b', '#dfe7ee', row(['back', 'search', 'more'], 16, 14, 56, 42) + b('close', 1220, 14, 42) + row(['camera', 'mail', 'moon', 'sun'], 60, 730, 62, 46) + row(['thumb', 'send'], 1130, 730, 66, 46) + col(['bell', 'user', 'upload', 'refresh'], 1220, 200, 62, 44) + box(60, 90, 1100, 610, '#22303d', '대화'),
+    [['달 모양 눌러 줘', 'moon'], ['해 모양 눌러', 'sun'], ['엑스 모양 눌러 줘', 'close'], ['편지 봉투 모양 눌러', 'mail'], ['엄지 모양 눌러 줘', 'thumb'], ['새로고침 모양 눌러', 'refresh'], ['위로 향한 화살표 눌러 줘', 'upload'], ['휴지통 모양 눌러', '']]],
+  ['play4', '#231942', '#f0e9ff', row(['play', 'next', 'speaker', 'heart', 'plus'], 420, 640, 92, 58) + row(['menu', 'folder', 'gear'], 20, 16, 60, 44) + row(['download', 'share', 'trash', 'question'], 960, 16, 64, 44) + box(340, 100, 600, 480, '#3d2c70', '앨범'),
+    [['재생 모양 눌러 줘', 'play'], ['물음표 눌러', 'question'], ['쓰레기통 모양 눌러 줘', 'trash'], ['폴더 모양 눌러', 'folder'], ['줄 세 개 눌러 줘', 'menu'], ['공유 모양 눌러', 'share'], ['프린터 모양 눌러 줘', ''], ['마이크 눌러', '']]],
+];
 (async () => {
   const br = await chromium.launch({ channel: process.env.CHANNEL || undefined, executablePath: process.env.CHROME || undefined });
   const pg = await br.newPage({ viewport: { width: 1280, height: 800 } });
   const set = [];
-  for (const [part, list] of [['practice', practice], ['hidden', hidden], ['hidden2', hidden2]]) for (const [name, bg, fg, body, qs] of list) {
-    await pg.setContent(`<meta charset="utf-8"><style>body{margin:0;width:1280px;height:800px;overflow:hidden;background:${bg};color:${fg};font:18px sans-serif}div,button{position:absolute;box-sizing:border-box}div{padding:12px}button{display:flex;align-items:center;justify-content:center;background:rgba(128,128,128,.12);border:0;border-radius:8px;padding:0;color:${fg}}</style>${body.replace(/<button data-id="up".*?<\/button>/, '')}`);
+  for (const [part, list] of [['practice', practice], ['hidden', hidden], ['hidden2', hidden2], ['practice3', practice3], ['hidden3', hidden3]]) for (const [name, bg, fg, body, qs] of list) {
+    await pg.setContent(`<meta charset="utf-8"><style>body{margin:0;width:1280px;height:800px;overflow:hidden;background:${bg};color:${fg};font:18px sans-serif}div,button{position:absolute;box-sizing:border-box}div{padding:12px}svg{padding:0;position:static}button{display:flex;align-items:center;justify-content:center;background:rgba(128,128,128,.12);border:0;border-radius:8px;padding:0;color:${fg}}</style>${body.replace(/<button data-id="up".*?<\/button>/, '')}`);
     await pg.screenshot({ path: path.join(out, name + '.png') });
     const items = await pg.$$eval('button', bs => bs.map(e => { const r = e.getBoundingClientRect(); return { id: e.dataset.id, r: [r.left, r.top, r.right, r.bottom].map(Math.round) }; }));
     const qx = qs.map(([q, a, where]) => { if (a && !items.some(i => i.id === a)) throw new Error(name + ' 에 ' + a + ' 없음'); return { q, a, where: where || '' }; });
@@ -115,5 +147,5 @@ const hidden2 = [
   await br.close();
   // 자바 쪽에서 읽기 쉬운 줄 모양: S 묶음 화면 / I 이름 x1 y1 x2 y2 / Q 말 답 자리
   fs.writeFileSync(path.join(out, 'set.tsv'), set.map(s => [`S\t${s.part}\t${s.name}`, ...s.items.map(i => `I\t${i.id}\t${i.r.join('\t')}`), ...s.qs.map(q => `Q\t${q.q}\t${q.a || '-'}\t${q.where || '-'}`)].join('\n')).join('\n') + '\n');
-  for (const p of ['practice', 'hidden', 'hidden2']) console.log(p, set.filter(s => s.part === p).length, 'screens', set.filter(s => s.part === p).reduce((n, s) => n + s.qs.length, 0), 'questions');
+  for (const p of ['practice', 'hidden', 'hidden2', 'practice3', 'hidden3']) console.log(p, set.filter(s => s.part === p).length, 'screens', set.filter(s => s.part === p).reduce((n, s) => n + s.qs.length, 0), 'questions');
 })();
