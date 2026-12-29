@@ -335,7 +335,7 @@ object VoiceIntent {
         Regex("(?i)you ?tube(?!\\.)") to "유튜브", Regex("유투브|유트브|유튜부|유튭(?!브)|유투부") to "유튜브", Regex("(^|\\s)(새 ?|다음 ?|이전 ?|옆 ?|앞 ?)?(텝|태브|탭브|테브)(?=\\s|$|을|를|으로)") to "$1$2탭",
         Regex("여러 ?(줘|주세요|줄래)") to "열어 $1", Regex("탭 ?(달아|다다|다아)(?=\\s|$)") to "탭 닫아", Regex("창 ?(달아|다다|다아)(?=\\s|$)") to "창 닫아",
         Regex("새로 ?고침|세로 ?고침|새로 ?고치기") to "새로고침", Regex("전채 ?화면|전체 ?하면") to "전체 화면", Regex("캡쳐|켑처|캡쳐") to "캡처", Regex("스크린 ?샷|스크린 ?샵") to "스크린샷",
-        Regex("번째 ?(?:꺼|껄|걸|께)(?=\\s|$|를|로)") to "번째 거", Regex("(째|[0-9]번|첫번|[일이삼사오]번) 꺼(?=\\s|$|를|로)(?! ?(?:줘|주))") to "$1 거", Regex("볼륨|볼룸|보륨") to "볼륨", Regex("컨트럴|콘트롤") to "컨트롤", Regex("줘용|줘여") to "줘",
+        Regex("번째 ?(?:꺼|껄|걸|께)(?=\\s|$|를|로)") to "번째 거", Regex("검색 (?=(?:[0-9]{1,2}|첫|두|세) ?번째)") to "검색해서 ", Regex("(째|[0-9]번|첫번|[일이삼사오]번) 꺼(?=\\s|$|를|로)(?! ?(?:줘|주))") to "$1 거", Regex("볼륨|볼룸|보륨") to "볼륨", Regex("컨트럴|콘트롤") to "컨트롤", Regex("줘용|줘여") to "줘",
         Regex("검섹") to "검색", Regex("검색 ?헤") to "검색해",
     )
 
@@ -1273,7 +1273,8 @@ object VoiceIntent {
         private fun picks(b: String, v: V): List<VoiceStep>? {
             val use = v in setOf(V.PRESS, V.PICK, V.OPEN, V.PLAY, V.REPLAY, V.SHOW, V.ENTER, V.GO, V.ON)
             val said = v in doing && (ctx.choices.isNotEmpty() || v == V.DO && hit("$ORD_IN(?:걸로|거로|것으로)", b))
-            if (!use && !said) return null
+            // "1번째 실행해": 몇 번째인지 말했을 때의 "실행"도 누르기다("다시 실행"은 아니다).
+            if (!use && !said && !(v == V.RUN && hit("$ORD_IN.*", b))) return null
             if (b.isEmpty() && prev.lastOrNull()?.op in SEARCHES && v != V.GO) return st(VoiceOp.CLICK_N, n = 1)
             val m = rx("(?:검색결과|결과|목록)?(?:에서|중에|중에서)?($ORD_IN)(?:에)?(?:있는|나온)?(?:거|걸|것|영상|동영상|비디오|링크|결과|물건|제품|항목|버튼|사진|글|기사|노래|곡|상품|검색결과|사이트|파일)?(?:을|를)?(?:으로|로)?").matchEntire(b) ?: return null
             if (b.length <= 1 || (v == V.GO || v == V.ON) && hit(ORD_IN, b)) return null
