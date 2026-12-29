@@ -383,7 +383,9 @@ class VoiceBrainTest {
     @Test fun `아는 말과 이름 없는 이야기에는 AI를 부르지 않고 늦은 답은 버린다`() {
         val v = withAi(); ear.hear("소리 줄여"); mouth.end(); v.ok(); ear.hear("어제 유튜브 보다가 늦게 잤어"); assertEquals(0, aiAsked)
         aiAnswers += "무리하신 것 같네요."; ear.hear("이지스 오늘 너무 힘들었어"); assertEquals("무리하신 것 같네요.", v.ui.reply); mouth.end()
-        ear.hear("맞아 좀 그랬어"); assertEquals(1, aiAsked); assertEquals("규칙의 답.", v.ui.reply); mouth.end()
+        // 이어 한 말에도 세 번까지는 AI가 답하고, 그 뒤에는 규칙이 답하고 창을 닫는다.
+        repeat(VoiceBrain.FREE) { aiAnswers += "그러셨군요."; ear.hear("맞아 좀 그랬어"); assertEquals("그러셨군요.", v.ui.reply); mouth.end() }
+        ear.hear("맞아 좀 그랬어"); assertEquals(1 + VoiceBrain.FREE, aiAsked); assertEquals("규칙의 답.", v.ui.reply); mouth.end(); ear.hear("혼잣말이야"); assertEquals("규칙의 답.", v.ui.reply); assertEquals(1 + VoiceBrain.FREE, aiAsked)
         aiSlow = true; ear.hear("이지스 오늘 너무 힘들었어"); now += 1_200; v.tick(); assertEquals(VoiceBrain.THINKING, v.ui.note)
         ear.hear("소리 줄여"); val n = mouth.said.size; aiEnd!!("늦은 답입니다."); assertEquals(n, mouth.said.size); assertTrue("늦은" !in v.ui.reply)
         mouth.end(); v.ok(); ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); ear.hear("소리 줄여"); aiEnd!!("밝기 낮춰 줘"); assertTrue(v.ui.tips.isEmpty())

@@ -151,6 +151,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private var thinking = NEVER
     /** AI의 답이나 짐작을 기다린다. */
     private var waits = false
+    /** 이름을 부르지 않고 이어 한 말에 AI가 답한 횟수. */
+    private var free = 0
 
     private val replies = VoiceReply()
     private val echo = VoiceEcho()
@@ -407,7 +409,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), text, did) }; return }
                 if (hidden) return
                 val known = r != null && r.known && r.text.isNotBlank()
-                if (known) talkUntil = now() + TALK_MS
+                if (known) talkUntil = if (!h.called && free > FREE) NEVER else now() + TALK_MS
                 else {
                     if (did) return
                     // 이름 없이 받은 모르는 말에는 한 번만 답한다: 옆 사람 말에 끝없이 끼어들지 않게.
@@ -421,9 +423,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             }
             if (ai == null) b.reply(t, now(), state) { got(it) }
             else {
-                waits = h.called && ai.ready()
+                // 답한 뒤 이어 한 말에도 AI가 답한다. 다만 [FREE]번까지: 옆 사람 말에 끝없이 끼어들지 않게.
+                if (h.called) free = 0
+                val may = h.called || ++free <= FREE
+                waits = may && ai.ready()
                 if (waits) thinking = now()
-                ai.answer(t, now(), state, if (order) context() else null, h.called) { a ->
+                ai.answer(t, now(), state, if (order) context() else null, may) { a ->
                     if (no == asked) { thought(); waits = false }
                     when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) ask(a.offer, text) }
                 }
@@ -720,6 +725,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val OFFER_MS = 12_000L
         /** 그림을 받고 보는 데 이만큼까지 기다린다. 노트북의 번호표는 1분 동안 유효하다. */
         const val LOOK_MS = 30_000L
+        /** 이름 없이 AI와 이어서 나눌 수 있는 말의 수. */
+        const val FREE = 3
         val OFFER_TIPS = listOf("응", "아니")
         const val NOT_DONE = "네, 하지 않겠습니다."
         const val OFFER_OVER = "대답이 없어서 하지 않았어요."

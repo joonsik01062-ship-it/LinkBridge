@@ -37,9 +37,14 @@ public final class PhoneModel implements AutoCloseable {
 
     /** @param eyes 그림도 볼 수 있게 올린다(메모리를 더 쓴다). */
     public PhoneModel(String path, String cacheDir, boolean gpu, int tokens, boolean quiet, boolean eyes) {
+        this(path, cacheDir, gpu, tokens, quiet, eyes, gpu);
+    }
+
+    /** @param eyesGpu 그림을 보는 부분만 따로 GPU(참)나 CPU(거짓)에 올린다. */
+    public PhoneModel(String path, String cacheDir, boolean gpu, int tokens, boolean quiet, boolean eyes, boolean eyesGpu) {
         // 들은 말이 기록에 남지 않게 도구의 기록을 끈다.
         Engine.Companion.setNativeMinLogSeverity(quiet ? LogSeverity.INFINITY : LogSeverity.WARNING);
-        engine = new Engine(new EngineConfig(path, gpu ? new Backend.GPU() : new Backend.CPU(), eyes ? (gpu ? new Backend.GPU() : new Backend.CPU()) : null, null, tokens, eyes ? 1 : null, cacheDir));
+        engine = new Engine(new EngineConfig(path, gpu ? new Backend.GPU() : new Backend.CPU(), eyes ? (eyesGpu ? new Backend.GPU() : new Backend.CPU()) : null, null, tokens, eyes ? 1 : null, cacheDir));
         engine.initialize();
     }
 

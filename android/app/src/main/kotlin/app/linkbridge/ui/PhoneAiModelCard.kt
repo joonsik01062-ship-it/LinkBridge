@@ -39,6 +39,7 @@ internal fun PhoneAiModelPart() {
         }
         val more = aiHelp(u)
         if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.bodySmall)
+        if (u.answered + u.missed > 0) Text(aiCount(u), style = MaterialTheme.typography.bodySmall)
         if (u.note.isNotEmpty()) Text(u.note, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             when (u.get) {
@@ -82,6 +83,10 @@ internal fun aiTitle(u: PhoneAiModel.Ui) = when (u.get) {
         Power.STOPPED -> "AI를 꺼 두었어요"
     }
 }
+
+/** 정말 쓰이는지 눈으로 보게 한다. */
+internal fun aiCount(u: PhoneAiModel.Ui) = "지금까지 AI가 제때 답한 것 ${u.answered}번, 늦거나 안 돼서 원래 답을 쓴 것 ${u.missed}번" +
+    (if (u.firstMs > 0) String.format(java.util.Locale.ROOT, ", 첫 글자까지 보통 %.1f초", u.firstMs / 1000.0) else "") + if (u.power == Power.ON) (if (u.gpu) " (빠른 부품 GPU로 도는 중)" else " (GPU가 안 돼서 느린 CPU로 도는 중)") else ""
 
 internal fun aiHelp(u: PhoneAiModel.Ui) = when (u.get) {
     Get.GETTING -> "앱을 나가도 받아요. 앱을 완전히 닫으면 멈출 수 있어요."

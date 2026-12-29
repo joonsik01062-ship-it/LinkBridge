@@ -8,6 +8,8 @@ interface PhoneAiEngine {
     fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit)
     /** 하던 것을 그만둔다. 그 뒤에는 돌려주지 않는다. */
     fun stop()
+    /** 물은 것이 어찌 됐는지 센다: [ok]=제때 답했다. */
+    fun count(ok: Boolean) {}
     /** 그림도 볼 수 있는 채로 올라와 있는가. */
     fun canSee(): Boolean = false
     /** 그림([png]) 하나를 보고 답한다. 앞에 묻던 것은 그만둔다. */
@@ -21,6 +23,10 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
         matched == "core" && sure >= 0.9 && topic !in VAGUE || matched == "rule" && sure >= 0.95 && topic in HELLO)
     /** AI보다 믿을 만한 답: 정리해 둔 상식과, 못 하는 일을 못 한다고 하는 말(AI는 날씨를 지어낼 수 있다). */
     fun known(order: Boolean): Boolean = first || reply != null && (matched == "know" && sure >= 0.9 || matched == "cant" && (topic !in LAPTOP || order))
+    /** 짧은 말([text])에 미리 써 둔 답이 딱 맞았다: 폰 안의 작은 AI보다 낫다. 긴 말은 낱말 하나에 잘못 걸린 때가 많아 AI가 답한다(잰 것: tools/talk-ai). */
+    fun fits(text: String): Boolean = reply != null && matched in WRITTEN && sure >= 0.85 && topic !in MAKER && text.count { it.isLetterOrDigit() } <= SHORT
+    /** 짚어 되묻거나 두루뭉술하게 맞장구친 답이다: 기다리더라도 AI의 답이 낫다. */
+    val weak: Boolean get() = reply == null || matched in WEAK
     /** "다시 말해 줘": 규칙은 제가 한 말만 안다. */
     val again: Boolean get() = matched == "core" && topic == "다시"
 
@@ -28,6 +34,11 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
         /** 위급할 때 거는 번호를 알려 주는 답. */
         private val HELP = Regex("(?<!\\d)(?:119|112|109|1388|1366)(?!\\d)")
         private val VAGUE = setOf("고르기", "다시")
+        private val WRITTEN = setOf("rule", "words", "everyday")
+        private const val SHORT = 12
+        /** 규칙은 AI가 있는 줄 모르고 답한다. */
+        private val MAKER = setOf("이지스 만든 이")
+        private val WEAK = setOf("", "none", "echo", "feel", "follow")
         private val HELLO = setOf("인사", "감사")
         private val LAPTOP = setOf("기기", "소리", "검색", "메모")
 
@@ -63,8 +74,8 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
 
     override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = answer(text, now, state, null, true) { done((it as? Answer.Say)?.reply) }
 
-    /** [order]=노트북에 시키려던 말 같으면 그때의 창들. 규칙이 분명히 모르면 먼저 무엇을 시킨 것인지 짐작한다. [called]=이름을 불렀다: 부르지 않고 이어 한 말에는 규칙만 답한다. */
-    fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, called: Boolean, done: (Answer) -> Unit) {
+    /** [order]=노트북에 시키려던 말 같으면 그때의 창들. 규칙이 분명히 모르면 먼저 무엇을 시킨 것인지 짐작한다. [may]=AI를 불러도 된다(이름을 불렀거나, 답한 뒤 이어 한 말 몇 번까지). */
+    fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, may: Boolean, done: (Answer) -> Unit) {
         val my = ++no
         ai.stop()
         if (now - pastAt !in 0..FORGET_MS) { past.clear(); mine = null }
@@ -78,13 +89,14 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
             when {
                 my != no -> done(Answer.Say(r.reply))
                 r.again && last != null -> done(Answer.Say(TalkReply(last)))
-                r.first || !called || !ai.ready() || order == null && r.known(false) -> say(r.reply)
-                order == null -> talk(my, text, r, ALL_MS, ::say)
-                else -> order(my, text, order, ALL_MS) { g, left ->
+                r.first || !may || !ai.ready() || order == null && (r.known(false) || r.fits(text)) -> say(r.reply)
+                order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, ::say)
+                else -> order(my, text, order, LONG_MS) { g, left ->
                     when {
                         g is PhoneAiOrder.Offer -> done(Answer.Ask(g))
-                        r.known(true) -> say(r.reply)
+                        r.known(true) || g != PhoneAiOrder.Not.CANNOT && g != PhoneAiOrder.Not.HEAVY && r.fits(text) -> say(r.reply)
                         g == PhoneAiOrder.Not.CANNOT -> say(TalkReply(VoiceReply.CANNOT))
+                        g == PhoneAiOrder.Not.HEAVY -> say(TalkReply(PhoneAiOrder.HEAVY))
                         g == PhoneAiOrder.Not.TALK && ai.ready() -> talk(my, text, r, left, ::say)
                         else -> say(r.reply)
                     }
@@ -97,7 +109,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     fun guess(text: String, ctx: VoiceContext, done: (PhoneAiOrder.Offer?) -> Unit) {
         val my = ++no
         if (!ai.ready()) { done(null); return }
-        order(my, text, ctx, ALL_MS) { g, _ -> done(g as? PhoneAiOrder.Offer) }
+        order(my, text, ctx, LONG_MS) { g, _ -> done(g as? PhoneAiOrder.Offer) }
     }
 
     private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
@@ -114,22 +126,26 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     private fun order(my: Int, text: String, ctx: VoiceContext, left: Long, done: (Any, Long) -> Unit) =
         ask(my, PhoneAiText.ORDER, PhoneAiText.ORDER_EXAMPLES + text, PhoneAiText.ORDER_TOKENS, 0.0, left, { false }) { raw, rest -> done(if (raw == null) PhoneAiOrder.Not.UNCLEAR else PhoneAiOrder.plan(raw, text, ctx), rest) }
 
-    /** 첫 글자는 [FIRST_MS], 모두는 [left] 안에 와야 한다. 두 번 묻는 동안에도 모두 합쳐 [ALL_MS]를 넘지 않게 남은 시간을 돌려준다. */
+    /** 모두 [left] 안에, 첫 글자는 [FIRST_MS](규칙의 답이 시원찮으면 [LONG_FIRST_MS]) 안에 와야 한다. 두 번 묻는 동안에도 모두 합쳐 처음 정한 시간을 넘지 않게 남은 시간을 돌려준다. */
     private fun ask(my: Int, system: String, turns: List<String>, tokens: Int, heat: Double, left: Long, enough: (String) -> Boolean, done: (String?, Long) -> Unit) {
         var over = false
         var first = false
         var rest = left
+        val firstMs = if (left > ALL_MS) LONG_FIRST_MS else FIRST_MS
         fun end(t: String?) { if (!over) { over = true; done(t, rest) } }
-        fun quit() { if (!over) { if (my == no) ai.stop(); end(null) } }
+        fun quit() { if (!over) { if (my == no) { ai.stop(); ai.count(false) }; end(null) } }
         // 남은 시간은 반 초씩 센다: 시계를 따로 받지 않아도 된다.
-        fun count() { later(STEP_MS) { if (!over) { rest -= STEP_MS; if (my != no || rest <= 0 || !first && left - rest >= FIRST_MS) quit() else count() } } }
+        fun count() { later(STEP_MS) { if (!over) { rest -= STEP_MS; if (my != no || rest <= 0 || !first && left - rest >= firstMs) quit() else count() } } }
         count()
-        ai.ask(system, turns, tokens, heat, { t -> if (!over) { if (t.isNotBlank()) first = true; if (enough(t)) { ai.stop(); end(t) } } }, ::end)
+        ai.ask(system, turns, tokens, heat, { t -> if (!over) { if (t.isNotBlank()) first = true; if (enough(t)) { ai.stop(); ai.count(true); end(t) } } }, { t -> if (!over) { if (my == no) ai.count(t != null); end(t) } })
     }
 
     companion object {
         const val FIRST_MS = 3_000L
         const val ALL_MS = 8_000L
+        /** 규칙이 시원한 답을 못 할 때는 더 기다린다(그동안 화면에 생각하고 있다고 보인다). */
+        const val LONG_FIRST_MS = 6_000L
+        const val LONG_MS = 12_000L
         private const val STEP_MS = 500L
         /** 기억하는 주고받은 말의 수와, 이만큼 조용하면 잊는 시간. */
         const val KEEP = 3

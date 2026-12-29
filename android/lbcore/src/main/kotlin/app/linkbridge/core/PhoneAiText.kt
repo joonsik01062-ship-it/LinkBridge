@@ -75,16 +75,20 @@ object PhoneAiText {
         // 길이가 모자라 도중에 잘린 문장은 앞에 온전한 문장이 있으면 버린다.
         if (said.isEmpty()) plain.takeIf { it.isNotEmpty() }?.let { said += it.trimEnd(',', ':') + "." }
         while (said.size > 1 && said.sumOf { it.length } > MAX) said.removeAt(said.lastIndex)
+        said.removeAll { OFFERS.containsMatchIn(it) }
         val t = said.joinToString(" ")
         return t.takeIf { it.length <= MAX * 2 && it.any { c -> c in '가'..'힣' } }
     }
+
+    /** "차를 준비해 드릴까요?"처럼 우리가 못 하는 일을 해 주겠다는 말. */
+    private val OFFERS = Regex("(?:준비|찾아|확인|틀어|재생|켜|예약|보여|불러|검색|끓여|만들어|사다|챙겨|열어|맞춰|보내|주문|요리)\\S* ?(?:해 ?)?드릴(?:까요|게요| 수 있습니다| 수 있어요)|(?:찜|국|차|밥|간식)[을를]? 해 드릴")
 
     /** 두 문장이 다 나왔는가: 그 뒤는 쓰지 않으므로 그만 만들게 한다. */
     fun enough(soFar: String): Boolean = Regex("[.?!](?=\\s)").findAll(soFar.lines().joinToString("\n") { it.replace(BULLET, "") }).take(2).count() == 2
 
     private val ACT = Regex("알람|타이머|맞[추췄춰]|설정|[켰켜껐꺼끄]|[열닫]|틀|재생|낮[추췄춰]|올[리렸려]|줄[이였여]|키[우웠워]|높[이였여]|검색|찾아|보[내냈]|저장|예약|등록|추가|실행|주문|전화|깨[우웠워]|기록|메모|멈[추췄춰]|시작|바[꾸꿨꿔]")
     private val WILL = Regex("(?:하겠습니다|드리겠습니다|할게요|드릴게요|드렸습니다|해 두었습니다|해 뒀습니다|해 놓았습니다)[.]?$")
-    private val WORDS_ONLY = Regex("(?:말씀|알려|설명해|추천해|대답해|답해|답변|응원|기다리|이야기해|얘기해|도와|함께|인사|조심|기억)\\s?(?:을|를)?\\s?(?:하|드리|해)?")
+    private val WORDS_ONLY = Regex("(?:말씀|알려|설명해|추천해|대답해|답해|답변|응원|노력|집중|최선|들어드리|들어 드리|기다리|이야기해|얘기해|도와|함께|인사|조심|기억)\\s?(?:을|를)?\\s?(?:하|드리|해)?")
 
     /** 하지도 않은 일을 했다거나 하겠다고 말하는가("알람을 맞췄습니다", "밝기를 낮추겠습니다"). */
     fun claims(text: String): Boolean = text.split(Regex("(?<=[.?])\\s+")).any { s0 ->
@@ -110,7 +114,9 @@ object PhoneAiText {
 object PhoneAiOrder {
     /** 물어볼 일 하나. */
     class Offer(val plan: VoiceResult.Do, val question: String)
-    enum class Not { /** 시킨 말이 아니다. */ TALK, /** 할 수 없는 일이다. */ CANNOT, /** 모르겠다. */ UNCLEAR }
+    enum class Not { /** 시킨 말이 아니다. */ TALK, /** 할 수 없는 일이다. */ CANNOT, /** 끄기·닫기처럼 짐작으로는 하지 않는 일이다. */ HEAVY, /** 모르겠다. */ UNCLEAR }
+
+    const val HEAVY = "끄거나 닫는 일은 짐작으로 하지 않습니다. “노트북 꺼 줘”, “창 닫아 줘”처럼 똑똑히 말씀해 주세요."
 
     private const val MAX_LINES = 4
     private const val MAX_LINE = 60
@@ -118,14 +124,23 @@ object PhoneAiOrder {
     /** [raw]=AI의 답, [said]=사용자가 한 말. 한 줄이라도 우리 명령이 아니거나 되돌리기 어려우면 모두 버린다. 되면 [Offer], 안 되면 [Not]. */
     fun plan(raw: String, said: String, ctx: VoiceContext): Any {
         val l = raw.lines().map { it.trim().trim('"', '“', '”', '-', '*', '.', '`').trim() }.filter { it.isNotEmpty() }
-        when (l.firstOrNull()?.replace(" ", "")) { "안함" -> return Not.TALK; "못함" -> return Not.CANNOT; "되묻기", null -> return Not.UNCLEAR }
+        when (l.firstOrNull()?.replace(" ", "")) { "안함" -> return Not.TALK; "못함" -> return Not.CANNOT; "위험" -> return if (told(said)) Not.TALK else Not.HEAVY; "되묻기", null -> return Not.UNCLEAR }
         if (l.size > MAX_LINES || l.any { it.length > MAX_LINE || '○' in it }) return Not.UNCLEAR
+        if (told(said)) return Not.TALK
         val got = l.map { VoiceIntent.parse(it, ctx) as? VoiceResult.Do ?: return Not.UNCLEAR }
         val steps = got.flatMap { it.steps }
-        if (steps.isEmpty() || steps.size > VoiceMessages.MAX_STEPS || steps.any(::never)) return Not.UNCLEAR
+        if (steps.any(::never)) return Not.HEAVY
+        if (steps.isEmpty() || steps.size > VoiceMessages.MAX_STEPS) return Not.UNCLEAR
         val labels = got.flatMap { it.labels }
         return Offer(VoiceResult.Do(steps, labels, said), question(steps, labels, l.joinToString(" ")))
     }
+
+    private val TOLD = Regex("(?:더라고?|다며|라며|던데|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
+    private val OTHERS = Regex("(?:친구|형|누나|언니|오빠|동생|엄마|아빠|할머니|할아버지|선생님|사람|유튜버|학교|회사|우리 ?집)들?(?:은|는|이|가|에서|도|에|께서)?(?=\\s)")
+    private val IF_ASK = Regex("(?:하면|으면|려면)\\s.*(?:[?]|어때|될까|되나)$")
+
+    /** 남의 이야기를 전하거나("그 사람 요즘 영상 안 올리더라") 어떠냐고 묻는 말("전체 화면으로 하면 덜 끊겨?"): AI가 명령으로 옮겨도 묻지 않는다. */
+    fun told(said: String): Boolean { val t = said.trim(); return OTHERS.containsMatchIn(t) && TOLD.containsMatchIn(t) || IF_ASK.containsMatchIn(t) }
 
     /** AI의 짐작으로는 물어보지도 않는 일. */
     fun never(s: VoiceStep) = VoiceIntent.heavy(s) || s.op in setOf(VoiceOp.WIN_CLOSE_ALL, VoiceOp.TIMER, VoiceOp.TIMER_CANCEL, VoiceOp.SCREEN_OFF)

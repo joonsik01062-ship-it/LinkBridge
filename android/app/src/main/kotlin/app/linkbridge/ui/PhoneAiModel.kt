@@ -45,7 +45,7 @@ import java.util.concurrent.Executors
 object PhoneAiModel : PhoneAiEngine {
     enum class Get { /** 받지 않았다. */ NONE, /** 받는 중. */ GETTING, /** 와이파이를 기다린다. */ WAITING, /** 받은 파일이 맞는지 보는 중. */ CHECKING, /** 멈췄거나 끊겼다. */ PAUSED, READY }
     enum class Power { OFF, LOADING, ON, /** 메모리가 모자라 켜지 않았다. */ NO_MEMORY, /** 켜지지 않는다. */ FAILED, /** 지난번에 앱이 함께 꺼져서 켜지 않는다. */ STOPPED }
-    data class Ui(val get: Get = Get.NONE, val got: Long = 0, /** 멈춘 까닭 같은 한 줄. */ val note: String = "", val power: Power = Power.OFF, /** 와이파이가 아니어서 받을지 묻는 중. */ val askData: Boolean = false)
+    data class Ui(val get: Get = Get.NONE, val got: Long = 0, /** 멈춘 까닭 같은 한 줄. */ val note: String = "", val power: Power = Power.OFF, /** 와이파이가 아니어서 받을지 묻는 중. */ val askData: Boolean = false, /** 그림 부품(GPU)으로 도는 중. */ val gpu: Boolean = false, /** 켠 뒤로 AI가 답한 횟수, 늦거나 안 돼서 규칙이 대신 답한 횟수, 첫 글자까지 걸린 시간들의 가운데(ms). */ val answered: Int = 0, val missed: Int = 0, val firstMs: Long = 0)
 
     const val SIZE = PhoneAiFile.SIZE
     private const val JOB = 1_987_004_201
@@ -62,7 +62,7 @@ object PhoneAiModel : PhoneAiEngine {
     private lateinit var app: Context
     private val dir by lazy { File(app.noBackupFilesDir, "ai") }
     private val file by lazy { PhoneAiFile(dir) }
-    private val guard by lazy { PhoneAiGuard(File(dir, "mark"), ::diedSince) }
+    private val guard by lazy { PhoneAiGuard(File(dir, "mark2"), ::diedSince) }
 
     fun install(a: Context) {
         app = a.applicationContext
@@ -114,7 +114,7 @@ object PhoneAiModel : PhoneAiEngine {
         pause()
         val on = want
         close()
-        worker.execute { synchronized(file) { file.delete() }; File(dir, "no-eyes").delete(); guard.reset(); main.post { ui = Ui(); want = on } }
+        worker.execute { synchronized(file) { file.delete() }; File(dir, "no-eyes2").delete(); File(dir, "mark").delete(); guard.reset(); main.post { ui = Ui(); want = on } }
     }
 
     /** 뒤 스레드에서 받는다. [done]=끝(true 면 나중에 이어서 해야 한다). [n]=쓸 연결. */
@@ -216,31 +216,36 @@ object PhoneAiModel : PhoneAiEngine {
             drop()
             guard.enter()
             // 그림까지 보게 올려 보고, 안 되면 글만 보게 올린다. 올리다 앱이 꺼지면 표시가 남아 다음에는 글만 본다.
-            val blind = File(dir, "no-eyes")
+            val blind = File(dir, "no-eyes2")
             var m: PhoneModel? = null
             var eyes = false
+            var gpu = false
             // 사용자가 올리는 중에 앱을 닫아도 표시가 남으므로, 두 번 남았을 때에만 그림을 포기한다.
             val fails = runCatching { blind.readText().toInt() }.getOrDefault(0)
             if (fails < 2) {
                 runCatching { blind.writeText("${fails + 1}") }
-                m = (if (guard.cpuOnly) null else start(path, true, true)) ?: start(path, false, true)
+                // 말이 빠른 것이 먼저다: 그림 때문에 GPU가 안 되면 그림만 CPU로 보고, 그래도 안 되면 그림을 포기하고 GPU로 말한다.
+                m = if (guard.cpuOnly) start(path, false, true, false) else start(path, true, true, true) ?: start(path, true, true, false)
                 eyes = m != null
+                gpu = eyes && !guard.cpuOnly
                 runCatching { blind.delete() }
             }
-            if (m == null) m = (if (guard.cpuOnly) null else start(path, true, false)) ?: start(path, false, false)
+            if (m == null && !guard.cpuOnly) { m = start(path, true, false, false); gpu = m != null }
+            if (m == null && fails < 2) { m = start(path, false, true, false); eyes = m != null }
+            if (m == null) m = start(path, false, false, false)
             guard.leave()
             model = m
             sees = eyes
-            main.post { if (g == gen) ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON) }
+            main.post { if (g == gen) ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON, gpu = gpu) }
         }
     }
 
     /** 켜고 한 마디 시켜 본다: 첫 답이 느린 것도 이때 치른다. */
-    private fun start(path: String, gpu: Boolean, eyes: Boolean): PhoneModel? {
+    private fun start(path: String, gpu: Boolean, eyes: Boolean, eyesGpu: Boolean): PhoneModel? {
         var m: PhoneModel? = null
         return try {
             file.cache.mkdirs()
-            m = PhoneModel(path, file.cache.path, gpu, ROOM, true, eyes)
+            m = PhoneModel(path, file.cache.path, gpu, ROOM, true, eyes, eyesGpu)
             m.ask("한 낱말로만 답한다.", listOf("안녕"), 4, 0.0) { true }
             m
         } catch (e: Throwable) { runCatching { m?.close() }; null }
@@ -252,7 +257,13 @@ object PhoneAiModel : PhoneAiEngine {
     override fun ready() = ui.power == Power.ON && !hot() && !memory().lowMemory
 
     override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) =
-        run(end) { m, my -> m.ask(system, turns, tokens, heat) { s -> main.post { if (my == askNow) part(s) }; my == askNow } }
+        android.os.SystemClock.elapsedRealtime().let { t0 ->
+            var began = false
+            run(end) { m, my -> m.ask(system, turns, tokens, heat) { s ->
+                if (!began && s.isNotBlank()) { began = true; val ms = android.os.SystemClock.elapsedRealtime() - t0; main.post { first(ms) } }
+                main.post { if (my == askNow) part(s) }; my == askNow
+            } }
+        }
 
     override fun canSee() = sees
 
@@ -277,6 +288,15 @@ object PhoneAiModel : PhoneAiEngine {
         }
     }
 
+    /** 카드에 보일 숫자만 센다. 말은 남기지 않는다. */
+    override fun count(ok: Boolean) { ui = ui.copy(answered = ui.answered + if (ok) 1 else 0, missed = ui.missed + if (ok) 0 else 1) }
+
+    private val firsts = ArrayDeque<Long>()
+    private fun first(ms: Long) {
+        firsts.addLast(ms); while (firsts.size > 9) firsts.removeFirst()
+        ui = ui.copy(firstMs = firsts.sorted()[firsts.size / 2])
+    }
+
     override fun stop() { askNow = 0; model?.stop() }
 
     /** 그때 뒤로 앱이 고장(네이티브 죽음·메모리 부족·멈춤)으로 꺼졌는가. 모르면 null. */
@@ -285,7 +305,7 @@ object PhoneAiModel : PhoneAiEngine {
         val l = runCatching { app.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(app.packageName, 0, 5) }.getOrNull()
             ?.filter { it.timestamp >= since && it.processName == app.packageName }.orEmpty()
         if (l.isEmpty()) return null
-        return l.any { it.reason !in setOf(ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_EXIT_SELF, ApplicationExitInfo.REASON_PERMISSION_CHANGE, 15 /* 앱 상태 바뀜 */, 16 /* 앱 새로 깔림 */) }
+        return l.any { it.reason !in setOf(ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_EXIT_SELF, ApplicationExitInfo.REASON_PERMISSION_CHANGE, ApplicationExitInfo.REASON_CRASH /* 우리 코드의 고장: AI(네이티브) 탓이 아니다 */, 15 /* 앱 상태 바뀜 */, 16 /* 앱 새로 깔림 */) }
     }
 }
 
