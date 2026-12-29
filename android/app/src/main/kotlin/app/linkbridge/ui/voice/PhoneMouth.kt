@@ -22,7 +22,7 @@ internal fun pickVoice(all: List<MouthVoice>): MouthVoice? =
  * 폰의 읽어 주기(TTS)로 짧게 대답한다. 준비가 안 됐으면 기다리지 않고 글로만 둔다. 소리는 저장하지 않는다. 메인 스레드에서만 부른다.
  * 말하는 동안 폰에서 나던 소리는 끄지 않고 잠깐 작게만 한다.
  */
-internal class PhoneMouth(private val ctx: Context, private val main: Handler, private val before: () -> Unit, private val calling: () -> Boolean, private val onNoVoice: (Boolean) -> Unit) : VoiceMouth {
+internal class PhoneMouth(private val ctx: Context, private val main: Handler, private val beepLeft: () -> Long, private val before: () -> Unit, private val calling: () -> Boolean, private val onNoVoice: (Boolean) -> Unit) : VoiceMouth {
     private val am = ctx.getSystemService(AudioManager::class.java)
     private val how = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(how).build()
@@ -86,9 +86,15 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
         val n = ++no
         this.done = done
         limit = maxMs
+        main.removeCallbacks(late)
+        // '띵' 소리가 울리는 중이면 끝난 뒤에 말한다: 겹치면 대답이 묻힌다.
+        val wait = beepLeft()
+        if (wait > 0) main.postDelayed({ if (n == no) speak(t, text, n) }, wait) else speak(t, text, n)
+    }
+
+    private fun speak(t: TextToSpeech, text: String, n: Int) {
         before()
         runCatching { am?.requestAudioFocus(focus) }
-        main.removeCallbacks(late)
         main.postDelayed(late, START_MS) // 이 안에 소리가 안 나오면 글로만 둔다
         if (runCatching { t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "$n") }.getOrDefault(TextToSpeech.ERROR) != TextToSpeech.SUCCESS) main.post { finish(n) }
     }

@@ -1,0 +1,22 @@
+package app.linkbridge.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class VoiceEndpointTest {
+    private fun frame(level: Int) = ByteArray(3200) { i -> val v = if (i / 2 % 2 == 0) level else -level; (if (i % 2 == 0) v and 0xff else v shr 8 and 0xff).toByte() }
+
+    /** 100ms 조각들을 넣고 몇 번째에서 끝났는지(안 끝나면 0). */
+    private fun end(vararg parts: Pair<Int, Int>): Int {
+        val e = VoiceEndpoint()
+        var n = 0
+        for ((level, times) in parts) repeat(times) { n++; val f = frame(level); if (e.hear(f, f.size)) return n }
+        return 0
+    }
+
+    @Test fun `말이 끝나고 1초 조용하면 끝`() = assertEquals(23, end(100 to 5, 3000 to 8, 100 to 40))
+    @Test fun `말하는 중의 짧은 쉼은 끝이 아니다`() = assertEquals(0, end(100 to 5, 3000 to 5, 100 to 7, 3000 to 5, 100 to 9))
+    @Test fun `아무 말이 없으면 8초 뒤 끝`() = assertEquals(80, end(100 to 200))
+    @Test fun `처음부터 말해도 끝을 찾는다`() = assertEquals(18, end(3000 to 8, 100 to 40))
+    @Test fun `시끄러워 조용해지지 않아도 15초쯤이면 끝`() = assertEquals(true, end(100 to 3, 3000 to 300) in 150..160)
+}

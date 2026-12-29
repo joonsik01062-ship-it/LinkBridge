@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
@@ -96,7 +97,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     override fun stop() {
         gen++
         main.removeCallbacksAndMessages(null)
-        hush.endSoon()
+        // 인식기를 끌 때 나는 '띵'도 줄이고, 다 울릴 때까지는 대답을 미룬다.
+        if (rec != null && mic == null) { hush.begin(); beepTill = SystemClock.elapsedRealtime() + BEEP_MS; hush.endSoon(BEEP_MS) } else hush.endSoon()
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
         if (Build.VERSION.SDK_INT >= 33) mic?.close()
@@ -105,6 +107,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
 
     /** 우리가 말하기 바로 앞: '띵' 소리를 줄이느라 꺼 둔 소리를 곧바로 되돌린다. */
     fun unhush() = hush.end()
+
+    /** '띵' 소리가 끝나려면 더 기다려야 하는 시간(ms). */
+    fun beepLeft(): Long = maxOf(0L, beepTill - SystemClock.elapsedRealtime())
+    private var beepTill = 0L
 
     private fun granted() = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -137,7 +143,12 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         val stuck = Runnable { bad(false) }
         /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
         val quiet = Runnable { if (g == gen) { stop(); nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } }
-        fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, ms) }
+        /** 우리가 마이크를 끊은 뒤에는 답을 오래 기다리지 않는다. */
+        var cut = false
+        var partial = ""
+        fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, CUT_MS) else ms) }
+        /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
+        val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) mic?.finish() }
 
         val r = runCatching {
             when (kind) {
@@ -157,7 +168,12 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             override fun onPartialResults(b: Bundle?) {
                 if (g != gen) return
                 val t = texts(b).firstOrNull().orEmpty()
-                if (t.isNotEmpty()) { texted = true; keep(kind); note("글 받음"); waitFor(quiet, QUIET_MS); out.partial(turn, t) }
+                if (t.isNotEmpty()) {
+                    texted = true; keep(kind); note("글 받음"); waitFor(quiet, QUIET_MS)
+                    if (mic != null && t != partial) { main.removeCallbacks(settled); main.postDelayed(settled, SETTLE_MS) }
+                    partial = t
+                    out.partial(turn, t)
+                }
             }
             override fun onError(error: Int) {
                 if (g != gen) return
@@ -179,7 +195,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         hush.begin()
         waitFor(stuck, READY_MS)
         val i = intent()
-        if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, false)) mic = OwnMic.open()?.also { it.into(i) }
+        if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, false)) mic = OwnMic.open { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } }?.also { it.into(i) }
         runCatching { r.startListening(i) }.onFailure { bad(false) }
     }
 
@@ -202,6 +218,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         private const val READY_MS = 6_000L
         private const val QUIET_MS = 20_000L
         private const val END_MS = 8_000L
+        /** '띵' 한 번이 울리는 시간. */
+        private const val BEEP_MS = 700L
+        private const val SETTLE_MS = 1_500L
+        private const val CUT_MS = 2_500L
 
         fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -239,7 +259,7 @@ internal class BeepHush(ctx: Context, private val main: Handler) {
         own.postDelayed(undo, MAX_MS)
     }
 
-    fun endSoon() { if (mine) { own.removeCallbacks(undo); own.postDelayed(undo, 300) } }
+    fun endSoon(ms: Long = 300) { if (mine) { own.removeCallbacks(undo); own.postDelayed(undo, ms) } }
 
     fun end() {
         own.removeCallbacks(undo)

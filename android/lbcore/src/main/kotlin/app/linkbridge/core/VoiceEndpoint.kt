@@ -1,0 +1,46 @@
+package app.linkbridge.core
+
+import kotlin.math.sqrt
+
+/**
+ * 앱이 마이크를 직접 열 때('띵' 없는 듣기) 한마디가 끝난 때를 찾는다(순수). 인식기는 흘려 받는 소리가 끊기기 전에는
+ * 끝난 줄 몰라 답을 30초 가까이 안 준다. 16비트 소리 조각을 차례로 [hear]에 넣고 true 가 오면 소리를 그만 보낸다.
+ */
+class VoiceEndpoint(private val rate: Int = 16_000) {
+    private var noise = Double.MAX_VALUE
+    private var all = 0L
+    private var voice = 0L
+    private var hush = 0L
+    private var spoken = 0L
+
+    fun hear(pcm: ByteArray, n: Int): Boolean {
+        val count = n / 2
+        if (count <= 0) return false
+        var sum = 0.0
+        for (i in 0 until count) {
+            val v = ((pcm[i * 2 + 1].toInt() shl 8) or (pcm[i * 2].toInt() and 0xff)).toShort().toDouble()
+            sum += v * v
+        }
+        val level = sqrt(sum / count)
+        val ms = count * 1000L / rate
+        all += ms
+        // 가장 조용했던 크기를 둘레 소리로 본다.
+        noise = minOf(noise, level)
+        val loud = level > (noise * OVER).coerceIn(LOW, HIGH)
+        if (loud) { voice += ms; hush = 0 } else hush += ms
+        if (voice >= VOICE_MS) spoken += ms
+        return if (voice >= VOICE_MS) hush >= QUIET_MS || spoken >= LONG_MS else all >= NOTHING_MS
+    }
+
+    private companion object {
+        const val OVER = 2.5
+        const val LOW = 250.0
+        const val HIGH = 2_500.0
+        /** 이만큼 소리가 나야 말로 친다. */
+        const val VOICE_MS = 200L
+        /** 말한 뒤 이만큼 조용하면 끝이다. */
+        const val QUIET_MS = 1_000L
+        const val LONG_MS = 15_000L
+        const val NOTHING_MS = 8_000L
+    }
+}
