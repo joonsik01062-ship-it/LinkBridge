@@ -16,12 +16,13 @@ public class See {
 
     static Engine engine;
 
-    static String ask(String system, byte[] png, String text) throws Exception {
+    static String ask(String system, byte[] png, String text) throws Exception { return ask(system, png, text, 12); }
+    static String ask(String system, byte[] png, String text, int tokens) throws Exception {
         ConversationConfig c = new ConversationConfig(Contents.Companion.of(system), Collections.emptyList(), Collections.emptyList(),
-            new SamplerConfig(1, 1.0, 1.0, 0), false, null, Collections.emptyMap(), null, false, 12);
+            new SamplerConfig(1, 1.0, 1.0, 0), false, null, Collections.emptyMap(), null, false, tokens);
         try (Conversation talk = engine.createConversation(c)) {
             List<Content> parts = List.of(new Content.ImageBytes(png), new Content.Text(text));
-            return talk.sendMessage(Contents.Companion.of(parts)).toString().trim().replace('\n', ' ');
+            return talk.sendMessage(Contents.Companion.of(parts)).toString().trim().replace('\n', tokens > 12 ? '|' : ' ');
         }
     }
 
@@ -108,6 +109,8 @@ public class See {
     static final String YES = "그림은 컴퓨터 화면의 단추 하나다. 사용자가 말한 모양이 이 그림이 맞으면 '예', 다르면 '아니오'라고만 답한다.";
     static final String NAME = "The image is one button from a computer screen. Name the icon on it in one to three English words. Answer only the name.";
 
+    static final String LIST = "The image shows small icon buttons, each with a red number. For every number write one line 'number: icon name' using one to three English words. Do not skip any number. No other text.";
+
     static final Map<String, int[]> score = new LinkedHashMap<>();
 
     /** @param pick 고른 단추 이름, 없으면 "-"(누르지 않음). */
@@ -145,6 +148,11 @@ public class See {
                 long t0 = System.currentTimeMillis();
                 String r = ask(NAME, png(crop(sc.img, it.r, 256)), "Icon name?");
                 System.out.println("NAME\t" + sc.name + "\t" + it.id + "\t" + r + "\t" + (System.currentTimeMillis() - t0));
+            }
+            if (methods.contains("L")) {
+                long t0 = System.currentTimeMillis();
+                String r = ask(LIST, png(grid(sc.img, sc.items)), "List every icon.", 300);
+                System.out.println("LIST\t" + sc.name + "\t" + String.join(",", sc.items.stream().map(Item::id).toList()) + "\t" + r + "\t" + (System.currentTimeMillis() - t0));
             }
             for (Q q : sc.qs) {
                 List<Item> c = sc.items.stream().filter(i -> in(i.r, q.where, sc.img.getWidth(), sc.img.getHeight())).toList();

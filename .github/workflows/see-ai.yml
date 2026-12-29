@@ -15,7 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: hidden, how: G, tokens: 0 }
+          - { part: practice, how: L, tokens: 0 }
+          - { part: hidden, how: LN, tokens: 0 }
     env:
       LC_ALL: C.UTF-8
     steps:
