@@ -16,6 +16,7 @@ import app.linkbridge.AppVisibility
 import app.linkbridge.VoiceActivity
 import app.linkbridge.core.LayoutMessages
 import app.linkbridge.core.PhoneAiBrain
+import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.Platform
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
@@ -69,6 +70,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
             override fun act(target: Any, alternatives: List<String>) = pointer?.act(target, alternatives)
         }
         VoiceClient.onState = b::state
+        VoiceClient.onPic = b::pic
+        b.sight = PhoneSight(PhoneAiModel)
         b.talk = brains
         b.speak(prefs().getBoolean(KEY_SPEAK, true))
     }
@@ -163,6 +166,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
             else VoiceProblem("노트북 앱이 오래됐어요", "노트북 앱을 업데이트해 주세요. 지금 것은 말로 조작을 몰라요.")
         }
         override fun probe(id: String) { device()?.let { VoiceClient.probe(it, id) } }
+
+        override fun seesIcons() = device()?.let { LinkRuntime.peerFeatures(it)?.contains(VoiceLook.FEATURE) } == true
 
         override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { val d = device(); if (d == null) main.post(failed) else VoiceClient.run(d, id, steps, failed) }
         override fun cancel(id: String) { device()?.let { VoiceClient.cancel(it, id) } }

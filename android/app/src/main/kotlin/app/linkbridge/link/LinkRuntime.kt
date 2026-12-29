@@ -532,7 +532,7 @@ object LinkRuntime {
                     t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
                     t in LinkFrames.CMD_IN -> { CmdClient.onFrame(id, t, b); true }
-                    t in LinkFrames.VOICE_IN -> { VoiceClient.onFrame(id, b); true }
+                    t in LinkFrames.VOICE_IN -> { if (t == MsgType.VOICE_PIC) VoiceClient.onPicFrame(id, b) else VoiceClient.onFrame(id, b); true }
                     t in LinkFrames.UNI -> UniInput.onFrame(app, id, t, b)
                     t == MsgType.INPUT_EVENT && UniInput.onInputFrame(app, id, b) -> true // 통합 입력 세션의 입력은 여기서 가져간다
                     t == MsgType.SCREEN_START_REQUEST || t == MsgType.INPUT_EVENT -> ScreenSource.onFrame(app, id, t, b)

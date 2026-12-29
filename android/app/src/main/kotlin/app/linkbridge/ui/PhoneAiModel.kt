@@ -114,7 +114,7 @@ object PhoneAiModel : PhoneAiEngine {
         pause()
         val on = want
         close()
-        worker.execute { synchronized(file) { file.delete() }; guard.reset(); main.post { ui = Ui(); want = on } }
+        worker.execute { synchronized(file) { file.delete() }; File(dir, "no-eyes").delete(); guard.reset(); main.post { ui = Ui(); want = on } }
     }
 
     /** 뒤 스레드에서 받는다. [done]=끝(true 면 나중에 이어서 해야 한다). [n]=쓸 연결. */
@@ -183,6 +183,7 @@ object PhoneAiModel : PhoneAiEngine {
     private var bad = 0
     /** 뒤 스레드가 만들고 닫는다. */
     @Volatile private var model: PhoneModel? = null
+    @Volatile private var sees = false
 
     /** 말로 조작을 켰거나 앱으로 돌아왔다. 파일이 없으면 아무 일도 하지 않는다. */
     fun open() { want = true; load() }
@@ -214,19 +215,30 @@ object PhoneAiModel : PhoneAiEngine {
             if (g != gen) return@execute
             drop()
             guard.enter()
-            val m = (if (guard.cpuOnly) null else start(path, true)) ?: start(path, false)
+            // 그림까지 보게 올려 보고, 안 되면 글만 보게 올린다. 올리다 앱이 꺼지면 표시가 남아 다음에는 글만 본다.
+            val blind = File(dir, "no-eyes")
+            var m: PhoneModel? = null
+            var eyes = false
+            if (!blind.exists()) {
+                runCatching { blind.createNewFile() }
+                m = (if (guard.cpuOnly) null else start(path, true, true)) ?: start(path, false, true)
+                eyes = m != null
+                runCatching { blind.delete() }
+            }
+            if (m == null) m = (if (guard.cpuOnly) null else start(path, true, false)) ?: start(path, false, false)
             guard.leave()
             model = m
+            sees = eyes
             main.post { if (g == gen) ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON) }
         }
     }
 
     /** 켜고 한 마디 시켜 본다: 첫 답이 느린 것도 이때 치른다. */
-    private fun start(path: String, gpu: Boolean): PhoneModel? {
+    private fun start(path: String, gpu: Boolean, eyes: Boolean): PhoneModel? {
         var m: PhoneModel? = null
         return try {
             file.cache.mkdirs()
-            m = PhoneModel(path, file.cache.path, gpu, ROOM, true)
+            m = PhoneModel(path, file.cache.path, gpu, ROOM, true, eyes)
             m.ask("한 낱말로만 답한다.", listOf("안녕"), 4, 0.0) { true }
             m
         } catch (e: Throwable) { runCatching { m?.close() }; null }
@@ -237,7 +249,15 @@ object PhoneAiModel : PhoneAiEngine {
 
     override fun ready() = ui.power == Power.ON && !hot() && !memory().lowMemory
 
-    override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) {
+    override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) =
+        run(end) { m, my -> m.ask(system, turns, tokens, heat) { s -> main.post { if (my == askNow) part(s) }; my == askNow } }
+
+    override fun canSee() = sees
+
+    override fun see(system: String, png: ByteArray, text: String, tokens: Int, end: (String?) -> Unit) =
+        run(end) { m, my -> m.see(system, png, text, tokens) { my == askNow } }
+
+    private fun run(end: (String?) -> Unit, work: (PhoneModel, Int) -> String) {
         stop()
         val my = ++asked
         askNow = my
@@ -245,7 +265,7 @@ object PhoneAiModel : PhoneAiEngine {
             val m = model
             if (m == null || my != askNow) { main.post { if (my == askNow) end(null) }; return@execute }
             guard.enter()
-            val t = runCatching { m.ask(system, turns, tokens, heat) { s -> main.post { if (my == askNow) part(s) }; my == askNow } }
+            val t = runCatching { work(m, my) }
             guard.leave()
             main.post {
                 // 거듭 틀어지면 내려놓고 규칙으로만 답한다.

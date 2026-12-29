@@ -1,6 +1,7 @@
 //! 말로 조작의 번호표와 '무엇 옆'·'무슨 색'으로 찾기. 누르는 것은 모두 [`Ctx::press_item`]의 막기를 거친다.
 //! 하나로 정해지지 않으면 짐작하지 않고 그것들에만 번호를 붙여 묻는다.
 use super::*;
+use base64::Engine as _;
 
 /// 한 번에 붙이는 번호의 수.
 pub(super) const MAX_MARKS: usize = 200;
@@ -240,6 +241,51 @@ pub(super) fn colored(all: &[Item], tints: &[Tint]) -> Vec<usize> {
     }
 }
 
+/// 폰의 AI에게 보일 그림 단추: 이름이 없거나, 작고 네모반듯한 것. 많으면 이름 없는 것부터.
+pub(super) fn icons(all: Vec<Item>) -> Vec<Item> {
+    let mut out: Vec<Item> = all
+        .into_iter()
+        .filter(|i| {
+            let (w, h) = (i.rect.2 - i.rect.0, i.rect.3 - i.rect.1);
+            let (long, short) = (w.max(h), w.min(h));
+            if words::norm(&i.name).is_empty() {
+                long <= 160
+            } else {
+                long <= 96 && long <= short * 2
+            }
+        })
+        .collect();
+    if out.len() > MAX_ICONS {
+        out.sort_by_key(|i| !words::norm(&i.name).is_empty());
+        out.truncate(MAX_ICONS);
+    }
+    out
+}
+
+/// 정사각형 그림들(`cell`×`cell` RGB)을 한 줄에 `cols`칸씩 모은 JPEG.
+pub(super) fn sheet(crops: &[Vec<u8>], cell: usize, cols: usize) -> Option<Vec<u8>> {
+    let rows = crops.len().div_ceil(cols);
+    let (w, h) = (cols * cell, rows * cell);
+    let mut px = vec![255u8; w * h * 3];
+    for (i, c) in crops.iter().enumerate() {
+        if c.len() != cell * cell * 3 {
+            return None;
+        }
+        for y in 0..cell {
+            let at = ((i / cols * cell + y) * w + i % cols * cell) * 3;
+            px[at..at + cell * 3].copy_from_slice(&c[y * cell * 3..(y + 1) * cell * 3]);
+        }
+    }
+    // 한 프레임(64KB)에 들어가게, 크면 화질을 낮춘다.
+    [90, 70, 45].iter().find_map(|q| {
+        let mut out = Vec::new();
+        jpeg_encoder::Encoder::new(&mut out, *q)
+            .encode(&px, w as u16, h as u16, jpeg_encoder::ColorType::Rgb)
+            .ok()?;
+        (out.len() <= MAX_SHEET).then_some(out)
+    })
+}
+
 /// 이 단계가 화면을 바꾸지 않아 번호표를 그대로 두어도 되나.
 pub(super) fn leaves_marks(op: &Op) -> bool {
     matches!(
@@ -260,6 +306,12 @@ pub(super) fn leaves_marks(op: &Op) -> bool {
     )
 }
 
+const NO_ICON: &str = "이 창에서 그림 단추를 찾지 못했어요.";
+/// 폰의 `VoiceLook.MAX_ICONS`와 같다.
+const MAX_ICONS: usize = 25;
+const COLS: usize = 5;
+const CELL: usize = 64;
+const MAX_SHEET: usize = 40 * 1024;
 const GONE: &str = "먼저 '번호 보여 줘'라고 말해 주세요.";
 const NOTHING: &str = "이 창에서 누를 수 있는 것을 찾지 못했어요.";
 const CHANGED: &str =
@@ -456,6 +508,57 @@ impl Ctx<'_> {
             .collect();
         let none = format!("{} 버튼을 찾지 못했어요.", c.korean());
         self.settle(&w, hit, &none)
+    }
+
+    /// 그림 단추들에 번호를 붙이고, 그 단추 그림만 한 장에 모아 폰에 보낼 것을 만든다.
+    pub(super) fn look(&mut self) -> Done {
+        let w = self.hands()?;
+        let all = self.seen(&w)?;
+        let area = all.iter().fold(None::<R>, |a, i| {
+            let r = i.rect;
+            Some(a.map_or(r, |a| {
+                (a.0.min(r.0), a.1.min(r.1), a.2.max(r.2), a.3.max(r.3))
+            }))
+        });
+        let list = icons(all);
+        let Some(area) = area.filter(|_| !list.is_empty()) else {
+            return fail(NO_ICON);
+        };
+        self.on(&w)?;
+        // 번호표가 그림에 찍히지 않게 먼저 지운다.
+        self.os.hide_marks();
+        let rects: Vec<R> = list.iter().map(|i| i.rect).collect();
+        let Some(jpg) = self
+            .os
+            .crops(&rects, CELL)
+            .and_then(|c| sheet(&c, CELL, COLS))
+        else {
+            return fail("화면의 그림을 읽지 못했어요.");
+        };
+        // 창의 누를 것들이 펼쳐진 넓이 안에서의 자리(0~100).
+        let part = |v: i32, lo: i32, hi: i32| {
+            (i64::from(v - lo) * 100 / i64::from((hi - lo).max(1))).clamp(0, 100)
+        };
+        let at: Vec<[i64; 2]> = rects
+            .iter()
+            .map(|r| {
+                [
+                    part((r.0 + r.2) / 2, area.0, area.2),
+                    part((r.1 + r.3) / 2, area.1, area.3),
+                ]
+            })
+            .collect();
+        let heavy: Vec<usize> = (1..)
+            .zip(&list)
+            .filter(|(_, i)| words::weighty(&i.name))
+            .map(|(n, _)| n)
+            .collect();
+        self.label(&w, list)?;
+        self.pic = Some(serde_json::json!({
+            "at": at, "w": heavy, "cols": COLS, "cell": CELL,
+            "jpg": base64::engine::general_purpose::STANDARD.encode(jpg),
+        }));
+        ok("그림 단추에 번호를 붙였어요.")
     }
 
     /// 이름 없는 것은 이름으로 막을 수 없으니, 지우거나 실행하는 단추가 있을 만한 곳에서는 누르지 않는다.

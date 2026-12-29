@@ -1593,6 +1593,7 @@ object VoiceIntent {
             VoiceOp.MARK -> "${n}번 누르기"
             VoiceOp.CLICK_NEAR -> "'${x.substringAfter('\n')}' ${WAY_LABEL[x.substringBefore('\n')]} 누르기"
             VoiceOp.CLICK_COLOR -> "${COLOR_LABEL[x]} 버튼 누르기"
+            VoiceOp.LOOK -> "단추 그림 보기"
         }
     }
 

@@ -1,6 +1,7 @@
 package app.linkbridge.ai;
 
 import com.google.ai.edge.litertlm.Backend;
+import com.google.ai.edge.litertlm.Content;
 import com.google.ai.edge.litertlm.Contents;
 import com.google.ai.edge.litertlm.Conversation;
 import com.google.ai.edge.litertlm.ConversationConfig;
@@ -31,17 +32,34 @@ public final class PhoneModel implements AutoCloseable {
 
     /** 파일을 메모리에 올린다. 몇 초 걸린다. 안 되면 예외를 던진다. */
     public PhoneModel(String path, String cacheDir, boolean gpu, int tokens, boolean quiet) {
+        this(path, cacheDir, gpu, tokens, quiet, false);
+    }
+
+    /** @param eyes 그림도 볼 수 있게 올린다(메모리를 더 쓴다). */
+    public PhoneModel(String path, String cacheDir, boolean gpu, int tokens, boolean quiet, boolean eyes) {
         // 들은 말이 기록에 남지 않게 도구의 기록을 끈다.
         Engine.Companion.setNativeMinLogSeverity(quiet ? LogSeverity.INFINITY : LogSeverity.WARNING);
-        engine = new Engine(new EngineConfig(path, gpu ? new Backend.GPU() : new Backend.CPU(), null, null, tokens, null, cacheDir));
+        engine = new Engine(new EngineConfig(path, gpu ? new Backend.GPU() : new Backend.CPU(), eyes ? (gpu ? new Backend.GPU() : new Backend.CPU()) : null, null, tokens, eyes ? 1 : null, cacheDir));
         engine.initialize();
     }
 
     /** @param turns 나눈 말: 사용자, AI, 사용자, …의 차례이고 마지막이 지금 물을 말이다. */
     public String ask(String system, List<String> turns, int maxTokens, double temperature, Out out) throws Exception {
-        stop = false;
         List<Message> before = new ArrayList<>();
         for (int i = 0; i < turns.size() - 1; i++) before.add(i % 2 == 0 ? Message.Companion.user(turns.get(i)) : Message.Companion.model(turns.get(i)));
+        return run(system, before, Contents.Companion.of(turns.get(turns.size() - 1)), maxTokens, temperature, out);
+    }
+
+    /** 그림 하나를 보고 답한다. 그림으로 올린({@code eyes}) 때만. */
+    public String see(String system, byte[] png, String text, int maxTokens, Out out) throws Exception {
+        List<Content> parts = new ArrayList<>();
+        parts.add(new Content.ImageBytes(png));
+        parts.add(new Content.Text(text));
+        return run(system, Collections.emptyList(), Contents.Companion.of(parts), maxTokens, 0, out);
+    }
+
+    private String run(String system, List<Message> before, Contents now, int maxTokens, double temperature, Out out) throws Exception {
+        stop = false;
         // 0이면 늘 가장 그럴듯한 낱말만 고른다.
         SamplerConfig how = temperature <= 0 ? new SamplerConfig(1, 1.0, 1.0, 0) : new SamplerConfig(40, 0.95, temperature, 0);
         ConversationConfig c = new ConversationConfig(Contents.Companion.of(system), before, Collections.emptyList(), how, false, null, Collections.emptyMap(), null, false, maxTokens);
@@ -50,7 +68,7 @@ public final class PhoneModel implements AutoCloseable {
         StringBuilder all = new StringBuilder();
         Conversation talk = engine.createConversation(c);
         try {
-            talk.sendMessageAsync(turns.get(turns.size() - 1), new MessageCallback() {
+            talk.sendMessageAsync(now, new MessageCallback() {
                 @Override public void onMessage(Message m) { box.add(m.toString()); }
                 @Override public void onDone() { box.add(end); }
                 @Override public void onError(Throwable e) { box.add(e); }

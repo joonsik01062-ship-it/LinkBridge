@@ -149,7 +149,7 @@ class VoiceIntentTest {
             assertEquals(r.steps, VoiceMessages.parseRun(b!!)!!.steps, l)
         }
         val used = listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS, NEW).flatMap { rows(it) }.flatMap { (VoiceIntent.parse(it.substringBefore("=>")) as? VoiceResult.Do)?.steps ?: emptyList() }.map { it.op }.toSet()
-        assertEquals(setOf(VoiceOp.WIN_CLOSE_ALL), VoiceOp.entries.toSet() - used, "말로 부를 수 없는 op")
+        assertEquals(setOf(VoiceOp.WIN_CLOSE_ALL, VoiceOp.LOOK), VoiceOp.entries.toSet() - used, "말로 부를 수 없는 op") // LOOK 은 앱이 이름으로 못 찾은 뒤에만 보낸다
     }
 
     @Test

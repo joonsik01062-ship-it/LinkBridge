@@ -71,6 +71,48 @@ fn dots(r: (i32, i32, i32, i32), (w, h): (usize, usize), px: &[u8]) -> Vec<[u8; 
     out
 }
 
+/// 네모를 가운데 둔 정사각형을 `size`×`size` RGB 로(`px`=BGRA 화면). 화면 밖은 흰색.
+pub(super) fn square(
+    r: (i32, i32, i32, i32),
+    (w, h): (usize, usize),
+    px: &[u8],
+    size: usize,
+) -> Vec<u8> {
+    let side = (r.2 - r.0).max(r.3 - r.1).max(1) as i64;
+    let left = i64::from(r.0 + r.2) / 2 - side / 2;
+    let top = i64::from(r.1 + r.3) / 2 - side / 2;
+    let n = size as i64;
+    let mut out = vec![255u8; size * size * 3];
+    for y in 0..n {
+        for x in 0..n {
+            // 이 점이 덮는 화면 점들의 평균(키울 때는 점 하나).
+            let (x0, y0) = (left + x * side / n, top + y * side / n);
+            let x1 = (left + (x + 1) * side / n).max(x0 + 1);
+            let y1 = (top + (y + 1) * side / n).max(y0 + 1);
+            let (mut sum, mut count) = ([0u32; 3], 0u32);
+            for sy in y0.max(0)..y1.min(h as i64) {
+                for sx in x0.max(0)..x1.min(w as i64) {
+                    let at = (sy as usize * w + sx as usize) * 4;
+                    if let Some(p) = px.get(at..at + 3) {
+                        for (s, c) in sum.iter_mut().zip([p[2], p[1], p[0]]) {
+                            *s += u32::from(c);
+                        }
+                        count += 1;
+                    }
+                }
+            }
+            // 화면 밖만 덮은 점은 흰색으로 남는다.
+            let at = (y * n + x) as usize * 3;
+            for (o, s) in out[at..at + 3].iter_mut().zip(sum) {
+                if let Some(v) = s.checked_div(count) {
+                    *o = v as u8;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// 창이 놓인 화면의 자리.
 fn monitor_of(r: Rect, all: &[lb_os::MonitorArea]) -> Option<usize> {
     let area = |m: Rect| {
@@ -255,6 +297,16 @@ impl VoiceOs for RealOs {
             dots(r, (w as usize, h as usize), &px)
         };
         Some(rects.iter().map(shot).collect())
+    }
+    fn crops(&self, rects: &[(i32, i32, i32, i32)], size: usize) -> Option<Vec<Vec<u8>>> {
+        self.sleep(80); // 방금 지운 번호표가 화면에서 사라질 틈
+        let o = lb_os::desktop_bounds()?;
+        let (w, h, px) = os::grab_desktop()?;
+        let one = |r: &(i32, i32, i32, i32)| {
+            let r = (r.0 - o.left, r.1 - o.top, r.2 - o.left, r.3 - o.top);
+            square(r, (w as usize, h as usize), &px, size)
+        };
+        Some(rects.iter().map(one).collect())
     }
     fn press(&self, key: u64) -> Acted {
         os::ui_press(key)

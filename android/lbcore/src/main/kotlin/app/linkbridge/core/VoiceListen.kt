@@ -207,7 +207,7 @@ class VoiceListen(
         if (s.st.terminal) {
             // 안 눌러진 번호·옆·색 뒤에는 노트북이 번호를 새로 붙인다. 바로 눌렀으면 번호는 없다.
             if (s.st == VoiceMessages.St.FAIL && (at == VoiceOp.MARK || at in VoiceMore.NUMBERS && s.choices.isNotEmpty())) numbersUntil = now + MEMORY_MS
-            else if (steps.lastOrNull { it.op in VoiceMore.NUMBERS }.let { it != null && it.op != VoiceOp.MARKS }) numbersUntil = 0
+            else if (steps.lastOrNull { it.op in VoiceMore.NUMBERS }.let { it != null && it.op != VoiceOp.MARKS && it.op != VoiceOp.LOOK }) numbersUntil = 0
             running = null
             if (s.id == heavyId) { if (s.st == VoiceMessages.St.DONE) powerUntil = now + POWER_MS else heavyId = null }
             out += next(s.st == VoiceMessages.St.DONE, now)

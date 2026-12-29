@@ -8,6 +8,10 @@ interface PhoneAiEngine {
     fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit)
     /** 하던 것을 그만둔다. 그 뒤에는 돌려주지 않는다. */
     fun stop()
+    /** 그림도 볼 수 있는 채로 올라와 있는가. */
+    fun canSee(): Boolean = false
+    /** 그림([png]) 하나를 보고 답한다. 앞에 묻던 것은 그만둔다. */
+    fun see(system: String, png: ByteArray, text: String, tokens: Int, end: (String?) -> Unit) = end(null)
 }
 
 /** 규칙의 답과, 얼마나 분명한지 가를 것들. */

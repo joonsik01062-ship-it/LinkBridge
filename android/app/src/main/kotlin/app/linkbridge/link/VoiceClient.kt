@@ -3,6 +3,7 @@ package app.linkbridge.link
 import android.os.Handler
 import android.os.Looper
 import app.linkbridge.core.MsgType
+import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
 import java.util.concurrent.Executors
@@ -37,6 +38,15 @@ object VoiceClient {
         target = device
         val body = VoiceMessages.probe(id) ?: return
         io.execute { LinkRuntime.sendScreenFrame(device, MsgType.VOICE_RUN, body) }
+    }
+
+    /** 노트북이 보낸 단추 그림을 받는 곳(하나). 그림은 여기서 저장하지도 기록하지도 않는다. */
+    @Volatile var onPic: ((VoiceLook.Pic) -> Unit)? = null
+
+    fun onPicFrame(peerId: String, body: ByteArray) {
+        if (!peerId.equals(target, ignoreCase = true)) return
+        val p = VoiceLook.parsePic(body) ?: return
+        main.post { onPic?.invoke(p) }
     }
 
     /** 시킨 적 없는 기기가 보낸 것은 버린다(요청 번호는 [app.linkbridge.core.VoiceListen]이 한 번 더 본다). */

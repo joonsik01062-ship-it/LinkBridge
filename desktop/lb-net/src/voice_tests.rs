@@ -2,16 +2,22 @@ use super::*;
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
-struct Sent(Mutex<Vec<Value>>, AtomicBool);
+struct Sent(Mutex<Vec<Value>>, AtomicBool, Mutex<Vec<Value>>);
 
 impl Sink for Sent {
     fn send_ctl(&self, d: &str, t: MsgType, m: Message) -> bool {
         if self.1.load(Ordering::SeqCst) {
             return false;
         }
-        assert_eq!((d, t), ("p1", MsgType::VoiceState));
+        assert_eq!(d, "p1");
+        assert!(matches!(t, MsgType::VoiceState | MsgType::VoicePic));
         if let Message::Other(_, v) = m {
-            lock(&self.0).push(v);
+            let to = if t == MsgType::VoicePic {
+                &self.2
+            } else {
+                &self.0
+            };
+            lock(to).push(v);
         }
         true
     }
@@ -326,6 +332,10 @@ impl VoiceOs for Fake {
         assert!(w.shown.is_none(), "번호표가 떠 있는데 색을 읽었다");
         let of = |r: &R| w.paint.iter().find(|p| p.0 == *r).map_or([255; 3], |p| p.1);
         Some(rects.iter().map(|r| vec![of(r); 100]).collect())
+    }
+    fn crops(&self, rects: &[R], size: usize) -> Option<Vec<Vec<u8>>> {
+        assert!(self.w().shown.is_none(), "번호표가 떠 있는데 그림을 읽었다");
+        Some(rects.iter().map(|_| vec![128; size * size * 3]).collect())
     }
     fn page_links(&self, _win: u64) -> Vec<Item> {
         let w = self.w();
@@ -1086,7 +1096,7 @@ fn youtube_fullscreen_uses_the_video_key_only_outside_text_boxes() {
 fn handler_takes_only_voice_run_and_is_direct_only() {
     let r = rig();
     let h = VoiceHandler(r.svc.clone());
-    assert_eq!(h.features(), ["voice"]);
+    assert_eq!(h.features(), ["voice", "voice_look"]);
     let m = Message::Other(MsgType::CmdReq, json!({}));
     assert!(!h.on_frame("p1", MsgType::CmdReq, Flags::control(), 0, &m));
     let m = Message::Other(MsgType::VoiceRun, json!({"id": "a1", "cancel": true}));
@@ -1409,6 +1419,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         power: false,
         sleep_after: false,
         timers: Timers::new(Fake::new(), Duration::from_secs(60)),
+        pic: None,
     }
 }
 
@@ -2743,4 +2754,64 @@ fn blue_text_links_do_not_hide_the_one_blue_button() {
     assert_eq!(colored(&v, &[Thin, Full, Thin]), [1]);
     assert_eq!(colored(&v, &[Thin, No, No]), [0]);
     assert_eq!(colored(&v, &[Full, Thin, No]), [0, 1]);
+}
+
+#[test]
+fn look_sends_only_icon_buttons_and_numbers_them() {
+    let r = rig();
+    r.os.w().marks = vec![
+        item(1, "", Role::Other, (0, 0, 40, 40)),
+        item(2, "삭제", Role::Other, (900, 0, 940, 40)),
+        item(3, "아주 긴 이름의 링크", Role::Link, (0, 100, 600, 130)),
+        item(4, "", Role::Other, (0, 200, 900, 700)),
+    ];
+    let v = r.run(json!([{"op": "look"}]));
+    assert_eq!(last(&v).0, "done");
+    let pic = lock(&r.out.2).pop().expect("그림");
+    assert_eq!(pic["id"], "a1");
+    assert_eq!(pic["at"].as_array().unwrap().len(), 2);
+    assert_eq!(pic["w"], json!([2]));
+    assert!(serde_json::to_vec(&pic).unwrap().len() < 60 * 1024);
+    assert_eq!(r.os.w().shown.as_ref().unwrap().len(), 2);
+    // 뒤이은 번호는 그 그림의 번호다.
+    r.os.did();
+    let v = r.run(json!([{"op": "mark", "n": 1}]));
+    assert_eq!(last(&v).0, "done");
+    assert!(r.os.did().iter().any(|l| l == "press 1"));
+}
+
+#[test]
+fn look_without_icons_or_eyes_says_so() {
+    let r = rig();
+    r.os.w().marks = vec![item(
+        3,
+        "아주 긴 이름의 링크",
+        Role::Link,
+        (0, 100, 600, 130),
+    )];
+    let v = r.run(json!([{"op": "look"}]));
+    assert_eq!(
+        last(&v),
+        ("fail", 0, "이 창에서 그림 단추를 찾지 못했어요.")
+    );
+    assert!(lock(&r.out.2).is_empty());
+}
+
+#[test]
+fn a_full_sheet_of_busy_pictures_fits_one_frame() {
+    // 흩뿌린 점은 가장 안 줄어드는 그림이다.
+    let mut x = 1u32;
+    let mut noise = || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as u8
+    };
+    let crops: Vec<Vec<u8>> = (0..25)
+        .map(|_| (0..64 * 64 * 3).map(|_| noise()).collect())
+        .collect();
+    let jpg = marks::sheet(&crops, 64, 5);
+    assert!(jpg.is_none_or(|j| j.len() <= 40 * 1024));
+    let flat = vec![vec![200u8; 64 * 64 * 3]; 25];
+    assert!(marks::sheet(&flat, 64, 5).is_some());
 }

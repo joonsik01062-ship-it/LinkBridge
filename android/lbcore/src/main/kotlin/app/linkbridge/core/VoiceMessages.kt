@@ -52,7 +52,9 @@ enum class VoiceOp(
     WIN_MON("win_mon", Text.MAY, n = 1..9, nRequired = true), HOTKEY("hotkey", Text.NEED, n = 1..20),
     /** 누를 수 있는 것마다 번호표를 붙이고, 그 번호·이름 옆·색으로 누른다. NEAR 는 s="쪽\n이름". */
     MARKS("marks", Text.WORD, setOf("show", "hide")), MARK("mark", n = 1..200, nRequired = true),
-    CLICK_NEAR("click_near", Text.NEED), CLICK_COLOR("click_color", Text.WORD, setOf("red", "orange", "yellow", "green", "blue", "purple", "pink"));
+    CLICK_NEAR("click_near", Text.NEED), CLICK_COLOR("click_color", Text.WORD, setOf("red", "orange", "yellow", "green", "blue", "purple", "pink")),
+    /** 이름 없는 그림 단추에 번호를 붙이고 그 그림만 모아 폰에 보낸다([VoiceLook]). 규칙은 이 말을 만들지 않는다. */
+    LOOK("look");
 
     enum class Text { NONE, MAY, NEED, WORD }
 

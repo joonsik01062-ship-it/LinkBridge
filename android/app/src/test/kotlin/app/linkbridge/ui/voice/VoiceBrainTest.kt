@@ -5,6 +5,8 @@ import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.TalkReply
 import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceListen
+import app.linkbridge.core.VoiceLook
+import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceMessages.St
 import app.linkbridge.core.VoiceMessages.State
 import app.linkbridge.core.VoiceOp
@@ -384,5 +386,83 @@ class VoiceBrainTest {
         aiSlow = true; ear.hear("이지스 오늘 너무 힘들었어"); now += 1_200; v.tick(); assertEquals(VoiceBrain.THINKING, v.ui.note)
         ear.hear("소리 줄여"); val n = mouth.said.size; aiEnd!!("늦은 답입니다."); assertEquals(n, mouth.said.size); assertTrue("늦은" !in v.ui.reply)
         mouth.end(); v.ok(); ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); ear.hear("소리 줄여"); aiEnd!!("밝기 낮춰 줘"); assertTrue(v.ui.tips.isEmpty())
+    }
+}
+
+class VoiceLookFlowTest {
+    private class Ear : VoiceEar {
+        var turn = 0; lateinit var out: VoiceEar.Out
+        override fun listen(turn: Int, delayMs: Long, out: VoiceEar.Out) { this.turn = turn; this.out = out }
+        override fun stop() {}
+        fun hear(t: String) = out.result(turn, listOf(t))
+    }
+    private class Laptop : VoiceLaptop {
+        var eyes = true; val runs = ArrayList<Pair<String, List<VoiceStep>>>()
+        override fun seesIcons() = eyes
+        override fun problem(): VoiceProblem? = null
+        override fun probe(id: String) {}
+        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { runs += id to steps }
+        override fun cancel(id: String) {}
+        override fun windows(cb: (List<VoiceWindow>?) -> Unit) = cb(null)
+    }
+    private class Sight : VoiceSight {
+        var on = true; var names = "1: Heart icon\n2: Trash can"; var one = "Heart icon"; var held: (() -> Unit)? = null; var hold = false
+        override fun ready() = on
+        override fun list(pic: VoiceLook.Pic, end: (String?) -> Unit) { if (hold) held = { end(names) } else end(names) }
+        override fun again(pic: VoiceLook.Pic, no: Int, end: (String?) -> Unit) = end(one)
+        override fun stop() {}
+    }
+    private val ear = Ear(); private val pc = Laptop(); private val eye = Sight(); private var now = 1_000L
+    private val b = VoiceBrain(ear, pc, { now }).also { it.sight = eye; it.turnOn() }
+    private fun reply(st: VoiceMessages.St, msg: String? = null) = b.state(VoiceMessages.State(pc.runs.last().first, 0, st, msg))
+    private fun pic(heavy: Set<Int> = emptySet()) = b.pic(VoiceLook.Pic(pc.runs.last().first, listOf(20 to 10, 80 to 10), heavy, 5, 64, ByteArray(0)))
+    private fun ops() = pc.runs.map { it.second.single() }
+    private fun notFound() { reply(VoiceMessages.St.FAIL, "그 글자의 버튼이나 링크를 찾지 못했어요.") }
+
+    @Test fun `이름으로 못 찾은 모양은 그림을 보고 번호를 누른다`() {
+        ear.hear("하트 모양 눌러 줘"); notFound()
+        assertEquals(VoiceOp.LOOK, ops().last().op)
+        reply(VoiceMessages.St.DONE); pic()
+        assertEquals(VoiceStep(VoiceOp.MARK, n = 1), ops().last())
+    }
+
+    @Test fun `규칙이 모르는 모양 말은 바로 그림을 본다`() {
+        eye.names = "1: Menu icon\n2: Star"; eye.one = "Hamburger menu"
+        ear.hear("줄 세 개 눌러 줘")
+        assertEquals(VoiceOp.LOOK, ops().single().op)
+        reply(VoiceMessages.St.DONE); pic()
+        assertEquals(VoiceStep(VoiceOp.MARK, n = 1), ops().last())
+    }
+
+    @Test fun `지우기로 보이거나 확실하지 않으면 누르지 않고 묻는다`() {
+        ear.hear("휴지통 눌러"); notFound(); reply(VoiceMessages.St.DONE); eye.one = "Trash can"; pic()
+        assertEquals(VoiceOp.LOOK, ops().last().op)
+        assertEquals(VoiceLook.weighty(2), b.ui.reply)
+        for ((names, one, heavy) in listOf(Triple("1: Heart\n2: Heart", "Heart", emptySet<Int>()), Triple("1: Star\n2: Sun", "Star", emptySet()), Triple("1: Heart\n2: Sun", "Thumbs up", emptySet()), Triple("1: Heart\n2: Sun", "Heart", setOf(1)))) {
+            eye.names = names; eye.one = one
+            ear.hear("하트 눌러"); notFound(); reply(VoiceMessages.St.DONE); pic(heavy)
+            assertEquals(VoiceOp.LOOK, ops().last().op)
+        }
+    }
+
+    @Test fun `그 사이에 다른 것을 시키면 늦은 답으로 누르지 않는다`() {
+        eye.hold = true
+        ear.hear("하트 눌러"); notFound(); reply(VoiceMessages.St.DONE); pic()
+        ear.hear("새 탭 열어 줘")
+        eye.held!!()
+        assertEquals(VoiceOp.TAB_NEW, ops().last().op)
+    }
+
+    @Test fun `AI나 노트북이 그림을 못 보면 전과 같다`() {
+        for (off in listOf({ eye.on = false }, { eye.on = true; pc.eyes = false })) {
+            off()
+            ear.hear("하트 모양 눌러 줘"); notFound()
+            assertEquals(VoiceOp.CLICK, ops().last().op)
+        }
+    }
+
+    @Test fun `모양이 아닌 이름은 그림을 보지 않는다`() {
+        ear.hear("로그인 눌러 줘"); notFound()
+        assertEquals(VoiceOp.CLICK, ops().single().op)
     }
 }

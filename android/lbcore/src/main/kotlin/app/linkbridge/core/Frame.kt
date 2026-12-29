@@ -55,6 +55,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     STANDBY_STATE(0x0E01), STANDBY_CMD(0x0E02), SCREEN_ACK(0x0E11),
     // 말로 조작: 폰이 해석한 단계 목록과 노트북의 진행 상태. 직접 연결만, `features`에 `voice`.
     VOICE_RUN(0x0E21), VOICE_STATE(0x0E22),
+    // 말로 조작: 노트북이 보내는 단추 그림 모음(직접 연결만, `features`에 `voice_look`).
+    VOICE_PIC(0x0E23),
     // 규격 2.24: 제작팀 D(작업 바통·타임캡슐·동작 녹화), 0x1101~0x11FF, 직접 연결만, `features`에 `capsule`.
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     // 규격 2.25: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.

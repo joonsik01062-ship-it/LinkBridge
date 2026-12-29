@@ -31,6 +31,8 @@ use timer::Timers;
 pub use timer::{Later, Notice, TimerView};
 
 pub const FEATURE: &str = "voice";
+/// 단추 그림을 보낼 수 있다(`look`).
+const LOOK_FEATURE: &str = "voice_look";
 const MAX_BODY: usize = 4096;
 const MAX_STEPS: usize = 8;
 const MAX_TEXT: usize = 500;
@@ -162,6 +164,10 @@ pub trait VoiceOs: Send + Sync {
     fn hide_marks(&self) -> bool;
     /// 화면을 한 번 보고 각 네모 안의 점들(빨강·초록·파랑)을 준다. 사진은 저장하거나 보내지 않는다.
     fn sample(&self, rects: &[(i32, i32, i32, i32)]) -> Option<Vec<Vec<[u8; 3]>>>;
+    /// 화면을 한 번 보고 각 네모를 가운데 둔 정사각형을 `size`×`size` 점(빨강·초록·파랑)으로 준다. 저장하지 않는다.
+    fn crops(&self, _rects: &[(i32, i32, i32, i32)], _size: usize) -> Option<Vec<Vec<u8>>> {
+        None
+    }
     /// 마지막 `tabs`·`items`·`page_links`·`mark_items`가 준 것 하나를 누른다.
     fn press(&self, key: u64) -> Acted;
     /// 확장이 아는 탭들(번호, 제목). 확장이 없으면 빈 목록.
@@ -332,6 +338,8 @@ pub enum Op {
     /// (어느 쪽, 기준이 되는 것의 이름).
     ClickNear(Side, String),
     ClickColor(Color),
+    /// 그림 단추에 번호를 붙이고 그 그림만 모아 폰에 보낸다.
+    Look,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -657,6 +665,7 @@ fn parse_step(v: &Value) -> Option<Op> {
             Op::ClickNear(Side::named(to)?, line(t)?)
         }
         "click_color" => Op::ClickColor(Color::named(s?)?),
+        "look" => Op::Look,
         _ => return None,
     })
 }
@@ -1080,7 +1089,7 @@ impl FrameHandler for VoiceHandler {
     fn features(&self) -> Vec<String> {
         // 스위치가 꺼져 있어도 알려, 폰이 "노트북 앱에서 켜세요"라고 말할 수 있게 한다.
         if self.0.supported() {
-            vec![FEATURE.to_string()]
+            vec![FEATURE.to_string(), LOOK_FEATURE.to_string()]
         } else {
             Vec::new()
         }
@@ -1151,6 +1160,8 @@ struct Ctx<'a> {
     power: bool,
     sleep_after: bool,
     timers: Arc<Timers>,
+    /// 폰에 보낼 단추 그림.
+    pic: Option<Value>,
 }
 
 /// 우리가 한 일로 앞 창이 바뀌어도 되는 만큼.
@@ -1210,6 +1221,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         power: false,
         sleep_after: false,
         timers: me.timers.clone(),
+        pic: None,
     };
     let mut end = ("done", String::new(), Vec::new());
     let mut at = job.steps.len() - 1;
@@ -1273,6 +1285,17 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
                 device: job.device.clone(),
                 at: Instant::now(),
             });
+        }
+        // 그림은 그 단계의 답보다 먼저 보낸다. 멈춘 일의 것은 보내지 않는다.
+        if let Some(mut pic) = cx.pic.take() {
+            if me.mine(job.gen) && !job.cancel.load(Ordering::SeqCst) {
+                pic["id"] = job.id.clone().into();
+                me.sink.send_ctl(
+                    &job.device,
+                    MsgType::VoicePic,
+                    Message::Other(MsgType::VoicePic, pic),
+                );
+            }
         }
         match r {
             Ok(msg) => {
@@ -2230,6 +2253,7 @@ impl Ctx<'_> {
             Op::Mark(n) => self.mark(*n as usize),
             Op::ClickNear(to, s) => self.click_near(*to, s),
             Op::ClickColor(c) => self.click_color(*c),
+            Op::Look => self.look(),
         }
     }
 

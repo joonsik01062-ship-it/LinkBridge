@@ -11,6 +11,11 @@
    "name": "VOICE_STATE",
    "value": 3618,
    "channel": "control"
+  },
+  {
+   "name": "VOICE_PIC",
+   "value": 3619,
+   "channel": "control"
   }
  ],
  "relay": false,
@@ -816,6 +821,10 @@
   {
    "name": "click_color_pink",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"pink\"}]}"
+  },
+  {
+   "name": "look",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"look\"}]}"
   }
  ],
  "run_bad": [
@@ -1474,6 +1483,10 @@
   {
    "name": "click_near_dir_key",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_near\",\"s\":\"로그인\",\"dir\":\"right\"}]}"
+  },
+  {
+   "name": "look_with_text",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"look\",\"s\":\"tr\"}]}"
   },
   {
    "name": "click_color_none",

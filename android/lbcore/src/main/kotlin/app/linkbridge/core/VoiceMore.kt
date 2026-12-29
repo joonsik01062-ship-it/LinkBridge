@@ -17,7 +17,7 @@ internal object VoiceMore {
         VoiceOp.SETTINGS, VoiceOp.MOUSE_MOVE, VoiceOp.MOUSE_CELL, VoiceOp.WIN_MON, VoiceOp.HOTKEY, VoiceOp.MARKS, VoiceOp.MARK, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR,
     )
     /** 노트북이 번호표를 띄우는 일. 뒤이은 "7번"은 그 번호다. */
-    val NUMBERS = setOf(VoiceOp.MARKS, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR)
+    val NUMBERS = setOf(VoiceOp.MARKS, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR, VoiceOp.LOOK)
     private val INFOS = setOf("cpu", "ram", "disk", "uptime", "os", "ip", "timer")
     fun mine(s: VoiceStep) = s.op in OPS || s.op == VoiceOp.INFO && s.s in INFOS
 

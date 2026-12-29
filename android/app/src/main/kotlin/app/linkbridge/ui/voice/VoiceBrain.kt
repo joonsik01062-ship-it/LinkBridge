@@ -9,7 +9,9 @@ import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceAlarm
 import app.linkbridge.core.VoiceContext
 import app.linkbridge.core.VoiceEcho
+import app.linkbridge.core.VoiceIntent
 import app.linkbridge.core.VoiceListen
+import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceOp
@@ -42,8 +44,20 @@ interface VoiceMouth {
     fun stop()
 }
 
+/** 단추 그림을 폰 안의 AI에게 보인다(진짜는 [PhoneSight], 시험에서는 가짜). 답은 같은 스레드로 돌려주고, 못 하면 null. */
+interface VoiceSight {
+    fun ready(): Boolean
+    /** 번호를 붙여 모은 그림을 보고 번호마다 이름을 묻는다. */
+    fun list(pic: VoiceLook.Pic, end: (String?) -> Unit)
+    /** [no]번 그림 하나만 크게 보고 이름을 묻는다. */
+    fun again(pic: VoiceLook.Pic, no: Int, end: (String?) -> Unit)
+    fun stop()
+}
+
 /** 노트북 쪽. */
 interface VoiceLaptop {
+    /** 노트북이 단추 그림을 보낼 수 있다. */
+    fun seesIcons(): Boolean = false
     /** 지금 시킬 수 없는 이유. 되면 null. */
     fun problem(): VoiceProblem?
     /** 노트북 스위치가 켜져 있는지 묻는다(답은 상태로 온다). */
@@ -151,6 +165,14 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 보낸 일의 단계들(안 된 까닭에 이름을 넣어 말하려고). */
     private var sent: List<VoiceStep> = emptyList()
 
+    /** 그림을 보는 눈. 없으면 모양으로는 찾지 않는다. */
+    var sight: VoiceSight? = null
+    /** 그림으로 찾는 중: 보낸 요청의 번호와 찾는 것. [until]까지 답이 없으면 번호를 묻는다. */
+    private class Looking(val id: String, val want: VoiceLook.Want, var until: Long)
+    private var looking: Looking? = null
+    /** 곧 보낼 '단추 그림 보기'가 찾는 것. */
+    private var wanted: VoiceLook.Want? = null
+
     /** 폰으로 창을 가리키는 동안만 있다. */
     var pointer: VoicePointer? = null
     /** 이번 말을 시작할 때 겨누고 있던 창(말하는 사이 손이 움직여도 바뀌지 않는다). */
@@ -159,7 +181,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     val on get() = listen.on
     /** [tick]이 필요한가. */
-    val alive get() = listen.on || listen.running != null || wantWindows || ui.speaking || offer != null
+    val alive get() = listen.on || listen.running != null || wantWindows || ui.speaking || offer != null || looking != null
 
     private var rowsId: String? = null
     private var hidden = false
@@ -328,7 +350,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val mine = echo.hears(alternatives.first(), now())
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else route(alternatives, c).also { h = it }.result })
+            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else eyes(route(alternatives, c), alternatives.first()).also { h = it }.result })
             h?.let { answer(it, alternatives.first()) }
         }
     }
@@ -475,7 +497,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.tapped(context(), now()) { c -> route(l, c).also { h = it }.result })
+            act(listen.tapped(context(), now()) { c -> eyes(route(l, c), l.first()).also { h = it }.result })
             h?.let { answer(it, l.first()) }
         }
     }
@@ -498,13 +520,76 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val mine = s.id == listen.running
         if (s.id == rowsId) mark(s)
         val steps = sent
+        val want = if (mine) lookFor(s, steps) else null
         batch {
-            if (mine && s.st.terminal) after(s, steps)
+            if (mine && s.st.terminal && want == null) after(s, steps)
             act(listen.state(s, now()))
+            if (want != null) look(want)
         }
+        if (looking?.id == s.id && s.st.terminal && s.st != VoiceMessages.St.DONE) stopLooking() // 노트북이 그림을 못 보냈다
         if (s.st == VoiceMessages.St.OFF && s.id == rowsId) set(ui.copy(note = OFF_HELP))
         if (mine) { switchOff = s.st == VoiceMessages.St.OFF; check() }
         if (s.st.terminal) { rowsId = rowsId.takeIf { it != s.id }; refresh(AFTER_MS) } // 일이 끝난 뒤의 새 창 목록
+    }
+
+    // ── 모양으로 찾기 ──
+
+    /** 이름으로 못 찾은 누르기가 단추 모양을 말한 것이고, 지금 그림을 볼 수 있으면 무엇을 찾는지. */
+    private fun lookFor(s: VoiceMessages.State, steps: List<VoiceStep>): VoiceLook.Want? {
+        val st = steps.getOrNull(s.i) ?: return null
+        if (s.st != VoiceMessages.St.FAIL || s.choices.isNotEmpty() || s.i != steps.lastIndex || st.op != VoiceOp.CLICK) return null
+        if (s.msg?.contains("찾지 못") != true || !canLook()) return null
+        // "위치 표시"처럼 규칙이 이름의 일부만 남긴 말은 들은 말 전체에서 다시 읽는다.
+        return VoiceLook.want(st.s ?: return null) ?: VoiceLook.said(listen.last)
+    }
+
+    private fun canLook() = !hidden && sight?.ready() == true && laptop.seesIcons() && laptop.problem() == null
+
+    /** 규칙이 못 알아들은 말이 모양 누르기면 '단추 그림 보기'로 바꾼다. */
+    private fun eyes(h: VoiceRoute.Heard, text: String): VoiceRoute.Heard {
+        val r = h.result
+        if (r !is VoiceResult.Unknown || r.say != null || listen.running != null || !canLook()) return h
+        wanted = VoiceLook.said(text) ?: return h
+        return h.copy(result = VoiceResult.Do(listOf(VoiceStep(VoiceOp.LOOK)), listOf(VoiceLook.LOOKING), text), talk = null)
+    }
+
+    private fun look(want: VoiceLook.Want) {
+        if (listen.running != null) return // 그사이 다른 것을 시켰다
+        wanted = want
+        act(listen.tapped(context(), now()) { VoiceResult.Do(listOf(VoiceStep(VoiceOp.LOOK)), listOf(VoiceLook.LOOKING), listen.last) })
+    }
+
+    private fun stopLooking() { if (looking == null) return; looking = null; sight?.stop() }
+
+    /** 노트북이 단추 그림을 보냈다. 누르는 일은 번호표를 다시 확인하는 노트북의 '번호 누르기'로만 한다. */
+    fun pic(p: VoiceLook.Pic) {
+        val l = looking?.takeIf { it.id == p.id } ?: return
+        val eye = sight ?: return
+        fun mine() = looking === l
+        set(ui.copy(note = VoiceLook.LOOKING, news = ui.news + 1))
+        eye.list(p) { raw ->
+            if (!mine()) return@list
+            val pick = VoiceLook.pick(l.want, p, VoiceLook.names(raw.orEmpty(), p.n))
+            if (pick !is VoiceLook.Pick.Check) { tellNumbers(VoiceLook.asking((pick as VoiceLook.Pick.Ask).some)); return@list }
+            eye.again(p, pick.no) { a ->
+                if (!mine()) return@again
+                when (VoiceLook.sure(l.want, p, pick.no, a.orEmpty())) {
+                    true -> {
+                        looking = null
+                        act(listen.tapped(context(), now()) { VoiceResult.Do(listOf(VoiceStep(VoiceOp.MARK, n = pick.no)), listOf(VoiceIntent.label(VoiceStep(VoiceOp.MARK, n = pick.no))), l.want.said) })
+                    }
+                    false -> tellNumbers(VoiceLook.weighty(pick.no))
+                    null -> tellNumbers(VoiceLook.asking(emptyList()))
+                }
+            }
+        }
+    }
+
+    /** 누르지 않고 번호를 묻는다. 번호는 노트북 화면에 떠 있다. */
+    private fun tellNumbers(text: String) {
+        val l = looking ?: return
+        looking = null
+        batch { show(text, l.want.said); if (ui.partial.isEmpty()) say(text) }
     }
 
     /** 끝난 뒤: 됐으면 조용히 ✓만, 안 됐으면 까닭을 짧게, 물어본 것이면 그 답을 말한다. */
@@ -551,7 +636,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     /** 1초마다. */
-    fun tick() { if (ui.speaking && now() > lineEnds + 1_000) { mouth?.stop(); lineDone() }; waiting(); check(); probe(); ask(); act(listen.tick(now())) }
+    fun tick() { if (ui.speaking && now() > lineEnds + 1_000) { mouth?.stop(); lineDone() }; if (looking?.let { now() >= it.until } == true) { sight?.stop(); tellNumbers(VoiceLook.asking(emptyList())) }; waiting(); check(); probe(); ask(); act(listen.tick(now())) }
 
     /** AI가 1초 넘게 걸리면 생각하는 중이라고 보이고, 물어 둔 일은 때가 지나면 버린다. */
     private fun waiting() {
@@ -579,6 +664,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     rowsId = a.id
                     u = u.copy(rows = a.labels.mapIndexed { i, l -> VoiceUi.Row(l, if (i == 0) VoiceUi.Mark.DOING else VoiceUi.Mark.WAIT) }, choices = emptyList())
                     sent = a.steps
+                    stopLooking() // 다른 것을 시켰다: 늦게 본 답으로 누르지 않는다
+                    if (a.steps.singleOrNull()?.op == VoiceOp.LOOK) looking = wanted?.let { Looking(a.id, it, now() + LOOK_MS) }
                     laptop.run(a.id, a.steps) { act(listen.sendFailed(a.id)) }
                     // 먼저 보내고 나서 대답한다. 됐다고는 말하지 않는다.
                     asked++
@@ -588,6 +675,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 }
             }
             is VoiceListen.Act.Cancel -> {
+                stopLooking()
                 if (laptop.problem() == null) laptop.cancel(a.id)
                 rowsId = null; asked++; u = u.copy(rows = emptyList(), choices = emptyList(), reply = VoiceReply.STOPPING); say(VoiceReply.STOPPING)
             }
@@ -599,7 +687,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -625,6 +713,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val ALARM_MS = 60_000L
         /** 짐작한 일을 묻고(말이 끝난 뒤부터) 대답을 기다리는 시간. */
         const val OFFER_MS = 12_000L
+        /** 그림을 받고 보는 데 이만큼까지 기다린다. 노트북의 번호표는 1분 동안 유효하다. */
+        const val LOOK_MS = 30_000L
         val OFFER_TIPS = listOf("응", "아니")
         const val NOT_DONE = "네, 하지 않겠습니다."
         const val OFFER_OVER = "대답이 없어서 하지 않았어요."
