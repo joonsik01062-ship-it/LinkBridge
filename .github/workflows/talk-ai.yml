@@ -1,35 +1,37 @@
-# 실험: 폰에 넣을 만한 작은 공개 AI가 일상 말에 얼마나 어울리게 답하는지 잰다. 앱을 만들지 않는다.
+# 실험: 앱의 '폰 안의 AI'와 같은 파일·실행 도구·지시문으로 일상 말(a.json)과 조종 말(c.json)을 물어본다. 앱을 만들지 않는다.
+# 여기는 컴퓨터의 CPU라 빠르기는 폰과 다르다. 말의 내용만 본다.
 name: talk-ai
 on:
   push:
     branches: ['**']
-    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml']
+    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml', 'android/app/src/main/java/app/linkbridge/ai/**', 'android/lbcore/src/main/kotlin/app/linkbridge/core/PhoneAiText.kt']
 permissions:
   contents: read
 jobs:
   ask:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        model: ['ggml-org/gemma-4-E2B-it-GGUF:Q4_0']
+        include:
+          - { what: ask, q: a.json }
+          - { what: ctl, q: c.json }
+    env:
+      LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4.2.2
-      - name: llama.cpp 받기
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/setup-java@v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: AI 파일 받기
         run: |
-          gh api 'repos/ggml-org/llama.cpp/releases?per_page=15' --jq '.[]|.assets[]|.browser_download_url' > urls; echo "갯수 $(wc -l < urls)"; grep -i ubuntu urls | head -12 || true
-          U=$(grep -iE 'bin-ubuntu-x64\.(tar\.gz|zip)$' urls | head -1 || true); [ -n "$U" ] || U=$(grep -iE 'ubuntu.*x64.*(tar\.gz|zip)$' urls | grep -viE 'vulkan|cuda|rocm|sycl|openvino|cudart' | head -1 || true); echo "받을 것 $U"
-          if [ -z "$U" ]; then git clone -q --depth 1 https://github.com/ggml-org/llama.cpp src && cmake -S src -B ll -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=OFF > /dev/null && cmake --build ll -j4 --target llama-server > /dev/null; find ll -name llama-server; exit 0; fi
-          mkdir ll; curl -sfL "$U" -o ll/a; cd ll; tar xzf a 2>/dev/null || unzip -q a; find . -name llama-server
+          curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm
+          echo "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415  $RUNNER_TEMP/m.litertlm" | sha256sum -c
+      - name: 시험 도구 만들기
+        run: |
+          cd android && ./gradlew -q :lbcore:jar && ./gradlew -q -p ../tools/talk-ai installDist
       - name: 묻기
         run: |
-          S=$(find "$PWD/ll" -name llama-server | head -1); export LD_LIBRARY_PATH=$(dirname "$S")
-          "$S" -hf "${{ matrix.model }}" --no-mmproj -c 4096 --port 8080 --jinja > srv.log 2>&1 &
-          for i in $(seq 1 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; kill -0 $! 2>/dev/null || break; sleep 5; done
-          curl -sf http://127.0.0.1:8080/health || { tail -30 srv.log; exit 1; }
-          grep -iE 'model size|file type|ftype' srv.log | head -4 || true
-          python3 tools/talk-ai/ask.py
-          ps -o rss= -p $! | awk '{print "RSS_MB", $1/1024}'
+          tools/talk-ai/build/install/talk-ai/bin/talk-ai "$RUNNER_TEMP/m.litertlm" ${{ matrix.what }} tools/talk-ai/${{ matrix.q }}
