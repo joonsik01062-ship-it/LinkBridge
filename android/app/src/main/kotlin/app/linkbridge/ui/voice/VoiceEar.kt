@@ -64,11 +64,14 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private val main = Handler(Looper.getMainLooper())
     private val hush = BeepHush(ctx, main)
     private val google: ComponentName? = findGoogle()
+    private val saved = ctx.getSharedPreferences("voice", Context.MODE_PRIVATE)
+    private var mic: OwnMic? = null
     private val picker = EarPicker(buildList {
         if (Build.VERSION.SDK_INT >= 33 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)) add(EarKind.ON_DEVICE)
         if (SpeechRecognizer.isRecognitionAvailable(ctx)) add(EarKind.DEFAULT)
         if (google != null) add(EarKind.GOOGLE)
-    })
+        // 지난번에 글을 받아 낸 것부터 쓴다.
+    }.sortedByDescending { it.name == saved.getString(KIND, null) })
     private var rec: SpeechRecognizer? = null
     private var gen = 0
     /** 이번에 켠 뒤 글을 한 번이라도 받았는가 / 아직 못 받고 조용히 끝난 횟수. */
@@ -96,6 +99,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         hush.endSoon()
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
+        if (Build.VERSION.SDK_INT >= 33) mic?.close()
+        mic = null
     }
 
     /** 우리가 말하기 바로 앞: '띵' 소리를 줄이느라 꺼 둔 소리를 곧바로 되돌린다. */
@@ -107,6 +112,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         stop()
         val g = gen
         if (!granted()) { out.failed(turn, Fail.NO_PERMISSION); return }
+        // 사용자가 '듣는 도구 바꾸기'를 눌렀다: 바꾼 것을 그대로 써 보게 자동 바꾸기는 멈춘다.
+        if (swapAsked) { swapAsked = false; texted = true; last = "없음"; picker.next() }
         val kind = picker.current ?: run { out.failed(turn, Fail.UNSUPPORTED); return }
 
         val name = when (kind) { EarKind.ON_DEVICE -> "폰 안"; EarKind.DEFAULT -> "기본"; EarKind.GOOGLE -> "구글" }
@@ -150,7 +157,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             override fun onPartialResults(b: Bundle?) {
                 if (g != gen) return
                 val t = texts(b).firstOrNull().orEmpty()
-                if (t.isNotEmpty()) { texted = true; note("글 받음"); waitFor(quiet, QUIET_MS); out.partial(turn, t) }
+                if (t.isNotEmpty()) { texted = true; keep(kind); note("글 받음"); waitFor(quiet, QUIET_MS); out.partial(turn, t) }
             }
             override fun onError(error: Int) {
                 if (g != gen) return
@@ -165,18 +172,27 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                 val l = texts(b)
                 stop()
                 if (l.isEmpty()) { nothing("빈 결과"); out.failed(turn, Fail.SILENCE) }
-                else { texted = true; picker.ok(); note("글 받음"); out.result(turn, l) }
+                else { texted = true; keep(kind); picker.ok(); note("글 받음"); out.result(turn, l) }
             }
         })
         status = "듣는 도구: $name 시작함 · 지난번: $last"
         hush.begin()
         waitFor(stuck, READY_MS)
-        runCatching { r.startListening(intent()) }.onFailure { bad(false) }
+        val i = intent()
+        if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, false)) mic = OwnMic.open()?.also { it.into(i) }
+        runCatching { r.startListening(i) }.onFailure { bad(false) }
     }
+
+    private fun keep(kind: EarKind) { if (saved.getString(KIND, null) != kind.name) saved.edit().putString(KIND, kind.name).apply() }
 
     private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
 
     companion object {
+        private const val KIND = "ear_kind"
+        /** '띵 없는 듣기(시험)' 스위치. */
+        const val OWN = "ear_own_mic"
+        /** 다음에 들을 때 다른 인식기로 바꾼다. */
+        @Volatile var swapAsked = false
         /** 화면에 보이는 듣기 상태 한 줄(안 들릴 때 까닭을 알려고). 들은 말은 넣지 않는다. */
         var status by mutableStateOf("")
             private set

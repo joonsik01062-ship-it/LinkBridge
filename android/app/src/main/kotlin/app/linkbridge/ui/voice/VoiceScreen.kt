@@ -1,5 +1,8 @@
 package app.linkbridge.ui.voice
 
+import androidx.compose.ui.platform.LocalContext
+import android.os.Build
+import android.content.Context
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -99,7 +102,19 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
             fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening || ui.speaking) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
         )
     }
-    if (ui.on && PhoneEar.status.isNotEmpty()) Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+    if (ui.on && PhoneEar.status.isNotEmpty()) {
+        Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+        OutlinedButton(onClick = { PhoneEar.swapAsked = true }) { Text("듣는 도구 바꾸기", fontSize = 16.sp) }
+    }
+    if (ui.on && Build.VERSION.SDK_INT >= 33) {
+        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
+        var own by remember { mutableStateOf(sp.getBoolean(PhoneEar.OWN, false)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("띵 소리 없이 듣기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Switch(own, onCheckedChange = { own = it; sp.edit().putBoolean(PhoneEar.OWN, it).apply() })
+        }
+        if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
+    }
     if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
     if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
     if (ui.needMic) {
