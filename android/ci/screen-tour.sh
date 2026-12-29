@@ -62,7 +62,7 @@ for t in everyCoreClass iconSheet everySaying heardThroughBrain heardOnScreen; d
   else
     echo "FAIL $t"; failed="$failed $t"
     cat "$log"
-    grep -A30 "FATAL EXCEPTION" "$OUT/say-$t-logcat.txt" | head -60
+    grep -E -A30 "FATAL EXCEPTION|Fatal signal|lowmemorykiller|Killing .*app\.linkbridge|Process app\.linkbridge.*died" "$OUT/say-$t-logcat.txt" | head -80
   fi
 done
 
