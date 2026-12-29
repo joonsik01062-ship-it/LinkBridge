@@ -77,6 +77,18 @@ internal object VoiceSound {
 
     private fun exact(x: String) = x in words || x in VERBS || VoiceWords.known(x)?.let { x.length >= 2 } == true
 
+    /** 받침 하나가 빠지거나 바뀌어도 알아보는 두 글자 낱말: "검새" → "검색", "오려" → "올려". */
+    private val PAIRS = "화면 소리 볼륨 음량 밝기 영상 노래 음악 검색 재생 자막 저장 복사 캡처 정지 다음 이전 크롬 확대 축소 전체 올려 내려 줄여 키워 낮춰 멈춰 닫아 열어 틀어 눌러".split(" ")
+    /** "… 해 줘"가 붙는 두 글자 일: "축서해" → "축소해". */
+    private val DEEDS = listOf("확대", "축소", "복사", "저장", "검색", "캡처", "재생", "정지")
+    private val PLAIN2 = setOf("정리", "복수", "축구", "축하", "저주", "재수", "정돈", "검진", "저금", "정직", "확답", "복직", "복습", "재상", "검사", "영사", "노력", "자만", "음식", "화가", "다운", "보류", "정리", "복싱", "전철", "저자", "저작", "소린", "놀래", "영산", "음란", "내력", "열여", "일정", "이정", "축하", "재산", "크론", "전처", "자막", "다름", "다른")
+    private fun slips(a: String, b: String): Boolean {
+        if (b in PLAIN2) return false
+        val p = of(a); val q = of(b)
+        if (p.length != q.length || p.length != a.length * 3) return false
+        return p.indices.all { it % 3 == 2 || p[it] == q[it] } && p.indices.count { p[it] != q[it] } == 1
+    }
+
     /** [x](띄어쓰기 없음)가 아는 낱말로 들리면 그 낱말. [split]=갈라져 적힌 것을 이은 것, [near]=소리 하나가 달라도 본다. */
     private fun word(x: String, split: Boolean, near: Boolean): String? {
         if (x.length < 2 || !x.all { it in '가'..'힣' }) return null
@@ -84,7 +96,9 @@ internal object VoiceSound {
         // "지웠어"는 "지워서"가 아니라 지난 이야기이고, "열려 있는"은 꾸미는 말이다.
         if (x.any { (it - '가') % 28 == 20 } || x.startsWith("열려")) return null
         heard[of(x)]?.let { return it }
-        if (x.length < 3 || !near) return null
+        if (!near) return null
+        if (x.length == 2) return PAIRS.filter { slips(it, x) }.singleOrNull()
+        long.filter { it.length == x.length && slips(it, x) }.singleOrNull()?.let { return it }
         long.filter { VoiceWords.near(it, x) }.let { l -> if (l.isNotEmpty()) return l.singleOrNull() }
         return names.filter { it.length == x.length && VoiceWords.near(it, x) }.mapNotNull { VoiceWords.known(it)?.name }.distinct().singleOrNull()
     }
@@ -102,6 +116,7 @@ internal object VoiceSound {
             if (b !in DOING) continue
             val a = x.substring(0, i)
             if (exact(a)) return if (split) "$a $b" else null
+            if (near && a.length == 2 && a !in PLAIN2) DEEDS.filter { VoiceWords.near(it, a) }.singleOrNull()?.let { return "$it $b" }
             word(a, split, near)?.let { return "$it $b" }
         }
         return null
@@ -111,7 +126,11 @@ internal object VoiceSound {
     private val NUMBER = Regex("(?<=^| )($DIGIT) (?=(?:$DIGIT|점 $DIGIT)(?:$DIGIT| |배|퍼|초|으|로))")
     private val POINT = Regex("(?<=$DIGIT)점 (?=$DIGIT)")
     private val BEFORE = listOf(
-        Regex("번 째") to "번째", Regex("(?<=^| )멘 (?=위|밑|아래|끝|앞|뒤|처음|미|이)") to "맨 ", Regex("(?<=^| )세 (?=(?:탭|창)(?:을|좀| )*(?:열|여러|켜|띄|만들|하나))") to "새 ",
+        Regex("(최소|최대) ?와(?= ?(?:해|시켜))") to "$1화", Regex("으루(?= |$)") to "으로", Regex("(?<=^| )(다음|이전) 고그로") to "$1 곡으로", Regex("(?<= )(?:케|캐)(?= ?(?:줘|봐|주|$))") to "켜", Regex("(?<=저장|복사|검색|캡처|실행|재생) 애(?= ?(?:줘|봐|주))") to " 해", Regex("(?<=해|여|려|춰|아|어) ?져$") to " 줘", Regex("(?<=위|뒤|래|탭으|밑으)루(?= |$)") to "로", Regex("(?<=다음 |이전 |옆 )(?:태블|탭블|테블)로(?= )") to "탭으로", Regex("^(?:디|듸)로(?= (?:좀 )?(?:가|돌아))") to "뒤로", Regex("탭 ?(?:우로|브로|프로|의로)(?= )") to "탭으로",
+        Regex("^(?:새|이|현재|지금|다른|다음|이전) ?(?:탭|창) ?(?:좀 )?(?:열|닫|켜|끄|만들|넘기|가)지 ?말고 (?=\\S+ \\S)") to "",
+        Regex("^목소리가 (?=(?:너무 |좀 |많이 )*(?:작게|조그맣게) 들)") to "소리가 ", Regex("^\\S{1,8}(?: \\S{1,6}){0,3}(?:처럼|같이|듯이) (?=전체 ?화면)") to "",
+        Regex("(?<=^| )(?:꼭|반드시|무조건) (?=\\S+ ?(?:해|줘))") to "", Regex("맨 ?위에로") to "맨 위로", Regex("키오(?= ?(?:줘|봐|주))") to "키워", Regex("(?<=화면|자막|소리) 키(?= ?(?:줘|봐|주))") to " 켜", Regex("(?:갭|캡|켑)(?:쳐|춰|처)(?= ?(?:해|좀|하))") to "캡처", Regex("화면 (?:박|발)게(?= ?(?:해|좀|하))") to "화면 밝게", Regex("(?<=화면|고침|재생|정지|저장|복사) 애(?= ?(?:줘|봐|주))") to " 해", Regex("(?<=최소화|최대화) 애(?= ?(?:줘|봐|주))") to " 해", Regex("(?<=정지|재생|저장|복사|검색|캡처|확대|축소) 헤$") to " 해", Regex("(?<=[가-힣]|[가-힣] )헤(?= ?(?:줘|봐|주|조|져)(?: |$|세))") to "해", Regex("(?<=^| )맨 ?이로(?= )") to "맨 위로", Regex("(?<=^| )다든 (?=탭|창)") to "닫은 ", Regex("(?<=^| )우로 (?=올려|올라|가)") to "위로 ", Regex("(?<=^| )맨 ?끗") to "맨 끝", Regex("(?<=글|톡|브|버)레서(?= )") to "에서", Regex("(?<=^| )네이브(?= |$)") to "네이버", Regex("리어(?= ?(?:줘|봐|주))") to "려", Regex("(?<=^| )새 ?태(?= (?:열|켜|하나))") to "새 탭", Regex("(?<=^| )크로 ?[물믈](?= )") to "크롬을", Regex("(?<=^| )다은 (?=탭|곡|영상|노래|페이지|창|거)") to "다음 ", Regex("(?<=^| )오려(?= ?(?:줘|봐|주|$))") to "올려", Regex("전체 ?(?:와면|화며|화멘|화멩|화명)(?= |$)") to "전체화면", Regex("(?<=^| )북사(?= ?(?:해|하))") to "복사", Regex("(?<=^| )뒤 ?돌리기") to "되돌리기", Regex("붙여 ?너(?= ?(?:줘|봐|주|$))") to "붙여넣어", Regex("(?<=^| )(?:태|테)(?:부|브|프)로(?= )") to "탭으로",
+        Regex("번 째") to "번째", Regex("(?<=^| )현제(?= |도|탭|텝|창)") to "현재", Regex("^(현재|지금|이) ?(?:도|텝|탑|댑|택|탭도)(?= (?:좀 )?(?:닫|다다|꺼|끄))") to "$1 탭", Regex("(?<=^| )멘 (?=위|밑|아래|끝|앞|뒤|처음|미|이)") to "맨 ", Regex("(?<=^| )세 (?=(?:탭|창)(?:을|좀| )*(?:열|여러|켜|띄|만들|하나))") to "새 ",
         Regex("(?<=^| )(이|그|저|새|다음|이전|옆|모든) ?(?:텝|탑|탶)(?= |을|으로|이|$)") to "$1 탭",
         Regex("(?<=[가-힣])(?<![어아여]) ?(?:죠|조|저|쥐|줴)$") to " 줘",
     )

@@ -235,7 +235,7 @@ internal object VoiceMore {
     private fun seek(b: String, v: V): List<VoiceStep>? {
         if (!b.contains("초") && !b.contains("분") || v !in setOf(V.WIND, V.GO, V.SKIP, V.TURN, V.SEND, V.DO, V.NONE, V.RETURN, V.PLAY)) return null
         val f = "(앞으로|뒤로|전으로|이전으로)?(?:빨리)?"
-        val g = m("(?:이)?(?:영상|동영상|유튜브|비디오|노래|음악|재생)?(?:을|를)?$f(?:${N}분)?(?:${N}초)?$BIT$f(건너뛰기|되감기|되)?", b) ?: return null
+        val g = m("(?:이(?!십))?(?:영상|동영상|유튜브|비디오|노래|음악|재생)?(?:을|를)?$f(?:${N}분)?(?:${N}초)?$BIT$f(건너뛰기|되감기|되)?", b) ?: return null
         val x = g.groupValues
         val ways = listOf(x[1], x[4]).filter { it.isNotEmpty() }
         val back = when {
