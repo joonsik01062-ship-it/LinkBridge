@@ -122,7 +122,7 @@ internal fun PhoneAiCard() {
             PhoneAiModelPart()
             HorizontalDivider(Modifier.padding(vertical = 6.dp))
             Text("원래 들어 있는 AI", style = MaterialTheme.typography.titleSmall)
-            Text("이 폰에 들어 있는 AI를 쓸 수 있는지 알아봐요. 이 AI는 말로 조작에 쓰지 않아요.", style = MaterialTheme.typography.bodySmall)
+            Text("이건 안 눌러도 돼요. 말로 조작은 위의 AI만 써요.", style = MaterialTheme.typography.bodySmall)
             Text(u.title, style = MaterialTheme.typography.bodyLarge)
             if (u.detail.isNotEmpty()) Text(u.detail, style = MaterialTheme.typography.bodySmall)
             if (u.answer.isNotEmpty()) {

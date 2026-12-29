@@ -10,6 +10,8 @@ interface PhoneAiEngine {
     fun stop()
     /** 물은 것이 어찌 됐는지 센다: [ok]=제때 답했다. */
     fun count(ok: Boolean) {}
+    /** 느린 부품(CPU)으로 도는가: 그러면 답을 두 배까지 기다린다. */
+    fun slow(): Boolean = false
     /** 그림도 볼 수 있는 채로 올라와 있는가. */
     fun canSee(): Boolean = false
     /** 그림([png]) 하나를 보고 답한다. 앞에 묻던 것은 그만둔다. */
@@ -151,12 +153,14 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     private fun ask(my: Int, system: String, turns: List<String>, tokens: Int, heat: Double, left: Long, enough: (String) -> Boolean, done: (String?, Long) -> Unit) {
         var over = false
         var first = false
-        var rest = left
-        val firstMs = if (left > ALL_MS) LONG_FIRST_MS else FIRST_MS
-        fun end(t: String?) { if (!over) { over = true; done(t, rest) } }
+        val twice = if (ai.slow()) 2 else 1
+        var rest = left * twice
+        val all = rest
+        val firstMs = (if (left > ALL_MS) LONG_FIRST_MS else FIRST_MS) * twice
+        fun end(t: String?) { if (!over) { over = true; done(t, rest / twice) } }
         fun quit() { if (!over) { if (my == no) { ai.stop(); ai.count(false) }; end(null) } }
         // 남은 시간은 반 초씩 센다: 시계를 따로 받지 않아도 된다.
-        fun count() { later(STEP_MS) { if (!over) { rest -= STEP_MS; if (my != no || rest <= 0 || !first && left - rest >= firstMs) quit() else count() } } }
+        fun count() { later(STEP_MS) { if (!over) { rest -= STEP_MS; if (my != no || rest <= 0 || !first && all - rest >= firstMs) quit() else count() } } }
         count()
         ai.ask(system, turns, tokens, heat, { t -> if (!over) { if (t.isNotBlank()) first = true; if (enough(t)) { ai.stop(); ai.count(true); end(t) } } }, { t -> if (!over) { if (my == no) ai.count(t != null); end(t) } })
     }

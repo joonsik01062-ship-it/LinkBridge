@@ -46,6 +46,7 @@ public class Talk {
             public boolean ready() { return true; }
             public boolean canSee() { return false; }
             public void count(boolean ok) {}
+            public boolean slow() { return false; }
             public void stop() { stop = true; }
             public void see(String s, byte[] p, String t, int n, Function1<? super String, Unit> end) { end.invoke(null); }
             public void ask(String system, List<String> turns, int tokens, double heat, Function1<? super String, Unit> part, Function1<? super String, Unit> end) {

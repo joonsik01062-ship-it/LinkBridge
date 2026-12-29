@@ -113,6 +113,7 @@ class PhoneAiOnDeviceTest {
             assertTrue(u.trial != null && u.trial!!.error.isEmpty() && u.trial!!.answer.isNotBlank(), "시험이 답을 못 받았다: ${u.trial} ${u.why}")
             assertTrue(grew.size > 1, "글자가 나오는 대로 보이지 않았다: $grew")
             assertEquals(PhoneAiModel.Power.OFF, u.power, "끝난 뒤에도 켜져 있다")
+            assertTrue("켜졌어요" in u.last, "마지막 결과가 남지 않았다: ${u.last}")
         }
     }
 

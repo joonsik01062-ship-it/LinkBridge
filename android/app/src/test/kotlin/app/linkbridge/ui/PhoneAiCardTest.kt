@@ -16,6 +16,7 @@ class PhoneAiCardTest {
         for (p in listOf(Power.FAILED, Power.STOPPED, Power.NO_MEMORY)) assertTrue("안 켜졌어요" in aiLine(Ui(Get.READY, power = p)))
         assertTrue("켜는 중" in aiLine(Ui(Get.READY, power = Power.LOADING)))
         assertTrue("CPU" in aiLine(Ui(Get.READY, power = Power.ON)))
+        assertTrue("쉬어요" in aiLine(Ui(Get.READY, power = Power.ON, gpu = true), ready = false))
         assertEquals("폰 안의 AI 켜짐", aiLine(Ui(Get.READY, power = Power.ON, gpu = true)))
     }
 

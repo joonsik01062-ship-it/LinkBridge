@@ -110,7 +110,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
     if (ui.on && Build.VERSION.SDK_INT >= 33) {
         val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
-        var own by remember { mutableStateOf(sp.getBoolean(PhoneEar.OWN, false)) }
+        var own by remember { mutableStateOf(sp.getBoolean(PhoneEar.OWN, true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("띵 소리 없이 듣기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
             Switch(own, onCheckedChange = { own = it; sp.edit().putBoolean(PhoneEar.OWN, it).apply() })
@@ -135,7 +135,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
 
     if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
     if (ui.reply.isNotEmpty() && ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) Text("폰 안의 AI가 한 답", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-    if (ui.on) aiLine(PhoneAiModel.ui).let { if (it.isNotEmpty()) Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted) }
+    if (ui.on) aiLine(PhoneAiModel.ui, PhoneAiModel.ready()).let { if (it.isNotEmpty()) Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted) }
     if (ui.alarm.isNotEmpty()) Button(onClick = onAlarm, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("⏰ ${ui.alarm}", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
 
     for (r in ui.rows) Column {

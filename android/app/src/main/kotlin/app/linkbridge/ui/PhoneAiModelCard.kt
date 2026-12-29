@@ -50,6 +50,7 @@ internal fun PhoneAiModelPart() {
         if (more.isNotEmpty()) Text(more, style = MaterialTheme.typography.bodySmall)
         if (u.get == Get.READY && u.power == Power.LOADING) Text(aiWait(u.step, u.since, u.power), style = MaterialTheme.typography.bodyMedium)
         if (u.get == Get.READY && u.why.isNotEmpty()) Text((if (u.power == Power.ON) "GPU가 안 된 까닭: " else "") + u.why, style = MaterialTheme.typography.bodySmall)
+        if (u.get == Get.READY && u.power == Power.OFF) Text(if (u.last.isEmpty()) "아직 한 번도 켜 보지 않았어요." else "마지막으로 켰을 때 · ${u.last}", style = MaterialTheme.typography.bodyMedium)
         if (u.answered + u.missed > 0) Text(aiCount(u), style = MaterialTheme.typography.bodySmall)
         if (u.note.isNotEmpty()) Text(u.note, style = MaterialTheme.typography.bodyMedium)
         if (u.get == Get.READY) u.trial?.let { t ->
@@ -118,10 +119,10 @@ private fun aiWait(what: String, since: Long, power: Power): String {
 internal fun aiSlow(s: Int) = if (s >= 120) ". 너무 오래 걸려요. 앱을 껐다가 켠 다음 다시 해 보세요." else if (s >= 20) ". 처음에는 1분쯤 걸릴 수 있어요." else ""
 
 /** 말로 조작 화면의 작은 한 줄: AI가 지금 답할 수 있는지. 받지 않았으면 아무것도 보이지 않는다. */
-internal fun aiLine(u: PhoneAiModel.Ui) = if (u.get != Get.READY) "" else when (u.power) {
+internal fun aiLine(u: PhoneAiModel.Ui, ready: Boolean = true) = if (u.get != Get.READY) "" else when (u.power) {
     Power.OFF -> ""
     Power.LOADING -> "폰 안의 AI를 켜는 중이에요. 그동안에는 정해 둔 답만 해요."
-    Power.ON -> if (u.gpu) "폰 안의 AI 켜짐" else "폰 안의 AI 켜짐 (느린 CPU로)"
+    Power.ON -> if (!ready) "폰이 뜨겁거나 메모리가 모자라 폰 안의 AI가 잠깐 쉬어요. 정해 둔 답만 해요." else if (u.gpu) "폰 안의 AI 켜짐" else "폰 안의 AI 켜짐 (느린 CPU로)"
     Power.NO_MEMORY, Power.FAILED, Power.STOPPED -> "폰 안의 AI가 안 켜졌어요. 정해 둔 답만 해요. 설정의 [폰 안의 AI]에서 까닭을 볼 수 있어요."
 }
 

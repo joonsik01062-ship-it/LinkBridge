@@ -63,6 +63,8 @@ class PhoneAiTest {
 
     private class Ai : PhoneAiEngine {
         var on = true; val asked = ArrayList<Pair<String, List<String>>>(); val answers = ArrayDeque<String?>(); var hang = false; var stops = 0; val counts = ArrayList<Boolean>()
+        var cpu = false
+        override fun slow() = cpu
         override fun count(ok: Boolean) { counts += ok }
         var part: (String) -> Unit = {}; var end: (String?) -> Unit = {}
         override fun ready() = on
@@ -115,6 +117,13 @@ class PhoneAiTest {
         assertFalse(by(RuleAnswer(TalkReply("오늘은 29일입니다."), "core", "날짜", 0.95), "오늘 며칠이야"))
         assertTrue(by(RuleAnswer(TalkReply("경기 결과는 못 봅니다."), "cant", "경기", 0.9), "축구하다가 자책골 넣었어"))
         assertFalse(by(RuleAnswer(TalkReply("경기 결과는 못 봅니다."), "cant", "경기", 0.9), "어제 축구 누가 이겼어"))
+    }
+
+    @Test fun `느린 폰에서는 첫 글자를 두 배까지 기다린다`() {
+        ai.hang = true; ai.cpu = true
+        say("나 힘들어"); pass(5_500); assertEquals(null, got); ai.part("푹 "); ai.end("푹 쉬세요."); assertEquals("푹 쉬세요.", text)
+        say("나 힘들어"); pass(6_000); assertEquals("규칙의 답.", text)
+        ai.cpu = false; say("나 힘들어"); pass(3_000); assertEquals("규칙의 답.", text)
     }
 
     @Test fun `모르는 이름과 해와 수는 지어내지 않는다`() {
