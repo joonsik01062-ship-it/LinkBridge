@@ -56,7 +56,7 @@ class PhoneAiOnDeviceTest {
     /** 앱이 켜는 길 그대로([PhoneAiModel]): 말로 조작 화면에서 올리고 묻고 내린다. */
     @Test fun throughApp() {
         assertEquals(PhoneAiFile.SIZE, model.length(), "AI 파일이 없다: $model")
-        File(dir, "mark").writeText("cpu") // 에뮬레이터의 가짜 GPU는 폰과 달라 쓰지 않는다
+        File(dir, "mark2").writeText("cpu") // 에뮬레이터의 가짜 GPU는 폰과 달라 쓰지 않는다
         ActivityScenario.launch<VoiceActivity>(VoiceActivity.intent(app).putExtra(VoiceActivity.EXTRA_STAY_OFF, true)).use {
             inst.runOnMainSync { PhoneAiModel.open() }
             val end = SystemClock.elapsedRealtime() + 600_000

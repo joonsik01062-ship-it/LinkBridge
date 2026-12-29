@@ -11,7 +11,11 @@ object VoicePrice {
     private val AFTER = Regex("^(.+?)(?:의)? ?$CHEAP$ASK$")
     private val BEFORE = Regex("^(?:(?:최저 ?가|(?:제일|가장) ?(?:싼|저렴한))(?: ?로)?) (.+?)(?: ?(?:를|을))?(?: ?좀)? ?(?:(?:찾아|알아|검색|알려)(?: ?해)? ?(?:봐 ?)?(?:줘|줘요|주세요|줄래|봐)?)$")
     private val SITE = Regex("^다나와(?: ?에서)? ")
-    private val ELSE = Regex("에서|(?:^| )(?:페이지|화면)(?: |$)|(?:열|켜|닫|끄|들어가|틀)고(?: |$)|(?:열어|켜|들어가|틀어)서(?: |$)")
+    /** "검색해 줘 겨울 패딩 최저가"의 앞 "검색해 줘", 부른 이름: 물건 이름이 아니다. */
+    private val LEAD = Regex("^(?:(?:이지스(?:야)?|검색(?: ?해 ?(?:줘요?|주세요)?)?) )+")
+    /** "네이버 … 최저가 검색해 줘": 그 사이트에서 검색하라는 말이다. */
+    private val ON_SITE = Regex("^(?:네이버|구글|다음|유튜브|쿠팡) ")
+    private val ELSE = Regex("에서|(?:열어|켜|들어가)서|들어가고|검색 ?창|(?:^| )(?:페이지|화면)(?: |$)|(?:열|켜|닫|끄|들어가|틀)고(?: |$)|(?:열어|켜|들어가|틀어)서(?: |$)")
     private val NO = Regex("지 ?(?:마|말)|말고|안 ?(?:돼|되)|하지 ?않")
     private val POINTING = Regex("^(?:이거|그거|저거|이것|그것|저것|이 ?상품|이 ?물건|그 ?상품|그 ?물건|상품|물건)?$")
     private val HEAD = Regex("^(?:(?:아|어|음|야|자|저기|그럼|혹시|나|좀) )+")
@@ -19,7 +23,8 @@ object VoicePrice {
     fun read(raw: String): VoiceResult? {
         val t = raw.trim().replace(Regex("[\"'“”‘’…~!?.,]+"), " ").replace(Regex("\\s+"), " ").trim().replace(HEAD, "")
         if (t.length > 80 || NO.containsMatchIn(t)) return null
-        val said = t.replace(SITE, "")
+        val said = t.replace(SITE, "").replace(LEAD, "")
+        if (ON_SITE.containsMatchIn(said) && "검색" in t) return null
         val x = (BEFORE.find(said) ?: AFTER.find(said))?.groupValues?.get(1)?.trim() ?: return null
         val name = x.replace(Regex(" (?:좀|지금|요즘)$"), "")
         if (ELSE.containsMatchIn(name)) return null

@@ -105,6 +105,7 @@ internal object VoiceSense {
     /** 지우기 글쇠는 무엇을 지울지 분명할 때만: "한 글자 지워", "모두 선택하고 지워", "지워 줘". "벽에 낙서 지워 줘"로 글을 지우지 않는다. */
     private val RUBS = Regex("백 ?스페이스|딜리트|delete|backspace|글자|선택|(?:한|두|세|[0-9]+|이|그|마지막) ?(?:줄|칸|단어|문장)|^(?:(?:좀|이제|자|저기|음|어|아|야|일단|얼른|빨리|그냥|이거|그거|이것|그것|다|싹|전부|모두|지금|여기|이지스|이지스야) ?)*(?:를 ?|을 ?)?(?:다 |좀 )*(?:지우|지워|지운|삭제|없애)", RegexOption.IGNORE_CASE)
     private val THINGS = Regex("(?:^| )(?:(?:이|그|저|내|우리|그거|저기|자|야) )?(?!글자|나서)(?!(?:보|하|가|듣|먹|쉬|놀|자|사|타|읽|끝내|해|와|가|봐|커|써|서|꺼|켜|틀려|틀어)[서자] )[가-힣]{1,2}[서자](?:를|을|는|은|도)? (?:좀 |다 |빨리 |얼른 )*(?:지워|삭제|없애|올려|내려)")
+    private val UNSURE = Regex("(?:(?<![가-힣])(?:뭔지|뭐지|뭘지|어느 ?건지|어떤 ?건지)(?: 잘)?(?: 모르겠[가-힣]*)?|있나|있니|없나)(?:요)?$")
     private fun risky(s: VoiceStep) = VoiceIntent.heavy(s) || s.op == VoiceOp.KEY && s.s in setOf("delete", "backspace") || s == VoiceStep(VoiceOp.EDIT, "cut") || s == VoiceStep(VoiceOp.VOL, "mute")
     /** 받침이 ㄴ인 글자들(버린·지운·끈). */
     private val NS = ('가'..'힣').filter { (it - '가') % 28 == 4 }.joinToString("")
@@ -511,7 +512,8 @@ internal object VoiceSense {
             one(t)?.let { return it }
             // "하나도 안 들려 소리가 너무 작아": 같은 뜻을 두 번 말했다.
             t.split(" ").let { w -> for (i in 1 until w.size) { val a = mood(w.take(i).joinToString(" "), true) ?: continue; if (a == mood(w.drop(i).joinToString(" "), true)) return a } }
-            around(alias(t))?.let { return it }
+            // "필요 없는 탭이 뭔지 모르겠어": 물어보거나 모르겠다는 말 끝은 앞을 시킨 까닭이 아니다. 닫기·끄기·지우기는 하지 않는다.
+            around(alias(t))?.takeIf { x -> !UNSURE.containsMatchIn(t) || x.none { it.op == VoiceOp.TAB_CLOSE || risky(it) } }?.let { return it }
             after(alias(t))?.let { return it }
             carry(t)?.let { return it }
             return chain(alias(t).split(" "), 0)
