@@ -15,11 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: app, q: e, alt: '' }
-          # 고치기 전의 앱(같은 문제)과 견준다.
-          - { what: app, q: e, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
-          - { what: app, q: b, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
-          - { what: ctl, q: f, alt: '', ref: bbc59a18cf7aa5f899fe7e5dd8ff01433fe637e7 }
+          - { what: app, q: g, alt: '' }
+          # 한 단계 큰 모델이면 나아지는지 견준다(앱에는 넣지 않았다).
+          - { what: app, q: g, alt: '', big: true }
+          - { what: ctl, q: f, alt: '', big: true }
     env:
       LC_ALL: C.UTF-8
     steps:
@@ -34,9 +33,16 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: AI 파일 받기
+        if: '!matrix.big'
         run: |
           curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm
           echo "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415  $RUNNER_TEMP/m.litertlm" | sha256sum -c
+      - name: 큰 AI 파일 받기
+        if: matrix.big
+        run: |
+          curl -fsSLI https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm | grep -i "x-repo-commit\|x-linked"
+          curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm
+          ls -l "$RUNNER_TEMP/m.litertlm"
       - name: 시험 도구 만들기
         run: |
           cd android && ./gradlew -q :lbcore:jar && ./gradlew -q -p ../tools/talk-ai installDist

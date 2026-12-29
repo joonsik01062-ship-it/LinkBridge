@@ -106,6 +106,8 @@ class PhoneAiTest {
     @Test fun `모르는 이름과 해와 수는 지어내지 않는다`() {
         rule = RuleAnswer(TalkReply("파이썬은 제가 가진 자료에 없습니다."), "echo", "", 0.5); say("파이썬은 누가 만들었어"); assertEquals(rule.reply!!.text, text); assertTrue(ai.asked.isEmpty())
         ai.answers += "빛이 꺾여서입니다."; say("무지개는 왜 생겨"); assertEquals("빛이 꺾여서입니다.", text)
+        ai.answers += "같은 일을 되풀이할 때 씁니다."; say("반복문은 언제 써"); assertEquals("같은 일을 되풀이할 때 씁니다.", text)
+        rule = RuleAnswer(TalkReply("네, 말씀하세요."), "rule", "근데", 0.95); ai.answers += "밥을 더 넣어 보세요."; say("근데 너무 짜"); assertEquals("밥을 더 넣어 보세요.", text)
     }
 
     @Test fun `못 해 주는 일을 해 주겠다는 문장은 뺀다`() {
