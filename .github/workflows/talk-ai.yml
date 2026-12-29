@@ -15,9 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: app, q: a, alt: '' }
-          - { what: app, q: b, alt: '' }
-          - { what: ctl, q: d, alt: '' }
+          - { what: app, q: e, alt: '' }
+          - { what: ctl, q: f, alt: '' }
     env:
       LC_ALL: C.UTF-8
     steps:
