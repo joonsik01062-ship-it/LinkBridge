@@ -1,5 +1,12 @@
 # LinkBridge 상태 요약 (모를 때 이 파일만 본다)
 
+## 2026-12-29 링크 보내기 전 마지막 검사 (커밋 2690261)
+- 고친 것: "필요 없는 탭이 뭔지 모르겠어/있나"로 탭이 닫히던 것. 최저가 물건 이름에 "검색해 줘"·"이지스"가 섞이던 것("네이버 …"는 네이버에서 검색). 시험 `VoiceDangerTest`(말 `voice_danger.txt`).
+- 위험한 새 말 177개, 고치기 전 175개 안전(실패: 위 탭 말, "창 달아 줘"=창 닫기. "달아"는 "닫아"를 잘못 들은 것으로 치는 전부터의 규칙이라 두었다).
+- 통과: lbcore·app 시험, lb-net 시험·clippy, ICU 정규식, API 29 검사, CI의 core-test·build-android·voice-windows·android-screens·ai-device(한 번은 에뮬레이터에 AI 파일 넣다가 멈춤, 다시 돌려 통과)·윈도우 설치 파일.
+- 미확인: 진짜 S25·GPU·arm64·마이크·다나와 화면·노트북. macOS 데스크톱 빌드는 GitHub에 빌릴 기계가 없어 못 돌림.
+- 가끔 흔들리는 시험: lb-net `uni::tests::edge_dwell_grabs_sends_focus_and_forwards_inputs_then_phone_returns`(3ea2ff4에서 한 번 실패).
+
 ## 최저가 찾기 (만듦, 진짜 다나와 화면 미확인)
 - 폰 말: "갤럭시 버즈3 최저가 찾아 줘"(`VoicePrice.kt`, op `price`). 노트북: 다나와 검색을 열고 화면 글을 UI Automation으로 읽어 고른다(`voice_price.rs`). 누르기·적기·결제·로그인 없음.
 - 확실하지 않으면 값을 말하지 않는다. 다나와 화면 구조는 **짐작**으로 만들었다(지어낸 화면으로만 시험. 윈도 서버의 진짜 엣지에서 그 화면 읽기는 통과, 2026-12-29). 진짜 다나와 화면 10개로 확인해야 한다.
