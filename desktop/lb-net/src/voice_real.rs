@@ -2,7 +2,7 @@
 use crate::snap::encode_png;
 use crate::tab_bridge::TabBridge;
 use crate::voice::{
-    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, Place, Pointer, VoiceOs, Win,
+    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, PageTree, Place, Pointer, VoiceOs, Win,
 };
 use lb_os::voice_os as os;
 use lb_os::Rect;
@@ -269,6 +269,14 @@ impl VoiceOs for RealOs {
     }
     fn page_links(&self, id: u64) -> Vec<Item> {
         items(os::ui_page_links(id))
+    }
+    fn page_tree(&self, id: u64) -> Option<PageTree> {
+        os::ui_page_tree(id)
+    }
+    fn price_record(&self, text: &str) -> Option<String> {
+        let dir = os::documents_dir()?;
+        std::fs::write(dir.join("최저가 찾기 기록.txt"), text).ok()?;
+        Some("문서 > 최저가 찾기 기록.txt".into())
     }
     fn mark_items(&self, id: u64) -> (Vec<Item>, Option<bool>) {
         let (v, page) = os::ui_marks(id);

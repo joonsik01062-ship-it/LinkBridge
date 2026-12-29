@@ -1,6 +1,8 @@
 //! 말로 조작: 화면의 탭·단추·링크를 UI Automation으로 읽고 누른다(Windows).
 //! 한 번 묻는 시간에 한도를 두고(연결 1초, 답 1.5초), 필요한 속성만 한꺼번에 받아 온다. 읽은 글은 기록하지 않는다.
-use crate::voice_os::{browser_own, place_of, Acted, UiFocus, UiItem, UiPlace, UiRole};
+use crate::voice_os::{
+    browser_own, place_of, Acted, PageNode, PageTree, UiFocus, UiItem, UiPlace, UiRole,
+};
 use crate::Rect;
 use std::cell::RefCell;
 use windows::core::{Interface, VARIANT};
@@ -521,6 +523,79 @@ pub fn ui_page_links(win: u64) -> Vec<UiItem> {
         Some(all)
     })
     .unwrap_or_default()
+}
+
+/// 읽는 페이지 마디의 한도.
+const MAX_NODES: usize = 30_000;
+const MAX_DEPTH: usize = 80;
+
+/// 받아 온(cached) 나무를 옮겨 적는다.
+///
+/// # Safety
+/// 이름·종류·자식을 받아 온 요소여야 한다.
+unsafe fn copy_tree(
+    e: &IUIAutomationElement,
+    left: &mut usize,
+    cut: &mut bool,
+    depth: usize,
+) -> PageNode {
+    let kind = e.CachedControlType().unwrap_or_default();
+    let mut n = PageNode {
+        name: e
+            .CachedName()
+            .map(|b| b.to_string())
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect(),
+        link: kind == UIA_HyperlinkControlTypeId,
+        item: kind == UIA_ListItemControlTypeId,
+        kids: Vec::new(),
+    };
+    // 자식이 없으면 오류로 돌아온다.
+    let Ok(all) = e.GetCachedChildren() else {
+        return n;
+    };
+    for i in 0..all.Length().unwrap_or(0) {
+        if *left == 0 || depth >= MAX_DEPTH {
+            *cut = true;
+            break;
+        }
+        if let Ok(k) = all.GetElement(i) {
+            *left -= 1;
+            n.kids.push(copy_tree(&k, left, cut, depth + 1));
+        }
+    }
+    n
+}
+
+/// 웹 페이지 본문을 나무째 읽는다(글과 링크만 본다, 아무것도 누르지 않는다).
+pub fn ui_page_tree(win: u64) -> Option<PageTree> {
+    with(|u| {
+        let (doc, _) = page(u, win)?;
+        // SAFETY: 형이 있는 COM 호출뿐이고, 받아 온 속성만 읽는다.
+        unsafe {
+            // 큰 페이지는 한 번에 받는 데 오래 걸린다: 이 일만 답을 더 기다린다.
+            let slow = u.auto.cast::<IUIAutomation2>().ok();
+            if let Some(a) = &slow {
+                let _ = a.SetTransactionTimeout(8_000);
+            }
+            let full = (|| {
+                let req = u.auto.CreateCacheRequest().ok()?;
+                req.AddProperty(UIA_NamePropertyId).ok()?;
+                req.AddProperty(UIA_ControlTypePropertyId).ok()?;
+                req.SetTreeScope(TreeScope_Subtree).ok()?;
+                doc.BuildUpdatedCache(&req).ok()
+            })();
+            if let Some(a) = &slow {
+                let _ = a.SetTransactionTimeout(1_500);
+            }
+            let mut left = MAX_NODES;
+            let mut cut = false;
+            let root = copy_tree(&full?, &mut left, &mut cut, 0);
+            Some(PageTree { root, cut })
+        }
+    })
 }
 
 /// 마지막 목록의 하나를 누른다. 목록이 바뀐 뒤의 옛 번호는 거절한다.

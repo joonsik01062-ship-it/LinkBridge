@@ -9,12 +9,13 @@ use crate::voice_words::{self as words, Pick, Site};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 pub use lb_os::voice_os::{
-    Acted, AppEntry as App, FrontGate as Gate, Pointer, UiFocus as Focus, UiPlace as Place,
-    UiRole as Role,
+    Acted, AppEntry as App, FrontGate as Gate, PageNode, PageTree, Pointer, UiFocus as Focus,
+    UiPlace as Place, UiRole as Role,
 };
 use marks::Marks;
 pub use marks::{Color, Side};
 pub use more::Ask;
+pub use price::lowest;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +26,8 @@ use std::time::{Duration, Instant};
 mod marks;
 #[path = "voice_more.rs"]
 mod more;
+#[path = "voice_price.rs"]
+mod price;
 #[path = "voice_timer.rs"]
 mod timer;
 use timer::Timers;
@@ -152,6 +155,14 @@ pub trait VoiceOs: Send + Sync {
     fn items(&self, win: u64) -> Vec<Item>;
     /// 웹 페이지 본문의 링크와 제목(문서 차례).
     fn page_links(&self, win: u64) -> Vec<Item>;
+    /// 웹 페이지 본문을 나무째(최저가 찾기).
+    fn page_tree(&self, _win: u64) -> Option<PageTree> {
+        None
+    }
+    /// 최저가 찾기의 마지막 기록을 남긴다(한 번 것만, 덮어쓴다). 남긴 곳의 이름.
+    fn price_record(&self, _text: &str) -> Option<String> {
+        None
+    }
     /// 번호를 붙일 것들(이름 없는 것까지)과, 웹 페이지가 안의 것을 알려 주기 시작했나(페이지가 없으면 `None`).
     fn mark_items(&self, win: u64) -> (Vec<Item>, Option<bool>);
     /// 마지막 `mark_items`의 이것들을 기억한다.
@@ -340,6 +351,8 @@ pub enum Op {
     ClickColor(Color),
     /// 그림 단추에 번호를 붙이고 그 그림만 모아 폰에 보낸다.
     Look,
+    /// 최저가 찾기(물건 이름).
+    Price(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -399,7 +412,7 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color price ";
 /// 숫자(n)를 받는 op.
 const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey mark ";
 
@@ -666,6 +679,7 @@ fn parse_step(v: &Value) -> Option<Op> {
         }
         "click_color" => Op::ClickColor(Color::named(s?)?),
         "look" => Op::Look,
+        "price" => Op::Price(text()?),
         _ => return None,
     })
 }
@@ -1195,7 +1209,9 @@ fn site_to_open(os: &dyn VoiceOs, s: &str) -> Option<&'static Site> {
 fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
     match op {
         Some(Op::Open(s)) => site_to_open(os, s).is_some(),
-        Some(Op::Url(_) | Op::Search(_) | Op::SearchOn(..) | Op::Translate(..)) => true,
+        Some(Op::Url(_) | Op::Search(_) | Op::SearchOn(..) | Op::Translate(..) | Op::Price(_)) => {
+            true
+        }
         _ => false,
     }
 }
@@ -1238,6 +1254,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
                     | Op::Search(_)
                     | Op::SearchOn(..)
                     | Op::Translate(..)
+                    | Op::Price(_)
                     | Op::TabNew(1)
             );
         }
@@ -2254,6 +2271,7 @@ impl Ctx<'_> {
             Op::ClickNear(to, s) => self.click_near(*to, s),
             Op::ClickColor(c) => self.click_color(*c),
             Op::Look => self.look(),
+            Op::Price(q) => self.price(q),
         }
     }
 

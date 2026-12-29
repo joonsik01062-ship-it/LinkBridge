@@ -10,9 +10,10 @@ use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Pictures,
-    FOLDERID_Programs, IEnumShellItems, IShellItem, SHGetKnownFolderItem, SHGetKnownFolderPath,
-    ShellExecuteW, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Documents,
+    FOLDERID_Pictures, FOLDERID_Programs, IEnumShellItems, IShellItem, SHGetKnownFolderItem,
+    SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -59,6 +60,10 @@ fn known(id: &GUID) -> Option<PathBuf> {
 
 pub fn pictures_dir() -> Option<PathBuf> {
     known(&FOLDERID_Pictures)
+}
+
+pub fn documents_dir() -> Option<PathBuf> {
+    known(&FOLDERID_Documents)
 }
 
 fn apps_folder() -> Vec<AppEntry> {

@@ -207,13 +207,30 @@ pub(crate) fn exe_of_id(id: &str) -> String {
     }
 }
 
+/// 웹 페이지 본문의 나무 한 마디(최저가 찾기가 읽는다). 믿을 수 없는 글이다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageNode {
+    pub name: String,
+    pub link: bool,
+    /// 목록의 한 칸.
+    pub item: bool,
+    pub kids: Vec<PageNode>,
+}
+
+/// 읽은 페이지. `cut`이면 너무 커서 다 읽지 못했다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageTree {
+    pub root: PageNode,
+    pub cut: bool,
+}
+
 #[cfg(windows)]
 pub use crate::voice_info::{memory, os_name, system_disk, uptime_s};
 #[cfg(windows)]
 pub use crate::voice_marks::{marks_hide, marks_show};
 pub use crate::voice_paint::Mark;
 #[cfg(windows)]
-pub use crate::voice_shell::{apps, launch_app, open_fixed, pictures_dir};
+pub use crate::voice_shell::{apps, documents_dir, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
     brightness, chord, click_at, cursor_at, cursor_to, front_gate, front_window, grab_desktop,
@@ -223,8 +240,8 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_marks, ui_page_links, ui_place,
-    ui_press, ui_report, ui_same, ui_tabs, ui_text, ui_toggled, FocusTry,
+    ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_marks, ui_page_links, ui_page_tree,
+    ui_place, ui_press, ui_report, ui_same, ui_tabs, ui_text, ui_toggled, FocusTry,
 };
 
 #[cfg(not(windows))]
@@ -245,6 +262,9 @@ mod stub {
         false
     }
     pub fn pictures_dir() -> Option<std::path::PathBuf> {
+        None
+    }
+    pub fn documents_dir() -> Option<std::path::PathBuf> {
         None
     }
     /// 앞 창(없거나 바탕화면·우리 창이면 `None`).
@@ -354,6 +374,9 @@ mod stub {
     }
     pub fn ui_page_links(_win: u64) -> Vec<UiItem> {
         Vec::new()
+    }
+    pub fn ui_page_tree(_win: u64) -> Option<PageTree> {
+        None
     }
     pub fn ui_press(_key: u64) -> Acted {
         Acted::Failed

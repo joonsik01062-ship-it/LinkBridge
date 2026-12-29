@@ -167,6 +167,7 @@ class VoiceIntentTest {
     companion object {
         const val NEW = """
             2배속으로 해 줘 => speed_set #200
+            갤럭시 버즈3 프로 최저가 찾아 줘 => price 갤럭시 버즈3 프로
             이배속으로 해 줘 => speed_set #200
             두 배속으로 틀어 줘 => speed_set #200
             1.5배속으로 바꿔 줘 => speed_set #150

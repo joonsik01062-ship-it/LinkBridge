@@ -121,6 +121,7 @@ object VoiceIntent {
         whole(words)?.let { return if (it) VoiceResult.Cancel(raw) else VoiceResult.StopListening(raw) }
         if (hit(STOP_LISTEN, q)) return VoiceResult.StopListening(raw)
         if (hit(CANCEL, q) || ctx.busy && hit(HALT, q)) return VoiceResult.Cancel(raw)
+        VoicePrice.read(raw)?.let { return it }
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
         if (VoiceMore.badColor(q)) return VoiceResult.Unknown(raw, listOf(VoiceMore.SHOW_NUMBERS), VoiceMore.NO_COLOR)
         if (ctx.numbers && VoiceMore.otherClick(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.ONE_CLICK)
@@ -1594,6 +1595,7 @@ object VoiceIntent {
             VoiceOp.CLICK_NEAR -> "'${x.substringAfter('\n')}' ${WAY_LABEL[x.substringBefore('\n')]} 누르기"
             VoiceOp.CLICK_COLOR -> "${COLOR_LABEL[x]} 버튼 누르기"
             VoiceOp.LOOK -> "단추 그림 보기"
+            VoiceOp.PRICE -> "'$x' 최저가 찾기"
         }
     }
 

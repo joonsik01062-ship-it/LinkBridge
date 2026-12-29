@@ -51,6 +51,9 @@ struct World {
     paint: Vec<(R, [u8; 3])>,
     links: Vec<Item>,
     links_at: u64,
+    /// 최저가 찾기가 읽을 페이지와 남긴 기록.
+    tree: Option<PageTree>,
+    record: String,
     tabs: Vec<&'static str>,
     ext: Vec<(i64, String)>,
     focus: Focus,
@@ -139,6 +142,8 @@ impl Fake {
             paint: Vec::new(),
             links: Vec::new(),
             links_at: 0,
+            tree: None,
+            record: String::new(),
             tabs: vec!["고양이 - YouTube", "강아지 - YouTube", "NAVER"],
             ext: Vec::new(),
             focus: Focus::Edit,
@@ -344,6 +349,13 @@ impl VoiceOs for Fake {
         } else {
             Vec::new()
         }
+    }
+    fn page_tree(&self, _win: u64) -> Option<PageTree> {
+        self.w().tree.clone()
+    }
+    fn price_record(&self, text: &str) -> Option<String> {
+        self.w().record = text.to_string();
+        None
     }
     fn press(&self, key: u64) -> Acted {
         self.log(format!("press {key}"));
@@ -2814,4 +2826,73 @@ fn a_full_sheet_of_busy_pictures_fits_one_frame() {
     assert!(jpg.is_none_or(|j| j.len() <= 40 * 1024));
     let flat = vec![vec![200u8; 64 * 64 * 3]; 25];
     assert!(marks::sheet(&flat, 64, 5).is_some());
+}
+
+/// 상품 칸 하나짜리 목록을 가진 지어낸 화면.
+fn shop(items: &[(&str, &str)]) -> PageTree {
+    let text = |s: &str, link: bool| PageNode {
+        name: s.into(),
+        link,
+        ..PageNode::default()
+    };
+    let cards = items
+        .iter()
+        .map(|(name, price)| PageNode {
+            item: true,
+            kids: vec![text(name, true), text(price, true)],
+            ..PageNode::default()
+        })
+        .collect();
+    PageTree {
+        root: PageNode {
+            kids: cards,
+            ..PageNode::default()
+        },
+        cut: false,
+    }
+}
+
+#[test]
+fn the_lowest_price_on_the_screen_is_said() {
+    let r = rig();
+    r.os.w().tree = Some(shop(&[
+        ("삼성전자 갤럭시 버즈3 프로", "199,000원"),
+        ("삼성전자 갤럭시 버즈3 프로 실버", "189,000원"),
+        ("갤럭시 버즈3 프로 케이스", "9,000원"),
+    ]));
+    let v = r.run(json!([{"op": "price", "s": "갤럭시 버즈3 프로"}]));
+    let (st, _, msg) = last(&v);
+    assert_eq!(st, "done", "{msg}");
+    assert!(msg.starts_with("가장 싼 것은 189,000원이에요."), "{msg}");
+    let did = r.os.did();
+    assert!(
+        did.iter()
+            .any(|x| x.starts_with("url https://search.danawa.com/dsearch.php?query=")),
+        "{did:?}"
+    );
+    // 누르거나 적지 않는다.
+    assert!(!did
+        .iter()
+        .any(|x| x.starts_with("press") || x.starts_with("type")));
+    assert!(r.os.w().record.contains("케이스"));
+}
+
+#[test]
+fn an_unsure_price_is_not_said() {
+    let r = rig();
+    r.os.w().tree = Some(shop(&[("갤럭시 버즈3 프로 케이스", "9,000원")]));
+    let v = r.run(json!([{"op": "price", "s": "갤럭시 버즈3 프로"}]));
+    let (st, _, msg) = last(&v);
+    assert_eq!(st, "fail");
+    assert!(msg.starts_with("최저가는 확실하지 않아요."), "{msg}");
+    assert!(!msg.contains("9,000"));
+}
+
+#[test]
+fn a_screen_that_cannot_be_read_is_unsure() {
+    let r = rig();
+    let v = r.run(json!([{"op": "price", "s": "갤럭시 버즈3 프로"}]));
+    let (st, _, msg) = last(&v);
+    assert_eq!(st, "fail");
+    assert!(msg.starts_with("최저가는 확실하지 않아요."), "{msg}");
 }

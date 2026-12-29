@@ -595,7 +595,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 끝난 뒤: 됐으면 조용히 ✓만, 안 됐으면 까닭을 짧게, 물어본 것이면 그 답을 말한다. */
     private fun after(s: VoiceMessages.State, steps: List<VoiceStep>) {
         val t = when (s.st) {
-            VoiceMessages.St.DONE -> if (steps.lastOrNull()?.op == VoiceOp.INFO) (s.msg ?: ui.rows.lastOrNull()?.msg)?.ifEmpty { null }?.let(VoiceReply::formal) else null
+            VoiceMessages.St.DONE -> when (steps.lastOrNull()?.op) {
+                VoiceOp.INFO -> (s.msg ?: ui.rows.lastOrNull()?.msg)?.ifEmpty { null }?.let(VoiceReply::formal)
+                // 최저가는 값과 상품 이름을 끝까지 말한다.
+                VoiceOp.PRICE -> s.msg
+                else -> null
+            }
             VoiceMessages.St.CANCELLED -> null
             VoiceMessages.St.OFF -> OFF_SAY
             VoiceMessages.St.BAD -> BAD_SAY

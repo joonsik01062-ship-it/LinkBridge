@@ -54,7 +54,9 @@ enum class VoiceOp(
     MARKS("marks", Text.WORD, setOf("show", "hide")), MARK("mark", n = 1..200, nRequired = true),
     CLICK_NEAR("click_near", Text.NEED), CLICK_COLOR("click_color", Text.WORD, setOf("red", "orange", "yellow", "green", "blue", "purple", "pink")),
     /** 이름 없는 그림 단추에 번호를 붙이고 그 그림만 모아 폰에 보낸다([VoiceLook]). 규칙은 이 말을 만들지 않는다. */
-    LOOK("look");
+    LOOK("look"),
+    /** 최저가 찾기: s=물건 이름. 노트북이 다나와 화면을 읽어 가장 싼 값을 말한다. */
+    PRICE("price", Text.NEED);
 
     enum class Text { NONE, MAY, NEED, WORD }
 

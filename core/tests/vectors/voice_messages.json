@@ -823,6 +823,10 @@
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"pink\"}]}"
   },
   {
+   "name": "price",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"price\",\"s\":\"갤럭시 버즈3 프로\"}]}"
+  },
+  {
    "name": "look",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"look\"}]}"
   }
