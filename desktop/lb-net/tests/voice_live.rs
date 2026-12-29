@@ -1411,7 +1411,10 @@ fn voice_live_marks() {
     let label = me.marks.lock().unwrap()[number(ten[0]).unwrap_or(0)];
     os.cursor_to(label.0 + 3, label.1 + 3);
     std::thread::sleep(Duration::from_millis(200));
+    println!("LIVE 번호표 위에서 마우스 밑을 묻는다");
+    let t = Instant::now();
     let p = os.pointer();
+    println!("LIVE 마우스 밑을 아는 데 {:?}", t.elapsed());
     must(
         p.as_ref().is_some_and(|p| p.win == w.id),
         "마우스가 번호표를 지나가기",

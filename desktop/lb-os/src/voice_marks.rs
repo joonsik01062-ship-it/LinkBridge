@@ -18,9 +18,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
     IsWindowVisible, PeekMessageW, RegisterClassW, SetWindowPos, ShowWindow, UpdateLayeredWindow,
-    HTTRANSPARENT, HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    HWND_TOPMOST, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOWNOACTIVATE,
+    ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 const SHOW: Duration = Duration::from_secs(20);
@@ -107,10 +107,9 @@ fn watch(them: Anchors, stop: Arc<AtomicBool>) {
         });
 }
 
+// 마우스는 창의 WS_EX_LAYERED | WS_EX_TRANSPARENT 로 지나간다. WM_NCHITTEST 에 HTTRANSPARENT 로 답하면 안 된다:
+// 같은 프로그램의 다른 스레드가 WindowFromPoint 를 부를 때 끝나지 않았다(진짜 윈도우 시험에서 확인).
 unsafe extern "system" fn proc(h: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
-    if m == WM_NCHITTEST {
-        return LRESULT(HTTRANSPARENT as isize);
-    }
     DefWindowProcW(h, m, a, b)
 }
 
