@@ -97,7 +97,7 @@ class PhoneAiTest {
     @Test fun `짧은 말에 딱 맞는 규칙의 답은 AI보다 먼저다`() {
         rule = RuleAnswer(TalkReply("규칙의 답."), "words", "펭귄", 0.85); say("펭귄은 새야?"); assertEquals("규칙의 답.", text); assertTrue(ai.asked.isEmpty())
         ai.answers += "멋지네요."; say("내 그림이 복도 게시판에 걸렸어"); assertEquals("멋지네요.", text)
-        rule = RuleAnswer(TalkReply("규칙의 답."), "words", "이지스 만든 이", 0.85); ai.answers += "구글의 Gemma를 씁니다."; say("누가 만들었어"); assertEquals("구글의 Gemma를 씁니다.", text)
+        rule = RuleAnswer(TalkReply("규칙의 답."), "words", "이지스 만든 이", 0.85); say("누가 만들었어"); assertEquals(PhoneAiBrain.MADE_BY, text); ai.on = false; say("누가 만들었어"); assertEquals("규칙의 답.", text); ai.on = true
         // 시킨 말일 수 있으면 짐작이 먼저다.
         rule = RuleAnswer(TalkReply("규칙의 답."), "words", "", 0.85); ai.answers += "안함"; say("화면 봐 줘", order = true); assertEquals("규칙의 답.", text)
         ai.answers += "못함"; say("화면 봐 줘", order = true); assertEquals(VoiceReply.CANNOT, text)
@@ -105,14 +105,14 @@ class PhoneAiTest {
 
     @Test fun `못 해 주는 일을 해 주겠다는 문장은 뺀다`() {
         assertEquals("힘드셨겠네요.", PhoneAiText.tidy("힘드셨겠네요. 따뜻한 차를 준비해 드릴까요?"))
-        assertNull(PhoneAiText.tidy("영화를 찾아 드릴까요?"))
+        assertNull(PhoneAiText.tidy("영화를 찾아 드릴까요?")); assertNull(PhoneAiText.tidy("약 9조 1000만 1000만 1000만 1000만"))
         assertEquals("방법을 알려 드릴까요?", PhoneAiText.tidy("방법을 알려 드릴까요?"))
         assertFalse(PhoneAiText.claims("도움이 되도록 노력하겠습니다."))
     }
 
     @Test fun `남의 이야기는 명령으로 옮겨도 묻지 않는다`() {
-        for (x in listOf("그 유튜버 요즘 영상 안 올리더라", "전체화면으로 하면 렉이 덜 걸려?", "소리 크게 트는 사람 싫어")) assertEquals(PhoneAiOrder.Not.TALK, PhoneAiOrder.plan("전체 화면", x, ctx), x)
-        for (x in listOf("엄마가 소리 줄이래", "화면 좀 꽉 채워 줘", "형이 준 노래 틀어 줘")) assertTrue(PhoneAiOrder.plan("전체 화면", x, ctx) is PhoneAiOrder.Offer, x)
+        for (x in listOf("글씨가 못생겨서 선생님이 못 읽겠대", "처음으로 내 코드 올려 봤어", "그 유튜버 요즘 영상 안 올리더라", "전체화면으로 하면 렉이 덜 걸려?", "소리 크게 트는 사람 싫어")) assertEquals(PhoneAiOrder.Not.TALK, PhoneAiOrder.plan("전체 화면", x, ctx), x)
+        for (x in listOf("옆방에서 시끄럽대", "엄마가 소리 줄이래", "화면 좀 꽉 채워 줘", "형이 준 노래 틀어 줘")) assertTrue(PhoneAiOrder.plan("전체 화면", x, ctx) is PhoneAiOrder.Offer, x)
     }
 
     @Test fun `늦으면 규칙이 답하고 새 물음이 옛 물음을 그만두게 한다`() {
@@ -139,10 +139,10 @@ class PhoneAiTest {
 
     @Test fun `나눈 말은 최근 몇 마디만 메모리에 둔다`() {
         for (i in 1..5) { ai.answers += "답 $i."; say("말 $i") }
-        assertEquals(listOf("말 2", "답 2.", "말 3", "답 3.", "말 4", "답 4.", "말 5"), ai.asked.last().second)
+        assertEquals(listOf("말 2", "답 2.", "말 3", "답 3.", "말 4", "답 4.", "말 5"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
         rule = RuleAnswer(TalkReply("옛말."), "core", "다시", 1.0); say("다시 말해 줘"); assertEquals("답 5.", text)
-        rule = RuleAnswer(TalkReply("규칙의 답."), "words"); ai.answers += "답."; say("새 말", now = 1_000 + PhoneAiBrain.FORGET_MS + 1); assertEquals(listOf("새 말"), ai.asked.last().second)
-        brain.close(); ai.answers += "답."; say("또"); assertEquals(listOf("또"), ai.asked.last().second)
+        rule = RuleAnswer(TalkReply("규칙의 답."), "words"); ai.answers += "답."; say("새 말", now = 1_000 + PhoneAiBrain.FORGET_MS + 1); assertEquals(listOf("새 말"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
+        brain.close(); ai.answers += "답."; say("또"); assertEquals(listOf("또"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
     }
 
     @Test fun `이름을 안 부른 이야기는 짐작하지 않는다`() {

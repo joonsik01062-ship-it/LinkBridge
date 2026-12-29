@@ -25,6 +25,8 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
     fun known(order: Boolean): Boolean = first || reply != null && (matched == "know" && sure >= 0.9 || matched == "cant" && (topic !in LAPTOP || order))
     /** 짧은 말([text])에 미리 써 둔 답이 딱 맞았다: 폰 안의 작은 AI보다 낫다. 긴 말은 낱말 하나에 잘못 걸린 때가 많아 AI가 답한다(잰 것: tools/talk-ai). */
     fun fits(text: String): Boolean = reply != null && matched in WRITTEN && sure >= 0.85 && topic !in MAKER && text.count { it.isLetterOrDigit() } <= SHORT
+    /** 누가 만들었는지 물었다. 작은 AI는 이것을 자주 틀리게 말해서 사실대로 써 둔 말로 답한다. */
+    val maker: Boolean get() = topic in MAKER
     /** 짚어 되묻거나 두루뭉술하게 맞장구친 답이다: 기다리더라도 AI의 답이 낫다. */
     val weak: Boolean get() = reply == null || matched in WEAK
     /** "다시 말해 줘": 규칙은 제가 한 말만 안다. */
@@ -89,6 +91,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
             when {
                 my != no -> done(Answer.Say(r.reply))
                 r.again && last != null -> done(Answer.Say(TalkReply(last)))
+                r.maker && ai.ready() -> say(TalkReply(MADE_BY))
                 r.first || !may || !ai.ready() || order == null && (r.known(false) || r.fits(text)) -> say(r.reply)
                 order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, ::say)
                 else -> order(my, text, order, LONG_MS) { g, left ->
@@ -141,6 +144,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     }
 
     companion object {
+        const val MADE_BY = "LinkBridge 앱 안의 이지스입니다. 말을 만드는 부분은 구글이 공개한 Gemma 모델을 씁니다."
         const val FIRST_MS = 3_000L
         const val ALL_MS = 8_000L
         /** 규칙이 시원한 답을 못 할 때는 더 기다린다(그동안 화면에 생각하고 있다고 보인다). */

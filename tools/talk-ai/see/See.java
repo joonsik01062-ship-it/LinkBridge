@@ -124,6 +124,32 @@ public class See {
         System.out.println("SEE\t" + method + "\t" + s.name + "\t" + q.q + "\t" + q.want + "\t" + pick + "\t" + how + "\t" + raw + "\t" + ms);
     }
 
+    /** 앱이 하는 차례 그대로: 한꺼번에 이름 붙이기 → 하나면 크게 다시 → 하나도 없으면 헷갈릴 만한 것만 크게. */
+    static void app(Screen s) throws Exception {
+        var look = app.linkbridge.core.VoiceLook.INSTANCE;
+        List<kotlin.Pair<Integer, Integer>> at = new ArrayList<>();
+        for (Item i : s.items) at.add(new kotlin.Pair<>((int) (i.r.getCenterX() * 100 / s.img.getWidth()), (int) (i.r.getCenterY() * 100 / s.img.getHeight())));
+        var pic = new app.linkbridge.core.VoiceLook.Pic("x", at, Set.of(), 5, 64, new byte[0]);
+        long t0 = System.currentTimeMillis();
+        String raw = ask(LIST, png(grid(s.img, s.items)), "List every icon.", 300);
+        long list = System.currentTimeMillis() - t0;
+        System.out.println("LIST\t" + s.name + "\t" + String.join(",", s.items.stream().map(Item::id).toList()) + "\t" + raw + "\t" + list);
+        var names = look.names(raw, s.items.size());
+        for (Q q : s.qs) {
+            t0 = System.currentTimeMillis();
+            var want = look.said("이지스 " + q.q);
+            if (want == null) { mark("A", s, q, "-", "말을 모름", list); continue; }
+            var pick = look.pick(want, pic, names);
+            List<Integer> see = new ArrayList<>(), hit = new ArrayList<>();
+            if (pick instanceof app.linkbridge.core.VoiceLook.Pick.Check c) see.add(c.getNo());
+            else if (((app.linkbridge.core.VoiceLook.Pick.Ask) pick).getSome().isEmpty()) see.addAll(look.more(want, pic, names));
+            StringBuilder said = new StringBuilder();
+            for (int no : see) { String n = ask(NAME, png(crop(s.img, s.items.get(no - 1).r, 256)), "Icon name?"); said.append(no).append('=').append(n).append(' '); if (look.sure(want, pic, no, n) != null) hit.add(no); }
+            // 지우기·보내기·사기 단추는 앱이 누르지 않고 "N번 맞나요"로 묻는다: 번호가 맞으면 맞은 것으로 센다.
+            mark("A", s, q, hit.size() == 1 ? s.items.get(hit.get(0) - 1).id : "-", said.toString(), list + System.currentTimeMillis() - t0);
+        }
+    }
+
     public static void main(String[] a) throws Exception {
         String dir = a[1], part = a[2], methods = a[3];
         int budget = Integer.parseInt(a[4]);
@@ -154,6 +180,7 @@ public class See {
                 String r = ask(LIST, png(grid(sc.img, sc.items)), "List every icon.", 300);
                 System.out.println("LIST\t" + sc.name + "\t" + String.join(",", sc.items.stream().map(Item::id).toList()) + "\t" + r + "\t" + (System.currentTimeMillis() - t0));
             }
+            if (methods.contains("A")) app(sc);
             for (Q q : sc.qs) {
                 List<Item> c = sc.items.stream().filter(i -> in(i.r, q.where, sc.img.getWidth(), sc.img.getHeight())).toList();
                 if (methods.contains("G")) {

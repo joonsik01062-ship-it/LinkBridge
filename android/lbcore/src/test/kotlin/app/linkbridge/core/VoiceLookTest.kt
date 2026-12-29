@@ -47,6 +47,13 @@ class VoiceLookTest {
         assertEquals(false, VoiceLook.sure(want("휴지통")!!, pic(3), 2, "Trash can"))
     }
 
+    @Test fun looksCloserOnlyAtMixedUpOnes() {
+        val full = want("전체 화면")!!
+        assertEquals(listOf(2, 3), VoiceLook.more(full, pic(4), mapOf(1 to "Heart icon", 2 to "Refresh icon", 3 to "Blue thing", 4 to "Star")))
+        assertEquals(listOf(3), VoiceLook.more(want("별")!!, pic(3), mapOf(1 to "Heart icon", 2 to "Refresh icon", 3 to "Blue thing")))
+        assertEquals(emptyList<Int>(), VoiceLook.more(full, pic(6), (1..6).associateWith { "Blue thing" })) // 모르는 것투성이면 묻는다
+    }
+
     @Test fun picturesAreReadStrictly() {
         val ok = """{"id":"v1","at":[[10,20]],"w":[],"cols":5,"cell":64,"jpg":"AQID"}"""
         assertEquals(1, VoiceLook.parsePic(ok.toByteArray())!!.n)

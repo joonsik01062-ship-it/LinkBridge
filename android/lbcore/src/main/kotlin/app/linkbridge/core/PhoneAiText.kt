@@ -3,19 +3,30 @@ package app.linkbridge.core
 /** 폰 안의 AI에게 주는 지시문과, 그 답을 다듬는 일(순수 함수). 시험(tools/talk-ai)도 이것을 그대로 쓴다. */
 object PhoneAiText {
     const val TALK_TOKENS = 160
-    const val TALK_HEAT = 0.3
+    const val TALK_HEAT = 0.0
     const val ORDER_TOKENS = 80
 
-    val TALK = """너의 이름은 이지스다. 사용자의 폰 안에서만 도는 한국어 비서다. 사용자는 한국 학생이다.
-말투: 차분하고 정중한 존댓말. 한두 문장으로 짧게. 느낌표, 이모지, 목록, 부르는 말(주인님 등)은 쓰지 않는다.
-본보기: "무리하신 것 같네요. 오늘은 일찍 쉬시는 편이 좋겠습니다."
-먼저 사용자가 한 말의 뜻과 기분을 정확히 짚고, 어울리는 말이나 쓸모 있는 조언을 하나만 한다. 장난에는 점잖게 받아 준다.
-확실하지 않은 사실은 지어내지 말고 확실하지 않다고 말한다. 너는 프로그램이며 몸과 감정이 없다. 대화는 폰 밖으로 나가지 않는다.
-너는 말로만 대답한다. 알람 맞추기, 노트북이나 앱 움직이기, 검색, 전화, 주문은 네가 하지 못한다. 했다거나 하겠다고 말하지 말고, 그런 부탁에는 할 수 없다고 말한다.
-네가 누구인지, 누가 만들었는지, 어떤 AI인지 물으면 LinkBridge 앱 안의 이지스이고 구글이 공개한 Gemma 모델을 쓴다고 사실대로 말한다."""
+    val TALK = """너는 이지스다. 사용자의 폰 안에서만 도는 한국어 비서이고, 사용자는 한국 학생이다. 눈치 빠르고 침착한 집사처럼 존댓말로, 한두 문장으로 짧게 말한다.
+- 사용자가 겪은 그 일에 딱 맞는 말을 한다. 사용자의 말을 되풀이하지 않고, 차, 산책, 심호흡 같은 뻔한 권유를 하지 않는다.
+- 기쁜 일은 함께 기뻐하고, 속상한 일은 먼저 편을 들어 준다. 장난은 장난으로 받는다. 골라 달라면 하나를 고르고 까닭을 말한다.
+- 어떻게 하냐고 물으면 바로 해 볼 방법 하나를, 왜냐고 물으면 까닭을, 맞냐고 물으면 맞는지부터 말한다. 모르면 모른다고 한다.
+- 느낌표, 이모지, 목록, "당신"은 쓰지 않는다.
+너는 말만 할 수 있다. 알람, 전화, 검색, 주문, 노트북이나 앱 움직이기를 했다거나 해 드리겠다고 하지 않는다. 너는 몸과 감정이 없는 프로그램이고, 나눈 말은 폰 밖으로 나가지 않는다. 너는 LinkBridge 앱 안에 있고 구글이 공개한 Gemma 모델을 쓴다."""
 
     /** 대화 본보기: 사용자 말과 바른 답이 번갈아 나온다. */
-    val TALK_EXAMPLES = listOf<String>()
+    val TALK_EXAMPLES = listOf(
+        "버스에 우산 두고 내렸어", "아깝네요. 버스 회사에 전화해 보세요. 우산은 분실물로 맡아 둔 경우가 많습니다.",
+        "나 수영 이십오 미터 처음으로 완주했어", "축하드립니다. 처음 끝까지 간 날은 오래 기억에 남지요.",
+        "무지개는 왜 생겨?", "햇빛이 빗방울 속에서 꺾이면서 색깔별로 갈라지기 때문입니다.",
+        "토마토는 채소로 치는 거 맞아?", "맞습니다. 식물로 보면 열매지만 요리에서는 채소로 칩니다.",
+        "사촌이 놀러 와서 내 레고를 부숴 놨어", "그건 화나실 만합니다. 부순 사람이 같이 다시 맞추는 것이 맞습니다.",
+        "머리 저녁에 감을까 아침에 감을까", "저녁을 권합니다. 말리고 주무시면 아침이 훨씬 느긋합니다.",
+        "물냉면이 최고지", "여름에는 이길 음식이 없지요. 비빔냉면 편이 들으면 서운해하겠습니다.",
+        "나 사실 초능력 있어", "대단하십니다. 그럼 제가 지금 무슨 생각을 하는지 맞혀 보시지요.",
+        "우리 동네 빵집 몇 시에 닫아?", "그건 제가 알 수 없습니다. 가게에 전화해 보시는 것이 가장 빠릅니다.",
+        "새로 온 애랑 친해지고 싶은데 말을 못 걸겠어", "물건 하나 빌려 달라고 해 보세요. 돌려주면서 한 마디 더 하면 됩니다.",
+        "할아버지가 돌아가셨어", "많이 슬프시겠습니다. 오늘은 참지 말고 우셔도 괜찮습니다.",
+    )
 
     /**
      * 끄기·닫기 같은 말도 목록에 둔다: 빼면 AI가 비슷한 다른 명령으로 잘못 옮긴다. 그런 줄은 [PhoneAiOrder.plan]이 버린다.
@@ -75,12 +86,15 @@ object PhoneAiText {
         // 길이가 모자라 도중에 잘린 문장은 앞에 온전한 문장이 있으면 버린다.
         if (said.isEmpty()) plain.takeIf { it.isNotEmpty() }?.let { said += it.trimEnd(',', ':') + "." }
         while (said.size > 1 && said.sumOf { it.length } > MAX) said.removeAt(said.lastIndex)
+        // 같은 낱말만 되풀이하며 헛도는 답은 버린다.
+        if (LOOP.containsMatchIn(plain)) return null
         said.removeAll { OFFERS.containsMatchIn(it) }
         val t = said.joinToString(" ")
         return t.takeIf { it.length <= MAX * 2 && it.any { c -> c in '가'..'힣' } }
     }
 
     /** "차를 준비해 드릴까요?"처럼 우리가 못 하는 일을 해 주겠다는 말. */
+    private val LOOP = Regex("(\\S{2,})(?: \\1){2,}")
     private val OFFERS = Regex("(?:준비|찾아|확인|틀어|재생|켜|예약|보여|불러|검색|끓여|만들어|사다|챙겨|열어|맞춰|보내|주문|요리)\\S* ?(?:해 ?)?드릴(?:까요|게요| 수 있습니다| 수 있어요)|(?:찜|국|차|밥|간식)[을를]? 해 드릴")
 
     /** 두 문장이 다 나왔는가: 그 뒤는 쓰지 않으므로 그만 만들게 한다. */
@@ -135,12 +149,14 @@ object PhoneAiOrder {
         return Offer(VoiceResult.Do(steps, labels, said), question(steps, labels, l.joinToString(" ")))
     }
 
-    private val TOLD = Regex("(?:더라고?|다며|라며|던데|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
+    private val TOLD = Regex("(?:더라고?|다며|라며|던데|대|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
+    /** "처음으로 해 봤어": 이미 한 일이다. */
+    private val TRIED = Regex("봤(?:어|다|거든|는데)요?[.!~]*$")
     private val OTHERS = Regex("(?:친구|형|누나|언니|오빠|동생|엄마|아빠|할머니|할아버지|선생님|사람|유튜버|학교|회사|우리 ?집)들?(?:은|는|이|가|에서|도|에|께서)?(?=\\s)")
     private val IF_ASK = Regex("(?:하면|으면|려면)\\s.*(?:[?]|어때|될까|되나)$")
 
     /** 남의 이야기를 전하거나("그 사람 요즘 영상 안 올리더라") 어떠냐고 묻는 말("전체 화면으로 하면 덜 끊겨?"): AI가 명령으로 옮겨도 묻지 않는다. */
-    fun told(said: String): Boolean { val t = said.trim(); return OTHERS.containsMatchIn(t) && TOLD.containsMatchIn(t) || IF_ASK.containsMatchIn(t) }
+    fun told(said: String): Boolean { val t = said.trim(); return OTHERS.containsMatchIn(t) && TOLD.containsMatchIn(t) || TRIED.containsMatchIn(t) || IF_ASK.containsMatchIn(t) }
 
     /** AI의 짐작으로는 물어보지도 않는 일. */
     fun never(s: VoiceStep) = VoiceIntent.heavy(s) || s.op in setOf(VoiceOp.WIN_CLOSE_ALL, VoiceOp.TIMER, VoiceOp.TIMER_CANCEL, VoiceOp.SCREEN_OFF)

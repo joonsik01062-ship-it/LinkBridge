@@ -572,20 +572,27 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val eye = sight ?: return
         fun mine() = looking === l
         set(ui.copy(note = VoiceLook.LOOKING, news = ui.news + 1))
+        fun end(no: Int, sure: Boolean?) {
+            when (sure) {
+                true -> {
+                    looking = null
+                    act(listen.tapped(context(), now()) { VoiceResult.Do(listOf(VoiceStep(VoiceOp.MARK, n = no)), listOf(VoiceIntent.label(VoiceStep(VoiceOp.MARK, n = no))), l.want.said) })
+                }
+                false -> tellNumbers(VoiceLook.weighty(no))
+                null -> tellNumbers(VoiceLook.asking(emptyList()))
+            }
+        }
+        // 한눈에 안 보이면 헷갈릴 만한 것만 하나씩 크게 본다. 꼭 하나만 맞아야 누른다.
+        fun closer(left: List<Int>, hit: List<Pair<Int, Boolean>>) {
+            val no = left.firstOrNull() ?: return if (hit.size == 1) end(hit[0].first, hit[0].second) else tellNumbers(VoiceLook.asking(hit.map { it.first }))
+            eye.again(p, no) { a -> if (mine()) closer(left.drop(1), hit + listOfNotNull(VoiceLook.sure(l.want, p, no, a.orEmpty())?.let { no to it })) }
+        }
         eye.list(p) { raw ->
             if (!mine()) return@list
-            val pick = VoiceLook.pick(l.want, p, VoiceLook.names(raw.orEmpty(), p.n))
-            if (pick !is VoiceLook.Pick.Check) { tellNumbers(VoiceLook.asking((pick as VoiceLook.Pick.Ask).some)); return@list }
-            eye.again(p, pick.no) { a ->
-                if (!mine()) return@again
-                when (VoiceLook.sure(l.want, p, pick.no, a.orEmpty())) {
-                    true -> {
-                        looking = null
-                        act(listen.tapped(context(), now()) { VoiceResult.Do(listOf(VoiceStep(VoiceOp.MARK, n = pick.no)), listOf(VoiceIntent.label(VoiceStep(VoiceOp.MARK, n = pick.no))), l.want.said) })
-                    }
-                    false -> tellNumbers(VoiceLook.weighty(pick.no))
-                    null -> tellNumbers(VoiceLook.asking(emptyList()))
-                }
+            val names = VoiceLook.names(raw.orEmpty(), p.n)
+            when (val pick = VoiceLook.pick(l.want, p, names)) {
+                is VoiceLook.Pick.Check -> eye.again(p, pick.no) { a -> if (mine()) end(pick.no, VoiceLook.sure(l.want, p, pick.no, a.orEmpty())) }
+                is VoiceLook.Pick.Ask -> if (pick.some.isEmpty() && names.isNotEmpty()) closer(VoiceLook.more(l.want, p, names), emptyList()) else tellNumbers(VoiceLook.asking(pick.some))
             }
         }
     }

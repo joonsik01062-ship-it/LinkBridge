@@ -21,6 +21,9 @@ object VoiceLook {
     /** [weighty]=지우기·보내기·사기처럼 보여 늘 되묻는다. */
     class Kind(val words: List<String>, val names: List<String>, val weighty: Boolean = false)
 
+    /** 작은 그림에서 다른 이름으로 자주 불리는 것: 말한 모양이 하나도 안 보이면 이렇게 불린 단추만 크게 다시 본다. */
+    private val MIXED = mapOf("fullscreen" to listOf("refresh", "square", "frame", "corners"), "funnel" to listOf("triangle", "cone"), "play" to listOf("triangle"), "minus" to listOf("line", "bar"), "ellipsis" to listOf("dots"))
+
     private fun k(words: String, names: String, weighty: Boolean = false) = Kind(words.split(","), names.split(","), weighty)
 
     private val KINDS = listOf(
@@ -144,6 +147,18 @@ object VoiceLook {
         val hit = (1..pic.n).filter { pic.inside(it, want.where) && names[it]?.let { x -> matches(want.kind, x) } == true }
         return if (hit.size == 1) Pick.Check(hit[0]) else Pick.Ask(hit)
     }
+
+    /** 말한 모양이 하나도 안 보일 때 하나씩 크게 다시 볼 번호: 다른 이름으로 불렸을 만한 것과, 우리가 모르는 이름이 붙은 것. 많으면(그림이 없다는 뜻이다) 보지 않는다. */
+    fun more(want: Want, pic: Pic, names: Map<Int, String>): List<Int> {
+        val mixed = MIXED[want.kind.names[0]].orEmpty()
+        val l = (1..pic.n).filter { no ->
+            val x = names[no]?.lowercase()
+            pic.inside(no, want.where) && (x == null || mixed.any { it in x } || KINDS.none { matches(it, x) })
+        }
+        return if (l.size <= MAX_MORE) l else emptyList()
+    }
+
+    private const val MAX_MORE = 4
 
     /** 다시 물은 이름([again])까지 맞을 때: 눌러도 되면 true, 되물어야 하면 false, 맞지 않으면 null. */
     fun sure(want: Want, pic: Pic, no: Int, again: String): Boolean? = if (!matches(want.kind, again)) null else !(want.kind.weighty || no in pic.heavy)
