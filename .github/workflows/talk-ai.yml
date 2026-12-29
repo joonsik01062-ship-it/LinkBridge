@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ['ggml-org/gemma-4-E2B-it-GGUF', 'ggml-org/gemma-3n-E2B-it-GGUF', 'ggml-org/gemma-3-1b-it-GGUF', 'ggml-org/gemma-3-4b-it-GGUF', 'Qwen/Qwen3-1.7B-GGUF', 'unsloth/Qwen3.5-2B-GGUF']
+        model: ['ggml-org/gemma-4-E2B-it-GGUF:Q4_0', 'ggml-org/gemma-4-E2B-it-GGUF:Q8_0', 'ggml-org/gemma-4-E4B-it-GGUF']
     steps:
       - uses: actions/checkout@v4.2.2
       - name: llama.cpp 받기
@@ -26,10 +26,10 @@ jobs:
           mkdir ll; curl -sfL "$U" -o ll/a; cd ll; tar xzf a 2>/dev/null || unzip -q a; find . -name llama-server
       - name: 묻기
         run: |
-          curl -s "https://huggingface.co/api/models/${{ matrix.model }}?blobs=true" | python3 -c "import json,sys;d=json.load(sys.stdin);print('LIC',d.get('cardData',{}).get('license'),d.get('error'));[print('FILE',s['rfilename'],s.get('size')) for s in d.get('siblings',[]) if s['rfilename'].endswith('gguf')]"
           S=$(find "$PWD/ll" -name llama-server | head -1); export LD_LIBRARY_PATH=$(dirname "$S")
           "$S" -hf "${{ matrix.model }}" --no-mmproj -c 4096 --port 8080 --jinja > srv.log 2>&1 &
           for i in $(seq 1 240); do curl -sf http://127.0.0.1:8080/health >/dev/null && break; kill -0 $! 2>/dev/null || break; sleep 5; done
           curl -sf http://127.0.0.1:8080/health || { tail -30 srv.log; exit 1; }
-          python3 tools/talk-ai/ask.py
+          grep -iE 'model size|file type|ftype' srv.log | head -4 || true
+          python3 tools/talk-ai/ctl.py
           ps -o rss= -p $! | awk '{print "RSS_MB", $1/1024}'
