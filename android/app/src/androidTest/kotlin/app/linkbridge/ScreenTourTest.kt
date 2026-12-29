@@ -15,6 +15,7 @@ import app.linkbridge.core.TalkState
 import app.linkbridge.core.ToolDeck
 import app.linkbridge.link.HandlePrefs
 import app.linkbridge.ui.PhoneAi
+import app.linkbridge.ui.PhoneAiModel
 import app.linkbridge.ui.AppNav
 import app.linkbridge.ui.DialMenuView
 import app.linkbridge.ui.RingCatalog
@@ -109,6 +110,23 @@ class ScreenTourTest {
         settle(); shot("phone_ai_after")
         assertTrue(!PhoneAi.ui.busy, "폰 안의 AI 확인이 끝나지 않아요")
         assertOnScreen(PhoneAi.ui.title, "phone_ai_after")
+    }
+
+    /** 설정의 '폰 안의 AI'에서 받아서 쓰는 AI: 받기 전·받는 중·다 받은 뒤·꺼 둔 때의 모습. 실제로 받지는 않는다. */
+    @Test fun phoneAiGet() = main { s ->
+        s.go { AppNav.requestTab = NavTargets.SETTINGS }
+        fun scroll(n: android.view.accessibility.AccessibilityNodeInfo): Boolean = if (n.isScrollable) n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) else (0 until n.childCount).any { i -> n.getChild(i)?.let(::scroll) == true }
+        fun root() = inst.uiAutomation.rootInActiveWindow
+        for (i in 0 until 12) { if (root()?.let { hasText(it, "받기 2.5GB") } == true) break; root()?.let(::scroll); settle(700) }
+        assertOnScreen("받기 2.5GB", "phone_ai_get"); shot("phone_ai_get")
+        val was = PhoneAiModel.ui
+        for ((name, u, text) in listOf(
+            Triple("getting", PhoneAiModel.Ui(PhoneAiModel.Get.GETTING, 1_000_000_000), "받는 중이에요"),
+            Triple("paused", PhoneAiModel.Ui(PhoneAiModel.Get.PAUSED, 1_000_000_000, "인터넷이 끊겨서 멈췄어요. 이어받기를 눌러 주세요."), "이어받기"),
+            Triple("ready", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE), "다 받았어요"),
+            Triple("stopped", PhoneAiModel.Ui(PhoneAiModel.Get.READY, PhoneAiModel.SIZE, power = PhoneAiModel.Power.STOPPED), "다시 켜 보기"),
+        )) { inst.runOnMainSync { PhoneAiModel.showForTest(u) }; settle(); assertOnScreen(text, "phone_ai_$name"); shot("phone_ai_$name") }
+        inst.runOnMainSync { PhoneAiModel.showForTest(was) }
     }
 
     @Test fun zones() = main { s ->

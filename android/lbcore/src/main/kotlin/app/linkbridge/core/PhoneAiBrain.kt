@@ -1,0 +1,145 @@
+package app.linkbridge.core
+
+/** 폰 안의 AI. 모두 화면 스레드에서 부르고 돌려준다. */
+interface PhoneAiEngine {
+    /** 지금 물을 수 있는가(다 올라왔고, 뜨겁지 않고, 메모리가 넉넉하다). */
+    fun ready(): Boolean
+    /** [turns]=사용자와 AI가 번갈아 한 말, 마지막이 물을 말. [part]=지금까지 나온 글 전체, [end]=끝(안 되면 null). 새로 부르면 앞의 것은 그만둔다. */
+    fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit)
+    /** 하던 것을 그만둔다. 그 뒤에는 돌려주지 않는다. */
+    fun stop()
+}
+
+/** 규칙의 답과, 얼마나 분명한지 가를 것들. */
+class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: String = "", val sure: Double = 0.0) {
+    /** 무엇보다 먼저인 답: 위급·위험·알람·시각·날짜·계산·놀이. */
+    val first: Boolean get() = reply != null && (matched == "safety" || matched == "alarm" || reply.alarm != null || HELP.containsMatchIn(reply.text) ||
+        matched == "core" && sure >= 0.9 && topic !in VAGUE || matched == "rule" && sure >= 0.95 && topic in HELLO)
+    /** AI보다 믿을 만한 답: 정리해 둔 상식과, 못 하는 일을 못 한다고 하는 말(AI는 날씨를 지어낼 수 있다). */
+    fun known(order: Boolean): Boolean = first || reply != null && (matched == "know" && sure >= 0.9 || matched == "cant" && (topic !in LAPTOP || order))
+    /** "다시 말해 줘": 규칙은 제가 한 말만 안다. */
+    val again: Boolean get() = matched == "core" && topic == "다시"
+
+    companion object {
+        /** 위급할 때 거는 번호를 알려 주는 답. */
+        private val HELP = Regex("(?<!\\d)(?:119|112|109|1388|1366)(?!\\d)")
+        private val VAGUE = setOf("고르기", "다시")
+        private val HELLO = setOf("인사", "감사")
+        private val LAPTOP = setOf("기기", "소리", "검색", "메모")
+
+        fun of(raw: String, reply: TalkReply?): RuleAnswer = runCatching {
+            val o = Json.parseObject(raw.toByteArray())
+            RuleAnswer(reply, (o["matched"] as? Json.Str)?.v.orEmpty(), (o["topic"] as? Json.Str)?.v.orEmpty(), (o["confidence"] as? Json.Num)?.text?.toDoubleOrNull() ?: 0.0)
+        }.getOrElse { RuleAnswer(reply) }
+    }
+}
+
+/** 규칙으로 답하는 머리. */
+interface RuleTalk { fun ask(text: String, now: Long, state: TalkState, done: (RuleAnswer) -> Unit) }
+
+/**
+ * 규칙과 폰 안의 AI를 잇는 머리. 규칙이 분명히 알면 규칙이, 아니면 AI가 답한다. AI가 없거나 늦거나 틀어지면 규칙의 답을 그대로 쓴다.
+ * 나눈 말은 [KEEP]번까지 메모리에만 두고 [close]하면 지운다. 여기서 노트북을 움직이지 않는다: 짐작한 일은 [PhoneAiOrder.Offer]로 돌려주기만 한다.
+ */
+class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, private val later: (Long, () -> Unit) -> Unit) : TalkBrain {
+    sealed class Answer {
+        class Say(val reply: TalkReply?) : Answer()
+        class Ask(val offer: PhoneAiOrder.Offer) : Answer()
+    }
+
+    private var no = 0
+    private val past = ArrayDeque<Pair<String, String>>()
+    private var pastAt = 0L
+    /** 마지막 대답이 AI의 말이면 그 말("다시 말해 줘"에 쓴다). 규칙은 제가 한 말만 안다. */
+    private var mine: String? = null
+
+    fun ready() = ai.ready()
+
+    fun close() { no++; ai.stop(); past.clear(); mine = null }
+
+    override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = answer(text, now, state, null, true) { done((it as? Answer.Say)?.reply) }
+
+    /** [order]=노트북에 시키려던 말 같으면 그때의 창들. 규칙이 분명히 모르면 먼저 무엇을 시킨 것인지 짐작한다. [called]=이름을 불렀다: 부르지 않고 이어 한 말에는 규칙만 답한다. */
+    fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, called: Boolean, done: (Answer) -> Unit) {
+        val my = ++no
+        ai.stop()
+        if (now - pastAt !in 0..FORGET_MS) { past.clear(); mine = null }
+        fun say(r: TalkReply?, byAi: Boolean = false) {
+            if (my == no && r != null && r.text.isNotBlank() && r.alarm == null) { past.addLast(text to r.text); while (past.size > KEEP) past.removeFirst(); pastAt = now }
+            if (my == no) mine = r?.text.takeIf { byAi }
+            done(Answer.Say(r))
+        }
+        rule.ask(text, now, state) { r ->
+            val last = mine
+            when {
+                my != no -> done(Answer.Say(r.reply))
+                r.again && last != null -> done(Answer.Say(TalkReply(last)))
+                r.first || !called || !ai.ready() || order == null && r.known(false) -> say(r.reply)
+                order == null -> talk(my, text, r, ALL_MS, ::say)
+                else -> order(my, text, order, ALL_MS) { g, left ->
+                    when {
+                        g is PhoneAiOrder.Offer -> done(Answer.Ask(g))
+                        r.known(true) -> say(r.reply)
+                        g == PhoneAiOrder.Not.CANNOT -> say(TalkReply(VoiceReply.CANNOT))
+                        g == PhoneAiOrder.Not.TALK && ai.ready() -> talk(my, text, r, left, ::say)
+                        else -> say(r.reply)
+                    }
+                }
+            }
+        }
+    }
+
+    /** 이름 없이 시킨 듯한 말([order]가 참일 때만 부른다)을 짐작한다. 물어볼 것이 없으면 null. */
+    fun guess(text: String, ctx: VoiceContext, done: (PhoneAiOrder.Offer?) -> Unit) {
+        val my = ++no
+        if (!ai.ready()) { done(null); return }
+        order(my, text, ctx, ALL_MS) { g, _ -> done(g as? PhoneAiOrder.Offer) }
+    }
+
+    private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
+        ask(my, PhoneAiText.TALK, past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
+            val t = raw?.let(PhoneAiText::tidy)
+            when {
+                t == null -> say(r.reply, false)
+                // 하지 않은 일을 했다고 하는 답은 들려주지 않는다.
+                PhoneAiText.claims(t) -> say(if (r.matched == "rule" || r.matched == "words" || r.matched == "everyday") r.reply else TalkReply(VoiceReply.CANNOT_DO), false)
+                else -> say(TalkReply(t), true)
+            }
+        }
+
+    private fun order(my: Int, text: String, ctx: VoiceContext, left: Long, done: (Any, Long) -> Unit) =
+        ask(my, PhoneAiText.ORDER, PhoneAiText.ORDER_EXAMPLES + text, PhoneAiText.ORDER_TOKENS, 0.0, left, { false }) { raw, rest -> done(if (raw == null) PhoneAiOrder.Not.UNCLEAR else PhoneAiOrder.plan(raw, text, ctx), rest) }
+
+    /** 첫 글자는 [FIRST_MS], 모두는 [left] 안에 와야 한다. 두 번 묻는 동안에도 모두 합쳐 [ALL_MS]를 넘지 않게 남은 시간을 돌려준다. */
+    private fun ask(my: Int, system: String, turns: List<String>, tokens: Int, heat: Double, left: Long, enough: (String) -> Boolean, done: (String?, Long) -> Unit) {
+        var over = false
+        var first = false
+        var rest = left
+        fun end(t: String?) { if (!over) { over = true; done(t, rest) } }
+        fun quit() { if (!over) { if (my == no) ai.stop(); end(null) } }
+        // 남은 시간은 반 초씩 센다: 시계를 따로 받지 않아도 된다.
+        fun count() { later(STEP_MS) { if (!over) { rest -= STEP_MS; if (my != no || rest <= 0 || !first && left - rest >= FIRST_MS) quit() else count() } } }
+        count()
+        ai.ask(system, turns, tokens, heat, { t -> if (!over) { if (t.isNotBlank()) first = true; if (enough(t)) { ai.stop(); end(t) } } }, ::end)
+    }
+
+    companion object {
+        const val FIRST_MS = 3_000L
+        const val ALL_MS = 8_000L
+        private const val STEP_MS = 500L
+        /** 기억하는 주고받은 말의 수와, 이만큼 조용하면 잊는 시간. */
+        const val KEEP = 3
+        const val FORGET_MS = 120_000L
+
+        /** 시킨 말처럼 들리는 꼴과, 노트북에서만 할 이야기에 나오는 낱말. */
+        private val LIKE = Regex("(?:줘요?|주세요|줄래요?|봐요?|켜|꺼|열어|닫아|틀어|내려|올려|키워|줄여|낮춰|높여|넘겨|눌러|보여|바꿔|돌려|돌려놔|멈춰|하자|가자|좀)[.!?~]*$|" +
+            "화면|글씨|글자|소리|볼륨|음량|밝기|눈부[시셔신]|영상|광고|자막|페이지|노트북|컴퓨터|마우스|브라우저|크롬|유튜브|(?:^|\\s)(?:새 ?)?[탭창](?:$|[\\s을를이은도])|안 ?들[려리린]|안 ?보[여이인]")
+
+        /** AI에게 무엇을 시킨 것인지 물을 만한 말인가. 이름을 부르지 않은 이야기([VoiceResult.Ignore])는 절대 묻지 않는다. */
+        fun order(h: VoiceRoute.Heard): Boolean = h.alarm == null && !h.onlyName && when (val r = h.result) {
+            is VoiceResult.Unknown -> r.say == null
+            is VoiceResult.Ignore -> h.called && h.talk != null && LIKE.containsMatchIn(h.talk)
+            else -> false
+        }
+    }
+}

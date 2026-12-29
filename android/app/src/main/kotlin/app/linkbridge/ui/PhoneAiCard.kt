@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -118,7 +119,10 @@ internal fun PhoneAiCard() {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("폰 안의 AI", style = MaterialTheme.typography.titleMedium)
-            Text("이 폰에 들어 있는 AI를 쓸 수 있는지 알아봐요. 아직 말로 조작에는 쓰지 않아요.", style = MaterialTheme.typography.bodySmall)
+            PhoneAiModelPart()
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            Text("원래 들어 있는 AI", style = MaterialTheme.typography.titleSmall)
+            Text("이 폰에 들어 있는 AI를 쓸 수 있는지 알아봐요. 이 AI는 말로 조작에 쓰지 않아요.", style = MaterialTheme.typography.bodySmall)
             Text(u.title, style = MaterialTheme.typography.bodyLarge)
             if (u.detail.isNotEmpty()) Text(u.detail, style = MaterialTheme.typography.bodySmall)
             if (u.answer.isNotEmpty()) {

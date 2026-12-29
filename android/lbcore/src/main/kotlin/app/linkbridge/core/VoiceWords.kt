@@ -194,6 +194,8 @@ internal object VoiceWords {
         val hit = names.entries.filter { it.key.length == k.length && near(it.key, k) }.map { it.value.name }.distinct()
         return hit.singleOrNull()?.let { known(it) }
     }
+    /** 두 글자 이름과 가운뎃소리 하나만 다른 아는 이름("크룸"과 크롬). 짧아서 믿고 열지는 못하고 물을 때만 쓴다. */
+    fun twin(x: String): Known? = names.entries.firstOrNull { it.key.length == 2 && near(it.key, x) && x.indices.all { i -> (it.key[i] - '가') / 588 == (x[i] - '가') / 588 && (it.key[i] - '가') % 28 == (x[i] - '가') % 28 } }?.value
     fun near(a: String, b: String): Boolean {
         if (a.length != b.length) return false
         var n = 0

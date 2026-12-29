@@ -18,7 +18,7 @@ jobs:
         if: steps.chk.outputs.has == 'true'
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
           cache: gradle
       # PeerInteropTest·PairInteropTest·LinkInteropTest(폰 쪽 TLS·페어링 <-> 노트북 rustls 상호운용)가 건너뛰어지지 않도록 peer_cli·pair_cli·link_cli를 먼저 만든다
       - name: Rust 툴체인

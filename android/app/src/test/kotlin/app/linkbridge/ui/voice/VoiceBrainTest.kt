@@ -347,4 +347,42 @@ class VoiceBrainTest {
         for (c in listOf(1, 2, 3, 4, 5, 8, 10, 11, 12, 13)) assertEquals(VoiceListen.Fail.TROUBLE, earFail(c, true))
         assertTrue(earNever(12) && earNever(13) && !earNever(5))
     }
+
+    // ── 폰 안의 AI ──
+
+    private val aiAnswers = ArrayDeque<String>(); private var aiAsked = 0; private var aiEnd: ((String?) -> Unit)? = null; private var aiSlow = false
+    private fun withAi(): VoiceBrain {
+        val ai = object : app.linkbridge.core.PhoneAiEngine {
+            override fun ready() = true
+            override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) { aiAsked++; if (aiSlow) aiEnd = end else end(aiAnswers.removeFirstOrNull()) }
+            override fun stop() {}
+        }
+        val rule = object : app.linkbridge.core.RuleTalk { override fun ask(text: String, now: Long, state: TalkState, done: (app.linkbridge.core.RuleAnswer) -> Unit) = done(app.linkbridge.core.RuleAnswer(TalkReply("규칙의 답."), "words")) }
+        return VoiceBrain(ear, pc, { now }, mouth = mouth).also { it.talk = app.linkbridge.core.PhoneAiBrain(rule, ai) { _, _ -> }; it.turnOn() }
+    }
+    private fun VoiceBrain.ok() = state(State(pc.runs.last().first, 0, St.DONE))
+    private fun VoiceBrain.offer() { aiAnswers += "밝기 낮춰 줘"; ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); assertEquals("밝기를 줄일까요?", ui.reply); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips); assertTrue(pc.runs.isEmpty(), "묻기 전에는 하지 않는다"); mouth.end() }
+
+    @Test fun `AI가 짐작한 일은 묻고 응일 때만 한다`() {
+        val v = withAi(); v.offer(); ear.hear("응"); assertEquals(VoiceOp.BRIGHT, pc.runs.single().second.single().op); assertTrue(v.ui.tips.isEmpty()); assertEquals("네.", v.ui.reply)
+        mouth.end(); v.ok(); ear.hear("응"); assertEquals(1, pc.runs.size, "한 번만 한다")
+    }
+
+    @Test fun `아니라고 하거나 다른 말을 하거나 시간이 지나면 하지 않는다`() {
+        val v = withAi(); v.offer(); ear.hear("아니"); assertEquals(VoiceBrain.NOT_DONE, v.ui.reply); mouth.end(); ear.hear("응"); assertTrue(pc.runs.isEmpty())
+        v.offer(); ear.hear("소리 줄여"); assertEquals(VoiceOp.VOL, pc.runs.single().second.single().op); mouth.end(); v.ok(); ear.hear("응"); assertEquals(1, pc.runs.size); pc.runs.clear()
+        v.offer(); now += VoiceBrain.OFFER_MS + 1; ear.hear("응"); assertTrue(pc.runs.isEmpty())
+        v.offer(); now += VoiceBrain.OFFER_MS + 1; v.tick(); assertTrue(v.ui.tips.isEmpty()); assertEquals("", v.ui.reply); assertEquals(VoiceBrain.OFFER_OVER, v.ui.note); ear.hear("응"); assertTrue(pc.runs.isEmpty())
+        v.offer(); v.turnOff(); v.turnOn(); ear.hear("응"); assertTrue(pc.runs.isEmpty(), "끄면 지운다")
+        v.offer(); v.said(listOf("아니")); assertTrue(pc.runs.isEmpty()); mouth.end(); v.offer(); v.said(listOf("응")); assertEquals(1, pc.runs.size, "눌러도 된다")
+    }
+
+    @Test fun `아는 말과 이름 없는 이야기에는 AI를 부르지 않고 늦은 답은 버린다`() {
+        val v = withAi(); ear.hear("소리 줄여"); mouth.end(); v.ok(); ear.hear("어제 유튜브 보다가 늦게 잤어"); assertEquals(0, aiAsked)
+        aiAnswers += "무리하신 것 같네요."; ear.hear("이지스 오늘 너무 힘들었어"); assertEquals("무리하신 것 같네요.", v.ui.reply); mouth.end()
+        ear.hear("맞아 좀 그랬어"); assertEquals(1, aiAsked); assertEquals("규칙의 답.", v.ui.reply); mouth.end()
+        aiSlow = true; ear.hear("이지스 오늘 너무 힘들었어"); now += 1_200; v.tick(); assertEquals(VoiceBrain.THINKING, v.ui.note)
+        ear.hear("소리 줄여"); val n = mouth.said.size; aiEnd!!("늦은 답입니다."); assertEquals(n, mouth.said.size); assertTrue("늦은" !in v.ui.reply)
+        mouth.end(); v.ok(); ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); ear.hear("소리 줄여"); aiEnd!!("밝기 낮춰 줘"); assertTrue(v.ui.tips.isEmpty())
+    }
 }

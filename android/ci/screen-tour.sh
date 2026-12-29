@@ -13,7 +13,7 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 
-TESTS="tabs zones rowsSend rowsFind rowsGuard rowsAuto rowsStudy rowsControl ring future holo touchpad viewer voice talk alarm cmd layout windows web cardsAudio cardsRemote cardsFuture"
+TESTS="tabs zones rowsSend rowsFind rowsGuard rowsAuto rowsStudy rowsControl ring future holo touchpad viewer voice talk phoneAiGet alarm cmd layout windows web cardsAudio cardsRemote cardsFuture"
 DEVSHOTS=/sdcard/Android/data/app.linkbridge/files/shots
 failed=""
 

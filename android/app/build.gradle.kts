@@ -95,6 +95,8 @@ abstract class CopyBrain : DefaultTask() {
 val copyBrain = tasks.register<CopyBrain>("copyBrain") { from.set(rootProject.file("../aegis/brain/aegis-brain.js")) }
 androidComponents { onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyBrain, CopyBrain::into) } }
 
+// 자바 컴파일러에만 보이는 부품.
+val forJava: Configuration = configurations.create("forJava") { isTransitive = false; isCanBeConsumed = false }
 dependencies {
     implementation(project(":lbcore"))
     // TLS 1.3 exporter(규격 4.4)용 번들 Conscrypt. lbcore는 컴파일에만 uber를 참조한다.
@@ -114,6 +116,13 @@ dependencies {
     implementation("com.google.mediapipe:tasks-vision:0.10.21")
     // 폰에 들어 있는 AI를 쓸 수 있는지 확인(설정 화면의 버튼을 눌렀을 때만 부른다)
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+    // 0.20.0부터는 자바 25로 만들어져 지금 빌드 도구(AGP 8.10)가 앱에 넣지 못한다. 0.19.1은 자바 21로 만들어져 빌드에 JDK 21이 필요하다.
+    val litertlm = "com.google.ai.edge.litertlm:litertlm-android:0.19.1"
+    // 받아서 쓰는 AI(Gemma 4 E2B)를 폰 안에서 돌리는 구글의 실행 도구(Apache-2.0). Kotlin 2.4로 만들어져 우리 컴파일러(2.1)가 읽지 못하므로
+    // Kotlin 쪽에는 보이지 않게 하고 자바 파일 하나(PhoneModel.java)에서만 부른다(아래 forJava).
+    // 앱에는 새 Kotlin 라이브러리(2.4)가 들어가지만 컴파일은 지금 것(2.1.21)으로 한다(아래 oldKotlin).
+    forJava(litertlm)
+    runtimeOnly(litertlm)
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
     implementation("androidx.compose.material3:material3")
@@ -129,3 +138,25 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation(kotlin("test"))
 }
+
+// litertlm 이 데려오는 새 Kotlin 라이브러리는 실행할 때만 쓴다. 새 라이브러리는 옛것으로 컴파일한 코드를 그대로 돌린다.
+val oldKotlin = arrayOf("org.jetbrains.kotlin:kotlin-stdlib:2.1.21") +
+    listOf("bom", "core", "core-jvm", "android", "guava").map { "org.jetbrains.kotlinx:kotlinx-coroutines-$it:1.7.3" }
+configurations.matching { it.name.endsWith("CompileClasspath") }.configureEach { resolutionStrategy.force(*oldKotlin) }
+val javaJars = forJava.incoming.artifactView { attributes.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "android-classes-jar") }.files
+tasks.withType<JavaCompile>().configureEach {
+    if (!name.matches(Regex("compile(Debug|Release)JavaWithJavac"))) return@configureEach
+    inputs.files(javaJars)
+    doFirst { classpath += javaJars }
+}
+
+/** litertlm 이 데려오는 라이선스 글을 앱 안(assets/licenses)에 넣는다. */
+abstract class CopyNotices @Inject constructor(private val zips: ArchiveOperations, private val files: FileSystemOperations) : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NONE) abstract val from: ConfigurableFileCollection
+    @get:OutputDirectory abstract val into: DirectoryProperty
+    @TaskAction fun copy() {
+        files.sync { from(this@CopyNotices.from.map { zips.zipTree(it) }) { include("LICENSE*", "THIRD_PARTY_NOTICE*") }; into(this@CopyNotices.into.dir("licenses/litertlm")); includeEmptyDirs = false }
+    }
+}
+val copyNotices = tasks.register<CopyNotices>("copyNotices") { from.from(forJava) }
+androidComponents { onVariants { it.sources.assets?.addGeneratedSourceDirectory(copyNotices, CopyNotices::into) } }

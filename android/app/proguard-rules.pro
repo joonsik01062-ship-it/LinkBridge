@@ -58,3 +58,7 @@
 -dontwarn com.google.mlkit.**
 -keep class androidx.camera.** { *; }
 -dontwarn androidx.camera.**
+
+# 폰 안의 AI 실행 도구(LiteRT-LM): 네이티브가 클래스·메서드를 이름으로 부른다. 릴리스 빌드에서는 아직 돌려 보지 못했다.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**

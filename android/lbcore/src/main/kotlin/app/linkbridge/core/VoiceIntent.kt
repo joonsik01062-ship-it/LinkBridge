@@ -74,6 +74,13 @@ object VoiceIntent {
      * 첫 후보가 "닫지 마"나 물음이면 뒤 후보는 보지 않는다. 첫 후보의 이름이 모르는 이름이고 뒤 후보가 같은 일에 아는 이름이면 뒤 것을 쓴다.
      */
     fun parse(alternatives: List<String>, ctx: VoiceContext = VoiceContext()): VoiceResult {
+        val r = strict(alternatives, ctx)
+        val first = alternatives.firstOrNull { it.isNotBlank() } ?: return r
+        return VoiceSense.sure(first, VoiceSense.read(first, r, ctx) ?: r)
+    }
+
+    /** 또박또박 시킨 말만. 사람 말투("눈부셔", "A 아니 B")는 [VoiceSense]가 이것으로 못 읽었을 때 본다. */
+    internal fun strict(alternatives: List<String>, ctx: VoiceContext): VoiceResult {
         val alts = alternatives.map { it.trim() }.filter { it.isNotEmpty() }
         val first = alts.firstOrNull() ?: return VoiceResult.Ignore("")
         var weak: VoiceResult.Do? = null

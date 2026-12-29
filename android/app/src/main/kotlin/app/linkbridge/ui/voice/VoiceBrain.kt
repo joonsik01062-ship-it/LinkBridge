@@ -1,7 +1,10 @@
 package app.linkbridge.ui.voice
 
+import app.linkbridge.core.PhoneAiBrain
+import app.linkbridge.core.PhoneAiOrder
 import app.linkbridge.core.PhoneAlarm
 import app.linkbridge.core.TalkBrain
+import app.linkbridge.core.TalkReply
 import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceAlarm
 import app.linkbridge.core.VoiceContext
@@ -127,6 +130,14 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 앱이 뒤에 있어 못 맞춘 알람. 단추를 누르면 맞춘다. */
     private var late: PhoneAlarm? = null
 
+    /** 폰 안의 AI가 짐작한 일을 물어 두었다. [offerUntil]까지 "응"이라고 할 때만 한다. */
+    private var offer: PhoneAiOrder.Offer? = null
+    private var offerUntil = NEVER
+    /** AI에게 물은 때(기다리는 중이 아니면 [NEVER]). */
+    private var thinking = NEVER
+    /** AI의 답이나 짐작을 기다린다. */
+    private var waits = false
+
     private val replies = VoiceReply()
     private val echo = VoiceEcho()
     /** 소리 낼 말들. 앞의 말이 끝나면 다음 것을 한다. */
@@ -148,7 +159,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     val on get() = listen.on
     /** [tick]이 필요한가. */
-    val alive get() = listen.on || listen.running != null || wantWindows || ui.speaking
+    val alive get() = listen.on || listen.running != null || wantWindows || ui.speaking || offer != null
 
     private var rowsId: String? = null
     private var hidden = false
@@ -283,6 +294,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun spoken() {
         echo.said(line, now())
         if (talkUntil > now()) talkUntil = now() + TALK_MS // 대답을 다 들은 때부터 센다
+        if (offer != null) offerUntil = now() + OFFER_MS
         set(ui.copy(speaking = false))
     }
 
@@ -311,6 +323,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         out.began(turn)
         fails = 0
         ui = ui.copy(partial = "", earTrouble = false)
+        if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
         val mine = echo.hears(alternatives.first(), now())
         var h: VoiceRoute.Heard? = null
@@ -320,11 +333,39 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
     }
 
+    /** 물어 둔 일에 한 대답이면 처리하고 true. 다른 말이면 물어 둔 것을 버리고 보통 말로 듣는다. */
+    private fun offered(text: String, no: (String) -> List<VoiceListen.Act>, yes: (VoiceResult.Do) -> List<VoiceListen.Act>): Boolean {
+        val o = offer ?: return false
+        val a = if (now() < offerUntil) PhoneAiOrder.answer(text) else null
+        if (a == null && echo.hears(text, now())) return false // 우리가 물은 말의 끝자락이다
+        dropOffer()
+        when (a) {
+            true -> act(yes(o.plan))
+            false -> batch { act(no(text)); show(NOT_DONE, text); say(NOT_DONE) }
+            null -> return false
+        }
+        return true
+    }
+
+    private fun dropOffer() { if (offer == null) return; offer = null; offerUntil = NEVER; ui = ui.copy(tips = emptyList(), reply = "") }
+
+    /** 짐작한 일을 할지 묻는다. 하지는 않는다. */
+    private fun ask(o: PhoneAiOrder.Offer, text: String) {
+        if (hidden || ui.partial.isNotEmpty() || laptop.problem() != null) return // 말하는 도중에는 끼어들지 않는다
+        offer = o; offerUntil = now() + OFFER_MS; alarmUntil = NEVER
+        batch { show(o.question, text); set(ui.copy(tips = OFFER_TIPS)); say(o.question) }
+    }
+
+    /** AI의 답을 다 기다렸다. */
+    private fun thought() { thinking = NEVER; if (ui.note == THINKING) set(ui.copy(note = "")) }
+
     private fun route(l: List<String>, c: VoiceContext) = VoiceRoute.route(l, c, now() < talkUntil, clock?.now(), now() < alarmUntil)
 
     /** 노트북에 보낸 다음: 이름을 불렀거나 대화 중이면 그 말에도 답한다. */
     private fun answer(h: VoiceRoute.Heard, text: String) {
         val did = h.result is VoiceResult.Do
+        // AI의 답을 기다리는 사이 다른 것을 시켰다: 늦게 온 답이나 물음이 끼어들지 않게 한다.
+        if (waits && (h.result !is VoiceResult.Ignore || h.called)) { asked++; thought(); waits = false }
         if (h.onlyName) { show(VoiceReply.CALLED, text); say(VoiceReply.CALLED); return }
         h.alarm?.let {
             alarm(it, text, h.result !is VoiceResult.Ignore)
@@ -333,26 +374,44 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
         val t = h.talk
         val b = talk
+        val ai = b as? PhoneAiBrain
+        val order = ai != null && laptop.problem() == null && ai.ready() && PhoneAiBrain.order(h)
         if (t != null && b != null) {
             val no = ++asked
             if (!did) listen.talked(text, now())
-            b.reply(t, now(), TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty(), now() < alarmUntil)) { r ->
-                if (no != asked) return@reply
-                r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), text, did) }; return@reply }
-                if (hidden) return@reply
+            val state = TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty(), now() < alarmUntil)
+            fun got(r: TalkReply?) {
+                if (no != asked) return
+                r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), text, did) }; return }
+                if (hidden) return
                 val known = r != null && r.known && r.text.isNotBlank()
                 if (known) talkUntil = now() + TALK_MS
                 else {
-                    if (did) return@reply
+                    if (did) return
                     // 이름 없이 받은 모르는 말에는 한 번만 답한다: 옆 사람 말에 끝없이 끼어들지 않게.
                     if (!h.called) talkUntil = NEVER
                     // 노트북에 시키려던 말 같으면 권하는 말을 그대로 둔다.
-                    if (h.result is VoiceResult.Unknown) { batch { say(VoiceReply.NOT_HEARD) }; return@reply }
+                    if (h.result is VoiceResult.Unknown) { batch { say(VoiceReply.NOT_HEARD) }; return }
                 }
                 if (r?.asks == true) alarmUntil = now() + ALARM_MS
                 val a = r?.text?.trim()?.ifEmpty { null } ?: VoiceReply.NO_ANSWER
                 batch { tell(a, text, did) }
             }
+            if (ai == null) b.reply(t, now(), state) { got(it) }
+            else {
+                waits = h.called && ai.ready()
+                if (waits) thinking = now()
+                ai.answer(t, now(), state, if (order) context() else null, h.called) { a ->
+                    if (no == asked) { thought(); waits = false }
+                    when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) ask(a.offer, text) }
+                }
+            }
+            return
+        }
+        if (order) { // 이름 없이 시킨 듯하지만 못 알아들은 말: 화면에는 못 알아들었다고 이미 보였다
+            val no = ++asked
+            waits = true
+            ai?.guess(text, context()) { o -> if (no == asked) { waits = false; if (o != null) ask(o, text) } }
             return
         }
         if (!h.called) return
@@ -413,6 +472,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (l.isEmpty()) return
         check()
         hush()
+        if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         var h: VoiceRoute.Heard? = null
         batch {
             act(listen.tapped(context(), now()) { c -> route(l, c).also { h = it }.result })
@@ -491,7 +551,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     /** 1초마다. */
-    fun tick() { if (ui.speaking && now() > lineEnds + 1_000) { mouth?.stop(); lineDone() }; check(); probe(); ask(); act(listen.tick(now())) }
+    fun tick() { if (ui.speaking && now() > lineEnds + 1_000) { mouth?.stop(); lineDone() }; waiting(); check(); probe(); ask(); act(listen.tick(now())) }
+
+    /** AI가 1초 넘게 걸리면 생각하는 중이라고 보이고, 물어 둔 일은 때가 지나면 버린다. */
+    private fun waiting() {
+        if (thinking != NEVER && now() - thinking >= 1_000 && listen.running == null) set(ui.copy(note = THINKING))
+        if (offer != null && !ui.speaking && now() >= offerUntil) { dropOffer(); set(ui.copy(note = OFFER_OVER, news = ui.news + 1)); onChange() }
+    }
 
     // ── 시키는 일 하기 ──
 
@@ -533,7 +599,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { asked++; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
+            is VoiceListen.Act.Off -> { asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -557,6 +623,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val TALK_MS = 10_000L
         /** 알람을 묻고 대답을 기다리는 시간. 이름을 안 부르면 [TALK_MS]까지만이다. */
         const val ALARM_MS = 60_000L
+        /** 짐작한 일을 묻고(말이 끝난 뒤부터) 대답을 기다리는 시간. */
+        const val OFFER_MS = 12_000L
+        val OFFER_TIPS = listOf("응", "아니")
+        const val NOT_DONE = "네, 하지 않겠습니다."
+        const val OFFER_OVER = "대답이 없어서 하지 않았어요."
+        const val THINKING = "생각하고 있어요."
         const val NO_VOICE = "폰에 한국어 목소리가 없어 글로만 대답합니다."
         private const val OFF_SAY = "노트북에서 말로 조작이 꺼져 있습니다."
         private const val BAD_SAY = "노트북 앱을 업데이트해 주세요."

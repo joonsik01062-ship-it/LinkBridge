@@ -1,0 +1,310 @@
+package app.linkbridge.ui
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentCallbacks2
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import androidx.annotation.RequiresApi
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.linkbridge.MainActivity
+import app.linkbridge.R
+import app.linkbridge.ai.PhoneModel
+import app.linkbridge.core.PhoneAiEngine
+import app.linkbridge.core.PhoneAiFile
+import app.linkbridge.core.PhoneAiGuard
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
+
+/**
+ * 받아서 쓰는 AI(Gemma 4 E2B): 파일 받기·지우기와, 말로 조작이 켜져 있는 동안만 메모리에 올렸다 내리기.
+ * 파일은 백업되지 않는 앱 전용 폴더(noBackupFilesDir)에 둔다. 인터넷은 사용자가 [받기]를 눌렀을 때만 쓴다.
+ * 들은 말과 답은 저장·전송·기록하지 않는다. 화면 상태는 화면 스레드에서만 바꾼다.
+ */
+object PhoneAiModel : PhoneAiEngine {
+    enum class Get { /** 받지 않았다. */ NONE, /** 받는 중. */ GETTING, /** 와이파이를 기다린다. */ WAITING, /** 받은 파일이 맞는지 보는 중. */ CHECKING, /** 멈췄거나 끊겼다. */ PAUSED, READY }
+    enum class Power { OFF, LOADING, ON, /** 메모리가 모자라 켜지 않았다. */ NO_MEMORY, /** 켜지지 않는다. */ FAILED, /** 지난번에 앱이 함께 꺼져서 켜지 않는다. */ STOPPED }
+    data class Ui(val get: Get = Get.NONE, val got: Long = 0, /** 멈춘 까닭 같은 한 줄. */ val note: String = "", val power: Power = Power.OFF, /** 와이파이가 아니어서 받을지 묻는 중. */ val askData: Boolean = false)
+
+    const val SIZE = PhoneAiFile.SIZE
+    private const val JOB = 1_987_004_201
+    /** 켤 때 비어 있어야 하는 메모리(AI가 쓸 몫과 폰이 쓸 여유). */
+    private const val MEMORY = 2_000_000_000L
+    /** 지시문·나눈 말·답을 모두 담는 칸 수. */
+    private const val ROOM = 4096
+
+    var ui by mutableStateOf(Ui()); private set
+    /** 화면 둘러보기 시험이 여러 모습을 찍을 때만 쓴다. */
+    internal fun showForTest(u: Ui) { ui = u }
+
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var app: Context
+    private val dir by lazy { File(app.noBackupFilesDir, "ai") }
+    private val file by lazy { PhoneAiFile(dir) }
+    private val guard by lazy { PhoneAiGuard(File(dir, "mark"), ::diedSince) }
+
+    fun install(a: Context) {
+        app = a.applicationContext
+        app.registerComponentCallbacks(object : ComponentCallbacks2 {
+            // 앱이 뒤에 있고 폰의 메모리가 모자라다: 내려놓는다. 앱으로 돌아오면 다시 올린다.
+            override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) unload() }
+            override fun onConfigurationChanged(c: Configuration) {}
+            @Deprecated("시스템이 부른다") override fun onLowMemory() { if (ui.power != Power.OFF) { unload(); if (want && ui.power == Power.OFF) ui = ui.copy(power = Power.NO_MEMORY) } }
+        })
+    }
+
+    /** 카드가 보일 때: 디스크에 있는 대로 보인다. */
+    fun look() {
+        if (ui.get == Get.GETTING || ui.get == Get.CHECKING) return
+        val g = when { file.ready != null -> Get.READY; jobWaiting() -> Get.WAITING; file.have > 0 -> Get.PAUSED; else -> Get.NONE }
+        ui = ui.copy(get = g, got = file.have, power = if (ui.power == Power.OFF && guard.stopped) Power.STOPPED else ui.power)
+    }
+
+    // ── 받기 ──
+
+    @Volatile private var pull: Any? = null
+    /** 휴대폰 데이터로도 받겠다고 했다. */
+    @Volatile private var dataOk = false
+
+    /** [받기]·[이어받기]. 와이파이가 아니면 먼저 묻는다. */
+    fun get(evenData: Boolean = false) {
+        if (ui.get == Get.GETTING || ui.get == Get.CHECKING || ui.get == Get.READY) return
+        val net = net()
+        if (net == null) { ui = ui.copy(note = "인터넷이 안 돼요. 와이파이를 켠 다음 다시 눌러 주세요.", askData = false); return }
+        if (!evenData && !free(net)) { ui = ui.copy(askData = true); return }
+        if (dir.apply { mkdirs() }.usableSpace < file.need) { ui = ui.copy(note = noSpace(), askData = false); return }
+        dataOk = evenData
+        ui = ui.copy(get = Get.GETTING, got = file.have, note = "", askData = false)
+        if (Build.VERSION.SDK_INT >= 34 && schedule()) return
+        pull(null) {}
+    }
+
+    fun noData() { ui = ui.copy(askData = false) }
+
+    /** [멈춤]. 받은 데까지는 남는다. */
+    fun pause() {
+        pull = null
+        if (Build.VERSION.SDK_INT >= 34) jobs()?.cancel(JOB)
+        ui = ui.copy(get = if (file.have > 0) Get.PAUSED else Get.NONE, got = file.have, note = "")
+    }
+
+    /** [지우기]. */
+    fun delete() {
+        pause()
+        val on = want
+        close()
+        worker.execute { synchronized(file) { file.delete() }; guard.reset(); main.post { ui = Ui(); want = on } }
+    }
+
+    /** 뒤 스레드에서 받는다. [done]=끝(true 면 나중에 이어서 해야 한다). [n]=쓸 연결. */
+    internal fun pull(n: Network?, done: (Boolean) -> Unit) {
+        val me = Any()
+        pull = me
+        ui = ui.copy(get = Get.GETTING, got = file.have, note = "")
+        Thread({
+            var seen = 0L
+            var wifi = true
+            val go = { // 연결은 1초에 한 번만 본다
+                val t = android.os.SystemClock.elapsedRealtime()
+                if (t - seen > 1_000) { seen = t; wifi = dataOk || net()?.let(::free) != false }
+                pull === me && wifi
+            }
+            val open = { u: URL -> (n?.openConnection(u) ?: u.openConnection()) as HttpURLConnection }
+            val end = runCatching { synchronized(file) { file.run(go, open) { got, checking -> main.post { if (pull === me) { ui = ui.copy(get = if (checking) Get.CHECKING else Get.GETTING, got = got); PhoneAiJob.show(got) } } } } }.getOrDefault(PhoneAiFile.End.NO_NET)
+            main.post {
+                if (pull !== me) { done(false); return@post }
+                pull = null
+                val left = if (file.have > 0) Get.PAUSED else Get.NONE
+                ui = when (end) {
+                    PhoneAiFile.End.DONE -> ui.copy(get = Get.READY, got = SIZE, note = "")
+                    PhoneAiFile.End.STOPPED -> if (n != null) ui.copy(get = Get.WAITING, got = file.have) else ui.copy(get = left, got = file.have, note = "와이파이가 끊겨서 멈췄어요. 와이파이를 켠 다음 이어받기를 눌러 주세요.")
+                    PhoneAiFile.End.NO_SPACE -> ui.copy(get = left, got = file.have, note = noSpace())
+                    PhoneAiFile.End.NO_NET -> ui.copy(get = left, got = file.have, note = "인터넷이 끊겨서 멈췄어요. 이어받기를 눌러 주세요.")
+                    PhoneAiFile.End.WRONG -> ui.copy(get = Get.NONE, got = 0, note = "받은 파일이 원래 것과 달라서 지웠어요. 다시 받아 주세요.")
+                }
+                done(end == PhoneAiFile.End.STOPPED)
+                if (end == PhoneAiFile.End.DONE) load()
+            }
+        }, "ai-get").start()
+    }
+
+    /** 폰이 받기를 멈추게 했다. [again]=나중에 폰이 다시 시작한다. */
+    internal fun halted(again: Boolean) { pull = null; ui = ui.copy(get = if (again) Get.WAITING else if (file.have > 0) Get.PAUSED else Get.NONE, got = file.have) }
+
+    private fun noSpace() = "빈자리가 모자라요. ${gb(maxOf(0, file.need - dir.usableSpace) + 99_000_000)}를 더 비운 다음 눌러 주세요."
+    fun gb(b: Long) = String.format(java.util.Locale.ROOT, "%.1fGB", b / 1e9)
+
+    private fun net() = app.getSystemService(ConnectivityManager::class.java)?.let { c -> c.getNetworkCapabilities(c.activeNetwork)?.takeIf { it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } }
+    private fun free(n: NetworkCapabilities) = n.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+
+    private fun jobs() = app.getSystemService(JobScheduler::class.java)
+    private fun jobWaiting() = Build.VERSION.SDK_INT >= 34 && jobs()?.getPendingJob(JOB) != null
+
+    /** 앱이 뒤로 가도 폰이 이어 주는, 사용자가 시킨 긴 받기로 맡긴다. */
+    @RequiresApi(34)
+    private fun schedule(): Boolean = runCatching {
+        val j = JobInfo.Builder(JOB, ComponentName(app, PhoneAiJob::class.java)).setUserInitiated(true)
+            .setRequiredNetworkType(if (dataOk) JobInfo.NETWORK_TYPE_ANY else JobInfo.NETWORK_TYPE_UNMETERED)
+            .setEstimatedNetworkBytes(SIZE - file.have, 0).setExtras(android.os.PersistableBundle().apply { putBoolean("data", dataOk) }).build()
+        jobs()?.schedule(j) == JobScheduler.RESULT_SUCCESS
+    }.getOrDefault(false)
+
+    internal fun fromJob(data: Boolean) { dataOk = data }
+
+    // ── 켜고 끄기 ──
+
+    private val worker by lazy { Executors.newSingleThreadExecutor { Thread(it, "ai-run") } }
+    /** 말로 조작이 켜져 있다. */
+    private var want = false
+    private var gen = 0
+    private var asked = 0
+    @Volatile private var askNow = 0
+    private var bad = 0
+    /** 뒤 스레드가 만들고 닫는다. */
+    @Volatile private var model: PhoneModel? = null
+
+    /** 말로 조작을 켰거나 앱으로 돌아왔다. 파일이 없으면 아무 일도 하지 않는다. */
+    fun open() { want = true; load() }
+
+    /** 말로 조작을 껐다: 메모리에서 내린다. */
+    fun close() { want = false; unload() }
+
+    /** 카드의 [다시 켜 보기]. */
+    fun again() { guard.again(); ui = ui.copy(power = Power.OFF); load() }
+
+    private fun unload() {
+        gen++; stop()
+        val had = ui.power
+        if (had == Power.ON || had == Power.LOADING) worker.execute { drop() }
+        if (had != Power.STOPPED) ui = ui.copy(power = Power.OFF)
+    }
+
+    private fun drop() { val m = model ?: return; model = null; runCatching { m.close() } }
+
+    private fun load() {
+        if (!want || ui.power == Power.LOADING || ui.power == Power.ON) return
+        val path = file.ready?.path ?: return
+        if (guard.stopped) { ui = ui.copy(power = Power.STOPPED); return }
+        if (memory().let { it.lowMemory || it.availMem < MEMORY }) { ui = ui.copy(power = Power.NO_MEMORY); return }
+        val g = ++gen
+        bad = 0
+        ui = ui.copy(power = Power.LOADING)
+        worker.execute {
+            if (g != gen) return@execute
+            drop()
+            guard.enter()
+            val m = (if (guard.cpuOnly) null else start(path, true)) ?: start(path, false)
+            guard.leave()
+            model = m
+            main.post { if (g == gen) ui = ui.copy(power = if (m == null) Power.FAILED else Power.ON) }
+        }
+    }
+
+    /** 켜고 한 마디 시켜 본다: 첫 답이 느린 것도 이때 치른다. */
+    private fun start(path: String, gpu: Boolean): PhoneModel? {
+        var m: PhoneModel? = null
+        return try {
+            file.cache.mkdirs()
+            m = PhoneModel(path, file.cache.path, gpu, ROOM, true)
+            m.ask("한 낱말로만 답한다.", listOf("안녕"), 4, 0.0) { true }
+            m
+        } catch (e: Throwable) { runCatching { m?.close() }; null }
+    }
+
+    private fun memory() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(it) }
+    private fun hot() = (app.getSystemService(PowerManager::class.java)?.currentThermalStatus ?: 0) >= PowerManager.THERMAL_STATUS_SEVERE
+
+    override fun ready() = ui.power == Power.ON && !hot() && !memory().lowMemory
+
+    override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) {
+        stop()
+        val my = ++asked
+        askNow = my
+        worker.execute {
+            val m = model
+            if (m == null || my != askNow) { main.post { if (my == askNow) end(null) }; return@execute }
+            guard.enter()
+            val t = runCatching { m.ask(system, turns, tokens, heat) { s -> main.post { if (my == askNow) part(s) }; my == askNow } }
+            guard.leave()
+            main.post {
+                // 거듭 틀어지면 내려놓고 규칙으로만 답한다.
+                if (t.isFailure && ++bad >= 2 && ui.power == Power.ON) { unload(); ui = ui.copy(power = Power.FAILED) } else if (t.isSuccess) bad = 0
+                if (my == askNow) end(t.getOrNull())
+            }
+        }
+    }
+
+    override fun stop() { askNow = 0; model?.stop() }
+
+    /** 그때 뒤로 앱이 고장(네이티브 죽음·메모리 부족·멈춤)으로 꺼졌는가. 모르면 null. */
+    private fun diedSince(since: Long): Boolean? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val l = runCatching { app.getSystemService(ActivityManager::class.java)?.getHistoricalProcessExitReasons(app.packageName, 0, 5) }.getOrNull()
+            ?.filter { it.timestamp >= since && it.processName == app.packageName }.orEmpty()
+        if (l.isEmpty()) return null
+        return l.any { it.reason !in setOf(ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_USER_STOPPED, ApplicationExitInfo.REASON_EXIT_SELF, ApplicationExitInfo.REASON_PERMISSION_CHANGE, 15 /* 앱 상태 바뀜 */, 16 /* 앱 새로 깔림 */) }
+    }
+}
+
+/** 받기를 앱이 뒤로 가도 이어 주는 일(안드로이드 14부터). 사용자가 [받기]를 눌렀을 때만 만든다. */
+@RequiresApi(34)
+class PhoneAiJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        now = this to p
+        setNotification(p, ID, note(this, 0), JOB_END_NOTIFICATION_POLICY_REMOVE)
+        PhoneAiModel.fromJob(p.extras.getBoolean("data"))
+        PhoneAiModel.pull(p.network) { again -> if (now?.second === p) now = null; jobFinished(p, again) }
+        return true
+    }
+
+    override fun onStopJob(p: JobParameters): Boolean {
+        now = null
+        val again = p.stopReason != JobParameters.STOP_REASON_USER && p.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP
+        PhoneAiModel.halted(again)
+        return again
+    }
+
+    companion object {
+        private const val ID = 4207
+        private const val CHANNEL = "ai_get"
+        private var now: Pair<PhoneAiJob, JobParameters>? = null
+        private var shown = -1
+
+        /** 알림의 막대를 1퍼센트마다 옮긴다. */
+        internal fun show(got: Long) {
+            val (s, p) = now ?: return
+            val pc = (got * 100 / PhoneAiModel.SIZE).toInt()
+            if (pc == shown) return
+            shown = pc
+            runCatching { s.setNotification(p, ID, note(s, pc), JOB_END_NOTIFICATION_POLICY_REMOVE) }
+        }
+
+        private fun note(c: Context, pc: Int): Notification {
+            c.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "폰 안의 AI 받기", NotificationManager.IMPORTANCE_LOW))
+            return Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.ic_stat_link).setContentTitle("폰 안의 AI를 받고 있어요").setContentText("$pc%")
+                .setProgress(100, pc, false).setOnlyAlertOnce(true).setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)).build()
+        }
+    }
+}

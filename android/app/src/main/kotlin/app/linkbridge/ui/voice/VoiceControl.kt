@@ -15,12 +15,14 @@ import androidx.compose.runtime.setValue
 import app.linkbridge.AppVisibility
 import app.linkbridge.VoiceActivity
 import app.linkbridge.core.LayoutMessages
+import app.linkbridge.core.PhoneAiBrain
 import app.linkbridge.core.Platform
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.link.LayoutClient
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.VoiceClient
+import app.linkbridge.ui.PhoneAiModel
 import app.linkbridge.ui.future.FxRuntime
 import app.linkbridge.ui.openAppSettings
 import java.util.concurrent.CopyOnWriteArrayList
@@ -49,6 +51,9 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 대화하는 머리(이지스). 켜져 있는 동안만 메모리에 있다. */
     private val talk by lazy { AegisTalk(app, main) }
 
+    /** 규칙(이지스)이 먼저, 모르는 것은 받아 둔 AI가. AI가 없으면 규칙만 답한다. */
+    private val brains by lazy { PhoneAiBrain(talk, PhoneAiModel) { ms, f -> main.postDelayed(f, ms) } }
+
     /** '소리로 대답'을 켜고 끈다(기억한다). */
     fun speak(on: Boolean) { prefs().edit().putBoolean(KEY_SPEAK, on).apply(); brain.speak(on); if (on) mouth.warm() }
     /** 화면을 만졌다: 말하던 것을 그친다. */
@@ -64,7 +69,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
             override fun act(target: Any, alternatives: List<String>) = pointer?.act(target, alternatives)
         }
         VoiceClient.onState = b::state
-        b.talk = talk
+        b.talk = brains
         b.speak(prefs().getBoolean(KEY_SPEAK, true))
     }
 
@@ -89,6 +94,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         app = a
         a.registerActivityLifecycleCallbacks(this)
         BeepHush(a, main).restore()
+        PhoneAiModel.install(a)
         AppVisibility.addOnHidden { made?.hidden(true) }
         FxRuntime.onMicHolds = { made?.otherMic(FxRuntime.micHeldByOther(this)) }
     }
@@ -137,7 +143,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private fun changed() {
         val b = brain
         ui = b.ui
-        if (b.on != wasOn) { wasOn = b.on; if (b.on) talk.open() else { mouth.release(); talk.close() }; FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
+        if (b.on != wasOn) { wasOn = b.on; if (b.on) { talk.open(); PhoneAiModel.open() } else { mouth.release(); brains.close(); talk.close(); PhoneAiModel.close() }; FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
         main.removeCallbacks(tick)
         if (b.alive) main.postDelayed(tick, 1000)
         watchers.forEach { it() }
@@ -171,7 +177,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     // ── 화면 수명 ──
 
-    override fun onActivityStarted(a: Activity) { made?.hidden(false) }
+    override fun onActivityStarted(a: Activity) { made?.hidden(false); if (on) PhoneAiModel.open() }
     override fun onActivityResumed(a: Activity) {
         if (!wantAfterPermission) { if (made?.ui?.needMic == true && micGranted()) brain.needMic(false); return }
         wantAfterPermission = false

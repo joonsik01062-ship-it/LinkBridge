@@ -54,6 +54,10 @@ object VoiceRoute {
      */
     data class Heard(val result: VoiceResult, val called: Boolean, val talk: String? = null, val onlyName: Boolean = false, val alarm: VoiceAlarm.Act? = null)
 
+    /** 나눈 조각은 또박또박 시킨 말만 받는다. 사람 말투는 [VoiceSense]가 한마디 전체를 보고 읽는다. */
+    private fun said(x: String, ctx: VoiceContext) = VoiceIntent.strict(listOf(x), ctx)
+    private fun said(x: List<String>, ctx: VoiceContext) = VoiceIntent.strict(x, ctx)
+
     /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
     fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =
         (if (clock != null) alternatives.firstOrNull { it.isNotBlank() }?.let { alarm(it, ctx, clock, open, asking) } else null) ?: split(alternatives, ctx, open)
@@ -65,7 +69,7 @@ object VoiceRoute {
         (VoiceAlarm.order(text, now, called) ?: if (asking && (open || called)) VoiceAlarm.answer(text, now) else null)?.let { return Heard(VoiceResult.Ignore(first), called, alarm = it) }
         return VoiceAlarm.split(text, now) { w ->
             val x = w.joinToString(" ")
-            when (val r = VoiceIntent.parse(x, ctx)) {
+            when (val r = said(x, ctx)) {
                 is VoiceResult.Do -> guard(r, first)
                 is VoiceResult.Unknown -> VoiceResult.Unknown(first, emptyList(), VoiceReply.ALONE) // "노트북 끄고": 알람만 하고 그렇게 말한다
                 else -> if (ends(w.last()) || w.last().endsWith("고")) VoiceResult.Ignore(first) else null
@@ -79,18 +83,20 @@ object VoiceRoute {
         val called = names.any { it != null }
         val first = raw.firstOrNull() ?: return Heard(VoiceResult.Ignore(""), false)
         if (!called && !open) {
-            val r = VoiceIntent.parse(raw, ctx)
-            return Heard(reason(first, r, ctx) ?: r, false)
+            val r = VoiceIntent.strict(raw, ctx)
+            return Heard(VoiceSense.sure(first, VoiceSense.song(first, r) ?: VoiceSense.read(first, r, ctx) ?: reason(first, r, ctx) ?: r), false)
         }
         if (names.first()?.rest?.isEmpty() == true) return Heard(VoiceResult.Ignore(first), true, onlyName = true)
         // 이름만 남는 후보도 자리를 지킨다: 둘째 후보가 첫 후보 행세를 하면 안 된다(끄기 같은 일은 첫 후보만 된다).
         val texts = raw.mapIndexed { i, t -> names[i]?.rest?.ifEmpty { null } ?: t }
-        var r = VoiceIntent.parse(texts, ctx)
+        var r = said(texts, ctx)
         if (r !is VoiceResult.Do && names.first()?.sure == false) {
             // "이지스 검색해 줘": 부른 것이 아니라 그 이름을 찾으라는 말이다.
-            VoiceIntent.parse(first, ctx).let { w -> if (w is VoiceResult.Do && w.steps.none(VoiceIntent::heavy)) return Heard(w, true) }
+            said(first, ctx).let { w -> if (w is VoiceResult.Do && w.steps.none(VoiceIntent::heavy) && VoiceSense.sure(first, w) === w && w.steps.none(VoiceSense::restart)) return Heard(w, true) }
         }
-        split(texts[0], r, ctx)?.let { (cmd, talk) -> return Heard(cmd, called, talk) }
+        split(texts[0], r, ctx)?.let { (cmd, talk) -> return VoiceSense.sure(texts[0], cmd).let { x -> Heard(x, called, if (x === cmd) talk else texts[0].takeIf { called }) } }
+        (VoiceSense.song(texts[0], r) ?: VoiceSense.read(texts[0], r, ctx))?.let { r = it }
+        r = VoiceSense.sure(texts[0], r)
         val talk = when (val x = r) {
             is VoiceResult.Ignore -> texts[0]
             is VoiceResult.Unknown -> texts[0].takeIf { called && x.say == null }
@@ -121,8 +127,8 @@ object VoiceRoute {
             if (steps == null) { if (!LOOSE.containsMatchIn(end) || TAKES_BACK.containsMatchIn(end)) continue }
             else if (!(FIRM.containsMatchIn(end) || FIRM.containsMatchIn(two)) || steps.none { it.s?.contains(end) == true }) continue
             val head = w.subList(0, k).joinToString(" ")
-            if (VoiceIntent.parse(head, ctx).let { it is VoiceResult.Do || it is VoiceResult.Cancel || it is VoiceResult.StopListening }) continue
-            val cmd = VoiceIntent.parse(w.subList(k, w.size).joinToString(" "), ctx) as? VoiceResult.Do ?: continue
+            if (said(head, ctx).let { it is VoiceResult.Do || it is VoiceResult.Cancel || it is VoiceResult.StopListening }) continue
+            val cmd = said(w.subList(k, w.size).joinToString(" "), ctx) as? VoiceResult.Do ?: continue
             return guard(cmd, text)
         }
         return null
@@ -158,21 +164,21 @@ object VoiceRoute {
             if (!ends(w[k - 1])) continue
             if (steps != null && steps.none { it.s?.contains(w[k - 1].trimEnd(',', '.', '!', '?')) == true }) {
                 // "시끄러워서 소리 좀 줄여 줘": 까닭을 떼고 이미 제대로 읽었다. 까닭은 대화로도 넘긴다.
-                if ((VoiceIntent.parse(part(k, w.size), ctx) as? VoiceResult.Do)?.steps == steps && VoiceIntent.parse(part(0, k), ctx) !is VoiceResult.Do) return whole to part(0, k)
+                if ((said(part(k, w.size), ctx) as? VoiceResult.Do)?.steps == steps && said(part(0, k), ctx) !is VoiceResult.Do) return whole to part(0, k)
                 continue
             }
             // "사랑했어 틀어 줘"의 "틀어 줘"만으로는 무엇을 할지 모른다.
             if (w.subList(k, w.size).count { !Regex("줘요?|주세요|줄래요?|좀").matches(it.trimEnd('.', '!', ',')) } < 2) continue
             val head = part(0, k)
-            if (VoiceIntent.parse(head, ctx).let { it is VoiceResult.Do || it is VoiceResult.Cancel }) continue
-            val cmd = VoiceIntent.parse(part(k, w.size), ctx) as? VoiceResult.Do ?: continue
+            if (said(head, ctx).let { it is VoiceResult.Do || it is VoiceResult.Cancel }) continue
+            val cmd = said(part(k, w.size), ctx) as? VoiceResult.Do ?: continue
             return guard(cmd, text) to head
         }
         if (steps == null) for (k in w.size - 1 downTo 1) {
             if (!POLITE.containsMatchIn(w[k - 1].trimEnd('.', '!', ','))) continue
             val rest = part(k, w.size)
-            if (TAKES_BACK.containsMatchIn(rest) || !TAIL_END.containsMatchIn(rest.trimEnd('.', '!', '?', '~')) || VoiceIntent.parse(rest, ctx) !is VoiceResult.Ignore) continue
-            val cmd = VoiceIntent.parse(part(0, k), ctx) as? VoiceResult.Do ?: continue
+            if (TAKES_BACK.containsMatchIn(rest) || !TAIL_END.containsMatchIn(rest.trimEnd('.', '!', '?', '~')) || said(rest, ctx) !is VoiceResult.Ignore) continue
+            val cmd = said(part(0, k), ctx) as? VoiceResult.Do ?: continue
             return guard(cmd, text) to rest
         }
         return null

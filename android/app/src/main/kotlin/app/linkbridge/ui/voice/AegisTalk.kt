@@ -8,6 +8,8 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import app.linkbridge.core.AegisReply
+import app.linkbridge.core.RuleAnswer
+import app.linkbridge.core.RuleTalk
 import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.TalkReply
 import app.linkbridge.core.TalkState
@@ -19,7 +21,7 @@ import org.json.JSONObject
  * 인터넷·파일·앱 기능에는 닿지 못하고, 글을 주고받기만 한다. [open]한 동안만 있고 [close]하면 나눈 말까지 사라진다.
  * 모두 화면 스레드에서 부른다. 들은 말과 대답은 기록하지 않는다.
  */
-class AegisTalk(private val ctx: Context, private val main: Handler) : TalkBrain {
+class AegisTalk(private val ctx: Context, private val main: Handler) : TalkBrain, RuleTalk {
     private var web: WebView? = null
     private var ready = false
     private var opened = false
@@ -92,18 +94,22 @@ class AegisTalk(private val ctx: Context, private val main: Handler) : TalkBrain
         w.loadUrl("about:blank")
     }
 
-    override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) {
-        if (!opened) { done(TalkReply(VoiceReply.TALK_OFF, known = false)); return }
+    override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = ask(text, now, state) { done(it.reply) }
+
+    /** 대답과 함께, 얼마나 분명한 답인지도 준다. */
+    override fun ask(text: String, now: Long, state: TalkState, done: (RuleAnswer) -> Unit) {
+        if (!opened) { done(RuleAnswer(TalkReply(VoiceReply.TALK_OFF, known = false))); return }
         var over = false
-        fun end(r: TalkReply?) { if (!over) { over = true; done(r) } }
+        fun end(r: RuleAnswer) { if (!over) { over = true; done(r) } }
         val g = gen
         val ask = {
             val at = gen
             web?.evaluateJavascript(call(text, this.state, state.asking)) { raw ->
-                val r = if (at != gen) null else (runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull())?.let(AegisReply::read)
+                val said = if (at != gen) null else runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+                val r = said?.let(AegisReply::read)
                 // 늦게 와서 못 들려준 대답은 나눈 말로 치지 않는다.
                 if (!over && r != null) this.state = r.state
-                end(if (r == null) SLOW else r.reply)
+                end(if (r == null) SLOW else RuleAnswer.of(said, r.reply))
             } ?: end(SLOW)
         }
         main.postDelayed({
@@ -122,7 +128,7 @@ class AegisTalk(private val ctx: Context, private val main: Handler) : TalkBrain
         const val LIMIT_MS = 1_500L
         private const val START_MS = 400L
         private const val MAX_CRASH = 2
-        private val SLOW = TalkReply(VoiceReply.SLOW, known = false)
+        private val SLOW = RuleAnswer(TalkReply(VoiceReply.SLOW, known = false))
 
         /** 물어 둔 알람이 끝났으면([asking]=false) 기억에서 지우고 묻는다. 말은 글자 그대로만 들어간다. */
         private fun call(text: String, state: String, asking: Boolean) =
