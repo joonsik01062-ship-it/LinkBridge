@@ -1,0 +1,44 @@
+# 실험: 폰 안의 AI와 같은 파일·실행 도구로 화면 사진의 이름 없는 단추를 고를 수 있는지 잰다. 앱을 만들지 않는다.
+# 여기는 컴퓨터의 CPU라 빠르기는 폰과 다르다. 맞힌 수만 본다.
+name: see-ai
+on:
+  push:
+    branches: ['**']
+    paths: ['tools/talk-ai/see/**', '.github/workflows/see-ai.yml']
+permissions:
+  contents: read
+jobs:
+  see:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: practice, how: GN, tokens: 0 }
+          - { part: practice, how: G, tokens: 560 }
+          - { part: practice, how: F, tokens: 1120 }
+    env:
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-java@v4.7.1
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 시험 화면 그리기
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-nanum
+          npm install --prefix "$RUNNER_TEMP/pw" playwright-core@1.56.1
+          PW="$RUNNER_TEMP/pw/node_modules/playwright-core" CHANNEL=chrome node tools/talk-ai/see/make.js "$RUNNER_TEMP/shots"
+      - name: AI 파일 받기
+        run: |
+          curl -fsSL --retry 5 -C - -o "$RUNNER_TEMP/m.litertlm" https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/c6a1202a829ddd234650c1adaebfa7215c935c8b/gemma-4-E2B-it.litertlm
+          echo "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415  $RUNNER_TEMP/m.litertlm" | sha256sum -c
+      - name: 시험 도구 만들기
+        run: |
+          (cd android && ./gradlew -q :lbcore:jar && ./gradlew -q -p ../tools/talk-ai installDist)
+          javac -encoding utf8 -cp "tools/talk-ai/build/install/talk-ai/lib/*" -d "$RUNNER_TEMP/see" tools/talk-ai/see/See.java
+      - name: 묻기
+        run: |
+          java -cp "$RUNNER_TEMP/see:tools/talk-ai/build/install/talk-ai/lib/*" See "$RUNNER_TEMP/m.litertlm" "$RUNNER_TEMP/shots" ${{ matrix.part }} ${{ matrix.how }} ${{ matrix.tokens }}

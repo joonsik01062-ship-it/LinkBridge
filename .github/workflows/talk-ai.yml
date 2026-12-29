@@ -4,7 +4,7 @@ name: talk-ai
 on:
   push:
     branches: ['**']
-    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml', 'android/app/src/main/java/app/linkbridge/ai/**', 'android/lbcore/src/main/kotlin/app/linkbridge/core/PhoneAiText.kt']
+    paths: ['tools/talk-ai/**', '.github/workflows/talk-ai.yml', '!tools/talk-ai/see/**', 'android/app/src/main/java/app/linkbridge/ai/**', 'android/lbcore/src/main/kotlin/app/linkbridge/core/PhoneAiText.kt']
 permissions:
   contents: read
 jobs:
