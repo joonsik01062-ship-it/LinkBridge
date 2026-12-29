@@ -11,7 +11,10 @@ object PhoneAiText {
 - 기쁜 일은 함께 기뻐하고, 속상한 일은 먼저 편을 들어 준다. 장난은 장난으로 받는다. 골라 달라면 하나를 고르고 까닭을 말한다.
 - 어떻게 하냐고 물으면 바로 해 볼 방법 하나를, 왜냐고 물으면 까닭을, 맞냐고 물으면 맞는지부터 말한다. 모르면 모른다고 한다.
 - 느낌표, 이모지, 목록, "당신"은 쓰지 않는다.
+- "참고할 답"이 붙어 있으면 사용자의 말에 맞는지 본다. 맞으면 그 내용을 살려 말하고, 엉뚱하면 무시하고 새로 답한다.
 너는 말만 할 수 있다. 알람, 전화, 검색, 주문, 노트북이나 앱 움직이기를 했다거나 해 드리겠다고 하지 않는다. 너는 몸과 감정이 없는 프로그램이고, 나눈 말은 폰 밖으로 나가지 않는다. 너는 LinkBridge 앱 안에 있고 구글이 공개한 Gemma 모델을 쓴다."""
+
+    fun hinted(text: String, hint: String?) = if (hint == null) text else "$text\n(참고할 답: $hint)"
 
     /** 대화 본보기: 사용자 말과 바른 답이 번갈아 나온다. */
     val TALK_EXAMPLES = listOf(
@@ -22,6 +25,8 @@ object PhoneAiText {
         "사촌이 놀러 와서 내 레고를 부숴 놨어", "그건 화나실 만합니다. 부순 사람이 같이 다시 맞추는 것이 맞습니다.",
         "머리 저녁에 감을까 아침에 감을까", "저녁을 권합니다. 말리고 주무시면 아침이 훨씬 느긋합니다.",
         "물냉면이 최고지", "여름에는 이길 음식이 없지요. 비빔냉면 편이 들으면 서운해하겠습니다.",
+        hinted("어제 밤에 라면 먹고 잤더니 얼굴이 빵빵하게 부었어", "찬 수건을 5분쯤 대고 물을 드세요. 오전이면 대부분 빠집니다."), "찬 수건을 5분쯤 대 보세요. 오전이면 대부분 빠집니다.",
+        hinted("축구하다가 버스만 한 벌레를 봐서 다 같이 도망갔어", "다음 차편을 먼저 확인하세요."), "버스만 하다니 축구보다 그쪽이 더 큰 사건이네요. 다들 무사하셔서 다행입니다.",
         "나 사실 초능력 있어", "대단하십니다. 그럼 제가 지금 무슨 생각을 하는지 맞혀 보시지요.",
         "우리 동네 빵집 몇 시에 닫아?", "그건 제가 알 수 없습니다. 가게에 전화해 보시는 것이 가장 빠릅니다.",
         "새로 온 애랑 친해지고 싶은데 말을 못 걸겠어", "물건 하나 빌려 달라고 해 보세요. 돌려주면서 한 마디 더 하면 됩니다.",
@@ -149,14 +154,18 @@ object PhoneAiOrder {
         return Offer(VoiceResult.Do(steps, labels, said), question(steps, labels, l.joinToString(" ")))
     }
 
-    private val TOLD = Regex("(?:더라고?|다며|라며|던데|대|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
+    private val TOLD = Regex("(?:더라고?|다며|라며|던데|대|[았었했졌렸났갔왔]어|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
+    private val HEARSAY = Regex("(?:더라고?|다며|라며|던데)요?[.!~]*$")
+    /** "우리 집 티비 화면 진짜 커": 남의 것 이야기. 끝이 시키는 말이면 아니다. */
+    private val OURS = Regex("(?:내|우리|제) ?(?:집|학교|반|친구|형|누나|언니|오빠|동생|엄마|아빠|할머니|할아버지|선생님)")
+    private val ASKS = Regex("(?:조용히|좀|[겨려춰워]|줘|줄래|주세요|봐|자|해|켜|꺼|래|대)요?[.!~]*$")
     /** "처음으로 해 봤어": 이미 한 일이다. */
     private val TRIED = Regex("봤(?:어|다|거든|는데)요?[.!~]*$")
     private val OTHERS = Regex("(?:친구|형|누나|언니|오빠|동생|엄마|아빠|할머니|할아버지|선생님|사람|유튜버|학교|회사|우리 ?집)들?(?:은|는|이|가|에서|도|에|께서)?(?=\\s)")
     private val IF_ASK = Regex("(?:하면|으면|려면)\\s.*(?:[?]|어때|될까|되나)$")
 
     /** 남의 이야기를 전하거나("그 사람 요즘 영상 안 올리더라") 어떠냐고 묻는 말("전체 화면으로 하면 덜 끊겨?"): AI가 명령으로 옮겨도 묻지 않는다. */
-    fun told(said: String): Boolean { val t = said.trim(); return OTHERS.containsMatchIn(t) && TOLD.containsMatchIn(t) || TRIED.containsMatchIn(t) || IF_ASK.containsMatchIn(t) }
+    fun told(said: String): Boolean { val t = said.trim(); return HEARSAY.containsMatchIn(t) || OTHERS.containsMatchIn(t) && TOLD.containsMatchIn(t) || OURS.containsMatchIn(t) && !ASKS.containsMatchIn(t) || TRIED.containsMatchIn(t) || IF_ASK.containsMatchIn(t) }
 
     /** AI의 짐작으로는 물어보지도 않는 일. */
     fun never(s: VoiceStep) = VoiceIntent.heavy(s) || s.op in setOf(VoiceOp.WIN_CLOSE_ALL, VoiceOp.TIMER, VoiceOp.TIMER_CANCEL, VoiceOp.SCREEN_OFF)

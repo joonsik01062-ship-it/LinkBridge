@@ -24,7 +24,9 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
     /** AI보다 믿을 만한 답: 정리해 둔 상식과, 못 하는 일을 못 한다고 하는 말(AI는 날씨를 지어낼 수 있다). */
     fun known(order: Boolean): Boolean = first || reply != null && (matched == "know" && sure >= 0.9 || matched == "cant" && (topic !in LAPTOP || order))
     /** 짧은 말([text])에 미리 써 둔 답이 딱 맞았다: 폰 안의 작은 AI보다 낫다. 긴 말은 낱말 하나에 잘못 걸린 때가 많아 AI가 답한다(잰 것: tools/talk-ai). */
-    fun fits(text: String): Boolean = reply != null && matched in WRITTEN && sure >= 0.85 && topic !in MAKER && text.count { it.isLetterOrDigit() } <= SHORT
+    fun fits(text: String): Boolean = reply != null && (matched in WRITTEN && sure >= 0.85 || topic == "이지스" && sure >= 0.6) && topic !in MAKER && text.count { it.isLetterOrDigit() } <= SHORT
+    /** 긴 말에 걸린 써 둔 답: 맞을 수도 엉뚱할 수도 있어 AI에게 참고로만 보여 준다. */
+    val hint: String? get() = reply?.text?.takeIf { matched in WRITTEN && sure >= 0.85 || matched == "feel" && sure >= 0.7 }
     /** 누가 만들었는지 물었다. 작은 AI는 이것을 자주 틀리게 말해서 사실대로 써 둔 말로 답한다. */
     val maker: Boolean get() = topic in MAKER
     /** 짚어 되묻거나 두루뭉술하게 맞장구친 답이다: 기다리더라도 AI의 답이 낫다. */
@@ -36,7 +38,7 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
         /** 위급할 때 거는 번호를 알려 주는 답. */
         private val HELP = Regex("(?<!\\d)(?:119|112|109|1388|1366)(?!\\d)")
         private val VAGUE = setOf("고르기", "다시")
-        private val WRITTEN = setOf("rule", "words", "everyday")
+        private val WRITTEN = setOf("rule", "words", "everyday", "gen")
         private const val SHORT = 12
         /** 규칙은 AI가 있는 줄 모르고 답한다. */
         private val MAKER = setOf("이지스 만든 이")
@@ -116,7 +118,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     }
 
     private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
-        ask(my, PhoneAiText.TALK, PhoneAiText.TALK_EXAMPLES + past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
+        ask(my, PhoneAiText.TALK, PhoneAiText.TALK_EXAMPLES + past.flatMap { listOf(it.first, it.second) } + PhoneAiText.hinted(text, r.hint), PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
             val t = raw?.let(PhoneAiText::tidy)
             when {
                 t == null -> say(r.reply, false)
