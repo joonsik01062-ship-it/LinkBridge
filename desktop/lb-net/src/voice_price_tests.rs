@@ -238,7 +238,7 @@ fn a_used_row_is_left_out_even_without_list_marks() {
     let c = group(vec![
         link("소니 WH-1000XM5 블랙"),
         group(vec![
-            row("해외", "350,000원"),
+            row("◦ 해외", "350,000원"),
             row("중고", "200,000원"),
             group(vec![
                 text("새것"),

@@ -612,7 +612,10 @@ pub(super) fn read(want: &Want, tree: &PageTree) -> Read {
 /// 줄의 글에서 값을 뺀 앞부분.
 fn label(row: &str) -> String {
     let end = prices_in(row).first().map_or(row.len(), |p| p.1);
-    let t = row[..end].trim();
+    // 목록 앞의 점("•"·"◦")은 뗀다.
+    let t = row[..end]
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim();
     if t.chars().count() > 20 {
         String::new()
     } else {
