@@ -99,6 +99,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
             fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening || ui.speaking) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
         )
     }
+    if (ui.on && PhoneEar.status.isNotEmpty()) Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
     if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
     if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
     if (ui.needMic) {

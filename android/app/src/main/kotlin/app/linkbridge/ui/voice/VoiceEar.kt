@@ -14,6 +14,9 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.linkbridge.core.VoiceListen.Fail
 
 /** 인식기 종류. 폰 안에서 푸는 것을 먼저 쓴다(빠르고 인터넷이 없어도 된다). */
@@ -28,6 +31,9 @@ class EarPicker(kinds: List<EarKind>) {
 
     /** 알아들었거나 조용했다: 이 인식기는 멀쩡하다. */
     fun ok() { tried = 0 }
+
+    /** 오류 없이 조용하기만 하고 글을 한 번도 안 준다: 다음 것으로 바꾼다. */
+    fun next() { if (list.isNotEmpty()) i = (i + 1) % list.size }
 
     /** 안 됐다. [never]면 다시는 안 고른다(한국어를 모름 등). 바로 다음 것으로 해 볼 만하면 true. */
     fun failed(never: Boolean): Boolean {
@@ -65,6 +71,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     })
     private var rec: SpeechRecognizer? = null
     private var gen = 0
+    /** 이번에 켠 뒤 글을 한 번이라도 받았는가 / 아직 못 받고 조용히 끝난 횟수. */
+    private var last = "없음"
+    private var texted = false
+    private var deaf = 0
 
     val supported: Boolean get() = picker.current != null
 
@@ -99,15 +109,27 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         if (!granted()) { out.failed(turn, Fail.NO_PERMISSION); return }
         val kind = picker.current ?: run { out.failed(turn, Fail.UNSUPPORTED); return }
 
-        fun bad(never: Boolean) {
+        val name = when (kind) { EarKind.ON_DEVICE -> "폰 안"; EarKind.DEFAULT -> "기본"; EarKind.GOOGLE -> "구글" }
+        var loud = -100f
+        var ready = false
+        fun note(what: String) { last = "$name $what, 준비 ${if (ready) "됨" else "안 됨"}, 소리 세기 ${if (loud <= -100f) "모름" else loud.toInt().toString()}" }
+        /** 글 없이 조용히 끝났다. 세 번 이어지고 한 번도 글을 못 받았으면 다른 인식기로 바꾼다. */
+        fun nothing(what: String) {
+            note(what)
+            picker.ok()
+            if (!texted && ++deaf >= DEAF) { deaf = 0; picker.next() }
+        }
+
+        fun bad(never: Boolean, code: Int = 0) {
             if (g != gen) return
+            note("안 됨($code)")
             stop()
             // 다른 인식기가 남아 있으면 같은 차례 안에서 바로 바꿔 해 본다.
             if (picker.failed(never)) { val n = gen; main.postDelayed({ if (n == gen) open(turn, out) }, SWAP_MS) } else out.failed(turn, Fail.TROUBLE)
         }
         val stuck = Runnable { bad(false) }
         /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
-        val quiet = Runnable { if (g == gen) { stop(); picker.ok(); out.failed(turn, Fail.SILENCE) } }
+        val quiet = Runnable { if (g == gen) { stop(); nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } }
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, ms) }
 
         val r = runCatching {
@@ -119,31 +141,34 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         }.getOrNull() ?: run { bad(true); return }
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(p: Bundle?) { if (g == gen) { hush.endSoon(); waitFor(quiet, QUIET_MS) } }
+            override fun onReadyForSpeech(p: Bundle?) { if (g == gen) { ready = true; status = "듣는 도구: $name 준비됨 · 지난번: $last"; hush.endSoon(); waitFor(quiet, QUIET_MS) } }
             override fun onBeginningOfSpeech() { if (g == gen) { waitFor(quiet, QUIET_MS); out.began(turn) } }
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) { if (rmsdB > loud) loud = rmsdB }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() { if (g == gen) { hush.begin(); waitFor(quiet, END_MS) } }
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(b: Bundle?) {
                 if (g != gen) return
                 val t = texts(b).firstOrNull().orEmpty()
-                if (t.isNotEmpty()) { waitFor(quiet, QUIET_MS); out.partial(turn, t) }
+                if (t.isNotEmpty()) { texted = true; note("글 받음"); waitFor(quiet, QUIET_MS); out.partial(turn, t) }
             }
             override fun onError(error: Int) {
                 if (g != gen) return
                 when (val why = earFail(error, granted())) {
-                    Fail.TROUBLE -> bad(earNever(error))
-                    else -> { stop(); picker.ok(); out.failed(turn, why) }
+                    Fail.TROUBLE -> bad(earNever(error), error)
+                    Fail.SILENCE -> { stop(); nothing("말 없음($error)"); out.failed(turn, why) }
+                    else -> { stop(); out.failed(turn, why) }
                 }
             }
             override fun onResults(b: Bundle?) {
                 if (g != gen) return
                 val l = texts(b)
-                stop(); picker.ok()
-                if (l.isEmpty()) out.failed(turn, Fail.SILENCE) else out.result(turn, l)
+                stop()
+                if (l.isEmpty()) { nothing("빈 결과"); out.failed(turn, Fail.SILENCE) }
+                else { texted = true; picker.ok(); note("글 받음"); out.result(turn, l) }
             }
         })
+        status = "듣는 도구: $name 시작함 · 지난번: $last"
         hush.begin()
         waitFor(stuck, READY_MS)
         runCatching { r.startListening(intent()) }.onFailure { bad(false) }
@@ -152,6 +177,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
 
     companion object {
+        /** 화면에 보이는 듣기 상태 한 줄(안 들릴 때 까닭을 알려고). 들은 말은 넣지 않는다. */
+        var status by mutableStateOf("")
+            private set
+        private const val DEAF = 3
         private const val SWAP_MS = 250L
         /** 이 안에 준비됐다는 답이 없으면 먹통으로 본다. */
         private const val READY_MS = 6_000L

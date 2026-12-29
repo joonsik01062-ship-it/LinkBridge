@@ -335,6 +335,7 @@ class VoiceBrainTest {
     }
 
     @Test fun `인식기는 되던 것을 쓰고 안 되면 바로 다음 것으로 바꾼다`() {
+        run { val q = EarPicker(listOf(EarKind.ON_DEVICE, EarKind.DEFAULT)); q.next(); assertEquals(EarKind.DEFAULT, q.current); q.next(); assertEquals(EarKind.ON_DEVICE, q.current) }
         val p = EarPicker(EarKind.entries)
         assertEquals(EarKind.ON_DEVICE, p.current); assertTrue(p.failed(never = true)); assertEquals(EarKind.DEFAULT, p.current) // 한국어 모름 → 다시는 안 고른다
         assertTrue(p.failed(false)); assertEquals(EarKind.GOOGLE, p.current); p.ok(); assertEquals(EarKind.GOOGLE, p.current)
