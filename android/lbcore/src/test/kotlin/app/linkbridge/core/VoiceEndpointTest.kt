@@ -16,7 +16,12 @@ class VoiceEndpointTest {
 
     @Test fun `말이 끝나고 1초 조용하면 끝`() = assertEquals(23, end(100 to 5, 3000 to 8, 100 to 40))
     @Test fun `말하는 중의 짧은 쉼은 끝이 아니다`() = assertEquals(0, end(100 to 5, 3000 to 5, 100 to 7, 3000 to 5, 100 to 9))
-    @Test fun `아무 말이 없으면 8초 뒤 끝`() = assertEquals(80, end(100 to 200))
+    @Test fun `아무 말이 없으면 끝내지 않고 계속 기다린다`() = assertEquals(0, end(100 to 600))
+    @Test fun `톡 치는 소리가 드문드문 나도 말이 시작된 것이 아니다`() {
+        val e = VoiceEndpoint()
+        repeat(20) { e.hear(frame(3000), 3200); repeat(8) { e.hear(frame(100), 3200) } }
+        assertEquals(false, e.started)
+    }
     @Test fun `처음부터 말해도 끝을 찾는다`() = assertEquals(18, end(3000 to 8, 100 to 40))
     @Test fun `시끄러워 조용해지지 않아도 15초쯤이면 끝`() = assertEquals(true, end(100 to 3, 3000 to 300) in 150..160)
 }

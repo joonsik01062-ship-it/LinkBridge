@@ -16,7 +16,7 @@ import app.linkbridge.core.VoiceEndpoint
  * 이 길을 받는 인식기는 폰마다 다르다. 소리는 저장하지 않는다. 안드로이드 13부터.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal class OwnMic private constructor(private val rec: AudioRecord, private val read: ParcelFileDescriptor, write: ParcelFileDescriptor, private val ended: () -> Unit) {
+internal class OwnMic private constructor(private val rec: AudioRecord, private val read: ParcelFileDescriptor, write: ParcelFileDescriptor, private val voice: () -> Unit, private val ended: () -> Unit) {
     @Volatile private var on = true
     @Volatile private var cut = false
 
@@ -26,8 +26,19 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
             runCatching {
                 ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
                     rec.startRecording()
-                    // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
                     val end = VoiceEndpoint()
+                    // 마이크는 켜 둔 채 말소리를 기다린다. 앞머리가 잘리지 않게 바로 앞 소리를 조금 들고 있는다.
+                    val before = ArrayDeque<ByteArray>()
+                    while (on && !cut && !end.started) {
+                        val n = rec.read(buf, 0, buf.size)
+                        if (n <= 0) return@use
+                        end.hear(buf, n)
+                        before.addLast(buf.copyOf(n)); if (before.size > BEFORE) before.removeFirst()
+                    }
+                    if (!on || cut) return@use
+                    voice()
+                    before.forEach { out.write(it) }
+                    // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
                     while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0) break; out.write(buf, 0, n); if (end.hear(buf, n)) break }
                 }
             }
@@ -50,14 +61,16 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
 
     companion object {
         private const val RATE = 16_000
+        /** 말소리 앞에 함께 보낼 조각 수(한 조각 0.1초). */
+        private const val BEFORE = 8
 
         @SuppressLint("MissingPermission") // 부르는 쪽이 마이크 허락을 먼저 본다.
-        fun open(ended: () -> Unit): OwnMic? = runCatching {
+        fun open(voice: () -> Unit, ended: () -> Unit): OwnMic? = runCatching {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400) * 2)
             if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return null }
             val (read, write) = ParcelFileDescriptor.createPipe()
-            OwnMic(r, read, write, ended)
+            OwnMic(r, read, write, voice, ended)
         }.getOrNull()
     }
 }

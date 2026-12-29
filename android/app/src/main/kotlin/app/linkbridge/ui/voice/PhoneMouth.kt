@@ -2,6 +2,7 @@ package app.linkbridge.ui.voice
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Bundle
@@ -94,6 +95,7 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
 
     private fun speak(t: TextToSpeech, text: String, n: Int) {
         before()
+        louder()
         runCatching { am?.requestAudioFocus(focus) }
         main.postDelayed(late, START_MS) // 이 안에 소리가 안 나오면 글로만 둔다
         if (runCatching { t.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "$n") }.getOrDefault(TextToSpeech.ERROR) != TextToSpeech.SUCCESS) main.post { finish(n) }
@@ -105,6 +107,7 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
         done = null
         main.removeCallbacks(late)
         if (stop) runCatching { tts?.stop() }
+        quieter()
         runCatching { am?.abandonAudioFocusRequest(focus) }
         d()
     }
@@ -114,8 +117,39 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
         no++; done = null
         main.removeCallbacks(late)
         runCatching { tts?.stop() }
+        quieter()
         runCatching { am?.abandonAudioFocusRequest(focus) }
     }
 
-    private companion object { const val RATE = 1.15f; const val START_MS = 1_500L }
+    /** 키우기 전의 미디어 소리 크기(안 키웠으면 -1). */
+    private var was = -1
+    private var now = -1
+
+    /** 대답하는 동안만 미디어 소리를 80%까지 올린다. 꺼 두었거나 이어폰을 낀 때는 손대지 않는다. */
+    private fun louder() {
+        if (was >= 0) return
+        val a = am ?: return
+        runCatching {
+            if (a.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in EARS }) return
+            val v = a.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val want = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 8 / 10
+            if (v <= 0 || v >= want) return
+            a.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)
+            was = v; now = want
+        }
+    }
+
+    /** 그사이 사용자가 소리를 만졌으면 그대로 둔다. */
+    private fun quieter() {
+        val a = am ?: return
+        if (was < 0) return
+        runCatching { if (a.getStreamVolume(AudioManager.STREAM_MUSIC) == now) a.setStreamVolume(AudioManager.STREAM_MUSIC, was, 0) }
+        was = -1
+    }
+
+    private companion object {
+        const val RATE = 1.15f
+        const val START_MS = 1_500L
+        val EARS = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+    }
 }

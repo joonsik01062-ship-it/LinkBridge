@@ -29,6 +29,7 @@ class EarPicker(kinds: List<EarKind>) {
     private var i = 0
     private var tried = 0
     val current: EarKind? get() = list.getOrNull(i)
+    val size get() = list.size
 
     /** 알아들었거나 조용했다: 이 인식기는 멀쩡하다. */
     fun ok() { tried = 0 }
@@ -79,6 +80,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private var last = "없음"
     private var texted = false
     private var deaf = 0
+    private var rounds = 0
+    private var usedOwn = false
 
     val supported: Boolean get() = picker.current != null
 
@@ -128,9 +131,14 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         fun note(what: String) { last = "$name $what, 준비 ${if (ready) "됨" else "안 됨"}, 소리 세기 ${if (loud <= -100f) "모름" else loud.toInt().toString()}" }
         /** 글 없이 조용히 끝났다. 세 번 이어지고 한 번도 글을 못 받았으면 다른 인식기로 바꾼다. */
         fun nothing(what: String) {
+            val own = mic != null || usedOwn
             note(what)
             picker.ok()
-            if (!texted && ++deaf >= DEAF) { deaf = 0; picker.next() }
+            if (!texted && ++deaf >= DEAF) {
+                deaf = 0; picker.next()
+                // 마이크를 흘려 넣는 길을 인식기가 못 받는 폰일 수 있다: 모든 인식기를 돌아도 글이 없으면 원래 방식으로.
+                if (own && ++rounds >= picker.size) saved.edit().putBoolean(OWN, false).apply()
+            }
         }
 
         fun bad(never: Boolean, code: Int = 0) {
@@ -191,12 +199,19 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                 else { texted = true; keep(kind); picker.ok(); note("글 받음"); out.result(turn, l) }
             }
         })
-        status = "듣는 도구: $name 시작함 · 지난번: $last"
-        hush.begin()
-        waitFor(stuck, READY_MS)
         val i = intent()
-        if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, false)) mic = OwnMic.open { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } }?.also { it.into(i) }
-        runCatching { r.startListening(i) }.onFailure { bad(false) }
+        fun start() {
+            status = "듣는 도구: $name 시작함 · 지난번: $last"
+            waitFor(stuck, READY_MS)
+            runCatching { r.startListening(i) }.onFailure { bad(false) }
+        }
+        if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, true)) mic = OwnMic.open(
+            // 말소리가 난 뒤에야 인식기를 돌린다: 조용한 동안에는 껐다 켰다 하지 않는다.
+            voice = { main.post { if (g == gen) start() } },
+            ended = { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } },
+        )?.also { it.into(i) }
+        usedOwn = mic != null
+        if (mic == null) { hush.begin(); start() } else status = "듣는 도구: $name, 마이크를 켜 두고 말소리를 기다려요 · 지난번: $last"
     }
 
     private fun keep(kind: EarKind) { if (saved.getString(KIND, null) != kind.name) saved.edit().putString(KIND, kind.name).apply() }

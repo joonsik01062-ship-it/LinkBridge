@@ -8,10 +8,12 @@ import kotlin.math.sqrt
  */
 class VoiceEndpoint(private val rate: Int = 16_000) {
     private var noise = Double.MAX_VALUE
-    private var all = 0L
     private var voice = 0L
     private var hush = 0L
     private var spoken = 0L
+
+    /** 말소리가 나기 시작했다. */
+    val started: Boolean get() = voice >= VOICE_MS
 
     fun hear(pcm: ByteArray, n: Int): Boolean {
         val count = n / 2
@@ -23,24 +25,25 @@ class VoiceEndpoint(private val rate: Int = 16_000) {
         }
         val level = sqrt(sum / count)
         val ms = count * 1000L / rate
-        all += ms
         // 가장 조용했던 크기를 둘레 소리로 본다.
         noise = minOf(noise, level)
         val loud = level > (noise * OVER).coerceIn(LOW, HIGH)
         if (loud) { voice += ms; hush = 0 } else hush += ms
         if (voice >= VOICE_MS) spoken += ms
-        return if (voice >= VOICE_MS) hush >= QUIET_MS || spoken >= LONG_MS else all >= NOTHING_MS
+        // 말이 나기 전에 뚝 끊어지는 잡음은 모으지 않는다.
+        if (!started && hush >= GAP_MS) voice = 0
+        return started && (hush >= QUIET_MS || spoken >= LONG_MS)
     }
 
     private companion object {
         const val OVER = 2.5
-        const val LOW = 250.0
+        const val LOW = 180.0
         const val HIGH = 2_500.0
         /** 이만큼 소리가 나야 말로 친다. */
         const val VOICE_MS = 200L
         /** 말한 뒤 이만큼 조용하면 끝이다. */
         const val QUIET_MS = 1_000L
         const val LONG_MS = 15_000L
-        const val NOTHING_MS = 8_000L
+        const val GAP_MS = 500L
     }
 }
