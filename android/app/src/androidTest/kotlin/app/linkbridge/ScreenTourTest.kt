@@ -255,7 +255,8 @@ class ScreenTourTest {
             }
             val (r, ms) = ask("나 피곤해")
             assertTrue(r != null && r.known && r.asks && "알람 맞춰 드릴까요?" in r.text, "$r")
-            assertTrue(ask("내일 아침 7시에 일어나게 알람 부탁해").first.let { it == null || it.alarm?.hour == 7 })
+            // 새벽(7시 앞)에는 내일 7시가 하루를 넘으므로 안 된다고 하고 몇 시인지 묻는다.
+            ask("내일 아침 7시에 일어나게 알람 부탁해").first.let { assertTrue(it != null && (it.alarm?.hour == 7 || it.asks && "하루 안" in it.text), "$it") }
             assertEquals(null, ask("아브라카다브라 쿵짝").first)
             inst.runOnMainSync {
                 aegis.close()
