@@ -219,8 +219,10 @@ object PhoneAiModel : PhoneAiEngine {
             val blind = File(dir, "no-eyes")
             var m: PhoneModel? = null
             var eyes = false
-            if (!blind.exists()) {
-                runCatching { blind.createNewFile() }
+            // 사용자가 올리는 중에 앱을 닫아도 표시가 남으므로, 두 번 남았을 때에만 그림을 포기한다.
+            val fails = runCatching { blind.readText().toInt() }.getOrDefault(0)
+            if (fails < 2) {
+                runCatching { blind.writeText("${fails + 1}") }
                 m = (if (guard.cpuOnly) null else start(path, true, true)) ?: start(path, false, true)
                 eyes = m != null
                 runCatching { blind.delete() }
