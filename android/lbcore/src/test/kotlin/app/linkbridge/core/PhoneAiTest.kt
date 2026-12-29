@@ -80,7 +80,7 @@ class PhoneAiTest {
 
     @Test fun `규칙이 분명히 알면 AI를 부르지 않는다`() {
         for (r in listOf(RuleAnswer(TalkReply("가."), "safety"), RuleAnswer(TalkReply("가."), "alarm"), RuleAnswer(TalkReply("바로 119에 전화하세요."), "words", "", 0.5), RuleAnswer(TalkReply("가."), "core", "시각", 1.0), RuleAnswer(TalkReply("가."), "know", "", 0.95), RuleAnswer(TalkReply("가."), "cant", "날씨", 0.9), RuleAnswer(TalkReply("가."), "rule", "인사", 1.0))) {
-            rule = r; say("물음"); assertEquals(r.reply!!.text, text); assertTrue(ai.asked.isEmpty(), r.matched)
+            rule = r; say("오늘 물음"); assertEquals(r.reply!!.text, text); assertTrue(ai.asked.isEmpty(), r.matched)
         }
         rule = RuleAnswer(TalkReply("바로 119에 전화하세요."), "words"); say("불이 났어 어떡해 좀", order = true); assertTrue(ai.asked.isEmpty())
     }
@@ -101,6 +101,19 @@ class PhoneAiTest {
         // 시킨 말일 수 있으면 짐작이 먼저다.
         rule = RuleAnswer(TalkReply("규칙의 답."), "words", "", 0.85); ai.answers += "안함"; say("화면 봐 줘", order = true); assertEquals("규칙의 답.", text)
         ai.answers += "못함"; say("화면 봐 줘", order = true); assertEquals(VoiceReply.CANNOT, text)
+    }
+
+    @Test fun `규칙이 딴 이야기를 하면 AI가 답하고 위급한 말은 그대로다`() {
+        fun by(r: RuleAnswer, q: String): Boolean { rule = r; ai.asked.clear(); ai.answers.clear(); ai.answers += "그렇습니다."; say(q); return ai.asked.isNotEmpty() }
+        assertTrue(by(RuleAnswer(TalkReply("탁자 아래로 들어가세요. 멈추면 나가세요."), "everyday", "지진", 0.9), "지진은 왜 나"))
+        assertFalse(by(RuleAnswer(TalkReply("탁자 아래로 들어가세요. 멈추면 나가세요."), "everyday", "지진", 0.9), "지진 났어"))
+        assertFalse(by(RuleAnswer(TalkReply("바로 나가세요. 119에 전화하세요."), "everyday", "불", 0.9), "왜 불이 나"))
+        assertTrue(by(RuleAnswer(TalkReply("날씨는 아직 못 봅니다."), "cant", "날씨", 0.9), "삼각형 각을 다 더하면 몇 도야"))
+        assertFalse(by(RuleAnswer(TalkReply("날씨는 아직 못 봅니다."), "cant", "날씨", 0.9), "내일 몇 도야"))
+        assertTrue(by(RuleAnswer(TalkReply("오늘은 29일입니다."), "core", "날짜", 0.95), "일주일은 며칠이야"))
+        assertFalse(by(RuleAnswer(TalkReply("오늘은 29일입니다."), "core", "날짜", 0.95), "오늘 며칠이야"))
+        assertTrue(by(RuleAnswer(TalkReply("경기 결과는 못 봅니다."), "cant", "경기", 0.9), "축구하다가 자책골 넣었어"))
+        assertFalse(by(RuleAnswer(TalkReply("경기 결과는 못 봅니다."), "cant", "경기", 0.9), "어제 축구 누가 이겼어"))
     }
 
     @Test fun `모르는 이름과 해와 수는 지어내지 않는다`() {

@@ -15,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: app, q: g, alt: '' }
+          - { what: app, q: h, alt: '' }
           # 한 단계 큰 모델이면 나아지는지 견준다(앱에는 넣지 않았다).
-          - { what: app, q: g, alt: '', big: true }
-          - { what: ctl, q: f, alt: '', big: true }
+          - { what: app, q: h, alt: '', big: true }
+          - { what: ctl, q: f, alt: '' }
     env:
       LC_ALL: C.UTF-8
     steps:
