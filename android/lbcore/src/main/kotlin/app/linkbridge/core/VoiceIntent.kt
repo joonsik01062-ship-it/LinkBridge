@@ -86,7 +86,7 @@ object VoiceIntent {
         var weak: VoiceResult.Do? = null
         var miss: VoiceResult? = null
         for ((i, a) in alts.withIndex()) {
-            val r = one(a, ctx)
+            val r = one(a, ctx).let { x -> mended(a, x, ctx) ?: x }
             if (r is VoiceResult.Unknown || r is VoiceResult.Ignore) {
                 if (i == 0 && r is VoiceResult.Ignore && refuses(a)) return r
                 if (miss == null || miss is VoiceResult.Ignore && r is VoiceResult.Unknown && i == 0) miss = r
@@ -104,6 +104,27 @@ object VoiceIntent {
         }
         return weak ?: miss ?: VoiceResult.Ignore(first)
     }
+
+    /**
+     * 받아쓰기가 갈리거나("볼 륨") 소리대로 적힌("트러") 말을 [VoiceSound]로 고쳐 다시 읽는다. 그대로 읽은 것이 멀쩡하면 null.
+     * 짐작이라 끄기·닫기·지우기는 하지 않고, 찾을 말과 쓸 글은 말한 그대로일 때만 받는다.
+     */
+    private fun mended(raw: String, r: VoiceResult, ctx: VoiceContext): VoiceResult? {
+        if (r is VoiceResult.Cancel || r is VoiceResult.StopListening || r is VoiceResult.Unknown && r.say != null || raw.length > 60 || refuses(raw)) return null
+        val was = (r as? VoiceResult.Do)?.steps
+        if (was != null && was.none(::vague)) return null
+        val t = VoiceSound.mend(raw, named = was != null) ?: return null
+        val y = (one(t, ctx) as? VoiceResult.Do)?.steps ?: return null
+        if (y.any { heavy(it) || it.op == VoiceOp.KEY && it.s in setOf("delete", "backspace") || it == VoiceStep(VoiceOp.EDIT, "cut") || it.op == VoiceOp.HOTKEY }) return null
+        if (y.any { it.op in TEXTS && (it.s ?: "").substringAfter('\n') !in raw || it.op in PLACES && VoiceWords.known(it.s ?: "") == null }) return null
+        if (was != null && (y == was || y.count(::vague) >= was.count(::vague))) return null
+        return done(y, raw)
+    }
+    private fun vague(s: VoiceStep) = s.op in GUESSED && VoiceWords.known(s.s ?: "") == null && !(s.op == VoiceOp.CLICK && VoiceSound.knows(s.s ?: ""))
+    /** 이름이나 찾을 말로 잘못 들어가기 쉬운 일. */
+    private val GUESSED = setOf(VoiceOp.OPEN, VoiceOp.WIN_GO, VoiceOp.TAB_GO, VoiceOp.CLICK, VoiceOp.SEARCH)
+    private val PLACES = setOf(VoiceOp.OPEN, VoiceOp.TAB_GO, VoiceOp.WIN_GO)
+    private val TEXTS = setOf(VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TYPE, VoiceOp.FIND, VoiceOp.TRANSLATE, VoiceOp.PRICE)
 
     /** 모르는 이름이 들어 있는가. */
     private fun unsure(r: VoiceResult.Do) = r.steps.any { (it.op == VoiceOp.OPEN || it.op == VoiceOp.WIN_GO || it.op == VoiceOp.TAB_GO || it.op == VoiceOp.WIN_CLOSE) && it.s != null && VoiceWords.known(it.s) == null }
