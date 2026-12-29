@@ -115,9 +115,14 @@ class ScreenTourTest {
     /** 설정의 '폰 안의 AI'에서 받아서 쓰는 AI: 받기 전·받는 중·다 받은 뒤·꺼 둔 때의 모습. 실제로 받지는 않는다. */
     @Test fun phoneAiGet() = main { s ->
         s.go { AppNav.requestTab = NavTargets.SETTINGS }
-        fun scroll(n: android.view.accessibility.AccessibilityNodeInfo): Boolean = if (n.isScrollable) n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) else (0 until n.childCount).any { i -> n.getChild(i)?.let(::scroll) == true }
         fun root() = inst.uiAutomation.rootInActiveWindow
-        for (i in 0 until 12) { if (root()?.let { hasText(it, "받기 2.5GB") } == true) break; root()?.let(::scroll); settle(700) }
+        // 한 화면씩 넘기면 긴 카드의 단추를 지나칠 수 있어, 화면의 3분의 1씩 천천히 민다.
+        val m = app.resources.displayMetrics
+        for (i in 0 until 40) {
+            if (root()?.let { hasText(it, "받기 2.5GB") } == true) break
+            inst.uiAutomation.executeShellCommand("input swipe ${m.widthPixels / 2} ${m.heightPixels * 2 / 3} ${m.widthPixels / 2} ${m.heightPixels / 3} 600").close()
+            settle(1200)
+        }
         assertOnScreen("받기 2.5GB", "phone_ai_get"); shot("phone_ai_get")
         val was = PhoneAiModel.ui
         for ((name, u, text) in listOf(
@@ -275,7 +280,8 @@ class ScreenTourTest {
             assertTrue(r != null && r.known && r.asks && "알람 맞춰 드릴까요?" in r.text, "$r")
             // 새벽(7시 앞)에는 내일 7시가 하루를 넘으므로 안 된다고 하고 몇 시인지 묻는다.
             ask("내일 아침 7시에 일어나게 알람 부탁해").first.let { assertTrue(it != null && (it.alarm?.hour == 7 || it.asks && "하루 안" in it.text), "$it") }
-            assertEquals(null, ask("아브라카다브라 쿵짝").first)
+            // 새 이지스는 모르는 말에 입을 다물지 않고 무슨 뜻인지 되묻는다. 알람을 걸거나 아는 척하지 않으면 된다.
+            ask("아브라카다브라 쿵짝").first.let { assertTrue(it == null || it.alarm == null && "뜻" in it.text, "$it") }
             inst.runOnMainSync {
                 aegis.close()
                 VoiceControl.showForTest(VoiceUi(on = true, heard = "이지스 나 피곤해", reply = r!!.text, speaking = true, note = "준비 ${load}ms · 대답 ${ms}ms", news = 6))
