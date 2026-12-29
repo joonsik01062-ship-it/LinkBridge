@@ -106,6 +106,7 @@ class PhoneAiTest {
     @Test fun `규칙이 딴 이야기를 하면 AI가 답하고 위급한 말은 그대로다`() {
         fun by(r: RuleAnswer, q: String): Boolean { rule = r; ai.asked.clear(); ai.answers.clear(); ai.answers += "그렇습니다."; say(q); return ai.asked.isNotEmpty() }
         assertTrue(by(RuleAnswer(TalkReply("탁자 아래로 들어가세요. 멈추면 나가세요."), "everyday", "지진", 0.9), "지진은 왜 나"))
+        assertTrue(by(RuleAnswer(TalkReply("창에서 떨어져 계시면 안전합니다. 밖이시라면 안으로 들어가세요."), "everyday", "천둥", 0.9), "천둥은 왜 쳐"))
         assertFalse(by(RuleAnswer(TalkReply("탁자 아래로 들어가세요. 멈추면 나가세요."), "everyday", "지진", 0.9), "지진 났어"))
         assertFalse(by(RuleAnswer(TalkReply("바로 나가세요. 119에 전화하세요."), "everyday", "불", 0.9), "왜 불이 나"))
         assertTrue(by(RuleAnswer(TalkReply("날씨는 아직 못 봅니다."), "cant", "날씨", 0.9), "삼각형 각을 다 더하면 몇 도야"))

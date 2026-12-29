@@ -16,8 +16,7 @@ jobs:
       matrix:
         include:
           - { what: app, q: h, alt: '' }
-          # 한 단계 큰 모델이면 나아지는지 견준다(앱에는 넣지 않았다).
-          - { what: app, q: h, alt: '', big: true }
+          # 한 단계 큰 모델(E4B)과 견주려면 big: true 를 붙인다. 앱에는 넣지 않았다.
           - { what: ctl, q: f, alt: '' }
     env:
       LC_ALL: C.UTF-8

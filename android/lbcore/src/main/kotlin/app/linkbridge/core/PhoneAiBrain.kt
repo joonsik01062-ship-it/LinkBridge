@@ -27,7 +27,7 @@ class RuleAnswer(val reply: TalkReply?, val matched: String = "", val topic: Str
     fun fits(text: String): Boolean = reply != null && !(topic == "근데" && text.count { it.isLetterOrDigit() } > 3) && (matched in WRITTEN && sure >= 0.85 || topic == "이지스" && sure >= 0.6) && topic !in MAKER && text.count { it.isLetterOrDigit() } <= (if (matched == "everyday") MIDDLE else SHORT)
     /** 규칙이 낱말 하나만 보고 딴 이야기를 했다(까닭을 물었는데 하라는 말, 날씨 말이 없는데 날씨): AI가 있으면 AI가 답한다. 위험하거나 위급한 말의 답은 그대로 둔다. */
     fun astray(text: String): Boolean = reply != null && matched != "safety" && reply.alarm == null && !HELP.containsMatchIn(reply.text) && (
-        (matched == "words" || matched == "everyday") && WHY.containsMatchIn(text) && "세요" in reply.text.substringBefore(". ") ||
+        (matched == "words" || matched == "everyday") && WHY.containsMatchIn(text) && "세요" in reply.text ||
         matched == "core" && topic == "날짜" && SPAN.containsMatchIn(text) ||
         matched == "cant" && topic == "경기" && DID.containsMatchIn(text) ||
         ABOUT[topic]?.containsMatchIn(text) == false)
