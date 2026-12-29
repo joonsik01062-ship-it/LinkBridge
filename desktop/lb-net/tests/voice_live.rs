@@ -482,6 +482,15 @@ fn voice_live_price() {
         }
     });
     println!("LIVE 최저가 읽기({}): {got:?}", w.exe);
+    // 틀리면 고칠 수 있게 읽은 나무를 적는다(지어낸 화면이라 개인정보가 없다).
+    if let Some(t) = os.page_tree(w.id) {
+        fn show(n: &lb_net::voice::PageNode, d: usize) {
+            let link = if n.link { "[링크] " } else { "" };
+            println!("LIVE 나무 {}{link}{:?}", "  ".repeat(d), n.name);
+            n.kids.iter().for_each(|k| show(k, d + 1));
+        }
+        show(&t.root, 0);
+    }
     shut(&os, w.id);
     assert!(
         got.as_ref()

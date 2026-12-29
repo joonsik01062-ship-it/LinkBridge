@@ -584,6 +584,8 @@ pub fn ui_page_tree(win: u64) -> Option<PageTree> {
                 req.AddProperty(UIA_NamePropertyId).ok()?;
                 req.AddProperty(UIA_ControlTypePropertyId).ok()?;
                 req.SetTreeScope(TreeScope_Subtree).ok()?;
+                // 보통 보기는 글 조각("중고"·"해외" 같은 줄 이름)을 빼먹는다: 모두 받는다.
+                req.SetTreeFilter(&u.auto.RawViewCondition().ok()?).ok()?;
                 doc.BuildUpdatedCache(&req).ok()
             })();
             if let Some(a) = &slow {
