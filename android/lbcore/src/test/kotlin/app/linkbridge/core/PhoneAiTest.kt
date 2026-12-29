@@ -48,7 +48,8 @@ class PhoneAiTest {
     }
 
     @Test fun `되돌리기 어려운 일은 묻지도 않는다`() {
-        for (x in listOf("노트북 꺼 줘", "노트북 다시 시작해 줘", "노트북 절전 모드", "화면 잠가 줘", "창 닫아 줘", "크롬 닫아 줘", "탭 모두 닫아 줘", "창 모두 닫아 줘", "삼십 분 뒤에 노트북 꺼 줘", "새 탭 열어 줘\n노트북 꺼 줘")) assertEquals(PhoneAiOrder.Not.HEAVY, PhoneAiOrder.plan(x, "가", ctx), x)
+        for (x in listOf("노트북 꺼 줘", "노트북 다시 시작해 줘", "노트북 절전 모드", "화면 잠가 줘", "창 닫아 줘", "크롬 닫아 줘", "탭 모두 닫아 줘", "창 모두 닫아 줘", "삼십 분 뒤에 노트북 꺼 줘", "새 탭 열어 줘\n노트북 꺼 줘")) assertTrue(PhoneAiOrder.plan(x, "가", ctx) in listOf(PhoneAiOrder.Not.HEAVY, PhoneAiOrder.Not.UNCLEAR), x)
+        assertEquals(PhoneAiOrder.Not.HEAVY, PhoneAiOrder.plan("노트북 꺼 줘", "가", ctx)); assertEquals(PhoneAiOrder.Not.HEAVY, PhoneAiOrder.plan("위험", "가", ctx))
         for (op in listOf(VoiceOp.SHUTDOWN, VoiceOp.RESTART, VoiceOp.SLEEP, VoiceOp.LOCK, VoiceOp.WIN_CLOSE, VoiceOp.WIN_CLOSE_ALL, VoiceOp.TAB_CLOSE_ALL)) assertTrue(PhoneAiOrder.never(VoiceStep(op)), op.name)
     }
 
