@@ -70,5 +70,11 @@ done
 adb shell am instrument -w -e class app.linkbridge.ui.voice.OwnMicPipeTest app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/ownmic.txt" 2>&1
 if grep -qE "OK \([0-9]+ tests\)" "$OUT/ownmic.txt"; then echo "OK   ownmic"; else echo "FAIL ownmic"; failed="$failed ownmic"; cat "$OUT/ownmic.txt"; fi
 
+# [듣기 검사]가 끝까지 돈다(EarCheckTest). 결과 글은 LbEar 로 남긴다.
+adb logcat -c
+adb shell am instrument -w -e class app.linkbridge.ui.voice.EarCheckTest app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/earcheck.txt" 2>&1
+adb logcat -d | grep -E " LbEar " | tee "$OUT/earcheck-report.txt"
+if grep -qE "OK \([0-9]+ tests?\)" "$OUT/earcheck.txt"; then echo "OK   earcheck"; else echo "FAIL earcheck"; failed="$failed earcheck"; cat "$OUT/earcheck.txt"; fi
+
 if [ -n "$failed" ]; then echo "실패:$failed"; exit 1; fi
 echo "모든 화면이 열렸어요. 잘림은 $OUT 의 스크린샷을 눈으로 확인하세요."

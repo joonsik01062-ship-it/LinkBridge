@@ -2,6 +2,8 @@ package app.linkbridge.ui.voice
 
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -86,6 +88,18 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
     }
 }
 
+/** 말을 못 알아듣는 폰에서 까닭을 찾는 [듣기 검사]. */
+@Composable
+private fun EarCheckPanel() {
+    val ctx = LocalContext.current
+    OutlinedButton(onClick = { if (EarCheck.running) EarCheck.cancel() else EarCheck.start(ctx) }) { Text(if (EarCheck.running) "검사 멈추기" else "듣기 검사 (말을 못 알아들을 때)", fontSize = 16.sp) }
+    if (EarCheck.running) Text(EarCheck.step, fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+    if (EarCheck.report.isNotEmpty()) {
+        Text(EarCheck.report, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+        if (!EarCheck.running) Button(onClick = { ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("듣기 검사", EarCheck.report)) }) { Text("결과 복사", fontSize = 18.sp) }
+    }
+}
+
 /** 새 소식([reset])이 오면 맨 위로 돌아온다(예시를 훑는 중에도 결과가 보이게). */
 @Composable
 private fun Scroll(modifier: Modifier, reset: Int = 0, content: @Composable ColumnScope.() -> Unit) {
@@ -117,6 +131,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         }
         if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
     }
+    EarCheckPanel()
     if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
     if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
     if (ui.needMic) {

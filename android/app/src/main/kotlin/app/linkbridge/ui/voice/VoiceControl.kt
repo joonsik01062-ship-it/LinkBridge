@@ -99,7 +99,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         BeepHush(a, main).restore()
         PhoneMouth.restore(a)
         PhoneAiModel.install(a)
-        AppVisibility.addOnHidden { made?.hidden(true) }
+        AppVisibility.addOnHidden { EarCheck.cancel(); made?.hidden(true) }
         FxRuntime.onMicHolds = { made?.otherMic(FxRuntime.micHeldByOther(this)) }
     }
 
@@ -113,6 +113,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 켠다. 마이크 권한이 없으면 그때 한 번 묻고, 허락하면 바로 듣는다. */
     fun turnOn(act: Activity) {
         if (on) return
+        EarCheck.cancel()
         reason()?.let { if (act !is VoiceActivity) FxRuntime.tell(it); brain.noEar(it); return }
         if (!micGranted()) {
             wantAfterPermission = true
