@@ -68,7 +68,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -82,9 +82,9 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
                 ) { Text(if (ui.on) "끄기" else "🎤 켜기", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1.3f), reset = ui.news) { if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
+                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
         }
     }
 }

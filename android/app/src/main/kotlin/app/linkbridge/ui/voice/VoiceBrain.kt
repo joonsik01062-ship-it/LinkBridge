@@ -15,6 +15,7 @@ import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceOp
+import app.linkbridge.core.VoicePractice
 import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
 import app.linkbridge.core.VoiceRoute
@@ -88,6 +89,9 @@ interface VoicePointer {
 
 data class VoiceWindow(val title: String, val exe: String, val minimized: Boolean)
 
+/** 따라 하기 연습에서 누르는 것. */
+enum class PracticeTap { START, SKIP, STOP }
+
 /** 화면에 그릴 것 전부. */
 data class VoiceUi(
     val on: Boolean = false,
@@ -130,6 +134,10 @@ data class VoiceUi(
     data class Mine(
         /** 고쳐 줘서 배운 말. */
         val taught: List<VoiceTaught.Word> = emptyList(),
+        /** 따라 하기 연습의 몇 번째인가(안 하면 null, 다 하면 연습 수). */
+        val practice: Int? = null,
+        /** 연습이 안 됐을 때 한 줄. */
+        val practiceNote: String = "",
     )
 
     enum class Mark { WAIT, DOING, OK, FAIL }
@@ -193,6 +201,10 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 고쳐 주면 기억하기. 없으면 배우지 않는다. */
     var taught: VoiceTaught.Book? = null
         set(b) { field = b; showTaught() }
+    /** 연습 말대로 보낸 요청의 번호. */
+    private var practising: String? = null
+    /** 연습 말이 여러 개라 골라야 했다: 다음의 "첫 번째"도 연습한 것으로 친다. */
+    private var practiceChose = false
     /** 바로 앞에 들은 말: "아니야, 내 말은 ○○"이 고치는 것. */
     private var missed = ""
     private var missedAt = NEVER
@@ -425,6 +437,35 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     private fun showTaught() { set(ui.copy(mine = ui.mine.copy(taught = taught?.all().orEmpty()))) }
 
+    // ── 따라 하기 연습 ──
+
+    fun practice(tap: PracticeTap) {
+        val at = ui.mine.practice
+        val next = when (tap) { PracticeTap.START -> 0; PracticeTap.SKIP -> at?.plus(1); PracticeTap.STOP -> null }
+        practiceAt(next)
+    }
+
+    private fun practiceAt(i: Int?, note: String = "") {
+        practising = null; practiceChose = false
+        set(ui.copy(mine = ui.mine.copy(practice = i, practiceNote = note), news = ui.news + 1))
+    }
+
+    /** 노트북에 보냈다: 지금 연습하는 일이면 끝을 기다린다. */
+    private fun practiceSent(id: String, steps: List<VoiceStep>) {
+        val at = ui.mine.practice ?: return
+        if (VoicePractice.matches(at, steps) || practiceChose && steps.singleOrNull()?.op == VoiceOp.CLICK_N) practising = id
+    }
+
+    private fun practiceState(s: VoiceMessages.State) {
+        if (s.id != practising || !s.st.terminal) return
+        val at = ui.mine.practice ?: return
+        when {
+            s.st == VoiceMessages.St.DONE -> practiceAt(at + 1)
+            s.choices.isNotEmpty() -> { practiceAt(at, "여러 개예요. “첫 번째”라고 말해 보세요."); practiceChose = true }
+            else -> practiceAt(at, "안 됐어요. 다시 말하거나 [건너뛰기]를 누르세요.")
+        }
+    }
+
     /** 배운 말 하나를 지운다. */
     fun forget(said: String) { taught?.remove(said); showTaught() }
 
@@ -618,6 +659,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     fun state(s: VoiceMessages.State) {
         if (s.id == probeId) { probeId = null; switchOff = s.st == VoiceMessages.St.OFF; check(); return }
         val mine = s.id == listen.running
+        practiceState(s)
         if (s.id == rowsId) mark(s)
         val steps = sent
         val want = if (mine) lookFor(s, steps) else null
@@ -776,6 +818,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     rowsId = a.id
                     u = u.copy(rows = a.labels.mapIndexed { i, l -> VoiceUi.Row(l, if (i == 0) VoiceUi.Mark.DOING else VoiceUi.Mark.WAIT) }, choices = emptyList())
                     sent = a.steps
+                    practiceSent(a.id, a.steps)
                     stopLooking() // 다른 것을 시켰다: 늦게 본 답으로 누르지 않는다
                     if (a.steps.singleOrNull()?.op == VoiceOp.LOOK) looking = wanted?.let { Looking(a.id, it, now() + LOOK_MS) }
                     laptop.run(a.id, a.steps) { act(listen.sendFailed(a.id)) }
@@ -799,7 +842,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine); missed = "" }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "")); missed = ""; practising = null }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).

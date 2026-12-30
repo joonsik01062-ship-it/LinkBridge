@@ -472,6 +472,16 @@ class VoiceBrainTest {
         ear.hear("어쩌구 저쩌구"); ear.hear("아니야 내 말은 안녕이라고 써 줘"); assertTrue(ui.mine.taught.isEmpty())
         ear.hear("아니야 내 말은 뿌뿌뿌"); assertTrue("못 알아들었어요" in ui.reply, ui.reply)
     }
+
+    @Test fun `따라 하기 연습은 된 것만 넘어가고 건너뛰고 그만둔다`() {
+        b.turnOn(); b.practice(PracticeTap.START); assertEquals(0, ui.mine.practice)
+        ear.hear("설정 눌러"); reply(0, St.FAIL, "못 찾았어요."); assertEquals(0, ui.mine.practice); assertTrue("건너뛰기" in ui.mine.practiceNote)
+        ear.hear("설정 눌러"); reply(0, St.FAIL, "여러 개예요.", listOf("설정", "설정 2")); ear.hear("첫 번째"); reply(0, St.DONE); assertEquals(1, ui.mine.practice)
+        ear.hear("유튜브 열어"); reply(0, St.DONE); assertEquals(1, ui.mine.practice, "다른 말로는 안 넘어간다")
+        ear.hear("아래로 내려"); reply(0, St.DONE); assertEquals(2, ui.mine.practice)
+        b.practice(PracticeTap.SKIP); assertEquals(3, ui.mine.practice)
+        b.practice(PracticeTap.STOP); assertNull(ui.mine.practice)
+    }
 }
 
 class VoiceLookFlowTest {

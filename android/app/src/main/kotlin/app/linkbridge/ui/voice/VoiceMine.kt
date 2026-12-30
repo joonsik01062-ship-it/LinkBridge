@@ -1,0 +1,45 @@
+package app.linkbridge.ui.voice
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.linkbridge.core.VoicePractice
+import app.linkbridge.ui.LB
+import app.linkbridge.ui.minTouch
+
+/** 따라 하기 연습. 안 하는 중이면 시작하는 단추만, 하는 중이면 지금 할 말을 크게. */
+@Composable
+internal fun Practice(at: Int?, note: String, on: (PracticeTap) -> Unit) {
+    if (at == null) {
+        OutlinedButton(onClick = { on(PracticeTap.START) }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("따라 하기 연습", fontSize = 18.sp) }
+        return
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val step = VoicePractice.STEPS.getOrNull(at)
+        if (step == null) {
+            Text("연습 끝! 잘했어요.", fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+            Button(onClick = { on(PracticeTap.STOP) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("닫기", fontSize = 20.sp) }
+            return@Column
+        }
+        Text("따라 하기 연습 ${at + 1}/${VoicePractice.STEPS.size}", style = MaterialTheme.typography.titleMedium)
+        Text("“${step.say}”라고 말해 보세요", fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+        Text(step.watch, fontSize = 18.sp, lineHeight = 26.sp)
+        if (note.isNotEmpty()) Text(note, fontSize = 18.sp, lineHeight = 26.sp, color = LB.Danger)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { on(PracticeTap.SKIP) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("건너뛰기", fontSize = 18.sp) }
+            OutlinedButton(onClick = { on(PracticeTap.STOP) }, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("그만하기", fontSize = 18.sp) }
+        }
+    }
+}

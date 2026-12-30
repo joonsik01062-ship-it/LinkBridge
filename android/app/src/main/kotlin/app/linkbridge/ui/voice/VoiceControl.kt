@@ -136,6 +136,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
     fun said(alternatives: List<String>, spoken: Boolean = false) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives, spoken) }
+    /** 따라 하기 연습: 시작·건너뛰기·그만. */
+    fun practice(tap: PracticeTap) = brain.practice(tap)
     /** 배운 말 하나를 지운다. */
     fun forget(said: String) = brain.forget(said)
     fun choose(i: Int) = brain.choose(i)
