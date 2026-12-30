@@ -131,6 +131,74 @@ object VoiceIntent {
     /** 모르는 이름이 들어 있는가. */
     private fun unsure(r: VoiceResult.Do) = r.steps.any { (it.op == VoiceOp.OPEN || it.op == VoiceOp.WIN_GO || it.op == VoiceOp.TAB_GO || it.op == VoiceOp.WIN_CLOSE) && it.s != null && VoiceWords.known(it.s) == null }
 
+    private const val NOT_SAVE = "저장(?:은|을)? ?(?:하지 ?(?:마|말|않)|안 ?(?:하|함|해|할))"
+    private const val MOUSE_TALK = "마우스.*(?:움직|옮겨|이동|가서|가져)"
+    private const val NO_WHERE = "마우스를 어디로 옮길지 말해 주세요. 예: “마우스 움직여서 설정 클릭해”."
+    private const val SHUT = "(?:닫아|닫고|꺼|끄고)(?:줘|줘요|주세요)?"
+    /** "저장 안 하고 창 닫아": 버리는 것은 되돌릴 수 없으니 말 전체가 이 꼴일 때만이다. */
+    private const val SKIP_THEN = "저장(?:은|을)?(?:안하고|안하고서|하지말고|하지않고|없이)(?:그냥)?(.{0,10}?)$SHUT"
+    private const val THEN_SKIP = "(.{0,10}?)(?:그냥)?$SHUT(?:저장(?:은|을)?(?:안하고|안하고서|하지말고|하지않고|안함(?:눌러(?:줘)?)?|하지마(?:라|세요)?|안해|안할게))"
+    private const val DONT = "저장 안 함"
+
+    /** 동사를 먼저 말한 것("닫아 창")과 앞의 부름말("야 너 …")을 바로 놓는다. */
+    private fun reorder(raw: String): String {
+        val t = raw.trim()
+        rx("^(?:(?:야|너|그 뭐야|그 뭐지|그거 뭐야|있잖아) )+(?=\\S)").find(t)?.let { return t.substring(it.range.last + 1) }
+        if (t == "탭 새로고침" || t == "탭 새로 고침") return "새로고침"
+        rx("^(닫아|내려|최소화|눌러|열어|켜)(?: 줘)? (.+?)( 저장.*)?$").matchEntire(t)?.let { m ->
+            val (verb, x, rest) = m.destructured
+            val kind = VoiceWords.known(x)?.type
+            if (x in setOf("창", "이 창", "탭", "이 탭") && verb != "눌러" && verb != "열어" && verb != "켜" || (verb == "열어" || verb == "켜") && kind != null || verb == "눌러" && x.endsWith("버튼")) return "$x $verb$rest"
+        }
+        return raw
+    }
+
+    /** 위의 읽기가 단추 이름으로 잘못 넣기 쉬운 말. 해당 없으면 null. */
+    private fun special(raw: String, ctx: VoiceContext): VoiceResult? {
+        val c = raw.filter { it.isLetterOrDigit() }
+        if (c.isEmpty()) return null
+        fun go(vararg x: VoiceStep) = done(x.toList(), raw)
+        if (!raw.trim().endsWith("?")) (rx(SKIP_THEN).matchEntire(c) ?: rx(THEN_SKIP).matchEntire(c))?.let { m ->
+            val x = m.groupValues[1].removeSuffix("은").removeSuffix("을").removeSuffix("를")
+            val app = VoiceWords.known(x.removeSuffix("창"))?.takeIf { it.type == Type.APP }?.name
+            val window = x in setOf("", "창", "이창", "지금창")
+            // 대상 없는 "꺼"는 노트북 끄기일 수 있다.
+            if ((window || app != null) && !(x.isEmpty() && has("(?:꺼|끄고)", c))) return go(VoiceStep(VoiceOp.WIN_CLOSE, app), VoiceStep(VoiceOp.CLICK, DONT))
+        }
+        if (hit("저장안함(?:버튼)?(?:을|를)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.CLICK, DONT))
+        if (hit("(?:창|이창)?(?:을|를)?닫아(?:줘)?저장하고(?:나서)?", c)) return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.")
+        if (hit("(?:길게|꾹|오래)(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), "길게 누르기는 아직 못 해요.")
+        if (hit("(?:어+|음+|아+)(?:클릭)(?:해)?(?:줘)?", c)) return go(VoiceStep(VoiceOp.MOUSE, "left"))
+        if (hit("마우스(?:를)?(?:화면)?(?:가운데|중앙)(?:으)?(?:로)?(?:가서|옮겨서|이동해서|움직여서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"), VoiceStep(VoiceOp.MOUSE, "left"))
+        if (hit("마우스(?:를)?(?:옮겨서|움직여서|이동해서|가서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
+        rx("(아래|위)로(?:내리고|올리고)(?:눌러|클릭)(?:해)?(?:줘)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SCROLL, if (it.groupValues[1] == "위") "up" else "down"), VoiceStep(VoiceOp.MOUSE, "left")) }
+        rx("마우스(?:를)?(살짝|조금|많이)?(왼쪽|오른쪽)(위|아래)(?:로)?").matchEntire(c)?.let { m ->
+            val (how, x, y) = m.destructured
+            val two = listOf("마우스 $how ${x}으로", "마우스 $how ${y}로").map { (read(it.replace("  ", " "), ctx) as? VoiceResult.Do)?.steps?.singleOrNull() ?: return null }
+            return go(*two.toTypedArray())
+        }
+        rx("마우스(?:를)?(살짝|조금)(위|아래)").matchEntire(c)?.let { return read("마우스 ${it.groupValues[1]} ${it.groupValues[2]}로", ctx) }
+        // 방금 한 가벼운 일에 이어 "더", "반대로". 말 전체가 그것뿐일 때만.
+        if (ctx.last.isNotEmpty() && ctx.last.all { it.op in NUDGE }) {
+            if (hit("(?:조금|좀)?더(?:해(?:줘)?)?", c)) return done(ctx.last, raw)
+            if (hit("(?:다시)?(?:반대로|반대쪽으로)(?:해(?:줘)?)?", c) && ctx.last.all { it.s in OPPOSITE }) return done(ctx.last.map { it.copy(s = OPPOSITE.getValue(it.s!!)) }, raw)
+        }
+        return null
+    }
+    private val NUDGE = setOf(VoiceOp.VOL, VoiceOp.BRIGHT, VoiceOp.SCROLL, VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES, VoiceOp.ZOOM, VoiceOp.SEEK, VoiceOp.SPEED, VoiceOp.MOUSE_MOVE)
+    private val OPPOSITE = mapOf("up" to "down", "down" to "up", "left" to "right", "right" to "left", "in" to "out", "out" to "in")
+
+    /** 찾을 말의 첫머리 "그·저·이제"는 제목일 수 있다("그 해 여름"): 말에 있던 대로 둔다. */
+    private fun keepSearch(raw: String, r: VoiceResult): VoiceResult {
+        if (r !is VoiceResult.Do) return r
+        return r.copy(steps = r.steps.map { x ->
+            if (x.op != VoiceOp.SEARCH && x.op != VoiceOp.SEARCH_ON) return@map x
+            val q = x.s!!.substringAfter('\n')
+            val lead = listOf("그 ", "저 ", "이제 ").firstOrNull { raw.contains(it + q) && !q.startsWith(it) && (raw.startsWith(it + q) || raw.contains("에서 $it$q")) } ?: return@map x
+            x.copy(s = x.s.dropLast(q.length) + lead + q)
+        })
+    }
+
     /** "… 버튼 좀 눌러 줘"에서 …(말한 글자 그대로). */
     private const val PRESSED = "^(?:(?:지금|저기|그|이제|좀) )*(.+?)(?: ?(?:버튼|단추))?(?:을|를)?(?: (?:좀|한번|한 번))? ?(?:눌러|클릭|터치)(?: ?해)?(?: ?(?:줘|줘요|주세요|봐|줄래|줄래요|라|요))?[.!?~ ]*$"
     /** 모두·전체로 시작하는 단추 이름. "전체 화면"은 단추 이름이 아니라 하는 일이라 넣지 않는다. */
@@ -141,13 +209,17 @@ object VoiceIntent {
      * "모두 지우기 클릭해"를 '모두 골라 지우고 누르기'로 읽으면 글이 지워진다.
      */
     private fun one(raw: String, ctx: VoiceContext): VoiceResult {
-        val r = read(raw, ctx)
+        val t = reorder(raw)
+        if (t != raw) return one(t, ctx).let { if (it is VoiceResult.Do) it.copy(heard = raw) else it }
+        special(raw, ctx)?.let { return it }
+        val r = keepSearch(raw, read(raw, ctx))
+        if ((r as? VoiceResult.Do)?.steps?.any { it == VoiceStep(VoiceOp.EDIT, "save") } == true && has(NOT_SAVE, raw)) return VoiceResult.Unknown(raw, listOf("저장 안 하고 창 닫아"))
         val steps = (r as? VoiceResult.Do)?.steps ?: return r
+        if (steps.any { it.op == VoiceOp.CLICK && MOUSE_TALK.let { p -> has(p, it.s ?: "") } }) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
         val name = rx(PRESSED).matchEntire(raw.trim())?.groupValues?.get(1)?.trim() ?: return r
-        val only = steps.singleOrNull()?.takeIf { it.op == VoiceOp.CLICK }
         // 이름 뒤의 "클릭해"를 따로 읽어 다른 일을 하고 지금 자리를 누르는 것.
         val split = steps.size > 1 && steps.last() == VoiceStep(VoiceOp.MOUSE, "left") && "마우스" !in name && !has("(?:고|서|다음|다음에)$", name)
-        if (!(hit(EVERY, name) || split || only != null && (name.startsWith("이어서 ") || name == "캡쳐"))) return r
+        if (!(hit(EVERY, name) || split)) return r
         return done(listOf(VoiceStep(VoiceOp.CLICK, name)), raw)
     }
 
