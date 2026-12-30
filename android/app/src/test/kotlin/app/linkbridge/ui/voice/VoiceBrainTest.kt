@@ -219,7 +219,7 @@ class VoiceBrainTest {
     }
     private val log = ArrayList<String>()
     private val mouth = Mouth(log)
-    private val pc2 = object : VoiceLaptop by pc { override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { log += "보냄"; pc.run(id, steps, failed) } }
+    private val pc2 = object : VoiceLaptop by pc { override fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) { log += "보냄"; pc.run(id, steps, unnamed, failed) } }
     private val t = VoiceBrain(ear, pc2, { now }, mouth = mouth)
     private fun back(st: St, msg: String? = null, choices: List<String> = emptyList(), i: Int = 0) = t.state(State(pc.runs.last().first, i, st, msg, choices))
 
@@ -553,7 +553,7 @@ class VoiceLookFlowTest {
         override fun seesIcons() = eyes
         override fun problem(): VoiceProblem? = null
         override fun probe(id: String) {}
-        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { runs += id to steps }
+        override fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) { runs += id to steps }
         override fun cancel(id: String) {}
         override fun windows(cb: (List<VoiceWindow>?) -> Unit) = cb(null)
     }

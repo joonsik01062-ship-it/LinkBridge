@@ -107,7 +107,7 @@ class SayOnDeviceTest {
         val laptop = object : VoiceLaptop {
             override fun problem(): VoiceProblem? = null
             override fun probe(id: String) {}
-            override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { runs++; ran = id to steps.size }
+            override fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) { runs++; ran = id to steps.size }
             override fun cancel(id: String) {}
             override fun windows(cb: (List<VoiceWindow>?) -> Unit) = cb(listOf(VoiceWindow("YouTube - Chrome", "chrome.exe", false)))
         }
