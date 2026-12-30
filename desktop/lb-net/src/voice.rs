@@ -1447,9 +1447,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
                 })
             }
             // "작은 창 내려": 작은 답 창은 치우고, 크기를 줄여 둔 창과 우리 창을 내린다.
-            (Op::WinArrange(Arrange::Min, s), _)
-                if s.as_deref().is_some_and(small_name) =>
-            {
+            (Op::WinArrange(Arrange::Min, s), _) if s.as_deref().is_some_and(small_name) => {
                 let noted = me.note.text().is_some();
                 cx.check().and_then(|()| {
                     me.note.set(None);
@@ -3023,7 +3021,10 @@ impl Ctx<'_> {
         self.ask(
             None,
             vec![
-                ("그냥 지우기".into(), Target::Erase(w.id, Box::new(op.clone()))),
+                (
+                    "그냥 지우기".into(),
+                    Target::Erase(w.id, Box::new(op.clone())),
+                ),
                 ("취소".into(), Target::Never),
             ],
             "중요하다고 하신 창이에요. 그래도 지울까요?",
@@ -3073,7 +3074,9 @@ impl Ctx<'_> {
             n += usize::from(self.os.arrange(id, Arrange::Min) != Acted::Failed);
         }
         if n == 0 {
-            return fail("내릴 작은 창을 찾지 못했어요. 닫기 단추만 있는 창은 닫아 달라고 말해 주세요.");
+            return fail(
+                "내릴 작은 창을 찾지 못했어요. 닫기 단추만 있는 창은 닫아 달라고 말해 주세요.",
+            );
         }
         self.target = None;
         ok("작은 창을 내렸어요.")

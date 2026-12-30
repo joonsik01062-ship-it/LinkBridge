@@ -118,7 +118,8 @@ mod voice_uia;
 mod wins;
 pub use wins::{
     admin_window, close_window, focus_window, get_placement, list_windows, minimize_window,
-    monitors, place_window, set_placement, small_windows, window_rect, MonitorArea, Placement, WinInfo,
+    monitors, place_window, set_placement, small_windows, window_rect, MonitorArea, Placement,
+    WinInfo,
 };
 
 #[cfg(windows)]
