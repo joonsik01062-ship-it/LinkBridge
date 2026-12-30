@@ -34,4 +34,11 @@ class VoicePriceTest {
         assertFalse(price("이거 최저가 찾아 줘") != null)
         assertTrue((VoiceIntent.parse("이거 최저가 찾아 줘") as VoiceResult.Unknown).say!!.contains("이름"))
     }
+
+    @Test fun `물건 이름이 없으면 '최저가'를 검색하지 않고 이름을 묻는다`() {
+        for (x in listOf("최저가 찾아 줘", "이지스 최저가 검색해 줘", "이거 최저가 알려 줘")) {
+            val r = VoiceRoute.route(listOf(x), VoiceContext()).result
+            assert(r is VoiceResult.Unknown && r.say?.startsWith("어떤 물건") == true) { "$x: $r" }
+        }
+    }
 }

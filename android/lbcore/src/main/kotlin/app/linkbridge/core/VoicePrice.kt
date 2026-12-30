@@ -10,6 +10,9 @@ object VoicePrice {
         "(?: ?(?:(?:찾아|알아|검색|말해|알려|조회|비교|확인)(?: ?해)? ?(?:봐 ?)?(?:줘|줘요|주세요|줄래|줄래요|주라|달라|봐|봐요)?|(?:찾아|알아)보기|찾기|검색해|얼마(?:야|예요|에요|인지(?: ?알려 ?줘)?)?|뭐야|뭔지(?: ?알려 ?줘)?|어디야|부탁해|부탁해요))?"
     private val AFTER = Regex("^(.+?)(?:의)? ?$CHEAP$ASK$")
     private val BEFORE = Regex("^(?:(?:최저 ?가|(?:제일|가장) ?(?:싼|저렴한))(?: ?로)?) (.+?)(?: ?(?:를|을))?(?: ?좀)? ?(?:(?:찾아|알아|검색|알려)(?: ?해)? ?(?:봐 ?)?(?:줘|줘요|주세요|줄래|봐)?)$")
+    /** 물건 이름 없이 "최저가 찾아 줘": '최저가'라는 말을 검색하지 않고 이름을 묻는다. */
+    private val BARE = Regex("^$CHEAP$ASK$")
+    private const val NAME_ASK = "어떤 물건인지 이름을 함께 말해 주세요. “에어팟 프로 최저가 찾아 줘”처럼요."
     private val SITE = Regex("^다나와(?: ?에서)? ")
     /** "검색해 줘 겨울 패딩 최저가"의 앞 "검색해 줘", 부른 이름: 물건 이름이 아니다. */
     private val LEAD = Regex("^(?:(?:이지스(?:야)?|검색(?: ?해 ?(?:줘요?|주세요)?)?) )+")
@@ -25,10 +28,11 @@ object VoicePrice {
         if (t.length > 80 || NO.containsMatchIn(t)) return null
         val said = t.replace(SITE, "").replace(LEAD, "")
         if (ON_SITE.containsMatchIn(said) && "검색" in t) return null
+        if (BARE.matches(said)) return VoiceResult.Unknown(raw, emptyList(), NAME_ASK)
         val x = (BEFORE.find(said) ?: AFTER.find(said))?.groupValues?.get(1)?.trim() ?: return null
         val name = x.replace(Regex(" (?:좀|지금|요즘)$"), "")
         if (ELSE.containsMatchIn(name)) return null
-        if (POINTING.matches(name)) return VoiceResult.Unknown(raw, emptyList(), "어떤 물건인지 이름을 함께 말해 주세요. “에어팟 프로 최저가 찾아 줘”처럼요.")
+        if (POINTING.matches(name)) return VoiceResult.Unknown(raw, emptyList(), NAME_ASK)
         val step = VoiceStep(VoiceOp.PRICE, name)
         if (name.length < 2 || !VoiceMessages.validStep(step)) return null
         return VoiceResult.Do(listOf(step), listOf(VoiceIntent.label(step)), raw)
