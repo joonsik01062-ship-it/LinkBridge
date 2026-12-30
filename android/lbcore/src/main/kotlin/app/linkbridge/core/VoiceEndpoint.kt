@@ -13,6 +13,12 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
     private var hush = 0L
     private var spoken = 0L
     private var waited = 0L
+    /** 가장 큰 말소리(0.2초 이어진 것만, 톡 치는 소리는 뺀다). 옆에서 영상이 나와 조용해지지 않을 때 끝을 가른다. */
+    private var peak = 0.0
+    private var last = 0.0
+
+    /** 적힌 글이 끝맺은 시킴말이다([quickWords]): 조금만 조용해도 끝낸다. */
+    var quick = false
 
     /** 말소리가 나기 시작했다. */
     val started: Boolean get() = voice >= VOICE_MS
@@ -33,11 +39,17 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         // 둘레 소리: 더 조용해지면 바로, 시끄러워지면 천천히 따라간다. 마이크가 막 켜질 때의 빈 소리(0)는 빼고 본다.
         val loud = level > (if (noise == Double.MAX_VALUE) low else (noise * OVER).coerceIn(low, HIGH))
         if (level >= 1.0) noise = if (level < noise) level else if (!loud) noise + (level - noise) * RISE else noise
-        if (loud) { voice += ms; hush = 0 } else hush += ms
+        val held = minOf(level, last)
+        last = level
+        // 훨씬 큰 소리가 새로 났다(영상 소리 위로 사람이 말을 꺼냈다): 긴 말 제한을 여기서부터 다시 센다.
+        if (held > peak * JUMP) spoken = 0
+        peak = maxOf(peak * FADE, held)
+        // 말이 시작된 뒤에는, 가장 큰 말소리보다 훨씬 작아진 것도 조용한 것이다(내 말은 끝나고 옆 소리만 남았다).
+        if (loud && (!started || level > peak * DROP)) { voice += ms; hush = 0 } else hush += ms
         if (voice >= VOICE_MS) spoken += ms
         // 말이 나기 전에 뚝 끊어지는 잡음은 모으지 않는다.
         if (!started && hush >= GAP_MS) voice = 0
-        return started && (hush >= QUIET_MS || spoken >= LONG_MS)
+        return started && (hush >= (if (quick) QUICK_MS else QUIET_MS) || spoken >= LONG_MS)
     }
 
     companion object {
@@ -52,7 +64,27 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         private const val VOICE_MS = 200L
         /** 말한 뒤 이만큼 조용하면 끝이다. */
         private const val QUIET_MS = 1_000L
+        private const val QUICK_MS = 600L
         private const val LONG_MS = 15_000L
+        private const val DROP = 0.4
+        private const val JUMP = 2.0
+        /** 0.1초마다 이만큼 잊는다: 한 번 크게 난 소리에 오래 매이지 않게. */
+        private const val FADE = 0.99
+
+        /** 말끝이 이러면 더 이을 말이 거의 없다. "열어"·"해"처럼 "~서/~고"로 이어질 수 있는 끝은 넣지 않는다. */
+        private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨)$")
+
+        /**
+         * 중간 글이 끝맺은 가벼운 시킴말인가. 이 글로 실행하는 것이 아니라 소리를 0.4초 일찍 끊을 뿐이고,
+         * 실행은 인식기의 마지막 답으로 한다. 되돌리기 어려운 일은 일찍 끊지 않는다.
+         */
+        fun quickWords(text: String): Boolean {
+            val t = text.trim().trimEnd('.', '!', '~', ' ')
+            if (!DONE_END.containsMatchIn(t)) return false
+            val said = VoiceName.strip(t)?.rest?.ifEmpty { null } ?: t
+            val r = VoiceIntent.parse(said) as? VoiceResult.Do ?: return false
+            return r.steps.none { VoiceIntent.heavy(it) || it.op == VoiceOp.TYPE || it.op == VoiceOp.TRANSLATE }
+        }
         private const val GAP_MS = 500L
     }
 }

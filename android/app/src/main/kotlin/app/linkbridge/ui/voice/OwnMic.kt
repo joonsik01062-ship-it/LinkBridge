@@ -23,6 +23,8 @@ import java.io.FileDescriptor
 internal class OwnMic private constructor(private val rec: AudioRecord, private val read: ParcelFileDescriptor, write: ParcelFileDescriptor, private val skipMs: Long, private val floor: Double, private val voice: () -> Unit, private val ended: () -> Unit) {
     @Volatile private var on = true
     @Volatile private var cut = false
+    /** [VoiceEndpoint.quick] */
+    @Volatile var quick = false
 
     init {
         Thread {
@@ -46,7 +48,7 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                     voice()
                     for (b in before) if (!send(out.fileDescriptor, b, b.size, { on })) return@use
                     // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
-                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on }) || end.hear(buf, n)) break }
+                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on })) break; end.quick = quick; if (end.hear(buf, n)) break }
                 }
             }
             runCatching { rec.stop() }
