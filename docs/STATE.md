@@ -506,3 +506,8 @@
 - 폰: https://github.com/joonsik01062-ship-it/LinkBridge/actions/runs/52691720990/artifacts/18216836473
 - 사용자 신고(b905633): 띵 없는 듣기에서는 말이 안 들어가고, 원래 방식은 글로 못 바꿈. 원인 모름 → 검사 결과를 받아서 고친다. 고친 것 아님.
 - 확인: core-test, build-android, android-screens(EarCheckTest 끝까지 돎). 가상 폰이라 실제 알아듣기는 모름.
+
+### 전달 (2026-12-30, 듣기 고침, 커밋 54e557d)
+- 폰: https://github.com/joonsik01062-ship-it/LinkBridge/actions/runs/52704991783/artifacts/18222231485
+- S25 [듣기 검사]로 잰 것: 흘려 넣으면 결과는 비고 중간 글은 맞음 → 중간 글을 씀. 직접 듣기는 '폰 안' 오류 7, '기본' 정확 → 직접 듣기는 기본 먼저, 흘려 넣기는 폰 안 먼저.
+- 확인: 단위 시험, core-test, build-android, android-screens. 확인 못 함: S25에서 고친 뒤의 동작.
