@@ -447,8 +447,8 @@ impl BigService {
 
     // ── 노트북 -> 폰 ──
 
-    /// 폰으로 보낼 파일을 등록하고 폰에 제안(BIG_PUSH)을 보낸다. 해시 계산 때문에 오래 걸릴 수 있어 UI 스레드에서 부르지 않는다.
-    pub fn offer_file(&self, device: &str, path: &Path) -> Result<Value, String> {
+    /// 보낼 수 있는 파일인지만 본다(읽기 전, 바로 답한다).
+    pub fn check_file(&self, path: &Path) -> Result<(fs::Metadata, String), String> {
         if !self.backend.enabled() {
             return Err("폰으로 보내기가 꺼져 있어요(폰이 보낸 글·그림 받기 스위치).".into());
         }
@@ -466,6 +466,12 @@ impl BigService {
         if let Some(m) = blocked_ext_message(&name, false) {
             return Err(m);
         }
+        Ok((md, name))
+    }
+
+    /// 폰으로 보낼 파일을 등록하고 폰에 제안(BIG_PUSH)을 보낸다. 해시 계산 때문에 오래 걸릴 수 있어 UI 스레드에서 부르지 않는다.
+    pub fn offer_file(&self, device: &str, path: &Path) -> Result<Value, String> {
+        let (md, name) = self.check_file(path)?;
         let mut f = fs::File::open(path).map_err(|_| "파일을 열지 못했어요.".to_string())?;
         let mut head = [0u8; 1024];
         let n = f.read(&mut head).unwrap_or(0);

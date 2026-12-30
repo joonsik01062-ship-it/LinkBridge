@@ -366,6 +366,7 @@ impl Ctx<'_> {
         let (x, y) = ((r.0 + r.2) / 2, (r.1 + r.3) / 2);
         self.glide_to((x, y))?;
         self.on(w)?;
+        let before = self.before_press(None, name);
         if !self.os.click_point(w.id, x, y) {
             return fail("누르지 못했어요.");
         }
@@ -377,6 +378,9 @@ impl Ctx<'_> {
                 self.loading_until = self.os.now_ms() + OPEN_WAIT_MS;
             }
             self.check()?;
+        }
+        if self.unchanged(w, before)? {
+            return ok(flow::NOT_PRESSED);
         }
         ok("눌러 달라고 보냈어요.")
     }

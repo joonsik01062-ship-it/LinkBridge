@@ -27,7 +27,7 @@ object VoiceTaught {
     /** 지우기·보내기·결제·끄기일 수 있는 일: 배운 말로는 묻지 않고 하지 않는다. 무엇이 눌릴지 모르는 것도 여기에 든다. */
     fun weighty(steps: List<VoiceStep>): Boolean = steps.any { s ->
         VoiceIntent.heavy(s) || when (s.op) {
-            VoiceOp.TAB_CLOSE, VoiceOp.CLICK_N, VoiceOp.MARK, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR, VoiceOp.MOUSE -> true
+            VoiceOp.TAB_CLOSE, VoiceOp.CLICK_N, VoiceOp.MARK, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR, VoiceOp.MOUSE, VoiceOp.SEND_FILE -> true
             VoiceOp.KEY -> s.s == "enter" || s.s == "delete" || s.s == "backspace" || s.s == "space"
             VoiceOp.EDIT -> s.s == "cut"
             VoiceOp.CLICK -> RISKY.containsMatchIn(s.s.orEmpty())

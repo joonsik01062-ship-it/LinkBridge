@@ -1339,6 +1339,7 @@ pub fn run() {
                     .and_then(|p| p.parent().map(|d| d.to_path_buf())),
             );
             handlers.extend(finround::handlers(&fin, &tools_b, &quick));
+            voice::send_files_with(&voice, fin.big.clone());
             app.manage(fin);
             let direct_handler: Arc<dyn FrameHandler> = Arc::new(screen::Multi(handlers));
             app.manage(PairApp {

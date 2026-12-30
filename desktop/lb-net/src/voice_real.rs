@@ -488,20 +488,22 @@ impl VoiceOs for RealOs {
     }
     /// 사진 폴더의 Screenshots에 png로 저장한다(윈도의 화면 캡처와 같은 곳).
     fn screenshot(&self) -> Option<String> {
-        let dir = os::pictures_dir()?.join("Screenshots");
-        let (w, h, px) = os::grab_desktop()?;
-        let rgb: Vec<u8> = px
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .take(w as usize * h as usize)
-            .flat_map(|p| [p[2], p[1], p[0]])
-            .collect();
-        let png = encode_png(w, h, &rgb).ok()?;
-        std::fs::create_dir_all(&dir).ok()?;
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-        std::fs::write(dir.join(format!("LinkBridge {}.png", t.as_millis())), png).ok()?;
+        save_shot("Screenshots", "LinkBridge")?;
         Some("사진 > Screenshots".into())
+    }
+    fn study_shot(&self) -> Option<String> {
+        save_shot("공부", "문제")?;
+        Some("사진 > 공부".into())
+    }
+    fn selected_files(&self, id: u64) -> Option<Vec<std::path::PathBuf>> {
+        os::selected_files(id)
+    }
+    fn screen_mark(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let (w, h, px) = os::grab_desktop()?;
+        let mut s = std::collections::hash_map::DefaultHasher::new();
+        (w, h, px).hash(&mut s);
+        Some(s.finish())
     }
     fn power_off(&self, restart: bool, delay_s: u32) -> bool {
         os::power_off(restart, delay_s)
@@ -542,6 +544,23 @@ impl VoiceOs for RealOs {
     fn local_ip(&self) -> Option<String> {
         crate::pair::detect_local_ip().map(|ip| ip.to_string())
     }
+}
+
+/// 화면 한 장을 사진 폴더의 `folder`에 png로 저장한다.
+fn save_shot(folder: &str, name: &str) -> Option<()> {
+    let dir = os::pictures_dir()?.join(folder);
+    let (w, h, px) = os::grab_desktop()?;
+    let rgb: Vec<u8> = px
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(w as usize * h as usize)
+        .flat_map(|p| [p[2], p[1], p[0]])
+        .collect();
+    let png = encode_png(w, h, &rgb).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    std::fs::write(dir.join(format!("{name} {}.png", t.as_millis())), png).ok()
 }
 
 #[cfg(test)]

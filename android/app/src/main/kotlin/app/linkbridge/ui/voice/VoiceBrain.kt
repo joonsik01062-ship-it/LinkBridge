@@ -909,7 +909,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             VoiceMessages.St.CANCELLED -> null
             VoiceMessages.St.OFF -> OFF_SAY
             VoiceMessages.St.BAD -> BAD_SAY
-            else -> if (s.choices.isNotEmpty()) CHOOSE else VoiceReply.failure(VoiceMessages.stateText(s), steps.getOrNull(s.i))
+            else -> if (s.choices.isNotEmpty() && steps.getOrNull(s.i)?.op == VoiceOp.SEND_FILE) s.msg ?: CHOOSE else if (s.choices.isNotEmpty()) CHOOSE else VoiceReply.failure(VoiceMessages.stateText(s), steps.getOrNull(s.i))
         } ?: return
         set(ui.copy(reply = if (s.st == VoiceMessages.St.DONE) t else ""))
         // 사용자가 말하는 도중이면 끼어들지 않는다. 글은 화면에 있다.

@@ -154,6 +154,23 @@ pub fn voice_note_close(app: tauri::State<PairApp>) {
     app.voice.close_note();
 }
 
+/// "이 파일 폰으로 보내": [파일 고르기]와 같은 길(폰이 [받기]를 눌러야 시작).
+pub fn send_files_with(s: &VoiceService, big: Arc<lb_net::bigxfer::BigService>) {
+    s.on_send_file(Box::new(move |device, path| {
+        big.check_file(path)?;
+        let (big, device, path) = (big.clone(), device.to_string(), path.to_path_buf());
+        std::thread::Builder::new()
+            .name("lb-push".into())
+            .spawn(move || {
+                if let Err(e) = big.offer_file(&device, &path) {
+                    big.say(&e);
+                }
+            })
+            .map(|_| ())
+            .map_err(|_| "보내지 못했어요.".to_string())
+    }));
+}
+
 pub fn handler(s: &Arc<VoiceService>) -> Arc<dyn FrameHandler> {
     Arc::new(VoiceHandler(s.clone()))
 }

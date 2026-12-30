@@ -44,6 +44,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private const val NO_SERVICE = "이 폰에는 말 인식 서비스가 없어요. 'Google' 앱을 켜고 업데이트해 주세요."
     private const val NO_MIC = "마이크 허락이 필요해요"
     private const val OLD_FOR_READING = "노트북 앱을 새 버전으로 바꿔야 화면 글을 읽을 수 있어요."
+    private const val OLD_FOR_FLOW = "노트북 앱을 새 버전으로 바꿔야 이 일을 할 수 있어요."
     val NOT_LINKED = VoiceProblem("노트북 연결 안 됨", "[연결] 탭에서 노트북을 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북이 연결되어 있지 않습니다.")
     private val FAR = VoiceProblem("노트북과 같은 Wi-Fi가 아니에요", "폰과 노트북을 같은 Wi-Fi에 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북과 같은 와이파이가 아닙니다.")
 
@@ -184,7 +185,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         if (b.on) main.postDelayed(noteBeat, VoiceNote.BEAT_MS)
         val d = LinkRuntime.directPeer(VoiceMessages.FEATURE)?.deviceId ?: return
         if (LinkRuntime.peerFeatures(d)?.contains(VoiceNote.FEATURE) != true) return
-        note.next(b.on, b.ui.speak, b.ui.reply, SystemClock.elapsedRealtime()).forEach { VoiceClient.note(d, it) }
+        note.next(b.on, b.ui.speak, b.ui.reply, SystemClock.elapsedRealtime(), b.ui.heard, b.ui.busy, b.ui.note).forEach { VoiceClient.note(d, it) }
     }
 
     private fun changed() {
@@ -221,6 +222,10 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
             val reads = LinkRuntime.peerFeatures(d)?.contains(VoiceMessages.OCR_FEATURE) == true
             if (!reads && steps.any { it.op == VoiceOp.READ_SCREEN }) {
                 main.post { made?.state(VoiceMessages.State(id, 0, VoiceMessages.St.FAIL, OLD_FOR_READING)) }
+                return
+            }
+            if (LinkRuntime.peerFeatures(d)?.contains(VoiceMessages.FLOW_FEATURE) != true && steps.any { it.op in VoiceMessages.FLOW_OPS }) {
+                main.post { made?.state(VoiceMessages.State(id, 0, VoiceMessages.St.FAIL, OLD_FOR_FLOW)) }
                 return
             }
             VoiceClient.run(d, id, if (reads) steps else steps.map { it.copy(at = null) }, unnamed, failed)

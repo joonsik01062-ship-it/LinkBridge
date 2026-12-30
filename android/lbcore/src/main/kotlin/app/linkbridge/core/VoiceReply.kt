@@ -168,6 +168,10 @@ class VoiceReply {
                 VoiceOp.LOCK -> "화면을 잠그"
                 VoiceOp.SLEEP -> "노트북을 재우"
                 VoiceOp.SCREENSHOT -> "화면을 찍"
+                VoiceOp.MAGNIFY -> if (x == "on") "거기를 크게 보여 드리" else "확대를 끄"
+                VoiceOp.SCROLL_AUTO -> if (x == "up") "천천히 올리" else "천천히 내리"
+                VoiceOp.STUDY_SHOT -> "문제를 저장하"
+                VoiceOp.SEND_FILE -> "보낼 파일을 확인하"
                 VoiceOp.SHUTDOWN -> "10초 뒤 노트북을 끄"
                 VoiceOp.RESTART -> "10초 뒤 다시 시작하"
                 VoiceOp.MOUSE -> when (x) { "double" -> "더블 클릭하"; "right" -> "오른쪽 클릭을 하"; "middle" -> "가운데 클릭을 하"; else -> "클릭하" }

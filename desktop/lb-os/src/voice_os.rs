@@ -246,7 +246,9 @@ pub use crate::voice_marks::{marks_hide, marks_show};
 pub use crate::voice_ocr::screen_text;
 pub use crate::voice_paint::Mark;
 #[cfg(windows)]
-pub use crate::voice_shell::{apps, documents_dir, launch_app, open_fixed, pictures_dir};
+pub use crate::voice_shell::{
+    apps, documents_dir, launch_app, open_fixed, pictures_dir, selected_files,
+};
 #[cfg(windows)]
 pub use crate::voice_sys::{
     brightness, chord, click_at, click_point, cursor_at, cursor_to, front_gate, front_window,
@@ -282,6 +284,10 @@ mod stub {
         None
     }
     pub fn documents_dir() -> Option<std::path::PathBuf> {
+        None
+    }
+    /// 그 탐색기 창에서 고른 파일들.
+    pub fn selected_files(_win: u64) -> Option<Vec<std::path::PathBuf>> {
         None
     }
     /// 앞 창(없거나 바탕화면·우리 창이면 `None`).

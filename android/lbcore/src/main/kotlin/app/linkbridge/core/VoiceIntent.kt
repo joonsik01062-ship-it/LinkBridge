@@ -38,6 +38,8 @@ data class VoiceContext(
     val numbers: Boolean = false,
     /** 10초 뒤 끄기가 걸려 있다: "종료 예약 취소"도 그것을 멈추는 말이다. */
     val power: Boolean = false,
+    /** 돋보기를 켜 두었다: "원래대로"는 끄라는 말이다. */
+    val magnified: Boolean = false,
 )
 
 sealed class VoiceResult {
@@ -162,6 +164,7 @@ object VoiceIntent {
     /** 위의 읽기가 단추 이름으로 잘못 넣기 쉬운 말. 해당 없으면 null. */
     private fun special(raw: String, ctx: VoiceContext): VoiceResult? {
         VoiceStudy.read(raw, ctx)?.let { return it }
+        VoiceFlow.read(raw, ctx)?.let { return it }
         val c = raw.filter { it.isLetterOrDigit() }
         if (c.isEmpty()) return null
         fun go(vararg x: VoiceStep) = done(x.toList(), raw)
@@ -428,7 +431,8 @@ object VoiceIntent {
     private const val CANCEL =
         "(?:아니|아니야|아냐)?(?:취소|취소해|취소해줘|취소해주세요|취소할게|그만|그만해|그만해줘|그만하자|됐어|됐어요|중단|중단해|중단해줘|하던거멈춰|하던거멈춰줘|하던거그만|다취소|전부취소|스탑해)" +
             "|(?:종료|끄기|끄는거|재시작|다시시작|재부팅|시스템종료|컴퓨터종료|노트북종료|컴퓨터끄기|노트북끄기|방금거|방금한거|하던거|명령)(?:를|을)?취소(?:해|해줘|해주세요)?"
-    private const val HALT = "(?:잠깐)?(?:멈춰|멈춰줘|멈춰라|멈추기|멈춰주세요|정지|정지해|정지해줘|중지|중지해|중지해줘|스톱|스탑)"
+    private const val HALT = "(?:잠깐)?(?:멈춰|멈춰줘|멈춰라|멈추기|멈춰주세요|정지|정지해|정지해줘|중지|중지해|중지해줘|스톱|스탑)" +
+        "|(?:이제)?(?:그만(?:내려|올려)|스크롤(?:그만|멈춰))(?:줘)?"
 
     // ── 다듬기 ──
 
@@ -1773,6 +1777,10 @@ object VoiceIntent {
             VoiceOp.LOCK -> "화면 잠그기"
             VoiceOp.SLEEP -> "노트북 재우기"
             VoiceOp.SCREENSHOT -> "화면 캡처"
+            VoiceOp.MAGNIFY -> if (x == "on") "여기 크게 보기 ('원래대로'로 끔)" else "확대 끄기"
+            VoiceOp.SCROLL_AUTO -> "천천히 계속 " + (if (x == "up") "올리기" else "내리기") + " ('그만'에 멈춤)"
+            VoiceOp.STUDY_SHOT -> "문제 화면 저장"
+            VoiceOp.SEND_FILE -> "고른 파일 폰으로 보내기"
             VoiceOp.SHUTDOWN -> "10초 뒤 노트북 끄기 ('취소'로 멈춤)"
             VoiceOp.RESTART -> "10초 뒤 다시 시작 ('취소'로 멈춤)"
             VoiceOp.MOUSE -> when (x) { "double" -> "마우스 더블 클릭"; "right" -> "마우스 오른쪽 클릭"; "middle" -> "마우스 가운데 클릭"; else -> "마우스 클릭" }
@@ -1830,7 +1838,7 @@ object VoiceIntent {
         Group("검색", listOf("유튜브에서 아이유 틀어 줘", "네이버에서 날씨 검색", "떡볶이 만드는 법 검색해 줘", "이 페이지에서 가격 찾아 줘")),
         Group("탭", listOf("새 탭 열어", "탭 닫아", "탭 불러와", "다음 탭 두 번", "세 번째 탭", "유튜브 탭으로 가")),
         Group("창", listOf("크롬 앞으로 가져와", "창 닫아", "창 내려", "창 최대화", "창 왼쪽으로 보내", "다른 모니터로 보내", "바탕 화면 보여 줘")),
-        Group("화면 움직이기", listOf("아래로 내려", "맨 위로", "뒤로 가기", "새로고침", "화면 확대", "전체 화면")),
+        Group("화면 움직이기", listOf("아래로 내려", "맨 위로", "뒤로 가기", "새로고침", "화면 확대", "전체 화면", "계속 내려", "여기 크게 보여 줘")),
         Group("누르기·쓰기", listOf("로그인 눌러 줘", "번호 보여 줘", "두 번째 거 눌러", "안녕하세요라고 써 줘", "엔터", "복사해", "붙여 넣어", "되돌려")),
         Group("소리·영상", listOf("영상 멈춰", "재생", "다음 곡", "소리 삼십으로", "영상 빠르게", "자막 켜 줘", "소리 꺼", "밝기 절반")),
         Group("노트북", listOf("화면 잠가", "화면 캡처", "배터리 얼마나 남았어", "노트북 절전 모드", "노트북 꺼", "취소")),

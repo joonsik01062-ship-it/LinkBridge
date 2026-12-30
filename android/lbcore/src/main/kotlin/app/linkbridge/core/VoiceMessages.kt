@@ -58,7 +58,10 @@ enum class VoiceOp(
     /** 최저가 찾기: s=물건 이름. 노트북이 다나와 화면을 읽어 가장 싼 값을 말한다. */
     /** 앞 창을 '중요'로 기억하고 풀기. 중요한 창은 노트북이 닫기·끄기 전에 묻는다. */
     IMPORTANT("important", Text.WORD, setOf("on", "off")),
-    PRICE("price", Text.NEED);
+    PRICE("price", Text.NEED),
+    /** 윈도우 돋보기, 천천히 계속 넘기기, 문제 화면 저장, 고른 파일을 폰으로([VoiceFlow]). */
+    MAGNIFY("magnify", Text.WORD, setOf("on", "off")), SCROLL_AUTO("scroll_auto", Text.WORD, setOf("up", "down")),
+    STUDY_SHOT("study_shot"), SEND_FILE("send_file");
 
     enum class Text { NONE, MAY, NEED, WORD }
 
@@ -83,6 +86,9 @@ object VoiceMessages {
     const val FEATURE = "voice"
     /** 화면 글자 읽기와 누를 쪽(`at`)을 아는 노트북. */
     const val OCR_FEATURE = "voice_ocr"
+    /** [FLOW_OPS]를 아는 노트북. */
+    const val FLOW_FEATURE = "voice_flow"
+    val FLOW_OPS = setOf(VoiceOp.MAGNIFY, VoiceOp.SCROLL_AUTO, VoiceOp.STUDY_SHOT, VoiceOp.SEND_FILE)
     val SPOTS = setOf("left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "center")
     const val MAX_BODY = 4096
     const val MAX_STEPS = 8

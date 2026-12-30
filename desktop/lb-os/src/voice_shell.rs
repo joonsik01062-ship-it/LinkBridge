@@ -4,10 +4,11 @@ use crate::voice_os::{exe_of_id, openable, AppEntry};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
-use windows::core::{w, GUID, HSTRING, PCWSTR, PWSTR};
+use windows::core::{w, Interface, GUID, HSTRING, PCWSTR, PWSTR, VARIANT};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{
-    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IServiceProvider, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Documents,
@@ -15,6 +16,11 @@ use windows::Win32::UI::Shell::{
     SHGetKnownFolderPath, ShellExecuteW, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY,
     SIGDN_PARENTRELATIVEPARSING,
 };
+use windows::Win32::UI::Shell::{
+    IShellBrowser, IShellItemArray, IShellWindows, SID_STopLevelBrowser, ShellWindows,
+    SIGDN_FILESYSPATH, SVGIO_SELECTION,
+};
+use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const MAX_APPS: usize = 2_000;
@@ -199,4 +205,46 @@ pub fn launch_app(id: &str) -> bool {
 pub fn open_fixed(target: &'static str) -> bool {
     (target.starts_with("shell:") || target.starts_with("ms-settings:"))
         && shell_open(target.to_string())
+}
+
+/// 그 탐색기 창(지금 보이는 탭)에서 고른 파일·폴더의 길. 창을 찾지 못하면 `None`.
+pub fn selected_files(win: u64) -> Option<Vec<PathBuf>> {
+    apart(3_000, move || {
+        // SAFETY: 셸이 준 살아 있는 COM 객체만 부르고, 받은 글은 `take`가 한 번 놓는다. 창 번호는 값으로만 견준다.
+        unsafe {
+            let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+            let top = HWND(win as usize as *mut core::ffi::c_void);
+            // 윈도 11의 탭: 지금 보이는 탭이 첫 번째 자식이다. 없으면(윈도 10) 창 자체.
+            let shown =
+                FindWindowExW(top, HWND::default(), w!("ShellTabWindowClass"), None).unwrap_or(top);
+            for i in 0..all.Count().ok()? {
+                let Ok(one) = all.Item(&VARIANT::from(i)) else {
+                    continue;
+                };
+                let Ok(sp) = one.cast::<IServiceProvider>() else {
+                    continue;
+                };
+                let Ok(browser) = sp.QueryService::<IShellBrowser>(&SID_STopLevelBrowser) else {
+                    continue;
+                };
+                if browser.GetWindow().ok() != Some(shown) {
+                    continue;
+                }
+                let view = browser.QueryActiveShellView().ok()?;
+                // 고른 것이 없으면 실패로 온다.
+                let Ok(items) = view.GetItemObject::<IShellItemArray>(SVGIO_SELECTION) else {
+                    return Some(Vec::new());
+                };
+                let mut out = Vec::new();
+                for k in 0..items.GetCount().ok()?.min(16) {
+                    let it = items.GetItemAt(k).ok()?;
+                    let p = it.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+                    out.push(PathBuf::from(take(p)?));
+                }
+                return Some(out);
+            }
+            None
+        }
+    })
+    .flatten()
 }

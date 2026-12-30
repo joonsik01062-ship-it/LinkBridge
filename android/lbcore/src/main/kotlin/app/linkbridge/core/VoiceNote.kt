@@ -14,6 +14,16 @@ object VoiceNote {
 
     fun listening(on: Boolean): ByteArray = Json.Obj(linkedMapOf<String, Json>("listening" to Json.Bool(on))).toBytes()
 
+    private const val HEARD = "들은 말: "
+    private const val DOING = "하는 중…"
+    private const val HEARD_MAX = 60
+
+    private fun short(s: String): String {
+        val line = s.replace('\n', ' ')
+        if (line.length <= HEARD_MAX) return line
+        return line.take(if (line[HEARD_MAX - 1].isHighSurrogate()) HEARD_MAX - 1 else HEARD_MAX) + "…"
+    }
+
     private fun clip(s: String): String {
         if (s.length <= MAX) return s
         val end = if (s[MAX - 1].isHighSurrogate()) MAX - 1 else MAX
@@ -26,7 +36,9 @@ object VoiceNote {
         private var beatAt = 0L
         private var shown = ""
 
-        fun next(on: Boolean, speak: Boolean, reply: String, now: Long): List<ByteArray> {
+        /** [heard]가 있으면 "들은 말: …" 한 줄과 그 아래에 [busy]면 "하는 중…", 아니면 답([reply], 없으면 [status]). */
+        fun next(on: Boolean, speak: Boolean, reply: String, now: Long, heard: String = "", busy: Boolean = false, status: String = ""): List<ByteArray> {
+            val view = if (heard.isBlank()) reply else (HEARD + short(heard) + "\n" + if (busy) DOING else reply.ifEmpty { status }).trim()
             val out = mutableListOf<ByteArray>()
             if (on != this.on || (on && now - beatAt >= BEAT_MS)) {
                 this.on = on
@@ -37,10 +49,10 @@ object VoiceNote {
                 // 소리를 다시 켰으면 떠 있던 창을 치운다.
                 if (shown.isNotEmpty()) out.add(text(""))
                 shown = ""
-            } else if (reply != shown) {
+            } else if (view != shown) {
                 // 빈 답(다음 명령을 하는 중)은 창을 그대로 둔다. 같은 답이 다시 오면 새로 보낸다.
-                if (reply.isNotEmpty()) out.add(text(reply))
-                shown = reply
+                if (view.isNotEmpty()) out.add(text(view))
+                shown = view
             }
             return out
         }

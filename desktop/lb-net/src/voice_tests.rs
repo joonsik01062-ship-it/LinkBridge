@@ -30,6 +30,9 @@ impl Sink for Sent {
 /// 가짜 노트북. 시간은 `sleep`으로만 흐른다.
 struct World {
     now: u64,
+    /// 탐색기에서 고른 파일, 화면 지문(없으면 못 읽는다).
+    picked: Vec<&'static str>,
+    screen: Option<u64>,
     gate: Gate,
     /// 맨 앞이 0번.
     wins: Vec<Win>,
@@ -140,6 +143,8 @@ impl Fake {
     fn new() -> Arc<Fake> {
         Arc::new(Fake(Mutex::new(World {
             now: 10_000,
+            picked: Vec::new(),
+            screen: None,
             gate: Gate::Free,
             wins: vec![win(1, "새 탭 - Chrome", "chrome.exe")],
             front_ok: true,
@@ -578,6 +583,15 @@ impl VoiceOs for Fake {
     }
     fn screenshot(&self) -> Option<String> {
         Some("사진".into())
+    }
+    fn study_shot(&self) -> Option<String> {
+        Some("사진 > 공부".into())
+    }
+    fn selected_files(&self, _win: u64) -> Option<Vec<std::path::PathBuf>> {
+        Some(self.w().picked.iter().map(Into::into).collect())
+    }
+    fn screen_mark(&self) -> Option<u64> {
+        self.w().screen
     }
     fn power_off(&self, restart: bool, s: u32) -> bool {
         self.log(format!("power {restart} {s}"))
@@ -1200,7 +1214,13 @@ fn handler_takes_only_voice_run_and_is_direct_only() {
     let h = VoiceHandler(r.svc.clone());
     assert_eq!(
         h.features(),
-        ["voice", "voice_look", "voice_ocr", "voice_note"]
+        [
+            "voice",
+            "voice_look",
+            "voice_ocr",
+            "voice_note",
+            "voice_flow"
+        ]
     );
     let m = Message::Other(MsgType::CmdReq, json!({}));
     assert!(!h.on_frame("p1", MsgType::CmdReq, Flags::control(), 0, &m));
@@ -1531,6 +1551,8 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         sleep_after: false,
         timers: Timers::new(Fake::new(), Duration::from_secs(60)),
         important: Box::leak(Box::default()),
+        device: "p1",
+        sender: Box::leak(Box::default()),
         closing: None,
         pic: None,
     }
@@ -3462,4 +3484,83 @@ fn an_unnamed_close_waits_for_the_name_while_sound_plays() {
     r.os.w().sound = false;
     let v = say(true);
     assert!(!last(&v).2.contains("이지스"), "{v:?}");
+}
+
+#[test]
+fn magnify_uses_the_windows_magnifier_and_study_shot_has_its_folder() {
+    let r = rig();
+    let v = r.run(json!([{"op": "magnify", "s": "on"}]));
+    assert_eq!(last(&v).0, "done");
+    r.run(json!([{"op": "magnify", "s": "off"}]));
+    assert_eq!(r.os.did(), ["keys [5b, bb]", "keys [5b, 1b]"]);
+    let v = r.run(json!([{"op": "study_shot"}]));
+    assert!(last(&v).2.contains("공부"), "{v:?}");
+}
+
+#[test]
+fn scrolling_on_stops_by_itself_after_thirty_seconds() {
+    let r = rig();
+    let from = r.os.w().now;
+    let v = r.run(json!([{"op": "scroll_auto", "s": "down"}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    let took = r.os.w().now - from;
+    assert!((31_000..32_500).contains(&took), "{took}");
+    let did = r.os.did();
+    assert_eq!(did.len(), 50, "{did:?}");
+}
+
+#[test]
+fn a_file_goes_to_the_phone_only_after_a_number() {
+    let r = rig();
+    let sent: Arc<Mutex<Vec<String>>> = Arc::default();
+    let s2 = sent.clone();
+    r.svc.on_send_file(Box::new(move |d, p| {
+        lock(&s2).push(format!("{d} {}", p.display()));
+        Ok(())
+    }));
+    // 탐색기가 앞이 아니면 고르라고 한다.
+    let v = r.run(json!([{"op": "send_file"}]));
+    assert_eq!(last(&v).0, "fail");
+    r.os.w().wins = vec![win(5, "다운로드", "explorer.exe")];
+    r.os.w().picked = vec!["보고서.pdf"];
+    let v = r.run(json!([{"op": "send_file"}]));
+    assert_eq!(
+        v.last().unwrap()["choices"],
+        json!(["보내기: 보고서.pdf", "보내지 않기"])
+    );
+    assert!(lock(&sent).is_empty());
+    let v = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    assert_eq!(*lock(&sent), ["p1 보고서.pdf"]);
+    r.run(json!([{"op": "send_file"}]));
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(lock(&sent).len(), 1);
+}
+
+#[test]
+fn says_it_was_not_pressed_only_when_nothing_at_all_changed() {
+    let r = rig();
+    r.os.w().items = vec![item(1, "확인하기", Role::Other, (0, 0, 100, 40))];
+    r.os.w().screen = Some(7);
+    let v = r.run(json!([{"op": "click", "s": "확인하기"}]));
+    assert_eq!(last(&v), ("done", 0, flow::NOT_PRESSED));
+    // 소리가 나는 중이거나 화면을 못 읽으면 말하지 않는다.
+    r.os.w().sound = true;
+    let v = r.run(json!([{"op": "click", "s": "확인하기"}]));
+    assert_eq!(last(&v).2, "눌렀어요.");
+    r.os.w().sound = false;
+    r.os.w().screen = None;
+    let v = r.run(json!([{"op": "click", "s": "확인하기"}]));
+    assert_eq!(last(&v).2, "눌렀어요.");
+}
+
+#[test]
+fn saving_that_asks_for_a_name_is_not_called_saved() {
+    let r = rig();
+    r.os.w().wins = vec![win(1, "제목 없음 - 메모장", "notepad.exe")];
+    let v = r.run(json!([{"op": "edit", "s": "save"}]));
+    assert_eq!(last(&v).0, "done", "{v:?}");
+    r.os.w().wins = vec![win(9, "다른 이름으로 저장", "notepad.exe")];
+    let v = r.run(json!([{"op": "edit", "s": "save"}]));
+    assert_eq!(last(&v), ("fail", 0, flow::NOT_SAVED));
 }

@@ -148,7 +148,7 @@ class VoiceIntentTest {
             val b = VoiceMessages.run("a1", r.steps)
             assertEquals(r.steps, VoiceMessages.parseRun(b!!)!!.steps, l)
         }
-        val used = (listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS, NEW).flatMap { rows(it) } + "화면 읽어 줘").flatMap { (VoiceIntent.parse(it.substringBefore("=>")) as? VoiceResult.Do)?.steps ?: emptyList() }.map { it.op }.toSet()
+        val used = (listOf(CHAINS, OPEN, TABS, PAGE, SOUND, PAIRS, NEW).flatMap { rows(it) } + "화면 읽어 줘" + "여기 크게 보여 줘" + "계속 내려" + "이 문제 저장해" + "이 파일 폰으로 보내").flatMap { (VoiceIntent.parse(it.substringBefore("=>")) as? VoiceResult.Do)?.steps ?: emptyList() }.map { it.op }.toSet()
         assertEquals(setOf(VoiceOp.WIN_CLOSE_ALL, VoiceOp.LOOK), VoiceOp.entries.toSet() - used, "말로 부를 수 없는 op") // LOOK 은 앱이 이름으로 못 찾은 뒤에만 보낸다
     }
 

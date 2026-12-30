@@ -78,12 +78,14 @@ class VoiceListen(
     private var searchedAt = 0L
     /** "필기할게"로 멈춰 둔 것을 "다 썼어"로 다시 틀 수 있는 때까지. */
     private var notingUntil = 0L
+    /** 돋보기를 켠 뒤 "원래대로"가 끄기인 때까지. 듣기를 꺼도 돋보기는 남는다. */
+    private var magnifiedUntil = 0L
     /** 보낸 일의 단계들(안 된 단계가 무엇이었는지 보려고). */
     private var steps: List<VoiceStep> = emptyList()
 
     /** 지금 상태를 얹은 해석 도움말. */
     fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil,
-        numbers = now < numbersUntil, searched = searched.takeIf { now - searchedAt < SEARCH_MS }, noting = now < notingUntil, timer = now < timerUntil, power = now < powerUntil || running != null && running == heavyId)
+        numbers = now < numbersUntil, searched = searched.takeIf { now - searchedAt < SEARCH_MS }, noting = now < notingUntil, magnified = now < magnifiedUntil, timer = now < timerUntil, power = now < powerUntil || running != null && running == heavyId)
 
     fun turnOn(now: Long): List<Act> {
         if (on) return emptyList()
@@ -164,6 +166,7 @@ class VoiceListen(
         prev = r.steps.filter { it.op != VoiceOp.TYPE && it.op != VoiceOp.TRANSLATE }; prevAt = now; askUntil = 0
         for (s in r.steps) if (s.op in VoiceMore.NUMBERS) numbersUntil = if (s.s == "hide") 0 else now + MEMORY_MS else if (s.op in ELSEWHERE) numbersUntil = 0
         for (s in r.steps) if (s.op == VoiceOp.TIMER) timerUntil = now + (s.n ?: 0) * 60_000L else if (s.op == VoiceOp.TIMER_CANCEL) timerUntil = 0
+        for (s in r.steps) if (s.op == VoiceOp.MAGNIFY) magnifiedUntil = if (s.s == "on") now + MAGNIFY_MS else 0
         steps = prev
         VoiceStudy.searched(r.steps)?.let { searched = it; searchedAt = now }
         if (r.steps.singleOrNull() == PAUSE && VoiceStudy.pauses(r.heard)) notingUntil = now + NOTE_MS
@@ -275,6 +278,7 @@ class VoiceListen(
         const val MEMORY_MS = 60_000L
         const val SEARCH_MS = 600_000L
         const val NOTE_MS = 1_800_000L
+        const val MAGNIFY_MS = 600_000L
         private val PAUSE = VoiceStep(VoiceOp.MEDIA, "pause")
         const val ASK_MS = 10_000L
         const val SILENCE_MS = 200L

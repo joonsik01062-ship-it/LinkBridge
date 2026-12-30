@@ -23,6 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+#[path = "voice_flow.rs"]
+mod flow;
+pub use flow::SendFile;
 #[path = "voice_marks.rs"]
 mod marks;
 #[path = "voice_more.rs"]
@@ -46,6 +49,8 @@ const LOOK_FEATURE: &str = "voice_look";
 /// 화면 글자로 누르고 읽는다(`read_screen`, `click`의 `at`).
 const OCR_FEATURE: &str = "voice_ocr";
 const NOTE_FEATURE: &str = "voice_note";
+/// 확대·계속 넘기기·문제 저장·파일 폰으로.
+const FLOW_FEATURE: &str = "voice_flow";
 const MAX_BODY: usize = 4096;
 const MAX_STEPS: usize = 8;
 const MAX_TEXT: usize = 500;
@@ -295,6 +300,18 @@ pub trait VoiceOs: Send + Sync {
         Vec::new()
     }
     fn power_abort(&self) -> bool;
+    /// 문제 화면을 찍어 공부 폴더에. 저장한 폴더 이름.
+    fn study_shot(&self) -> Option<String> {
+        None
+    }
+    /// 그 탐색기 창에서 고른 파일들(알 수 없으면 `None`).
+    fn selected_files(&self, _win: u64) -> Option<Vec<std::path::PathBuf>> {
+        None
+    }
+    /// 화면 전체의 지문: 점 하나라도 바뀌면 달라진다. 저장하지 않는다.
+    fn screen_mark(&self) -> Option<u64> {
+        None
+    }
     /// (남은 %, 전원선이 꽂혔나).
     fn battery(&self) -> Option<(u8, bool)>;
     fn clock(&self) -> Option<(u8, u8)>;
@@ -421,6 +438,12 @@ pub enum Op {
     Look,
     /// 최저가 찾기(물건 이름).
     Price(String),
+    /// 윈도우 돋보기 켜기(참)·끄기.
+    Magnify(bool),
+    /// 천천히 계속 넘기기(참이면 위로).
+    ScrollAuto(bool),
+    StudyShot,
+    SendFile,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -488,7 +511,7 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color price important ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color price important magnify scroll_auto ";
 /// 숫자(n)를 받는 op.
 const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey mark ";
 
@@ -773,6 +796,10 @@ fn parse_step(v: &Value) -> Option<Op> {
         "click_color" => Op::ClickColor(Color::named(s?)?),
         "look" => Op::Look,
         "price" => Op::Price(text()?),
+        "magnify" => Op::Magnify(way("on", "off")?),
+        "scroll_auto" => Op::ScrollAuto(way("up", "down")?),
+        "study_shot" => Op::StudyShot,
+        "send_file" => Op::SendFile,
         _ => return None,
     })
 }
@@ -830,6 +857,7 @@ struct Inner {
     note: note::Note,
     /// '중요하다'고 한 창들. 저장하지 않는다.
     important: Mutex<Vec<u64>>,
+    sender: std::sync::OnceLock<SendFile>,
 }
 
 pub type Linked = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -1027,6 +1055,7 @@ impl VoiceService {
             timers: Timers::new(os.clone(), minute),
             note: note::Note::default(),
             important: Mutex::default(),
+            sender: std::sync::OnceLock::new(),
             os,
             sink,
             enabled: AtomicBool::new(enabled),
@@ -1093,6 +1122,11 @@ impl VoiceService {
     /// 예약이 생기고 없어질 때 부를 것(한 번만 정한다).
     pub fn on_timer(&self, f: Notice) {
         let _ = self.inner.timers.notice.set(f);
+    }
+
+    /// 파일을 폰에 보내는 길(한 번만 정한다).
+    pub fn on_send_file(&self, f: SendFile) {
+        let _ = self.inner.sender.set(f);
     }
 
     /// 작은 답 창을 띄우고 치우는 곳(앱). `true` = 보일 글이 있다.
@@ -1241,9 +1275,15 @@ impl FrameHandler for VoiceHandler {
     fn features(&self) -> Vec<String> {
         // 스위치가 꺼져 있어도 알려, 폰이 "노트북 앱에서 켜세요"라고 말할 수 있게 한다.
         if self.0.supported() {
-            [FEATURE, LOOK_FEATURE, OCR_FEATURE, NOTE_FEATURE]
-                .map(String::from)
-                .to_vec()
+            [
+                FEATURE,
+                LOOK_FEATURE,
+                OCR_FEATURE,
+                NOTE_FEATURE,
+                FLOW_FEATURE,
+            ]
+            .map(String::from)
+            .to_vec()
         } else {
             Vec::new()
         }
@@ -1293,6 +1333,8 @@ enum Target {
     /// 중요한 창의 글을 지우는 일: 물었던 창이 그대로 앞에 있을 때만 한다.
     Erase(u64, Box<Op>),
     Never,
+    /// 이 파일을 폰에 보내자고 제안한다.
+    Send(std::path::PathBuf),
 }
 
 struct Choices {
@@ -1336,6 +1378,8 @@ struct Ctx<'a> {
     /// 이 일에서 방금 닫으라고 한 창: 뒤의 '저장 안 함'은 이 창의 물음에만 누른다.
     closing: Option<Win>,
     pic: Option<Value>,
+    device: &'a str,
+    sender: &'a std::sync::OnceLock<SendFile>,
 }
 
 /// 우리가 한 일로 앞 창이 바뀌어도 되는 만큼.
@@ -1424,6 +1468,8 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         pic: None,
         important: &me.important,
         closing: None,
+        device: &job.device,
+        sender: &me.sender,
     };
     let mut end = ("done", String::new(), Vec::new());
     let mut at = job.steps.len() - 1;
@@ -2420,6 +2466,9 @@ impl Ctx<'_> {
                 {
                     self.moved = Moved::Key; // 저장·인쇄 창이 뜬다
                 }
+                if keys.last() == Some(&u16::from(b'S')) && self.asks_name()? {
+                    return fail(flow::NOT_SAVED);
+                }
                 ok("단축키를 보냈어요.")
             }
             Op::Scroll(k) => {
@@ -2588,6 +2637,10 @@ impl Ctx<'_> {
             Op::ClickColor(c) => self.click_color(*c),
             Op::Look => self.look(),
             Op::Price(q) => self.price(q),
+            Op::Magnify(on) => self.magnify(*on),
+            Op::ScrollAuto(up) => self.scroll_auto(*up),
+            Op::StudyShot => self.study_shot(),
+            Op::SendFile => self.send_file(),
         }
     }
 
@@ -3789,6 +3842,7 @@ impl Ctx<'_> {
         self.glide(key)?;
         // 커서가 가는 사이에 다른 창이 앞에 왔으면 누르지 않는다.
         self.on(w)?;
+        let before = self.before_press(Some(key), name);
         let r = self.os.press(key);
         self.video_next = video;
         self.moved = Moved::Click;
@@ -3798,6 +3852,9 @@ impl Ctx<'_> {
                 self.loading_until = self.os.now_ms() + OPEN_WAIT_MS;
             }
             self.check()?;
+        }
+        if r != Acted::Failed && self.unchanged(w, before)? {
+            return ok(flow::NOT_PRESSED);
         }
         self.acted(r, "눌렀어요.", "눌러 달라고 보냈어요.", "누르지 못했어요.")
     }
@@ -3857,6 +3914,7 @@ impl Ctx<'_> {
                     *lock(self.important) = kept;
                     r
                 }
+                Target::Send(p) => self.send_now(&p),
                 Target::Never => ok("그대로 뒀어요."),
             };
         }

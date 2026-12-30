@@ -835,6 +835,22 @@
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click_color\",\"s\":\"pink\"}]}"
   },
   {
+   "name": "magnify",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"magnify\",\"s\":\"on\"}]}"
+  },
+  {
+   "name": "scroll_auto",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"scroll_auto\",\"s\":\"down\"}]}"
+  },
+  {
+   "name": "study_shot",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"study_shot\"}]}"
+  },
+  {
+   "name": "send_file",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"send_file\"}]}"
+  },
+  {
    "name": "price",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"price\",\"s\":\"갤럭시 버즈3 프로\"}]}"
   },
