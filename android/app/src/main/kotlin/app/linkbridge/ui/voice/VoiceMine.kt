@@ -9,8 +9,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +59,32 @@ internal fun Today(list: List<String>, onClear: () -> Unit, onClose: () -> Unit)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (list.isNotEmpty()) OutlinedButton(onClick = onClear, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("지우기", fontSize = 18.sp) }
             Button(onClick = onClose, modifier = Modifier.heightIn(min = 56.dp)) { Text("닫기", fontSize = 18.sp) }
+        }
+    }
+}
+
+/** "공부" 한마디로 할 일을 정한다. 접어 두고, 펼치면 담은 것과 적는 칸. */
+@Composable
+internal fun Study(list: List<String>, note: String, onAdd: (String) -> Unit, onRemove: (Int) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    if (!open) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("“공부” 한마디 정하기", fontSize = 18.sp) }
+        return
+    }
+    var text by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("“공부”라고 하면 차례대로 해요", style = MaterialTheme.typography.titleLarge)
+        list.forEachIndexed { i, x ->
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("${i + 1}. $x", fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { onRemove(i) }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("빼기", fontSize = 16.sp) }
+            }
+        }
+        OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("시킬 말 (예: 메모장 열어)") })
+        if (note.isNotEmpty()) Text(note, fontSize = 18.sp, lineHeight = 26.sp, color = LB.Danger)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (text.isNotBlank()) Button(onClick = { onAdd(text); text = "" }, modifier = Modifier.heightIn(min = 56.dp)) { Text("넣기", fontSize = 18.sp) }
+            OutlinedButton(onClick = { open = false }, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("접기", fontSize = 18.sp) }
         }
     }
 }

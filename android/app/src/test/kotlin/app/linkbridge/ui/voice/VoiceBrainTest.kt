@@ -539,6 +539,16 @@ class VoiceBrainTest {
         b.said(listOf("탭 닫아")); reply(0, St.DONE) // 화면을 눌렀다
         assertEquals(listOf(false, true, true), pc.named)
     }
+
+    @Test fun `공부 한마디로 담은 일을 차례로 한다`() {
+        var stored = ""
+        b.study = app.linkbridge.core.VoiceRoutine.Book({ stored }, { stored = it })
+        b.turnOn(); ear.hear("공부"); assertEquals(VoiceBrain.NO_STUDY, ui.reply); assertTrue(pc.runs.isEmpty())
+        b.addStudy("노트북 꺼"); assertEquals(app.linkbridge.core.VoiceRoutine.CANNOT, ui.mine.studyNote)
+        b.addStudy("메모장 열어"); b.addStudy("소리 줄여"); assertEquals(listOf("메모장 열어", "소리 줄여"), ui.mine.study); assertEquals("", ui.mine.studyNote)
+        ear.hear("이지스 공부 시작")
+        assertEquals(listOf(VoiceOp.OPEN, VoiceOp.VOL), pc.runs.single().second.map { it.op })
+    }
 }
 
 class VoiceLookFlowTest {

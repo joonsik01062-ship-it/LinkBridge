@@ -68,7 +68,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}, onAddStudy: (String) -> Unit = {}, onRemoveStudy: (Int) -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -83,8 +83,8 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
         }
     }
 }
@@ -260,5 +260,6 @@ private const val HELP = "• 아는 말은 다시 묻지 않고 바로 해요. 
     "• “필기할게”는 영상을 멈추고, “다 썼어”는 5초 앞에서 다시 틀어요. 검색한 뒤 “네이버에서도”라고 하면 같은 말을 네이버에서도 찾아요.\n" +
     "• “아까 그거 다시”라고 하면 방금 보던 창이나 탭으로 가요.\n" +
     "• 노트북에서 소리가 날 때는 “이지스, 창 닫아”처럼 이름을 불러야 닫거나 꺼요(노트북 앱이 새것일 때).\n" +
+    "• '공부 한마디'에 일을 넣어 두면 “공부”라고만 해도 차례대로 해요.\n" +
     "• “오늘 뭐 했지”라고 하면 오늘 시킨 일을 보여 줘요.\n" +
     "• 말소리는 저장하지 않아요. 고쳐 준 말과 오늘 시킨 일만 폰에 남고 [지우기]로 없애요. 오늘 시킨 일은 그날만 남고, 비밀번호 같은 말과 받아쓴 글은 담지 않아요. 노트북에는 할 일만 보내요. 폰의 음성 인식 서비스가 말소리를 인터넷으로 보낼 수 있어요."

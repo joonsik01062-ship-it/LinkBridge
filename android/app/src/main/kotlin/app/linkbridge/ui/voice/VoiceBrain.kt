@@ -22,6 +22,7 @@ import app.linkbridge.core.VoicePractice
 import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
 import app.linkbridge.core.VoiceRoute
+import app.linkbridge.core.VoiceRoutine
 import app.linkbridge.core.VoiceTaught
 import app.linkbridge.core.VoiceToday
 import app.linkbridge.core.VoiceStep
@@ -146,6 +147,10 @@ data class VoiceUi(
         val practiceNote: String = "",
         /** "오늘 뭐 했지"로 펼친 목록(안 펼쳤으면 null). */
         val today: List<String>? = null,
+        /** "공부" 한마디로 할 일. */
+        val study: List<String> = emptyList(),
+        /** 담지 못한 까닭. */
+        val studyNote: String = "",
     )
 
     enum class Mark { WAIT, DOING, OK, FAIL }
@@ -209,6 +214,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 고쳐 주면 기억하기. 없으면 배우지 않는다. */
     var taught: VoiceTaught.Book? = null
         set(b) { field = b; showTaught() }
+    /** "공부" 한마디로 할 일. */
+    var study: VoiceRoutine.Book? = null
+        set(b) { field = b; showStudy() }
     /** "오늘 뭐 했지". 없으면 남기지 않는다. */
     var today: VoiceToday.Book? = null
     /** 연습 말대로 보낸 요청의 번호. */
@@ -396,6 +404,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val fix = VoiceTaught.correction(alternatives.first())
         if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (VoiceBack.asks(alternatives.first())) { act(listen.handled(turn, alternatives.first(), now())); goBack(alternatives.first()); return }
+        if (VoiceRoutine.asks(alternatives.first())) { doStudy(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (VoiceToday.asks(alternatives.first())) { tellToday(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
@@ -545,6 +554,26 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             else { windows = l.orEmpty(); windowsAt = now(); batch { act(listen.tapped(context(), now()) { plan }) } }
         }
     }
+
+    // ── 공부 한마디 ──
+
+    private fun doStudy(text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
+        dropOffer()
+        val plan = study?.plan(text)
+        batch {
+            if (plan != null) act(send(plan))
+            else { act(send(VoiceResult.Ignore(text))); show(NO_STUDY, text); say(NO_STUDY) }
+        }
+    }
+
+    fun addStudy(sentence: String) {
+        val why = study?.add(sentence) ?: ""
+        showStudy(why)
+    }
+
+    fun removeStudy(i: Int) { study?.remove(i); showStudy() }
+
+    private fun showStudy(note: String = "") = set(ui.copy(mine = ui.mine.copy(study = study?.all().orEmpty(), studyNote = note)))
 
     // ── 오늘 뭐 했지 ──
 
@@ -757,6 +786,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (fix.isNotEmpty()) { fixed(fix, l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (spoken) { missed = l.first(); missedAt = now() }
         if (VoiceBack.asks(l.first())) { goBack(l.first()); return }
+        if (VoiceRoutine.asks(l.first())) { doStudy(l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (VoiceToday.asks(l.first())) { tellToday(l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
@@ -1008,6 +1038,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val DICTATE_END = "받아쓰기를 끝냈어요."
         const val DICTATE_FAIL = "메모장에 적지 못해서 받아쓰기를 끝냈어요."
         const val DICTATE_OFF = "받아쓰기는 말로 조작을 켠 뒤에 돼요."
+        const val NO_STUDY = "“공부”에 담은 일이 없어요. 화면의 '공부 한마디'에서 넣어 주세요."
         const val NO_BACK = "돌아갈 창을 모르겠어요."
         const val NO_WINDOWS = "노트북에서 창 목록을 못 받았어요."
         const val NOT_DONE = "네, 하지 않겠습니다."

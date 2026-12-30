@@ -76,6 +76,8 @@ class VoiceActivity : ComponentActivity() {
                         onForget = { VoiceControl.forget(it) },
                         onPractice = { VoiceControl.practice(it) },
                         onClearToday = { VoiceControl.clearToday() },
+                        onAddStudy = { VoiceControl.addStudy(it) },
+                        onRemoveStudy = { VoiceControl.removeStudy(it) },
                         onCloseToday = { VoiceControl.closeToday() },
                     )
                 }

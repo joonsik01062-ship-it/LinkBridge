@@ -21,6 +21,7 @@ import app.linkbridge.core.Platform
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceNote
 import app.linkbridge.core.VoiceOp
+import app.linkbridge.core.VoiceRoutine
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.core.VoiceTaught
 import app.linkbridge.core.VoiceToday
@@ -57,6 +58,10 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 배운 말. 폰에만 둔다(이 앱은 백업하지 않는다). */
     private val taught = VoiceTaught.Book({ prefs().getString(KEY_TAUGHT, "") }, { prefs().edit().putString(KEY_TAUGHT, it).apply() })
 
+    private const val KEY_STUDY = "study"
+    /** "공부" 한마디로 할 일. 폰에만 둔다. */
+    private val study = VoiceRoutine.Book({ prefs().getString(KEY_STUDY, "") }, { prefs().edit().putString(KEY_STUDY, it).apply() })
+
     private const val KEY_TODAY = "today"
     /** 오늘 시킨 일. 폰에 그날만 둔다. */
     private val today = VoiceToday.Book({ prefs().getString(KEY_TODAY, "") }, { prefs().edit().putString(KEY_TODAY, it).apply() }, { java.time.LocalDateTime.now() })
@@ -72,7 +77,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 화면을 만졌다: 말하던 것을 그친다. */
     fun hush() { made?.hush() }
     /** 화면을 그리기 전에 기억해 둔 스위치를 [ui]에 넣는다. */
-    fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null) ui = ui.copy(speak = on, mine = ui.mine.copy(taught = taught.all())) }
+    fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null) ui = ui.copy(speak = on, mine = ui.mine.copy(taught = taught.all(), study = study.all())) }
 
     private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime, mouth = mouth, clock = PhoneClock(app)).also { b ->
         made = b
@@ -88,6 +93,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         b.speak(prefs().getBoolean(KEY_SPEAK, true))
         b.taught = taught
         b.today = today
+        b.study = study
     }
 
     /** 화면이 읽는 상태. */
@@ -146,6 +152,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
     fun said(alternatives: List<String>, spoken: Boolean = false) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives, spoken) }
+    fun addStudy(sentence: String) = brain.addStudy(sentence)
+    fun removeStudy(i: Int) = brain.removeStudy(i)
     fun clearToday() = brain.clearToday()
     fun closeToday() = brain.closeToday()
     /** 따라 하기 연습: 시작·건너뛰기·그만. */
