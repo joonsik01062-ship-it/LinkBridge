@@ -28,6 +28,10 @@ data class VoiceContext(
     val prev: List<VoiceStep> = emptyList(),
     /** 되풀이하면 안 되는 까닭. */
     val noAgain: String? = null,
+    /** 10분 안에 마지막으로 찾은 말("네이버에서도"). */
+    val searched: String? = null,
+    /** "필기할게"로 영상을 멈춰 두었다. */
+    val noting: Boolean = false,
     /** 방금 "무엇을 할까요?"라고 물었다. */
     val asked: Boolean = false,
     /** 노트북 화면에 번호표가 떠 있을 만하다: "7번"은 그 번호다. */
@@ -155,6 +159,7 @@ object VoiceIntent {
 
     /** 위의 읽기가 단추 이름으로 잘못 넣기 쉬운 말. 해당 없으면 null. */
     private fun special(raw: String, ctx: VoiceContext): VoiceResult? {
+        VoiceStudy.read(raw, ctx)?.let { return it }
         val c = raw.filter { it.isLetterOrDigit() }
         if (c.isEmpty()) return null
         fun go(vararg x: VoiceStep) = done(x.toList(), raw)

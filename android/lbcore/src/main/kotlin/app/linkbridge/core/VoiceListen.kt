@@ -74,12 +74,16 @@ class VoiceListen(
     private var askUntil = 0L
     /** 노트북 화면의 번호를 말해도 되는 때까지. */
     private var numbersUntil = 0L
+    private var searched: String? = null
+    private var searchedAt = 0L
+    /** "필기할게"로 멈춰 둔 것을 "다 썼어"로 다시 틀 수 있는 때까지. */
+    private var notingUntil = 0L
     /** 보낸 일의 단계들(안 된 단계가 무엇이었는지 보려고). */
     private var steps: List<VoiceStep> = emptyList()
 
     /** 지금 상태를 얹은 해석 도움말. */
     fun context(base: VoiceContext, now: Long): VoiceContext = base.copy(busy = base.busy || running != null || now < powerUntil, choices = base.choices.ifEmpty { choices }, last = again.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), prev = prev.takeIf { now - prevAt < MEMORY_MS }.orEmpty(), noAgain = noAgain.takeIf { now - prevAt < MEMORY_MS }, asked = now < askUntil,
-        numbers = now < numbersUntil, timer = now < timerUntil, power = now < powerUntil || running != null && running == heavyId)
+        numbers = now < numbersUntil, searched = searched.takeIf { now - searchedAt < SEARCH_MS }, noting = now < notingUntil, timer = now < timerUntil, power = now < powerUntil || running != null && running == heavyId)
 
     fun turnOn(now: Long): List<Act> {
         if (on) return emptyList()
@@ -90,7 +94,7 @@ class VoiceListen(
     /** 끈다. 이미 노트북에 보낸 일은 그대로 끝난다. */
     fun turnOff(why: String = "말로 조작을 껐어요"): List<Act> {
         if (!on) return emptyList()
-        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList(); prev = emptyList(); noAgain = null; askUntil = 0; numbersUntil = 0; steps = emptyList()
+        on = false; listening = false; turn++; queued = null; last = ""; choices = emptyList(); again = emptyList(); prev = emptyList(); noAgain = null; askUntil = 0; numbersUntil = 0; searched = null; notingUntil = 0; steps = emptyList()
         return listOf(Act.StopMic, Act.Off(why))
     }
 
@@ -161,6 +165,9 @@ class VoiceListen(
         for (s in r.steps) if (s.op in VoiceMore.NUMBERS) numbersUntil = if (s.s == "hide") 0 else now + MEMORY_MS else if (s.op in ELSEWHERE) numbersUntil = 0
         for (s in r.steps) if (s.op == VoiceOp.TIMER) timerUntil = now + (s.n ?: 0) * 60_000L else if (s.op == VoiceOp.TIMER_CANCEL) timerUntil = 0
         steps = prev
+        VoiceStudy.searched(r.steps)?.let { searched = it; searchedAt = now }
+        if (r.steps.singleOrNull() == PAUSE && VoiceStudy.pauses(r.heard)) notingUntil = now + NOTE_MS
+        else if (r.steps.any { it.op == VoiceOp.MEDIA }) notingUntil = 0
         return listOf(Act.Run(id, r.steps, r.labels), Act.Show(r.labels.joinToString(" → ")))
     }
 
@@ -205,6 +212,8 @@ class VoiceListen(
         val lost = s.st == VoiceMessages.St.FAIL && s.choices.isEmpty() && at in LOOKS
         if (s.st.terminal || s.msg != null) out += Act.Show(VoiceMessages.stateText(s), if (lost) listOf(VoiceMore.SHOW_NUMBERS) else s.choices)
         if (s.st.terminal) {
+            // 멈추지 못했으면 "다 썼어"로 틀지 않는다.
+            if (s.st != VoiceMessages.St.DONE && steps.singleOrNull() == PAUSE) notingUntil = 0
             // 안 눌러진 번호·옆·색 뒤에는 노트북이 번호를 새로 붙인다. 바로 눌렀으면 번호는 없다.
             if (s.st == VoiceMessages.St.FAIL && (at == VoiceOp.MARK || at in VoiceMore.NUMBERS && s.choices.isNotEmpty())) numbersUntil = now + MEMORY_MS
             else if (steps.lastOrNull { it.op in VoiceMore.NUMBERS }.let { it != null && it.op != VoiceOp.MARKS && it.op != VoiceOp.LOOK }) numbersUntil = 0
@@ -264,6 +273,9 @@ class VoiceListen(
         const val LOST = "노트북과 연결이 끊겼어요. 다시 연결한 뒤 말해 주세요."
         const val NO_REPLY = "노트북이 답이 없어요. 연결을 확인한 뒤 다시 말해 주세요."
         const val MEMORY_MS = 60_000L
+        const val SEARCH_MS = 600_000L
+        const val NOTE_MS = 1_800_000L
+        private val PAUSE = VoiceStep(VoiceOp.MEDIA, "pause")
         const val ASK_MS = 10_000L
         const val SILENCE_MS = 200L
         const val RESUME_MS = 300L
