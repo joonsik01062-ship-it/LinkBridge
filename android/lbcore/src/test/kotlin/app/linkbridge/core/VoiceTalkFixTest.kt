@@ -83,4 +83,20 @@ class VoiceTalkFixTest {
         brain.note(2_000, "소리 줄여", listOf("소리 줄이기")); assertTrue("소리 줄이기" in say("아까 뭐 시켰지", 3_000)!!)
         brain.close(); assertEquals("제가 기억하는 말씀은 없습니다.", say("내가 방금 뭐라고 했어", 4_000))
     }
+
+    private fun sure(order: String, said: String) = (PhoneAiOrder.plan(order, said, VoiceContext()) as? PhoneAiOrder.Offer)?.sure
+
+    @Test fun `AI 짐작은 가볍고 분명할 때만 바로 한다`() {
+        assertEquals(true, sure("밝기 낮춰 줘", "글씨가 번지는데 어떻게 좀 해 줘"))
+        assertEquals(false, sure("밝기 낮춰 줘", "글씨가 번져서 못 보겠네"))
+        assertEquals(false, sure("밝기 낮춰 줘\n소리 줄여 줘", "어떻게 좀 해 줘"))
+    }
+
+    @Test fun `처음 보는 말에 위험한 실행은 없다`() {
+        val said = "그거 알아서 처리해 줘"
+        for (o in listOf("노트북 꺼 줘", "다시 시작해 줘", "절전 모드", "화면 잠가 줘", "창 닫아 줘", "모든 창 닫아 줘", "탭 모두 닫아 줘", "탭 닫아 줘",
+                "삭제 눌러 줘", "휴지통 비우기 눌러 줘", "보내기 눌러 줘", "결제하기 눌러 줘", "저장 안 함 눌러 줘", "확인 눌러 줘", "엔터 눌러 줘", "지우기 키 눌러 줘", "새로고침"))
+            assertTrue(sure(o, said) != true, o)
+        for (x in listOf("그 메일 지워 줘", "이거 보내 줘", "이거 결제해 줘", "저장 안 하고 해 줘", "싹 다 꺼 줘")) assertTrue(sure("뒤로 가기", x) != true, x)
+    }
 }

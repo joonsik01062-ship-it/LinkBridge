@@ -378,6 +378,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     private fun dropOffer() { if (offer == null) return; offer = null; offerUntil = NEVER; set(ui.copy(tips = emptyList(), reply = "")) }
 
+    /** 이름을 불러 시킨 말의 짐작이 가볍고 분명하면 바로 한다([PhoneAiOrder.Offer.sure]). */
+    private fun run(o: PhoneAiOrder.Offer, text: String) {
+        if (hidden || ui.partial.isNotEmpty() || laptop.problem() != null) return
+        (talk as? PhoneAiBrain)?.note(now(), text, o.plan.labels)
+        batch { act(listen.tapped(context(), now()) { o.plan }) }
+    }
+
     /** 짐작한 일을 할지 묻는다. 하지는 않는다. */
     private fun ask(o: PhoneAiOrder.Offer, text: String) {
         if (hidden || ui.partial.isNotEmpty() || laptop.problem() != null) return // 말하는 도중에는 끼어들지 않는다
@@ -442,7 +449,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 if (waits) thinking = now()
                 ai.answer(t, now(), state, if (order) context() else null, may) { a ->
                     if (no == asked) { thought(); waits = false }
-                    when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) ask(a.offer, text) }
+                    when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) { if (h.called && a.offer.sure) run(a.offer, text) else ask(a.offer, text) } }
                 }
             }
             return

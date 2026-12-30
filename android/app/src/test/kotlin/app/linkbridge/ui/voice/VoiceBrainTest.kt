@@ -411,6 +411,11 @@ class VoiceBrainTest {
         ear.hear("이지스 나 오늘 상 받았어"); assertEquals("규칙의 답.", v.ui.reply); assertEquals("", v.ui.aiSaid)
     }
 
+    @Test fun `이름을 불러 시킨 가볍고 분명한 짐작은 묻지 않고 한다`() {
+        val v = withAi(); aiAnswers += "밝기 낮춰 줘"; ear.hear("이지스 글씨가 번지는데 어떻게 좀 해 줘")
+        assertEquals(VoiceOp.BRIGHT, pc.runs.single().second.single().op); assertTrue(v.ui.tips.isEmpty())
+    }
+
     @Test fun `AI가 짐작한 일은 묻고 응일 때만 한다`() {
         val v = withAi(); v.offer(); ear.hear("응"); assertEquals(VoiceOp.BRIGHT, pc.runs.single().second.single().op); assertTrue(v.ui.tips.isEmpty()); assertEquals("네.", v.ui.reply)
         mouth.end(); v.ok(); ear.hear("응"); assertEquals(1, pc.runs.size, "한 번만 한다")

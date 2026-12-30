@@ -135,8 +135,8 @@ object PhoneAiText {
 
 /** AI가 옮긴 말을 우리가 아는 명령으로만 다시 읽는다. */
 object PhoneAiOrder {
-    /** 물어볼 일 하나. */
-    class Offer(val plan: VoiceResult.Do, val question: String)
+    /** 짐작한 일 하나. [sure]=가볍고 분명해서 이름을 부른 말이면 묻지 않고 해도 된다. */
+    class Offer(val plan: VoiceResult.Do, val question: String, val sure: Boolean = false)
     enum class Not { /** 시킨 말이 아니다. */ TALK, /** 할 수 없는 일이다. */ CANNOT, /** 끄기·닫기처럼 짐작으로는 하지 않는 일이다. */ HEAVY, /** 모르겠다. */ UNCLEAR }
 
     const val HEAVY = "끄거나 닫는 일은 짐작으로 하지 않습니다. “노트북 꺼 줘”, “창 닫아 줘”처럼 똑똑히 말씀해 주세요."
@@ -155,7 +155,28 @@ object PhoneAiOrder {
         if (steps.any(::never)) return Not.HEAVY
         if (steps.isEmpty() || steps.size > VoiceMessages.MAX_STEPS) return Not.UNCLEAR
         val labels = got.flatMap { it.labels }
-        return Offer(VoiceResult.Do(steps, labels, said), question(steps, labels, l.joinToString(" ")))
+        return Offer(VoiceResult.Do(steps, labels, said), question(steps, labels, l.joinToString(" ")), sure(steps, said, l.joinToString(" ")))
+    }
+
+    /** 되돌리기 쉬운 일. 여기 없는 일은 모두 묻는다. */
+    private val LIGHT = setOf(VoiceOp.VOL, VoiceOp.BRIGHT, VoiceOp.SCROLL, VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES, VoiceOp.ZOOM, VoiceOp.ZOOM_SET,
+        VoiceOp.MEDIA, VoiceOp.SPEED, VoiceOp.SPEED_SET, VoiceOp.SEEK, VoiceOp.CAPTION, VoiceOp.FULLSCREEN, VoiceOp.BACK, VoiceOp.FORWARD,
+        VoiceOp.TAB_NEXT, VoiceOp.TAB_PREV, VoiceOp.TAB_GO, VoiceOp.TAB_N, VoiceOp.WIN_GO, VoiceOp.WIN_MIN, VoiceOp.WIN_MAX, VoiceOp.WIN_LEFT, VoiceOp.WIN_RIGHT,
+        VoiceOp.DESKTOP, VoiceOp.OPEN, VoiceOp.URL, VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.SETTINGS, VoiceOp.CLICK, VoiceOp.INFO, VoiceOp.SCREENSHOT,
+        VoiceOp.MOUSE_MOVE, VoiceOp.MARKS)
+    private val RISKY = Regex("삭제|지워|지우|지움|비워|비우|휴지통|보내|보낼|전송|결제|구매|주문|송금|이체|버리|버려|초기화|포맷|제거|해지|탈퇴|로그아웃|종료|전원|재부팅|다시 ?시작|저장 ?(?:안|하지)|(?:모두|전체|다) ?(?:닫|꺼|끄)|(?:노트북|컴퓨터|피시).{0,8}(?:꺼|끄|끌)")
+    /** 누르면 무슨 일이 이어질지 모르는 단추 이름. */
+    private val RISKY_TARGET = Regex("확인|^예$|^네$|동의|허용|수락|설치|게시|올리|등록|나가|닫|끄|안 ?함|send|delete|remove|pay|buy|submit|ok|yes", RegexOption.IGNORE_CASE)
+    /** 시키는 끝말. 불평·혼잣말("못 보겠네")은 짐작이 애매해 묻는다. */
+    private val ORDERING = Regex("(?:줘|줄래|주라|주세요|해|해라|해봐|켜|꺼)요?[.!~]*$")
+
+    private fun sure(steps: List<VoiceStep>, said: String, order: String): Boolean {
+        val s = steps.singleOrNull() ?: return false
+        if (s.op !in LIGHT || !ORDERING.containsMatchIn(said.trim()) || RISKY.containsMatchIn(said) || RISKY.containsMatchIn(order)) return false
+        if (s.op != VoiceOp.CLICK) return true
+        // 누를 이름은 사용자가 말한 것이어야 한다: AI가 지어낸 단추는 묻는다.
+        val name = s.s.orEmpty()
+        return !RISKY_TARGET.containsMatchIn(name) && name.filterNot(Char::isWhitespace) in said.filterNot(Char::isWhitespace)
     }
 
     private val TOLD = Regex("(?:더라고?|다며|라며|던데|대|[았었했졌렸났갔왔]어|겠지|싫어|부럽다|부러워|대단해|신기해)요?[.!~]*$")
