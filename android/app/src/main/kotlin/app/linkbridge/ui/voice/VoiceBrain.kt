@@ -7,6 +7,7 @@ import app.linkbridge.core.TalkBrain
 import app.linkbridge.core.TalkReply
 import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceAlarm
+import app.linkbridge.core.VoiceBack
 import app.linkbridge.core.VoiceContext
 import app.linkbridge.core.VoiceDictation
 import app.linkbridge.core.VoiceEcho
@@ -214,6 +215,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private var practising: String? = null
     /** 연습 말이 여러 개라 골라야 했다: 다음의 "첫 번째"도 연습한 것으로 친다. */
     private var practiceChose = false
+    /** "아까 그거 다시"가 돌아갈 곳. */
+    private val back = VoiceBack.History()
     /** 받아쓰는 중에 아직 못 보낸 말(null 은 줄 바꿈). */
     private val pieces = ArrayList<String?>()
     /** 바로 앞에 들은 말: "아니야, 내 말은 ○○"이 고치는 것. */
@@ -392,6 +395,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (dictation(alternatives.first()) { t -> listen.handled(turn, t, now()) }) return
         val fix = VoiceTaught.correction(alternatives.first())
         if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
+        if (VoiceBack.asks(alternatives.first())) { act(listen.handled(turn, alternatives.first(), now())); goBack(alternatives.first()); return }
         if (VoiceToday.asks(alternatives.first())) { tellToday(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
@@ -521,6 +525,22 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (!ui.dictating && pieces.isEmpty()) return
         pieces.clear()
         endDictation(DICTATE_FAIL)
+    }
+
+    // ── 아까 그거 다시 ──
+
+    private fun seen(l: List<VoiceWindow>) = l.filter { !it.minimized }.map { VoiceBack.Seen(it.title, it.exe) }
+
+    /** 창 목록을 새로 받아 방금 보던 곳으로 간다. */
+    private fun goBack(text: String) {
+        dropOffer()
+        fun no(why: String) = batch { show(why, text); say(why) }
+        laptop.problem()?.let { return no(it.help) }
+        laptop.windows { l ->
+            val plan = l?.let { back.back(seen(it), text) }
+            if (plan == null) no(if (l == null) NO_WINDOWS else NO_BACK)
+            else { windows = l.orEmpty(); windowsAt = now(); batch { act(listen.tapped(context(), now()) { plan }) } }
+        }
     }
 
     // ── 오늘 뭐 했지 ──
@@ -733,6 +753,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val fix = VoiceTaught.correction(l.first())
         if (fix.isNotEmpty()) { fixed(fix, l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (spoken) { missed = l.first(); missedAt = now() }
+        if (VoiceBack.asks(l.first())) { goBack(l.first()); return }
         if (VoiceToday.asks(l.first())) { tellToday(l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
@@ -887,6 +908,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         laptop.windows { l ->
             if (l == null) return@windows
             windows = l; windowsAt = now()
+            seen(l).firstOrNull()?.let(back::saw)
             set(ui.copy(examples = app.linkbridge.core.VoiceIntent.examplesFor(context().front, 4)))
         }
     }
@@ -946,7 +968,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); pieces.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "", today = null)); missed = ""; practising = null }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); pieces.clear(); back.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "", today = null)); missed = ""; practising = null }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -983,6 +1005,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val DICTATE_END = "받아쓰기를 끝냈어요."
         const val DICTATE_FAIL = "메모장에 적지 못해서 받아쓰기를 끝냈어요."
         const val DICTATE_OFF = "받아쓰기는 말로 조작을 켠 뒤에 돼요."
+        const val NO_BACK = "돌아갈 창을 모르겠어요."
+        const val NO_WINDOWS = "노트북에서 창 목록을 못 받았어요."
         const val NOT_DONE = "네, 하지 않겠습니다."
         const val OFFER_OVER = "대답이 없어서 하지 않았어요."
         const val THINKING = "생각하고 있어요."

@@ -518,6 +518,21 @@ class VoiceBrainTest {
         assertFalse(ui.dictating); assertEquals(VoiceBrain.DICTATE_FAIL, ui.reply)
         ear.hear("받아 써"); b.turnOff(); assertFalse(ui.dictating)
     }
+
+    @Test fun `아까 그거 다시는 방금 보던 탭이나 창으로 간다`() {
+        fun w(title: String, exe: String) = VoiceWindow(title, exe, false)
+        pc.open = listOf(w("광합성 - YouTube - Chrome", "chrome.exe"), w("숙제 - 메모장", "notepad.exe"))
+        b.turnOn() // 첫 목록: 유튜브가 앞
+        ear.hear("아까 그거 다시")
+        assertEquals(VoiceStep(VoiceOp.WIN_GO, "숙제 - 메모장"), pc.runs.last().second.single()) // 본 적이 하나뿐이면 둘째 창
+        reply(0, St.DONE)
+        pc.open = listOf(w("네이버 사전 - Chrome", "chrome.exe"), w("숙제 - 메모장", "notepad.exe"))
+        ear.hear("이지스 아까 보던 거 다시 보여 줘")
+        assertEquals(VoiceStep(VoiceOp.TAB_GO, "광합성 - YouTube"), pc.runs.last().second.single())
+        reply(0, St.DONE)
+        pc.open = null; ear.hear("방금 보던 창으로")
+        assertEquals(VoiceBrain.NO_WINDOWS, ui.reply); assertEquals(2, pc.runs.size)
+    }
 }
 
 class VoiceLookFlowTest {
