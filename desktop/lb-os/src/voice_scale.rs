@@ -21,7 +21,7 @@ pub(crate) fn scaled(
     let cols: Vec<_> = (0..dw).map(|d| axis(d, w)).collect();
     for (dy, row) in out.chunks_exact_mut(dw * 4).enumerate() {
         let (y0, y1, fy) = axis(dy, h);
-        for (p, &(x0, x1, fx)) in row.chunks_exact_mut(4).zip(&cols) {
+        for (p, &(x0, x1, fx)) in row.as_chunks_mut::<4>().0.iter_mut().zip(&cols) {
             let at = |cx: usize, cy: usize| ((y + cy) * sw + x + cx) * 4;
             let c = [at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1)];
             for (i, o) in p.iter_mut().enumerate() {

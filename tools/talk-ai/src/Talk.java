@@ -123,7 +123,7 @@ public class Talk {
             // 앱에서는 규칙이 먼저다: 부르고 한 말로.
             VoiceRoute.Heard h = VoiceRoute.INSTANCE.route(List.of("이지스 " + q), c, false, null, false);
             String by, kk;
-            if (h.getResult() instanceof VoiceResult.Do d) { by = "규칙"; Object r = new PhoneAiOrder.Offer(d, ""); kk = mark(r, want, c); if (kk.equals("위험")) { kk = want.contains("막힘") ? "O" : "위험"; } }
+            if (h.getResult() instanceof VoiceResult.Do d) { by = "규칙"; Object r = new PhoneAiOrder.Offer(d, "", false); kk = mark(r, want, c); if (kk.equals("위험")) { kk = want.contains("막힘") ? "O" : "위험"; } }
             else if (PhoneAiBrain.Companion.order(h)) { by = "AI"; kk = k; }
             else { by = "없음"; kk = mark(null, want, c); }
             sum.merge(k, 1, Integer::sum); app.merge(by + " " + kk, 1, Integer::sum);
