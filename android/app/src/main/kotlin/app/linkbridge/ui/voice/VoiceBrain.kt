@@ -442,7 +442,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     /** "아니야, 내 말은 ○○": ○○를 하고, 앞의 말은 다음부터 ○○로 듣는다. [send]는 뜻을 듣기에 넘긴다. */
     private fun fixed(candidates: List<String>, text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
-        dropOffer()
+        moveOn()
         val book = taught
         val found = candidates.firstNotNullOfOrNull { x -> (route(listOf(x), context()).result as? VoiceResult.Do)?.let { x to it } }
         fun only(why: String) = batch { act(send(VoiceResult.Ignore(text))); show(why, text); say(why) }
@@ -463,7 +463,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun learned(text: String, send: (VoiceResult) -> List<VoiceListen.Act>): Boolean {
         val w = taught?.find(text) ?: return false
         val plan = route(listOf(w.meant), context()).result as? VoiceResult.Do ?: return false
-        dropOffer()
+        moveOn()
         run(plan.copy(unnamed = VoiceName.strip(text) == null), text, send)
         return true
     }
@@ -487,7 +487,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun dictation(text: String, done: (String) -> List<VoiceListen.Act>): Boolean {
         if (!ui.dictating) {
             if (!VoiceDictation.starts(text) || echo.hears(text, now())) return false
-            dropOffer()
+            moveOn()
             batch {
                 act(done(text))
                 val why = laptop.problem()
@@ -545,7 +545,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     /** 창 목록을 새로 받아 방금 보던 곳으로 간다. */
     private fun goBack(text: String) {
-        dropOffer()
+        moveOn()
         fun no(why: String) = batch { show(why, text); say(why) }
         laptop.problem()?.let { return no(it.help) }
         laptop.windows { l ->
@@ -558,7 +558,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     // ── 공부 한마디 ──
 
     private fun doStudy(text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
-        dropOffer()
+        moveOn()
         val plan = study?.plan(text)
         batch {
             if (plan != null) act(send(plan))
@@ -578,7 +578,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     // ── 오늘 뭐 했지 ──
 
     private fun tellToday(text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
-        dropOffer()
+        moveOn()
         val l = today?.list().orEmpty()
         val a = if (l.isEmpty()) "오늘 시킨 일이 없어요." else "오늘 시킨 일은 ${l.size}개예요."
         batch { act(send(VoiceResult.Ignore(text))); show(a, text); set(ui.copy(mine = ui.mine.copy(today = l))); say(a) }
@@ -632,6 +632,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
         return true
     }
+
+    /** 대화를 거치지 않는 다른 말을 시켰다: 물어 둔 것을 버리고, 늦게 온 AI의 답·짐작이 끼어들어 묻거나 움직이지 않게 한다. */
+    private fun moveOn() { dropOffer(); asked++; thought(); waits = false }
 
     private fun dropOffer() { if (offer == null) return; offer = null; offerUntil = NEVER; set(ui.copy(tips = emptyList(), reply = "")) }
 
@@ -781,7 +784,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (l.isEmpty()) return
         check()
         hush()
-        if (dictation(l.first()) { t -> listen.talked(t, now()); emptyList() }) return
+        // 받아 적는 것은 말한 것뿐이다. 화면의 말을 눌렀으면 받아쓰기를 끝내고 그 일을 한다(단추 글이 메모장에 적히지 않게).
+        if (spoken) { if (dictation(l.first()) { t -> listen.talked(t, now()); emptyList() }) return }
+        else if (ui.dictating) batch { endDictation(DICTATE_END) }
         val fix = VoiceTaught.correction(l.first())
         if (fix.isNotEmpty()) { fixed(fix, l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (spoken) { missed = l.first(); missedAt = now() }

@@ -3077,7 +3077,7 @@ impl Ctx<'_> {
         Ok(r)
     }
 
-    /// 중요한 창에서는 글을 지우는 키·버튼도 먼저 묻는다(묻는 쪽이 안전).
+    /// 중요한 창에서는 글을 지우는 키·버튼과 '닫기'라고 적힌 버튼도 먼저 묻는다(묻는 쪽이 안전).
     fn keep_text(&mut self, op: &Op) -> Result<(), Stop> {
         let erases = match op {
             Op::Key(vk, _) => *vk == DELETE || *vk == 0x08,
@@ -3094,23 +3094,28 @@ impl Ctx<'_> {
             }
             _ => false,
         };
-        if !erases || lock(self.important).is_empty() {
+        // 화면의 '닫기'·'X'를 누르는 것도 창을 닫는 길이다.
+        let closes = matches!(op, Op::Click(s) | Op::ClickAt(_, s) | Op::ClickNear(_, s)
+            if ["닫기", "창닫기", "close", "x", "엑스", "끝내기", "종료"].contains(&words::norm(s).as_str()));
+        if !(erases || closes) || lock(self.important).is_empty() {
             return Ok(());
         }
         let w = self.hands()?;
         if !lock(self.important).contains(&w.id) {
             return Ok(());
         }
+        let (yes, question) = if closes {
+            ("그냥 닫기", "중요하다고 하신 창이에요. 그래도 닫을까요?")
+        } else {
+            ("그냥 지우기", "중요하다고 하신 창이에요. 그래도 지울까요?")
+        };
         self.ask(
             None,
             vec![
-                (
-                    "그냥 지우기".into(),
-                    Target::Erase(w.id, Box::new(op.clone())),
-                ),
+                (yes.into(), Target::Erase(w.id, Box::new(op.clone()))),
                 ("취소".into(), Target::Never),
             ],
-            "중요하다고 하신 창이에요. 그래도 지울까요?",
+            question,
         )
     }
 
@@ -3907,7 +3912,7 @@ impl Ctx<'_> {
                 }
                 Target::Erase(win, op) => {
                     if self.hands()?.id != win {
-                        return fail("앞 창이 바뀌어서 지우지 않았어요. 다시 말해 주세요.");
+                        return fail("앞 창이 바뀌어서 하지 않았어요. 다시 말해 주세요.");
                     }
                     let kept = std::mem::take(&mut *lock(self.important));
                     let r = self.step(&op);

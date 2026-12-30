@@ -3438,6 +3438,17 @@ fn erasing_in_an_important_window_is_asked_about_first() {
 }
 
 #[test]
+fn a_close_button_in_an_important_window_is_asked_about_first() {
+    let r = rig();
+    r.run(json!([{"op": "important", "s": "on"}]));
+    for name in ["닫기", "X", "Close"] {
+        let out = r.run(json!([{"op": "click", "s": name}]));
+        assert_eq!(last(&out).0, "fail", "{out:?}");
+        assert!(format!("{out:?}").contains("닫을까요"), "{out:?}");
+    }
+}
+
+#[test]
 fn unmarking_closes_without_asking() {
     let r = rig();
     r.run(json!([{"op": "important", "s": "on"}]));

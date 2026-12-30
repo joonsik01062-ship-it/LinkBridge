@@ -513,6 +513,12 @@ class VoiceBrainTest {
         ear.hear("소리 줄여"); assertEquals(VoiceOp.VOL, pc.runs.last().second.single().op)
     }
 
+    @Test fun `받아 쓰는 중에 화면의 말을 누르면 적지 않고 끝낸 뒤 그 일을 한다`() {
+        b.turnOn(); ear.hear("받아 써"); reply(0, St.DONE)
+        b.said(listOf("소리 줄여"))
+        assertFalse(ui.dictating); assertEquals(VoiceOp.VOL, pc.runs.last().second.single().op)
+    }
+
     @Test fun `받아 적기가 안 되면 끝내고 알린다`() {
         b.turnOn(); ear.hear("받아쓰기 시작"); reply(0, St.FAIL, "메모장을 못 열었어요.")
         assertFalse(ui.dictating); assertEquals(VoiceBrain.DICTATE_FAIL, ui.reply)
