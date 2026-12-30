@@ -158,6 +158,11 @@ object VoiceIntent {
         val c = raw.filter { it.isLetterOrDigit() }
         if (c.isEmpty()) return null
         fun go(vararg x: VoiceStep) = done(x.toList(), raw)
+        // "이거 중요해"만으로는 잡담일 수 있어 창·탭·문서나 '중요 표시'라고 해야 한다.
+        if (!raw.trim().endsWith("?")) {
+            if (hit("(?:지금)?(?:이|여기)?(?:창|탭|문서)(?:은|는)?(?:아주|정말)?(?:중요해|중요해요|중요한거야|중요한창이야|중요표시(?:해(?:줘)?)?)", c)) return go(VoiceStep(VoiceOp.IMPORTANT, "on"))
+            if (hit("(?:지금)?(?:이)?(?:(?:창|탭|문서)(?:의)?)?중요표시(?:를)?(?:풀어|해제|해제해|취소|지워|없애)(?:줘|주세요)?|(?:이)?(?:창|탭|문서)(?:은|는)?(?:이제)?안중요해", c)) return go(VoiceStep(VoiceOp.IMPORTANT, "off"))
+        }
         if (!raw.trim().endsWith("?")) (rx(SKIP_THEN).matchEntire(c) ?: rx(THEN_SKIP).matchEntire(c))?.let { m ->
             val x = m.groupValues[1].removeSuffix("은").removeSuffix("을").removeSuffix("를")
             val app = VoiceWords.known(x.removeSuffix("창"))?.takeIf { it.type == Type.APP }?.name
@@ -1713,6 +1718,7 @@ object VoiceIntent {
             VoiceOp.WIN_RIGHT -> who("창 오른쪽 반으로")
             VoiceOp.WIN_NEXT -> "다른 창으로"
             VoiceOp.DESKTOP -> "바탕 화면 보기"
+            VoiceOp.IMPORTANT -> if (x == "off") "중요 표시 풀기" else "이 창 중요 표시"
             VoiceOp.WIN_OTHER_MON -> who("창 다른 모니터로")
             VoiceOp.CLICK -> "'$x' 누르기"
             VoiceOp.CLICK_N -> "${n}번째 누르기"

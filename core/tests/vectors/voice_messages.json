@@ -699,6 +699,10 @@
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"settings\",\"s\":\"no-such-page\"}]}"
   },
   {
+   "name": "important_on",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"important\",\"s\":\"on\"}]}"
+  },
+  {
    "name": "mouse_move_left",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"mouse_move\",\"s\":\"left\",\"n\":50}]}"
   },

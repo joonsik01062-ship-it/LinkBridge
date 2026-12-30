@@ -41,6 +41,11 @@ class VoiceHuntTest {
         "이제 만나러 갑니다 검색해 줘" to "SEARCH:이제 만나러 갑니다",
     )
 
+    @Test fun markingAWindowImportant() {
+        table("이 창 중요해" to "IMPORTANT:on", "이 탭 중요해" to "IMPORTANT:on", "중요 표시 풀어 줘" to "IMPORTANT:off", "이거 중요해" to null, "이 창 중요해?" to null)
+        assertEquals("IMPORTANT:on", show("이지스 이 창 중요해"))
+    }
+
     @Test fun moreAndOppositeFollowTheLastLightAction() {
         val after = VoiceContext(last = listOf(VoiceStep(VoiceOp.VOL, "up")))
         assertEquals("VOL:up", show("더", after)); assertEquals("VOL:up", show("조금 더", after)); assertEquals("VOL:down", show("반대로", after))

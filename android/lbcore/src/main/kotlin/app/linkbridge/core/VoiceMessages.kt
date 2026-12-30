@@ -56,6 +56,8 @@ enum class VoiceOp(
     /** 이름 없는 그림 단추에 번호를 붙이고 그 그림만 모아 폰에 보낸다([VoiceLook]). 규칙은 이 말을 만들지 않는다. */
     LOOK("look"),
     /** 최저가 찾기: s=물건 이름. 노트북이 다나와 화면을 읽어 가장 싼 값을 말한다. */
+    /** 앞 창을 '중요'로 기억하고 풀기. 중요한 창은 노트북이 닫기·끄기 전에 묻는다. */
+    IMPORTANT("important", Text.WORD, setOf("on", "off")),
     PRICE("price", Text.NEED);
 
     enum class Text { NONE, MAY, NEED, WORD }

@@ -195,6 +195,7 @@ class VoiceReply {
                 VoiceOp.CLICK_NEAR -> x.split("\n").let { (w, a) -> (if (short(a)) a else "그") + " ${VoiceIntent.WAY_LABEL[w]} 것을 누르" }
                 VoiceOp.CLICK_COLOR -> "${VoiceIntent.COLOR_LABEL[x]} 버튼을 누르"
                 VoiceOp.LOOK -> "단추 그림을 살펴보"
+                VoiceOp.IMPORTANT -> if (x == "off") "중요 표시를 풀" else "중요하다고 기억하"
                 VoiceOp.PRICE -> "다나와에서 최저가를 찾"
             }
         }
