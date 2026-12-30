@@ -45,10 +45,6 @@ run() { # run <글자 크기> <시험...>
   adb pull "$DEVSHOTS" "$OUT/shots-font$scale"
 }
 
-adb logcat -c
-adb shell am instrument -w -e class "app.linkbridge.SayOnDeviceTest#heardOnScreen" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner
-adb logcat -d | grep -E "DIAG|AndroidRuntime" | head -80
-exit 1
 # shellcheck disable=SC2086
 run 1.0 $TESTS
 run 1.3 tabs zones rowsSend rowsGuard rowsControl ring future voice talk

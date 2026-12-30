@@ -23,7 +23,6 @@ import app.linkbridge.ui.voice.AegisTalk
 import app.linkbridge.ui.voice.PhoneSight
 import app.linkbridge.ui.voice.VoiceBrain
 import app.linkbridge.ui.voice.VoiceClock
-import app.linkbridge.ui.voice.PhoneEar
 import app.linkbridge.ui.voice.VoiceControl
 import app.linkbridge.ui.voice.VoiceEar
 import app.linkbridge.ui.voice.VoiceLaptop
@@ -165,11 +164,13 @@ class SayOnDeviceTest {
                 if (i % step != 0) continue
                 inst.runOnMainSync { VoiceControl.said(listOf(if (i % 2 == 0) "이지스 $line" else line)) }
                 SystemClock.sleep(100)
-                inst.runOnMainSync { if (i / step % 10 == 0 || !VoiceControl.on) Log.i(TAG, "DIAG $i on=${VoiceControl.on} heard=[${VoiceControl.ui.heard}] note=[${VoiceControl.ui.note}] said=[$line] ear=[${PhoneEar.status}]") }
             }
+            // 넣은 말 가운데 "듣지 마"가 있으면 듣기가 꺼진다: 다시 켠 뒤 아는 말 하나가 화면에 뜨는지 본다.
+            s.onActivity { VoiceControl.turnOn(it) }
+            SystemClock.sleep(1_000)
             var heard = ""
-            inst.runOnMainSync { heard = VoiceControl.ui.heard; VoiceControl.turnOff() }
-            assertTrue(heard.isNotEmpty(), "말이 화면까지 가지 않았다")
+            inst.runOnMainSync { VoiceControl.said(listOf("소리 올려 줘")); heard = VoiceControl.ui.heard; VoiceControl.turnOff() }
+            assertTrue(heard == "소리 올려 줘", "말이 화면까지 가지 않았다: [$heard]")
         }
     }
 
