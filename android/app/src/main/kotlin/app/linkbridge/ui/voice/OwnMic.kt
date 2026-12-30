@@ -20,7 +20,7 @@ import java.io.FileDescriptor
  * 이 길을 받는 인식기는 폰마다 다르다. 소리는 저장하지 않는다. 안드로이드 13부터.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-internal class OwnMic private constructor(private val rec: AudioRecord, private val read: ParcelFileDescriptor, write: ParcelFileDescriptor, private val skipMs: Long, private val floor: Double, private val voice: (Double?) -> Unit, private val ended: () -> Unit) {
+internal class OwnMic private constructor(private val rec: AudioRecord, private val read: ParcelFileDescriptor, write: ParcelFileDescriptor, private val skipMs: Long, private val floor: Double, private val voice: () -> Unit, private val ended: () -> Unit) {
     @Volatile private var on = true
     @Volatile private var cut = false
 
@@ -43,7 +43,7 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                         before.addLast(buf.copyOf(n)); if (before.size > BEFORE) before.removeFirst()
                     }
                     if (!on || cut) return@use
-                    voice(end.room)
+                    voice()
                     for (b in before) if (!send(out.fileDescriptor, b, b.size, { on })) return@use
                     // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
                     while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on }) || end.hear(buf, n)) break }
@@ -89,7 +89,7 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
         }
 
         @SuppressLint("MissingPermission") // 부르는 쪽이 마이크 허락을 먼저 본다.
-        fun open(skipMs: Long, floor: Double, voice: (Double?) -> Unit, ended: () -> Unit): OwnMic? = runCatching {
+        fun open(skipMs: Long, floor: Double, voice: () -> Unit, ended: () -> Unit): OwnMic? = runCatching {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, ROOM))
             if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return null }

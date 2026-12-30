@@ -109,10 +109,6 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
 
     val supported: Boolean get() = kinds.isNotEmpty()
 
-    /** 마지막에 들을 때 둘레가 시끄러웠는가. 앱이 마이크를 직접 열지 않는 방식에서는 모른다(null). */
-    var noisy: Boolean? = null
-        private set
-
     /** 기본 인식기가 말썽인 폰(제조사 것)을 위한 다른 길. */
     private fun findGoogle(): ComponentName? = runCatching {
         ctx.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }
@@ -259,7 +255,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, true)) mic = OwnMic.open(
             skipMs = beepLeft(), floor = VoiceEndpoint.LOW * (1 + empties),
             // 말소리가 난 뒤에야 인식기를 돌린다: 조용한 동안에는 껐다 켰다 하지 않는다.
-            voice = { room -> main.post { if (g == gen) { noisy = room?.let { it > NOISY }; start() } } },
+            voice = { main.post { if (g == gen) start() } },
             ended = { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } },
         )?.also { it.into(i) }
         usedOwn = mic != null
@@ -290,8 +286,6 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
         private val PASSING = setOf(1, 2, 4, 10, 11)
         private const val SWAP_MS = 250L
-        /** 둘레 소리가 이보다 크면 시끄러운 곳으로 본다(조용한 방에서 S25 가 잰 보통 소리는 60). */
-        private const val NOISY = 150.0
         /** 이 안에 준비됐다는 답이 없으면 먹통으로 본다. */
         private const val READY_MS = 6_000L
         private const val QUIET_MS = 20_000L
