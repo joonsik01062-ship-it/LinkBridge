@@ -146,6 +146,9 @@ object VoiceIntent {
         if (hit(CANCEL, q) || ctx.busy && hit(HALT, q)) return VoiceResult.Cancel(raw)
         VoicePrice.read(raw)?.let { return it }
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
+        // "화면 글자 읽어 줘": 못 하는 일이다. 대화 머리가 화면 캡처를 짐작해 묻지 않게 여기서 말한다.
+        if (hit(READ_SCREEN, raw.filter { it.isLetterOrDigit() })) return VoiceResult.Unknown(raw, emptyList(), NO_READ)
+        pointed(raw, ctx)?.let { return it }
         if (VoiceMore.badColor(q)) return VoiceResult.Unknown(raw, listOf(VoiceMore.SHOW_NUMBERS), VoiceMore.NO_COLOR)
         if (ctx.numbers && VoiceMore.otherClick(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.ONE_CLICK)
         // "영어로 나 이제 갈게 번역해 줘": 옮길 글의 첫머리는 까닭이나 군말이 아니다.
@@ -1474,6 +1477,40 @@ object VoiceIntent {
         for (i in 1 until w.size) if (tail(w.take(i).joinToString(""))?.let { it.first > 0 && it.second.kind == Kind.LINK && it.second.v != V.NONE } == true) return false
         if (w.size > 1 && has("(?:있다|했다|한다|간다|온다|.고|자|까)$", w.last())) return false
         return !has("지 ?말고|말고 |지 ?마$|지 ?않", t)
+    }
+
+    const val NO_READ = "화면 글자 읽기는 아직 못 해요."
+    private const val SCREEN = "(?:(?:노트북|컴퓨터|모니터)(?:의)?(?:화면|모니터)?|(?:이|지금|현재)?화면)(?:에|에서|의|속|안에|속에)?"
+    private const val TEXT_ON = "(?:(?:있는|보이는|나온|뜬|써(?:져)?있는|적혀(?:져)?있는)?(?:글자|글씨|글|내용|텍스트|문장)(?:들)?(?:을|를)?(?:다|전부|좀|한번)?)"
+    private const val READ_SCREEN = "(?:지금|현재|이|그럼|그러면|좀)*$SCREEN(?:$TEXT_ON)?(?:을|를)?(?:다|전부|좀|한번)*(?:읽어(?:(?:서)?(?:줘|줘요|주세요|줄래|줄래요|줄수있어|줄수있니|주라|봐|봐줘|달라|달라고|달라니까|달라니깐|들려줘|알려줘))?|읽을수(?:있어|있니|있지|있겠어|있나)|(?:알려|말해)(?:줘|주세요|줄래))" +
+        "|(?:지금|현재|이|그럼|그러면|좀)*$SCREEN(?:지금)?(?:뭐라고|뭐라|뭐|뭔글자가|무슨글자가|무슨말이|무슨내용이)(?:써(?:져)?있|쓰여(?:져)?있|적혀(?:져)?있|돼있|되어있|떠있|있|나와|나왔|떴)(?:어|어요|니|나|나요|는지|지|는데)?(?:(?:읽어|알려|말해)(?:줘|주세요|줄래))?"
+
+    private const val SIDE = "(?:(?:맨 ?)?(?:왼쪽|오른쪽|좌측|우측)(?: ?(?:맨 ?)?(?:위|아래|상단|하단)(?:쪽)?)?|(?:맨 ?)?(?:위|아래|상단|하단)(?:쪽)?(?: ?(?:왼쪽|오른쪽))?|가운데|한가운데|중간)"
+    private const val SHOWN = "(?: ?(?:있는|보이는|나온|뜬))?"
+    private const val LEAD_IN = "^(?:(?:지금|저기|좀|그|이제) )*"
+    private const val MOVE = "(?:움직여|움직이어|옮겨|이동해|이동시켜|이동|가져가|가져 ?다 ?대|갖다 ?대)(?:서|다가|다|고)?"
+    private const val MOUSE_WORD = "(?:마우스(?: ?(?:커서|포인터))?|커서)"
+    /** 누를 곳을 가리키는 군더더기. 화면·모니터를 붙였거나 "…에 (있는)"일 때만 자리말이다("왼쪽 정렬 눌러"는 이름이다). */
+    private val POINTING = listOf(
+        "$LEAD_IN$MOUSE_WORD(?:를|을)? ?$MOVE +(?=\\S)" to "",
+        "$LEAD_IN${MOUSE_WORD}로 +(?=\\S+ .*(?:눌러|누르|클릭))" to "",
+        "$LEAD_IN$MOUSE_WORD(?:를|을)? +(?!(?:$SIDE|여기|거기|저기|위|아래|옆)(?:으로|로|에))(.+?)(?:으로|로|에|쪽으로| 위에| 위로) ?$MOVE +(?=(?:왼쪽 )?(?:눌러|누르|클릭))" to "$1 ",
+        "$LEAD_IN(?!(?:$SIDE|여기|거기|저기|위|아래|옆)(?:으로|로|에))(.+?)(?:으로|로|에| 위에| 위로) +$MOUSE_WORD(?:를|을)? ?$MOVE +(?=(?:눌러|누르|클릭))" to "$1 ",
+        "$LEAD_IN(?:(?:노트북|컴퓨터) )?(?:화면|모니터)(?:의|에서|에)? ?$SIDE(?:에서|에)?$SHOWN +(?=\\S)" to "",
+        "$LEAD_IN$SIDE(?:에서|에)$SHOWN +(?=\\S)" to "",
+        "$LEAD_IN(?:(?:노트북|컴퓨터) )?(?:화면|모니터)(?:에서|에) ?(?:있는|보이는|나온|뜬) +(?=\\S)" to "",
+    )
+
+    /**
+     * "화면 왼쪽에 설정 눌러 줘", "마우스를 설정으로 옮겨서 클릭해" → 설정 누르기. 뗀 뒤가 누르기 하나일 때만 쓴다.
+     * 자리는 노트북에 보내지 않는다(같은 이름이 여럿이면 노트북이 번호로 묻는다).
+     */
+    private fun pointed(raw: String, ctx: VoiceContext): VoiceResult? {
+        var t = raw.trim()
+        for ((p, to) in POINTING) t = t.replaceFirst(rx(p), to)
+        if (t == raw.trim()) return null
+        val r = one(t, ctx) as? VoiceResult.Do ?: return null
+        return if (r.steps.singleOrNull()?.op == VoiceOp.CLICK) r.copy(heard = raw) else null
     }
 
     /** 노트북이 물어본 이름을 그대로 말하면 그 번호. */
