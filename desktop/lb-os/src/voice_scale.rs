@@ -42,13 +42,13 @@ pub(crate) fn plain(px: &mut [u8]) {
     };
     let n = (px.len() / 4).max(1) as u64;
     let (mut lo, mut hi, mut sum) = (255u8, 0u8, 0u64);
-    for p in px.chunks_exact(4) {
+    for p in px.as_chunks::<4>().0 {
         let v = luma(p);
         (lo, hi, sum) = (lo.min(v), hi.max(v), sum + u64::from(v));
     }
     let dark = sum / n < 128;
     let span = u32::from(hi.saturating_sub(lo)).max(1);
-    for p in px.chunks_exact_mut(4) {
+    for p in px.as_chunks_mut::<4>().0 {
         let v = u32::from(luma(p).saturating_sub(lo)) * 255 / span;
         let v = v.min(255) as u8;
         let v = if dark { 255 - v } else { v };

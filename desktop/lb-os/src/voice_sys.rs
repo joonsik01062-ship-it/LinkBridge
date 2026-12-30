@@ -228,11 +228,22 @@ fn over_window(win: Option<u64>) -> bool {
     };
     let class = window_class(id);
     let web = class.starts_with("Chrome_WidgetWin") || class.starts_with("MozillaWindow");
-    let page = web.then(|| crate::voice_uia::ui_page_rect(id)).flatten();
+    let mut page = web.then(|| crate::voice_uia::ui_page_rect(id)).flatten();
+    // 브라우저는 처음 물으면 본문 자리를 아직 모를 때가 있다. 잠깐 다시 묻는다.
+    for _ in 0..3 {
+        if !web || page.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(120));
+        page = crate::voice_uia::ui_page_rect(id);
+    }
+    // 그래도 모르면 창 가운데로 간다(탭 줄 위에 그대로 두지 않는다).
+    let lost = web && page.is_none();
     // SAFETY: 지역 변수 주소와 값만 넘긴다.
     unsafe {
         let mut p = POINT::default();
-        let over = GetCursorPos(&mut p).is_ok()
+        let over = !lost
+            && GetCursorPos(&mut p).is_ok()
             && GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64 == id
             && page.is_none_or(|r| {
                 (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
