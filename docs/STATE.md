@@ -501,3 +501,8 @@
 - 확인: CI core-test·build-android·android-screens·build-desktop 성공, lbcore·app 단위 시험, ICU 검사. ai-device 는 f55bbff 에서 성공(그 뒤 AI 코드 안 바뀜).
 - 확인 못 함: S25 실물 전부(흘려 넣기 지원, 답 시간, 띵, 소리 크기, 시끄러운 곳, AI 켜기).
 - 나중에 할 것: 띵 없는 듣기가 저절로 꺼져도 스위치가 켜진 모양으로 남을 수 있음. CPU 폰에서 AI 켜기 실패 때 한 번 더 시도.
+
+### 전달 (2026-12-30, [듣기 검사] 단추, 커밋 58f4948)
+- 폰: https://github.com/joonsik01062-ship-it/LinkBridge/actions/runs/52691720990/artifacts/18216836473
+- 사용자 신고(b905633): 띵 없는 듣기에서는 말이 안 들어가고, 원래 방식은 글로 못 바꿈. 원인 모름 → 검사 결과를 받아서 고친다. 고친 것 아님.
+- 확인: core-test, build-android, android-screens(EarCheckTest 끝까지 돎). 가상 폰이라 실제 알아듣기는 모름.
