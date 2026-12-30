@@ -9,6 +9,7 @@ import app.linkbridge.core.TalkState
 import app.linkbridge.core.VoiceAlarm
 import app.linkbridge.core.VoiceContext
 import app.linkbridge.core.VoiceEcho
+import app.linkbridge.core.VoiceGuess
 import app.linkbridge.core.VoiceIntent
 import app.linkbridge.core.VoiceListen
 import app.linkbridge.core.VoiceLook
@@ -389,9 +390,24 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else eyes(route(alternatives, c), alternatives.first()).also { h = it }.result })
+            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else guess(eyes(route(alternatives, c), alternatives.first()), alternatives.first(), light).also { h = it }.result })
             h?.let { answer(it, alternatives.first()) }
         }
+    }
+
+    /** 못 알아들은 말에 닮은 아는 말 2개를 권한다. 하지는 않는다. */
+    private fun guess(h: VoiceRoute.Heard, text: String, light: Boolean = false): VoiceRoute.Heard {
+        val r = h.result
+        if (listen.running != null) return h
+        // 뜻풀이가 이미 권한 말이 있으면 그중 앞의 2개만 보인다.
+        if (r is VoiceResult.Unknown && r.say == null && r.suggestions.isNotEmpty()) return h.copy(result = r.copy(suggestions = r.suggestions.take(2)))
+        val min = when {
+            r is VoiceResult.Unknown && r.say == null -> VoiceGuess.UNKNOWN
+            r is VoiceResult.Ignore && !light && !h.called && h.talk == null && h.alarm == null -> VoiceGuess.IGNORED
+            else -> return h
+        }
+        val two = VoiceGuess.two(text, min, taught?.all()?.map { it.meant }.orEmpty())
+        return if (two.isEmpty()) h else h.copy(result = VoiceResult.Unknown(text, two))
     }
 
     // ── 고쳐 주면 기억하기 ──
@@ -638,7 +654,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.tapped(context(), now()) { c -> eyes(route(l, c), l.first()).also { h = it }.result })
+            act(listen.tapped(context(), now()) { c -> guess(eyes(route(l, c), l.first()), l.first()).also { h = it }.result })
             h?.let { answer(it, l.first()) }
         }
     }

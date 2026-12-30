@@ -482,6 +482,12 @@ class VoiceBrainTest {
         b.practice(PracticeTap.SKIP); assertEquals(3, ui.mine.practice)
         b.practice(PracticeTap.STOP); assertNull(ui.mine.practice)
     }
+
+    @Test fun `못 알아들으면 닮은 말을 권하고 하지는 않는다`() {
+        b.turnOn(); ear.hear("화면 학대")
+        assertTrue(pc.runs.isEmpty(), "${pc.runs}"); assertTrue("화면 확대" in ui.tips, "${ui.tips}"); assertTrue(ui.tips.size <= 2, "${ui.tips}")
+        b.said(listOf("화면 확대")); assertEquals(1, pc.runs.size)
+    }
 }
 
 class VoiceLookFlowTest {
