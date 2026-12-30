@@ -75,7 +75,7 @@ public class Talk {
                 r.put("i", i + 1); r.put("q", q); r.put("rule", rule[0].getMatched() + " " + rule[0].getSure() + " " + rule[0].getTopic());
                 raw = "";
                 if (h.getTalk() == null) r.put("app", h.getAlarm() != null ? "(알람)" : "(조종) " + h.getResult());
-                else b.answer(h.getTalk(), 1_000_000L * (i + 1) + k, new TalkState(true, List.of(), false), PhoneAiBrain.Companion.order(h) ? ctx : null, true, a -> {
+                else b.answer(h.getTalk(), 1_000_000L * (i + 1) + k, new TalkState(true, List.of(), false), PhoneAiBrain.Companion.order(h) ? ctx : null, true, first -> Unit.INSTANCE, a -> {
                     r.put("app", a instanceof PhoneAiBrain.Answer.Ask x ? "(묻기) " + x.getOffer().getQuestion() : a instanceof PhoneAiBrain.Answer.Say s && s.getReply() != null ? s.getReply().getText() : "(없음)");
                     return Unit.INSTANCE;
                 });
