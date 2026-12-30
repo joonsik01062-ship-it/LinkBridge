@@ -164,6 +164,7 @@ class SayOnDeviceTest {
                 if (i % step != 0) continue
                 inst.runOnMainSync { VoiceControl.said(listOf(if (i % 2 == 0) "이지스 $line" else line)) }
                 SystemClock.sleep(100)
+                inst.runOnMainSync { if (i / step % 10 == 0 || !VoiceControl.on) Log.i(TAG, "DIAG $i on=${VoiceControl.on} heard=[${VoiceControl.ui.heard}] note=[${VoiceControl.ui.note}] said=[$line] ear=[${app.linkbridge.ui.voice.PhoneEar.status}]") }
             }
             var heard = ""
             inst.runOnMainSync { heard = VoiceControl.ui.heard; VoiceControl.turnOff() }
