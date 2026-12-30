@@ -131,7 +131,27 @@ object VoiceIntent {
     /** 모르는 이름이 들어 있는가. */
     private fun unsure(r: VoiceResult.Do) = r.steps.any { (it.op == VoiceOp.OPEN || it.op == VoiceOp.WIN_GO || it.op == VoiceOp.TAB_GO || it.op == VoiceOp.WIN_CLOSE) && it.s != null && VoiceWords.known(it.s) == null }
 
+    /** "… 버튼 좀 눌러 줘"에서 …(말한 글자 그대로). */
+    private const val PRESSED = "^(?:(?:지금|저기|그|이제|좀) )*(.+?)(?: ?(?:버튼|단추))?(?:을|를)?(?: (?:좀|한번|한 번))? ?(?:눌러|클릭|터치)(?: ?해)?(?: ?(?:줘|줘요|주세요|봐|줄래|줄래요|라|요))?[.!?~ ]*$"
+    /** 모두·전체로 시작하는 단추 이름. "전체 화면"은 단추 이름이 아니라 하는 일이라 넣지 않는다. */
+    private const val EVERY = "(?:모두|전체|전부|다) ?(?:선택|해제|선택 ?해제|삭제|지우기|복사|저장|닫기|취소|보기|동의|허용|읽음|다운로드|내려받기|추가|적용|비우기|확인|열기|거절|거부|차단)(?:하기)?"
+
+    /**
+     * 화면의 단추는 말한 이름 그대로 찾는다. 뜻이 같은 말로 바꾸면("모두 선택" → "전체 선택") 있는 단추를 못 찾고,
+     * "모두 지우기 클릭해"를 '모두 골라 지우고 누르기'로 읽으면 글이 지워진다.
+     */
     private fun one(raw: String, ctx: VoiceContext): VoiceResult {
+        val r = read(raw, ctx)
+        val steps = (r as? VoiceResult.Do)?.steps ?: return r
+        val name = rx(PRESSED).matchEntire(raw.trim())?.groupValues?.get(1)?.trim() ?: return r
+        val only = steps.singleOrNull()?.takeIf { it.op == VoiceOp.CLICK }
+        // 이름 뒤의 "클릭해"를 따로 읽어 다른 일을 하고 지금 자리를 누르는 것.
+        val split = steps.size > 1 && steps.last() == VoiceStep(VoiceOp.MOUSE, "left") && "마우스" !in name && !has("(?:고|서|다음|다음에)$", name)
+        if (!(hit(EVERY, name) || split || only != null && (name.startsWith("이어서 ") || name == "캡쳐"))) return r
+        return done(listOf(VoiceStep(VoiceOp.CLICK, name)), raw)
+    }
+
+    private fun read(raw: String, ctx: VoiceContext): VoiceResult {
         val question = raw.trimEnd().endsWith("?")
         // 띄어쓰기 없이 끝없이 이어진 글은 말이 아니다(풀려고 하면 오래 걸린다).
         if (raw.split(" ").any { it.length > MAX_WORD }) return VoiceResult.Ignore(raw)

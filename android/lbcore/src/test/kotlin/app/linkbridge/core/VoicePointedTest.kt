@@ -41,4 +41,21 @@ class VoicePointedTest {
             assertEquals(null, h.talk, x)
         }
     }
+
+    @Test fun buttonNamesStayAsSaid() {
+        val names = listOf(
+            "모두 선택", "모두선택", "전체 선택", "전부 선택", "다 선택", "모두 삭제", "전체 삭제", "모두 지우기", "전체 지우기", "지우기", "삭제",
+            "모두 복사", "전체 복사", "모두 저장", "모두 닫기", "모두 동의", "전체 동의", "모두 해제", "전체 보기",
+            "고치기", "수정", "편집", "바꾸기", "보내기", "전송", "저장", "취소", "확인", "다시 실행", "더 보기", "이어서 보기", "캡쳐",
+        )
+        for (n in names) for (t in listOf("$n 눌러", "$n 눌러줘", "$n 버튼 눌러", "$n 클릭해", "이지스 $n 버튼 눌러 줘"))
+            // 띄어쓰기는 견주지 않는다: 노트북은 이름을 띄어쓰기 없이 견준다(voice_words.rs norm).
+            assertEquals(listOf(VoiceOp.CLICK to n.replace(" ", "")), steps(routed(t))?.map { it.op to it.s?.replace(" ", "") }, t)
+    }
+
+    @Test fun sayingSelectAllAloneStillSelectsAll() {
+        for (t in listOf("모두 선택", "전체 선택", "모두 선택해 줘"))
+            assertEquals(listOf(VoiceStep(VoiceOp.EDIT, "all")), steps(VoiceIntent.parse(t)), t)
+        assertEquals(VoiceOp.FULLSCREEN, steps(VoiceIntent.parse("전체 화면 눌러"))?.single()?.op)
+    }
 }
