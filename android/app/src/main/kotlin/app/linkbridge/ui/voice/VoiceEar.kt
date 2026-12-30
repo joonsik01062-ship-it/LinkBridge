@@ -47,6 +47,20 @@ class EarPicker(kinds: List<EarKind>) {
     }
 }
 
+/**
+ * 인식기를 써 보는 차례(순수). S25 Ultra 에서 잰 것: 마이크를 직접 여는 인식은 '기본'만 알아들었고 '폰 안'은 오류였다.
+ * 앱이 소리를 흘려 넣을 때([piped])는 '폰 안'이 더 맞게 적었다.
+ */
+internal fun earOrder(kinds: List<EarKind>, piped: Boolean): List<EarKind> =
+    kinds.sortedBy { listOf(if (piped) EarKind.ON_DEVICE else EarKind.DEFAULT, if (piped) EarKind.DEFAULT else EarKind.ON_DEVICE, EarKind.GOOGLE).indexOf(it) }
+
+/**
+ * 알아들은 글(순수). 흘려 넣은 소리([piped])는 중간 글이 있는데도 마지막 결과가 비어 오는 폰이 있어(S25 Ultra),
+ * 그때는 마지막 중간 글을 쓴다.
+ */
+internal fun earHeard(results: List<String>, partial: String, piped: Boolean): List<String> =
+    results.ifEmpty { if (piped && partial.isNotBlank()) listOf(partial) else emptyList() }
+
 /** 인식기의 오류 번호 → 뜻(순수). [granted]는 이 앱의 마이크 권한. */
 internal fun earFail(code: Int, granted: Boolean): Fail = when (code) {
     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Fail.SILENCE
@@ -68,12 +82,17 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private val google: ComponentName? = findGoogle()
     private val saved = ctx.getSharedPreferences("voice", Context.MODE_PRIVATE)
     private var mic: OwnMic? = null
-    private val picker = EarPicker(buildList {
+    private val kinds = buildList {
         if (Build.VERSION.SDK_INT >= 33 && runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx) }.getOrDefault(false)) add(EarKind.ON_DEVICE)
         if (SpeechRecognizer.isRecognitionAvailable(ctx)) add(EarKind.DEFAULT)
         if (google != null) add(EarKind.GOOGLE)
-        // 지난번에 글을 받아 낸 것부터 쓴다.
-    }.sortedByDescending { it.name == saved.getString(KIND, null) })
+    }
+    /** 두 길은 잘 되는 인식기가 달라 따로 고른다. 지난번에 글을 받아 낸 것부터 쓴다. */
+    private fun pickerFor(piped: Boolean) = EarPicker(earOrder(kinds, piped).sortedByDescending { it.name == saved.getString(kindKey(piped), null) })
+    private val pipedPicker by lazy { pickerFor(true) }
+    private val directPicker by lazy { pickerFor(false) }
+    private fun piping() = Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, true)
+    private val picker get() = if (piping()) pipedPicker else directPicker
     private var rec: SpeechRecognizer? = null
     private var gen = 0
     /** 이번에 켠 뒤 글을 한 번이라도 받았는가 / 아직 못 받고 조용히 끝난 횟수. */
@@ -83,7 +102,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private var rounds = 0
     private var usedOwn = false
 
-    val supported: Boolean get() = picker.current != null
+    val supported: Boolean get() = kinds.isNotEmpty()
 
     /** 기본 인식기가 말썽인 폰(제조사 것)을 위한 다른 길. */
     private fun findGoogle(): ComponentName? = runCatching {
@@ -155,10 +174,17 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         }
         val stuck = Runnable { bad(false) }
         /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
-        val quiet = Runnable { if (g == gen) { stop(); nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } }
+        var partial = ""
+        /** 인식기가 결과를 안 주고 끝났을 때: 흘려 넣은 길에서 받아 둔 중간 글이 있으면 그것이 들은 말이다. */
+        fun deliver(l: List<String>): Boolean {
+            val heard = earHeard(l, partial, usedOwn)
+            if (heard.isEmpty()) return false
+            texted = true; keep(kind); picker.ok(); note("글 받음"); out.result(turn, heard)
+            return true
+        }
+        val quiet = Runnable { if (g == gen) { stop(); if (!deliver(emptyList())) { nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } } }
         /** 우리가 마이크를 끊은 뒤에는 답을 오래 기다리지 않는다. */
         var cut = false
-        var partial = ""
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, CUT_MS) else ms) }
         /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
         val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) mic?.finish() }
@@ -182,7 +208,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                 if (g != gen) return
                 val t = texts(b).firstOrNull().orEmpty()
                 if (t.isNotEmpty()) {
-                    texted = true; keep(kind); note("글 받음"); waitFor(quiet, QUIET_MS)
+                    texted = true; note("글 받음"); waitFor(quiet, QUIET_MS)
                     if (mic != null && t != partial) { main.removeCallbacks(settled); main.postDelayed(settled, SETTLE_MS) }
                     partial = t
                     out.partial(turn, t)
@@ -190,6 +216,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             }
             override fun onError(error: Int) {
                 if (g != gen) return
+                if (usedOwn && partial.isNotBlank() && granted()) { stop(); deliver(emptyList()); return }
                 when (val why = earFail(error, granted())) {
                     Fail.TROUBLE -> bad(earNever(error), error)
                     Fail.SILENCE -> { stop(); nothing("말 없음($error)"); out.failed(turn, why) }
@@ -200,8 +227,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                 if (g != gen) return
                 val l = texts(b)
                 stop()
-                if (l.isEmpty()) { nothing("빈 결과"); out.failed(turn, Fail.SILENCE) }
-                else { texted = true; keep(kind); picker.ok(); note("글 받음"); out.result(turn, l) }
+                if (!deliver(l)) { nothing("빈 결과"); out.failed(turn, Fail.SILENCE) }
             }
         })
         val i = intent()
@@ -222,13 +248,15 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private fun keep(kind: EarKind) {
         // 흘려 넣는 길로 글을 받아 본 폰이다: 시끄러워 헛돌아도 그 길을 끄지 않는다.
         if (usedOwn && !saved.getBoolean(OWN_OK, false)) saved.edit().putBoolean(OWN_OK, true).apply()
-        if (saved.getString(KIND, null) != kind.name) saved.edit().putString(KIND, kind.name).apply()
+        val key = kindKey(usedOwn)
+        if (saved.getString(key, null) != kind.name) saved.edit().putString(key, kind.name).apply()
     }
 
     private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
 
     companion object {
-        private const val KIND = "ear_kind"
+        /** 예전 열쇠 "ear_kind"에는 못 알아듣는 인식기가 남아 있을 수 있어 새 이름을 쓴다. */
+        private fun kindKey(piped: Boolean) = if (piped) "ear_kind_piped" else "ear_kind_direct"
         private const val OWN_OK = "ear_own_ok"
         /** '띵 없는 듣기(시험)' 스위치. */
         const val OWN = "ear_own_mic"
