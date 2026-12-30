@@ -564,8 +564,9 @@ class LinkSession(
 
     /** 보류 UNPAIR 전달(4.7.3): 첫 프레임으로 UNPAIR만 보내고 ACK를 기다린다. DEVICE_INFO는 보내지 않는다. */
     private fun runDelivery(p: PendingUnpair): LinkEnd {
-        val rid = send(MsgType.UNPAIR, UnpairMsg(p.unpairId, p.keyEpoch, "unpair").toBytes())
+        // 보내기 전에 잰다: 상대가 받은 뒤에 재면, 그 사이 지난 시간이 빠져 시험(가짜 시계)이 끝없이 기다리기도 한다.
         val startedAt = clock.nowMs()
+        val rid = send(MsgType.UNPAIR, UnpairMsg(p.unpairId, p.keyEpoch, "unpair").toBytes())
         val total = timeouts.unpairAckMs // 규격 4.7-10: 10초 안에 ACK가 없으면 닫고 보류는 유지한다
         while (true) {
             if (closeRequested.get()) return LinkEnd(EndKind.LOCAL_CLOSE, detail = closeReason)
