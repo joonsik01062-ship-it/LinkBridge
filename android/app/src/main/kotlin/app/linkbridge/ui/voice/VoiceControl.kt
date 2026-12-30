@@ -44,7 +44,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Application
     private val ear by lazy { PhoneEar(app) }
-    private val mouth by lazy { PhoneMouth(app, main, beepLeft = { ear.beepLeft() }, before = { ear.unhush() }, calling = ::calling) { none -> made?.noVoice(none) } }
+    private val mouth by lazy { PhoneMouth(app, main, beepLeft = { ear.beepLeft() }, noisy = { ear.noisy }, before = { ear.unhush() }, calling = ::calling) { none -> made?.noVoice(none) } }
     private var made: VoiceBrain? = null
     private fun prefs() = app.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
     private const val KEY_SPEAK = "speak"

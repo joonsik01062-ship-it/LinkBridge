@@ -14,6 +14,9 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
     private var spoken = 0L
     private var waited = 0L
 
+    /** 지금까지 배운 둘레 소리 크기(아직 모르면 null). */
+    val room: Double? get() = noise.takeIf { it != Double.MAX_VALUE }
+
     /** 말소리가 나기 시작했다. */
     val started: Boolean get() = voice >= VOICE_MS
 

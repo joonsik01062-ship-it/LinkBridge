@@ -20,21 +20,20 @@ internal fun pickVoice(all: List<MouthVoice>): MouthVoice? =
     all.filter { (it.lang == "ko" || it.lang == "kor") && !it.missing }.sortedWith(compareBy<MouthVoice> { it.network }.thenByDescending { it.quality }.thenBy { it.name }).firstOrNull()
 
 /**
- * 대답할 때의 미디어 소리 크기(순수). 사용자가 정한 범위: 크면 45~55%, 작으면 30~35%. 그 사이면 그대로(null).
- * 꺼 두었으면(0) 손대지 않는다.
+ * 대답할 때의 미디어 소리 크기(순수). 사용자가 정한 범위에서 둘레를 보고 고른다: 시끄러우면 50%, 조용하면 33%, 모르면 40%.
+ * 꺼 두었으면(0) 손대지 않는다(null).
  */
-internal fun answerVolume(now: Int, max: Int): Int? = when {
-    now <= 0 || max <= 0 -> null
-    now * 100 > max * 55 -> (max * 50 + 50) / 100
-    now * 100 < max * 30 -> (max * 33 + 50) / 100
-    else -> null
-}?.takeIf { it != now }
+internal fun answerVolume(now: Int, max: Int, noisy: Boolean?): Int? {
+    if (now <= 0 || max <= 0) return null
+    val percent = when (noisy) { true -> 50; false -> 33; null -> 40 }
+    return ((max * percent + 50) / 100).takeIf { it > 0 && it != now }
+}
 
 /**
  * 폰의 읽어 주기(TTS)로 짧게 대답한다. 준비가 안 됐으면 기다리지 않고 글로만 둔다. 소리는 저장하지 않는다. 메인 스레드에서만 부른다.
  * 말하는 동안 폰에서 나던 소리는 끄지 않고 잠깐 작게만 한다.
  */
-internal class PhoneMouth(private val ctx: Context, private val main: Handler, private val beepLeft: () -> Long, private val before: () -> Unit, private val calling: () -> Boolean, private val onNoVoice: (Boolean) -> Unit) : VoiceMouth {
+internal class PhoneMouth(private val ctx: Context, private val main: Handler, private val beepLeft: () -> Long, private val noisy: () -> Boolean?, private val before: () -> Unit, private val calling: () -> Boolean, private val onNoVoice: (Boolean) -> Unit) : VoiceMouth {
     private val am = ctx.getSystemService(AudioManager::class.java)
     private val how = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(how).build()
@@ -143,7 +142,7 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
         runCatching {
             if (a.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in EARS }) return
             val v = a.getStreamVolume(AudioManager.STREAM_MUSIC)
-            val want = answerVolume(v, a.getStreamMaxVolume(AudioManager.STREAM_MUSIC)) ?: return
+            val want = answerVolume(v, a.getStreamMaxVolume(AudioManager.STREAM_MUSIC), noisy()) ?: return
             // 바꾼 채로 앱이 꺼져도 다음에 켤 때 되돌리게 먼저 적는다.
             if (!saved(ctx).edit().putInt(WAS, v).putInt(NOW, want).commit()) return
             a.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)

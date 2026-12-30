@@ -21,13 +21,13 @@ class EarRulesTest {
     }
 
     @Test fun answerVolumeStaysInTheRangeTheUserAskedFor() {
-        for (max in listOf(15, 25, 100, 150)) for (now in 1..max) {
-            val v = answerVolume(now, max) ?: now
-            assert(v * 100 >= max * 29 && v * 100 <= max * 56) { "$now/$max -> $v" }
+        for (max in listOf(15, 25, 100, 150)) for (noisy in listOf(true, false, null)) for (now in 1..max) {
+            val v = answerVolume(now, max, noisy) ?: now
+            assert(v * 100 >= max * 29 && v * 100 <= max * 56) { "$now/$max $noisy -> $v" }
         }
-        assertEquals(null, answerVolume(0, 15))
-        assertEquals(8, answerVolume(15, 15))
-        assertEquals(5, answerVolume(1, 15))
-        assertEquals(null, answerVolume(6, 15))
+        assertEquals(null, answerVolume(0, 15, true))
+        assertEquals(8, answerVolume(15, 15, true))
+        assertEquals(5, answerVolume(15, 15, false))
+        assertEquals(6, answerVolume(15, 15, null))
     }
 }
