@@ -392,9 +392,8 @@ impl VoiceOs for Fake {
     ) -> Result<Vec<Vec<(String, R)>>, OcrFail> {
         let w = self.w();
         assert!(w.shown.is_none(), "번호표가 떠 있는데 글자를 읽었다");
-        if page {
-            assert!(w.wins[0].exe == "chrome.exe");
-        }
+        // 브라우저만 페이지 본문으로 좁혀 읽는다.
+        assert!(!page || w.wins[0].exe == "chrome.exe");
         let lines = if pass > 0 && !w.again.is_empty() {
             &w.again
         } else {

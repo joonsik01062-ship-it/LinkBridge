@@ -232,14 +232,8 @@ fn look_for(all: &[Phrase], say: &str) -> Vec<Hit> {
     hit
 }
 
-/// 시도할 읽는 방법의 순서. 영어 낱말은 영어 인식도 해 본다.
-fn passes(say: &str) -> &'static [u8] {
-    if say.is_ascii() {
-        &[0, 3, 1]
-    } else {
-        &[0, 1, 2]
-    }
-}
+/// 읽는 방법의 수(`lb_os`의 글자 인식). 앞의 것부터 해 본다.
+const PASSES: u8 = 4;
 
 /// 누르기 전에 꼭 묻는 이름인가: 지우기·보내기·결제·끄기 뜻.
 pub(super) fn risky(name: &str) -> bool {
@@ -287,12 +281,14 @@ impl Ctx<'_> {
     /// 말한 글을 화면에서 찾는다. 첫 방법으로 딱 맞는 것(`good`)이 없으면 다른 방법으로 다시 읽는다
     /// (작은 낱말은 한 번에 빠지거나 틀리게 읽힌다). 누르는 기준은 방법마다 같다.
     fn seek(&self, w: &Win, say: &str, good: impl Fn(&Hit) -> bool) -> Result<Vec<Hit>, OcrFail> {
+        // 브라우저는 페이지 본문만 읽는다(도구 모음의 것은 이름으로 눌린다. 좁게 읽어야 더 잘 읽힌다).
+        let page = self.os.is_browser(&w.exe);
         let mut unsure = Vec::new();
-        for &pass in passes(say) {
+        for pass in 0..PASSES {
             if self.cancelled() {
                 break;
             }
-            let all = match self.words_on(w, false, pass) {
+            let all = match self.words_on(w, page, pass) {
                 Ok(all) => all,
                 Err(e) if pass == 0 => return Err(e),
                 Err(_) => continue,
@@ -377,9 +373,10 @@ impl Ctx<'_> {
     /// 번호로 고른 글자를 누른다: 다시 읽어 그 자리에 그대로 있을 때만.
     pub(super) fn press_seen(&mut self, w: &Win, name: &str, want: &str, rect: R) -> Done {
         self.os.hide_marks();
+        let page = self.os.is_browser(&w.exe);
         let mut still = None;
-        for &pass in passes(name) {
-            let all = match self.words_on(w, false, pass) {
+        for pass in 0..PASSES {
+            let all = match self.words_on(w, page, pass) {
                 Ok(all) => all,
                 Err(_) if pass == 0 => return fail(NO_PICTURE),
                 Err(_) => continue,

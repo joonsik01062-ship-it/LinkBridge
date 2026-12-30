@@ -2072,7 +2072,7 @@ fn accuracy(screen: &Screen) {
     let read = d.me.say(json!([{"op": "read_screen"}]));
     println!("LIVE 읽기 화면 {}: {}", screen.0, read.2);
     // 읽는 방법마다 무엇이 읽히는지(지어낸 화면이라 개인정보가 없다). 못 누른 까닭을 보려고 남긴다.
-    for pass in 0..5 {
+    for pass in 0..4 {
         let seen = d.os.screen_text(d.win.id, true, pass).map(|lines| {
             lines
                 .iter()
