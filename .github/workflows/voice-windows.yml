@@ -17,7 +17,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -34,7 +34,7 @@ jobs:
       # 러너에는 한국어 글자 인식이 없다. 사용자의 한국어 윈도우처럼 설치한다(실패하면 글자 시험은 '건너뜀').
       - name: 한국어 글자 인식 설치
         shell: pwsh
-        timeout-minutes: 10
+        timeout-minutes: 30
         continue-on-error: true
         run: |
           foreach ($c in 'Language.Basic~~~ko-KR~0.0.1.0', 'Language.OCR~~~ko-KR~0.0.1.0', 'Language.Fonts.Kore~~~und-KORE~0.0.1.0') {
