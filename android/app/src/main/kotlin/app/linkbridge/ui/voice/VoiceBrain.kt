@@ -706,7 +706,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     asked++
                     val t = replies.of(a.steps, listen.last, now())
                     u = u.copy(reply = t.orEmpty())
-                    if (t != null) say(t)
+                    if (t != null) replies.spoken(a.steps, t, now())?.let(::say)
                 }
             }
             is VoiceListen.Act.Cancel -> {

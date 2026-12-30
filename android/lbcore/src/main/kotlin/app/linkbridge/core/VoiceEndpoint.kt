@@ -64,7 +64,7 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         private const val VOICE_MS = 200L
         /** 말한 뒤 이만큼 조용하면 끝이다. */
         private const val QUIET_MS = 1_000L
-        private const val QUICK_MS = 600L
+        private const val QUICK_MS = 300L
         private const val LONG_MS = 15_000L
         private const val DROP = 0.4
         private const val JUMP = 2.0
@@ -72,11 +72,11 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         private const val FADE = 0.99
 
         /** 말끝이 이러면 더 이을 말이 거의 없다. "열어"·"해"처럼 "~서/~고"로 이어질 수 있는 끝은 넣지 않는다. */
-        private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨)$")
+        private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨|눌러)$")
 
         /**
-         * 중간 글이 끝맺은 가벼운 시킴말인가. 이 글로 실행하는 것이 아니라 소리를 0.4초 일찍 끊을 뿐이고,
-         * 실행은 인식기의 마지막 답으로 한다. 되돌리기 어려운 일은 일찍 끊지 않는다.
+         * 중간 글이 끝맺은 가벼운 시킴말인가. 그러면 0.3초 조용할 때 소리를 끊고 마지막 답 없이 그 글로 한다.
+         * 되돌리기 어려운 일, 받아쓸 글, 이어질 수 있는 말은 끝까지 기다린다.
          */
         fun quickWords(text: String): Boolean {
             val t = text.trim().trimEnd('.', '!', '~', ' ')

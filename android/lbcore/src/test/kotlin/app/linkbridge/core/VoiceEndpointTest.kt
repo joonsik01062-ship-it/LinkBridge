@@ -58,11 +58,11 @@ class VoiceEndpointTest {
     @Test fun `톡 한 번 크게 친 소리 때문에 보통 말이 끊기지 않는다`() = assertEquals(0, end(100 to 5, 20000 to 1, 2000 to 40))
     @Test fun `영상 소리가 목소리만큼 크면 끝을 못 가려 15초까지 간다`() = assertEquals(true, end(3000 to 10, 4000 to 10, 3000 to 200) in 150..170)
 
-    @Test fun `끝맺은 시킴말이면 0점6초만 조용해도 끝`() {
+    @Test fun `끝맺은 시킴말이면 0점3초만 조용해도 끝`() {
         val e = VoiceEndpoint()
         repeat(8) { e.hear(frame(3000), 3200) }
         e.quick = true
-        assertEquals(listOf(false, false, false, false, false, true), List(6) { e.hear(frame(100), 3200) })
+        assertEquals(listOf(false, false, true), List(3) { e.hear(frame(100), 3200) })
     }
     @Test fun `일찍 끊는 말은 끝맺은 가벼운 시킴말만`() {
         for (t in listOf("소리 줄여 줘", "아래로 내려", "이지스 유튜브 열어 줘")) assertEquals(true, VoiceEndpoint.quickWords(t), t)

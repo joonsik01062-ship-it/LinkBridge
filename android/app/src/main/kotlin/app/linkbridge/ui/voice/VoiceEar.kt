@@ -195,6 +195,13 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         val quiet = Runnable { if (g == gen) { stop(); if (!deliver(emptyList())) { nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } } }
         /** 우리가 마이크를 끊은 뒤에는 답을 오래 기다리지 않는다. */
         var cut = false
+        var partialAt = 0L
+        /** 소리를 끊었고 글이 끝맺은 가벼운 시킴말이면, 마지막 답을 기다리지 않고 그 글로 바로 한다. */
+        val fast = Runnable { if (g == gen) { stop(); deliver(emptyList()) } }
+        fun soon() {
+            main.removeCallbacks(fast)
+            if (usedOwn && cut && VoiceEndpoint.quickWords(partial)) main.postDelayed(fast, maxOf(0L, STILL_MS - (SystemClock.elapsedRealtime() - partialAt)))
+        }
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, if (partial.isBlank()) CUT_MS else CUT_TEXT_MS) else ms) }
         /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
         val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) { status = "듣는 도구: $name 글 받음, 소리를 끊고 답을 기다려요"; mic?.finish() } }
@@ -225,8 +232,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                         main.removeCallbacks(settled); main.removeCallbacks(giveUp)
                         main.postDelayed(settled, SETTLE_MS); main.postDelayed(giveUp, GIVE_UP_MS)
                     }
+                    if (t != partial) partialAt = SystemClock.elapsedRealtime()
                     partial = t
                     if (usedOwn) mic?.quick = VoiceEndpoint.quickWords(t)
+                    if (cut) soon()
                     out.partial(turn, t)
                 }
             }
@@ -257,7 +266,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             skipMs = beepLeft(), floor = VoiceEndpoint.LOW * (1 + empties),
             // 말소리가 난 뒤에야 인식기를 돌린다: 조용한 동안에는 껐다 켰다 하지 않는다.
             voice = { main.post { if (g == gen) start() } },
-            ended = { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } },
+            ended = { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS); soon() } } },
         )?.also { it.into(i) }
         usedOwn = mic != null
         if (mic == null) start() else status = "듣는 도구: $name, 마이크를 켜 두고 말소리를 기다려요 · 지난번: $last"
@@ -295,6 +304,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         private const val BEEP_MS = 700L
         private const val SETTLE_MS = 1_500L
         private const val CUT_MS = 4_000L
+        /** 바로 하려면 글이 이만큼은 그대로여야 한다. */
+        private const val STILL_MS = 300L
         /** 소리를 끊었고 받아 둔 글이 있으면 마지막 답을 이만큼만 기다린다. */
         private const val CUT_TEXT_MS = 2_000L
         /** 적힌 글이 마지막으로 바뀌고 이만큼 지나면 더 기다리지 않는다. */

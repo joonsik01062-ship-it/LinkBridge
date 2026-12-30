@@ -50,6 +50,17 @@ class VoiceReply {
         return sentence(steps, heard)
     }
 
+    /**
+     * [of]의 글 가운데 소리로 낼 것. 말하는 동안에는 듣지 못하므로 시킨 일에는 "네." 한마디만 하고(이어 시키면 조용히),
+     * 끄기·닫기처럼 되돌리기 어려운 일만 끝까지 말한다.
+     */
+    fun spoken(steps: List<VoiceStep>, shown: String, now: Long): String? {
+        if (steps.all(::light) || steps.any(VoiceIntent::heavy)) return shown
+        val again = now - lightAt < QUIET_MS
+        lightAt = now
+        return if (again) null else "네."
+    }
+
     companion object {
         /** 가벼운 일을 이어서 시키는 동안에는 말을 얹지 않는다. */
         const val QUIET_MS = 10_000L
