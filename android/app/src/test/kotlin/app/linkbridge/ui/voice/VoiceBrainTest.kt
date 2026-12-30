@@ -41,6 +41,25 @@ class VoiceBrainTest {
     private val ui get() = b.ui
     private fun reply(i: Int, st: St, msg: String? = null, choices: List<String> = emptyList()) = b.state(State(pc.runs.last().first, i, st, msg, choices))
 
+    @Test fun `껐다 켠 뒤에도 이어 한 인사에 이름 없이 답한다`() {
+        b.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = done(TalkReply("네, 안녕하세요.")) }
+        pc.why = VoiceProblem("노트북 연결 안 됨", "연결해 주세요.")
+        b.turnOn()
+        for (s in listOf("안녕 반가워", "안녕하세요 반가워요")) {
+            b.turnOff(); now += 20_000; b.turnOn()
+            ear.hear(s); assertEquals("네, 안녕하세요.", ui.reply, s); now += 1_000
+        }
+    }
+
+    @Test fun `흘려보낸 말의 흐린 중간 글은 화면에 남지 않는다`() {
+        var screen = VoiceUi()
+        b.onChange = { screen = b.ui }
+        b.turnOn()
+        ear.out.partial(ear.turn, "어제 비가 왔어"); assertEquals("어제 비가 왔어", screen.partial)
+        ear.hear("어제 비가 왔어")
+        assertEquals("", screen.partial); assertTrue(pc.runs.isEmpty())
+    }
+
     @Test fun `한마디로 바로 시키고 이어 듣는다`() {
         b.turnOn(); assertTrue(ui.on); val first = ear.turn
         ear.out.partial(ear.turn, "구글 열어서"); assertEquals("구글 열어서", ui.partial)

@@ -40,4 +40,10 @@ class VoiceEndpointTest {
         repeat(3) { e.hear(frame(1500), 3200) }
         assertEquals(true, e.started)
     }
+    @Test fun `올린 문턱은 오래 조용하면 되돌아온다`() {
+        val e = VoiceEndpoint(floor = VoiceEndpoint.FLOOR_MAX)
+        repeat(210) { e.hear(frame(50), 3200) }
+        repeat(3) { e.hear(frame(400), 3200) }
+        assertEquals(true, e.started)
+    }
 }

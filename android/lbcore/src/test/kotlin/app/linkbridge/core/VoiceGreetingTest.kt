@@ -19,4 +19,9 @@ class VoiceGreetingTest {
     @Test fun otherChatStillNeedsName() {
         for (s in listOf("나 피곤해", "어제 걔가 안녕 하고 갔어", "메모장에 안녕이라고 써 줘")) assertNull(talk(s), s)
     }
+
+    @Test fun severalGreetingsInARow() {
+        for (s in listOf("안녕 반가워", "안녕하세요 반가워요", "안녕, 반가워!", "하이 좋은 아침", "안녕 이지스 반가워")) assertEquals(true, talk(s) != null, s)
+        for (s in listOf("안녕 반가워 어제 뭐 했어", "안녕하세요 오늘 발표를 맡은 사람입니다", "반가워 근데 밥 먹었니", "하이패스 결제")) assertNull(talk(s), s)
+    }
 }

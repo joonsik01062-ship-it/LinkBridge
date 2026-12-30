@@ -124,7 +124,8 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
     if (ui.on && Build.VERSION.SDK_INT >= 33) {
         val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
-        var own by remember { mutableStateOf(sp.getBoolean(PhoneEar.OWN, true)) }
+        // 귀가 이 스위치를 저절로 끄기도 한다: 듣기 상태가 바뀔 때마다 다시 읽어 실제대로 보인다.
+        var own by remember(PhoneEar.status) { mutableStateOf(sp.getBoolean(PhoneEar.OWN, true)) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("띵 소리 없이 듣기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
             Switch(own, onCheckedChange = { own = it; sp.edit().putBoolean(PhoneEar.OWN, it).apply() })

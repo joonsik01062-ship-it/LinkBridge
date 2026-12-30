@@ -58,7 +58,9 @@ object VoiceRoute {
     private fun said(x: String, ctx: VoiceContext) = VoiceIntent.strict(listOf(x), ctx)
     private fun said(x: List<String>, ctx: VoiceContext) = VoiceIntent.strict(x, ctx)
 
-    private val GREETING = Regex("(?:안녕(?:하세요|하십니까)?|반가워(?:요)?|좋은 ?아침(?:이야|이에요)?|하이|헬로)(?: ?이지스(?:야)?)?[\\s.!?~]*")
+    private const val HELLO = "(?:안녕(?:하세요|하십니까)?|반가워(?:요)?|좋은 ?아침(?:이야|이에요)?|하이|헬로)(?: ?이지스(?:야)?)?"
+    /** 인사말 하나, 또는 여러 개를 띄어 이어 한 말("안녕 반가워"). */
+    private val GREETING = Regex("$HELLO(?:[\\s,.!?~]+$HELLO)*[\\s.!?~]*")
 
     /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
     fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =

@@ -7,11 +7,12 @@ import kotlin.math.sqrt
  * 끝난 줄 몰라 답을 30초 가까이 안 준다. 16비트 소리 조각을 차례로 [hear]에 넣고 true 가 오면 소리를 그만 보낸다.
  */
 class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
-    private val low = floor.coerceIn(LOW, FLOOR_MAX)
+    private val raised = floor.coerceIn(LOW, FLOOR_MAX)
     private var noise = Double.MAX_VALUE
     private var voice = 0L
     private var hush = 0L
     private var spoken = 0L
+    private var waited = 0L
 
     /** 말소리가 나기 시작했다. */
     val started: Boolean get() = voice >= VOICE_MS
@@ -26,6 +27,9 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         }
         val level = sqrt(sum / count)
         val ms = count * 1000L / rate
+        // 올린 문턱은 잠깐만: 오래 조용히 기다렸으면 되돌려, 작은 목소리를 계속 놓치지 않게 한다.
+        val low = if (waited >= RELAX_MS) LOW else raised
+        if (!started) waited += ms
         // 둘레 소리: 더 조용해지면 바로, 시끄러워지면 천천히 따라간다. 마이크가 막 켜질 때의 빈 소리(0)는 빼고 본다.
         val loud = level > (if (noise == Double.MAX_VALUE) low else (noise * OVER).coerceIn(low, HIGH))
         if (level >= 1.0) noise = if (level < noise) level else if (!loud) noise + (level - noise) * RISE else noise
@@ -40,6 +44,7 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         /** 헛소리에 거듭 켜지면 문턱을 올리되 여기까지만: 보통 말소리는 넘는다. */
         const val FLOOR_MAX = 450.0
         const val LOW = 180.0
+        private const val RELAX_MS = 20_000L
         private const val OVER = 2.5
         private const val RISE = 0.1
         private const val HIGH = 2_500.0

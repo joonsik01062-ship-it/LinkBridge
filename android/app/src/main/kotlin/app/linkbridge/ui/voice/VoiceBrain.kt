@@ -348,7 +348,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         check() // 방금 끊겼으면 하던 일부터 끝난 것으로 한다
         out.began(turn)
         fails = 0
-        ui = ui.copy(partial = "", earTrouble = false)
+        set(ui.copy(partial = "", earTrouble = false)) // 바로 바꾸면 화면에 흐린 중간 글이 남는다
         if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
         val mine = echo.hears(alternatives.first(), now())
@@ -373,7 +373,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         return true
     }
 
-    private fun dropOffer() { if (offer == null) return; offer = null; offerUntil = NEVER; ui = ui.copy(tips = emptyList(), reply = "") }
+    private fun dropOffer() { if (offer == null) return; offer = null; offerUntil = NEVER; set(ui.copy(tips = emptyList(), reply = "")) }
 
     /** 짐작한 일을 할지 묻는다. 하지는 않는다. */
     private fun ask(o: PhoneAiOrder.Offer, text: String) {
@@ -491,7 +491,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         aimed = null
         val done = pointer?.act(at, alternatives) ?: return false
         rowsId = null
-        ui = ui.copy(heard = alternatives.first(), note = done, tips = emptyList(), rows = emptyList(), choices = emptyList(), news = ui.news + 1)
+        set(ui.copy(heard = alternatives.first(), note = done, tips = emptyList(), rows = emptyList(), choices = emptyList(), news = ui.news + 1))
         return true
     }
 
@@ -620,7 +620,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             VoiceMessages.St.BAD -> BAD_SAY
             else -> if (s.choices.isNotEmpty()) CHOOSE else VoiceReply.failure(VoiceMessages.stateText(s), steps.getOrNull(s.i))
         } ?: return
-        ui = ui.copy(reply = if (s.st == VoiceMessages.St.DONE) t else "")
+        set(ui.copy(reply = if (s.st == VoiceMessages.St.DONE) t else ""))
         // 사용자가 말하는 도중이면 끼어들지 않는다. 글은 화면에 있다.
         if (ui.partial.isEmpty()) say(t)
     }
@@ -632,7 +632,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             VoiceMessages.St.DONE -> fill(Int.MAX_VALUE, VoiceUi.Mark.OK).mapIndexed { i, r -> if (i == s.i && r.msg.isEmpty()) r.copy(msg = s.msg ?: "") else r }
             else -> ui.rows.mapIndexed { i, r -> if (i == s.i.coerceIn(0, maxOf(0, ui.rows.size - 1))) r.copy(mark = VoiceUi.Mark.FAIL) else if (r.mark == VoiceUi.Mark.DOING) r.copy(mark = VoiceUi.Mark.WAIT) else r }
         }
-        ui = ui.copy(rows = rows)
+        set(ui.copy(rows = rows))
     }
 
     /** 창 목록을 [after]ms 뒤에 새로 받는다. 노트북은 1분에 30번까지만 답하므로 [GAP_MS]보다 자주 묻지 않는다. */
