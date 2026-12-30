@@ -72,6 +72,8 @@ internal object VoiceSense {
         if (r.steps.none { it.op == VoiceOp.TYPE || it.op == VoiceOp.TRANSLATE || it.op in NAMED && Regex("주면|주길|줬").containsMatchIn(it.s ?: "") } && IFS.containsMatchIn(raw)) return VoiceResult.Ignore(raw)
         // "싹 다 지워 버린 거야"는 지난 이야기다. 지우기·끄기·닫기는 시키는 말로 끝나야 한다.
         if (r.steps.any(::risky) && TALE.containsMatchIn(raw)) return VoiceResult.Ignore(raw)
+        // "컴퓨터 꺼야지", "꺼 달라고": 혼잣말이나 남의 말일 수 있다. 닫기·끄기는 시키는 말로만 한다.
+        if (r.steps.any { VoiceIntent.heavy(it) || it.op == VoiceOp.TAB_CLOSE } && MUSING.containsMatchIn(raw)) return VoiceResult.Ignore(raw)
         if (r.steps.any(VoiceIntent::heavy) && SICK.containsMatchIn(raw)) return VoiceResult.Unknown(raw, listOf("노트북 꺼 줘"))
         // "낙서 좀 지워 줘", "의자 좀 올려 줘": "추워서"·"보자"가 아니라 물건 이름이다. 떼고 하면 엉뚱한 글을 지운다.
         if (r.steps.any { it.op == VoiceOp.KEY && it.s in setOf("delete", "backspace") } && !RUBS.containsMatchIn(raw)) return VoiceResult.Unknown(raw, listOf("한 글자 지워 줘"))
@@ -100,6 +102,7 @@ internal object VoiceSense {
     fun restart(s: VoiceStep) = s.op == VoiceOp.SEARCH_ON && START.matches(s.s!!.substringAfter('\n').substringAfter(' '))
 
     private val ONCE = setOf(VoiceOp.DESKTOP, VoiceOp.WIN_MIN, VoiceOp.WIN_MAX, VoiceOp.FULLSCREEN)
+    private val MUSING = Regex("(?:야지|야겠다|야겠어|야겠네|달라고|달라니까|라니까|라고 했잖아)(?:요)?[.!~ ]*$")
     private val THANKS = Regex("(?:줘서|주셔서|줬는데|해서|주니까) (?:정말 |진짜 |너무 |참 )*(?:고마|고맙|감사|땡큐)|(?:줘서|주셔서|준 덕분에|준 덕에) \\S")
     private val HOW = Regex("(?:^| )어떻게 (?:\\S+ )?\\S*(?<!줘)(?<!봐)(?:해|하지|하는데|하는 거야|하는거야|켜|꺼|열어|닫아|줄여|키워|저장해|해요|하나요|하면 돼|하면돼)[?.]?$")
     /** 지우기 글쇠는 무엇을 지울지 분명할 때만: "한 글자 지워", "모두 선택하고 지워", "지워 줘". "벽에 낙서 지워 줘"로 글을 지우지 않는다. */
