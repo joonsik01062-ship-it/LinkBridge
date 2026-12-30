@@ -497,6 +497,27 @@ class VoiceBrainTest {
         assertEquals(1, ui.mine.today?.size, "${ui.mine.today}"); assertTrue("1개" in ui.reply)
         b.clearToday(); assertEquals(emptyList<String>(), ui.mine.today); b.closeToday(); assertNull(ui.mine.today)
     }
+
+    @Test fun `받아 써 하면 메모장에 말하는 대로 적고 그만에 끝난다`() {
+        val open = VoiceStep(VoiceOp.OPEN, "메모장")
+        b.turnOn(); ear.hear("이지스 받아 써")
+        assertTrue(ui.dictating); assertEquals(listOf(open), pc.runs.last().second)
+        ear.hear("오늘 배운 것"); ear.hear("노트북 꺼") // 메모장을 여는 중: 모아 둔다
+        assertEquals(1, pc.runs.size)
+        reply(0, St.DONE)
+        assertEquals(listOf(open, VoiceStep(VoiceOp.TYPE, "오늘 배운 것 노트북 꺼 ")), pc.runs.last().second)
+        reply(1, St.DONE); ear.hear("줄 바꿔")
+        assertEquals(listOf(open, VoiceStep(VoiceOp.KEY, "enter")), pc.runs.last().second)
+        reply(1, St.DONE); ear.hear("이지스 그만")
+        assertFalse(ui.dictating); assertEquals(3, pc.runs.size); assertEquals(0, pc.cancels)
+        ear.hear("소리 줄여"); assertEquals(VoiceOp.VOL, pc.runs.last().second.single().op)
+    }
+
+    @Test fun `받아 적기가 안 되면 끝내고 알린다`() {
+        b.turnOn(); ear.hear("받아쓰기 시작"); reply(0, St.FAIL, "메모장을 못 열었어요.")
+        assertFalse(ui.dictating); assertEquals(VoiceBrain.DICTATE_FAIL, ui.reply)
+        ear.hear("받아 써"); b.turnOff(); assertFalse(ui.dictating)
+    }
 }
 
 class VoiceLookFlowTest {
@@ -575,4 +596,5 @@ class VoiceLookFlowTest {
         ear.hear("로그인 눌러 줘"); notFound()
         assertEquals(VoiceOp.CLICK, ops().single().op)
     }
+
 }

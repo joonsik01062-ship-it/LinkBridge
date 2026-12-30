@@ -115,7 +115,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Dot(listening)
         Text(
-            when { !ui.on -> "말로 조작 꺼짐"; ui.problem != null -> ui.problem.title; ui.resting != null -> "쉬는 중"; ui.speaking -> "대답하는 중"; ui.busy -> "하는 중 · 듣고 있어요"; else -> "듣고 있어요" },
+            when { !ui.on -> "말로 조작 꺼짐"; ui.problem != null -> ui.problem.title; ui.resting != null -> "쉬는 중"; ui.speaking -> "대답하는 중"; ui.dictating -> "받아 쓰는 중"; ui.busy -> "하는 중 · 듣고 있어요"; else -> "듣고 있어요" },
             fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening || ui.speaking) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
         )
     }
@@ -142,6 +142,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         Button(onClick = onMicSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("허락하러 가기", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
     }
 
+    if (ui.dictating) Text("말하는 대로 메모장에 적어요. 끝낼 때는 “그만”, 줄을 바꿀 때는 “줄 바꿔”.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
     val said = ui.partial.ifEmpty { ui.heard }
     when {
         said.isNotEmpty() -> Text("“$said”", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, color = if (ui.partial.isEmpty()) LB.Text else LB.TextMuted)
@@ -255,5 +256,6 @@ private const val HELP = "• 아는 말은 다시 묻지 않고 바로 해요. 
     "• 켜져 있는 동안에는 폰을 눕혀도 핸드폰 마우스로 바뀌지 않아요.\n" +
     "• 10분 동안 시킨 말이 없으면 저절로 꺼져요.\n" +
     "• 잘못 알아들었으면 “아니야, 내 말은 유튜브 열어”처럼 말하세요. 다음부터 기억해요. 지우기·보내기·결제·끄기는 배운 말이어도 다시 물어요.\n" +
+    "• “받아 써”라고 하면 메모장을 열고 말하는 대로 적어요. “그만”이라고 하면 끝나요. 영상 소리도 받아 적힐 수 있어요.\n" +
     "• “오늘 뭐 했지”라고 하면 오늘 시킨 일을 보여 줘요.\n" +
     "• 말소리는 저장하지 않아요. 고쳐 준 말과 오늘 시킨 일만 폰에 남고 [지우기]로 없애요. 오늘 시킨 일은 그날만 남고, 비밀번호 같은 말과 받아쓴 글은 담지 않아요. 노트북에는 할 일만 보내요. 폰의 음성 인식 서비스가 말소리를 인터넷으로 보낼 수 있어요."
