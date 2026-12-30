@@ -7,17 +7,28 @@ mkdir -p "$OUT"
 adb install -r -g app/build/outputs/apk/debug/app-debug.apk || exit 1
 adb install -r -g app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk || exit 1
 adb shell settings put global hide_error_dialogs 1
-adb push "$1" /data/local/tmp/m.litertlm || exit 1
-adb shell chmod 644 /data/local/tmp/m.litertlm
 adb shell run-as app.linkbridge mkdir -p no_backup/ai
-adb shell run-as app.linkbridge cp /data/local/tmp/m.litertlm no_backup/ai/gemma-4-E2B-it.litertlm || exit 1
-adb shell rm /data/local/tmp/m.litertlm
+adb shell run-as app.linkbridge rm -f no_backup/ai/gemma-4-E2B-it.litertlm
+# 한 번에 옮기면 가끔 멎는다: 조각으로 나눠 옮기고, 멎은 조각은 다시 옮긴다.
+P=$(mktemp -d); split -b 200M -d "$1" "$P/p."
+for f in "$P"/p.*; do
+  ok=""
+  for n in 1 2 3 4 5; do
+    if timeout 90 adb push "$f" /data/local/tmp/part && [ "$(adb shell stat -c %s /data/local/tmp/part | tr -d '\r')" = "$(stat -c %s "$f")" ]; then ok=1; break; fi
+    echo "조각 $(basename "$f") 다시($n)"; adb reconnect; timeout 60 adb wait-for-device
+  done
+  [ -n "$ok" ] || { echo "AI 파일을 옮기지 못했다"; exit 1; }
+  adb shell chmod 644 /data/local/tmp/part
+  adb shell "run-as app.linkbridge sh -c 'cat /data/local/tmp/part >> no_backup/ai/gemma-4-E2B-it.litertlm'" || exit 1
+  rm "$f"
+done
+adb shell rm /data/local/tmp/part
 adb shell df -h /data
 adb shell cat /proc/meminfo | head -3
 failed=""
 for t in direct throughApp tryButton; do
   adb logcat -c
-  adb shell am instrument -w -e class "app.linkbridge.PhoneAiOnDeviceTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/ai-$t.txt" 2>&1
+  timeout 1200 adb shell am instrument -w -e class "app.linkbridge.PhoneAiOnDeviceTest#$t" app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/ai-$t.txt" 2>&1
   adb logcat -d > "$OUT/ai-$t-logcat.txt"
   cat "$OUT/ai-$t.txt"
   grep -E " LbAi " "$OUT/ai-$t-logcat.txt"
