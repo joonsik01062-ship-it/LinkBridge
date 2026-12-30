@@ -414,9 +414,14 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             if (learned(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }) return
         }
         var h: VoiceRoute.Heard? = null
+        var off: VoiceResult.Do? = null
         batch {
-            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else guess(eyes(route(alternatives, c), alternatives.first()), alternatives.first(), light).also { h = it }.let(::named) })
-            h?.let { answer(it, alternatives.first()) }
+            act(listen.heard(turn, context().copy(light = light), now()) { c ->
+                if (mine) return@heard VoiceResult.Ignore(alternatives.first())
+                val r = guess(eyes(route(alternatives, c), alternatives.first()), alternatives.first(), light).also { h = it }.let(::named)
+                if (r is VoiceResult.Do && power(r.steps)) { off = r; VoiceResult.Ignore(alternatives.first()) } else r
+            })
+            off?.let { confirm(it, alternatives.first()) } ?: h?.let { answer(it, alternatives.first()) }
         }
     }
 
@@ -473,10 +478,23 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (!VoiceTaught.weighty(plan.steps)) { batch { act(send(plan)) }; return }
         batch {
             act(send(VoiceResult.Ignore(text)))
-            val why = laptop.problem()
-            if (why != null) { show(why.help, text); say(why.say) }
-            else ask(PhoneAiOrder.Offer(plan, "“${plan.heard}” 할까요? “응”이나 “아니”로 말해 주세요."), text)
+            confirm(plan, text)
         }
+    }
+
+    /** 노트북 끄기·다시 시작(몇 분 뒤 예약도): 늘 먼저 묻는다. 창·탭 닫기는 묻지 않는다. */
+    private fun power(steps: List<VoiceStep>) = steps.any { it.op == VoiceOp.SHUTDOWN || it.op == VoiceOp.RESTART || it.op == VoiceOp.TIMER && (it.s == "shutdown" || it.s == "restart") }
+
+    private fun question(plan: VoiceResult.Do): String {
+        val s = plan.steps.firstOrNull { power(listOf(it)) } ?: return "“${plan.heard}” 할까요?"
+        val later = if (s.op == VoiceOp.TIMER) "${s.n}분 뒤에 " else ""
+        return later + if (s.op == VoiceOp.RESTART || s.s == "restart") "노트북을 다시 시작할까요?" else "노트북을 끌까요?"
+    }
+
+    private fun confirm(plan: VoiceResult.Do, text: String) {
+        val why = laptop.problem()
+        if (why != null) { show(why.help, text); say(why.say) }
+        else ask(PhoneAiOrder.Offer(plan, "${question(plan)} “응”이나 “아니”로 말해 주세요."), text)
     }
 
     private fun showTaught() { set(ui.copy(mine = ui.mine.copy(taught = taught?.all().orEmpty()))) }
@@ -625,6 +643,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val a = if (now() < offerUntil) PhoneAiOrder.answer(text) else null
         if (a == null && echo.hears(text, now())) return false // 우리가 물은 말의 끝자락이다
         dropOffer()
+        // 끄기를 물었는데 "취소": 대답으로 삼키지 않고 바로 취소를 보낸다(앞서 걸어 둔 것도 멈춘다).
+        if (a == false && power(o.plan.steps) && route(listOf(text), context()).result is VoiceResult.Cancel) return false
         when (a) {
             true -> { (talk as? PhoneAiBrain)?.note(now(), null, o.plan.labels); act(yes(o.plan)) }
             false -> batch { act(no(text)); show(NOT_DONE, text); say(NOT_DONE) }
@@ -709,7 +729,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 if (waits) thinking = now()
                 ai.answer(t, now(), state, if (order) context() else null, may) { a ->
                     if (no == asked) { thought(); waits = false }
-                    when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) { if (h.called && a.offer.sure) run(a.offer, text) else ask(a.offer, text) } }
+                    when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) { if (h.called && a.offer.sure && !power(a.offer.plan.steps)) run(a.offer, text) else ask(a.offer, text) } }
                 }
             }
             return
@@ -796,9 +816,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
         var h: VoiceRoute.Heard? = null
+        var off: VoiceResult.Do? = null
         batch {
-            act(listen.tapped(context(), now()) { c -> guess(eyes(route(l, c), l.first()), l.first()).also { h = it }.let { if (spoken) named(it) else it.result } })
-            h?.let { answer(it, l.first()) }
+            act(listen.tapped(context(), now()) { c ->
+                val r = guess(eyes(route(l, c), l.first()), l.first()).also { h = it }.let { if (spoken) named(it) else it.result }
+                if (r is VoiceResult.Do && power(r.steps)) { off = r; VoiceResult.Ignore(l.first()) } else r
+            })
+            off?.let { confirm(it, l.first()) } ?: h?.let { answer(it, l.first()) }
         }
     }
 

@@ -199,14 +199,14 @@ class VoiceBrainTest {
     }
 
     @Test fun `예약된 끄기가 멈췄다는 늦은 소식을 보인다`() {
-        b.turnOn(); ear.hear("노트북 꺼"); val id = pc.runs.last().first; reply(0, St.DONE, "10초 뒤에 꺼요.")
+        b.turnOn(); ear.hear("노트북 꺼"); ear.hear("응"); val id = pc.runs.last().first; reply(0, St.DONE, "10초 뒤에 꺼요.")
         b.state(State(id, 0, St.CANCELLED, "연결이 끊겨서 멈췄어요.")); assertEquals("연결이 끊겨서 멈췄어요.", ui.note); assertTrue(ui.rows.isEmpty())
     }
 
     @Test fun `들을 길이 없는 폰은 음성 입력 창을 권한다`() { b.noEar("서비스가 없어요."); assertTrue(ui.earTrouble && !ui.on); b.said(listOf("소리 줄여")); assertTrue(ui.earTrouble) }
 
     @Test fun `취소는 바로 멈춘다`() {
-        b.turnOn(); ear.hear("노트북 꺼"); ear.hear("취소"); assertEquals(1, pc.cancels); assertFalse(ui.busy); assertTrue(ui.rows.isEmpty())
+        b.turnOn(); ear.hear("노트북 꺼"); ear.hear("응"); ear.hear("취소"); assertEquals(1, pc.cancels); assertFalse(ui.busy); assertTrue(ui.rows.isEmpty())
     }
 
     // ── 소리로 대답 ──
@@ -538,6 +538,28 @@ class VoiceBrainTest {
         reply(0, St.DONE)
         pc.open = null; ear.hear("방금 보던 창으로")
         assertEquals(VoiceBrain.NO_WINDOWS, ui.reply); assertEquals(2, pc.runs.size)
+    }
+
+    @Test fun `끄기·다시 시작·예약 끄기는 묻고 응일 때만 하며 닫기와 취소는 바로 한다`() {
+        b.turnOn()
+        for ((say, op, ask) in listOf(
+            Triple("노트북 꺼", VoiceOp.SHUTDOWN, "노트북을 끌까요?"),
+            Triple("컴퓨터 다시 시작해", VoiceOp.RESTART, "다시 시작할까요?"),
+            Triple("30분 뒤에 컴퓨터 꺼 줘", VoiceOp.TIMER, "30분 뒤에 노트북을 끌까요?"),
+        )) {
+            var n = pc.runs.size
+            ear.hear(say); assertEquals(n, pc.runs.size, say); assertTrue(ask in ui.reply, ui.reply)
+            ear.hear("아니"); assertEquals(n, pc.runs.size, say)
+            ear.hear(say); ear.hear("응"); assertEquals(op, pc.runs.last().second.single().op, say); reply(0, St.DONE)
+            n = pc.runs.size
+            b.said(listOf(say), spoken = true); assertEquals(n, pc.runs.size, say)
+            ear.hear("취소"); assertEquals(n, pc.runs.size, say)
+            ear.hear("응"); assertEquals(n, pc.runs.size, "취소한 뒤의 응")
+        }
+        assertEquals(3, pc.cancels)
+        for ((say, op) in listOf("창 닫아" to VoiceOp.WIN_CLOSE, "탭 닫아" to VoiceOp.TAB_CLOSE)) {
+            ear.hear(say); assertEquals(op, pc.runs.last().second.single().op, say); reply(0, St.DONE)
+        }
     }
 
     @Test fun `말씀하신 다른 꼴로도 공부·아까 그 창·작은 화면을 알아듣는다`() {
