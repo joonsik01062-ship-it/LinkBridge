@@ -335,6 +335,9 @@ impl VoiceOs for RealOs {
     fn window_rect(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
         lb_os::window_rect(id).map(|r| (r.left, r.top, r.right, r.bottom))
     }
+    fn sound_playing(&self) -> bool {
+        os::sound_playing()
+    }
     fn click_point(&self, id: u64, x: i32, y: i32) -> bool {
         os::click_point(id, x, y)
     }

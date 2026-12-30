@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 mod marks;
 #[path = "voice_more.rs"]
 mod more;
+#[path = "voice_note.rs"]
+mod note;
 #[path = "voice_price.rs"]
 mod price;
 #[path = "voice_see.rs"]
@@ -43,6 +45,7 @@ pub const FEATURE: &str = "voice";
 const LOOK_FEATURE: &str = "voice_look";
 /// 화면 글자로 누르고 읽는다(`read_screen`, `click`의 `at`).
 const OCR_FEATURE: &str = "voice_ocr";
+const NOTE_FEATURE: &str = "voice_note";
 const MAX_BODY: usize = 4096;
 const MAX_STEPS: usize = 8;
 const MAX_TEXT: usize = 500;
@@ -207,6 +210,10 @@ pub trait VoiceOs: Send + Sync {
         None
     }
     /// 마우스가 그 자리에 있고 거기가 그 창일 때만 누른다.
+    /// 지금 노트북에서 소리가 나고 있나.
+    fn sound_playing(&self) -> bool {
+        false
+    }
     fn click_point(&self, _win: u64, _x: i32, _y: i32) -> bool {
         false
     }
@@ -790,6 +797,7 @@ struct Inner {
     linked: Linked,
     stuck: Duration,
     timers: Arc<Timers>,
+    note: note::Note,
 }
 
 pub type Linked = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -985,6 +993,7 @@ impl VoiceService {
     ) -> Arc<VoiceService> {
         let inner = Arc::new(Inner {
             timers: Timers::new(os.clone(), minute),
+            note: note::Note::default(),
             os,
             sink,
             enabled: AtomicBool::new(enabled),
@@ -1008,6 +1017,7 @@ impl VoiceService {
     pub fn set_enabled(&self, on: bool) {
         self.inner.enabled.store(on, Ordering::SeqCst);
         if !on {
+            self.inner.note.set(None);
             self.stop_all();
             return;
         }
@@ -1050,6 +1060,39 @@ impl VoiceService {
     /// 예약이 생기고 없어질 때 부를 것(한 번만 정한다).
     pub fn on_timer(&self, f: Notice) {
         let _ = self.inner.timers.notice.set(f);
+    }
+
+    /// 작은 답 창을 띄우고 치우는 곳(앱). `true` = 보일 글이 있다.
+    pub fn on_note(&self, f: Notice) {
+        self.inner.note.on_change(f);
+    }
+
+    /// 지금 보일 답 글.
+    pub fn note(&self) -> Option<String> {
+        self.inner.note.text()
+    }
+
+    /// 작은 창의 '닫기'.
+    pub fn close_note(&self) {
+        self.inner.note.set(None);
+    }
+
+    /// `VOICE_NOTE` 하나. 명령이 아니라서 하던 것에 끼어들지 않고 답도 하지 않는다. 스위치가 꺼져 있으면 버린다.
+    pub fn handle_note(&self, body: &Value) {
+        if !self.enabled() || !self.supported() {
+            return;
+        }
+        match note::parse(body) {
+            Some(note::Msg::Text(t)) => self.inner.note.set(t),
+            Some(note::Msg::Listening(on)) => note::listening(&self.inner, on),
+            None => {}
+        }
+    }
+
+    /// 시험용: 살핌을 한 번.
+    #[cfg(test)]
+    fn look_for_video(&self) -> bool {
+        note::look(&self.inner)
     }
 
     pub fn busy(&self) -> bool {
@@ -1152,7 +1195,11 @@ impl FrameHandler for VoiceHandler {
                 self.0.handle(device_id, v);
                 true
             }
-            (MsgType::VoiceRun | MsgType::VoiceState, _) => true,
+            (MsgType::VoiceNote, Message::Other(_, v)) if !f.is_response() => {
+                self.0.handle_note(v);
+                true
+            }
+            (MsgType::VoiceRun | MsgType::VoiceState | MsgType::VoiceNote, _) => true,
             _ => false,
         }
     }
@@ -1160,7 +1207,7 @@ impl FrameHandler for VoiceHandler {
     fn features(&self) -> Vec<String> {
         // 스위치가 꺼져 있어도 알려, 폰이 "노트북 앱에서 켜세요"라고 말할 수 있게 한다.
         if self.0.supported() {
-            [FEATURE, LOOK_FEATURE, OCR_FEATURE]
+            [FEATURE, LOOK_FEATURE, OCR_FEATURE, NOTE_FEATURE]
                 .map(String::from)
                 .to_vec()
         } else {

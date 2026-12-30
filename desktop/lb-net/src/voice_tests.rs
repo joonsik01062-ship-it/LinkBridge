@@ -71,6 +71,7 @@ struct World {
     tree: Option<PageTree>,
     record: String,
     tabs: Vec<&'static str>,
+    sound: bool,
     ext: Vec<(i64, String)>,
     focus: Focus,
     vol: (u8, bool),
@@ -172,6 +173,7 @@ impl Fake {
             record: String::new(),
             tabs: vec!["고양이 - YouTube", "강아지 - YouTube", "NAVER"],
             ext: Vec::new(),
+            sound: false,
             focus: Focus::Edit,
             vol: (30, false),
             bright: Some(50),
@@ -248,6 +250,9 @@ impl VoiceOs for Fake {
     }
     fn windows(&self) -> Vec<Win> {
         self.w().wins.clone()
+    }
+    fn sound_playing(&self) -> bool {
+        self.w().sound
     }
     fn is_browser(&self, exe: &str) -> bool {
         exe == "chrome.exe"
@@ -1190,7 +1195,10 @@ fn youtube_fullscreen_uses_the_video_key_only_outside_text_boxes() {
 fn handler_takes_only_voice_run_and_is_direct_only() {
     let r = rig();
     let h = VoiceHandler(r.svc.clone());
-    assert_eq!(h.features(), ["voice", "voice_look", "voice_ocr"]);
+    assert_eq!(
+        h.features(),
+        ["voice", "voice_look", "voice_ocr", "voice_note"]
+    );
     let m = Message::Other(MsgType::CmdReq, json!({}));
     assert!(!h.on_frame("p1", MsgType::CmdReq, Flags::control(), 0, &m));
     let m = Message::Other(MsgType::VoiceRun, json!({"id": "a1", "cancel": true}));
@@ -3271,4 +3279,55 @@ fn an_open_site_tab_is_reused() {
     assert_eq!(choices(&v), ["a - YouTube", "b - YouTube"]);
     r.run(json!([{"op": "click_n", "n": 2}]));
     assert_eq!(r.os.did(), ["press 101"]);
+}
+
+#[test]
+fn the_note_keeps_only_the_latest_answer_and_nothing_when_off() {
+    let r = rig();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    r.svc
+        .on_note(Box::new(move |on| log.lock().unwrap().push(on)));
+    r.svc.handle_note(&json!({"text": "첫 답"}));
+    r.svc.handle_note(&json!({"text": " 둘째\u{7}\n답 "}));
+    assert_eq!(r.svc.note().as_deref(), Some("둘째\n답"));
+    r.svc.handle_note(&json!({"text": "x", "more": 1}));
+    r.svc.handle_note(&json!({"text": 3}));
+    assert_eq!(
+        r.svc.note().as_deref(),
+        Some("둘째\n답"),
+        "모르는 꼴은 버린다"
+    );
+    r.svc.handle_note(&json!({"text": "가".repeat(700)}));
+    assert_eq!(r.svc.note().unwrap().chars().count(), 601);
+    r.svc.handle_note(&json!({"text": ""}));
+    assert_eq!(r.svc.note(), None);
+    r.svc.handle_note(&json!({"text": "셋째"}));
+    r.svc.set_enabled(false);
+    assert_eq!(r.svc.note(), None);
+    r.svc.handle_note(&json!({"text": "넷째"}));
+    assert_eq!(r.svc.note(), None, "꺼 두면 받지 않는다");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [true, true, true, false, true, false]
+    );
+}
+
+#[test]
+fn a_youtube_video_with_sound_is_warned_about_once() {
+    let r = rig();
+    let title = "(3) 신기한 노래 - YouTube - 개인 - Google Chrome";
+    r.os.w().wins = vec![win(1, title, "chrome.exe")];
+    r.os.w().tabs.clear();
+    assert!(!r.svc.look_for_video(), "소리가 없으면 조용히");
+    r.os.w().sound = true;
+    assert!(r.svc.look_for_video());
+    assert_eq!(r.svc.note().as_deref(), Some(note::WARN));
+    r.svc.handle_note(&json!({"text": "답"}));
+    assert!(!r.svc.look_for_video(), "같은 영상은 한 번만");
+    assert_eq!(r.svc.note().as_deref(), Some("답"));
+    r.os.w().wins = vec![win(1, "다른 영상 - YouTube", "chrome.exe")];
+    assert!(r.svc.look_for_video());
+    r.os.w().wins = vec![win(1, "YouTube", "chrome.exe")];
+    assert!(!r.svc.look_for_video(), "첫 화면은 영상이 아니다");
 }

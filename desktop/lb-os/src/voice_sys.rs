@@ -12,7 +12,7 @@ use windows::Media::Control::{
 use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_SUCCESS, HANDLE, HWND, LUID, POINT,
 };
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::Endpoints::{IAudioEndpointVolume, IAudioMeterInformation};
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::Networking::NetworkListManager::{
     INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED,
@@ -368,6 +368,25 @@ fn endpoint() -> Option<IAudioEndpointVolume> {
             .ok()?
             .Activate(CLSCTX_ALL, None)
             .ok()
+    }
+}
+
+/// 지금 기본 출력 장치에서 소리가 나고 있나(크기만 보고 내용은 읽지 않는다).
+pub fn sound_playing() -> bool {
+    com();
+    // SAFETY: 형이 있는 COM 호출뿐이다.
+    unsafe {
+        let peak = || -> Option<f32> {
+            let e: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let m: IAudioMeterInformation = e
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .ok()?
+                .Activate(CLSCTX_ALL, None)
+                .ok()?;
+            m.GetPeakValue().ok()
+        };
+        peak().is_some_and(|p| p > 0.001)
     }
 }
 

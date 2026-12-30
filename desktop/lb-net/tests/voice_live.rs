@@ -277,6 +277,7 @@ impl VoiceOs for Runner {
         screen_text(id: u64, page: bool) -> Result<ScreenLines, OcrFail>;
         window_rect(id: u64) -> Option<(i32, i32, i32, i32)>;
         click_point(id: u64, x: i32, y: i32) -> bool;
+        sound_playing() -> bool;
     }
 }
 

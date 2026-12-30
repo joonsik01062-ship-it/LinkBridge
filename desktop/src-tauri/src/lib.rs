@@ -1562,6 +1562,8 @@ pub fn run() {
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,
+        voice::voice_note,
+        voice::voice_note_close,
         app_os,
         dev_tools_enabled
     ]);
@@ -1699,6 +1701,8 @@ pub fn run() {
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,
+        voice::voice_note,
+        voice::voice_note_close,
         app_os,
         dev_tools_enabled,
         devtools::exp_generate_cert,

@@ -27,6 +27,14 @@ pub fn new_service(
         enabled,
         Box::new(linked),
     );
+    let note_h = handle.clone();
+    svc.on_note(Box::new(move |on| {
+        if on {
+            show_note(&note_h);
+        } else {
+            hide_note(&note_h);
+        }
+    }));
     svc.on_timer(Box::new(move |on| {
         if on {
             show_timer(&handle);
@@ -83,6 +91,67 @@ fn show_timer(h: &AppHandle) {
             let _ = w.close();
         }
     }
+}
+
+/// 지금 떠 있는 답 창의 번호(0 = 없음).
+static NOTE_WINDOW: AtomicU32 = AtomicU32::new(0);
+
+fn hide_note(h: &AppHandle) {
+    let n = NOTE_WINDOW.swap(0, Ordering::SeqCst);
+    if let Some(w) = h.get_webview_window(&format!("voice-note-{n}")) {
+        let _ = w.close();
+    }
+}
+
+/// 주 화면 오른쪽 아래(작업 표시줄 위) 구석의 작은 답 창. 떠 있으면 그대로 둔다(스스로 새 글을 읽어 바꿔 쓴다).
+/// 초점을 받지 않아 글을 넣던 창이 그대로이고, 마우스 포인터는 건드리지 않으며, 화면 글자 읽기에는 찍히지 않는다.
+fn show_note(h: &AppHandle) {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    let now = NOTE_WINDOW.load(Ordering::SeqCst);
+    if now != 0 && h.get_webview_window(&format!("voice-note-{now}")).is_some() {
+        return;
+    }
+    let n = NEXT.fetch_add(1, Ordering::SeqCst);
+    NOTE_WINDOW.store(n, Ordering::SeqCst);
+    let (w, t) = (320.0, 150.0);
+    let mut b = tauri::WebviewWindowBuilder::new(
+        h,
+        format!("voice-note-{n}"),
+        tauri::WebviewUrl::App("note.html".into()),
+    )
+    .title("LinkBridge 답")
+    .inner_size(w, t)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .focusable(false)
+    .content_protected(true)
+    .resizable(false);
+    if let Ok(Some(m)) = h.primary_monitor() {
+        let area = m.work_area();
+        let s = m.scale_factor();
+        let right = (f64::from(area.position.x) + f64::from(area.size.width)) / s;
+        let bottom = (f64::from(area.position.y) + f64::from(area.size.height)) / s;
+        b = b.position((right - w - 8.0).max(0.0), (bottom - t - 8.0).max(0.0));
+    }
+    if let Ok(win) = b.build() {
+        // 만드는 사이에 치우라는 말이 왔으면 바로 닫는다.
+        if NOTE_WINDOW.load(Ordering::SeqCst) != n {
+            let _ = win.close();
+        }
+    }
+}
+
+/// 답 창에 보일 글(없으면 `null`).
+#[tauri::command]
+pub fn voice_note(app: tauri::State<PairApp>) -> Option<String> {
+    app.voice.note()
+}
+
+#[tauri::command]
+pub fn voice_note_close(app: tauri::State<PairApp>) {
+    app.voice.close_note();
 }
 
 pub fn handler(s: &Arc<VoiceService>) -> Arc<dyn FrameHandler> {

@@ -140,6 +140,8 @@ pub enum MsgType {
     VoiceState = 0x0E22,
     /// 말로 조작: 노트북이 보내는 단추 그림 모음(직접 연결 전용, features `voice_look`).
     VoicePic = 0x0E23,
+    /// 말로 조작: 폰이 '소리로 대답'을 껐을 때 노트북에 보일 답 글(직접 연결 전용, features `voice_note`).
+    VoiceNote = 0x0E24,
     /// 내 자료 찾기·질문(0x1301~0x1306, 직접 연결 전용, features `find`·`ask_docs`·`snap`).
     FindReq = 0x1301,
     FindRes = 0x1302,
@@ -271,6 +273,7 @@ impl MsgType {
             0x0E21 => VoiceRun,
             0x0E22 => VoiceState,
             0x0E23 => VoicePic,
+            0x0E24 => VoiceNote,
             0x1301 => FindReq,
             0x1302 => FindRes,
             0x1303 => SnapReq,

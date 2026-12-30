@@ -251,8 +251,8 @@ pub use crate::voice_shell::{apps, documents_dir, launch_app, open_fixed, pictur
 pub use crate::voice_sys::{
     brightness, chord, click_at, click_point, cursor_at, cursor_to, front_gate, front_window,
     grab_desktop, main_screen, media_playing, media_seek, monitor_count, network, owned_by,
-    pointer, power_abort, power_off, screen_off, set_brightness, set_volume, sleep_now, volume,
-    wheel_lines, wheel_on, window_class,
+    pointer, power_abort, power_off, screen_off, set_brightness, set_volume, sleep_now,
+    sound_playing, volume, wheel_lines, wheel_on, window_class,
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
@@ -433,6 +433,9 @@ mod stub {
     }
     /// 마우스가 그 자리에 있고 거기가 그 창일 때만 왼쪽 단추를 누른다.
     pub fn click_point(_win: u64, _x: i32, _y: i32) -> bool {
+        false
+    }
+    pub fn sound_playing() -> bool {
         false
     }
     pub fn ui_place() -> UiPlace {
