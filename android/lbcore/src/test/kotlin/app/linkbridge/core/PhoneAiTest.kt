@@ -80,6 +80,16 @@ class PhoneAiTest {
     private fun say(t: String, order: Boolean = false, called: Boolean = true, now: Long = 1_000) { got = null; brain.answer(t, now, TalkState(true), if (order) ctx else null, called) { got = it } }
     private val text get() = (got as? PhoneAiBrain.Answer.Say)?.reply?.text
 
+    @Test fun `첫 문장이 나오면 먼저 알리고 뒤가 틀어지면 첫 문장만 남긴다`() {
+        ai.hang = true
+        val heads = ArrayList<String>()
+        fun ask() { got = null; heads.clear(); brain.answer("나 힘들어", 1_000, TalkState(true), null, true, { heads += it }) { got = it } }
+        ask(); ai.part("무리하신 것"); assertTrue(heads.isEmpty()); ai.part("무리하신 것 같네요. 오"); ai.part("무리하신 것 같네요. 오늘은 ")
+        assertEquals(listOf("무리하신 것 같네요."), heads); ai.end("무리하신 것 같네요. 오늘은 일찍 주무세요."); assertEquals("무리하신 것 같네요. 오늘은 일찍 주무세요.", text)
+        for (bad in listOf(null, "무리하신 것 같네요. 알람을 맞췄습니다.")) { ask(); ai.part("무리하신 것 같네요. "); ai.end(bad); assertEquals("무리하신 것 같네요.", text) }
+        ask(); ai.part("네, 알람을 맞췄습니다. "); assertTrue(heads.isEmpty())
+    }
+
     @Test fun `규칙이 분명히 알면 AI를 부르지 않는다`() {
         for (r in listOf(RuleAnswer(TalkReply("가."), "safety"), RuleAnswer(TalkReply("가."), "alarm"), RuleAnswer(TalkReply("바로 119에 전화하세요."), "words", "", 0.5), RuleAnswer(TalkReply("가."), "core", "시각", 1.0), RuleAnswer(TalkReply("가."), "know", "", 0.95), RuleAnswer(TalkReply("가."), "cant", "날씨", 0.9), RuleAnswer(TalkReply("가."), "rule", "인사", 1.0))) {
             rule = r; say("오늘 물음"); assertEquals(r.reply!!.text, text); assertTrue(ai.asked.isEmpty(), r.matched)

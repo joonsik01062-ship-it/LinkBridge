@@ -393,10 +393,11 @@ class VoiceBrainTest {
     // ── 폰 안의 AI ──
 
     private val aiAnswers = ArrayDeque<String>(); private var aiAsked = 0; private var aiEnd: ((String?) -> Unit)? = null; private var aiSlow = false
+    private var aiPart: (String) -> Unit = {}
     private fun withAi(): VoiceBrain {
         val ai = object : app.linkbridge.core.PhoneAiEngine {
             override fun ready() = true
-            override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) { aiAsked++; if (aiSlow) aiEnd = end else end(aiAnswers.removeFirstOrNull()) }
+            override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) { aiAsked++; if (aiSlow) { aiPart = part; aiEnd = end } else end(aiAnswers.removeFirstOrNull()) }
             override fun stop() {}
         }
         val rule = object : app.linkbridge.core.RuleTalk { override fun ask(text: String, now: Long, state: TalkState, done: (app.linkbridge.core.RuleAnswer) -> Unit) = done(app.linkbridge.core.RuleAnswer(TalkReply("규칙의 답."), "words")) }
@@ -404,6 +405,25 @@ class VoiceBrainTest {
     }
     private fun VoiceBrain.ok() = state(State(pc.runs.last().first, 0, St.DONE))
     private fun VoiceBrain.offer() { aiAnswers += "밝기 낮춰 줘"; ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); assertEquals("밝기를 줄일까요?", ui.reply); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips); assertTrue(pc.runs.isEmpty(), "묻기 전에는 하지 않는다"); mouth.end() }
+
+    @Test fun `AI의 첫 문장은 먼저 말하고 둘째 문장을 이어 말한 뒤에 듣는다`() {
+        val v = withAi(); aiSlow = true
+        ear.hear("이지스 나 오늘 상 받았어"); val n = ear.starts
+        aiPart("정말 잘하셨습니다. 무")
+        assertEquals("정말 잘하셨습니다.", v.ui.reply); assertEquals("정말 잘하셨습니다.", mouth.said.last())
+        mouth.end(); assertTrue(v.ui.speaking); assertEquals(n, ear.starts, "뒷말을 기다리는 동안 듣지 않는다")
+        aiEnd!!("정말 잘하셨습니다. 무슨 상입니까?")
+        assertEquals("정말 잘하셨습니다. 무슨 상입니까?", v.ui.reply); assertEquals("무슨 상입니까?", mouth.said.last())
+        mouth.end(); assertTrue(!v.ui.speaking); assertEquals(n + 1, ear.starts)
+    }
+
+    @Test fun `첫 문장 뒤에 AI가 끊기면 거기서 끝내고 다시 듣는다`() {
+        val v = withAi(); aiSlow = true
+        ear.hear("이지스 나 오늘 상 받았어"); val n = ear.starts
+        aiPart("정말 잘하셨습니다. 무"); mouth.end(); aiEnd!!(null)
+        assertEquals("정말 잘하셨습니다.", v.ui.reply); assertEquals("정말 잘하셨습니다.", mouth.said.last())
+        assertTrue(!v.ui.speaking); assertEquals(n + 1, ear.starts)
+    }
 
     @Test fun `AI가 한 답과 정해 둔 답을 가려 표시한다`() {
         val v = withAi()

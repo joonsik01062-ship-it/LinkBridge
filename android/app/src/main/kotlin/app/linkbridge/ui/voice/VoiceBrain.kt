@@ -195,6 +195,11 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private var line = ""
     private var lineNo = 0
     private var lineEnds = 0L
+    /** AI의 첫 문장을 말하는 중: 뒷말이 올 때까지(이때까지만) 마이크를 열지 않는다. [holdNo]=그 물음. */
+    private var holdUntil = 0L
+    private var holdNo = 0
+    /** 첫 문장은 다 말했고 뒷말을 기다리는 중. */
+    private var lineOver = false
     /** 묶어서 처리하는 동안(>0) 듣기를 미뤄 둔다: 곧 말할 것이면 마이크를 열지 않는다. */
     private var depth = 0
     private var mic: VoiceListen.Act.Listen? = null
@@ -331,6 +336,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 말하던 것을 바로 그친다(화면을 만졌거나, 새로 시켰거나, 전화가 왔다). */
     fun hush() {
         lines.clear()
+        holdUntil = 0; lineOver = false
         if (!ui.speaking) return
         lineNo++
         mouth?.stop()
@@ -348,12 +354,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (depth > 0) return
         val m = mic
         mic = null
-        if (lines.isNotEmpty() && !ui.speaking) nextLine() else if (m != null) ear.listen(m.turn, m.delayMs, out)
+        if (lines.isNotEmpty() && (!ui.speaking || lineOver)) nextLine() else if (m != null) ear.listen(m.turn, m.delayMs, out)
     }
 
     /** 다음 말을 한다. 말하는 동안에는 마이크를 놓는다. */
     private fun nextLine() {
         val t = lines.removeFirst()
+        lineOver = false
         line = t; lineEnds = now() + VoiceReply.limitMs(t)
         val no = ++lineNo
         set(ui.copy(speaking = true))
@@ -364,6 +371,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun lineDone() {
         lineNo++
         if (lines.isNotEmpty()) { echo.said(line, now()); nextLine(); return }
+        if (holdNo == asked && now() < holdUntil) { lineOver = true; return }
+        lineOver = false
         spoken()
         rest()
     }
@@ -703,8 +712,33 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             val no = ++asked
             if (!did) listen.talked(seen, now())
             val state = TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty(), now() < alarmUntil)
+            /** 먼저 들려준 첫 문장. 시킨 일이 있는 말에는 먼저 말하지 않는다(대답이 겹친다). */
+            var head: String? = null
+            fun early(said: String) {
+                if (no != asked || hidden || did) return
+                head = said
+                thought()
+                talkUntil = if (!h.called && free > FREE) NEVER else now() + TALK_MS
+                batch {
+                    tell(said, seen, false); set(ui.copy(aiSaid = said))
+                    if (lines.isNotEmpty()) { holdNo = no; holdUntil = now() + HOLD_MS }
+                }
+            }
             fun got(r: TalkReply?) {
                 if (no != asked) return
+                val first = head
+                if (first != null) {
+                    val a = r?.text?.trim().orEmpty()
+                    val more = a.removePrefix(first).trim()
+                    // 그만 말하라고 했으면(hush) 뒷말은 글로만 보인다.
+                    val held = holdUntil > 0
+                    holdUntil = 0
+                    batch {
+                        if (more.isNotEmpty() && a.startsWith(first)) { show(a, seen); set(ui.copy(aiSaid = a)); if (held) say(more) }
+                        if (lineOver && lines.isEmpty()) lineDone()
+                    }
+                    return
+                }
                 r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), seen, did) }; return }
                 if (hidden) return
                 val known = r != null && r.known && r.text.isNotBlank()
@@ -727,7 +761,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val may = h.called || ++free <= FREE
                 waits = may && ai.ready()
                 if (waits) thinking = now()
-                ai.answer(t, now(), state, if (order) context() else null, may) { a ->
+                ai.answer(t, now(), state, if (order) context() else null, may, ::early) { a ->
                     if (no == asked) { thought(); waits = false }
                     when (a) { is PhoneAiBrain.Answer.Say -> got(a.reply); is PhoneAiBrain.Answer.Ask -> if (no == asked) { if (h.called && a.offer.sure && !power(a.offer.plan.steps)) run(a.offer, text) else ask(a.offer, text) } }
                 }
@@ -1055,6 +1089,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         /** 대화에 답한 뒤 이만큼은 이름을 부르지 않아도 대화로 받는다. */
         const val TALK_MS = 10_000L
         /** 알람을 묻고 대답을 기다리는 시간. 이름을 안 부르면 [TALK_MS]까지만이다. */
+        /** 첫 문장 뒤의 말을 기다리는 가장 긴 시간. */
+        private const val HOLD_MS = 12_000L
         const val ALARM_MS = 60_000L
         /** 짐작한 일을 묻고(말이 끝난 뒤부터) 대답을 기다리는 시간. */
         const val OFFER_MS = 12_000L

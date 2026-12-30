@@ -110,7 +110,8 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = answer(text, now, state, null, true) { done((it as? Answer.Say)?.reply) }
 
     /** [order]=노트북에 시키려던 말 같으면 그때의 창들. 규칙이 분명히 모르면 먼저 무엇을 시킨 것인지 짐작한다. [may]=AI를 불러도 된다(이름을 불렀거나, 답한 뒤 이어 한 말 몇 번까지). */
-    fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, may: Boolean, done: (Answer) -> Unit) {
+    fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, may: Boolean, early: (String) -> Unit = {}, done: (Answer) -> Unit) {
+        // [early]=AI의 첫 문장이 나오는 대로 한 번. 그 뒤 [done]의 답은 그 문장으로 시작한다.
         val my = ++no
         ai.stop()
         expire(now)
@@ -133,16 +134,16 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                 r.again && last != null -> done(Answer.Say(TalkReply(last, ai = true)))
                 r.maker && ai.ready() -> say(TalkReply(MADE_BY))
                 !may || !ai.ready() -> say(r.reply)
-                r.astray(text) && order == null -> talk(my, text, r, LONG_MS, ::say)
+                r.astray(text) && order == null -> talk(my, text, r, LONG_MS, early, ::say)
                 r.first || order == null && (r.known(false) || r.fits(text) || r.unsure(text)) -> say(r.reply)
-                order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, ::say)
+                order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, early, ::say)
                 else -> order(my, text, order, LONG_MS) { g, left ->
                     when {
                         g is PhoneAiOrder.Offer -> done(Answer.Ask(g))
                         r.known(true) || g != PhoneAiOrder.Not.CANNOT && g != PhoneAiOrder.Not.HEAVY && r.fits(text) -> say(r.reply)
                         g == PhoneAiOrder.Not.CANNOT -> say(TalkReply(VoiceReply.CANNOT))
                         g == PhoneAiOrder.Not.HEAVY -> say(TalkReply(PhoneAiOrder.HEAVY))
-                        g == PhoneAiOrder.Not.TALK && ai.ready() -> talk(my, text, r, left, ::say)
+                        g == PhoneAiOrder.Not.TALK && ai.ready() -> talk(my, text, r, left, early, ::say)
                         else -> say(r.reply)
                     }
                 }
@@ -157,16 +158,25 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
         order(my, text, ctx, LONG_MS) { g, _ -> done(g as? PhoneAiOrder.Offer) }
     }
 
-    private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
-        ask(my, PhoneAiText.TALK, past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
+    private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, early: (String) -> Unit, say: (TalkReply?, Boolean) -> Unit) {
+        var head: String? = null
+        val more = { soFar: String ->
+            if (head == null && my == no) PhoneAiText.first(soFar)?.let { head = it; early(it) }
+            PhoneAiText.enough(soFar)
+        }
+        ask(my, PhoneAiText.TALK, past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, more) { raw, _ ->
             val t = raw?.let(PhoneAiText::tidy)
+            val h = head
             when {
+                // 첫 문장을 이미 들려줬다: 뒤가 늦거나 틀어지면 거기서 끝낸다(다른 답을 덧붙이지 않는다).
+                h != null -> say(TalkReply(if (t != null && t.startsWith(h) && !PhoneAiText.claims(t)) t else h, ai = true), true)
                 t == null -> say(r.reply, false)
                 // 하지 않은 일을 했다고 하는 답은 들려주지 않는다.
                 PhoneAiText.claims(t) -> say(if (r.matched == "rule" || r.matched == "words" || r.matched == "everyday") r.reply else TalkReply(VoiceReply.CANNOT_DO), false)
                 else -> say(TalkReply(t, ai = true), true)
             }
         }
+    }
 
     private fun order(my: Int, text: String, ctx: VoiceContext, left: Long, done: (Any, Long) -> Unit) =
         ask(my, PhoneAiText.ORDER, PhoneAiText.ORDER_EXAMPLES + text, PhoneAiText.ORDER_TOKENS, 0.0, left, { false }) { raw, rest -> done(if (raw == null) PhoneAiOrder.Not.UNCLEAR else PhoneAiOrder.plan(raw, text, ctx), rest) }
