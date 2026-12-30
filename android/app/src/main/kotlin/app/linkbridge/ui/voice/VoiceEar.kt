@@ -18,6 +18,7 @@ import android.speech.SpeechRecognizer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.linkbridge.core.VoiceEndpoint
 import app.linkbridge.core.VoiceListen.Fail
 
 /** 인식기 종류. 폰 안에서 푸는 것을 먼저 쓴다(빠르고 인터넷이 없어도 된다). */
@@ -101,6 +102,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     private var deaf = 0
     private var rounds = 0
     private var usedOwn = false
+    /** 인식기를 실제로 켰는가(켰으면 끌 때 '띵'이 난다). */
+    private var began = false
+    /** 소리에 켜졌는데 글 없이 끝난 횟수: 많을수록 더 큰 소리에만 켠다. */
+    private var empties = 0
 
     val supported: Boolean get() = kinds.isNotEmpty()
 
@@ -120,7 +125,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         gen++
         main.removeCallbacksAndMessages(null)
         // 인식기를 끌 때 나는 '띵'도 줄이고, 다 울릴 때까지는 대답을 미룬다.
-        if (rec != null && mic == null) { hush.begin(); beepTill = SystemClock.elapsedRealtime() + BEEP_MS; hush.endSoon(BEEP_MS) } else hush.endSoon()
+        if (began) { began = false; hush.begin(); beepTill = SystemClock.elapsedRealtime() + BEEP_MS; hush.endSoon(BEEP_MS) } else hush.endSoon()
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
         if (Build.VERSION.SDK_INT >= 33) mic?.close()
@@ -151,6 +156,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         /** 글 없이 조용히 끝났다. 세 번 이어지고 한 번도 글을 못 받았으면 다른 인식기로 바꾼다. */
         fun nothing(what: String) {
             val own = mic != null || usedOwn
+            if (usedOwn) empties++
             note(what)
             picker.ok()
             if (!texted && ++deaf >= DEAF) {
@@ -179,7 +185,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         fun deliver(l: List<String>): Boolean {
             val heard = earHeard(l, partial, usedOwn)
             if (heard.isEmpty()) return false
-            texted = true; keep(kind); picker.ok(); note("글 받음"); out.result(turn, heard)
+            texted = true; empties = 0; keep(kind); picker.ok(); note("글 받음"); out.result(turn, heard)
             return true
         }
         val quiet = Runnable { if (g == gen) { stop(); if (!deliver(emptyList())) { nothing("대답 없음"); out.failed(turn, Fail.SILENCE) } } }
@@ -239,15 +245,17 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         fun start() {
             status = "듣는 도구: $name 시작함 · 지난번: $last"
             waitFor(stuck, READY_MS)
+            hush.begin(); began = true
             runCatching { r.startListening(i) }.onFailure { bad(false) }
         }
         if (Build.VERSION.SDK_INT >= 33 && saved.getBoolean(OWN, true)) mic = OwnMic.open(
+            skipMs = beepLeft(), floor = VoiceEndpoint.LOW * (1 + empties),
             // 말소리가 난 뒤에야 인식기를 돌린다: 조용한 동안에는 껐다 켰다 하지 않는다.
             voice = { main.post { if (g == gen) start() } },
             ended = { main.post { if (g == gen) { cut = true; waitFor(quiet, CUT_MS) } } },
         )?.also { it.into(i) }
         usedOwn = mic != null
-        if (mic == null) { hush.begin(); start() } else status = "듣는 도구: $name, 마이크를 켜 두고 말소리를 기다려요 · 지난번: $last"
+        if (mic == null) start() else status = "듣는 도구: $name, 마이크를 켜 두고 말소리를 기다려요 · 지난번: $last"
     }
 
     private fun keep(kind: EarKind) {

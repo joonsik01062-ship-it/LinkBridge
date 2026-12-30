@@ -6,7 +6,8 @@ import kotlin.math.sqrt
  * 앱이 마이크를 직접 열 때('띵' 없는 듣기) 한마디가 끝난 때를 찾는다(순수). 인식기는 흘려 받는 소리가 끊기기 전에는
  * 끝난 줄 몰라 답을 30초 가까이 안 준다. 16비트 소리 조각을 차례로 [hear]에 넣고 true 가 오면 소리를 그만 보낸다.
  */
-class VoiceEndpoint(private val rate: Int = 16_000) {
+class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
+    private val low = floor.coerceIn(LOW, FLOOR_MAX)
     private var noise = Double.MAX_VALUE
     private var voice = 0L
     private var hush = 0L
@@ -26,7 +27,7 @@ class VoiceEndpoint(private val rate: Int = 16_000) {
         val level = sqrt(sum / count)
         val ms = count * 1000L / rate
         // 둘레 소리: 더 조용해지면 바로, 시끄러워지면 천천히 따라간다. 마이크가 막 켜질 때의 빈 소리(0)는 빼고 본다.
-        val loud = level > (if (noise == Double.MAX_VALUE) LOW else (noise * OVER).coerceIn(LOW, HIGH))
+        val loud = level > (if (noise == Double.MAX_VALUE) low else (noise * OVER).coerceIn(low, HIGH))
         if (level >= 1.0) noise = if (level < noise) level else if (!loud) noise + (level - noise) * RISE else noise
         if (loud) { voice += ms; hush = 0 } else hush += ms
         if (voice >= VOICE_MS) spoken += ms
@@ -35,16 +36,18 @@ class VoiceEndpoint(private val rate: Int = 16_000) {
         return started && (hush >= QUIET_MS || spoken >= LONG_MS)
     }
 
-    private companion object {
-        const val OVER = 2.5
+    companion object {
+        /** 헛소리에 거듭 켜지면 문턱을 올리되 여기까지만: 보통 말소리는 넘는다. */
+        const val FLOOR_MAX = 450.0
         const val LOW = 180.0
-        const val RISE = 0.1
-        const val HIGH = 2_500.0
+        private const val OVER = 2.5
+        private const val RISE = 0.1
+        private const val HIGH = 2_500.0
         /** 이만큼 소리가 나야 말로 친다. */
-        const val VOICE_MS = 200L
+        private const val VOICE_MS = 200L
         /** 말한 뒤 이만큼 조용하면 끝이다. */
-        const val QUIET_MS = 1_000L
-        const val LONG_MS = 15_000L
-        const val GAP_MS = 500L
+        private const val QUIET_MS = 1_000L
+        private const val LONG_MS = 15_000L
+        private const val GAP_MS = 500L
     }
 }
