@@ -43,3 +43,17 @@ internal fun Practice(at: Int?, note: String, on: (PracticeTap) -> Unit) {
         }
     }
 }
+
+/** "오늘 뭐 했지": 오늘 시킨 일. */
+@Composable
+internal fun Today(list: List<String>, onClear: () -> Unit, onClose: () -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("오늘 시킨 일", style = MaterialTheme.typography.titleLarge)
+        if (list.isEmpty()) Text("없어요.", fontSize = 20.sp)
+        for (x in list) Text(x, fontSize = 20.sp, lineHeight = 28.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (list.isNotEmpty()) OutlinedButton(onClick = onClear, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("지우기", fontSize = 18.sp) }
+            Button(onClick = onClose, modifier = Modifier.heightIn(min = 56.dp)) { Text("닫기", fontSize = 18.sp) }
+        }
+    }
+}

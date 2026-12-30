@@ -21,6 +21,7 @@ import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
 import app.linkbridge.core.VoiceRoute
 import app.linkbridge.core.VoiceTaught
+import app.linkbridge.core.VoiceToday
 import app.linkbridge.core.VoiceStep
 import java.time.LocalDateTime
 
@@ -139,6 +140,8 @@ data class VoiceUi(
         val practice: Int? = null,
         /** 연습이 안 됐을 때 한 줄. */
         val practiceNote: String = "",
+        /** "오늘 뭐 했지"로 펼친 목록(안 펼쳤으면 null). */
+        val today: List<String>? = null,
     )
 
     enum class Mark { WAIT, DOING, OK, FAIL }
@@ -202,6 +205,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 고쳐 주면 기억하기. 없으면 배우지 않는다. */
     var taught: VoiceTaught.Book? = null
         set(b) { field = b; showTaught() }
+    /** "오늘 뭐 했지". 없으면 남기지 않는다. */
+    var today: VoiceToday.Book? = null
     /** 연습 말대로 보낸 요청의 번호. */
     private var practising: String? = null
     /** 연습 말이 여러 개라 골라야 했다: 다음의 "첫 번째"도 연습한 것으로 친다. */
@@ -381,6 +386,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         set(ui.copy(partial = "", earTrouble = false)) // 바로 바꾸면 화면에 흐린 중간 글이 남는다
         val fix = VoiceTaught.correction(alternatives.first())
         if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
+        if (VoiceToday.asks(alternatives.first())) { tellToday(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
         val mine = echo.hears(alternatives.first(), now())
@@ -452,6 +458,18 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     private fun showTaught() { set(ui.copy(mine = ui.mine.copy(taught = taught?.all().orEmpty()))) }
+
+    // ── 오늘 뭐 했지 ──
+
+    private fun tellToday(text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
+        dropOffer()
+        val l = today?.list().orEmpty()
+        val a = if (l.isEmpty()) "오늘 시킨 일이 없어요." else "오늘 시킨 일은 ${l.size}개예요."
+        batch { act(send(VoiceResult.Ignore(text))); show(a, text); set(ui.copy(mine = ui.mine.copy(today = l))); say(a) }
+    }
+
+    fun clearToday() { today?.clear(); set(ui.copy(reply = "", mine = ui.mine.copy(today = emptyList()), news = ui.news + 1)) }
+    fun closeToday() = set(ui.copy(mine = ui.mine.copy(today = null)))
 
     // ── 따라 하기 연습 ──
 
@@ -617,7 +635,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     private fun put(a: PhoneAlarm): String = when (clock?.set(a)) {
-        VoiceClock.Did.DONE -> VoiceReply.alarmSet(a, clock.now())
+        VoiceClock.Did.DONE -> { today?.add(listOf("알람 맞추기")); VoiceReply.alarmSet(a, clock.now()) }
         VoiceClock.Did.BEHIND -> { late = a; VoiceReply.ALARM_BEHIND }
         else -> VoiceReply.ALARM_NONE
     }
@@ -650,6 +668,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val fix = VoiceTaught.correction(l.first())
         if (fix.isNotEmpty()) { fixed(fix, l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (spoken) { missed = l.first(); missedAt = now() }
+        if (VoiceToday.asks(l.first())) { tellToday(l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
         var h: VoiceRoute.Heard? = null
@@ -836,6 +855,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     u = u.copy(rows = a.labels.mapIndexed { i, l -> VoiceUi.Row(l, if (i == 0) VoiceUi.Mark.DOING else VoiceUi.Mark.WAIT) }, choices = emptyList())
                     sent = a.steps
                     practiceSent(a.id, a.steps)
+                    today?.add(VoiceToday.keep(listen.last, a.steps))
                     stopLooking() // 다른 것을 시켰다: 늦게 본 답으로 누르지 않는다
                     if (a.steps.singleOrNull()?.op == VoiceOp.LOOK) looking = wanted?.let { Looking(a.id, it, now() + LOOK_MS) }
                     laptop.run(a.id, a.steps) { act(listen.sendFailed(a.id)) }
@@ -859,7 +879,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "")); missed = ""; practising = null }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "", today = null)); missed = ""; practising = null }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).

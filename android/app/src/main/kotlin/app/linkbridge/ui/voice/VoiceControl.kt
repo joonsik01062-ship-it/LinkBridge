@@ -23,6 +23,7 @@ import app.linkbridge.core.VoiceNote
 import app.linkbridge.core.VoiceOp
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.core.VoiceTaught
+import app.linkbridge.core.VoiceToday
 import app.linkbridge.link.LayoutClient
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.VoiceClient
@@ -56,6 +57,10 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 배운 말. 폰에만 둔다(이 앱은 백업하지 않는다). */
     private val taught = VoiceTaught.Book({ prefs().getString(KEY_TAUGHT, "") }, { prefs().edit().putString(KEY_TAUGHT, it).apply() })
 
+    private const val KEY_TODAY = "today"
+    /** 오늘 시킨 일. 폰에 그날만 둔다. */
+    private val today = VoiceToday.Book({ prefs().getString(KEY_TODAY, "") }, { prefs().edit().putString(KEY_TODAY, it).apply() }, { java.time.LocalDateTime.now() })
+
     /** 대화하는 머리(이지스). 켜져 있는 동안만 메모리에 있다. */
     private val talk by lazy { AegisTalk(app, main) }
 
@@ -82,6 +87,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         b.talk = brains
         b.speak(prefs().getBoolean(KEY_SPEAK, true))
         b.taught = taught
+        b.today = today
     }
 
     /** 화면이 읽는 상태. */
@@ -104,6 +110,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     fun install(a: Application) {
         app = a
         a.registerActivityLifecycleCallbacks(this)
+        today.list() // 지난 날의 것은 지운다
         BeepHush(a, main).restore()
         PhoneMouth.restore(a)
         PhoneAiModel.install(a)
@@ -139,6 +146,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
     fun said(alternatives: List<String>, spoken: Boolean = false) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives, spoken) }
+    fun clearToday() = brain.clearToday()
+    fun closeToday() = brain.closeToday()
     /** 따라 하기 연습: 시작·건너뛰기·그만. */
     fun practice(tap: PracticeTap) = brain.practice(tap)
     /** 배운 말 하나를 지운다. */

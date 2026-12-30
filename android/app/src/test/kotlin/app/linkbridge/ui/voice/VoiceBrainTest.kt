@@ -488,6 +488,15 @@ class VoiceBrainTest {
         assertTrue(pc.runs.isEmpty(), "${pc.runs}"); assertTrue("화면 확대" in ui.tips, "${ui.tips}"); assertTrue(ui.tips.size <= 2, "${ui.tips}")
         b.said(listOf("화면 확대")); assertEquals(1, pc.runs.size)
     }
+
+    @Test fun `오늘 뭐 했지는 시킨 일만 보이고 지운다`() {
+        var d = ""
+        b.today = app.linkbridge.core.VoiceToday.Book({ d }, { d = it }, { java.time.LocalDateTime.of(2026, 12, 30, 9, 0) })
+        b.turnOn(); ear.hear("소리 줄여"); reply(0, St.DONE); ear.hear("안녕이라고 써 줘"); reply(0, St.DONE)
+        val n = pc.runs.size; ear.hear("오늘 뭐 했지"); assertEquals(n, pc.runs.size)
+        assertEquals(1, ui.mine.today?.size, "${ui.mine.today}"); assertTrue("1개" in ui.reply)
+        b.clearToday(); assertEquals(emptyList<String>(), ui.mine.today); b.closeToday(); assertNull(ui.mine.today)
+    }
 }
 
 class VoiceLookFlowTest {

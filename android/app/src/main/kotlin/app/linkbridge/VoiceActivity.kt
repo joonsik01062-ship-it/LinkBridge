@@ -75,6 +75,8 @@ class VoiceActivity : ComponentActivity() {
                         onAlarm = { VoiceControl.lateAlarm() },
                         onForget = { VoiceControl.forget(it) },
                         onPractice = { VoiceControl.practice(it) },
+                        onClearToday = { VoiceControl.clearToday() },
+                        onCloseToday = { VoiceControl.closeToday() },
                     )
                 }
             }
