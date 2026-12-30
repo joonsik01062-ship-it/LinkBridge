@@ -300,12 +300,13 @@ class VoiceBrainTest {
         val asked = ArrayList<String>(); var big = true
         t.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) { asked += text; done(TalkReply("그러셨군요.")) } }
         t.onScreen = { big }; t.turnOn(); val n = t.ui.news
-        for (x in listOf("나 칭찬 받았어", "어제 영화를 봤는데 재미있었어", "유튜브")) {
+        for (x in listOf("나 칭찬 받았어", "어제 영화를 봤는데 재미있었어", "배고프다")) {
             now += 6_000; ear.hear(x)
             assertEquals(x, t.ui.heard); assertEquals(VoiceBrain.CALL_ME, t.ui.note); assertEquals("", t.ui.reply)
         }
         assertTrue(asked.isEmpty() && mouth.said.isEmpty() && pc.runs.isEmpty()); assertEquals(n, t.ui.news)
-        big = false; now += 6_000; ear.hear("나 시험 봤어"); assertEquals("유튜브", t.ui.heard)
+        big = false; now += 6_000; ear.hear("나 시험 봤어"); assertEquals("배고프다", t.ui.heard)
+        now += 6_000; ear.hear("유튜브"); assertTrue(pc.runs.isEmpty(), "이름 없는 한마디는 열지 않는다")
         ear.hear("이지스 나 칭찬 받았어"); assertEquals(listOf("나 칭찬 받았어"), asked); assertEquals("그러셨군요.", t.ui.reply)
     }
 
