@@ -87,7 +87,7 @@ object LinkFrames {
     val CMD_OUT: Set<MsgType> = setOf(MsgType.CMD_REQ)
     val CMD_IN: Set<MsgType> = setOf(MsgType.CMD_STATE)
     /** 말로 조작: 폰이 보내는 단계 목록과 노트북이 돌려주는 진행 상태. 직접 연결에서만. */
-    val VOICE_OUT: Set<MsgType> = setOf(MsgType.VOICE_RUN)
+    val VOICE_OUT: Set<MsgType> = setOf(MsgType.VOICE_RUN, MsgType.VOICE_NOTE)
     val VOICE_IN: Set<MsgType> = setOf(MsgType.VOICE_STATE, MsgType.VOICE_PIC)
     /** 작업 바통·타임캡슐·동작 녹화(제작팀 D, 규격 2.24): 폰이 보내는 명령과 노트북이 돌려주는 상태. 직접 연결에서만. */
     val CAPSULE_OUT: Set<MsgType> = setOf(MsgType.CAPSULE_CMD)

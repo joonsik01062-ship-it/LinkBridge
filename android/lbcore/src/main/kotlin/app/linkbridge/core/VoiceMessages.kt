@@ -17,7 +17,7 @@ enum class VoiceOp(
     OPEN("open", Text.NEED), URL("url", Text.NEED), SEARCH("search", Text.NEED), SEARCH_ON("search_on", Text.NEED),
     TAB_NEW("tab_new", n = 1..20), TAB_CLOSE("tab_close", n = 1..20), TAB_REOPEN("tab_reopen", n = 1..20),
     TAB_NEXT("tab_next", n = 1..20), TAB_PREV("tab_prev", n = 1..20), TAB_LAST("tab_last", n = 1..20),
-    TAB_N("tab_n", n = 1..20, nRequired = true), TAB_GO("tab_go", Text.NEED),
+    TAB_N("tab_n", n = 1..20, nRequired = true), TAB_GO("tab_go", Text.NEED), READ_SCREEN("read_screen"),
     BACK("back"), FORWARD("forward"), RELOAD("reload"), FULLSCREEN("fullscreen"), FIND("find", Text.NEED),
     WIN_GO("win_go", Text.NEED), WIN_CLOSE("win_close", Text.MAY), WIN_MIN("win_min", Text.MAY), WIN_MAX("win_max", Text.MAY),
     WIN_LEFT("win_left", Text.MAY), WIN_RIGHT("win_right", Text.MAY), WIN_NEXT("win_next", Text.MAY), DESKTOP("desktop", Text.MAY),
@@ -69,7 +69,11 @@ enum class VoiceOp(
 }
 
 /** 단계 하나. */
-data class VoiceStep(val op: VoiceOp, val s: String? = null, val n: Int? = null)
+data class VoiceStep(
+    val op: VoiceOp, val s: String? = null, val n: Int? = null,
+    /** 누르기에서 말한 화면 쪽([VoiceMessages.SPOTS]). 노트북이 [VoiceMessages.OCR_FEATURE]를 알 때만 보낸다. */
+    val at: String? = null,
+)
 
 /**
  * 말로 조작 메시지(VOICE_RUN 0x0E21 / VOICE_STATE 0x0E22)의 만들기·읽기. 직접 연결만(중계 금지), features `voice`.
@@ -77,6 +81,9 @@ data class VoiceStep(val op: VoiceOp, val s: String? = null, val n: Int? = null)
  */
 object VoiceMessages {
     const val FEATURE = "voice"
+    /** 화면 글자 읽기와 누를 쪽(`at`)을 아는 노트북. */
+    const val OCR_FEATURE = "voice_ocr"
+    val SPOTS = setOf("left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right", "center")
     const val MAX_BODY = 4096
     const val MAX_STEPS = 8
     const val MAX_TEXT = 500
@@ -121,6 +128,7 @@ object VoiceMessages {
 
     fun validStep(st: VoiceStep): Boolean {
         val s = st.s
+        if (st.at != null && (st.op != VoiceOp.CLICK || st.at !in SPOTS)) return false
         val textOk = when (st.op.s) {
             VoiceOp.Text.NONE -> s == null
             VoiceOp.Text.MAY -> s == null || goodText(s, MAX_TEXT)
@@ -151,6 +159,7 @@ object VoiceMessages {
             val m = linkedMapOf<String, Json>("op" to Json.Str(st.op.wire))
             st.s?.let { m["s"] = Json.Str(it) }
             st.n?.let { m["n"] = Json.num(it.toLong()) }
+            st.at?.let { m["at"] = Json.Str(it) }
             Json.Obj(m)
         }
         return Json.Obj(linkedMapOf("id" to Json.Str(id), "steps" to Json.Arr(arr))).toBytes().takeIf { it.size <= MAX_BODY }
@@ -181,11 +190,12 @@ object VoiceMessages {
         if (arr.size !in 1..MAX_STEPS) return null
         val steps = arr.map { j ->
             val m = j as? Json.Obj ?: return null
-            if (m.map.keys.any { it != "op" && it != "s" && it != "n" }) return null
+            if (m.map.keys.any { it != "op" && it != "s" && it != "n" && it != "at" }) return null
             val op = (m["op"] as? Json.Str)?.v?.let { VoiceOp.of(it) } ?: return null
             val s = if (m.map.containsKey("s")) ((m["s"] as? Json.Str)?.v ?: return null) else null
             val n = if (m.map.containsKey("n")) (int(m["n"]) ?: return null) else null
-            VoiceStep(op, s, n).takeIf { validStep(it) } ?: return null
+            val at = if (m.map.containsKey("at")) ((m["at"] as? Json.Str)?.v ?: return null) else null
+            VoiceStep(op, s, n, at).takeIf { validStep(it) } ?: return null
         }
         return Run(id, steps)
     }

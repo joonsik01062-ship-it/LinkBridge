@@ -266,7 +266,7 @@ object VoiceIntent {
         VoicePrice.read(raw)?.let { return it }
         pickChoice(q, ctx)?.let { return done(listOf(it), raw) }
         // "화면 글자 읽어 줘": 못 하는 일이다. 대화 머리가 화면 캡처를 짐작해 묻지 않게 여기서 말한다.
-        if (hit(READ_SCREEN, raw.filter { it.isLetterOrDigit() })) return VoiceResult.Unknown(raw, emptyList(), NO_READ)
+        if (hit(READ_SCREEN, raw.filter { it.isLetterOrDigit() })) return done(listOf(VoiceStep(VoiceOp.READ_SCREEN)), raw)
         pointed(raw, ctx)?.let { return it }
         if (VoiceMore.badColor(q)) return VoiceResult.Unknown(raw, listOf(VoiceMore.SHOW_NUMBERS), VoiceMore.NO_COLOR)
         if (ctx.numbers && VoiceMore.otherClick(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.ONE_CLICK)
@@ -1604,7 +1604,6 @@ object VoiceIntent {
         return !has("지 ?말고|말고 |지 ?마$|지 ?않", t)
     }
 
-    const val NO_READ = "화면 글자 읽기는 아직 못 해요."
     private const val SCREEN = "(?:(?:노트북|컴퓨터|모니터)(?:의)?(?:화면|모니터)?|(?:이|지금|현재)?화면)(?:에|에서|의|속|안에|속에)?"
     private const val TEXT_ON = "(?:(?:있는|보이는|나온|뜬|써(?:져)?있는|적혀(?:져)?있는)?(?:글자|글씨|글|내용|텍스트|문장)(?:들)?(?:을|를)?(?:다|전부|좀|한번)?)"
     private const val READ_SCREEN = "(?:지금|현재|이|그럼|그러면|좀)*$SCREEN(?:$TEXT_ON)?(?:을|를)?(?:다|전부|좀|한번)*(?:읽어(?:(?:서)?(?:줘|줘요|주세요|줄래|줄래요|줄수있어|줄수있니|주라|봐|봐줘|달라|달라고|달라니까|달라니깐|들려줘|알려줘))?|읽을수(?:있어|있니|있지|있겠어|있나)|(?:알려|말해)(?:줘|주세요|줄래))" +
@@ -1621,21 +1620,32 @@ object VoiceIntent {
         "$LEAD_IN${MOUSE_WORD}로 +(?=\\S+ .*(?:눌러|누르|클릭))" to "",
         "$LEAD_IN$MOUSE_WORD(?:를|을)? +(?!(?:$SIDE|여기|거기|저기|위|아래|옆)(?:으로|로|에))(.+?)(?:으로|로|에|쪽으로| 위에| 위로) ?$MOVE +(?=(?:왼쪽 )?(?:눌러|누르|클릭))" to "$1 ",
         "$LEAD_IN(?!(?:$SIDE|여기|거기|저기|위|아래|옆)(?:으로|로|에))(.+?)(?:으로|로|에| 위에| 위로) +$MOUSE_WORD(?:를|을)? ?$MOVE +(?=(?:눌러|누르|클릭))" to "$1 ",
-        "$LEAD_IN(?:(?:노트북|컴퓨터) )?(?:화면|모니터)(?:의|에서|에)? ?$SIDE(?:에서|에)?$SHOWN +(?=\\S)" to "",
-        "$LEAD_IN$SIDE(?:에서|에)$SHOWN +(?=\\S)" to "",
+        "$LEAD_IN(?:(?:노트북|컴퓨터) )?(?:화면|모니터)(?:의|에서|에)? ?($SIDE)(?:에서|에)?$SHOWN +(?=\\S)" to "",
+        "$LEAD_IN($SIDE)(?:에서|에)$SHOWN +(?=\\S)" to "",
         "$LEAD_IN(?:(?:노트북|컴퓨터) )?(?:화면|모니터)(?:에서|에) ?(?:있는|보이는|나온|뜬) +(?=\\S)" to "",
     )
 
     /**
      * "화면 왼쪽에 설정 눌러 줘", "마우스를 설정으로 옮겨서 클릭해" → 설정 누르기. 뗀 뒤가 누르기 하나일 때만 쓴다.
-     * 자리는 노트북에 보내지 않는다(같은 이름이 여럿이면 노트북이 번호로 묻는다).
+     * 말한 쪽은 `at`으로 함께 보낸다(같은 이름이 여럿이면 그쪽 것을 누른다).
      */
     private fun pointed(raw: String, ctx: VoiceContext): VoiceResult? {
         var t = raw.trim()
-        for ((p, to) in POINTING) t = t.replaceFirst(rx(p), to)
+        var at: String? = null
+        for ((p, to) in POINTING) {
+            if (to.isEmpty()) rx(p).find(t)?.groups?.let { g -> if (g.size > 1) at = g[1]?.value?.let(::spot) ?: at }
+            t = t.replaceFirst(rx(p), to)
+        }
         if (t == raw.trim()) return null
         val r = one(t, ctx) as? VoiceResult.Do ?: return null
-        return if (r.steps.singleOrNull()?.op == VoiceOp.CLICK) r.copy(heard = raw) else null
+        val click = r.steps.singleOrNull()?.takeIf { it.op == VoiceOp.CLICK } ?: return null
+        return r.copy(steps = listOf(click.copy(at = at)), heard = raw)
+    }
+
+    private fun spot(side: String): String? {
+        val x = if ("왼" in side || "좌" in side) "left" else if ("오른" in side || "우측" in side) "right" else null
+        val y = if ("위" in side || "상단" in side) "top" else if ("아래" in side || "하단" in side) "bottom" else null
+        return if (x == null && y == null) "center" else listOfNotNull(y, x).joinToString("-")
     }
 
     /** 노트북이 물어본 이름을 그대로 말하면 그 번호. */
@@ -1739,6 +1749,7 @@ object VoiceIntent {
             VoiceOp.WIN_LEFT -> who("창 왼쪽 반으로")
             VoiceOp.WIN_RIGHT -> who("창 오른쪽 반으로")
             VoiceOp.WIN_NEXT -> "다른 창으로"
+            VoiceOp.READ_SCREEN -> "화면 글 읽기"
             VoiceOp.DESKTOP -> "바탕 화면 보기"
             VoiceOp.IMPORTANT -> if (x == "off") "중요 표시 풀기" else "이 창 중요 표시"
             VoiceOp.WIN_OTHER_MON -> who("창 다른 모니터로")

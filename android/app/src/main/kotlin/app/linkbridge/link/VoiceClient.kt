@@ -33,6 +33,11 @@ object VoiceClient {
         io.execute { LinkRuntime.sendScreenFrame(device, MsgType.VOICE_RUN, body) }
     }
 
+    /** 작은 답 창에 보낼 것([app.linkbridge.core.VoiceNote]). 못 보내도 말로 조작에는 상관없다. */
+    fun note(device: String, body: ByteArray) {
+        io.execute { LinkRuntime.sendScreenFrame(device, MsgType.VOICE_NOTE, body) }
+    }
+
     /** 노트북 스위치가 켜져 있는지만 묻는다. */
     fun probe(device: String, id: String) {
         target = device

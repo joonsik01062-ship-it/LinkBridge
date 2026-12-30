@@ -46,7 +46,7 @@ class VoiceReply {
             return if (again) null else "네."
         }
         // 물어본 것은 답이 오면 그 답을 말한다.
-        if (steps.all { it.op == VoiceOp.INFO }) return null
+        if (steps.all { it.op == VoiceOp.INFO || it.op == VoiceOp.READ_SCREEN }) return null
         return sentence(steps, heard)
     }
 
@@ -152,6 +152,7 @@ class VoiceReply {
                 VoiceOp.WIN_LEFT -> win("보내", " 왼쪽으로")
                 VoiceOp.WIN_RIGHT -> win("보내", " 오른쪽으로")
                 VoiceOp.WIN_NEXT -> "다른 창으로 가"
+                VoiceOp.READ_SCREEN -> "화면 글을 읽"
                 VoiceOp.DESKTOP -> "바탕 화면으로 가"
                 VoiceOp.WIN_OTHER_MON -> win("보내", " 다른 모니터로")
                 VoiceOp.CLICK -> Josa.eul(x) + " 누르"

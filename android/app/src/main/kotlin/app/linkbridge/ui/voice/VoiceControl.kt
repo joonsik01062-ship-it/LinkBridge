@@ -19,6 +19,8 @@ import app.linkbridge.core.PhoneAiBrain
 import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.Platform
 import app.linkbridge.core.VoiceMessages
+import app.linkbridge.core.VoiceNote
+import app.linkbridge.core.VoiceOp
 import app.linkbridge.core.VoiceStep
 import app.linkbridge.core.VoiceTaught
 import app.linkbridge.link.LayoutClient
@@ -39,6 +41,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     const val REQ_MIC = 4120
     private const val NO_SERVICE = "이 폰에는 말 인식 서비스가 없어요. 'Google' 앱을 켜고 업데이트해 주세요."
     private const val NO_MIC = "마이크 허락이 필요해요"
+    private const val OLD_FOR_READING = "노트북 앱을 새 버전으로 바꿔야 화면 글을 읽을 수 있어요."
     val NOT_LINKED = VoiceProblem("노트북 연결 안 됨", "[연결] 탭에서 노트북을 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북이 연결되어 있지 않습니다.")
     private val FAR = VoiceProblem("노트북과 같은 Wi-Fi가 아니에요", "폰과 노트북을 같은 Wi-Fi에 연결해 주세요. 연결되면 바로 쓸 수 있어요.", "노트북과 같은 와이파이가 아닙니다.")
 
@@ -154,9 +157,23 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         override fun run() { val b = made ?: return; b.call(calling()); b.tick(); if (b.alive) main.postDelayed(this, 1000) }
     }
 
+    private val note = VoiceNote.Sender()
+    private val noteBeat = Runnable { tellLaptop() }
+
+    /** 노트북의 작은 답 창: '소리로 대답'을 껐을 때의 답, 그리고 듣고 있다는 신호. 직접 연결이 없으면 폰에만. */
+    private fun tellLaptop() {
+        main.removeCallbacks(noteBeat)
+        val b = made ?: return
+        if (b.on) main.postDelayed(noteBeat, VoiceNote.BEAT_MS)
+        val d = LinkRuntime.directPeer(VoiceMessages.FEATURE)?.deviceId ?: return
+        if (LinkRuntime.peerFeatures(d)?.contains(VoiceNote.FEATURE) != true) return
+        note.next(b.on, b.ui.speak, b.ui.reply, SystemClock.elapsedRealtime()).forEach { VoiceClient.note(d, it) }
+    }
+
     private fun changed() {
         val b = brain
         ui = b.ui
+        tellLaptop()
         if (b.on != wasOn) { wasOn = b.on; if (b.on) { talk.open(); PhoneAiModel.open() } else { mouth.release(); brains.close(); talk.close(); PhoneAiModel.close() }; FxRuntime.holdMic(this, b.on) } // 듣는 동안 박수 듣기가 마이크를 놓는다
         main.removeCallbacks(tick)
         if (b.alive) main.postDelayed(tick, 1000)
@@ -180,7 +197,17 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
         override fun seesIcons() = device()?.let { LinkRuntime.peerFeatures(it)?.contains(VoiceLook.FEATURE) } == true
 
-        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { val d = device(); if (d == null) main.post(failed) else VoiceClient.run(d, id, steps, failed) }
+        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) {
+            val d = device()
+            if (d == null) { main.post(failed); return }
+            // 옛 노트북 앱은 모르는 것이 섞이면 통째로 거절한다: 누를 쪽은 빼고, 화면 읽기는 까닭을 말한다.
+            val reads = LinkRuntime.peerFeatures(d)?.contains(VoiceMessages.OCR_FEATURE) == true
+            if (!reads && steps.any { it.op == VoiceOp.READ_SCREEN }) {
+                main.post { made?.state(VoiceMessages.State(id, 0, VoiceMessages.St.FAIL, OLD_FOR_READING)) }
+                return
+            }
+            VoiceClient.run(d, id, if (reads) steps else steps.map { it.copy(at = null) }, failed)
+        }
         override fun cancel(id: String) { device()?.let { VoiceClient.cancel(it, id) } }
 
         override fun windows(cb: (List<VoiceWindow>?) -> Unit) {

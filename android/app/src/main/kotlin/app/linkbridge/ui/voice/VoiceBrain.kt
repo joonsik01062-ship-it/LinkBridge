@@ -747,7 +747,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             VoiceMessages.St.DONE -> when (steps.lastOrNull()?.op) {
                 VoiceOp.INFO -> (s.msg ?: ui.rows.lastOrNull()?.msg)?.ifEmpty { null }?.let(VoiceReply::formal)
                 // 최저가는 값과 상품 이름을 끝까지 말한다.
-                VoiceOp.PRICE -> s.msg
+                // 화면 글은 적힌 그대로. 최저가처럼 말투를 바꾸지 않는다.
+                VoiceOp.PRICE, VoiceOp.READ_SCREEN -> s.msg
                 else -> null
             }
             VoiceMessages.St.CANCELLED -> null
