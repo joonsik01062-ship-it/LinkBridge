@@ -7,7 +7,7 @@ package app.linkbridge.core
 object VoiceBack {
     data class Seen(val title: String, val exe: String)
 
-    private val ASK = Regex("(?:아까|방금(?:전에?)?)(?:(?:그|저)(?:거|것)다시|(?:보던|봤던)(?:거|것|창|탭|영상|화면|페이지|데|곳)(?:을|를|으로|로)?(?:다시)?)(?:(?:보여|열어|띄워|가|돌아가)(?:줘|줘요|주세요)?)?")
+    private val ASK = Regex("(?:아까|방금(?:전에?)?)(?:(?:그|저)(?:거|것)다시|(?:그|저)(?:창|탭|영상|화면|페이지)(?:으로|로)?(?:다시)?|(?:보던|봤던)(?:거|것|창|탭|영상|화면|페이지|데|곳)(?:을|를|으로|로)?(?:다시)?)(?:(?:보여|열어|띄워|틀어|가|돌아가)(?:줘|줘요|주세요)?)?")
     private val BROWSERS = setOf("chrome.exe", "msedge.exe", "firefox.exe", "whale.exe", "brave.exe", "opera.exe")
     private val HIDDEN = Regex("[\\p{Cf}\\p{Cc}]")
     private val APP = Regex(" [-—–] (?:Google Chrome|Chrome|Microsoft Edge|Edge|Mozilla Firefox|Whale|웨일|Brave|Opera)$")

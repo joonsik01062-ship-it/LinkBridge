@@ -1422,10 +1422,28 @@ fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
 
 const SOUNDING: &str = "노트북에서 소리가 나고 있어요. 닫거나 끄려면 “이지스”를 붙여 말해 주세요.";
 
-/// 닫기·끄기인가.
+/// 누르면 창이 닫히는 단추의 이름인가.
+fn close_button(s: &str) -> bool {
+    [
+        "닫기",
+        "창닫기",
+        "탭닫기",
+        "close",
+        "x",
+        "엑스",
+        "끝내기",
+        "종료",
+    ]
+    .contains(&words::norm(s).as_str())
+}
+
+/// 닫기·끄기인가. 화면의 '닫기'·'저장 안 함'을 누르는 것도 여기에 든다.
 fn shuts(op: &Op) -> bool {
     match op {
-        Op::Hotkey(k, _) => k == "alt+f4" || k == "ctrl+w",
+        Op::Hotkey(k, _) => k == "alt+f4" || k == "ctrl+w" || k == "ctrl+win+f4",
+        Op::Click(s) | Op::ClickAt(_, s) | Op::ClickNear(_, s) => {
+            close_button(s) || words::norm(s) == words::norm("저장 안 함")
+        }
         Op::TabClose(_)
         | Op::TabCloseAll
         | Op::WinClose(_)
@@ -3096,7 +3114,7 @@ impl Ctx<'_> {
         };
         // 화면의 '닫기'·'X'를 누르는 것도 창을 닫는 길이다.
         let closes = matches!(op, Op::Click(s) | Op::ClickAt(_, s) | Op::ClickNear(_, s)
-            if ["닫기", "창닫기", "close", "x", "엑스", "끝내기", "종료"].contains(&words::norm(s).as_str()));
+            if close_button(s));
         if !(erases || closes) || lock(self.important).is_empty() {
             return Ok(());
         }

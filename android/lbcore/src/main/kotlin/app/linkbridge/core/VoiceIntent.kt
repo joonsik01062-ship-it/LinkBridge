@@ -180,6 +180,8 @@ object VoiceIntent {
             // 대상 없는 "꺼"는 노트북 끄기일 수 있다.
             if ((window || app != null) && !(x.isEmpty() && has("(?:꺼|끄고)", c))) return go(VoiceStep(VoiceOp.WIN_CLOSE, app), VoiceStep(VoiceOp.CLICK, DONT))
         }
+        // "작은 화면 최소화해": 크기를 줄여 둔 창들("작은 창 내려"와 같다).
+        if (!raw.trim().endsWith("?") && hit("(?:그|이)?작은(?:창|화면)(?:들)?(?:을|를)?(?:좀)?(?:다)?(?:최소화(?:해)?|내려)(?:줘|줘요|주세요)?", c)) return go(VoiceStep(VoiceOp.WIN_MIN, "작은"))
         if (hit("저장안함(?:버튼)?(?:을|를)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.CLICK, DONT))
         if (hit("(?:창|이창)?(?:을|를)?닫아(?:줘)?저장하고(?:나서)?", c)) return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.")
         if (hit("(?:길게|꾹|오래)(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), "길게 누르기는 아직 못 해요.")

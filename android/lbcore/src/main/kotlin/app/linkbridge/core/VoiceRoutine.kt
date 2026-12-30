@@ -5,7 +5,7 @@ package app.linkbridge.core
  * (허락한 것만 담는다: 지우기·끄기·닫기·보내기·누르기·적기는 못 담는다). 말한 그대로를 폰에만 두고 할 때마다 다시 읽는다.
  */
 object VoiceRoutine {
-    private val ASK = Regex("공부(?:시작(?:해|해줘|하자)?|하자|할게|할래|모드)?")
+    private val ASK = Regex("공부(?:시작(?:해|해줘|하자)?|해(?:줘|줘요)?|하자|할게|할래|모드(?:켜(?:줘)?)?)?")
     private val OK = setOf(
         VoiceOp.OPEN, VoiceOp.URL, VoiceOp.SEARCH, VoiceOp.SEARCH_ON, VoiceOp.TAB_NEW, VoiceOp.TAB_GO, VoiceOp.WIN_GO,
         VoiceOp.WIN_MIN, VoiceOp.WIN_MAX, VoiceOp.WIN_LEFT, VoiceOp.WIN_RIGHT, VoiceOp.DESKTOP, VoiceOp.FULLSCREEN,

@@ -540,6 +540,14 @@ class VoiceBrainTest {
         assertEquals(VoiceBrain.NO_WINDOWS, ui.reply); assertEquals(2, pc.runs.size)
     }
 
+    @Test fun `말씀하신 다른 꼴로도 공부·아까 그 창·작은 화면을 알아듣는다`() {
+        b.study = app.linkbridge.core.VoiceRoutine.Book({ "메모장 열어" }, {})
+        b.turnOn()
+        for (s in listOf("공부해", "공부 해 줘", "공부 모드 켜")) { ear.hear(s); assertEquals(VoiceOp.OPEN, pc.runs.last().second.single().op, s); assertEquals("메모장", pc.runs.last().second.single().s, s); reply(0, St.DONE) }
+        for (s in listOf("작은 화면 최소화해", "작은 화면 내려 줘", "작은 창 최소화")) { ear.hear(s); assertEquals(VoiceStep(VoiceOp.WIN_MIN, "작은"), pc.runs.last().second.single(), s); reply(0, St.DONE) }
+        for (s in listOf("아까 그 창", "아까 보던 영상 다시 틀어 줘")) { ear.hear(s); assertTrue(pc.runs.last().second.single().op in setOf(VoiceOp.WIN_GO, VoiceOp.TAB_GO), s); reply(0, St.DONE) }
+    }
+
     @Test fun `이지스를 부르지 않은 말은 노트북에 그렇게 알린다`() {
         b.turnOn(); ear.hear("탭 닫아"); reply(0, St.DONE); ear.hear("이지스 탭 닫아"); reply(0, St.DONE)
         b.said(listOf("탭 닫아")); reply(0, St.DONE) // 화면을 눌렀다

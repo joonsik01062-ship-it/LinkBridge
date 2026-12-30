@@ -3498,6 +3498,27 @@ fn an_unnamed_close_waits_for_the_name_while_sound_plays() {
 }
 
 #[test]
+fn an_unnamed_close_button_also_waits_for_the_name_while_sound_plays() {
+    let r = rig();
+    r.os.w().sound = true;
+    for step in [
+        json!({"op": "click", "s": "닫기"}),
+        json!({"op": "click", "s": "창 닫기"}),
+        json!({"op": "click", "s": "저장 안 함"}),
+        json!({"op": "hotkey", "s": "ctrl+win+f4"}),
+    ] {
+        r.os.w().now += 1_000;
+        r.svc
+            .handle("p1", &json!({"id": "a1", "steps": [step], "unnamed": true}));
+        r.idle();
+        std::thread::sleep(Duration::from_millis(20));
+        let v = std::mem::take(&mut *lock(&r.out.0));
+        assert!(last(&v).2.contains("이지스"), "{step}: {v:?}");
+    }
+    assert!(r.os.did().is_empty(), "{:?}", r.os.did());
+}
+
+#[test]
 fn magnify_uses_the_windows_magnifier_and_study_shot_has_its_folder() {
     let r = rig();
     let v = r.run(json!([{"op": "magnify", "s": "on"}]));
