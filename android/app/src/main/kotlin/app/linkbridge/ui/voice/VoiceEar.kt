@@ -187,7 +187,9 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         var cut = false
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, CUT_MS) else ms) }
         /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
-        val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) mic?.finish() }
+        val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) { status = "듣는 도구: $name 글 받음, 소리를 끊고 답을 기다려요"; mic?.finish() } }
+        /** 흘려 넣은 길: 글은 받았는데 인식기가 끝내 결과를 안 주면, 같은 말을 되풀이해 보내든 말든 받아 둔 글로 답한다. */
+        val giveUp = Runnable { if (g == gen) { stop(); if (!deliver(emptyList())) out.failed(turn, Fail.SILENCE) } }
 
         val r = runCatching {
             when (kind) {
@@ -209,7 +211,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                 val t = texts(b).firstOrNull().orEmpty()
                 if (t.isNotEmpty()) {
                     texted = true; note("글 받음"); waitFor(quiet, QUIET_MS)
-                    if (mic != null && t != partial) { main.removeCallbacks(settled); main.postDelayed(settled, SETTLE_MS) }
+                    if (usedOwn && t != partial) {
+                        main.removeCallbacks(settled); main.removeCallbacks(giveUp)
+                        main.postDelayed(settled, SETTLE_MS); main.postDelayed(giveUp, GIVE_UP_MS)
+                    }
                     partial = t
                     out.partial(turn, t)
                 }
@@ -277,6 +282,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         private const val BEEP_MS = 700L
         private const val SETTLE_MS = 1_500L
         private const val CUT_MS = 4_000L
+        /** 적힌 글이 마지막으로 바뀌고 이만큼 지나면 더 기다리지 않는다. */
+        private const val GIVE_UP_MS = 3_500L
 
         fun intent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
