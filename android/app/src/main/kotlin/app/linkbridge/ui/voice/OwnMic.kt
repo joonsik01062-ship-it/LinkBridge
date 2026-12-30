@@ -25,6 +25,8 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
     @Volatile private var cut = false
     /** [VoiceEndpoint.quick] */
     @Volatile var quick = false
+    /** [VoiceEndpoint.open] */
+    @Volatile var open = false
 
     init {
         Thread {
@@ -48,7 +50,7 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                     voice()
                     for (b in before) if (!send(out.fileDescriptor, b, b.size, { on })) return@use
                     // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
-                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on })) break; end.quick = quick; if (end.hear(buf, n)) break }
+                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on })) break; end.quick = quick; end.open = open; if (end.hear(buf, n)) break }
                 }
             }
             runCatching { rec.stop() }

@@ -230,11 +230,12 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                     texted = true; note("글 받음"); waitFor(quiet, QUIET_MS)
                     if (usedOwn && shown.add(t)) {
                         main.removeCallbacks(settled); main.removeCallbacks(giveUp)
-                        main.postDelayed(settled, SETTLE_MS); main.postDelayed(giveUp, GIVE_UP_MS)
+                        val more = if (VoiceEndpoint.dangling(t)) MORE_MS else 0L
+                        main.postDelayed(settled, SETTLE_MS + more); main.postDelayed(giveUp, GIVE_UP_MS + more)
                     }
                     if (t != partial) partialAt = SystemClock.elapsedRealtime()
                     partial = t
-                    if (usedOwn) mic?.quick = VoiceEndpoint.quickWords(t)
+                    if (usedOwn) mic?.let { it.quick = VoiceEndpoint.quickWords(t); it.open = VoiceEndpoint.dangling(t) }
                     if (cut) soon()
                     out.partial(turn, t)
                 }
@@ -303,6 +304,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         /** '띵' 한 번이 울리는 시간. */
         private const val BEEP_MS = 700L
         private const val SETTLE_MS = 1_500L
+        /** "그리고"에서 쉬면 이만큼 더 기다린다. */
+        private const val MORE_MS = 1_000L
         private const val CUT_MS = 4_000L
         /** 바로 하려면 글이 이만큼은 그대로여야 한다. */
         private const val STILL_MS = 300L

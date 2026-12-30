@@ -20,6 +20,9 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
     /** 적힌 글이 끝맺은 시킴말이다([quickWords]): 조금만 조용해도 끝낸다. */
     var quick = false
 
+    /** 적힌 글이 "그리고"로 끝났다([dangling]): 뒷말을 더 기다린다. */
+    var open = false
+
     /** 말소리가 나기 시작했다. */
     val started: Boolean get() = voice >= VOICE_MS
 
@@ -49,7 +52,7 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         if (voice >= VOICE_MS) spoken += ms
         // 말이 나기 전에 뚝 끊어지는 잡음은 모으지 않는다.
         if (!started && hush >= GAP_MS) voice = 0
-        return started && (hush >= (if (quick) QUICK_MS else QUIET_MS) || spoken >= LONG_MS)
+        return started && (hush >= (if (quick) QUICK_MS else if (open) OPEN_MS else QUIET_MS) || spoken >= LONG_MS)
     }
 
     companion object {
@@ -65,6 +68,14 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         /** 말한 뒤 이만큼 조용하면 끝이다. */
         private const val QUIET_MS = 1_000L
         private const val QUICK_MS = 300L
+        private const val OPEN_MS = 2_000L
+        private val MORE = Regex("(?:^| )(?:그리고|그다음|그다음에|그러고|그리고 ?나서|그런 ?다음|그런 ?다음에)(?= |$)")
+
+        /** "…해 줘 그리고"처럼 뒷말이 남은 채 쉬는 중인가. */
+        fun dangling(text: String): Boolean {
+            val t = text.trim().trimEnd('.', ',', '!', '~', ' ')
+            return MORE.findAll(t).any { it.range.last == t.lastIndex }
+        }
         private const val LONG_MS = 15_000L
         private const val DROP = 0.4
         private const val JUMP = 2.0
@@ -80,7 +91,8 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
          */
         fun quickWords(text: String): Boolean {
             val t = text.trim().trimEnd('.', '!', '~', ' ')
-            if (!DONE_END.containsMatchIn(t)) return false
+            // "그리고"를 붙인 말은 더 이을 수 있으니 일찍 끊지 않는다.
+            if (!DONE_END.containsMatchIn(t) || MORE.containsMatchIn(t)) return false
             val said = VoiceName.strip(t)?.rest?.ifEmpty { null } ?: t
             val r = VoiceIntent.parse(said) as? VoiceResult.Do ?: return false
             return r.steps.none { VoiceIntent.heavy(it) || it.op == VoiceOp.TYPE || it.op == VoiceOp.TRANSLATE }

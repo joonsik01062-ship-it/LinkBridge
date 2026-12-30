@@ -64,6 +64,17 @@ class VoiceEndpointTest {
         e.quick = true
         assertEquals(listOf(false, false, true), List(3) { e.hear(frame(100), 3200) })
     }
+    @Test fun `그리고에서 쉬면 2초까지 기다린다`() {
+        val e = VoiceEndpoint()
+        repeat(8) { e.hear(frame(3000), 3200) }
+        e.open = true
+        assertEquals(List(19) { false } + true, List(20) { e.hear(frame(100), 3200) })
+    }
+    @Test fun `그리고를 붙인 말은 일찍 끊지 않고 뒷말을 기다린다`() {
+        for (t in listOf("소리 줄여 줘 그리고", "아래로 내려 그다음에", "소리 줄여 줘 그리고 아래로 내려")) assertEquals(false, VoiceEndpoint.quickWords(t), t)
+        assertEquals(true, VoiceEndpoint.dangling("설정 눌러 줘 그리고"))
+        for (t in listOf("설정 눌러 줘", "설정 눌러 줘 그리고 창 내려", "그리고리 열어 줘")) assertEquals(false, VoiceEndpoint.dangling(t), t)
+    }
     @Test fun `일찍 끊는 말은 끝맺은 가벼운 시킴말만`() {
         for (t in listOf("소리 줄여 줘", "아래로 내려", "이지스 유튜브 열어 줘")) assertEquals(true, VoiceEndpoint.quickWords(t), t)
         for (t in listOf("유튜브 열어", "유튜브 열고", "창 닫아 줘", "노트북 꺼 줘", "안녕하세요 써 줘", "그거 있잖아 해 줘", "소리")) assertEquals(false, VoiceEndpoint.quickWords(t), t)
