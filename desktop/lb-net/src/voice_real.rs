@@ -206,6 +206,9 @@ impl VoiceOs for RealOs {
     fn admin_window(&self, id: u64) -> bool {
         lb_os::admin_window(id)
     }
+    fn small_windows(&self) -> Vec<(u64, bool)> {
+        lb_os::small_windows()
+    }
     fn arrange(&self, id: u64, how: Arrange) -> Acted {
         let ok = |b| if b { Acted::Done } else { Acted::Failed };
         match how {

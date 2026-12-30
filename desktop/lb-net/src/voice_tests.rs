@@ -320,6 +320,9 @@ impl VoiceOs for Fake {
         self.w().wins.retain(|x| x.id != id);
         self.log(format!("close {id}"))
     }
+    fn small_windows(&self) -> Vec<(u64, bool)> {
+        vec![(1, false), (9, true)]
+    }
     fn arrange(&self, id: u64, how: Arrange) -> Acted {
         self.log(format!("{how:?} {id}"));
         Acted::Done
@@ -1527,6 +1530,8 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         power: false,
         sleep_after: false,
         timers: Timers::new(Fake::new(), Duration::from_secs(60)),
+        important: Box::leak(Box::default()),
+        closing: None,
         pic: None,
     }
 }
@@ -3374,4 +3379,43 @@ fn closing_the_google_window_does_not_take_any_chrome_window() {
     r.os.w().tabs.clear();
     let v = r.run(json!([{"op": "win_close", "s": "구글"}]));
     assert_eq!(last(&v).0, "fail", "{}", last(&v).2);
+}
+
+#[test]
+fn an_important_window_is_asked_about_before_it_is_closed_or_the_pc_is_turned_off() {
+    let r = rig();
+    r.run(json!([{"op": "important", "s": "on"}]));
+    let out = r.run(json!([{"op": "win_close"}]));
+    assert_eq!(last(&out).0, "fail", "{out:?}");
+    assert_eq!(r.os.w().wins.len(), 1);
+    let out = r.run(json!([{"op": "shutdown"}]));
+    assert_eq!(last(&out).0, "fail", "{out:?}");
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(r.os.w().wins.len(), 1, "취소");
+    r.run(json!([{"op": "win_close"}]));
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert!(r.os.w().wins.is_empty(), "그냥 닫기");
+}
+
+#[test]
+fn unmarking_closes_without_asking() {
+    let r = rig();
+    r.run(json!([{"op": "important", "s": "on"}]));
+    r.run(json!([{"op": "important", "s": "off"}]));
+    r.run(json!([{"op": "win_close"}]));
+    assert!(r.os.w().wins.is_empty());
+}
+
+#[test]
+fn dont_save_is_not_pressed_when_the_window_closed_without_asking() {
+    let r = rig();
+    let out = r.run(json!([{"op": "win_close"}, {"op": "click", "s": "저장 안 함"}]));
+    assert_eq!(last(&out).0, "done", "{out:?}");
+}
+
+#[test]
+fn small_windows_go_down() {
+    let r = rig();
+    let out = r.run(json!([{"op": "win_min", "s": "작은 창"}]));
+    assert_eq!(last(&out).0, "done", "{out:?}");
 }

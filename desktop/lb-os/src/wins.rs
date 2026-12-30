@@ -77,7 +77,7 @@ impl Placement {
 #[cfg(windows)]
 pub use imp::{
     admin_window, close_window, focus_window, get_placement, list_windows, minimize_window,
-    monitors, place_window, set_placement, window_rect,
+    monitors, place_window, set_placement, small_windows, window_rect,
 };
 
 #[cfg(not(windows))]
@@ -91,6 +91,10 @@ pub fn monitors() -> Vec<MonitorArea> {
 #[cfg(not(windows))]
 pub fn place_window(_id: u64, _r: Rect) -> bool {
     false
+}
+#[cfg(not(windows))]
+pub fn small_windows() -> Vec<(u64, bool)> {
+    Vec::new()
 }
 #[cfg(not(windows))]
 pub fn minimize_window(_id: u64) -> bool {
@@ -484,6 +488,55 @@ mod imp {
             elevated_known,
         });
         1
+    }
+
+    const GWL_STYLE: i32 = -16;
+    const WS_MINIMIZEBOX: i32 = 0x0002_0000;
+
+    unsafe extern "system" fn on_small(h: Hwnd, lparam: isize) -> i32 {
+        // SAFETY: lparam 은 `small_windows`가 넘긴 살아 있는 Vec 의 주소다.
+        let out = &mut *(lparam as *mut Vec<(u64, bool, Rect)>);
+        if out.len() >= MAX_ENUM
+            || IsWindowVisible(h) == 0
+            || IsIconic(h) != 0
+            || IsZoomed(h) != 0
+            || cloaked(h)
+            || GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW != 0
+            || GetWindowLongW(h, GWL_STYLE) & WS_MINIMIZEBOX == 0
+        {
+            return 1;
+        }
+        // 우리 창은 본 창만(답 창·알림은 내리는 것이 아니라 닫힌다).
+        let ours = pid_of(h) == GetCurrentProcessId();
+        if ours && title_of(h) != "LinkBridge" {
+            return 1;
+        }
+        let mut wr = WRect::default();
+        if GetWindowRect(h, &mut wr) != 0 && wr.right > wr.left && wr.bottom > wr.top {
+            out.push((h as usize as u64, ours, to_rect(wr)));
+        }
+        1
+    }
+
+    /// 크기를 줄여 둔 작은 창(화면의 1/3 아래)과 우리 본 창: (번호, 우리 것인가).
+    pub fn small_windows() -> Vec<(u64, bool)> {
+        let mut all: Vec<(u64, bool, Rect)> = Vec::new();
+        // SAFETY: Vec 은 이 함수가 끝날 때까지 살아 있고, 콜백은 동기로만 불린다.
+        unsafe {
+            EnumWindows(on_small, &mut all as *mut Vec<(u64, bool, Rect)> as isize);
+        }
+        let area = |r: &Rect| i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+        let screens = monitors();
+        all.into_iter()
+            .filter(|(_, ours, r)| {
+                let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                let on = screens.iter().find(|m| {
+                    x >= m.work.left && x < m.work.right && y >= m.work.top && y < m.work.bottom
+                });
+                *ours || on.is_some_and(|m| area(r) * 3 < area(&m.work))
+            })
+            .map(|(id, ours, _)| (id, ours))
+            .collect()
     }
 
     fn new_placement() -> WinPlacement {

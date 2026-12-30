@@ -290,6 +290,10 @@ pub trait VoiceOs: Send + Sync {
     /// 저장한 폴더 이름.
     fn screenshot(&self) -> Option<String>;
     fn power_off(&self, restart: bool, delay_s: u32) -> bool;
+    /// "작은 창 내려"가 내릴 창들: (번호, 우리 앱의 창인가). 우리 창은 크기와 상관없이 넣는다.
+    fn small_windows(&self) -> Vec<(u64, bool)> {
+        Vec::new()
+    }
     fn power_abort(&self) -> bool;
     /// (남은 %, 전원선이 꽂혔나).
     fn battery(&self) -> Option<(u8, bool)>;
@@ -404,6 +408,8 @@ pub enum Op {
     /// (가로 칸, 세로 칸).
     MouseCell(u32, u32),
     Hotkey(String, u32),
+    /// 앞 창을 '중요'로 기억한다(거짓이면 푼다). 메모리에만.
+    Important(bool),
     /// 번호표 보이기(참)·지우기.
     Marks(bool),
     /// 번호표의 그 번호를 누른다.
@@ -474,7 +480,7 @@ fn bad_char(c: char) -> bool {
 }
 
 /// 글(s)을 받는 op.
-const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color price ";
+const TEXT_OPS: &str = " open url search search_on tab_go find win_go win_close win_min win_max win_left win_right win_next desktop win_other_mon click type key edit scroll zoom media vol bright info mouse caption speed slide timer translate seek scroll_lines scroll_pages settings mouse_move mouse_cell win_mon hotkey marks click_near click_color price important ";
 /// 숫자(n)를 받는 op.
 const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last tab_n click_n key scroll zoom vol bright timer seek speed_set scroll_lines scroll_pages zoom_set mouse_move win_mon hotkey mark ";
 
@@ -745,6 +751,11 @@ fn parse_step(v: &Value) -> Option<Op> {
             maybe()?,
         ),
         "hotkey" => Op::Hotkey(name()?, times()?),
+        "important" => match s? {
+            "on" => Op::Important(true),
+            "off" => Op::Important(false),
+            _ => return None,
+        },
         "marks" => Op::Marks(way("show", "hide")?),
         "mark" => Op::Mark(num(1, marks::MAX_MARKS as i64, None)?),
         "click_near" => {
@@ -808,6 +819,8 @@ struct Inner {
     stuck: Duration,
     timers: Arc<Timers>,
     note: note::Note,
+    /// '중요하다'고 한 창들. 저장하지 않는다.
+    important: Mutex<Vec<u64>>,
 }
 
 pub type Linked = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -1004,6 +1017,7 @@ impl VoiceService {
         let inner = Arc::new(Inner {
             timers: Timers::new(os.clone(), minute),
             note: note::Note::default(),
+            important: Mutex::default(),
             os,
             sink,
             enabled: AtomicBool::new(enabled),
@@ -1258,6 +1272,15 @@ enum Target {
     App(App),
     /// 번호표의 번호.
     Mark(usize),
+    /// 중요한 창을 닫을지 물은 것의 대답.
+    Close {
+        win: u64,
+        tab: bool,
+        save: bool,
+    },
+    /// 중요한 창이 있는데 끌지 물은 것의 대답.
+    Anyway(Box<Op>),
+    Never,
 }
 
 struct Choices {
@@ -1297,6 +1320,9 @@ struct Ctx<'a> {
     sleep_after: bool,
     timers: Arc<Timers>,
     /// 폰에 보낼 단추 그림.
+    important: &'a Mutex<Vec<u64>>,
+    /// 이 일에서 방금 닫으라고 한 창: 뒤의 '저장 안 함'은 이 창의 물음에만 누른다.
+    closing: Option<Win>,
     pic: Option<Value>,
 }
 
@@ -1338,6 +1364,11 @@ fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
     }
 }
 
+/// 창 이름이 아니라 '작은 창들'을 가리키는 말.
+fn small_name(s: &str) -> bool {
+    ["작은", "작은창", "작은화면"].contains(&words::norm(s).as_str())
+}
+
 fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Option<Marks>) {
     let os = &*me.os;
     if !matches!(job.steps[0], Op::ClickN(_)) {
@@ -1362,6 +1393,8 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         sleep_after: false,
         timers: me.timers.clone(),
         pic: None,
+        important: &me.important,
+        closing: None,
     };
     let mut end = ("done", String::new(), Vec::new());
     let mut at = job.steps.len() - 1;
@@ -1410,6 +1443,21 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
                     1 => Ok(String::new()),
                     n => cx.step(&Op::TabNew(n - 1)),
                 })
+            }
+            // "작은 창 내려": 작은 답 창은 치우고, 크기를 줄여 둔 창과 우리 창을 내린다.
+            (Op::WinArrange(Arrange::Min, s), _)
+                if s.as_deref().is_some_and(small_name) =>
+            {
+                let noted = me.note.text().is_some();
+                cx.check().and_then(|()| {
+                    me.note.set(None);
+                    cx.minimize_small(os.small_windows(), noted)
+                })
+            }
+            // 앞에 있는 것이 우리 창이면 그것을 내린다(창 목록에는 없다).
+            (Op::WinArrange(Arrange::Min, None), _) if os.gate() == Gate::Own => {
+                let ours = os.small_windows().into_iter().filter(|w| w.1).collect();
+                cx.check().and_then(|()| cx.minimize_small(ours, false))
             }
             // 예약을 보고 없애는 것은 화면이 잠겨 있어도 된다.
             (Op::TimerCancel | Op::Ask(Ask::Timer), _) => cx.step(op),
@@ -2124,12 +2172,18 @@ impl Ctx<'_> {
                 "새 탭을 열었어요.",
                 "새 탭을 열어 달라고 보냈어요.",
             ),
-            Op::TabClose(n) => self.tab_keys(
-                &[CTRL, b'W' as u16],
-                *n,
-                "탭을 닫았어요.",
-                "탭을 닫아 달라고 보냈어요.",
-            ),
+            Op::TabClose(n) => {
+                if !lock(self.important).is_empty() {
+                    let w = self.tab_window()?;
+                    self.keep(w.id, true)?;
+                }
+                self.tab_keys(
+                    &[CTRL, b'W' as u16],
+                    *n,
+                    "탭을 닫았어요.",
+                    "탭을 닫아 달라고 보냈어요.",
+                )
+            }
             Op::TabReopen(n) => {
                 self.browser_window()?;
                 self.tab_keys(
@@ -2186,6 +2240,7 @@ impl Ctx<'_> {
                 if !self.os.is_browser(&w.exe) {
                     return fail("브라우저가 앞에 있을 때만 탭을 모두 닫아요.");
                 }
+                self.keep(w.id, true)?;
                 self.shut(&w, "그 브라우저 창의 탭을 모두 닫았어요.")
             }
             Op::WinCloseAll => fail(
@@ -2227,8 +2282,11 @@ impl Ctx<'_> {
             }
             Op::WinClose(s) => {
                 let w = self.window(s.as_deref())?;
+                self.keep(w.id, false)?;
+                self.closing = Some(w.clone());
                 self.shut(&w, "창을 닫았어요.")
             }
+            Op::Important(on) => self.mark_important(*on),
             Op::WinArrange(how, s) => {
                 let screens = self.os.monitor_count();
                 match how {
@@ -2262,7 +2320,11 @@ impl Ctx<'_> {
                     self.os.arrange(w.id, *how),
                     did,
                     sent,
-                    "그 창을 옮기지 못했어요.",
+                    if *how == Arrange::Min {
+                        "그 창은 내릴 수 없는 창이에요. 닫기 단추로 닫아 주세요."
+                    } else {
+                        "그 창을 옮기지 못했어요."
+                    },
                 )
             }
             Op::WinNext => {
@@ -2288,6 +2350,7 @@ impl Ctx<'_> {
                     fail("바탕화면을 보여 주지 못했어요.")
                 }
             }
+            Op::Click(s) if words::norm(s) == words::norm("저장 안 함") => self.discard(s),
             Op::Click(s) => self.click(s, None),
             Op::ClickAt(at, s) => self.click(s, Some(*at)),
             Op::ReadScreen => self.read_screen(),
@@ -2410,6 +2473,7 @@ impl Ctx<'_> {
                 None => fail("화면을 찍지 못했어요."),
             },
             Op::Power { restart } => {
+                self.warn_important(op)?;
                 if !self.os.power_off(*restart, POWER_DELAY_S) {
                     return fail(if *restart {
                         "다시 시작하지 못했어요."
@@ -2462,7 +2526,12 @@ impl Ctx<'_> {
                 Some(w) => Ok(format!("앞 창은 {}이에요.", short(&w.title))),
                 None => ok(NO_FRONT),
             },
-            Op::Timer(what, n) => self.timer(*what, *n),
+            Op::Timer(what, n) => {
+                if matches!(what, Later::Shutdown | Later::Restart) {
+                    self.warn_important(op)?;
+                }
+                self.timer(*what, *n)
+            }
             Op::TimerCancel => self.timer_cancel(),
             Op::ScreenOff => {
                 if self.os.screen_off() {
@@ -2862,6 +2931,115 @@ impl Ctx<'_> {
         } else {
             fail("그 탭으로 가지 못했어요.")
         }
+    }
+
+    // ── 중요 창·작은 창 ──
+
+    fn mark_important(&mut self, on: bool) -> Done {
+        let w = self.window(None)?;
+        let mut kept = lock(self.important);
+        kept.retain(|x| *x != w.id);
+        if on {
+            kept.push(w.id);
+            return ok("이 창은 중요하다고 기억했어요. 닫기 전에 물어볼게요.");
+        }
+        ok("중요 표시를 풀었어요.")
+    }
+
+    /// 중요한 창이면 닫지 않고 묻는다.
+    fn keep(&mut self, win: u64, tab: bool) -> Result<(), Stop> {
+        if !lock(self.important).contains(&win) {
+            return Ok(());
+        }
+        let to = |save| Target::Close { win, tab, save };
+        self.ask(
+            None,
+            vec![
+                ("저장하고 닫기".into(), to(true)),
+                ("그냥 닫기".into(), to(false)),
+                ("취소".into(), Target::Never),
+            ],
+            "중요하다고 하신 창이에요. 어떻게 할까요?",
+        )
+    }
+
+    fn close_kept(&mut self, win: u64, tab: bool, save: bool) -> Done {
+        let Some(w) = self.os.windows().into_iter().find(|w| w.id == win) else {
+            return fail("그 창이 이미 없어요.");
+        };
+        self.bring(win)?;
+        self.lost = false;
+        if save {
+            self.press_keys(&w, &[CTRL, b'S' as u16], 1)?;
+            self.pause(1_000)?;
+            // 저장 창(다른 이름으로)이 뜨거나 저장 안 된 표시가 남으면 닫지 않는다.
+            let saved = self.os.front().is_some_and(|f| {
+                f.id == win
+                    && self.os.class(f.id) != more::DIALOG
+                    && !f.title.starts_with(['*', '●'])
+            });
+            if !saved {
+                return fail("저장이 끝난 것을 확인하지 못해서 닫지 않았어요. 저장 창이 떠 있으면 저장한 뒤 다시 말해 주세요.");
+            }
+        }
+        if tab {
+            self.press_keys(&w, &[CTRL, b'W' as u16], 1)?;
+            return ok("탭을 닫아 달라고 보냈어요.");
+        }
+        let r = self.shut(&w, "창을 닫았어요.")?;
+        if !self.os.windows().iter().any(|x| x.id == win) {
+            lock(self.important).retain(|x| *x != win);
+        }
+        Ok(r)
+    }
+
+    fn warn_important(&mut self, op: &Op) -> Result<(), Stop> {
+        let open = self.os.windows();
+        let mut kept = lock(self.important);
+        kept.retain(|k| open.iter().any(|w| w.id == *k));
+        let none = kept.is_empty();
+        drop(kept);
+        if none {
+            return Ok(());
+        }
+        self.ask(
+            None,
+            vec![
+                ("그냥 끄기".into(), Target::Anyway(Box::new(op.clone()))),
+                ("취소".into(), Target::Never),
+            ],
+            "중요하다고 하신 창이 열려 있어요. 그래도 끌까요?",
+        )
+    }
+
+    /// '저장 안 함'은 되돌릴 수 없다: 같은 일에서 닫은 창이 물을 때만 누른다.
+    fn discard(&mut self, s: &str) -> Done {
+        let Some(w) = self.closing.take() else {
+            return self.click(s, None);
+        };
+        if !self.os.windows().iter().any(|x| x.id == w.id) {
+            return ok("저장할지 묻지 않고 닫혔어요.");
+        }
+        let asking = self
+            .os
+            .front()
+            .is_some_and(|f| f.id == w.id || self.os.belongs(f.id, w.id));
+        if !asking {
+            return fail("저장을 묻는 창을 확인하지 못해서 누르지 않았어요.");
+        }
+        self.click(s, None)
+    }
+
+    fn minimize_small(&mut self, wins: Vec<(u64, bool)>, noted: bool) -> Done {
+        let mut n = usize::from(noted);
+        for (id, _) in wins {
+            n += usize::from(self.os.arrange(id, Arrange::Min) != Acted::Failed);
+        }
+        if n == 0 {
+            return fail("내릴 작은 창을 찾지 못했어요. 닫기 단추만 있는 창은 닫아 달라고 말해 주세요.");
+        }
+        self.target = None;
+        ok("작은 창을 내렸어요.")
     }
 
     /// 창을 보통 방법으로 닫는다(저장 안 한 것은 그 프로그램이 묻는다).
@@ -3592,6 +3770,15 @@ impl Ctx<'_> {
                 Target::ExtTab(id) => self.ext_go(id),
                 Target::App(a) => self.open_app(&a),
                 Target::Mark(n) => self.mark(n),
+                Target::Close { win, tab, save } => self.close_kept(win, tab, save),
+                Target::Anyway(op) => {
+                    // 묻고 받은 대답이다: 이 일에서는 다시 묻지 않는다.
+                    let kept = std::mem::take(&mut *lock(self.important));
+                    let r = self.step(&op);
+                    *lock(self.important) = kept;
+                    r
+                }
+                Target::Never => ok("그대로 뒀어요."),
             };
         }
         // 고를 목록이 없으면 웹 페이지의 n번째 큰 링크(검색 결과).
