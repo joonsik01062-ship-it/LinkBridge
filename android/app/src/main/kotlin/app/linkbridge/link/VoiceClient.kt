@@ -20,8 +20,8 @@ object VoiceClient {
     /** 노트북이 보낸 진행 상태를 받는 곳(하나). */
     @Volatile var onState: ((VoiceMessages.State) -> Unit)? = null
 
-    fun run(device: String, id: String, steps: List<VoiceStep>, failed: () -> Unit) {
-        val body = VoiceMessages.run(id, steps)
+    fun run(device: String, id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) {
+        val body = VoiceMessages.run(id, steps, unnamed)
         if (body == null) { main.post(failed); return }
         target = device
         io.execute { if (!LinkRuntime.sendScreenFrame(device, MsgType.VOICE_RUN, body)) main.post(failed) }

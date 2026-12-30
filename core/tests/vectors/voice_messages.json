@@ -23,6 +23,10 @@
  "max_body": 4096,
  "run_ok": [
   {
+   "name": "unnamed_close",
+   "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"tab_close\"}],\"unnamed\":true}"
+  },
+  {
    "name": "read_screen_and_side",
    "body": "{\"id\":\"a1\",\"steps\":[{\"op\":\"click\",\"s\":\"설정\",\"at\":\"top-left\"},{\"op\":\"read_screen\"}]}"
   },

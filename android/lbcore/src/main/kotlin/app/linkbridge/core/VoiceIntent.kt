@@ -42,7 +42,9 @@ data class VoiceContext(
 
 sealed class VoiceResult {
     /** 바로 실행할 단계들. [labels]는 단계마다 보여 줄 쉬운 말(같은 개수). */
-    data class Do(val steps: List<VoiceStep>, val labels: List<String>, val heard: String) : VoiceResult()
+    data class Do(val steps: List<VoiceStep>, val labels: List<String>, val heard: String,
+        /** "이지스"를 부르지 않고 한 말이다: 노트북에서 소리가 나면 닫기·끄기를 하지 않는다. */
+        val unnamed: Boolean = false) : VoiceResult()
     /** 시키는 말 같은데 못 알아들음. [suggestions]는 누르면 그대로 되는 명령(0~3개). */
     data class Unknown(val heard: String, val suggestions: List<String>, /** 알아들었지만 할 수 없는 까닭(그대로 보여 준다). */ val say: String? = null) : VoiceResult()
     /** 시키는 말이 아님(혼잣말, 영상 소리, 물음, "닫지 마"). 아무것도 안 한다. */

@@ -425,8 +425,15 @@ pub enum Op {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Req {
-    Run { id: String, steps: Vec<Op> },
-    Cancel { id: String },
+    Run {
+        id: String,
+        steps: Vec<Op>,
+        /// "이지스"를 부르지 않고 한 말이다(옛 폰은 보내지 않는다).
+        unnamed: bool,
+    },
+    Cancel {
+        id: String,
+    },
 }
 
 const CTRL: u16 = 0x11;
@@ -470,7 +477,8 @@ pub fn parse(v: &Value) -> Result<Req, String> {
         .map(parse_step)
         .collect::<Option<Vec<_>>>()
         .ok_or_else(bad)?;
-    Ok(Req::Run { id, steps })
+    let unnamed = v.get("unnamed").and_then(Value::as_bool) == Some(true);
+    Ok(Req::Run { id, steps, unnamed })
 }
 
 /// 제어 글자·보이지 않는 글자·방향 조작 글자(폰의 `VoiceMessages.badChar`와 같다).
@@ -806,6 +814,7 @@ struct Job {
     id: String,
     gen: u64,
     steps: Vec<Op>,
+    unnamed: bool,
     cancel: Arc<AtomicBool>,
 }
 
@@ -1169,7 +1178,7 @@ impl VoiceService {
                     );
                 }
             }
-            Ok(Req::Run { id, steps }) => {
+            Ok(Req::Run { id, steps, unnamed }) => {
                 let mut st = lock(&me.st);
                 if st.running.as_ref().is_some_and(|r| r.id == id) {
                     return; // 같은 요청이 다시 온 것
@@ -1198,6 +1207,7 @@ impl VoiceService {
                     id: id.clone(),
                     gen,
                     steps,
+                    unnamed,
                     cancel,
                 };
                 if lock(&self.jobs).send(job).is_err() {
@@ -1366,6 +1376,23 @@ fn opens_tab(os: &dyn VoiceOs, op: Option<&Op>) -> bool {
     }
 }
 
+const SOUNDING: &str = "노트북에서 소리가 나고 있어요. 닫거나 끄려면 “이지스”를 붙여 말해 주세요.";
+
+/// 닫기·끄기인가.
+fn shuts(op: &Op) -> bool {
+    match op {
+        Op::Hotkey(k, _) => k == "alt+f4" || k == "ctrl+w",
+        Op::TabClose(_)
+        | Op::TabCloseAll
+        | Op::WinClose(_)
+        | Op::Power { .. }
+        | Op::Sleep
+        | Op::ScreenOff => true,
+        Op::Timer(later, _) => !matches!(later, Later::Lock),
+        _ => false,
+    }
+}
+
 /// 창 이름이 아니라 '작은 창들'을 가리키는 말.
 fn small_name(s: &str) -> bool {
     ["작은", "작은창", "작은화면"].contains(&words::norm(s).as_str())
@@ -1400,6 +1427,8 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
     };
     let mut end = ("done", String::new(), Vec::new());
     let mut at = job.steps.len() - 1;
+    // 영상 속 말이 닫거나 끄지 않게. 하나라도 있으면 아무것도 하지 않는다(반만 하지 않게).
+    let muted = job.unnamed && job.steps.iter().any(shuts) && os.sound_playing();
     for (i, op) in job.steps.iter().enumerate() {
         cx.last = i == at;
         if let Some(r) = lock(&me.st).running.as_mut().filter(|r| r.gen == job.gen) {
@@ -1428,6 +1457,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         }
         let r = match (op, job.steps.get(i + 1)) {
             _ if !me.enabled.load(Ordering::SeqCst) => Err(Stop::Cancelled),
+            _ if muted => fail(SOUNDING),
             // "유튜브 열고 고양이 검색"은 첫 화면을 거치지 않고 결과 화면을 바로 연다.
             (Op::Open(s), Some(Op::Search(_)))
                 if words::site_named(s).is_some()

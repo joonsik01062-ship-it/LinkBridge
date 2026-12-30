@@ -68,7 +68,7 @@ interface VoiceLaptop {
     fun problem(): VoiceProblem?
     /** 노트북 스위치가 켜져 있는지 묻는다(답은 상태로 온다). */
     fun probe(id: String)
-    fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit)
+    fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit)
     fun cancel(id: String)
     /** 열린 창(맨 앞부터). 못 받으면 null. */
     fun windows(cb: (List<VoiceWindow>?) -> Unit)
@@ -406,10 +406,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else guess(eyes(route(alternatives, c), alternatives.first()), alternatives.first(), light).also { h = it }.result })
+            act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else guess(eyes(route(alternatives, c), alternatives.first()), alternatives.first(), light).also { h = it }.let(::named) })
             h?.let { answer(it, alternatives.first()) }
         }
     }
+
+    /** 이름을 부르지 않고 한 말인지 적는다. */
+    private fun named(h: VoiceRoute.Heard): VoiceResult = h.result.let { if (it is VoiceResult.Do && !h.called) it.copy(unnamed = true) else it }
 
     /** 못 알아들은 말에 닮은 아는 말 2개를 권한다. 하지는 않는다. */
     private fun guess(h: VoiceRoute.Heard, text: String, light: Boolean = false): VoiceRoute.Heard {
@@ -452,7 +455,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val w = taught?.find(text) ?: return false
         val plan = route(listOf(w.meant), context()).result as? VoiceResult.Do ?: return false
         dropOffer()
-        run(plan, text, send)
+        run(plan.copy(unnamed = VoiceName.strip(text) == null), text, send)
         return true
     }
 
@@ -759,7 +762,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
         var h: VoiceRoute.Heard? = null
         batch {
-            act(listen.tapped(context(), now()) { c -> guess(eyes(route(l, c), l.first()), l.first()).also { h = it }.result })
+            act(listen.tapped(context(), now()) { c -> guess(eyes(route(l, c), l.first()), l.first()).also { h = it }.let { if (spoken) named(it) else it.result } })
             h?.let { answer(it, l.first()) }
         }
     }
@@ -946,7 +949,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     if (!u.dictating) today?.add(VoiceToday.keep(listen.last, a.steps))
                     stopLooking() // 다른 것을 시켰다: 늦게 본 답으로 누르지 않는다
                     if (a.steps.singleOrNull()?.op == VoiceOp.LOOK) looking = wanted?.let { Looking(a.id, it, now() + LOOK_MS) }
-                    laptop.run(a.id, a.steps) { act(listen.sendFailed(a.id)) }
+                    laptop.run(a.id, a.steps, a.unnamed) { act(listen.sendFailed(a.id)) }
                     // 먼저 보내고 나서 대답한다. 됐다고는 말하지 않는다.
                     asked++
                     val t = if (u.dictating) null else replies.of(a.steps, listen.last, now()) // 말하면 그동안 마이크가 쉬어 받아쓸 말을 놓친다

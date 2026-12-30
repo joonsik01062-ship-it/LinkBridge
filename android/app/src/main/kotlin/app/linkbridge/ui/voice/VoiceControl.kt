@@ -206,7 +206,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
         override fun seesIcons() = device()?.let { LinkRuntime.peerFeatures(it)?.contains(VoiceLook.FEATURE) } == true
 
-        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) {
+        override fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) {
             val d = device()
             if (d == null) { main.post(failed); return }
             // 옛 노트북 앱은 모르는 것이 섞이면 통째로 거절한다: 누를 쪽은 빼고, 화면 읽기는 까닭을 말한다.
@@ -215,7 +215,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
                 main.post { made?.state(VoiceMessages.State(id, 0, VoiceMessages.St.FAIL, OLD_FOR_READING)) }
                 return
             }
-            VoiceClient.run(d, id, if (reads) steps else steps.map { it.copy(at = null) }, failed)
+            VoiceClient.run(d, id, if (reads) steps else steps.map { it.copy(at = null) }, unnamed, failed)
         }
         override fun cancel(id: String) { device()?.let { VoiceClient.cancel(it, id) } }
 

@@ -3437,3 +3437,29 @@ fn small_windows_go_down() {
     let out = r.run(json!([{"op": "win_min", "s": "작은 창"}]));
     assert_eq!(last(&out).0, "done", "{out:?}");
 }
+
+#[test]
+fn an_unnamed_close_waits_for_the_name_while_sound_plays() {
+    let r = rig();
+    r.os.w().sound = true;
+    let say = |unnamed: bool| {
+        r.os.w().now += 1_000;
+        r.svc.handle(
+            "p1",
+            &json!({"id": "a1", "steps": [{"op": "tab_close"}], "unnamed": unnamed}),
+        );
+        r.idle();
+        std::thread::sleep(Duration::from_millis(20));
+        std::mem::take(&mut *lock(&r.out.0))
+    };
+    let v = say(true);
+    let (st, _, msg) = last(&v);
+    assert_eq!(st, "fail");
+    assert!(msg.contains("이지스"), "{msg}");
+    assert!(r.os.did().is_empty(), "{:?}", r.os.did());
+    let v = say(false);
+    assert!(!last(&v).2.contains("이지스"), "{v:?}");
+    r.os.w().sound = false;
+    let v = say(true);
+    assert!(!last(&v).2.contains("이지스"), "{v:?}");
+}

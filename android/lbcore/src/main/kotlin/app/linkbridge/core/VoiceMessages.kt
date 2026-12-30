@@ -153,7 +153,7 @@ object VoiceMessages {
     }
 
     /** 실행 요청 본문. 하나라도 올바르지 않거나 4KB 를 넘으면 null(보내지 않는다). */
-    fun run(id: String, steps: List<VoiceStep>): ByteArray? {
+    fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean = false): ByteArray? {
         if (!validId(id) || steps.size !in 1..MAX_STEPS || !steps.all { validStep(it) }) return null
         val arr = steps.map { st ->
             val m = linkedMapOf<String, Json>("op" to Json.Str(st.op.wire))
@@ -162,7 +162,10 @@ object VoiceMessages {
             st.at?.let { m["at"] = Json.Str(it) }
             Json.Obj(m)
         }
-        return Json.Obj(linkedMapOf("id" to Json.Str(id), "steps" to Json.Arr(arr))).toBytes().takeIf { it.size <= MAX_BODY }
+        val body = linkedMapOf<String, Json>("id" to Json.Str(id), "steps" to Json.Arr(arr))
+        // 이름 없이 시킨 말. 새 노트북만 보고(소리가 나면 닫기·끄기를 안 한다), 옛 노트북은 모르는 겉칸을 넘긴다.
+        if (unnamed) body["unnamed"] = Json.Bool(true)
+        return Json.Obj(body).toBytes().takeIf { it.size <= MAX_BODY }
     }
 
     /** 하던 것과 예약된 끄기를 멈추는 본문. */
@@ -174,7 +177,7 @@ object VoiceMessages {
         if (validId(id)) Json.Obj(linkedMapOf("id" to Json.Str(id), "steps" to Json.Arr(emptyList()))).toBytes() else null
 
     /** 읽은 요청. [steps]가 null 이면 멈추기. */
-    data class Run(val id: String, val steps: List<VoiceStep>?)
+    data class Run(val id: String, val steps: List<VoiceStep>?, val unnamed: Boolean = false)
 
     private fun int(j: Json?): Int? = (j as? Json.Num)?.asU64()?.takeIf { it <= 2000u }?.toInt()
 
@@ -197,7 +200,7 @@ object VoiceMessages {
             val at = if (m.map.containsKey("at")) ((m["at"] as? Json.Str)?.v ?: return null) else null
             VoiceStep(op, s, n, at).takeIf { validStep(it) } ?: return null
         }
-        return Run(id, steps)
+        return Run(id, steps, (o["unnamed"] as? Json.Bool)?.v == true)
     }
 
     enum class St(val wire: String) {

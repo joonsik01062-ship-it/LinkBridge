@@ -28,11 +28,11 @@ class VoiceBrainTest {
         fun hear(vararg t: String) = out.result(turn, t.toList())
     }
     private class Laptop : VoiceLaptop {
-        var why: VoiceProblem? = null; var probes = ArrayList<String>(); val runs = ArrayList<Pair<String, List<VoiceStep>>>(); var cancels = 0; var asked = 0; var fail: () -> Unit = {}
+        val named = ArrayList<Boolean>(); var why: VoiceProblem? = null; var probes = ArrayList<String>(); val runs = ArrayList<Pair<String, List<VoiceStep>>>(); var cancels = 0; var asked = 0; var fail: () -> Unit = {}
         var open: List<VoiceWindow>? = listOf(VoiceWindow("받은 파일", "explorer.exe", true), VoiceWindow("날씨 - Chrome", "chrome.exe", false), VoiceWindow("우리반 게시판 - 엣지", "msedge.exe", false))
         override fun problem() = why
         override fun probe(id: String) { probes += id }
-        override fun run(id: String, steps: List<VoiceStep>, failed: () -> Unit) { runs += id to steps; fail = failed }
+        override fun run(id: String, steps: List<VoiceStep>, unnamed: Boolean, failed: () -> Unit) { runs += id to steps; named += !unnamed; fail = failed }
         override fun cancel(id: String) { cancels++ }
         override fun windows(cb: (List<VoiceWindow>?) -> Unit) { asked++; cb(open) }
     }
@@ -532,6 +532,12 @@ class VoiceBrainTest {
         reply(0, St.DONE)
         pc.open = null; ear.hear("방금 보던 창으로")
         assertEquals(VoiceBrain.NO_WINDOWS, ui.reply); assertEquals(2, pc.runs.size)
+    }
+
+    @Test fun `이지스를 부르지 않은 말은 노트북에 그렇게 알린다`() {
+        b.turnOn(); ear.hear("탭 닫아"); reply(0, St.DONE); ear.hear("이지스 탭 닫아"); reply(0, St.DONE)
+        b.said(listOf("탭 닫아")); reply(0, St.DONE) // 화면을 눌렀다
+        assertEquals(listOf(false, true, true), pc.named)
     }
 }
 

@@ -24,7 +24,7 @@ class VoiceListen(
         /** 지금 듣던 것과 예약한 듣기를 그만둔다. */
         object StopMic : Act()
         /** 노트북으로 보낸다(VOICE_RUN). [labels]는 단계마다 보여 줄 말. */
-        data class Run(val id: String, val steps: List<VoiceStep>, val labels: List<String>) : Act()
+        data class Run(val id: String, val steps: List<VoiceStep>, val labels: List<String>, val unnamed: Boolean = false) : Act()
         /** 하던 것과 예약된 끄기를 멈춘다(VOICE_RUN cancel). */
         data class Cancel(val id: String) : Act()
         /** 한 줄 보여 주기. [tips]는 누르면 그대로 시키는 말. */
@@ -168,7 +168,7 @@ class VoiceListen(
         VoiceStudy.searched(r.steps)?.let { searched = it; searchedAt = now }
         if (r.steps.singleOrNull() == PAUSE && VoiceStudy.pauses(r.heard)) notingUntil = now + NOTE_MS
         else if (r.steps.any { it.op == VoiceOp.MEDIA }) notingUntil = 0
-        return listOf(Act.Run(id, r.steps, r.labels), Act.Show(r.labels.joinToString(" → ")))
+        return listOf(Act.Run(id, r.steps, r.labels, r.unnamed), Act.Show(r.labels.joinToString(" → ")))
     }
 
     /** 못 들었거나 인식 오류. */

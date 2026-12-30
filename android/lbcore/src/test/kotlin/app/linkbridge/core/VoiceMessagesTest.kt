@@ -33,7 +33,7 @@ class VoiceMessagesTest {
         for ((n, b) in cases("run_ok")) {
             val r = assertNotNull(VoiceMessages.parseRun(b), n)
             // 다시 만들면 글자까지 같다.
-            val again = r.steps?.let { VoiceMessages.run(r.id, it) } ?: VoiceMessages.cancel(r.id)
+            val again = r.steps?.let { VoiceMessages.run(r.id, it, r.unnamed) } ?: VoiceMessages.cancel(r.id)
             assertEquals(String(b, Charsets.UTF_8), String(again!!, Charsets.UTF_8), n)
         }
         for ((n, b) in cases("run_bad")) assertNull(VoiceMessages.parseRun(b), n)
