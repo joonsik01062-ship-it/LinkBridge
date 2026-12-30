@@ -274,7 +274,7 @@ impl VoiceOs for Runner {
         battery() -> Option<(u8, bool)>;
         clock() -> Option<(u8, u8)>;
         network() -> Option<(String, bool)>;
-        screen_text(id: u64, page: bool) -> Result<ScreenLines, OcrFail>;
+        screen_text(id: u64, page: bool, pass: u8) -> Result<ScreenLines, OcrFail>;
         window_rect(id: u64) -> Option<(i32, i32, i32, i32)>;
         click_point(id: u64, x: i32, y: i32) -> bool;
         sound_playing() -> bool;
@@ -2006,7 +2006,7 @@ impl Drawn {
         }
         os.arrange(win.id, Arrange::Max);
         std::thread::sleep(Duration::from_secs(2));
-        if let Err(why) = os.screen_text(win.id, true) {
+        if let Err(why) = os.screen_text(win.id, true, 0) {
             skip(&format!("화면 글자를 읽을 수 없다: {why:?}"));
             shut(&os, win.id);
             return None;
@@ -2071,6 +2071,16 @@ fn accuracy(screen: &Screen) {
     );
     let read = d.me.say(json!([{"op": "read_screen"}]));
     println!("LIVE 읽기 화면 {}: {}", screen.0, read.2);
+    // 읽는 방법마다 무엇이 읽히는지(지어낸 화면이라 개인정보가 없다). 못 누른 까닭을 보려고 남긴다.
+    for pass in 0..5 {
+        let seen = d.os.screen_text(d.win.id, true, pass).map(|lines| {
+            lines
+                .iter()
+                .map(|l| l.iter().map(|w| w.0.as_str()).collect::<String>())
+                .collect::<Vec<_>>()
+        });
+        println!("LIVE 화면 {} 방법 {pass}: {seen:?}", screen.0);
+    }
     shut(&d.os, d.win.id);
     assert!(
         direct >= 9 && wrong == 0,

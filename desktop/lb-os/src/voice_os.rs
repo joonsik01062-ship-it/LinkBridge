@@ -434,7 +434,7 @@ mod stub {
         false
     }
     /// 창(`page`면 그 안의 웹 페이지)에 보이는 글자를 줄마다 읽는다.
-    pub fn screen_text(_win: u64, _page: bool) -> Result<Vec<Vec<OcrWord>>, OcrFail> {
+    pub fn screen_text(_win: u64, _page: bool, _pass: u8) -> Result<Vec<Vec<OcrWord>>, OcrFail> {
         Err(OcrFail::Failed)
     }
     /// 마우스가 그 자리에 있고 거기가 그 창일 때만 왼쪽 단추를 누른다.

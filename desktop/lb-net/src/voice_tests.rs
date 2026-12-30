@@ -54,6 +54,8 @@ struct World {
     paint: Vec<(R, [u8; 3])>,
     /// 화면에 보이는 글자(줄마다 낱말), 못 읽는 까닭, 눌린 뒤 이 글자로 바뀐다.
     text: Vec<Vec<(String, R)>>,
+    /// 둘째부터의 읽는 방법이 읽는 것(비면 첫째와 같다).
+    again: Vec<Vec<(String, R)>>,
     no_ocr: Option<OcrFail>,
     links: Vec<Item>,
     links_at: u64,
@@ -163,6 +165,7 @@ impl Fake {
             same_mark: true,
             paint: Vec::new(),
             text: Vec::new(),
+            again: Vec::new(),
             no_ocr: None,
             links: Vec::new(),
             links_at: 0,
@@ -381,13 +384,23 @@ impl VoiceOs for Fake {
         assert!(self.w().shown.is_none(), "번호표가 떠 있는데 그림을 읽었다");
         Some(rects.iter().map(|_| vec![128; size * size * 3]).collect())
     }
-    fn screen_text(&self, _win: u64, page: bool) -> Result<Vec<Vec<(String, R)>>, OcrFail> {
+    fn screen_text(
+        &self,
+        _win: u64,
+        page: bool,
+        pass: u8,
+    ) -> Result<Vec<Vec<(String, R)>>, OcrFail> {
         let w = self.w();
         assert!(w.shown.is_none(), "번호표가 떠 있는데 글자를 읽었다");
         if page {
             assert!(w.wins[0].exe == "chrome.exe");
         }
-        w.no_ocr.map_or_else(|| Ok(w.text.clone()), Err)
+        let lines = if pass > 0 && !w.again.is_empty() {
+            &w.again
+        } else {
+            &w.text
+        };
+        w.no_ocr.map_or_else(|| Ok(lines.clone()), Err)
     }
     fn window_rect(&self, _win: u64) -> Option<R> {
         Some((0, 0, 1000, 800))
@@ -3595,4 +3608,24 @@ fn saving_that_asks_for_a_name_is_not_called_saved() {
     r.os.w().wins = vec![win(9, "다른 이름으로 저장", "notepad.exe")];
     let v = r.run(json!([{"op": "edit", "s": "save"}]));
     assert_eq!(last(&v), ("fail", 0, flow::NOT_SAVED));
+}
+
+#[test]
+fn a_word_the_first_reading_missed_is_read_again() {
+    let r = rig();
+    r.os.w().items.clear();
+    // 첫 방법은 '복사'를 '목사'로 읽고 '알림'은 빠뜨린다.
+    r.os.w().text = vec![line("목사", 40, 100)];
+    r.os.w().again = vec![line("복사", 40, 100), line("알림", 40, 200)];
+    for (say, at) in [("복사", "click 59,110"), ("알림", "click 59,210")] {
+        r.os.w().log.clear();
+        let v = r.run(json!([{"op": "click", "s": say}]));
+        assert_eq!(last(&v).0, "done", "{say}: {}", last(&v).2);
+        assert!(r.os.w().log.iter().any(|l| l == at), "{:?}", r.os.w().log);
+    }
+    // 어느 방법으로도 꼭 같게 읽히지 않으면 누르지 않는다.
+    r.os.w().log.clear();
+    let v = r.run(json!([{"op": "click", "s": "검색"}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(!r.os.w().log.iter().any(|l| l.starts_with("click")));
 }

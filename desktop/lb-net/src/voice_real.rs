@@ -323,14 +323,14 @@ impl VoiceOs for RealOs {
     fn press(&self, key: u64) -> Acted {
         os::ui_press(key)
     }
-    fn screen_text(&self, id: u64, page: bool) -> Result<ScreenLines, OcrFail> {
+    fn screen_text(&self, id: u64, page: bool, pass: u8) -> Result<ScreenLines, OcrFail> {
         // 방금 지운 번호표가 화면에서 사라질 틈.
         self.sleep(80);
         let one = |w: os::OcrWord| {
             let r = (w.rect.left, w.rect.top, w.rect.right, w.rect.bottom);
             (w.text, r)
         };
-        Ok(os::screen_text(id, page)?
+        Ok(os::screen_text(id, page, pass)?
             .into_iter()
             .map(|line| line.into_iter().map(one).collect())
             .collect())

@@ -35,9 +35,48 @@ pub(crate) fn scaled(
     (dw, dh, out)
 }
 
+/// 글자 인식이 좋아하는 모양으로: 흑백, 어두운 화면이면 뒤집어 흰 바탕 검은 글씨, 옅은 글씨는 진하게.
+pub(crate) fn plain(px: &mut [u8]) {
+    let luma = |p: &[u8]| {
+        ((u32::from(p[0]) * 29 + u32::from(p[1]) * 150 + u32::from(p[2]) * 77) >> 8) as u8
+    };
+    let n = (px.len() / 4).max(1) as u64;
+    let (mut lo, mut hi, mut sum) = (255u8, 0u8, 0u64);
+    for p in px.chunks_exact(4) {
+        let v = luma(p);
+        (lo, hi, sum) = (lo.min(v), hi.max(v), sum + u64::from(v));
+    }
+    let dark = sum / n < 128;
+    let span = u32::from(hi.saturating_sub(lo)).max(1);
+    for p in px.chunks_exact_mut(4) {
+        let v = u32::from(luma(p).saturating_sub(lo)) * 255 / span;
+        let v = v.min(255) as u8;
+        let v = if dark { 255 - v } else { v };
+        p[..3].fill(v);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dark_screens_become_black_on_white() {
+        // 어두운 바탕 셋에 옅은 글씨 하나.
+        let mut px: Vec<u8> = [30u8, 30, 30, 120]
+            .iter()
+            .flat_map(|&v| [v, v, v, 255])
+            .collect();
+        plain(&mut px);
+        assert_eq!((px[0], px[12], px[15]), (255, 0, 255));
+        // 밝은 바탕은 뒤집지 않는다.
+        let mut px: Vec<u8> = [250u8, 250, 250, 100]
+            .iter()
+            .flat_map(|&v| [v, v, v, 255])
+            .collect();
+        plain(&mut px);
+        assert_eq!((px[0], px[12]), (255, 0));
+    }
 
     #[test]
     fn crops_and_doubles() {

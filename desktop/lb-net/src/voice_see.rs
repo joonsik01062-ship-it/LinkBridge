@@ -232,6 +232,15 @@ fn look_for(all: &[Phrase], say: &str) -> Vec<Hit> {
     hit
 }
 
+/// 시도할 읽는 방법의 순서. 영어 낱말은 영어 인식도 해 본다.
+fn passes(say: &str) -> &'static [u8] {
+    if say.is_ascii() {
+        &[0, 3, 1]
+    } else {
+        &[0, 1, 2]
+    }
+}
+
 /// 누르기 전에 꼭 묻는 이름인가: 지우기·보내기·결제·끄기 뜻.
 pub(super) fn risky(name: &str) -> bool {
     const OFF: [&str; 14] = [
@@ -271,8 +280,32 @@ const NO_PICTURE: &str = "화면 글자를 읽지 못했어요. 노트북 화면
 const READ_MAX: usize = 200;
 
 impl Ctx<'_> {
-    fn words_on(&self, w: &Win, page: bool) -> Result<Vec<Phrase>, OcrFail> {
-        self.os.screen_text(w.id, page).map(phrases)
+    fn words_on(&self, w: &Win, page: bool, pass: u8) -> Result<Vec<Phrase>, OcrFail> {
+        self.os.screen_text(w.id, page, pass).map(phrases)
+    }
+
+    /// 말한 글을 화면에서 찾는다. 첫 방법으로 딱 맞는 것(`good`)이 없으면 다른 방법으로 다시 읽는다
+    /// (작은 낱말은 한 번에 빠지거나 틀리게 읽힌다). 누르는 기준은 방법마다 같다.
+    fn seek(&self, w: &Win, say: &str, good: impl Fn(&Hit) -> bool) -> Result<Vec<Hit>, OcrFail> {
+        let mut unsure = Vec::new();
+        for &pass in passes(say) {
+            if self.cancelled() {
+                break;
+            }
+            let all = match self.words_on(w, false, pass) {
+                Ok(all) => all,
+                Err(e) if pass == 0 => return Err(e),
+                Err(_) => continue,
+            };
+            let hit = look_for(&all, say);
+            if hit.iter().any(&good) {
+                return Ok(hit);
+            }
+            if unsure.is_empty() {
+                unsure = hit;
+            }
+        }
+        Ok(unsure)
     }
 
     /// 고르게 할 때 그 자리들에 번호표를 띄운다(안 떠도 이름으로 고를 수 있다).
@@ -291,15 +324,16 @@ impl Ctx<'_> {
     ) -> Result<Option<String>, Stop> {
         // 번호표가 글자를 가리지 않게.
         self.os.hide_marks();
-        let all = match self.words_on(w, false) {
-            Ok(all) => all,
+        let side = at.and_then(|at| Some((at, self.os.window_rect(w.id)?)));
+        let good = |h: &Hit| h.sure >= 2 && side.is_none_or(|(at, area)| at.holds(h.rect, area));
+        let mut hit = match self.seek(w, say, good) {
+            Ok(hit) => hit,
             Err(OcrFail::Korean) if !other => return fail(&format!("{NOT_FOUND} {NO_KOREAN}")),
             Err(_) => return Ok(None),
         };
         self.on(w)?;
-        let mut hit = look_for(&all, say);
         let mut there = true;
-        if let (Some(at), Some(area)) = (at, self.os.window_rect(w.id)) {
+        if let Some((at, area)) = side {
             let side: Vec<Hit> = hit
                 .iter()
                 .filter(|h| at.holds(h.rect, area))
@@ -343,13 +377,20 @@ impl Ctx<'_> {
     /// 번호로 고른 글자를 누른다: 다시 읽어 그 자리에 그대로 있을 때만.
     pub(super) fn press_seen(&mut self, w: &Win, name: &str, want: &str, rect: R) -> Done {
         self.os.hide_marks();
-        let all = match self.words_on(w, false) {
-            Ok(all) => all,
-            Err(_) => return fail(NO_PICTURE),
-        };
-        let still = find(&all, want)
-            .into_iter()
-            .find(|h| overlaps(h.rect, rect));
+        let mut still = None;
+        for &pass in passes(name) {
+            let all = match self.words_on(w, false, pass) {
+                Ok(all) => all,
+                Err(_) if pass == 0 => return fail(NO_PICTURE),
+                Err(_) => continue,
+            };
+            still = find(&all, want)
+                .into_iter()
+                .find(|h| overlaps(h.rect, rect));
+            if still.is_some() {
+                break;
+            }
+        }
         match still {
             Some(h) => self.press_spot(w, name, h.rect),
             None => fail("화면이 바뀌어서 누르지 않았어요. 다시 말해 주세요."),
@@ -400,7 +441,7 @@ impl Ctx<'_> {
     pub(super) fn read_screen(&mut self) -> Done {
         let w = self.hands()?;
         self.os.hide_marks();
-        let all = match self.words_on(&w, self.os.is_browser(&w.exe)) {
+        let all = match self.words_on(&w, self.os.is_browser(&w.exe), 0) {
             Ok(all) => all,
             Err(OcrFail::Korean) => return fail(NO_KOREAN),
             Err(OcrFail::Failed) => return fail(NO_PICTURE),

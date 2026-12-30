@@ -207,7 +207,7 @@ pub trait VoiceOs: Send + Sync {
     /// 마지막 `tabs`·`items`·`page_links`·`mark_items`가 준 것 하나를 누른다.
     fn press(&self, key: u64) -> Acted;
     /// 창(`page`면 그 안의 웹 페이지)에 보이는 글자를 줄마다 (낱말, 화면 자리)로 읽는다. 저장하지 않는다.
-    fn screen_text(&self, _win: u64, _page: bool) -> Result<ScreenLines, OcrFail> {
+    fn screen_text(&self, _win: u64, _page: bool, _pass: u8) -> Result<ScreenLines, OcrFail> {
         Err(OcrFail::Failed)
     }
     /// 창의 자리(왼쪽·위·오른쪽·아래).
