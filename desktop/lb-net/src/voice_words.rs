@@ -886,6 +886,11 @@ pub fn pick_button<S: AsRef<str>>(query: &str, names: &[S]) -> Pick {
     }
 }
 
+/// `name`이 말한 것과 뜻이 거꾸로인가("저장" ↔ "저장 안 함").
+pub(crate) fn turned_name(say: &str, name: &str) -> bool {
+    polarity(say) != polarity(name) || turned(say, name) || turned(&norm(name), say)
+}
+
 /// 단추 이름에서 글쇠 표시("(D)"·"&")와 뒤의 "..."를 뗀다: "휴지통 비우기(B)..." → "휴지통 비우기".
 pub fn plain(name: &str) -> String {
     let t = name.split('\t').next().unwrap_or("").replace('&', "");
@@ -1151,7 +1156,7 @@ fn close(a: &str, b: &str) -> bool {
     distance(&a, &b) <= n / 4
 }
 
-fn jamo(s: &str) -> Vec<u32> {
+pub(crate) fn jamo(s: &str) -> Vec<u32> {
     let mut o = Vec::new();
     for c in s.chars() {
         let x = c as u32;
@@ -1170,7 +1175,7 @@ fn jamo(s: &str) -> Vec<u32> {
     o
 }
 
-fn distance(a: &[u32], b: &[u32]) -> usize {
+pub(crate) fn distance(a: &[u32], b: &[u32]) -> usize {
     let mut row: Vec<usize> = (0..=b.len()).collect();
     for (i, x) in a.iter().enumerate() {
         let mut diag = row[0];

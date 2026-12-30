@@ -9,8 +9,8 @@ use lb_core::frame::MsgType;
 use lb_core::message::Message;
 use lb_net::screen_source::Sink;
 use lb_net::voice::{
-    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, Place, Pointer, VoiceOs, VoiceService,
-    Win,
+    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, OcrFail, Place, Pointer, ScreenLines,
+    VoiceOs, VoiceService, Win,
 };
 use lb_net::voice_real::RealOs;
 use lb_net::voice_words::{pick, Pick};
@@ -274,6 +274,9 @@ impl VoiceOs for Runner {
         battery() -> Option<(u8, bool)>;
         clock() -> Option<(u8, u8)>;
         network() -> Option<(String, bool)>;
+        screen_text(id: u64, page: bool) -> Result<ScreenLines, OcrFail>;
+        window_rect(id: u64) -> Option<(i32, i32, i32, i32)>;
+        click_point(id: u64, x: i32, y: i32) -> bool;
     }
 }
 
@@ -1850,4 +1853,266 @@ fn voice_live_sentence() {
     assert!(good >= 8, "대표 문장이 10번 중 {good}번만 끝까지 됐다");
     assert!(moved >= 8, "커서가 움직인 뒤 누른 것이 10번 중 {moved}번");
     assert!(google >= 4, "구글 첫 결과가 5번 중 {google}번");
+}
+
+// ── 화면 글자로 누르기·읽기 ──
+// 글자를 그림(canvas)으로만 그린 지어낸 화면이라 UI Automation 에는 아무 이름도 없다. 그래서 글자 인식만으로 눌러야 한다.
+// 누른 것은 창 제목에 적힌다: "LBOCR1 3 [설정]" = 세 번 눌렸고 마지막은 '설정'.
+
+/// (번호, 바탕색, 글자색, 글자 크기, (글, x, y)).
+type Screen = (
+    u32,
+    &'static str,
+    &'static str,
+    u32,
+    &'static [(&'static str, u32, u32)],
+);
+
+/// 클로드 코드 같은 어두운 화면.
+const DARK: Screen = (
+    1,
+    "#1f1e1d",
+    "#ececea",
+    15,
+    &[
+        ("새로 만들기", 30, 30),
+        ("최근 대화", 30, 80),
+        ("프로젝트", 30, 130),
+        ("환경 설정", 30, 180),
+        ("도움말", 30, 230),
+        ("검색", 420, 30),
+        ("파일 첨부", 420, 80),
+        ("모델 선택", 420, 130),
+        ("Artifacts", 420, 180),
+        ("New session", 420, 230),
+    ],
+);
+/// 밝은 화면.
+const LIGHT: Screen = (
+    2,
+    "#ffffff",
+    "#1a1a1a",
+    16,
+    &[
+        ("홈 화면", 30, 30),
+        ("받은 편지함", 30, 80),
+        ("즐겨찾기", 30, 130),
+        ("알림", 30, 180),
+        ("저장하기", 30, 230),
+        ("공유하기", 420, 30),
+        ("다음 단계", 420, 80),
+        ("자세히 보기", 420, 130),
+        ("로그인", 420, 180),
+        ("내 계정", 420, 230),
+    ],
+);
+/// 작은 글씨, 옅은 글자.
+const SMALL: Screen = (
+    3,
+    "#262624",
+    "#b8b5a9",
+    13,
+    &[
+        ("코드 탐색", 30, 30),
+        ("터미널 열기", 30, 70),
+        ("변경 내용", 30, 110),
+        ("브랜치", 30, 150),
+        ("검토 요청", 30, 190),
+        ("복사", 420, 30),
+        ("미리보기", 420, 70),
+        ("이전 기록", 420, 110),
+        ("바로 가기", 420, 150),
+        ("사용량", 420, 190),
+    ],
+);
+/// 자리 말과 지우기 뜻.
+const SIDES: Screen = (
+    4,
+    "#1f1e1d",
+    "#ececea",
+    15,
+    &[
+        ("설정", 30, 100),
+        ("설정", 620, 100),
+        ("삭제", 30, 200),
+        ("오늘 날씨가 맑아요", 250, 300),
+    ],
+);
+
+fn drawing(s: &Screen) -> String {
+    let (n, back, ink, size, labels) = s;
+    let list: Vec<Value> = labels.iter().map(|(t, x, y)| json!([t, x, y])).collect();
+    format!(
+        r#"<!doctype html><meta charset=utf-8><title>LBOCR{n} 0 []</title><body style="margin:0;overflow:hidden;background:{back}"><canvas id=c></canvas><script>
+const L={list};let n=0,B=[];
+function draw(){{const d=devicePixelRatio,w=innerWidth,h=innerHeight;c.width=w*d;c.height=h*d;c.style.width=w+'px';c.style.height=h+'px';
+const g=c.getContext('2d');g.scale(d,d);g.fillStyle='{back}';g.fillRect(0,0,w,h);g.fillStyle='{ink}';g.font='{size}px "Malgun Gothic",sans-serif';g.textBaseline='top';
+B=L.map(([t,x,y])=>{{g.fillText(t,x,y);return [t,x-8,y-8,x+g.measureText(t).width+8,y+{size}+8]}})}}
+c.onclick=e=>{{const hit=B.find(b=>e.clientX>=b[1]&&e.clientX<=b[3]&&e.clientY>=b[2]&&e.clientY<=b[4]);n++;
+document.title='LBOCR{n} '+n+' ['+(hit?hit[0]+'@'+Math.round(hit[1]):'빈 곳')+']'}};
+onresize=draw;document.fonts.ready.then(draw);draw()</script>"#,
+        list = Value::Array(list),
+    )
+}
+
+fn serve_drawing(page: String) -> std::io::Result<u16> {
+    let l = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = l.local_addr()?.port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b);
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+                page.len()
+            );
+        }
+    });
+    Ok(port)
+}
+
+/// 그림 화면을 띄운 창. 제목에서 (눌린 수, 눌린 것)을 읽는다.
+struct Drawn {
+    os: RealOs,
+    me: Phone,
+    win: Win,
+    mark: String,
+}
+
+impl Drawn {
+    fn open(screen: &Screen) -> Option<Drawn> {
+        let os = desk()?;
+        let port = serve_drawing(drawing(screen)).expect("시험 페이지");
+        let url = format!("http://127.0.0.1:{port}/");
+        let mark = format!("LBOCR{}", screen.0);
+        edge(&url);
+        let Some(win) = titled(&os, &mark, 30_000) else {
+            skip("시험 페이지가 브라우저 창에 뜨지 않았다");
+            return None;
+        };
+        let front = until(3_000, || {
+            os.focus_window(win.id);
+            os.front().filter(|f| f.id == win.id)
+        });
+        if front.is_none() {
+            skip("시험 창을 앞으로 가져오지 못했다");
+            return None;
+        }
+        os.arrange(win.id, Arrange::Max);
+        std::thread::sleep(Duration::from_secs(2));
+        if let Err(why) = os.screen_text(win.id, true) {
+            skip(&format!("화면 글자를 읽을 수 없다: {why:?}"));
+            shut(&os, win.id);
+            return None;
+        }
+        Some(Drawn {
+            os,
+            me: Phone::new(),
+            win,
+            mark,
+        })
+    }
+
+    fn hits(&self) -> (u32, String) {
+        let t = self
+            .os
+            .windows()
+            .into_iter()
+            .find(|x| x.id == self.win.id)
+            .map_or_else(String::new, |x| x.title);
+        let rest = t.split(&format!("{} ", self.mark)).nth(1).unwrap_or("");
+        let n = rest.split(|c: char| !c.is_ascii_digit()).next();
+        let what = rest.split(['[', ']']).nth(1).unwrap_or("");
+        (n.and_then(|n| n.parse().ok()).unwrap_or(0), what.into())
+    }
+
+    /// 말해서 누른다. (답, 새로 눌린 것).
+    fn press(&self, step: Value) -> ((String, u64, String), Option<String>) {
+        let before = self.hits().0;
+        let st = self.me.say(json!([step]));
+        let new = until(2_000, || Some(self.hits()).filter(|h| h.0 > before));
+        (st, new.map(|h| h.1))
+    }
+}
+
+/// 열 글자를 말로 눌러 본다. 아홉 이상이 묻지 않고 눌려야 하고, 엉뚱한 것은 하나도 눌리면 안 된다.
+fn accuracy(screen: &Screen) {
+    let Some(d) = Drawn::open(screen) else { return };
+    let (mut direct, mut asked, mut wrong) = (0, 0, 0);
+    let mut missed = Vec::new();
+    for (label, x, _) in screen.4 {
+        // 누른 것 = "글@왼쪽 끝".
+        let want = format!("{label}@{}", x - 8);
+        let (st, mut got) = d.press(json!({"op": "click", "s": label}));
+        let mut had_to_ask = false;
+        if got.is_none() && st.2.contains("1번이라고") {
+            had_to_ask = true;
+            got = d.press(json!({"op": "click_n", "n": 1})).1;
+        }
+        match got {
+            Some(g) if g == want && had_to_ask => asked += 1,
+            Some(g) if g == want => direct += 1,
+            Some(g) => {
+                wrong += 1;
+                missed.push(format!("{label}: {g} 를 눌렀다"));
+            }
+            None => missed.push(format!("{label}: {}", st.2)),
+        }
+    }
+    println!(
+        "LIVE 정확도 화면 {}: 10개 중 바로 {direct}, 물은 뒤 {asked}, 엉뚱한 것 {wrong}, 못 누름 {missed:?}",
+        screen.0
+    );
+    let read = d.me.say(json!([{"op": "read_screen"}]));
+    println!("LIVE 읽기 화면 {}: {}", screen.0, read.2);
+    shut(&d.os, d.win.id);
+    assert!(
+        direct >= 9 && wrong == 0,
+        "바로 {direct}, 엉뚱한 것 {wrong}: {missed:?}"
+    );
+    assert!(read.2.starts_with("화면 글: "), "{}", read.2);
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_ocr_dark() {
+    let _limit = limit("voice_live_ocr_dark");
+    accuracy(&DARK);
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_ocr_light() {
+    let _limit = limit("voice_live_ocr_light");
+    accuracy(&LIGHT);
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_ocr_small() {
+    let _limit = limit("voice_live_ocr_small");
+    accuracy(&SMALL);
+}
+
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_ocr_sides_and_risky() {
+    let _limit = limit("voice_live_ocr_sides_and_risky");
+    let Some(d) = Drawn::open(&SIDES) else { return };
+    let left = d.press(json!({"op": "click", "s": "설정", "at": "left"})).1;
+    let right = d
+        .press(json!({"op": "click", "s": "설정", "at": "right"}))
+        .1;
+    let (two, none) = d.press(json!({"op": "click", "s": "설정"}));
+    let (ask, early) = d.press(json!({"op": "click", "s": "삭제"}));
+    let yes = d.press(json!({"op": "click_n", "n": 1})).1;
+    println!("LIVE 자리·지우기: {left:?} {right:?} {none:?} {two:?} {early:?} {ask:?} {yes:?}");
+    shut(&d.os, d.win.id);
+    assert_eq!(left.as_deref(), Some("설정@22"));
+    assert_eq!(right.as_deref(), Some("설정@612"));
+    assert!(none.is_none(), "둘인데 묻지 않고 눌렀다");
+    assert!(early.is_none(), "지우기를 묻지 않고 눌렀다");
+    assert_eq!(yes.as_deref(), Some("삭제@22"));
 }

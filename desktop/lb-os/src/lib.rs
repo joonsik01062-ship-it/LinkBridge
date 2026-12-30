@@ -99,10 +99,14 @@ pub mod grab {
 mod voice_info;
 #[cfg(windows)]
 mod voice_marks;
+#[cfg(windows)]
+mod voice_ocr;
 /// 말로 조작이 쓰는 운영체제 일(Windows만 동작, 그 밖에는 빈 값/`false`).
 pub mod voice_os;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod voice_paint;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod voice_scale;
 #[cfg(windows)]
 mod voice_shell;
 #[cfg(windows)]

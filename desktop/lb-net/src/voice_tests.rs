@@ -49,6 +49,9 @@ struct World {
     same_mark: bool,
     /// 네모마다 칠해진 색(없으면 흰색).
     paint: Vec<(R, [u8; 3])>,
+    /// 화면에 보이는 글자(줄마다 낱말), 못 읽는 까닭, 눌린 뒤 이 글자로 바뀐다.
+    text: Vec<Vec<(String, R)>>,
+    no_ocr: Option<OcrFail>,
     links: Vec<Item>,
     links_at: u64,
     /// (이 시각부터) 링크가 이것으로 바뀐다(늦게 끼는 광고).
@@ -153,6 +156,8 @@ impl Fake {
             shown: None,
             same_mark: true,
             paint: Vec::new(),
+            text: Vec::new(),
+            no_ocr: None,
             links: Vec::new(),
             links_at: 0,
             links_then: None,
@@ -362,6 +367,21 @@ impl VoiceOs for Fake {
     fn crops(&self, rects: &[R], size: usize) -> Option<Vec<Vec<u8>>> {
         assert!(self.w().shown.is_none(), "번호표가 떠 있는데 그림을 읽었다");
         Some(rects.iter().map(|_| vec![128; size * size * 3]).collect())
+    }
+    fn screen_text(&self, _win: u64, page: bool) -> Result<Vec<Vec<(String, R)>>, OcrFail> {
+        let w = self.w();
+        assert!(w.shown.is_none(), "번호표가 떠 있는데 글자를 읽었다");
+        if page {
+            assert!(w.wins[0].exe == "chrome.exe");
+        }
+        w.no_ocr.map_or_else(|| Ok(w.text.clone()), Err)
+    }
+    fn window_rect(&self, _win: u64) -> Option<R> {
+        Some((0, 0, 1000, 800))
+    }
+    fn click_point(&self, _win: u64, x: i32, y: i32) -> bool {
+        assert_eq!(self.w().cursor, (x, y), "커서가 닿기 전에 눌렀다");
+        self.log(format!("click {x},{y}"))
     }
     fn page_links(&self, _win: u64) -> Vec<Item> {
         let w = self.w();
@@ -795,6 +815,7 @@ fn search_uses_the_site_in_front_or_google() {
 fn says_done_only_when_the_page_was_seen() {
     let r = rig();
     r.os.w().launch_ms = None;
+    r.os.w().tabs.clear(); // 열린 네이버 탭이 있으면 새로 열지 않는다
     let v = r.run(json!([{"op": "open", "s": "네이버"}]));
     assert_eq!(v[0]["msg"], "네이버 열어 달라고 보냈어요.");
     assert_eq!(last(&v).0, "done");
@@ -1169,7 +1190,7 @@ fn youtube_fullscreen_uses_the_video_key_only_outside_text_boxes() {
 fn handler_takes_only_voice_run_and_is_direct_only() {
     let r = rig();
     let h = VoiceHandler(r.svc.clone());
-    assert_eq!(h.features(), ["voice", "voice_look"]);
+    assert_eq!(h.features(), ["voice", "voice_look", "voice_ocr"]);
     let m = Message::Other(MsgType::CmdReq, json!({}));
     assert!(!h.on_frame("p1", MsgType::CmdReq, Flags::control(), 0, &m));
     let m = Message::Other(MsgType::VoiceRun, json!({"id": "a1", "cancel": true}));
@@ -1484,6 +1505,7 @@ fn ctx<'a>(os: &'a Fake, cancel: &'a AtomicBool, choices: &'a mut Option<Choices
         os,
         cancel,
         choices,
+        fresh: false,
         marks: Box::leak(Box::default()),
         target: None,
         moved: Moved::No,
@@ -2313,7 +2335,12 @@ fn delete_buttons_in_explorer_are_recognised_by_meaning() {
     r.os.w().wins = vec![win(3, "문서", "explorer.exe")];
     let click = |n: &str| {
         r.os.w().items = vec![item(5, n, Role::Other, (0, 0, 9, 9))];
-        let a = one_step(&r, json!({"op": "click", "s": n})).0;
+        let mut v = r.run(json!([{"op": "click", "s": n}]));
+        // 지우는 뜻의 이름은 말로 누를 때 먼저 묻는다: 맞다고 한 뒤의 결과를 본다.
+        if last(&v).2 == see::ASK_RISKY {
+            v = r.run(json!([{"op": "click_n", "n": 1}]));
+        }
+        let a = last(&v).0.to_string();
         r.os.w().under = Some(under(3, "explorer.exe", "CabinetWClass", &[n]));
         let b = one_step(&r, json!({"op": "mouse", "s": "left"})).0;
         assert_eq!(a, b, "{n}");
@@ -3084,4 +3111,164 @@ fn ads_tabs_and_menus_are_not_results() {
     let v = r.run(json!([{"op": "search_on", "s": "구글\n유튜브"}, {"op": "click_n", "n": 1}]));
     assert_eq!(last(&v).0, "done", "{v:?}");
     assert_eq!(r.os.did()[1], "press 4");
+}
+
+/// 윈도우의 한국어 인식처럼 한 글자씩 나눠 준다. 띄어 쓴 곳은 글자 높이의 반만큼 띄운다.
+fn line(text: &str, mut x: i32, y: i32) -> Vec<(String, R)> {
+    let mut out = Vec::new();
+    for c in text.chars() {
+        if c == ' ' {
+            x += 10;
+            continue;
+        }
+        out.push((c.to_string(), (x, y, x + 18, y + 20)));
+        x += 20;
+    }
+    out
+}
+
+#[test]
+fn what_uia_cannot_name_is_clicked_by_the_letters_on_screen() {
+    let r = rig();
+    r.os.w().text = vec![
+        line("새로 만들기", 40, 100),
+        line("설정", 40, 200),
+        line("설정", 700, 200),
+        line("삭제", 40, 300),
+        line("저장 안 함", 40, 400),
+        line("여기에서 도움말을 볼 수 있어요", 40, 500),
+    ];
+    let v = r.run(json!([{"op": "click", "s": "새로 만들기"}]));
+    assert_eq!(r.os.did(), ["click 94,110"]);
+    assert_eq!(last(&v).0, "done");
+    // 자리 말이 있으면 그쪽.
+    r.run(json!([{"op": "click", "s": "설정", "at": "left"}]));
+    assert_eq!(r.os.did(), ["click 59,210"]);
+    r.run(json!([{"op": "click", "s": "설정", "at": "right"}]));
+    assert_eq!(r.os.did(), ["click 719,210"]);
+    // 여럿이면 번호로 묻고 번호표를 띄운다.
+    let v = r.run(json!([{"op": "click", "s": "설정"}]));
+    assert_eq!(choices(&v), ["설정", "설정"]);
+    assert_eq!(r.os.w().shown.as_ref().unwrap().len(), 2);
+    assert!(r.os.did().is_empty());
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(r.os.did(), ["click 719,210"]);
+    // 지우기 뜻은 하나뿐이어도 먼저 묻는다.
+    let v = r.run(json!([{"op": "click", "s": "삭제"}]));
+    assert_eq!(last(&v).2, see::ASK_RISKY);
+    assert!(r.os.did().is_empty());
+    r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(r.os.did(), ["click 59,310"]);
+    // 뜻이 거꾸로이거나 글 속에만 있으면 묻는다.
+    for say in ["저장", "도움말"] {
+        let v = r.run(json!([{"op": "click", "s": say}]));
+        assert_eq!(last(&v).0, "fail", "{say}");
+        assert_eq!(choices(&v).len(), 1, "{say}");
+        assert!(r.os.did().is_empty(), "{say}");
+    }
+    // 번호를 말하는 사이에 화면이 바뀌면 누르지 않는다.
+    r.run(json!([{"op": "click", "s": "설정"}]));
+    r.os.w().text = vec![line("설정", 40, 600)];
+    let v = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(last(&v).0, "fail");
+    assert!(r.os.did().is_empty());
+    // 화면에 없는 글자.
+    let v = r.run(json!([{"op": "click", "s": "로그인"}]));
+    assert_eq!(
+        last(&v),
+        ("fail", 0, "그 글자의 버튼이나 링크를 찾지 못했어요.")
+    );
+}
+
+#[test]
+fn names_come_first_and_heavy_names_are_asked() {
+    let r = rig();
+    r.os.w().items = vec![
+        item(1, "설정", Role::Other, (700, 100, 760, 120)),
+        item(2, "전원 끄기", Role::Other, (0, 0, 100, 20)),
+        Item {
+            visible: false,
+            ..item(3, "약관", Role::Link, (0, 9000, 50, 9020))
+        },
+    ];
+    r.os.w().text = vec![line("설정", 40, 100), line("설정", 700, 100)];
+    r.run(json!([{"op": "click", "s": "설정"}]));
+    assert_eq!(r.os.did(), ["press 1"]);
+    // 말한 쪽에 이름이 없으면 그쪽 글자를 누른다.
+    r.run(json!([{"op": "click", "s": "설정", "at": "left"}]));
+    assert_eq!(r.os.did(), ["click 59,110"]);
+    let v = r.run(json!([{"op": "click", "s": "전원 끄기"}]));
+    assert_eq!(last(&v).2, see::ASK_RISKY);
+    assert!(r.os.did().is_empty());
+    r.run(json!([{"op": "click_n", "n": 1}]));
+    assert_eq!(r.os.did(), ["press 2"]);
+    // 한국어 글자 인식이 없어도 이름으로 찾은 것은 그대로 누르고, 못 찾으면 까닭을 말한다.
+    r.os.w().no_ocr = Some(OcrFail::Korean);
+    r.run(json!([{"op": "click", "s": "약관"}]));
+    assert_eq!(r.os.did(), ["press 3"]);
+    let v = r.run(json!([{"op": "click", "s": "로그인"}]));
+    assert!(last(&v).2.contains("한국어 글자 인식"), "{}", last(&v).2);
+    let v = r.run(json!([{"op": "read_screen"}]));
+    assert!(last(&v).2.contains("한국어 글자 인식"));
+}
+
+#[test]
+fn reading_the_screen_is_short() {
+    let r = rig();
+    r.os.w().text = vec![line("새로 만들기", 40, 100), line("설정", 40, 200)];
+    let v = r.run(json!([{"op": "read_screen"}]));
+    assert_eq!(last(&v), ("done", 0, "화면 글: 새로 만들기, 설정"));
+    r.os.w().text = (0..40)
+        .map(|i| line("긴 글이 이어져요", 40, i * 30))
+        .collect();
+    let v = r.run(json!([{"op": "read_screen"}]));
+    assert!(last(&v).2.ends_with("더 있어요."));
+    assert!(last(&v).2.chars().count() < 260);
+    r.os.w().text = Vec::new();
+    let v = r.run(json!([{"op": "read_screen"}]));
+    assert_eq!(last(&v).2, "읽을 글자를 찾지 못했어요.");
+    assert!(step(json!({"op": "read_screen"})).is_some());
+    assert!(step(json!({"op": "read_screen", "s": "x"})).is_none());
+    assert!(step(json!({"op": "click", "s": "a", "at": "left"})).is_some());
+    for bad in [
+        json!({"op": "click", "s": "a", "at": "x"}),
+        json!({"op": "open", "s": "a", "at": "left"}),
+    ] {
+        assert!(step(bad).is_none());
+    }
+}
+
+#[test]
+fn an_open_site_tab_is_reused() {
+    let r = rig();
+    // 사용자 화면: Edge 한 창에 유튜브 영상 탭과 앞의 "Claude Code".
+    r.os.w().wins = vec![win(1, "Claude Code - Microsoft Edge", "chrome.exe")];
+    r.os.w().tabs = vec![
+        "🔥코로나 이후 신종 전염병..!🔥 꿈… - YouTube - 오디오 재생 중",
+        "Claude Code",
+    ];
+    for op in ["open", "win_go", "tab_go"] {
+        let v = r.run(json!([{"op": op, "s": "유튜브"}]));
+        assert_eq!(last(&v).0, "done", "{op} {v:?}");
+        assert_eq!(r.os.did(), ["press 100"], "{op}");
+    }
+    // 새 탭을 시킨 뒤에는 새로 연다. 제목에 낱말만 든 것은 그 사이트가 아니다.
+    r.run(json!([{"op": "tab_new"}, {"op": "open", "s": "유튜브"}]));
+    assert!(r.os.did().iter().any(|x| x.starts_with("url ")));
+    r.os.w().tabs = vec!["유튜브 - 나무위키"];
+    r.os.w().addr = "claude.ai/code".into();
+    r.run(json!([{"op": "open", "s": "유튜브"}]));
+    assert!(r.os.did().iter().any(|x| x.starts_with("url ")));
+    // 앞 탭이 이미 그 사이트면 주소로 안다.
+    r.os.w().addr = "youtube.com/watch?v=1".into();
+    let v = r.run(json!([{"op": "open", "s": "유튜브"}]));
+    assert_eq!(last(&v).2, "이미 유튜브 화면이에요.");
+    assert!(r.os.did().is_empty());
+    // 여럿이면 번호로 묻는다.
+    r.os.w().addr = String::new();
+    r.os.w().tabs = vec!["a - YouTube", "b - YouTube"];
+    let v = r.run(json!([{"op": "open", "s": "유튜브"}]));
+    assert_eq!(choices(&v), ["a - YouTube", "b - YouTube"]);
+    r.run(json!([{"op": "click_n", "n": 2}]));
+    assert_eq!(r.os.did(), ["press 101"]);
 }

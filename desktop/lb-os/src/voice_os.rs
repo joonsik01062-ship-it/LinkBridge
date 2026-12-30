@@ -31,6 +31,22 @@ pub struct UiItem {
     pub enabled: bool,
 }
 
+/// 화면 글자 인식이 읽은 낱말 하나(자리는 화면 좌표). 한글은 한 글자씩 따로 올 수 있다. 기록하지 않는다.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OcrWord {
+    pub text: String,
+    pub rect: crate::Rect,
+}
+
+/// 화면 글자를 읽지 못한 까닭.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OcrFail {
+    /// 윈도우에 한국어 글자 인식 기능(언어 팩)이 없다.
+    Korean,
+    /// 화면 그림을 못 얻었거나 인식기가 실패했다.
+    Failed,
+}
+
 /// 하라고 한 일이 어떻게 됐나.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Acted {
@@ -226,15 +242,17 @@ pub struct PageTree {
 pub use crate::voice_info::{memory, os_name, system_disk, uptime_s};
 #[cfg(windows)]
 pub use crate::voice_marks::{marks_hide, marks_show};
+#[cfg(windows)]
+pub use crate::voice_ocr::screen_text;
 pub use crate::voice_paint::Mark;
 #[cfg(windows)]
 pub use crate::voice_shell::{apps, documents_dir, launch_app, open_fixed, pictures_dir};
 #[cfg(windows)]
 pub use crate::voice_sys::{
-    brightness, chord, click_at, cursor_at, cursor_to, front_gate, front_window, grab_desktop,
-    main_screen, media_playing, media_seek, monitor_count, network, owned_by, pointer, power_abort,
-    power_off, screen_off, set_brightness, set_volume, sleep_now, volume, wheel_lines, wheel_on,
-    window_class,
+    brightness, chord, click_at, click_point, cursor_at, cursor_to, front_gate, front_window,
+    grab_desktop, main_screen, media_playing, media_seek, monitor_count, network, owned_by,
+    pointer, power_abort, power_off, screen_off, set_brightness, set_volume, sleep_now, volume,
+    wheel_lines, wheel_on, window_class,
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
@@ -407,6 +425,14 @@ mod stub {
     }
     /// 마우스가 아직 그 자리 그 창 위에 있을 때만 `times`번 누른다(`l`·`r`·`m`).
     pub fn click_at(_button: char, _times: u8, _at: &Pointer) -> bool {
+        false
+    }
+    /// 창(`page`면 그 안의 웹 페이지)에 보이는 글자를 줄마다 읽는다.
+    pub fn screen_text(_win: u64, _page: bool) -> Result<Vec<Vec<OcrWord>>, OcrFail> {
+        Err(OcrFail::Failed)
+    }
+    /// 마우스가 그 자리에 있고 거기가 그 창일 때만 왼쪽 단추를 누른다.
+    pub fn click_point(_win: u64, _x: i32, _y: i32) -> bool {
         false
     }
     pub fn ui_place() -> UiPlace {

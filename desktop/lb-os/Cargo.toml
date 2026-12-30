@@ -26,6 +26,12 @@ windows = { version = "0.58", features = [
     # 말로 조작(voice_*.rs): 시작 메뉴·소리 크기·밝기·재생·전원·네트워크 이름.
     "Foundation",
     "Media_Control",
+    # 화면 글자 읽기(voice_ocr.rs): 윈도우에 들어 있는 글자 인식. 인터넷을 쓰지 않는다.
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Networking_NetworkListManager",

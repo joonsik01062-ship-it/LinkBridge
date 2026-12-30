@@ -9,13 +9,14 @@ use crate::voice_words::{self as words, Pick, Site};
 use lb_core::frame::{Flags, MsgType};
 use lb_core::message::Message;
 pub use lb_os::voice_os::{
-    Acted, AppEntry as App, FrontGate as Gate, PageNode, PageTree, Pointer, UiFocus as Focus,
-    UiPlace as Place, UiRole as Role,
+    Acted, AppEntry as App, FrontGate as Gate, OcrFail, PageNode, PageTree, Pointer,
+    UiFocus as Focus, UiPlace as Place, UiRole as Role,
 };
 use marks::Marks;
 pub use marks::{Color, Side};
 pub use more::Ask;
 pub use price::lowest;
+use see::Spot;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,6 +29,10 @@ mod marks;
 mod more;
 #[path = "voice_price.rs"]
 mod price;
+#[path = "voice_see.rs"]
+mod see;
+#[path = "voice_site.rs"]
+mod site;
 #[path = "voice_timer.rs"]
 mod timer;
 use timer::Timers;
@@ -36,6 +41,8 @@ pub use timer::{Later, Notice, TimerView};
 pub const FEATURE: &str = "voice";
 /// 단추 그림을 보낼 수 있다(`look`).
 const LOOK_FEATURE: &str = "voice_look";
+/// 화면 글자로 누르고 읽는다(`read_screen`, `click`의 `at`).
+const OCR_FEATURE: &str = "voice_ocr";
 const MAX_BODY: usize = 4096;
 const MAX_STEPS: usize = 8;
 const MAX_TEXT: usize = 500;
@@ -86,6 +93,9 @@ pub struct Win {
     pub exe: String,
     pub minimized: bool,
 }
+
+/// 화면에서 읽은 글: 줄마다 (낱말, 왼쪽·위·오른쪽·아래).
+pub type ScreenLines = Vec<Vec<(String, (i32, i32, i32, i32))>>;
 
 /// 화면에 보이는 누를 것 하나.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +198,18 @@ pub trait VoiceOs: Send + Sync {
     }
     /// 마지막 `tabs`·`items`·`page_links`·`mark_items`가 준 것 하나를 누른다.
     fn press(&self, key: u64) -> Acted;
+    /// 창(`page`면 그 안의 웹 페이지)에 보이는 글자를 줄마다 (낱말, 화면 자리)로 읽는다. 저장하지 않는다.
+    fn screen_text(&self, _win: u64, _page: bool) -> Result<ScreenLines, OcrFail> {
+        Err(OcrFail::Failed)
+    }
+    /// 창의 자리(왼쪽·위·오른쪽·아래).
+    fn window_rect(&self, _win: u64) -> Option<(i32, i32, i32, i32)> {
+        None
+    }
+    /// 마우스가 그 자리에 있고 거기가 그 창일 때만 누른다.
+    fn click_point(&self, _win: u64, _x: i32, _y: i32) -> bool {
+        false
+    }
     /// 마지막 목록의 하나가 화면에서 있는 자리(한가운데). 화면 밖이면 보이게 넘긴 뒤의 자리.
     fn spot(&self, _key: u64) -> Option<(i32, i32)> {
         None
@@ -317,6 +339,10 @@ pub enum Op {
     WinNext,
     Desktop,
     Click(String),
+    /// (말한 자리, 글자).
+    ClickAt(Spot, String),
+    /// 맨 앞 창의 글을 읽어 준다.
+    ReadScreen,
     ClickN(u32),
     Type(String),
     /// (키, 되풀이).
@@ -438,10 +464,18 @@ const NUM_OPS: &str = " tab_new tab_close tab_reopen tab_next tab_prev tab_last 
 /// 폰(`VoiceMessages.kt`)과 같은 규칙: 모르는 칸, 그 op가 쓰지 않는 글·숫자도 거절한다.
 fn parse_step(v: &Value) -> Option<Op> {
     let o = v.as_object()?;
-    if o.keys().any(|k| !matches!(k.as_str(), "op" | "s" | "n")) {
+    if o.keys()
+        .any(|k| !matches!(k.as_str(), "op" | "s" | "n" | "at"))
+    {
         return None;
     }
     let op = o.get("op")?.as_str()?;
+    // 말한 자리는 `click`에만.
+    let at = match o.get("at") {
+        None => None,
+        Some(x) if op == "click" => Some(Spot::named(x.as_str()?)?),
+        Some(_) => return None,
+    };
     let s = match o.get("s") {
         None => None,
         Some(x) => {
@@ -554,7 +588,11 @@ fn parse_step(v: &Value) -> Option<Op> {
         "win_other_mon" => Op::WinArrange(Arrange::OtherMonitor, maybe()?),
         "win_next" => maybe().map(|_| Op::WinNext)?,
         "desktop" => maybe().map(|_| Op::Desktop)?,
-        "click" => Op::Click(text()?),
+        "click" => match at {
+            None => Op::Click(text()?),
+            Some(at) => Op::ClickAt(at, text()?),
+        },
+        "read_screen" => Op::ReadScreen,
         "click_n" => Op::ClickN(num(1, 20, None)?),
         "type" => {
             // 앞뒤 빈칸도 말한 글이니 그대로 둔다. 줄바꿈은 받지 않는다(엔터는 key로 따로 온다).
@@ -1122,7 +1160,9 @@ impl FrameHandler for VoiceHandler {
     fn features(&self) -> Vec<String> {
         // 스위치가 꺼져 있어도 알려, 폰이 "노트북 앱에서 켜세요"라고 말할 수 있게 한다.
         if self.0.supported() {
-            vec![FEATURE.to_string(), LOOK_FEATURE.to_string()]
+            [FEATURE, LOOK_FEATURE, OCR_FEATURE]
+                .map(String::from)
+                .to_vec()
         } else {
             Vec::new()
         }
@@ -1153,6 +1193,8 @@ fn ok(msg: &str) -> Done {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Item(u64, String),
+    /// 화면 글자로 찾은 곳: (보인 글, 견줄 모양, 자리).
+    Seen(String, String, (i32, i32, i32, i32)),
     Window(u64),
     Tab(u64, u64),
     ExtTab(i64),
@@ -1192,6 +1234,8 @@ struct Ctx<'a> {
     /// 연 창이 앞에 오는 것을 확인하지 못했다: 엉뚱한 창에 누르거나 적지 않는다.
     lost: bool,
     last: bool,
+    /// 바로 앞에서 새 탭·새 창을 시켰다.
+    fresh: bool,
     power: bool,
     sleep_after: bool,
     timers: Arc<Timers>,
@@ -1256,6 +1300,7 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
         video_next: false,
         lost: false,
         last: false,
+        fresh: false,
         power: false,
         sleep_after: false,
         timers: me.timers.clone(),
@@ -1280,6 +1325,8 @@ fn run_job(me: &Inner, job: &Job, choices: &mut Option<Choices>, marks: &mut Opt
                     | Op::TabNew(1)
             );
         }
+        // 새 탭·새 창을 열라고 한 뒤의 '열기'는 정말 새로 연다.
+        cx.fresh = i > 0 && matches!(job.steps[i - 1], Op::TabNew(_) | Op::WinNew(_));
         // 화면을 바꿀 일을 하기 전에 번호표를 치운다("3번 눌러"의 번호는 `click_n`이 받을 수도 있어 기억은 둔다).
         if !marks::leaves_marks(op) {
             os.hide_marks();
@@ -1396,7 +1443,10 @@ fn what(op: &Op) -> String {
         Op::Open(_) | Op::Url(_) => "열기".into(),
         Op::Search(_) | Op::SearchOn(..) => "검색".into(),
         Op::ClickN(n) => format!("{n}번째 누르기"),
-        Op::Click(_) | Op::ClickNear(..) | Op::ClickColor(_) | Op::Mark(_) => "누르기".into(),
+        Op::Click(_) | Op::ClickAt(..) | Op::ClickNear(..) | Op::ClickColor(_) | Op::Mark(_) => {
+            "누르기".into()
+        }
+        Op::ReadScreen => "화면 읽기".into(),
         Op::Type(_) => "글 적기".into(),
         Op::Fullscreen => "전체 화면".into(),
         _ => "이어 하기".into(),
@@ -2083,7 +2133,19 @@ impl Ctx<'_> {
                 ok("이 화면에서 찾아 달라고 보냈어요.")
             }
             Op::WinGo(s) => {
-                let w = self.window_named(s)?;
+                let w = match self.window_named(s) {
+                    Ok(w) => w,
+                    // 창 제목에는 앞 탭만 보인다: 사이트 이름이면 뒤에 있는 탭도 본다.
+                    Err(Stop::Fail(m, c)) if c.is_empty() => {
+                        let site = words::site_named(s).or_else(|| words::more_site(s));
+                        let went = match site {
+                            Some(site) => self.open_tab_of(site, self.last)?,
+                            None => None,
+                        };
+                        return went.ok_or(Stop::Fail(m, c));
+                    }
+                    Err(e) => return Err(e),
+                };
                 self.bring(w.id)?;
                 self.lost = false;
                 self.site = None;
@@ -2152,7 +2214,9 @@ impl Ctx<'_> {
                     fail("바탕화면을 보여 주지 못했어요.")
                 }
             }
-            Op::Click(s) => self.click(s),
+            Op::Click(s) => self.click(s, None),
+            Op::ClickAt(at, s) => self.click(s, Some(*at)),
+            Op::ReadScreen => self.read_screen(),
             Op::ClickN(n) => self.click_n(*n as usize),
             Op::Type(s) => {
                 let w = self.hands()?;
@@ -2366,7 +2430,7 @@ impl Ctx<'_> {
     fn open(&mut self, s: &str) -> Done {
         self.site = None;
         if let Some(site) = words::site_named(s) {
-            return self.open_site(site);
+            return self.go_to_site(site);
         }
         if let Some(p) = words::place_named(s) {
             return self.start(
@@ -2383,7 +2447,7 @@ impl Ctx<'_> {
             );
         }
         if let Some(site) = site_to_open(self.os, s) {
-            return self.open_site(site);
+            return self.go_to_site(site);
         }
         let apps = self.os.apps();
         let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
@@ -2417,6 +2481,16 @@ impl Ctx<'_> {
             Some(site) => self.open_site(site),
             None => fail("그 이름의 사이트나 프로그램을 찾지 못했어요."),
         }
+    }
+
+    /// 열려 있는 탭이 있으면 그리로, 없으면 새로 연다.
+    fn go_to_site(&mut self, site: &'static Site) -> Done {
+        if !self.fresh && self.here.is_none() {
+            if let Some(msg) = self.open_tab_of(site, self.last)? {
+                return Ok(msg);
+            }
+        }
+        self.open_site(site)
     }
 
     fn open_site(&mut self, site: &'static Site) -> Done {
@@ -2675,7 +2749,14 @@ impl Ctx<'_> {
                 self.ask(None, list, MANY)
             }
             Pick::None if wins.is_empty() => fail("열린 브라우저가 없어요."),
-            Pick::None => fail("그 이름의 탭을 찾지 못했어요."),
+            Pick::None => {
+                let site = words::site_named(s).or_else(|| words::more_site(s));
+                let went = match site {
+                    Some(site) => self.open_tab_of(site, true)?,
+                    None => None,
+                };
+                went.map_or_else(|| fail("그 이름의 탭을 찾지 못했어요."), Ok)
+            }
         }
     }
 
@@ -3170,8 +3251,16 @@ impl Ctx<'_> {
 
     /// 마우스 커서를 누를 자리로 눈에 보이게 옮긴다(자리를 모르면 그대로 둔다).
     fn glide(&self, key: u64) -> Result<(), Stop> {
+        match self.os.spot(key) {
+            Some(to) => self.glide_to(to),
+            None => Ok(()),
+        }
+    }
+
+    fn glide_to(&self, to: (i32, i32)) -> Result<(), Stop> {
         let os = self.os;
-        let (Some(to), Some(from)) = (os.spot(key), os.cursor_at()) else {
+        let Some(from) = os.cursor_at() else {
+            os.cursor_to(to.0, to.1);
             return Ok(());
         };
         let begin = os.now_ms();
@@ -3225,7 +3314,7 @@ impl Ctx<'_> {
             .collect()
     }
 
-    fn click(&mut self, s: &str) -> Done {
+    fn click(&mut self, s: &str, at: Option<Spot>) -> Done {
         let w = self.hands()?;
         let os = self.os;
         let mut faded = false;
@@ -3257,20 +3346,56 @@ impl Ctx<'_> {
                     !loading || settled(&mut seen_before, names, os.now_ms())
                 })
         })?;
-        match found.as_deref() {
+        // 말한 자리가 있으면 그쪽 것만.
+        let area = at.and_then(|at| Some((at, os.window_rect(w.id)?)));
+        let found = found.map(|mut hit| {
+            let mut aside = false;
+            if let Some((at, area)) = area {
+                if hit.iter().any(|i| at.holds(i.rect, area)) {
+                    hit.retain(|i| at.holds(i.rect, area));
+                } else {
+                    aside = true;
+                }
+            }
+            (hit, aside)
+        });
+        // 눈에 보이는 것을 이름으로 못 찾았으면 화면 글자에서 찾는다.
+        // 브라우저의 도구 모음에서 비슷한 이름만 걸린 것은 페이지에 보이는 꼭 같은 글자에 양보한다.
+        let browser = os.is_browser(&w.exe);
+        let toolbar =
+            |i: &Item| browser && words::norm(&i.name) != words::norm(s) && !os.in_page(i.key);
+        let shown = found
+            .as_ref()
+            .is_some_and(|(hit, aside)| !aside && hit.iter().any(|i| i.visible && !toolbar(i)));
+        if !shown && !(found.is_none() && faded) {
+            if let Some(msg) = self.click_seen(&w, s, at, found.is_some())? {
+                return Ok(msg);
+            }
+        }
+        match found.as_ref().map(|(hit, aside)| (hit.as_slice(), *aside)) {
             None if faded => fail("그 버튼은 지금 흐리게 되어 있어서 누를 수 없어요."),
             None => fail("그 글자의 버튼이나 링크를 찾지 못했어요."),
-            Some([one]) => self.press_item(&w, one.key, &one.name),
-            Some(many) => {
+            Some(([one], false)) if !see::risky(&one.name) => {
+                self.press_item(&w, one.key, &one.name)
+            }
+            Some((many, _)) => {
+                // 어차피 못 누르는 것은 묻지 않고 까닭을 말한다.
+                if let [one] = many {
+                    let dialog = self.os.class(w.id) == more::DIALOG;
+                    self.may_name(w.id, &w.exe, dialog, &one.name)?;
+                }
+                let msg = match many {
+                    [one] if see::risky(&one.name) => see::ASK_RISKY,
+                    [_] => "말한 쪽에는 없어요. 다른 쪽에 있는 것이 맞으면 1번이라고 말해 주세요.",
+                    _ => "비슷한 것이 여럿이에요. 몇 번째인지 말해 주세요.",
+                };
+                let rects: Vec<R> = many.iter().map(|i| i.rect).take(MAX_CHOICES).collect();
                 let list = many
                     .iter()
                     .map(|i| (i.name.clone(), Target::Item(i.key, i.name.clone())))
                     .collect();
-                self.ask(
-                    Some(w.id),
-                    list,
-                    "비슷한 것이 여럿이에요. 몇 번째인지 말해 주세요.",
-                )
+                self.number(&w, &rects);
+                self.ask(Some(w.id), list, msg)
             }
         }
     }
@@ -3322,6 +3447,13 @@ impl Ctx<'_> {
                         return fail("앞 창이 바뀌어서 누르지 않았어요. 다시 말해 주세요.");
                     }
                     self.press_item(&w, key, &name)
+                }
+                Target::Seen(name, key, rect) => {
+                    let w = self.hands()?;
+                    if Some(w.id) != c.front {
+                        return fail("앞 창이 바뀌어서 누르지 않았어요. 다시 말해 주세요.");
+                    }
+                    self.press_seen(&w, &name, &key, rect)
                 }
                 Target::Window(id) => {
                     self.bring(id)?;

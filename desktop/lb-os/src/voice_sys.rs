@@ -333,6 +333,20 @@ pub fn click_at(button: char, times: u8, at: &Pointer) -> bool {
     (0..times).all(|_| crate::mouse_button(b, true) & crate::mouse_button(b, false))
 }
 
+/// 마우스가 그 자리에 있고 거기가 `win` 창일 때만 왼쪽 단추를 누른다(화면 글자 인식으로 찾은 곳).
+pub fn click_point(win: u64, x: i32, y: i32) -> bool {
+    if cursor() != Some(((x, y), win)) {
+        return false;
+    }
+    // SAFETY: 값 하나를 읽는다.
+    let b = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        'r'
+    } else {
+        'l'
+    };
+    crate::mouse_button(b, true) & crate::mouse_button(b, false)
+}
+
 /// 화면 전체 한 장(너비, 높이, BGRA).
 pub fn grab_desktop() -> Option<(u32, u32, Vec<u8>)> {
     let r: Rect = crate::desktop_bounds()?;

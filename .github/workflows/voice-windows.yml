@@ -1,3 +1,4 @@
+# 2026-12-30 화면 글자 인식: 글자를 그림으로만 그린 지어낸 화면 셋에서 열 글자씩 말로 눌러 정확도를 잰다(voice_live_ocr_*).
 # 2026-12-29 전달 전 마지막 확인: 지금 코드로 한 번 더 돌린다.
 # 2026-12-29 링크를 보내기 전 마지막 검사에서 고친 커밋으로 한 번 더 돌린다.
 # 2026-12-29 최저가 찾기: 지어낸 가게 화면의 글을 읽어 가장 싼 값을 고르는 시험(voice_live_price). 중고 줄과 줄 이름도 본다(글 조각까지 받게 고침, 나무를 적는다).
@@ -16,7 +17,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -30,16 +31,29 @@ jobs:
         run: |
           New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
           New-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name HideFirstRunExperience -Value 1 -PropertyType DWord -Force | Out-Null
+      # 러너에는 한국어 글자 인식이 없다. 사용자의 한국어 윈도우처럼 설치한다(실패하면 글자 시험은 '건너뜀').
+      - name: 한국어 글자 인식 설치
+        shell: pwsh
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          foreach ($c in 'Language.Basic~~~ko-KR~0.0.1.0', 'Language.OCR~~~ko-KR~0.0.1.0', 'Language.Fonts.Kore~~~und-KORE~0.0.1.0') {
+            try { Add-WindowsCapability -Online -Name $c | Out-Null; "$c 설치" } catch { "::warning::$c 설치 실패: $_" }
+          }
       - name: 말로 조작 시험 만들기
         run: cd desktop && cargo test -p lb-net --test voice_live --no-run
       # 파이프로 넘기면 시험이 띄운 창이 남았을 때 끝나지 않는다. 파일에 적고 다음 단계에서 보인다.
       - name: 말로 조작
         timeout-minutes: 12
-        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 --skip voice_live_sentence > "$RUNNER_TEMP/voice.txt" 2>&1
+        run: cd desktop && cargo test -p lb-net --test voice_live -- --ignored --nocapture --test-threads=1 --skip voice_live_sentence --skip voice_live_ocr > "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 대표 문장 10번
         if: always()
         timeout-minutes: 11
         run: cd desktop && cargo test -p lb-net --test voice_live voice_live_sentence -- --ignored --nocapture --test-threads=1 >> "$RUNNER_TEMP/voice.txt" 2>&1
+      - name: 화면 글자 누르기·읽기
+        if: always()
+        timeout-minutes: 8
+        run: cd desktop && cargo test -p lb-net --test voice_live voice_live_ocr -- --ignored --nocapture --test-threads=1 >> "$RUNNER_TEMP/voice.txt" 2>&1
       - name: 결과
         if: always()
         run: |

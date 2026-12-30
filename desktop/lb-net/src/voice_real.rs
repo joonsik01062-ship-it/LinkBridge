@@ -2,7 +2,8 @@
 use crate::snap::encode_png;
 use crate::tab_bridge::TabBridge;
 use crate::voice::{
-    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, PageTree, Place, Pointer, VoiceOs, Win,
+    Acted, App, Arrange, Focus, Gate, Item, Media, Mouse, OcrFail, PageTree, Place, Pointer,
+    ScreenLines, VoiceOs, Win,
 };
 use lb_os::voice_os as os;
 use lb_os::Rect;
@@ -318,6 +319,24 @@ impl VoiceOs for RealOs {
     }
     fn press(&self, key: u64) -> Acted {
         os::ui_press(key)
+    }
+    fn screen_text(&self, id: u64, page: bool) -> Result<ScreenLines, OcrFail> {
+        // 방금 지운 번호표가 화면에서 사라질 틈.
+        self.sleep(80);
+        let one = |w: os::OcrWord| {
+            let r = (w.rect.left, w.rect.top, w.rect.right, w.rect.bottom);
+            (w.text, r)
+        };
+        Ok(os::screen_text(id, page)?
+            .into_iter()
+            .map(|line| line.into_iter().map(one).collect())
+            .collect())
+    }
+    fn window_rect(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
+        lb_os::window_rect(id).map(|r| (r.left, r.top, r.right, r.bottom))
+    }
+    fn click_point(&self, id: u64, x: i32, y: i32) -> bool {
+        os::click_point(id, x, y)
     }
     fn spot(&self, key: u64) -> Option<(i32, i32)> {
         os::ui_spot(key)
