@@ -146,6 +146,18 @@
             </intent-filter>
         </service>
 
+        <!-- 빠른 설정 타일 [말로 조작]. 잠금 화면에서는 켜지지 않는다. -->
+        <service
+            android:name=".link.VoiceTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_sc_voice"
+            android:label="@string/tile_voice"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- 접근성 서비스: 손잡이를 당길 때 브라우저 주소창 글만 읽는다(사용자가 설정에서 직접 켠다). -->
         <service
             android:name=".link.UrlReaderService"

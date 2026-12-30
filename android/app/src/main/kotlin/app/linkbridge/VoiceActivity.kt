@@ -87,6 +87,12 @@ class VoiceActivity : ComponentActivity() {
     private var start = false
     override fun onResume() { super.onResume(); if (start) { start = false; VoiceControl.turnOn(this) } }
 
+    /** 이미 열려 있는데 타일 등으로 다시 열었다: 꺼져 있으면 다시 켠다. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!intent.getBooleanExtra(EXTRA_STAY_OFF, false)) start = true
+    }
+
     /** 이 화면이 보이는 동안에는 넘긴 말과 부르는 법을 화면에 보인다. */
     override fun onStart() { super.onStart(); VoiceBrain.screenUp = true }
     override fun onStop() { VoiceBrain.screenUp = false; super.onStop() }
