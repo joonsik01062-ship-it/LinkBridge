@@ -24,6 +24,8 @@ internal object VoiceSense {
     fun read(raw: String, first: VoiceResult, ctx: VoiceContext): VoiceResult? {
         if (first is VoiceResult.Cancel || first is VoiceResult.StopListening) return null
         if (first is VoiceResult.Do && !odd(raw, first)) return null
+        // "이어서"는 잇는 말로 빠지기 쉬운데 여기서는 단추 이름이다.
+        if ((first as? VoiceResult.Do)?.steps?.singleOrNull() == VoiceStep(VoiceOp.CLICK, "이어서 보기")) return null
         val text = raw.replace(Regex("[\"'“”‘’…~!,]+|[.](?=\\s|$)"), " ").replace(Regex("\\s+"), " ").trim()
         val w = text.split(" ")
         if (text.isEmpty() || w.size > MAX || w.any { it.length > 30 }) return null

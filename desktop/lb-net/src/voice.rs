@@ -1280,6 +1280,8 @@ enum Target {
     },
     /// 중요한 창이 있는데 끌지 물은 것의 대답.
     Anyway(Box<Op>),
+    /// 중요한 창의 글을 지우는 일: 물었던 창이 그대로 앞에 있을 때만 한다.
+    Erase(u64, Box<Op>),
     Never,
 }
 
@@ -2142,6 +2144,7 @@ impl Ctx<'_> {
     }
 
     fn step(&mut self, op: &Op) -> Done {
+        self.keep_text(op)?;
         match op {
             Op::Open(s) => self.open(s),
             Op::Url(u) => {
@@ -2993,6 +2996,40 @@ impl Ctx<'_> {
         Ok(r)
     }
 
+    /// 중요한 창에서는 글을 지우는 키·버튼도 먼저 묻는다(묻는 쪽이 안전).
+    fn keep_text(&mut self, op: &Op) -> Result<(), Stop> {
+        let erases = match op {
+            Op::Key(vk, _) => *vk == DELETE || *vk == 0x08,
+            Op::Edit(keys, _) => keys.last() == Some(&u16::from(b'X')),
+            Op::Hotkey(k, _) => {
+                let k = k.to_lowercase();
+                k.ends_with("delete") || k.ends_with("backspace") || k.ends_with("ctrl+x")
+            }
+            Op::Click(s) | Op::ClickAt(_, s) | Op::ClickNear(_, s) => {
+                let s = s.to_lowercase();
+                ["삭제", "지우", "비우", "잘라", "delete"]
+                    .iter()
+                    .any(|w| s.contains(w))
+            }
+            _ => false,
+        };
+        if !erases || lock(self.important).is_empty() {
+            return Ok(());
+        }
+        let w = self.hands()?;
+        if !lock(self.important).contains(&w.id) {
+            return Ok(());
+        }
+        self.ask(
+            None,
+            vec![
+                ("그냥 지우기".into(), Target::Erase(w.id, Box::new(op.clone()))),
+                ("취소".into(), Target::Never),
+            ],
+            "중요하다고 하신 창이에요. 그래도 지울까요?",
+        )
+    }
+
     fn warn_important(&mut self, op: &Op) -> Result<(), Stop> {
         let open = self.os.windows();
         let mut kept = lock(self.important);
@@ -3773,6 +3810,15 @@ impl Ctx<'_> {
                 Target::Close { win, tab, save } => self.close_kept(win, tab, save),
                 Target::Anyway(op) => {
                     // 묻고 받은 대답이다: 이 일에서는 다시 묻지 않는다.
+                    let kept = std::mem::take(&mut *lock(self.important));
+                    let r = self.step(&op);
+                    *lock(self.important) = kept;
+                    r
+                }
+                Target::Erase(win, op) => {
+                    if self.hands()?.id != win {
+                        return fail("앞 창이 바뀌어서 지우지 않았어요. 다시 말해 주세요.");
+                    }
                     let kept = std::mem::take(&mut *lock(self.important));
                     let r = self.step(&op);
                     *lock(self.important) = kept;

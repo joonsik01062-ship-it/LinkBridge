@@ -9,6 +9,19 @@ class VoiceHuntTest {
     private fun show(t: String, ctx: VoiceContext = VoiceContext()) = (run(t, ctx) as? VoiceResult.Do)?.steps?.joinToString(" + ") { listOfNotNull(it.op.name, it.s?.replace('\n', '/')).joinToString(":") }
     private fun table(vararg rows: Pair<String, String?>) = assertEquals(rows.joinToString("\n") { "${it.first} => ${it.second}" }, rows.joinToString("\n") { "${it.first} => ${show(it.first)}" })
 
+    @Test fun mouseEndsCellsAndDoubleClick() {
+        table(
+            "마우스 맨 위로" to "MOUSE_MOVE:up + MOUSE_MOVE:up", "마우스 맨 왼쪽으로" to "MOUSE_MOVE:left + MOUSE_MOVE:left",
+            "마우스 위로 세 칸" to "MOUSE_MOVE:up", "위로 세 칸" to "SCROLL:up", "맨 위로" to "SCROLL:top", "두 번 눌러" to null,
+        )
+        val moved = VoiceContext(last = listOf(VoiceStep(VoiceOp.MOUSE_MOVE, "up", 100)))
+        assertEquals("MOUSE_MOVE:up", show("위로 세 칸", moved))
+        for (t in listOf("두 번 눌러", "두번 눌러 줘", "이지스 두 번 눌러")) assertEquals("MOUSE:double", show(t, moved), t)
+        assertEquals("CLICK:새 창", show("새 창 클릭해"))
+        // 이름을 붙이면 VoiceRoute.split 이 "이어서"를 떼어 낸다(대화팀 파일): 그때까지는 이름 없는 말만 본다.
+        for (t in listOf("이어서 보기 눌러", "이어서 보기 버튼 눌러 줘")) assertEquals("CLICK:이어서 보기", show(t), t)
+    }
+
     @Test fun musingNeverShutsDownOrCloses() {
         for (t in listOf("컴퓨터 꺼야지", "아 컴퓨터 꺼야지", "노트북 꺼야지", "이따 컴퓨터 꺼야지", "창 닫아야지", "탭 다 닫아야지", "탭 닫아야지", "컴퓨터 꺼 달라고", "컴퓨터 끄라니까"))
             for (x in listOf(t, "이지스 $t")) assertNull(show(x), x)

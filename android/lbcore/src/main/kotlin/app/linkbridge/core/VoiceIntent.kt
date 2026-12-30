@@ -177,6 +177,23 @@ object VoiceIntent {
         if (hit("마우스(?:를)?(?:화면)?(?:가운데|중앙)(?:으)?(?:로)?(?:가서|옮겨서|이동해서|움직여서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"), VoiceStep(VoiceOp.MOUSE, "left"))
         if (hit("마우스(?:를)?(?:옮겨서|움직여서|이동해서|가서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
         rx("(아래|위)로(?:내리고|올리고)(?:눌러|클릭)(?:해)?(?:줘)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SCROLL, if (it.groupValues[1] == "위") "up" else "down"), VoiceStep(VoiceOp.MOUSE, "left")) }
+        // 화면 끝: 노트북은 한 번에 2000점까지라 두 번 보낸다.
+        rx("마우스(?:를)?(?:화면)?(?:맨|제일)(위|아래|왼|오른)(?:쪽|끝)?(?:(?:으)?로)?(?:옮겨|움직여|이동|이동해|가|보내)?(?:줘)?").matchEntire(c)?.let { m ->
+            val x = VoiceStep(VoiceOp.MOUSE_MOVE, WAYS.getValue(m.groupValues[1]), 2_000)
+            return go(x, x)
+        }
+        // "칸"은 마우스라고 했거나 방금 마우스를 옮겼을 때만. 그 밖에는 화면 넘기기 그대로다.
+        rx("(마우스(?:를)?)?(위|아래|왼|오른)(?:쪽)?(?:(?:으)?로)?(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\\d{1,2})칸(?:옮겨|움직여|이동|이동해|가)?(?:줘)?").matchEntire(c)?.let { m ->
+            val (mouse, way, many) = m.destructured
+            val n = many.toIntOrNull() ?: (COUNTS.indexOf(many) + 1)
+            if (n > 0 && (mouse.isNotEmpty() || ctx.last.isNotEmpty() && ctx.last.all { it.op == VoiceOp.MOUSE_MOVE || it.op == VoiceOp.MOUSE_CELL })) return go(VoiceStep(VoiceOp.MOUSE_MOVE, WAYS.getValue(way), (n * CELL).coerceAtMost(2_000)))
+        }
+        // 영상 소리일 수 있어, 방금 마우스·누르기를 했을 때만 더블클릭으로 듣는다.
+        if (!raw.trim().endsWith("?") && ctx.choices.isEmpty() && ctx.last.any { it.op in POINTS } && hit("(?:거기|여기)?(?:를)?(?:두번)(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.MOUSE, "double"))
+        // 다른 말로 읽히기 쉬운 단추 이름.
+        rx("(새창|이어서보기|이어보기)(?:버튼|단추)?(?:을|를)?(?:좀|한번)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?").matchEntire(c)?.let { m ->
+            return go(VoiceStep(VoiceOp.CLICK, SPACED[m.groupValues[1]] ?: m.groupValues[1]))
+        }
         rx("마우스(?:를)?(살짝|조금|많이)?(왼쪽|오른쪽)(위|아래)(?:로)?").matchEntire(c)?.let { m ->
             val (how, x, y) = m.destructured
             val two = listOf("마우스 $how ${x}으로", "마우스 $how ${y}로").map { (read(it.replace("  ", " "), ctx) as? VoiceResult.Do)?.steps?.singleOrNull() ?: return null }
@@ -190,6 +207,11 @@ object VoiceIntent {
         }
         return null
     }
+    private val WAYS = mapOf("위" to "up", "아래" to "down", "왼" to "left", "오른" to "right")
+    private val COUNTS = listOf("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열")
+    private const val CELL = 40
+    private val POINTS = setOf(VoiceOp.MOUSE_MOVE, VoiceOp.MOUSE_CELL, VoiceOp.MOUSE, VoiceOp.CLICK, VoiceOp.CLICK_N, VoiceOp.MARK, VoiceOp.CLICK_NEAR, VoiceOp.CLICK_COLOR)
+    private val SPACED = mapOf("새창" to "새 창", "이어서보기" to "이어서 보기")
     private val NUDGE = setOf(VoiceOp.VOL, VoiceOp.BRIGHT, VoiceOp.SCROLL, VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES, VoiceOp.ZOOM, VoiceOp.SEEK, VoiceOp.SPEED, VoiceOp.MOUSE_MOVE)
     private val OPPOSITE = mapOf("up" to "down", "down" to "up", "left" to "right", "right" to "left", "in" to "out", "out" to "in")
 

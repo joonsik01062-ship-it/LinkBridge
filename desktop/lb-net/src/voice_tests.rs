@@ -3398,6 +3398,24 @@ fn an_important_window_is_asked_about_before_it_is_closed_or_the_pc_is_turned_of
 }
 
 #[test]
+fn erasing_in_an_important_window_is_asked_about_first() {
+    let r = rig();
+    r.run(json!([{"op": "important", "s": "on"}]));
+    for op in [
+        json!({"op": "key", "s": "backspace"}),
+        json!({"op": "key", "s": "delete"}),
+        json!({"op": "edit", "s": "cut"}),
+        json!({"op": "click", "s": "모두 지우기"}),
+    ] {
+        let out = r.run(json!([op]));
+        assert_eq!(last(&out).0, "fail", "{out:?}");
+        assert!(format!("{out:?}").contains("지울까요"), "{out:?}");
+    }
+    let out = r.run(json!([{"op": "click_n", "n": 1}]));
+    assert!(!format!("{out:?}").contains("지울까요"), "{out:?}");
+}
+
+#[test]
 fn unmarking_closes_without_asking() {
     let r = rig();
     r.run(json!([{"op": "important", "s": "on"}]));
