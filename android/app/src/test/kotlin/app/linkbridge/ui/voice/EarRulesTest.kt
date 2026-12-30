@@ -19,4 +19,15 @@ class EarRulesTest {
         assertEquals(emptyList(), earHeard(emptyList(), "", piped = true))
         assertEquals(listOf("안녕"), earHeard(listOf("안녕"), "안", piped = true))
     }
+
+    @Test fun answerVolumeStaysInTheRangeTheUserAskedFor() {
+        for (max in listOf(15, 25, 100, 150)) for (now in 1..max) {
+            val v = answerVolume(now, max) ?: now
+            assert(v * 100 >= max * 29 && v * 100 <= max * 56) { "$now/$max -> $v" }
+        }
+        assertEquals(null, answerVolume(0, 15))
+        assertEquals(8, answerVolume(15, 15))
+        assertEquals(5, answerVolume(1, 15))
+        assertEquals(null, answerVolume(6, 15))
+    }
 }
