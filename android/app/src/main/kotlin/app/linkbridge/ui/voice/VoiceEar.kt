@@ -146,7 +146,12 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             note("안 됨($code)")
             stop()
             // 다른 인식기가 남아 있으면 같은 차례 안에서 바로 바꿔 해 본다.
-            if (picker.failed(never)) { val n = gen; main.postDelayed({ if (n == gen) open(turn, out) }, SWAP_MS) } else out.failed(turn, Fail.TROUBLE)
+            if (picker.failed(never)) { val n = gen; main.postDelayed({ if (n == gen) open(turn, out) }, SWAP_MS) }
+            else {
+                // 흘려 넣는 소리를 모든 인식기가 오류로 물리친 폰: 원래 방식으로. 인터넷·바쁨 오류는 빼고 본다.
+                if (usedOwn && !saved.getBoolean(OWN_OK, false) && code != 0 && code !in PASSING) saved.edit().putBoolean(OWN, false).apply()
+                out.failed(turn, Fail.TROUBLE)
+            }
         }
         val stuck = Runnable { bad(false) }
         /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
@@ -233,6 +238,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         var status by mutableStateOf("")
             private set
         private const val DEAF = 3
+        /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
+        private val PASSING = setOf(1, 2, 4, 10, 11)
         private const val SWAP_MS = 250L
         /** 이 안에 준비됐다는 답이 없으면 먹통으로 본다. */
         private const val READY_MS = 6_000L

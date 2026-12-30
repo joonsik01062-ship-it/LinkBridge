@@ -134,6 +134,8 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
             val v = a.getStreamVolume(AudioManager.STREAM_MUSIC)
             val want = a.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 8 / 10
             if (v <= 0 || v >= want) return
+            // 키운 채로 앱이 꺼져도 다음에 켤 때 되돌리게 먼저 적는다.
+            if (!saved(ctx).edit().putInt(WAS, v).putInt(NOW, want).commit()) return
             a.setStreamVolume(AudioManager.STREAM_MUSIC, want, 0)
             was = v; now = want
         }
@@ -145,11 +147,26 @@ internal class PhoneMouth(private val ctx: Context, private val main: Handler, p
         if (was < 0) return
         runCatching { if (a.getStreamVolume(AudioManager.STREAM_MUSIC) == now) a.setStreamVolume(AudioManager.STREAM_MUSIC, was, 0) }
         was = -1
+        saved(ctx).edit().remove(WAS).remove(NOW).apply()
     }
 
-    private companion object {
-        const val RATE = 1.15f
-        const val START_MS = 1_500L
-        val EARS = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+    companion object {
+        private const val WAS = "vol_was"
+        private const val NOW = "vol_now"
+        private fun saved(c: Context) = c.getSharedPreferences("voice", Context.MODE_PRIVATE)
+
+        /** 대답하던 중에 앱이 꺼져 소리가 커진 채로 남았으면 되돌린다(앱이 켜질 때 부른다). */
+        fun restore(c: Context) {
+            val sp = saved(c)
+            val was = sp.getInt(WAS, -1)
+            if (was < 0) return
+            val a = c.getSystemService(AudioManager::class.java) ?: return
+            runCatching { if (a.getStreamVolume(AudioManager.STREAM_MUSIC) == sp.getInt(NOW, -1)) a.setStreamVolume(AudioManager.STREAM_MUSIC, was, 0) }
+            sp.edit().remove(WAS).remove(NOW).apply()
+        }
+
+        private const val RATE = 1.15f
+        private const val START_MS = 1_500L
+        private val EARS = setOf(AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
     }
 }

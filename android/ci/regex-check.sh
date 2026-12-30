@@ -13,6 +13,8 @@ else
 fi
 python3 -I ci/icu_regex.py hook "$W/src/java.base/java/util/regex/Pattern.java"
 "$JH/bin/javac" -nowarn --patch-module "java.base=$W/src/java.base" -d "$W/classes" "$W/src/java.base/java/util/regex/Pattern.java"
-LB_RX_PATCH="$W/classes" LB_RX_OUT="$W/seen.bin" ./gradlew --no-daemon -q :lbcore:test --rerun
+LB_RX_PATCH="$W/classes" LB_RX_OUT="$W/seen.bin" ./gradlew --no-daemon -q :lbcore:test --rerun || {
+  # -q 는 어느 시험인지 말해 주지 않는다: 실패한 시험과 까닭 첫 줄을 적는다.
+  grep -h -A3 "<failure" -B1 lbcore/build/test-results/test/*.xml | head -40; exit 1; }
 python3 -I ci/icu_regex.py check "$W/seen.bin" app/src/main lbcore/src/main
 rm -rf "$W"

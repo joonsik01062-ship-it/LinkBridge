@@ -97,6 +97,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         app = a
         a.registerActivityLifecycleCallbacks(this)
         BeepHush(a, main).restore()
+        PhoneMouth.restore(a)
         PhoneAiModel.install(a)
         AppVisibility.addOnHidden { made?.hidden(true) }
         FxRuntime.onMicHolds = { made?.otherMic(FxRuntime.micHeldByOther(this)) }

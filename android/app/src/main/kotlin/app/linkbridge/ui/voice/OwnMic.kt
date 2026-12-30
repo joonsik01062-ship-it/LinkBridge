@@ -7,9 +7,13 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.speech.RecognizerIntent
 import androidx.annotation.RequiresApi
 import app.linkbridge.core.VoiceEndpoint
+import java.io.FileDescriptor
 
 /**
  * '띵' 소리 없는 듣기(시험): 마이크를 앱이 열어 소리를 인식기에 흘려 넣는다. 인식기가 마이크를 열지 않으면 소리도 안 낼 수 있다.
@@ -24,7 +28,7 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
         Thread {
             val buf = ByteArray(3200)
             runCatching {
-                ParcelFileDescriptor.AutoCloseOutputStream(write).use { out ->
+                write.use { out ->
                     rec.startRecording()
                     val end = VoiceEndpoint()
                     // 마이크는 켜 둔 채 말소리를 기다린다. 앞머리가 잘리지 않게 바로 앞 소리를 조금 들고 있는다.
@@ -37,9 +41,9 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                     }
                     if (!on || cut) return@use
                     voice()
-                    before.forEach { out.write(it) }
+                    for (b in before) if (!send(out.fileDescriptor, b, b.size, { on })) return@use
                     // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
-                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0) break; out.write(buf, 0, n); if (end.hear(buf, n)) break }
+                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on }) || end.hear(buf, n)) break }
                 }
             }
             runCatching { rec.stop() }
@@ -63,13 +67,30 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
         private const val RATE = 16_000
         /** 말소리 앞에 함께 보낼 조각 수(한 조각 0.1초). */
         private const val BEFORE = 8
+        private const val POLL_MS = 100
+        /** 이만큼 받아 가지 않으면 그만 보낸다. */
+        private const val STALL_MS = 6_000
+        /** 인식기가 늦게 켜져도 그사이 소리를 잃지 않게 2초 치를 담는다. */
+        private const val ROOM = 64_000
+
+        /** 파이프가 받을 수 있을 때만 쓴다: 받는 쪽이 읽지 않아도 스레드와 마이크가 붙잡히지 않는다. 한 조각은 한 쪽(4096)보다 작아 막히지 않는다. */
+        internal fun send(fd: FileDescriptor, b: ByteArray, len: Int, on: () -> Boolean, stallMs: Int = STALL_MS): Boolean {
+            var off = 0
+            var waited = 0
+            while (on() && off < len) {
+                val p = StructPollfd().also { it.fd = fd; it.events = OsConstants.POLLOUT.toShort() }
+                if (Os.poll(arrayOf(p), POLL_MS) == 0) { waited += POLL_MS; if (waited >= stallMs) return false }
+                else off += Os.write(fd, b, off, len - off)
+            }
+            return off == len
+        }
 
         @SuppressLint("MissingPermission") // 부르는 쪽이 마이크 허락을 먼저 본다.
         fun open(voice: () -> Unit, ended: () -> Unit): OwnMic? = runCatching {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 6400) * 2)
+            val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, ROOM))
             if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return null }
-            val (read, write) = ParcelFileDescriptor.createPipe()
+            val (read, write) = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse { r.release(); return null }
             OwnMic(r, read, write, voice, ended)
         }.getOrNull()
     }

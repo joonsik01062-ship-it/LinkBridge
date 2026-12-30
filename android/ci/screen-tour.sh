@@ -66,5 +66,9 @@ for t in everyCoreClass iconSheet everySaying heardThroughBrain heardOnScreen; d
   fi
 done
 
+# 인식기가 소리를 안 받아 가도 마이크가 붙잡히지 않는다(OwnMicPipeTest).
+adb shell am instrument -w -e class app.linkbridge.ui.voice.OwnMicPipeTest app.linkbridge.test/androidx.test.runner.AndroidJUnitRunner > "$OUT/ownmic.txt" 2>&1
+if grep -qE "OK \([0-9]+ tests\)" "$OUT/ownmic.txt"; then echo "OK   ownmic"; else echo "FAIL ownmic"; failed="$failed ownmic"; cat "$OUT/ownmic.txt"; fi
+
 if [ -n "$failed" ]; then echo "실패:$failed"; exit 1; fi
 echo "모든 화면이 열렸어요. 잘림은 $OUT 의 스크린샷을 눈으로 확인하세요."
