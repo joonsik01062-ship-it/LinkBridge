@@ -1,0 +1,86 @@
+package app.linkbridge.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** 폰에서 들어온 신고: 이름이 다르게 적힘, 지어낸 지난 이야기, 방금 시킨 일을 가리키는 말. */
+class VoiceTalkFixTest {
+    @Test fun `이지스와 소리가 하나만 다른 것은 이름이다`() {
+        for (n in listOf("이지스", "이지수", "이지쓰", "이즈스", "리지스", "이치스", "이지 스", "이 지 스", "2지스", "잊이스", "이 집사", "이지즈"))
+            assertEquals("안녕", VoiceName.strip("$n 안녕")?.rest, n)
+        assertEquals("이지스 안녕", VoiceName.fix("이지수 안녕")); assertEquals("이지스야, 안녕", VoiceName.fix("이지수야, 안녕")); assertEquals("이지스 안녕", VoiceName.fix("2지스 안녕"))
+        assertEquals(true, VoiceName.strip("이지수야 안녕")?.sure); assertEquals("", VoiceName.strip("이즈스")?.rest)
+    }
+
+    @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
+        for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
+            "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))
+            assertNull(VoiceName.strip(s), s)
+    }
+
+    @Test fun `비슷한 이름으로 불러도 조종 판정과 위험한 일 확인은 같다`() {
+        for (s in listOf("노트북 꺼", "창 닫아", "소리 줄여", "피곤한데 노트북 꺼"))
+            assertEquals(VoiceRoute.route(listOf("이지스 $s"), VoiceContext()).result, VoiceRoute.route(listOf("이즈스 $s"), VoiceContext()).result.let { r -> if (r is VoiceResult.Do) r.copy(heard = r.heard.replace("이즈스", "이지스")) else r }.let { r -> if (r is VoiceResult.Unknown) r.copy(heard = r.heard.replace("이즈스", "이지스")) else r }, s)
+    }
+
+    @Test fun `나눈 말을 묻는 말을 알아본다`() {
+        for (q in listOf("내가 지금까지 한 얘기가 뭐야", "지금까지 한 얘기가 뭐야", "내가 방금 뭐라고 했어", "방금 내가 뭐랬어", "내가 뭐라고 했지", "아까 내가 한 말 뭐였지", "내 말 기억해", "내가 말한 거 뭐야"))
+            assertEquals(VoiceRecall.Ask.SAID, VoiceRecall.of(q), q)
+        for (q in listOf("방금 뭐라고 했어", "우리 무슨 얘기 했지", "지금까지 나눈 얘기 뭐야")) assertEquals(VoiceRecall.Ask.BOTH, VoiceRecall.of(q), q)
+        for (q in listOf("아까 뭐 시켰지", "내가 방금 뭘 시켰어", "방금 시킨 거 뭐야")) assertEquals(VoiceRecall.Ask.DID, VoiceRecall.of(q), q)
+        for (q in listOf("뭐라고", "다시 말해 줘", "친구가 아까 뭐라고 했어", "친구한테 내가 한 말이 심했어", "내가 한 말 취소해", "나 오늘 생일임", "아까 말한 거 해 줘", "무슨 얘기 할까"))
+            assertNull(VoiceRecall.of(q), q)
+    }
+
+    @Test fun `나눈 말을 묻는 말은 불렀을 때 대화로 간다`() {
+        for (q in listOf("내가 지금까지 한 얘기가 뭐야", "내가 방금 뭐라고 했어", "방금 뭐라고 했어", "아까 뭐 시켰지", "내 말 기억해", "우리 무슨 얘기 했지")) {
+            val h = VoiceRoute.route(listOf("이지스 $q"), VoiceContext())
+            assertEquals(q, h.talk, "$q ${h.result}"); assertTrue(h.result !is VoiceResult.Do, q)
+        }
+    }
+
+    @Test fun `부르고 아는 이름만 말하면 연다`() {
+        for (t in listOf("이지스 유튜브", "이지스야 유튜브", "이즈스 유튜브", "이지수 유튜브", "이 집사 유튜브.", "이지스 네이버", "이지스 메모장")) {
+            val r = VoiceRoute.route(listOf(t), VoiceContext()).result
+            assertTrue(r is VoiceResult.Do && r.steps.single().op == VoiceOp.OPEN, "$t $r")
+        }
+        for (t in listOf("유튜브", "네이버", "이지스 피곤해", "이지스 안녕", "이지스 오늘")) assertTrue(VoiceRoute.route(listOf(t), VoiceContext()).result !is VoiceResult.Do, t)
+    }
+
+    @Test fun `그거 더는 가벼운 일만 기억으로 다시 한다`() {
+        fun by(q: String, vararg last: VoiceStep) = VoiceRoute.route(listOf(q), VoiceContext(last = last.toList())).result
+        val vol = VoiceStep(VoiceOp.VOL, "up")
+        for (q in listOf("그거 더", "그거 더 해 줘", "그거 조금 더 해", "아까 말한 거 해 줘", "방금 시킨 거 다시 해 줘")) assertEquals(listOf(vol), (by(q, vol) as? VoiceResult.Do)?.steps, q)
+        for (s in listOf(VoiceStep(VoiceOp.WIN_CLOSE), VoiceStep(VoiceOp.TAB_CLOSE), VoiceStep(VoiceOp.KEY, "delete"), VoiceStep(VoiceOp.KEY, "enter"))) {
+            val r = by("그거 더 해 줘", s); assertTrue(r is VoiceResult.Unknown, "$s $r")
+        }
+        assertTrue(by("그거 더") is VoiceResult.Ignore); assertTrue(by("아까 말한 거", vol) !is VoiceResult.Do)
+    }
+
+    @Test fun `지시문의 본보기는 나눈 말로 넣지 않는다`() {
+        val asked = ArrayList<Pair<String, List<String>>>()
+        val ai = object : PhoneAiEngine {
+            override fun ready() = true
+            override fun ask(system: String, turns: List<String>, tokens: Int, heat: Double, part: (String) -> Unit, end: (String?) -> Unit) { asked += system to turns; end("축하드립니다.") }
+            override fun stop() {}
+        }
+        var rule = RuleAnswer(TalkReply("생일 축하드립니다."), "rule", "생일", 0.95)
+        val brain = PhoneAiBrain(object : RuleTalk { override fun ask(text: String, now: Long, state: TalkState, done: (RuleAnswer) -> Unit) = done(rule) }, ai) { _, _ -> }
+        fun say(t: String, now: Long = 1_000): String? { var got: String? = null; brain.answer(t, now, TalkState(false), null, true) { got = (it as? PhoneAiBrain.Answer.Say)?.reply?.text }; return got }
+
+        assertEquals("제가 기억하는 말씀은 없습니다.", say("내가 지금까지 한 얘기가 뭐야"))
+        say("나 오늘 생일임") // 규칙이 답한 말도 기억한다
+        val a = assertNotNull(say("내가 지금까지 한 얘기가 뭐야"))
+        assertTrue("생일" in a, a); for (made in listOf("우산", "수영", "무지개", "레고", "빵집")) assertTrue(made !in a, a)
+        assertTrue(asked.isEmpty(), "AI에게 맡기지 않는다")
+        assertTrue("생일 축하드립니다" in say("방금 뭐라고 했어")!!)
+        rule = RuleAnswer(null, "none"); say("케이크 뭐 먹지")
+        assertEquals(listOf("나 오늘 생일임", "생일 축하드립니다.", "케이크 뭐 먹지"), asked.last().second)
+        assertTrue(asked.last().first.contains("[예시]"))
+        brain.note(2_000, "소리 줄여", listOf("소리 줄이기")); assertTrue("소리 줄이기" in say("아까 뭐 시켰지", 3_000)!!)
+        brain.close(); assertEquals("제가 기억하는 말씀은 없습니다.", say("내가 방금 뭐라고 했어", 4_000))
+    }
+}

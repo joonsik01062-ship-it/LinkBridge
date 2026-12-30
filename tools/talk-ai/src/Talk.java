@@ -27,7 +27,7 @@ public class Talk {
         String key = system.equals(T.getTALK()) ? "talk" : "order";
         if (alt.has(key)) { // 지시문을 바꿔 보는 시험
             List<String> eg = alt.has(key + "_eg") ? strings(alt.get(key + "_eg")) : List.of();
-            int old = (key.equals("talk") ? T.getTALK_EXAMPLES() : T.getORDER_EXAMPLES()).size();
+            int old = key.equals("talk") ? 0 : T.getORDER_EXAMPLES().size(); // 대화 본보기는 지시문 안에 있다
             system = alt.get(key).getAsString();
             turns = new ArrayList<>(turns.subList(old, turns.size())); turns.addAll(0, eg);
         }

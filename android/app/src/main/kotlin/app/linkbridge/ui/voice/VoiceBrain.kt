@@ -136,6 +136,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     var ui = VoiceUi(); private set
     var onChange: () -> Unit = {}
 
+    /** 말로 조작의 큰 화면이 앞에 있다: 이름 없이 한 이야기를 넘길 때 들은 말과 부르는 법을 보인다. */
+    var onScreen: () -> Boolean = { screenUp }
+
     /** 대화하는 머리. 없으면 시키는 일만 한다. */
     var talk: TalkBrain? = null
     private var talkUntil = NEVER
@@ -366,7 +369,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (a == null && echo.hears(text, now())) return false // 우리가 물은 말의 끝자락이다
         dropOffer()
         when (a) {
-            true -> act(yes(o.plan))
+            true -> { (talk as? PhoneAiBrain)?.note(now(), null, o.plan.labels); act(yes(o.plan)) }
             false -> batch { act(no(text)); show(NOT_DONE, text); say(NOT_DONE) }
             null -> return false
         }
@@ -390,25 +393,32 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     /** 노트북에 보낸 다음: 이름을 불렀거나 대화 중이면 그 말에도 답한다. */
     private fun answer(h: VoiceRoute.Heard, text: String) {
         val did = h.result is VoiceResult.Do
+        val seen = if (h.called) VoiceName.fix(text) else text
         // AI의 답을 기다리는 사이 다른 것을 시켰다: 늦게 온 답이나 물음이 끼어들지 않게 한다.
         if (waits && (h.result !is VoiceResult.Ignore || h.called)) { asked++; thought(); waits = false }
-        if (h.onlyName) { show(VoiceReply.CALLED, text); say(VoiceReply.CALLED); return }
+        val ai = talk as? PhoneAiBrain
+        // 시킨 일을 기억해 둔다(받아쓴 글은 남기지 않는다). 대화로도 가는 말은 거기서 기억한다.
+        val steps = (h.result as? VoiceResult.Do)?.steps
+        if (steps != null && steps.none { it.op == VoiceOp.TYPE }) ai?.note(now(), if (h.talk == null) seen else null, (h.result as VoiceResult.Do).labels)
+        if (h.onlyName) { show(VoiceReply.CALLED, seen); say(VoiceReply.CALLED); return }
         h.alarm?.let {
-            alarm(it, text, h.result !is VoiceResult.Ignore)
+            ai?.note(now(), seen)
+            alarm(it, seen, h.result !is VoiceResult.Ignore)
             if (h.result is VoiceResult.Unknown) say(VoiceReply.ALONE) // 까닭은 화면에 있다
             return
         }
-        val t = h.talk
         val b = talk
-        val ai = b as? PhoneAiBrain
+        // 이름 없이 한 이야기에는 대답하지 않는다(영상 소리에 대답하느라 사용자 말을 못 듣는다). 큰 화면에는 소리 없이 부르는 법을 보인다.
+        if (h.talk == null && !h.called && h.result is VoiceResult.Ignore && listen.on && !hidden && onScreen()) { drop(text, CALL_ME); return }
+        val t = h.talk
         val order = ai != null && laptop.problem() == null && ai.ready() && PhoneAiBrain.order(h)
         if (t != null && b != null) {
             val no = ++asked
-            if (!did) listen.talked(text, now())
+            if (!did) listen.talked(seen, now())
             val state = TalkState(laptop.problem() == null, (h.result as? VoiceResult.Do)?.labels.orEmpty(), now() < alarmUntil)
             fun got(r: TalkReply?) {
                 if (no != asked) return
-                r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), text, did) }; return }
+                r?.alarm?.let { batch { alarm(VoiceAlarm.Act.Set(it), seen, did) }; return }
                 if (hidden) return
                 val known = r != null && r.known && r.text.isNotBlank()
                 if (known) talkUntil = if (!h.called && free > FREE) NEVER else now() + TALK_MS
@@ -421,7 +431,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 }
                 if (r?.asks == true) alarmUntil = now() + ALARM_MS
                 val a = r?.text?.trim()?.ifEmpty { null } ?: VoiceReply.NO_ANSWER
-                batch { tell(a, text, did); set(ui.copy(aiSaid = if (r?.ai == true) a else "")) }
+                batch { tell(a, seen, did); set(ui.copy(aiSaid = if (r?.ai == true) a else "")) }
             }
             if (ai == null) b.reply(t, now(), state) { got(it) }
             else {
@@ -445,10 +455,16 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         }
         if (!h.called) return
         when (val r = h.result) {
-            is VoiceResult.Ignore -> show(VoiceReply.NO_TALK, text)
+            is VoiceResult.Ignore -> show(VoiceReply.NO_TALK, seen)
             is VoiceResult.Unknown -> say(if (r.say != null) VoiceReply.CANNOT else VoiceReply.NOT_HEARD)
             else -> {}
         }
+    }
+
+    /** 답하지 않고 넘기는 말: 말없이 지우지 않고 들은 말과 까닭을 남긴다. 소리도 알림도 내지 않는다. */
+    private fun drop(text: String, why: String) {
+        val busy = listen.running != null
+        set(ui.copy(heard = text, reply = "", aiSaid = "", note = why, tips = emptyList(), rows = if (busy) ui.rows else emptyList()))
     }
 
     /** 대답을 보이고 말한다. [did]=같은 말에서 노트북에 시킨 일이 있어 그 대답 뒤에 잇는다. */
@@ -740,6 +756,9 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         const val NOT_DONE = "네, 하지 않겠습니다."
         const val OFFER_OVER = "대답이 없어서 하지 않았어요."
         const val THINKING = "생각하고 있어요."
+        /** 말로 조작의 큰 화면이 앞에 있다([app.linkbridge.VoiceActivity]가 적는다). */
+        @Volatile var screenUp = false
+        const val CALL_ME = "“이지스”를 붙여 불러 주세요."
         const val NO_VOICE = "폰에 한국어 목소리가 없어 글로만 대답합니다."
         private const val OFF_SAY = "노트북에서 말로 조작이 꺼져 있습니다."
         private const val BAD_SAY = "노트북 앱을 업데이트해 주세요."

@@ -246,7 +246,7 @@ object PhoneAiModel : PhoneAiEngine {
         var first = 0L
         var n = 0
         val sys = PhoneAiText.TALK
-        val turns = PhoneAiText.TALK_EXAMPLES + PhoneAi.SENTENCE
+        val turns = listOf(PhoneAi.SENTENCE)
         run({ t ->
             if (n == trialNo && n != 0) {
                 trialNo = 0

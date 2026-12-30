@@ -176,6 +176,8 @@ object VoiceIntent {
         if (VoiceMore.noText(q)) return VoiceResult.Unknown(raw, emptyList(), VoiceMore.NO_TEXT)
         VoicePoint.read(q, raw, ctx, ctx.front?.let { isBrowser(it) })?.let { return it }
         if (hit(AGAIN, q) || VoicePoint.wantsAgain(q)) return if (ctx.last.isEmpty()) VoiceResult.Unknown(raw, emptyList(), ctx.noAgain ?: "다시 할 일이 없어요. 시킬 말을 해 주세요.") else done(ctx.last, raw)
+        // "그거 더", "아까 말한 거 해 줘": 가볍고 되돌리기 쉬운 일만 기억으로 다시 한다(지우기·보내기·닫기·끄기는 아니다).
+        if (ctx.last.isNotEmpty() && hit(MORE, raw.filter { it.isLetterOrDigit() })) return if (ctx.last.all { it.op in AGAIN_SOFT }) done(ctx.last, raw) else VoiceResult.Unknown(raw, emptyList(), NOT_FROM_MEMORY)
         val parsed by lazy { if (words.size <= MAX_WORDS) seq(words, 0, emptyList(), ctx, question) else null }
         if (!refuses(raw)) (cannot(q) ?: cannot(VoiceTidy.plain(words.joinToString(" ")).replace(" ", "")) ?: VoiceTidy.loose(words.joinToString(" ")).firstNotNullOfOrNull { cannot(it.replace(" ", "")) })?.let { (what, tips) -> if (parsed?.any(VoiceMore::mine) != true) return VoiceResult.Unknown(raw, tips, "아직 못 하는 말이에요: $what") }
         val short = if (words.size <= MAX_WORDS) parsed?.let { unstuck(words, it, ctx, question) } ?: repaired(words, raw, ctx, question) else null
@@ -309,6 +311,10 @@ object VoiceIntent {
     }
 
     private const val AGAIN = "(?:방금거|방금한거|아까거|같은거|똑같이|그거|이거)?(?:를|을)?(?:한번더|한번만더|다시한번|다시한번더|또한번|한번더다시)(?:해|해줘|해주세요|해봐|해줄래|부탁해|만|요)?|(?:방금거|방금한거|아까거|같은거)(?:를|을)?(?:또|다시)(?:해|해줘|해주세요|해봐)|똑같이(?:또|다시)?(?:해|해줘|해주세요|해봐)|또해줘"
+
+    private const val MORE = "(?:그거|이거|방금거|아까거)(?:좀|조금)?더(?:해|해줘|해주세요|해봐|해줄래)?|(?:아까|방금)(?:말한|시킨)(?:거|것)(?:를|을)?(?:한번더|다시|또)?(?:해|해줘|해주세요|해봐|해줄래)"
+    private val AGAIN_SOFT = setOf(VoiceOp.VOL, VoiceOp.BRIGHT, VoiceOp.SCROLL, VoiceOp.SCROLL_LINES, VoiceOp.SCROLL_PAGES, VoiceOp.ZOOM, VoiceOp.ZOOM_SET, VoiceOp.SEEK, VoiceOp.SPEED, VoiceOp.SPEED_SET, VoiceOp.MOUSE_MOVE)
+    const val NOT_FROM_MEMORY = "그 일은 기억만으로 다시 하지 않아요. 무엇을 할지 똑똑히 말해 주세요."
 
     private const val STOP_LISTEN =
         "(?:이제|음성|말로)?(?:말로(?:조작|하기)|음성(?:명령|인식|조작)|마이크|듣기|듣는거)(?:을|를|은|는)?(?:이제)?(?:그만|꺼|꺼줘|꺼주세요|끄기|꺼라|종료|종료해|종료해줘|끝|끝내|끝내줘|중지|중지해줘|멈춰|멈춰줘|그만해|그만해줘|그만하자|그만할래)" +

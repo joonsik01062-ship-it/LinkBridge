@@ -3331,3 +3331,47 @@ fn a_youtube_video_with_sound_is_warned_about_once() {
     r.os.w().wins = vec![win(1, "YouTube", "chrome.exe")];
     assert!(!r.svc.look_for_video(), "첫 화면은 영상이 아니다");
 }
+
+#[test]
+fn browser_windows_are_named_by_page_not_by_program() {
+    assert_eq!(page_title("뉴스 - Google Chrome"), "뉴스");
+    assert_eq!(
+        page_title("새 탭 - 개인 - Microsoft\u{200b} Edge"),
+        "새 탭 - 개인"
+    );
+    assert_eq!(page_title("메모장"), "메모장");
+}
+
+#[test]
+fn icon_words_reach_the_button_names() {
+    for (say, name) in [
+        ("엑스", "닫기"),
+        ("X", "닫기"),
+        ("톱니바퀴", "설정"),
+        ("돋보기", "검색"),
+        ("햄버거", "메뉴"),
+        ("플러스", "추가"),
+    ] {
+        let got = words::pick_button(say, &["뒤로", name, "새로 고침"]);
+        assert!(matches!(got, words::Pick::One(1)), "{say}");
+    }
+}
+
+#[test]
+fn next_window_brings_back_a_minimized_one() {
+    let r = rig();
+    let mut other = win(2, "접어 둔 창", "notepad.exe");
+    other.minimized = true;
+    r.os.w().wins = vec![win(1, "앞 창", "chrome.exe"), other];
+    let v = r.run(json!([{"op": "win_next"}]));
+    assert_eq!(last(&v).0, "done", "{}", last(&v).2);
+}
+
+#[test]
+fn closing_the_google_window_does_not_take_any_chrome_window() {
+    let r = rig();
+    r.os.w().wins = vec![win(1, "은행 - Google Chrome", "chrome.exe")];
+    r.os.w().tabs.clear();
+    let v = r.run(json!([{"op": "win_close", "s": "구글"}]));
+    assert_eq!(last(&v).0, "fail", "{}", last(&v).2);
+}

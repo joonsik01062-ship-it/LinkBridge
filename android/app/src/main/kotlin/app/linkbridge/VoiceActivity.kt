@@ -25,6 +25,7 @@ import app.linkbridge.ui.LB
 import app.linkbridge.ui.LinkBridgeTheme
 import app.linkbridge.ui.tools.HoldMicWhile
 import app.linkbridge.ui.voice.PhoneEar
+import app.linkbridge.ui.voice.VoiceBrain
 import app.linkbridge.ui.voice.VoiceControl
 import app.linkbridge.ui.voice.VoiceScreen
 import kotlinx.coroutines.delay
@@ -81,6 +82,10 @@ class VoiceActivity : ComponentActivity() {
     /** 열자마자 켠다. 마이크를 처음 물을 때 답을 놓치지 않게 화면이 다 뜬 뒤에 켠다. */
     private var start = false
     override fun onResume() { super.onResume(); if (start) { start = false; VoiceControl.turnOn(this) } }
+
+    /** 이 화면이 보이는 동안에는 넘긴 말과 부르는 법을 화면에 보인다. */
+    override fun onStart() { super.onStart(); VoiceBrain.screenUp = true }
+    override fun onStop() { VoiceBrain.screenUp = false; super.onStop() }
 
     override fun onUserInteraction() { super.onUserInteraction(); touched++; VoiceControl.hush() }
 

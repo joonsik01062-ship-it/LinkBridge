@@ -5,7 +5,7 @@ use crate::voice_os::{
 };
 use crate::Rect;
 use std::cell::RefCell;
-use windows::core::{Interface, VARIANT};
+use windows::core::{w, Interface, PCWSTR, VARIANT};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -15,10 +15,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, SetCursorPos, WindowFromPoint, GA_ROOT,
+    FindWindowW, GetAncestor, GetForegroundWindow, GetWindow, GetWindowThreadProcessId,
+    IsWindowVisible, SetCursorPos, WindowFromPoint, GA_ROOT, GW_HWNDFIRST, GW_HWNDNEXT, GW_OWNER,
 };
 
-const MAX_ITEMS: i32 = 3_000;
+// 긴 웹 화면은 3000개를 넘긴다. 넘는 것은 화면에 보여도 못 누른다.
+const MAX_ITEMS: i32 = 8_000;
 
 /// 한 요소에서 창까지 거슬러 올라가며 모은 것.
 #[derive(Default)]
@@ -149,7 +151,7 @@ impl Uia {
     fn scan(
         &mut self,
         win: u64,
-        from: &IUIAutomationElement,
+        from: &[&IUIAutomationElement],
         cond: &IUIAutomationCondition,
         nameless: bool,
         keep: impl Fn(Rect) -> bool,
@@ -170,10 +172,19 @@ impl Uia {
             ] {
                 req.AddProperty(p).ok()?;
             }
-            let all = from
-                .FindAllBuildCache(TreeScope_Descendants, cond, &req)
-                .ok()?;
-            for i in 0..all.Length().ok()?.min(MAX_ITEMS) {
+            let mut found = Vec::new();
+            for (no, root) in from.iter().enumerate() {
+                match root.FindAllBuildCache(TreeScope_Descendants, cond, &req) {
+                    Ok(all) => found.push(all),
+                    // 첫째(말한 창)를 못 읽으면 실패, 덤(따로 뜬 창)은 건너뛴다.
+                    Err(_) if no == 0 => return None,
+                    Err(_) => {}
+                }
+            }
+            for (all, i) in found
+                .iter()
+                .flat_map(|a| (0..a.Length().unwrap_or(0).min(MAX_ITEMS)).map(move |i| (a, i)))
+            {
                 let Ok(e) = all.GetElement(i) else { continue };
                 let name = e.CachedName().map(|b| b.to_string()).unwrap_or_default();
                 let r = e.CachedBoundingRectangle().map(rect).unwrap_or(Rect {
@@ -348,6 +359,111 @@ impl Uia {
     }
 }
 
+/// `win`의 앱이 따로 띄운 창(우클릭 메뉴·펼침 목록). 창 순서에서 `win`보다 위에 있는 것만.
+fn popups(win: u64) -> Vec<u64> {
+    let me = hwnd(win);
+    let mut out = Vec::new();
+    // SAFETY: 창 번호 값만 넘긴다. 없는 창이면 오류를 돌려준다.
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(me, Some(&mut pid));
+        let mut h = GetWindow(me, GW_HWNDFIRST).ok();
+        for _ in 0..300 {
+            let Some(x) = h.filter(|x| !x.is_invalid() && *x != me) else {
+                break;
+            };
+            let mut p = 0u32;
+            GetWindowThreadProcessId(x, Some(&mut p));
+            if p == pid && IsWindowVisible(x).as_bool() {
+                let id = x.0 as usize as u64;
+                let class = crate::voice_sys::window_class(id);
+                let owned = GetWindow(x, GW_OWNER).is_ok_and(|o| o == me);
+                if owned || class == "#32768" || class.contains("Popup") {
+                    out.push(id);
+                }
+            }
+            if out.len() >= 6 {
+                break;
+            }
+            h = GetWindow(x, GW_HWNDNEXT).ok();
+        }
+    }
+    out
+}
+
+fn is_desktop(class: &str) -> bool {
+    matches!(class, "Progman" | "WorkerW")
+}
+
+/// 바탕화면·작업 표시줄이 앞일 때 그 둘의 창 번호(앞 창이 먼저). 아니면 비어 있다.
+pub fn shell_windows() -> Vec<u64> {
+    // SAFETY: 값 읽기와 고정 문자열로 창 찾기뿐이다.
+    unsafe {
+        let front = GetForegroundWindow().0 as usize as u64;
+        let class = crate::voice_sys::window_class(front);
+        if !is_desktop(&class) && !class.ends_with("TrayWnd") {
+            return Vec::new();
+        }
+        let mut v = vec![front];
+        for name in [w!("Shell_TrayWnd"), w!("Progman")] {
+            if let Ok(h) = FindWindowW(name, PCWSTR::null()) {
+                let id = h.0 as usize as u64;
+                if !v.contains(&id) {
+                    v.push(id);
+                }
+            }
+        }
+        v
+    }
+}
+
+/// [`shell_windows`] 창들에 있는 것들을 한 목록으로.
+pub fn ui_shell_items(wins: &[u64]) -> Vec<UiItem> {
+    with(|u| {
+        let c = u.any_of(&PRESSABLE)?;
+        let roots: Vec<_> = wins.iter().filter_map(|w| u.root(*w)).collect();
+        let roots: Vec<&IUIAutomationElement> = roots.iter().collect();
+        if roots.is_empty() {
+            return None;
+        }
+        u.scan(*wins.first()?, &roots, &c, false, |_| true)
+    })
+    .unwrap_or_default()
+}
+
+/// [`ui_shell_items`]의 하나를 누른다. 바탕화면 아이콘은 두 번 눌러 연다.
+pub fn ui_shell_press(key: u64) -> Acted {
+    with(|u| {
+        if key >> 32 != u.gen {
+            return None;
+        }
+        let e = u.last.get(key as u32 as usize)?.clone();
+        // SAFETY: 살아 있는 요소에 대한 형이 있는 COM 호출과 값 읽기뿐이다.
+        unsafe {
+            if e.CachedControlType().unwrap_or_default() == UIA_ListItemControlTypeId {
+                let r = e.CurrentBoundingRectangle().ok()?;
+                let p = POINT {
+                    x: (r.left + r.right) / 2,
+                    y: (r.top + r.bottom) / 2,
+                };
+                let under = GetAncestor(WindowFromPoint(p), GA_ROOT).0 as usize as u64;
+                // 다른 창이 가리고 있으면 누르지 않는다.
+                if !is_desktop(&crate::voice_sys::window_class(under)) {
+                    return None;
+                }
+                SetCursorPos(p.x, p.y).ok()?;
+                let mut ok = true;
+                for down in [true, false, true, false] {
+                    ok &= crate::mouse_button('l', down);
+                }
+                return ok.then_some(Acted::Sent);
+            }
+        }
+        u.press(key)
+    })
+    .unwrap_or(Acted::Failed)
+}
+
 /// 브라우저의 탭들(왼쪽부터). 웹 페이지 안의 탭 모양 단추는 뺀다.
 pub fn ui_tabs(win: u64) -> Vec<UiItem> {
     with(|u| {
@@ -358,7 +474,7 @@ pub fn ui_tabs(win: u64) -> Vec<UiItem> {
             .map(rect);
         let c = u.is(UIA_TabItemControlTypeId)?;
         let root = u.root(win)?;
-        u.scan(win, &root, &c, false, |r| {
+        u.scan(win, &[&root], &c, false, |r| {
             let (x, y) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
             !page.is_some_and(|p| p.left <= x && x < p.right && p.top <= y && y < p.bottom)
         })
@@ -386,7 +502,10 @@ pub fn ui_items(win: u64) -> Vec<UiItem> {
     with(|u| {
         let c = u.any_of(&PRESSABLE)?;
         let root = u.root(win)?;
-        u.scan(win, &root, &c, false, |_| true)
+        // 우클릭 메뉴·펼침 목록처럼 따로 뜬 창의 것도 함께.
+        let extra: Vec<_> = popups(win).into_iter().filter_map(|w| u.root(w)).collect();
+        let roots: Vec<&IUIAutomationElement> = std::iter::once(&root).chain(&extra).collect();
+        u.scan(win, &roots, &c, false, |_| true)
     })
     .unwrap_or_default()
 }
@@ -419,7 +538,7 @@ pub fn ui_marks(win: u64) -> (Vec<UiItem>, Option<bool>) {
         });
         let c = u.any_of(&PRESSABLE)?;
         let root = u.root(win)?;
-        let mut v = u.scan(win, &root, &c, true, |_| true)?;
+        let mut v = u.scan(win, &[&root], &c, true, |_| true)?;
         for i in v.iter_mut().filter(|i| i.visible) {
             i.visible = shown(i.rect);
         }
@@ -518,7 +637,7 @@ pub fn ui_page_links(win: u64) -> Vec<UiItem> {
             u.auto.CreateOrCondition(&link, &head).ok()?
         };
         let doc = u.document(win)?;
-        let mut all = u.scan(win, &doc, &c, false, |_| true)?;
+        let mut all = u.scan(win, &[&doc], &c, false, |_| true)?;
         // 링크가 아니면서 이 조건에 걸린 것은 모두 제목이다.
         for i in all.iter_mut().filter(|i| i.role != UiRole::Link) {
             i.role = UiRole::Heading;

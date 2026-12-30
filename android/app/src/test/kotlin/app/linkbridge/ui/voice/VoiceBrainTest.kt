@@ -295,6 +295,24 @@ class VoiceBrainTest {
         wait = true; ear.hear("이지스 심심하다"); ear.hear("유튜브 열어"); val n = mouth.said.size; late!!(TalkReply("늦은 답")); assertEquals(n, mouth.said.size)
     }
 
+    @Test fun `이름 없는 이야기에는 대답하지 않고 화면에 들은 말과 부르는 법만 조용히 보인다`() {
+        val asked = ArrayList<String>(); var big = true
+        t.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) { asked += text; done(TalkReply("그러셨군요.")) } }
+        t.onScreen = { big }; t.turnOn(); val n = t.ui.news
+        for (x in listOf("나 칭찬 받았어", "어제 영화를 봤는데 재미있었어", "유튜브")) {
+            now += 6_000; ear.hear(x)
+            assertEquals(x, t.ui.heard); assertEquals(VoiceBrain.CALL_ME, t.ui.note); assertEquals("", t.ui.reply)
+        }
+        assertTrue(asked.isEmpty() && mouth.said.isEmpty() && pc.runs.isEmpty()); assertEquals(n, t.ui.news)
+        big = false; now += 6_000; ear.hear("나 시험 봤어"); assertEquals("유튜브", t.ui.heard)
+        ear.hear("이지스 나 칭찬 받았어"); assertEquals(listOf("나 칭찬 받았어"), asked); assertEquals("그러셨군요.", t.ui.reply)
+    }
+
+    @Test fun `비슷하게 적힌 이름은 화면에 이지스로 보인다`() {
+        t.talk = object : TalkBrain { override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = done(TalkReply("네, 안녕하세요.")) }
+        t.turnOn(); ear.hear("이지수 안녕"); assertEquals("이지스 안녕", t.ui.heard); assertEquals("네, 안녕하세요.", t.ui.reply)
+    }
+
     private class Clock : VoiceClock {
         var did = VoiceClock.Did.DONE; val set = ArrayList<PhoneAlarm>()
         override fun now(): java.time.LocalDateTime = java.time.LocalDateTime.of(2026, 12, 29, 22, 0)

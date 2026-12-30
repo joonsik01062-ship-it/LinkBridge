@@ -74,7 +74,7 @@ interface RuleTalk { fun ask(text: String, now: Long, state: TalkState, done: (R
 
 /**
  * 규칙과 폰 안의 AI를 잇는 머리. 규칙이 분명히 알면 규칙이, 아니면 AI가 답한다. AI가 없거나 늦거나 틀어지면 규칙의 답을 그대로 쓴다.
- * 나눈 말은 [KEEP]번까지 메모리에만 두고 [close]하면 지운다. 여기서 노트북을 움직이지 않는다: 짐작한 일은 [PhoneAiOrder.Offer]로 돌려주기만 한다.
+ * 나눈 말은 [KEEP]번까지 메모리에만 두고 [close]하면 지운다. 나눈 말을 묻는 말([VoiceRecall])은 그 메모리로만 답한다(AI에게 맡기면 지어낸다). 여기서 노트북을 움직이지 않는다: 짐작한 일은 [PhoneAiOrder.Offer]로 돌려주기만 한다.
  */
 class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, private val later: (Long, () -> Unit) -> Unit) : TalkBrain {
     sealed class Answer {
@@ -85,12 +85,27 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     private var no = 0
     private val past = ArrayDeque<Pair<String, String>>()
     private var pastAt = 0L
+    /** 사용자가 한 말과 시킨 일(오래된 것부터). "내가 방금 뭐라고 했어"에 쓴다. */
+    private val said = ArrayDeque<String>()
+    private val did = ArrayDeque<String>()
     /** 마지막 대답이 AI의 말이면 그 말("다시 말해 줘"에 쓴다). 규칙은 제가 한 말만 안다. */
     private var mine: String? = null
 
     fun ready() = ai.ready()
 
-    fun close() { no++; ai.stop(); past.clear(); mine = null }
+    fun close() { no++; ai.stop(); forget() }
+
+    private fun forget() { past.clear(); said.clear(); did.clear(); mine = null }
+    private fun expire(now: Long) { if (now - pastAt !in 0..FORGET_MS) forget() }
+    private fun keep(to: ArrayDeque<String>, x: String) { to.addLast(x); while (to.size > KEEP) to.removeFirst() }
+
+    /** 대화로 오지 않은 것을 기억해 둔다: [text]=한 말(대화로도 가면 null), [labels]=노트북에 시킨 일. 메모리에만 둔다. */
+    fun note(now: Long, text: String?, labels: List<String> = emptyList()) {
+        expire(now)
+        if (text != null) keep(said, text)
+        if (labels.isNotEmpty()) keep(did, labels.joinToString(" → "))
+        pastAt = now
+    }
 
     override fun reply(text: String, now: Long, state: TalkState, done: (TalkReply?) -> Unit) = answer(text, now, state, null, true) { done((it as? Answer.Say)?.reply) }
 
@@ -98,7 +113,14 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     fun answer(text: String, now: Long, state: TalkState, order: VoiceContext?, may: Boolean, done: (Answer) -> Unit) {
         val my = ++no
         ai.stop()
-        if (now - pastAt !in 0..FORGET_MS) { past.clear(); mine = null }
+        expire(now)
+        VoiceRecall.of(text)?.let { ask ->
+            val a = VoiceRecall.answer(ask, said.toList(), past.lastOrNull()?.second, did.toList())
+            mine = null
+            done(Answer.Say(TalkReply(a)))
+            return
+        }
+        keep(said, text); pastAt = now
         fun say(r: TalkReply?, byAi: Boolean = false) {
             if (my == no && r != null && r.text.isNotBlank() && r.alarm == null) { past.addLast(text to r.text); while (past.size > KEEP) past.removeFirst(); pastAt = now }
             if (my == no) mine = r?.text.takeIf { byAi }
@@ -136,7 +158,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
     }
 
     private fun talk(my: Int, text: String, r: RuleAnswer, left: Long, say: (TalkReply?, Boolean) -> Unit) =
-        ask(my, PhoneAiText.TALK, PhoneAiText.TALK_EXAMPLES + past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
+        ask(my, PhoneAiText.TALK, past.flatMap { listOf(it.first, it.second) } + text, PhoneAiText.TALK_TOKENS, PhoneAiText.TALK_HEAT, left, PhoneAiText::enough) { raw, _ ->
             val t = raw?.let(PhoneAiText::tidy)
             when {
                 t == null -> say(r.reply, false)
@@ -174,8 +196,8 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
         const val LONG_MS = 12_000L
         private const val STEP_MS = 500L
         /** 기억하는 주고받은 말의 수와, 이만큼 조용하면 잊는 시간. */
-        const val KEEP = 3
-        const val FORGET_MS = 120_000L
+        const val KEEP = 6
+        const val FORGET_MS = 600_000L
 
         /** 시킨 말처럼 들리는 꼴과, 노트북에서만 할 이야기에 나오는 낱말. */
         private val LIKE = Regex("(?:줘요?|주세요|줄래요?|봐요?|켜|꺼|열어|닫아|틀어|내려|올려|키워|줄여|낮춰|높여|넘겨|눌러|보여|바꿔|돌려|돌려놔|멈춰|하자|가자|좀)[.!?~]*$|" +

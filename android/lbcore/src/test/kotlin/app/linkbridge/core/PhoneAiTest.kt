@@ -169,11 +169,11 @@ class PhoneAiTest {
     }
 
     @Test fun `나눈 말은 최근 몇 마디만 메모리에 둔다`() {
-        for (i in 1..5) { ai.answers += "답 $i."; say("말 $i") }
-        assertEquals(listOf("말 2", "답 2.", "말 3", "답 3.", "말 4", "답 4.", "말 5"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
-        rule = RuleAnswer(TalkReply("옛말."), "core", "다시", 1.0); say("다시 말해 줘"); assertEquals("답 5.", text)
-        rule = RuleAnswer(TalkReply("규칙의 답."), "words"); ai.answers += "답."; say("새 말", now = 1_000 + PhoneAiBrain.FORGET_MS + 1); assertEquals(listOf("새 말"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
-        brain.close(); ai.answers += "답."; say("또"); assertEquals(listOf("또"), ai.asked.last().second.drop(PhoneAiText.TALK_EXAMPLES.size))
+        for (i in 1..8) { ai.answers += "답 $i."; say("말 $i") }
+        assertEquals((2..7).flatMap { listOf("말 $it", "답 $it.") } + "말 8", ai.asked.last().second)
+        rule = RuleAnswer(TalkReply("옛말."), "core", "다시", 1.0); say("다시 말해 줘"); assertEquals("답 8.", text)
+        rule = RuleAnswer(TalkReply("규칙의 답."), "words"); ai.answers += "답."; say("새 말", now = 1_000 + PhoneAiBrain.FORGET_MS + 1); assertEquals(listOf("새 말"), ai.asked.last().second)
+        brain.close(); ai.answers += "답."; say("또"); assertEquals(listOf("또"), ai.asked.last().second)
     }
 
     @Test fun `이름을 안 부른 이야기는 짐작하지 않는다`() {

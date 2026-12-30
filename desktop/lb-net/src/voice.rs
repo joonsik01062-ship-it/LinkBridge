@@ -210,6 +210,16 @@ pub trait VoiceOs: Send + Sync {
         None
     }
     /// 마우스가 그 자리에 있고 거기가 그 창일 때만 누른다.
+    /// 바탕화면·작업 표시줄이 앞이면 그 창들(아니면 비어 있다).
+    fn shell_windows(&self) -> Vec<u64> {
+        Vec::new()
+    }
+    fn shell_items(&self, _ids: &[u64]) -> Vec<Item> {
+        Vec::new()
+    }
+    fn shell_press(&self, _key: u64) -> Acted {
+        Acted::Failed
+    }
     /// 지금 노트북에서 소리가 나고 있나.
     fn sound_playing(&self) -> bool {
         false
@@ -1532,6 +1542,23 @@ fn settled(seen: &mut Option<(Vec<String>, u64)>, now: Vec<String>, at: u64) -> 
 
 const NOT_READY: &str = "연 창이 앞에 나온 것을 확인하지 못해서 멈췄어요. 다시 말해 주세요.";
 const NO_FRONT: &str = "앞에 열린 창이 없어요.";
+
+/// 브라우저 창 제목에서 끝의 프로그램 이름을 뗀다: "뉴스 - Google Chrome" → "뉴스".
+fn page_title(t: &str) -> &str {
+    const APPS: [&str; 7] = [
+        "Google Chrome",
+        "Microsoft Edge",
+        "Microsoft\u{200b} Edge",
+        "Whale",
+        "Mozilla Firefox",
+        "Brave",
+        "Opera",
+    ];
+    let t2 = t.trim_end();
+    APPS.iter()
+        .find_map(|a| t2.strip_suffix(a))
+        .map_or(t, |rest| rest.trim_end_matches([' ', '-', '—', '–']))
+}
 const OWN: &str = "LinkBridge 창에는 말로 누르거나 적지 않아요. 다른 창을 앞으로 가져와 주세요.";
 const MOVED: &str = "다른 창이 앞에 나와서 멈췄어요. 그 창에는 아무것도 하지 않았어요.";
 const NO_BOX: &str = "글자 칸을 확인하지 못해서 적지 않았어요. 적을 곳을 먼저 눌러 주세요.";
@@ -2240,11 +2267,11 @@ impl Ctx<'_> {
             }
             Op::WinNext => {
                 let front = self.os.front().map(|w| w.id);
-                let next = self
-                    .os
-                    .windows()
-                    .into_iter()
-                    .find(|w| !w.minimized && Some(w.id) != front);
+                // 펼쳐진 창이 없으면 접어 둔 창을 꺼낸다.
+                let mut others = self.os.windows();
+                others.retain(|w| Some(w.id) != front);
+                let shown = others.iter().position(|w| !w.minimized);
+                let next = others.into_iter().nth(shown.unwrap_or(0));
                 let Some(w) = next else {
                     return fail("바꿀 다른 창이 없어요.");
                 };
@@ -3248,11 +3275,29 @@ impl Ctx<'_> {
 
     fn window_named(&mut self, s: &str) -> Result<Win, Stop> {
         let mut wins = self.os.windows();
+        // "인터넷 창"·"브라우저 창"은 어느 브라우저든 가장 최근 것.
+        if ["인터넷", "브라우저", "인터넷브라우저", "웹브라우저"].contains(&words::norm(s).as_str())
+        {
+            return match wins.iter().position(|w| self.os.is_browser(&w.exe)) {
+                Some(i) => Ok(wins.swap_remove(i)),
+                None => fail("열려 있는 브라우저 창이 없어요."),
+            };
+        }
         // 프로그램 이름이면 그 프로그램의 가장 최근 창.
         if let Some(i) = words::exe_named(s).and_then(|e| wins.iter().position(|w| w.exe == e)) {
             return Ok(wins.swap_remove(i));
         }
-        let titles: Vec<&str> = wins.iter().map(|w| w.title.as_str()).collect();
+        // 브라우저 제목 끝의 프로그램 이름은 빼고 견준다("구글 창"이 아무 'Google Chrome' 창이나 고르지 않게).
+        let titles: Vec<&str> = wins
+            .iter()
+            .map(|w| {
+                if self.os.is_browser(&w.exe) {
+                    page_title(&w.title)
+                } else {
+                    &w.title
+                }
+            })
+            .collect();
         match words::pick(s, &titles) {
             Pick::One(i) => Ok(wins.swap_remove(i)),
             Pick::Many(v) => {
@@ -3361,7 +3406,41 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// 바탕화면 아이콘·작업 표시줄(시작 등). 앞에 앱 창이 없을 때만 온다. 누르는 것만 하고 글쇠·닫기는 보내지 않는다.
+    fn click_shell(&mut self, ids: &[u64], s: &str) -> Done {
+        self.check()?;
+        let os = self.os;
+        let mut all = dedupe(os.shell_items(ids));
+        all.retain(|i| i.visible && i.enabled);
+        let names: Vec<&str> = all.iter().map(|i| i.name.as_str()).collect();
+        let hit = match words::pick_button(s, &names) {
+            Pick::One(i) => &all[i],
+            Pick::Many(_) => {
+                return fail(
+                    "바탕화면·작업 표시줄에 비슷한 것이 여럿이에요. 이름을 끝까지 말해 주세요.",
+                )
+            }
+            Pick::None => return fail("바탕화면·작업 표시줄에서 그 이름을 찾지 못했어요."),
+        };
+        if see::risky(&hit.name) {
+            return fail(
+                "지우거나 끄는 뜻이라 여기서는 누르지 않아요. 노트북에서 직접 눌러 주세요.",
+            );
+        }
+        self.glide(hit.key)?;
+        self.check()?;
+        let r = os.shell_press(hit.key);
+        self.moved = Moved::Click;
+        self.acted(r, "눌렀어요.", "눌러 달라고 보냈어요.", "누르지 못했어요.")
+    }
+
     fn click(&mut self, s: &str, at: Option<Spot>) -> Done {
+        if self.target.is_none() && self.os.front().is_none() && self.os.gate() != Gate::Own {
+            let ids = self.os.shell_windows();
+            if !ids.is_empty() {
+                return self.click_shell(&ids, s);
+            }
+        }
         let w = self.hands()?;
         let os = self.os;
         let mut faded = false;

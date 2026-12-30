@@ -117,3 +117,6 @@ test('자료 모양이 틀리면 어느 줄인지 알려 준다', () => {
   t('keywords.txt', '\n조건이 없는 줄\n', /keywords\.txt.*\d+/); t('talk.txt', '\n이상한 줄\n', /talk\.txt.*\d+/); t('knowledge.txt', '\nz 이상한 줄\n', /knowledge\.txt.*\d+/);
   fs.cpSync(DATA, d, { recursive: true }); fs.appendFileSync(path.join(d, 'keywords.txt'), '\n시험 | 별똥별 | 네, 주인님! 좋아요.\n'); assert.ok(build({ dir: d }).bad.length > 0); fs.rmSync(d, { recursive: true });
 });
+test('좋은 일이라고만 하면 아는 척하지 않고 무슨 일인지 되묻는다', () => {
+  for (const q of ['나 칭찬 받았어', '안녕 나 칭찬 받았어', '나 오늘 학교에서 칭찬받았어', '선생님이 칭찬해줬어', '나 상 받았어', '나 합격했어', '나 해냈어', '나 1등 했어']) { const r = ask(q); assert.match(r.text, /[?]$/, q + ' → ' + r.text); assert.doesNotMatch(r.text, /만했|보람|애쓰|좋은 판/, q); }
+});

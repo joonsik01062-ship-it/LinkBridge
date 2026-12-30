@@ -256,9 +256,9 @@ pub use crate::voice_sys::{
 };
 #[cfg(windows)]
 pub use crate::voice_uia::{
-    ui_fills_screen, ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep, ui_link_info,
-    ui_marks, ui_page_links, ui_page_tree, ui_place, ui_press, ui_report, ui_same, ui_spot,
-    ui_tabs, ui_text, ui_toggled, FocusTry,
+    shell_windows, ui_fills_screen, ui_focus, ui_focus_page, ui_in_page, ui_items, ui_keep,
+    ui_link_info, ui_marks, ui_page_links, ui_page_tree, ui_place, ui_press, ui_report, ui_same,
+    ui_shell_items, ui_shell_press, ui_spot, ui_tabs, ui_text, ui_toggled, FocusTry,
 };
 
 #[cfg(not(windows))]
@@ -437,6 +437,15 @@ mod stub {
     }
     pub fn sound_playing() -> bool {
         false
+    }
+    pub fn shell_windows() -> Vec<u64> {
+        Vec::new()
+    }
+    pub fn ui_shell_items(_wins: &[u64]) -> Vec<UiItem> {
+        Vec::new()
+    }
+    pub fn ui_shell_press(_key: u64) -> Acted {
+        Acted::Failed
     }
     pub fn ui_place() -> UiPlace {
         UiPlace::Unknown

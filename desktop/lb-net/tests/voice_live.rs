@@ -278,6 +278,9 @@ impl VoiceOs for Runner {
         window_rect(id: u64) -> Option<(i32, i32, i32, i32)>;
         click_point(id: u64, x: i32, y: i32) -> bool;
         sound_playing() -> bool;
+        shell_windows() -> Vec<u64>;
+        shell_items(ids: &[u64]) -> Vec<Item>;
+        shell_press(key: u64) -> Acted;
     }
 }
 
@@ -2116,4 +2119,48 @@ fn voice_live_ocr_sides_and_risky() {
     assert!(none.is_none(), "둘인데 묻지 않고 눌렀다");
     assert!(early.is_none(), "지우기를 묻지 않고 눌렀다");
     assert_eq!(yes.as_deref(), Some("삭제@22"));
+}
+
+/// 우클릭 메뉴처럼 따로 뜬 창의 항목도 눌린다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_popup_menu() {
+    let _limit = limit("voice_live_popup_menu");
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    let st = me.say(json!([{"op": "open", "s": "메모장"}, {"op": "type", "s": "abc"}]));
+    let Some(w) = os.front().filter(|w| w.exe == "notepad.exe") else {
+        return skip(&format!("메모장이 앞에 없다: {st:?}"));
+    };
+    // Shift+F10 = 우클릭 메뉴.
+    os.chord(&[0x10, 0x79]);
+    std::thread::sleep(Duration::from_secs(1));
+    let mut got = me.say(json!([{"op": "click", "s": "모두 선택"}]));
+    if got.0 != "done" {
+        got = me.say(json!([{"op": "click", "s": "select all"}]));
+    }
+    os.chord(&[0x1B]);
+    shut(&os, w.id);
+    assert_eq!(got.0, "done", "{}", got.2);
+}
+
+/// 바탕화면·작업 표시줄이 앞일 때 '시작'을 누를 수 있다.
+#[test]
+#[ignore = "진짜 화면에서만"]
+fn voice_live_taskbar_start() {
+    let _limit = limit("voice_live_taskbar_start");
+    let Some(os) = desk() else { return };
+    let me = Phone::new();
+    me.say(json!([{"op": "desktop"}]));
+    std::thread::sleep(Duration::from_secs(1));
+    if os.front().is_some() || os.shell_windows().is_empty() {
+        return skip(&format!("바탕화면이 앞이 아니다: {:?}", os.front()));
+    }
+    let mut got = me.say(json!([{"op": "click", "s": "시작"}]));
+    if got.0 != "done" {
+        got = me.say(json!([{"op": "click", "s": "start"}]));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    os.chord(&[0x1B]);
+    assert_eq!(got.0, "done", "{}", got.2);
 }

@@ -335,6 +335,15 @@ impl VoiceOs for RealOs {
     fn window_rect(&self, id: u64) -> Option<(i32, i32, i32, i32)> {
         lb_os::window_rect(id).map(|r| (r.left, r.top, r.right, r.bottom))
     }
+    fn shell_windows(&self) -> Vec<u64> {
+        os::shell_windows()
+    }
+    fn shell_items(&self, ids: &[u64]) -> Vec<Item> {
+        items(os::ui_shell_items(ids))
+    }
+    fn shell_press(&self, key: u64) -> Acted {
+        os::ui_shell_press(key)
+    }
     fn sound_playing(&self) -> bool {
         os::sound_playing()
     }

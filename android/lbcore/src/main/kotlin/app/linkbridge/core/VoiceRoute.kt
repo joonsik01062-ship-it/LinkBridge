@@ -37,13 +37,59 @@ object AegisReply {
     }.getOrNull()
 }
 
-/** 부르는 이름 "이지스"와 자주 잘못 받아 적히는 꼴. */
+/**
+ * 부르는 이름 "이지스"와 자주 잘못 받아 적히는 꼴. 적어 둔 꼴([NAME])에 없으면 맨 앞 세 글자를 자모로 견준다([near]):
+ * "이지수·이지쓰·이즈스·리지스·이치스·잊이스·2지스"처럼 "이지스"와 소리 하나만 다른 것까지 이름이다.
+ */
 object VoiceName {
-    private val NAME = Regex("^\\s*(?:(?:야|아|어|음|저기|헤이|자|네)[\\s,.!]+)?(?:(?:에이|에|이)\\s*지\\s*[스쓰즈]|이\\s*(?:집[사스]|제\\s*스)|aegis|이\\s?g스)\\s*(야|아|님|씨)?(?=[\\s,.!?~]|$)([,.!?~]*)\\s*", RegexOption.IGNORE_CASE)
+    private const val LEAD = "^\\s*(?:(?:야|아|어|음|저기|헤이|자|네)[\\s,.!]+)?"
+    private val NAME = Regex("$LEAD((?:에이|에|이)\\s*지\\s*[스쓰즈]|이\\s*(?:집[사스]|제\\s*스)|aegis|이\\s?g스)\\s*(야|아|님|씨)?(?=[\\s,.!?~]|$)([,.!?~]*)\\s*", RegexOption.IGNORE_CASE)
+    /** 이름일 수 있는 맨 앞의 한 낱말, 또는 띄어 적힌 두 낱말. */
+    private val ONE = Regex("$LEAD([가-힣2]{3,4})(?=[\\s,.!?~]|$)([,.!?~]*)\\s*")
+    private val TWO = Regex("$LEAD([가-힣2]{1,2} [가-힣]{1,3})(?=[\\s,.!?~]|$)([,.!?~]*)\\s*")
 
+    private val ABOUT_PERSON = Regex("^(?:검색|찾아|써|눌러|열어|전화|문자|한테|만났|왔|랑|하고)")
     /** [rest]=이름을 뗀 말(이름만 불렀으면 빈 글), [sure]="이지스야"나 쉼표처럼 부른 것이 틀림없다. */
     class Called(val rest: String, val sure: Boolean)
-    fun strip(text: String): Called? = NAME.find(text)?.let { Called(text.substring(it.range.last + 1).trim(), it.groupValues[1].isNotEmpty() || it.groupValues[2].isNotEmpty()) }
+    private class Found(val name: IntRange, val end: Int, val sure: Boolean)
+
+    private fun find(text: String): Found? {
+        NAME.find(text)?.let { m -> val g = m.groups[1]!!.range; return Found(g, m.range.last + 1, m.groupValues[2].isNotEmpty() || m.groupValues[3].isNotEmpty()) }
+        for ((re, most) in listOf(ONE to 1, TWO to 0)) {
+            val m = re.find(text) ?: continue
+            val g = m.groups[1]!!.range
+            var w = m.groupValues[1].replace(" ", "")
+            val called = w.length == 4 && w[3] in "야아님씨"
+            if (called) w = w.dropLast(1)
+            // 띄어 적힌 것은 소리가 똑같을 때만("이 지수 봐"는 이 지수 이야기다).
+            // "이지수"는 사람 이름이기도 하다: 부른 티가 없이 그 사람을 두고 하는 말이면 그대로 둔다.
+            if (w == "이지수" && !called && m.groupValues[2].isEmpty() && ABOUT_PERSON.containsMatchIn(text.substring(m.range.last + 1).trim())) return null
+            if (w.length == 3 && near(w) <= most) return Found(g.first..(g.last - if (called) 1 else 0), m.range.last + 1, called || m.groupValues[2].isNotEmpty())
+        }
+        return null
+    }
+
+    /** 세 글자가 "이지스"와 다른 소리의 수. 이름으로 볼 수 없으면 큰 수. */
+    private fun near(word: String): Int {
+        var w = word.replace('2', '이')
+        if (w[0] == '잊' && w[1] == '이') w = "이지" + w[2] // 받침이 뒤로 넘어간 소리
+        if (w.any { it !in '가'..'힣' }) return FAR
+        fun head(i: Int) = (w[i] - '가') / 588
+        fun vowel(i: Int) = (w[i] - '가') % 588 / 28
+        fun tail(i: Int) = (w[i] - '가') % 28
+        fun cost(x: Int, same: List<Int>, close: List<Int>) = when (x) { in same -> 0; in close -> 1; else -> FAR }
+        // 초성: ㄹ=5 ㅅ=9 ㅆ=10 ㅇ=11 ㅈ=12 ㅉ=13 ㅊ=14, 가운뎃소리: ㅜ=13 ㅡ=18 ㅣ=20, 받침: ㅅ=19
+        return cost(head(0), listOf(11), listOf(5)) + cost(vowel(0), listOf(20), emptyList()) + cost(tail(0), listOf(0), emptyList()) +
+            cost(head(1), listOf(12, 13), listOf(14)) + cost(vowel(1), listOf(20), listOf(18)) + cost(tail(1), listOf(0), listOf(19)) +
+            cost(head(2), listOf(9, 10), listOf(12)) + cost(vowel(2), listOf(18), listOf(13)) + cost(tail(2), listOf(0), emptyList())
+    }
+
+    private const val FAR = 100
+
+    fun strip(text: String): Called? = find(text)?.let { Called(text.substring(it.end).trim(), it.sure) }
+
+    /** 화면에 보일 말: 이름으로 알아들은 곳을 "이지스"로 적는다. */
+    fun fix(text: String): String = find(text)?.let { text.replaceRange(it.name, "이지스") } ?: text
 }
 
 /** 한마디를 시킨 일과 대화로 나눈다. 시킨 일이 늘 먼저다. */
@@ -100,6 +146,8 @@ object VoiceRoute {
             // "이지스 검색해 줘": 부른 것이 아니라 그 이름을 찾으라는 말이다.
             said(first, ctx).let { w -> if (w is VoiceResult.Do && w.steps.none(VoiceIntent::heavy) && VoiceSense.sure(first, w) === w && w.steps.none(VoiceSense::restart)) return Heard(w, true) }
         }
+        // "이지스 유튜브": 부르고 아는 사이트·앱 이름만 말하면 그것을 연다. 이름 없이 한마디만 한 것은 열지 않는다.
+        if (names.first() != null && (r is VoiceResult.Ignore || r is VoiceResult.Unknown && r.say == null)) bare(texts[0], ctx)?.let { return Heard(it, true) }
         split(texts[0], r, ctx)?.let { (cmd, talk) -> return VoiceSense.sure(texts[0], cmd).let { x -> Heard(x, called, if (x === cmd) talk else texts[0].takeIf { called }) } }
         (VoiceSense.song(texts[0], r) ?: VoiceSense.read(texts[0], r, ctx))?.let { r = it }
         r = VoiceSense.sure(texts[0], r)
@@ -115,6 +163,13 @@ object VoiceRoute {
     private val FIRM = Regex("(?:하게|보게|받게|듣게|쓰게|니까|하자|보자|듣자|싶어|싶다|모르겠어|심심한데|심심해|같은데|됐어|닫았네|안와|안돼|거야|볼래)$")
     private val LOOSE = Regex("(?:게|자|니까|네|다|어|아|해|돼|와|데|야|려고|서|라)$")
     private val PLAIN = setOf("아까", "그거", "이거", "저거", "그리고", "하고", "에서", "마다", "보다", "처음부터")
+
+    private fun bare(text: String, ctx: VoiceContext): VoiceResult? {
+        val name = text.trim().trimEnd('.', ',', '!', '?', '~')
+        val type = VoiceWords.known(name)?.type
+        if (type != VoiceWords.Type.SITE && type != VoiceWords.Type.APP) return null
+        return (said("$name 열어 줘", ctx) as? VoiceResult.Do)?.takeIf { d -> d.steps.singleOrNull()?.op.let { it == VoiceOp.OPEN || it == VoiceOp.URL || it == VoiceOp.WIN_GO } }?.copy(heard = text)
+    }
 
     /**
      * 이름을 안 불렀을 때: 앞의 까닭을 떼고 끝의 시킨 일만 한다. 앞말이 시킨 일이면 떼지 않는다(하나를 빼먹는다).
