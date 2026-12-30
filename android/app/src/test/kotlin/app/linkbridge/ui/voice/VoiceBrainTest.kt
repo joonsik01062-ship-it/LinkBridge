@@ -440,6 +440,38 @@ class VoiceBrainTest {
         ear.hear("소리 줄여"); val n = mouth.said.size; aiEnd!!("늦은 답입니다."); assertEquals(n, mouth.said.size); assertTrue("늦은" !in v.ui.reply)
         mouth.end(); v.ok(); ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); ear.hear("소리 줄여"); aiEnd!!("밝기 낮춰 줘"); assertTrue(v.ui.tips.isEmpty())
     }
+
+    private var disk = ""
+    private fun book() = app.linkbridge.core.VoiceTaught.Book({ disk }, { disk = it })
+
+    @Test fun `고쳐 주면 다음부터 그렇게 듣고 지우면 잊는다`() {
+        b.taught = book(); b.turnOn()
+        ear.hear("뽀로롱 뿅"); val before = pc.runs.size
+        ear.hear("아니야 내 말은 아래로 내려")
+        assertEquals(VoiceOp.SCROLL, pc.runs.last().second.single().op); assertEquals(before + 1, pc.runs.size)
+        assertEquals("뽀로롱 뿅", ui.mine.taught.single().said); assertTrue("다음부터" in ui.note, ui.note)
+        reply(0, St.DONE); ear.hear("뽀로롱 뿅"); assertEquals(before + 2, pc.runs.size); assertEquals(VoiceOp.SCROLL, pc.runs.last().second.single().op)
+        b.turnOff(); assertEquals(1, ui.mine.taught.size, "꺼도 목록은 남는다")
+        b.turnOn(); b.forget("뽀로롱 뿅"); assertTrue(ui.mine.taught.isEmpty())
+        val n = pc.runs.size; ear.hear("뽀로롱 뿅"); assertEquals(n, pc.runs.size)
+    }
+
+    @Test fun `지우기·끄기는 배운 말이어도 물어보고 한다`() {
+        b.taught = book(); b.turnOn()
+        ear.hear("잘 자 컴퓨터야"); val n = pc.runs.size
+        ear.hear("아니 내 말은 노트북 꺼"); assertEquals(n, pc.runs.size, "바로 끄지 않는다"); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips)
+        ear.hear("아니"); assertEquals(n, pc.runs.size)
+        ear.hear("잘 자 컴퓨터야"); assertEquals(n, pc.runs.size); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips)
+        ear.hear("응"); assertEquals(VoiceOp.SHUTDOWN, pc.runs.last().second.single().op)
+    }
+
+    @Test fun `고칠 앞말이 없거나 멈추는 말·입력 글은 배우지 않는다`() {
+        b.taught = book(); b.turnOn()
+        ear.hear("아니야 내 말은 아래로 내려"); assertEquals(1, pc.runs.size); assertTrue(ui.mine.taught.isEmpty())
+        reply(0, St.DONE); ear.hear("취소"); ear.hear("아니야 내 말은 아래로 내려"); assertTrue(ui.mine.taught.isEmpty())
+        ear.hear("어쩌구 저쩌구"); ear.hear("아니야 내 말은 안녕이라고 써 줘"); assertTrue(ui.mine.taught.isEmpty())
+        ear.hear("아니야 내 말은 뿌뿌뿌"); assertTrue("못 알아들었어요" in ui.reply, ui.reply)
+    }
 }
 
 class VoiceLookFlowTest {

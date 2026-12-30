@@ -18,6 +18,7 @@ import app.linkbridge.core.VoiceOp
 import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
 import app.linkbridge.core.VoiceRoute
+import app.linkbridge.core.VoiceTaught
 import app.linkbridge.core.VoiceStep
 import java.time.LocalDateTime
 
@@ -123,7 +124,14 @@ data class VoiceUi(
     val noVoice: Boolean = false,
     /** 아직 맞추지 못한 알람의 단추에 쓸 말(없으면 빈 글). */
     val alarm: String = "",
+    /** 폰에 남겨 둔 것들(끄고 켜도 그대로 보인다). */
+    val mine: Mine = Mine(),
 ) {
+    data class Mine(
+        /** 고쳐 줘서 배운 말. */
+        val taught: List<VoiceTaught.Word> = emptyList(),
+    )
+
     enum class Mark { WAIT, DOING, OK, FAIL }
     data class Row(val label: String, val mark: Mark, val msg: String = "")
 }
@@ -182,6 +190,12 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     /** 폰으로 창을 가리키는 동안만 있다. */
     var pointer: VoicePointer? = null
+    /** 고쳐 주면 기억하기. 없으면 배우지 않는다. */
+    var taught: VoiceTaught.Book? = null
+        set(b) { field = b; showTaught() }
+    /** 바로 앞에 들은 말: "아니야, 내 말은 ○○"이 고치는 것. */
+    private var missed = ""
+    private var missedAt = NEVER
     /** 이번 말을 시작할 때 겨누고 있던 창(말하는 사이 손이 움직여도 바뀌지 않는다). */
     private var aimed: Any? = null
     private var aimedTurn = -1
@@ -239,7 +253,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     fun turnOn() {
         if (listen.on) return
         fails = 0
-        ui = VoiceUi(on = true, resting = resting(), examples = ui.examples, news = ui.news, speaking = ui.speaking, speak = ui.speak, noVoice = ui.noVoice)
+        ui = VoiceUi(on = true, resting = resting(), examples = ui.examples, news = ui.news, speaking = ui.speaking, speak = ui.speak, noVoice = ui.noVoice, mine = ui.mine)
         act(listen.turnOn(now()))
         switchOff = false; probeAt = NEVER
         check(); probe()
@@ -352,15 +366,67 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         out.began(turn)
         fails = 0
         set(ui.copy(partial = "", earTrouble = false)) // 바로 바꾸면 화면에 흐린 중간 글이 남는다
+        val fix = VoiceTaught.correction(alternatives.first())
+        if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (offered(alternatives.first(), { no -> listen.handled(turn, no, now()) }) { plan -> listen.heard(turn, context(), now()) { plan } }) return
         if (!light && point(alternatives.map { VoiceName.strip(it)?.rest?.ifEmpty { null } ?: it })) { act(listen.handled(turn, alternatives.first(), now())); return }
         val mine = echo.hears(alternatives.first(), now())
+        if (!mine) {
+            missed = alternatives.first(); missedAt = now()
+            if (learned(alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }) return
+        }
         var h: VoiceRoute.Heard? = null
         batch {
             act(listen.heard(turn, context().copy(light = light), now()) { c -> if (mine) VoiceResult.Ignore(alternatives.first()) else eyes(route(alternatives, c), alternatives.first()).also { h = it }.result })
             h?.let { answer(it, alternatives.first()) }
         }
     }
+
+    // ── 고쳐 주면 기억하기 ──
+
+    /** "아니야, 내 말은 ○○": ○○를 하고, 앞의 말은 다음부터 ○○로 듣는다. [send]는 뜻을 듣기에 넘긴다. */
+    private fun fixed(candidates: List<String>, text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
+        dropOffer()
+        val book = taught
+        val found = candidates.firstNotNullOfOrNull { x -> (route(listOf(x), context()).result as? VoiceResult.Do)?.let { x to it } }
+        fun only(why: String) = batch { act(send(VoiceResult.Ignore(text))); show(why, text); say(why) }
+        if (found == null) { only("“${candidates.first()}”도 못 알아들었어요. 기억하지 않았어요."); return }
+        val (meant, plan) = found
+        val before = missed.takeIf { it.isNotEmpty() && now() - missedAt <= FIX_MS }
+        missed = ""
+        // "멈춰"·"말로 조작 꺼"와 입력 글은 다른 뜻으로 바꾸지 않는다.
+        val kept = before != null && book != null && !VoiceTaught.typing(plan.steps) &&
+            route(listOf(before), context()).result.let { it !is VoiceResult.Cancel && it !is VoiceResult.StopListening } && book.add(before, meant)
+        if (kept) showTaught()
+        val told = if (kept) "다음부터 “$before”는 “$meant”로 알아들을게요." else if (before == null) "고칠 말이 없어서 기억하지는 않았어요." else "이 말은 기억하지 않았어요."
+        run(plan, text, send)
+        set(ui.copy(note = listOf(told, ui.note).filter { it.isNotEmpty() }.joinToString(" "), news = ui.news + 1))
+    }
+
+    /** 배운 말이면 배운 뜻으로 하고 true. */
+    private fun learned(text: String, send: (VoiceResult) -> List<VoiceListen.Act>): Boolean {
+        val w = taught?.find(text) ?: return false
+        val plan = route(listOf(w.meant), context()).result as? VoiceResult.Do ?: return false
+        dropOffer()
+        run(plan, text, send)
+        return true
+    }
+
+    /** 고친 뜻·배운 뜻을 한다. 지우기·보내기·결제·끄기일 수 있으면 먼저 묻는다. */
+    private fun run(plan: VoiceResult.Do, text: String, send: (VoiceResult) -> List<VoiceListen.Act>) {
+        if (!VoiceTaught.weighty(plan.steps)) { batch { act(send(plan)) }; return }
+        batch {
+            act(send(VoiceResult.Ignore(text)))
+            val why = laptop.problem()
+            if (why != null) { show(why.help, text); say(why.say) }
+            else ask(PhoneAiOrder.Offer(plan, "“${plan.heard}” 할까요? “응”이나 “아니”로 말해 주세요."), text)
+        }
+    }
+
+    private fun showTaught() { set(ui.copy(mine = ui.mine.copy(taught = taught?.all().orEmpty()))) }
+
+    /** 배운 말 하나를 지운다. */
+    fun forget(said: String) { taught?.remove(said); showTaught() }
 
     /** 물어 둔 일에 한 대답이면 처리하고 true. 다른 말이면 물어 둔 것을 버리고 보통 말로 듣는다. */
     private fun offered(text: String, no: (String) -> List<VoiceListen.Act>, yes: (VoiceResult.Do) -> List<VoiceListen.Act>): Boolean {
@@ -519,12 +585,16 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     }
 
     /** 예시·권하는 말을 눌렀거나 음성 입력 창으로 말했다. 꺼져 있어도 한 번 한다. */
-    fun said(alternatives: List<String>) {
+    fun said(alternatives: List<String>, spoken: Boolean = false) {
         val l = alternatives.filter { it.isNotBlank() }
         if (l.isEmpty()) return
         check()
         hush()
+        val fix = VoiceTaught.correction(l.first())
+        if (fix.isNotEmpty()) { fixed(fix, l.first()) { r -> listen.tapped(context(), now()) { r } }; return }
+        if (spoken) { missed = l.first(); missedAt = now() }
         if (offered(l.first(), { listOf() }) { plan -> listen.tapped(context(), now()) { plan } }) return
+        if (learned(l.first()) { r -> listen.tapped(context(), now()) { r } }) return
         var h: VoiceRoute.Heard? = null
         batch {
             act(listen.tapped(context(), now()) { c -> eyes(route(l, c), l.first()).also { h = it }.result })
@@ -729,7 +799,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice) }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine); missed = "" }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).
@@ -740,6 +810,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     companion object {
         /** 이보다 오래된 창 목록은 말하는 동안 새로 받는다. */
         const val STALE_MS = 20_000L
+        /** 이만큼 안에 고쳐 주면 앞의 말을 고치는 것으로 본다. */
+        const val FIX_MS = 60_000L
         /** 도중의 글이 이만큼 그대로면 다 들은 것으로 본다. */
         const val STABLE_MS = 600L
         const val GAP_MS = 10_000L

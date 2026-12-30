@@ -54,7 +54,7 @@ class VoiceActivity : ComponentActivity() {
                     HoldMicWhile(dialog) // 음성 입력 창이 떠 있는 동안 우리 귀는 쉰다
                     val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
                         dialog = false
-                        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.let { VoiceControl.said(it) }
+                        r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.let { VoiceControl.said(it, spoken = true) }
                     }
                     LaunchedEffect(ui.on, ui.partial, ui.news, ui.choices, touched) {
                         bright(true)
@@ -73,6 +73,7 @@ class VoiceActivity : ComponentActivity() {
                         onMicSettings = { VoiceControl.openMicSettings() },
                         onSpeak = { VoiceControl.speak(it) },
                         onAlarm = { VoiceControl.lateAlarm() },
+                        onForget = { VoiceControl.forget(it) },
                     )
                 }
             }

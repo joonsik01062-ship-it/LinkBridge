@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.linkbridge.core.VoiceIntent
+import app.linkbridge.core.VoiceTaught
 import app.linkbridge.ui.ExitButton
 import app.linkbridge.ui.LB
 import app.linkbridge.ui.PhoneAiModel
@@ -67,7 +68,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -82,8 +83,8 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Scroll(Modifier.weight(1.3f), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1f)) { Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
         }
     }
 }
@@ -180,6 +181,17 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     }
 }
 
+/** 고쳐 줘서 배운 말. 하나씩 지운다. 없으면 아무것도 보이지 않는다. */
+@Composable
+private fun Taught(words: List<VoiceTaught.Word>, onForget: (String) -> Unit) {
+    if (words.isEmpty()) return
+    Text("배운 말", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+    for (w in words) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("“${w.said}” → “${w.meant}”", fontSize = 18.sp, lineHeight = 24.sp, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { onForget(w.said) }, modifier = Modifier.minTouch().semantics { contentDescription = "배운 말 ${w.said} 지우기" }, border = BorderStroke(1.dp, LB.LineStrong)) { Text("지우기", fontSize = 16.sp) }
+    }
+}
+
 /** '소리로 대답' 스위치. 줄 전체를 눌러도 된다. */
 @Composable
 private fun SpeakSwitch(ui: VoiceUi, onSpeak: (Boolean) -> Unit) {
@@ -241,4 +253,5 @@ private const val HELP = "• 아는 말은 다시 묻지 않고 바로 해요. 
     "• 이 화면을 나가도 앱 안에서는 계속 들어요. 앱에서 나가면 마이크를 놓고, 돌아오면 이어 들어요.\n" +
     "• 켜져 있는 동안에는 폰을 눕혀도 핸드폰 마우스로 바뀌지 않아요.\n" +
     "• 10분 동안 시킨 말이 없으면 저절로 꺼져요.\n" +
-    "• 말소리와 들은 글은 저장하지 않아요. 노트북에는 할 일만 보내요. 폰의 음성 인식 서비스가 말소리를 인터넷으로 보낼 수 있어요."
+    "• 잘못 알아들었으면 “아니야, 내 말은 유튜브 열어”처럼 말하세요. 다음부터 기억해요. 지우기·보내기·결제·끄기는 배운 말이어도 다시 물어요.\n" +
+    "• 말소리는 저장하지 않아요. 고쳐 준 말만 폰에 남고 [지우기]로 없애요. 노트북에는 할 일만 보내요. 폰의 음성 인식 서비스가 말소리를 인터넷으로 보낼 수 있어요."

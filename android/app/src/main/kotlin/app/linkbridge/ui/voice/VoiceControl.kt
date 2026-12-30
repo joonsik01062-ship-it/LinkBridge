@@ -20,6 +20,7 @@ import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.Platform
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceStep
+import app.linkbridge.core.VoiceTaught
 import app.linkbridge.link.LayoutClient
 import app.linkbridge.link.LinkRuntime
 import app.linkbridge.link.VoiceClient
@@ -48,6 +49,9 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private var made: VoiceBrain? = null
     private fun prefs() = app.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
     private const val KEY_SPEAK = "speak"
+    private const val KEY_TAUGHT = "taught"
+    /** 배운 말. 폰에만 둔다(이 앱은 백업하지 않는다). */
+    private val taught = VoiceTaught.Book({ prefs().getString(KEY_TAUGHT, "") }, { prefs().edit().putString(KEY_TAUGHT, it).apply() })
 
     /** 대화하는 머리(이지스). 켜져 있는 동안만 메모리에 있다. */
     private val talk by lazy { AegisTalk(app, main) }
@@ -60,7 +64,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     /** 화면을 만졌다: 말하던 것을 그친다. */
     fun hush() { made?.hush() }
     /** 화면을 그리기 전에 기억해 둔 스위치를 [ui]에 넣는다. */
-    fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null && ui.speak != on) ui = ui.copy(speak = on) }
+    fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null) ui = ui.copy(speak = on, mine = ui.mine.copy(taught = taught.all())) }
 
     private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime, mouth = mouth, clock = PhoneClock(app)).also { b ->
         made = b
@@ -74,6 +78,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         b.sight = PhoneSight(PhoneAiModel)
         b.talk = brains
         b.speak(prefs().getBoolean(KEY_SPEAK, true))
+        b.taught = taught
     }
 
     /** 화면이 읽는 상태. */
@@ -130,7 +135,9 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     fun turnOff() { made?.turnOff() }
 
     /** 보기·예시를 눌렀거나 음성 입력 창으로 말했다. */
-    fun said(alternatives: List<String>) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives) }
+    fun said(alternatives: List<String>, spoken: Boolean = false) { if (brain.ui.speak) mouth.warm(); brain.said(alternatives, spoken) }
+    /** 배운 말 하나를 지운다. */
+    fun forget(said: String) = brain.forget(said)
     fun choose(i: Int) = brain.choose(i)
     /** 아직 못 맞춘 알람을 맞춘다. */
     fun lateAlarm() { made?.lateAlarm() }
