@@ -64,7 +64,7 @@ class VoiceFlowTest {
         val s = VoiceNote.Sender()
         fun List<ByteArray>.words() = map { it.toString(Charsets.UTF_8) }
         s.next(true, false, "", 0)
-        assertEquals(listOf("{\"text\":\"들은 말: 계속 내려\\n하는 중…\"}"), s.next(true, false, "", 1, "계속 내려", true, "x").words())
+        assertEquals(listOf("{\"text\":\"들은 말: 계속 내려\\nx\\n하는 중…\"}"), s.next(true, false, "", 1, "계속 내려", true, "x").words())
         assertEquals(listOf("{\"text\":\"들은 말: 계속 내려\\n멈췄어요\"}"), s.next(true, false, "", 2, "계속 내려", false, "멈췄어요").words())
     }
 }
