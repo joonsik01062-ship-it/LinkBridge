@@ -277,6 +277,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         var partialAt = 0L
         /** 소리를 끊었고 글이 끝맺은 가벼운 시킴말이면, 마지막 답을 기다리지 않고 그 글로 바로 한다. */
         val fast = Runnable { if (g == gen) { stop(); deliver(emptyList()) } }
+        /** 인식기가 마이크를 직접 여는 길('띵 소리 없이 듣기' 끔): 끝맺은 가벼운 시킴말이 더 안 바뀌면 인식기의 말끝을 기다리지 않는다. */
+        val direct = Runnable { if (g == gen && partial.isNotBlank()) { val said = partial; stop(); deliver(listOf(said)) } }
         fun soon() {
             main.removeCallbacks(fast)
             if (usedOwn && cut && VoiceEndpoint.quickWords(partial)) main.postDelayed(fast, maxOf(0L, STILL_MS - (SystemClock.elapsedRealtime() - partialAt)))
@@ -312,7 +314,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                         val more = if (VoiceEndpoint.dangling(t)) MORE_MS else 0L
                         main.postDelayed(settled, SETTLE_MS + more); main.postDelayed(giveUp, GIVE_UP_MS + more)
                     }
-                    if (t != partial) partialAt = SystemClock.elapsedRealtime()
+                    if (t != partial) {
+                        partialAt = SystemClock.elapsedRealtime()
+                        if (!usedOwn) { main.removeCallbacks(direct); if (VoiceEndpoint.quickWords(t)) main.postDelayed(direct, DIRECT_STILL_MS) }
+                    }
                     partial = t
                     if (VoiceName.strip(t) != null) named = t
                     if (usedOwn) mic?.let { it.quick = VoiceEndpoint.quickWords(t); it.open = VoiceEndpoint.dangling(t) }
@@ -391,6 +396,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         private const val SETTLE_MS = 1_500L
         /** "그리고"에서 쉬면 이만큼 더 기다린다. */
         private const val MORE_MS = 1_000L
+        /** 직접 듣기에서 끝맺은 말이 이만큼 그대로면 바로 한다(중간 글이 늦게 오는 것을 헤아려 0.3초보다 길게). */
+        private const val DIRECT_STILL_MS = 700L
         private const val CUT_MS = 4_000L
         /** 바로 하려면 글이 이만큼은 그대로여야 한다. */
         private const val STILL_MS = 300L
