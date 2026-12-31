@@ -83,7 +83,7 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         private const val FADE = 0.99
 
         /** 말끝이 이러면 더 이을 말이 거의 없다. "열어"·"해"처럼 "~서/~고"로 이어질 수 있는 끝은 넣지 않는다. */
-        private val MOVE_END = Regex("(?:움직여|옮겨|이동해)$")
+        private val MOVE_END = Regex("움직여$")
         private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨|눌러)$")
 
         /**

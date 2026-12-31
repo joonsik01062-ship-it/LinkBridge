@@ -94,7 +94,7 @@ object VoiceName {
     fun heard(text: String): String = text.replace(NAEHAE, "내일").replace(CHEAPEST, "최저가")
 
     /** "최저가"를 잘못 적은 것. "최적화"는 그대로 둔다. */
-    private val CHEAPEST = Regex("최적 ?[가과](?=$|[\\s,.!?~]|[를을는로])")
+    private val CHEAPEST = Regex("최적 ?[가과](?! ?최[선악])(?=$|[\\s,.!?~]|[를을는로])")
 
     /** 중간 글([named])에는 있던 이름이 마지막 답에서 통째로 지워졌으면 다시 붙인다. */
     fun keep(named: String, finals: List<String>): List<String> {

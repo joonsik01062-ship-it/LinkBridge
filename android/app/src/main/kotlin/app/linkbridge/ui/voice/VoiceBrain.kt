@@ -407,7 +407,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun resting() = when { hidden -> "앱이 뒤에 있어 마이크를 놓았어요"; call -> "통화 중이라 쉬어요"; otherMic -> "다른 기능이 마이크를 쓰고 있어 잠깐 쉬어요"; else -> null }
 
     private fun rest() {
-        if (ui.speaking && (hidden || otherMic || call)) { hush(); return }
+        // 대답 중의 끼어들기 듣기도 마이크를 쥐고 있다: 놓아야 할 때는 함께 끈다.
+        if (ui.speaking && (hidden || otherMic || call)) { ear.stop(); hush(); return }
         if (listen.on) set(ui.copy(resting = resting(), partial = if (resting() != null) "" else ui.partial))
         act(listen.micTaken(hidden || otherMic || call || ui.speaking))
     }

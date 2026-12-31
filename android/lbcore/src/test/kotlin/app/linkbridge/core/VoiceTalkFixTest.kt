@@ -56,6 +56,16 @@ class VoiceTalkFixTest {
             assertTrue(VoiceRoute.route(listOf("이지스 " + VoiceCommandish.example(s)), VoiceContext(), false).result is VoiceResult.Do, s)
     }
 
+    @Test fun `테스터가 찾은 말`() {
+        fun steps(s: String) = (VoiceRoute.route(listOf("이지스 $s"), VoiceContext(), false).result as? VoiceResult.Do)?.steps?.map { it.op }
+        for (s in listOf("마우스 조금 올려", "마우스 더 내려 줘", "마우스 많이 올려")) assertEquals(listOf(VoiceOp.MOUSE_MOVE), steps(s), s)
+        for (s in listOf("마우스 찾아 주세요", "마우스 어디 있어", "마우스 어딨어", "마우스 사라졌어", "마우스 가운데로 옮기라니까", "마우스 제자리로")) assertEquals(listOf(VoiceOp.MOUSE_CELL), steps(s), s)
+        assertEquals(listOf(VoiceOp.MOUSE), steps("마우스로 눌러 줘"))
+        for (s in listOf("마우스가 뭐야", "마우스 너무 비싸", "마우스 고장났어", "클릭이 잘 안 돼", "노트북 추천 좀 해 줘", "친구가 마음을 안 열어", "컴퓨터 좀 그만해 라고", "영상 찍을 때 팁 좀 줘")) assertTrue(!VoiceCommandish.looks(s), s)
+        for (s in listOf("저는 마우스를 못 움직입니다", "마우스는 못 움직여요")) assertTrue(PhoneAiText.denies(s), s)
+        assertTrue(!PhoneAiText.denies("컴퓨터 화면을 오래 보면 눈이 편히 쉬지 못해요"))
+    }
+
     @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
         for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
             "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))

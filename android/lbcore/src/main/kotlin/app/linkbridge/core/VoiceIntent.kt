@@ -221,8 +221,8 @@ object VoiceIntent {
         return null
     }
     private const val PTR = "(?:마우스(?:커서|포인터|포인트|표인터|화살표)?|커서|포인터|화살표)(?:를|을|좀|위치)*"
-    private const val SPOT = "(?:화면)?(?:의)?(?:((?:정|한)?(?:가운데|가온데|중앙|중간|복판|센터|간))|(왼|오른)(?:쪽)?(위|아래)(?:쪽)?(?:구석|끝|모서리|귀퉁이))"
-    private const val PTR_MOVE = "(?:움직여|옮겨|이동해|이동시켜|이동|위치시켜|가|와|오게해|가게해|보내|놔|놓아|둬|해|갖다놔|갖다놓아|갖다둬|가져가|가져와|가져다놔|가져다놓아|갖고와|끌어와|끌고와|데려와)(?:놔|봐)?(?:줘|줘요|주세요|줄래|줄래요|라|요)?"
+    private const val SPOT = "(?:화면)?(?:의)?(?:((?:정|한)?(?:가운데|가온데|중앙|중간|복판|센터|간))|(왼|오른|좌|우)(?:쪽|측)?(위|아래|상|하)(?:쪽|단)?(?:구석|끝|모서리|귀퉁이))"
+    private const val PTR_MOVE = "(?:움직여|옮겨|이동해|이동시켜|이동|위치시켜|가|와|오게해|가게해|보내|놔|놓아|둬|해|갖다놔|갖다놓아|갖다둬|가져가|가져와|가져다놔|가져다놓아|갖고와|끌어와|끌고와|데려와|가져다|옮기라고|옮기라니까|움직일수있어)(?:놔|봐)?(?:줘|줘요|주세요|줄래|줄래요|라|요)?"
     private const val PUT = "(?:(?:으로|로|에다가|에다|에)(?:좀|다시)?(?:$PTR_MOVE)?|(?:좀|다시)?$PTR_MOVE)"
 
     /** 마우스를 자리로 옮기는 여러 말, 안 보일 때, 어디로인지 없는 말. [c]=띄어쓰기를 뺀 말. */
@@ -230,14 +230,19 @@ object VoiceIntent {
         fun go(vararg x: VoiceStep) = done(x.toList(), raw)
         listOf(PTR + SPOT + PUT, "$SPOT(?:으로|로|에)$PTR(?:$PTR_MOVE)?").firstNotNullOfOrNull { rx(it).matchEntire(c) }?.let { m ->
             val (mid, x, y) = m.destructured
-            return go(VoiceStep(VoiceOp.MOUSE_CELL, if (mid.isNotEmpty()) "20,13" else (if (x == "왼") "1" else "40") + "," + (if (y == "위") "1" else "25")))
+            return go(VoiceStep(VoiceOp.MOUSE_CELL, if (mid.isNotEmpty()) "20,13" else (if (x == "왼" || x == "좌") "1" else "40") + "," + (if (y == "위" || y == "상") "1" else "25")))
         }
-        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:가|를)?(?:좀)?(?:어디(?:있어|갔어|야)|안보여|찾아(?:줘|봐)?)", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"))
-        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:를)?(?:좀)?(?:움직여|옮겨|흔들어|이동해)(?:봐)?(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
+        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:가|를)?(?:좀)?(?:어디(?:에)?(?:있어|있어요|갔어|갔지|야)|어딨어|안보여|안보여요|사라졌어|없어졌어|찾아(?:줘|줘요|주세요|줄래|봐)?)", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"))
+        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:를)?(?:좀)?(?:움직여|옮겨|흔들어|이동해)(?:봐)?(?:줘|주세요|줄래|줄래요)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
         if (hit("화면(?:의)?(?:정|한)?(?:가운데|중앙|중간)(?:를|을|에)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"), VoiceStep(VoiceOp.MOUSE, "left"))
-        rx("마우스(?:를)?(?:좀)?(올려|내려)(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.MOUSE_MOVE, if (it.groupValues[1] == "올려") "up" else "down", 400)) }
+        rx("마우스(?:를)?(?:좀)?(조금만|조금|살짝|더|많이)?(?:더)?(올려|내려)(?:줘|주세요)?").matchEntire(c)?.let { m ->
+            val far = when (m.groupValues[1]) { "" -> 400; "많이" -> 800; else -> 100 }
+            return go(VoiceStep(VoiceOp.MOUSE_MOVE, if (m.groupValues[2] == "올려") "up" else "down", far))
+        }
+        if (hit("마우스(?:로)(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.MOUSE, "left"))
+        if (hit("마우스(?:커서|포인터)?(?:를)?(?:제자리|원위치)(?:로)?(?:옮겨|보내|해|돌려)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"))
         rx("마우스(?:로)?(?:휠|스크롤)(?:을|를)?(?:좀)?(올려|내려)(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SCROLL, if (it.groupValues[1] == "올려") "up" else "down")) }
-        rx("(?:(?:영상|동영상)(?:을|를)?)?(?:좀)?(빨리|빠르게|느리게|천천히)(?:해)?(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SPEED, if (it.groupValues[1].startsWith("빠") || it.groupValues[1] == "빨리") "up" else "down")) }
+        rx("(?:영상|동영상)(?:을|를)?(?:좀)?(빨리|빠르게|느리게|천천히)(?:해)?(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SPEED, if (it.groupValues[1].startsWith("빠") || it.groupValues[1] == "빨리") "up" else "down")) }
         return null
     }
 

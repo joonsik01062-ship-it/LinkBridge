@@ -40,7 +40,7 @@ object VoiceNote {
         /** 폰 화면에 보이는 것을 빠뜨리지 않는다: 들은 말, 답([reply]), 일마다의 결과([detail]), 알림 줄([status]). 같은 말은 한 번만. */
         fun next(on: Boolean, speak: Boolean, reply: String, now: Long, heard: String = "", busy: Boolean = false, status: String = "", detail: List<String> = emptyList()): List<ByteArray> {
             val lines = mutableListOf<String>()
-            for (x in listOf(reply) + detail + status) if (x.isNotBlank() && lines.none { x in it }) lines.add(x)
+            for (x in listOf(reply) + detail + status) if (x.isNotBlank() && lines.none { x in it }) { lines.removeAll { it in x }; lines.add(x) }
             if (busy) lines.add(DOING)
             val view = if (heard.isBlank()) lines.joinToString("\n") else (listOf(HEARD + short(heard)) + lines).joinToString("\n")
             val out = mutableListOf<ByteArray>()

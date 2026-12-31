@@ -66,7 +66,7 @@ internal object VoiceChip {
     private fun said(ui: VoiceUi): String {
         val lines = mutableListOf<String>()
         val results = ui.rows.map { r -> rowText(r) + if (r.msg.isEmpty()) "" else " — ${r.msg}" }
-        for (x in listOf(ui.reply) + results + ui.note) if (x.isNotBlank() && lines.none { x in it }) lines.add(x)
+        for (x in listOf(ui.reply) + results + ui.note) if (x.isNotBlank() && lines.none { x in it }) { lines.removeAll { it in x }; lines.add(x) }
         if (ui.heard.isNotEmpty() && lines.none { ui.heard in it }) lines.add(0, "“${ui.heard}”")
         return lines.joinToString("\n")
     }

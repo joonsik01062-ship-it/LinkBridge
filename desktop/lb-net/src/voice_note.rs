@@ -94,11 +94,12 @@ pub(super) fn look(me: &Inner) -> bool {
     warned.drain(..extra);
     drop(warned);
     if new {
-        // 답이 떠 있으면 지우지 않고 뒤에 덧붙인다.
-        let had = me.note.text().filter(|t| !t.contains(WARN));
-        me.note.set(Some(
-            had.map_or_else(|| WARN.to_string(), |t| format!("{t}\n{WARN}")),
-        ));
+        // 답이 떠 있으면 지우지 않고 뒤에 덧붙인다. 주의 글이 이미 있으면 그대로 둔다.
+        match me.note.text() {
+            Some(t) if t.contains(WARN) => {}
+            Some(t) => me.note.set(Some(format!("{t}\n{WARN}"))),
+            None => me.note.set(Some(WARN.to_string())),
+        }
     }
     new
 }
