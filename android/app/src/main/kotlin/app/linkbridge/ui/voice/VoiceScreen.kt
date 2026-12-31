@@ -119,6 +119,8 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
             fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = if (listening || ui.speaking) LB.Accent else if (ui.on && ui.problem != null) LB.Danger else LB.TextMuted, modifier = Modifier.semantics { heading() },
         )
     }
+    if (ui.speaking) Button(onClick = { VoiceControl.hush() }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("그만", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+    if (ui.on && PhoneEar.watched.isNotEmpty()) Text(PhoneEar.watched, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
     if (ui.on && PhoneEar.status.isNotEmpty()) {
         Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
         OutlinedButton(onClick = { PhoneEar.swapAsked = true }) { Text("듣는 도구 바꾸기", fontSize = 16.sp) }

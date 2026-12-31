@@ -126,7 +126,23 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     override fun watch(called: () -> Unit) {
         stop()
         // '띵' 없이 흘려 넣는 길에서만 한다: 아니면 말하는 내내 '띵'이 난다.
-        if (Build.VERSION.SDK_INT >= 33 && piping() && granted()) watchRound(gen, called, WATCH_ROUNDS)
+        val why = when {
+            Build.VERSION.SDK_INT < 33 -> "안 함(안드로이드 13부터)"
+            !piping() -> "안 함('띵 소리 없이 듣기'가 꺼짐)"
+            !granted() -> "안 함(마이크 허락 없음)"
+            else -> null
+        }
+        heard = Watched()
+        if (why != null) { watched = "끼어들기: $why"; return }
+        if (Build.VERSION.SDK_INT >= 33) watchRound(gen, called, WATCH_ROUNDS)
+    }
+
+    /** 끼어들기가 안 될 때 어디서 막혔는지 화면에 남긴다. 들은 글은 넣지 않고 글자 수만 센다. */
+    private class Watched { var mic = "못 켬"; var voice = 0; var texts = 0; var longest = 0; var found = false; val errors = ArrayList<Int>() }
+    private var heard = Watched()
+    private fun tell() {
+        watched = "끼어들기 기록: 마이크 ${heard.mic}, 말소리 ${heard.voice}번, 글 받음 ${heard.texts}번(가장 긴 ${heard.longest}자), 이름 ${if (heard.found) "찾음" else "못 찾음"}" +
+            if (heard.errors.isEmpty()) "" else ", 오류 ${heard.errors.takeLast(6).joinToString()}"
     }
 
     /** 이름을 기다리는 듣기 한 번. 인식기를 바꾸거나 고르는 셈에는 넣지 않는다. */
@@ -151,7 +167,11 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             main.postDelayed({ watchRound(g, called, left - 1) }, SWAP_MS)
         }
         fun check(b: Bundle?): Boolean {
-            if (over || g != gen || texts(b).none(VoiceName::calls)) return false
+            if (over || g != gen) return false
+            val said = texts(b)
+            said.firstOrNull()?.let { heard.texts++; heard.longest = maxOf(heard.longest, it.length); tell() }
+            if (said.none(VoiceName::calls)) return false
+            heard.found = true; tell()
             over = true
             stop()
             called()
@@ -166,16 +186,17 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(b: Bundle?) { check(b) }
-            override fun onError(error: Int) = again()
+            override fun onError(error: Int) { if (!over && g == gen) { heard.errors += error; tell() }; again() }
             override fun onResults(b: Bundle?) { if (!check(b)) again() }
         })
         val i = intent()
         mic = OwnMic.open(
             skipMs = 0, floor = VoiceEndpoint.LOW, echo = true,
-            voice = { main.post { if (!over && g == gen) runCatching { r.startListening(i) }.onFailure { again() } } },
+            voice = { main.post { if (!over && g == gen) { heard.voice++; tell(); runCatching { r.startListening(i) }.onFailure { again() } } } },
             ended = {},
         )?.also { it.into(i) }
-        if (mic == null) { over = true; runCatching { r.destroy() }; rec = null }
+        if (mic == null) { over = true; runCatching { r.destroy() }; rec = null } else heard.mic = "켬"
+        tell()
     }
 
     override fun stop() {
@@ -352,6 +373,9 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         @Volatile var swapAsked = false
         /** 화면에 보이는 듣기 상태 한 줄(안 들릴 때 까닭을 알려고). 들은 말은 넣지 않는다. */
         var status by mutableStateOf("")
+            private set
+        /** 지난 대답 동안의 끼어들기 듣기가 어떻게 됐는지 한 줄. */
+        var watched by mutableStateOf("")
             private set
         private const val DEAF = 3
         /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
