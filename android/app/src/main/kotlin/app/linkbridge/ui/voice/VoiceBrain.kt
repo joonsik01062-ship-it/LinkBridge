@@ -40,6 +40,8 @@ interface VoiceEar {
     }
     fun listen(turn: Int, delayMs: Long, out: Out)
     fun stop()
+    /** 대답하는 동안 이름만 기다린다(들리면 [called]). [stop]이나 [listen]에 끝난다. 할 수 없는 귀는 아무것도 안 한다. */
+    fun watch(called: () -> Unit) {}
 }
 
 /** 말하는 입(진짜는 폰의 읽어 주기, 시험에서는 가짜). */
@@ -344,6 +346,13 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         rest()
     }
 
+    /** 대답 중에 이름을 불렀다: 말을 멈추고 듣는다. */
+    private fun called() {
+        if (!ui.speaking) return
+        hush()
+        talkUntil = now() + TALK_MS
+    }
+
     private fun canSpeak() = ui.speak && !hidden && !otherMic && !call && mouth?.ready() == true
 
     private fun say(text: String) { if (canSpeak()) lines.addLast(text) }
@@ -365,6 +374,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val no = ++lineNo
         set(ui.copy(speaking = true))
         rest()
+        // 제 말에 이름이 들어 있으면 스스로 멈추지 않게 듣지 않는다.
+        if (listen.on) { if (VoiceName.calls(t) || t.contains("이지스")) ear.stop() else ear.watch(::called) }
         mouth?.say(t, VoiceReply.limitMs(t)) { if (no == lineNo && ui.speaking) lineDone() }
     }
 

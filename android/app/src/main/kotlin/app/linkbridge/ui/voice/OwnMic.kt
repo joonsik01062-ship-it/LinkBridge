@@ -93,9 +93,10 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
         }
 
         @SuppressLint("MissingPermission") // 부르는 쪽이 마이크 허락을 먼저 본다.
-        fun open(skipMs: Long, floor: Double, voice: () -> Unit, ended: () -> Unit): OwnMic? = runCatching {
+        fun open(skipMs: Long, floor: Double, voice: () -> Unit, ended: () -> Unit, echo: Boolean = false): OwnMic? = runCatching {
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val r = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, ROOM))
+            // [echo]=폰이 말하는 동안 듣는다: 제 소리를 빼 주는 통화용 길을 쓴다(폰마다 얼마나 빼는지 다르다).
+            val r = AudioRecord(if (echo) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 2, ROOM))
             if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); return null }
             val (read, write) = runCatching { ParcelFileDescriptor.createPipe() }.getOrElse { r.release(); return null }
             OwnMic(r, read, write, skipMs, floor, voice, ended)

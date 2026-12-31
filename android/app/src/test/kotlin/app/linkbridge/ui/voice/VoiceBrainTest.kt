@@ -24,7 +24,9 @@ class VoiceBrainTest {
     private class Ear : VoiceEar {
         var turn = -1; var stops = 0; var starts = 0; lateinit var out: VoiceEar.Out
         override fun listen(turn: Int, delayMs: Long, out: VoiceEar.Out) { this.turn = turn; this.out = out; starts++ }
-        override fun stop() { stops++ }
+        override fun stop() { stops++; watching = null }
+        var watching: (() -> Unit)? = null
+        override fun watch(called: () -> Unit) { watching = called }
         fun hear(vararg t: String) = out.result(turn, t.toList())
     }
     private class Laptop : VoiceLaptop {
@@ -405,6 +407,17 @@ class VoiceBrainTest {
     }
     private fun VoiceBrain.ok() = state(State(pc.runs.last().first, 0, St.DONE))
     private fun VoiceBrain.offer() { aiAnswers += "밝기 낮춰 줘"; ear.hear("이지스 글씨가 번져서 못 보겠네 좀"); assertEquals("밝기를 줄일까요?", ui.reply); assertEquals(VoiceBrain.OFFER_TIPS, ui.tips); assertTrue(pc.runs.isEmpty(), "묻기 전에는 하지 않는다"); mouth.end() }
+
+    @Test fun `대답 중에 이름을 부르면 말을 멈추고 듣는다`() {
+        val v = withAi(); aiSlow = true
+        ear.hear("이지스 나 오늘 상 받았어"); aiPart("정말 잘하셨습니다. 무")
+        val n = ear.starts; val stops = mouth.stops
+        ear.watching!!.invoke()
+        assertTrue(!v.ui.speaking); assertEquals(stops + 1, mouth.stops); assertEquals(n + 1, ear.starts)
+        val said = mouth.said.size
+        aiEnd!!("정말 잘하셨습니다. 무슨 상입니까?")
+        assertEquals(said, mouth.said.size, "멈추라고 한 뒤의 뒷말은 말하지 않는다")
+    }
 
     @Test fun `AI의 첫 문장은 먼저 말하고 둘째 문장을 이어 말한 뒤에 듣는다`() {
         val v = withAi(); aiSlow = true

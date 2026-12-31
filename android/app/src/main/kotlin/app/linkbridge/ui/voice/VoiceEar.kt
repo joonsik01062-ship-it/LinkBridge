@@ -18,6 +18,7 @@ import android.speech.SpeechRecognizer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.annotation.RequiresApi
 import app.linkbridge.core.VoiceEndpoint
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceListen.Fail
@@ -120,6 +121,61 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         stop()
         val g = gen
         main.postDelayed({ if (g == gen) open(turn, out) }, delayMs)
+    }
+
+    override fun watch(called: () -> Unit) {
+        stop()
+        // '띵' 없이 흘려 넣는 길에서만 한다: 아니면 말하는 내내 '띵'이 난다.
+        if (Build.VERSION.SDK_INT >= 33 && piping() && granted()) watchRound(gen, called, WATCH_ROUNDS)
+    }
+
+    /** 이름을 기다리는 듣기 한 번. 인식기를 바꾸거나 고르는 셈에는 넣지 않는다. */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun watchRound(g: Int, called: () -> Unit, left: Int) {
+        if (g != gen || left <= 0) return
+        val kind = picker.current ?: return
+        val r = runCatching {
+            when (kind) {
+                EarKind.ON_DEVICE -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
+                EarKind.DEFAULT -> SpeechRecognizer.createSpeechRecognizer(ctx)
+                EarKind.GOOGLE -> SpeechRecognizer.createSpeechRecognizer(ctx, google)
+            }
+        }.getOrNull() ?: return
+        var over = false
+        fun again() {
+            if (over || g != gen) return
+            over = true
+            runCatching { r.cancel() }; runCatching { r.destroy() }
+            if (rec === r) rec = null
+            mic?.close(); mic = null
+            main.postDelayed({ watchRound(g, called, left - 1) }, SWAP_MS)
+        }
+        fun check(b: Bundle?): Boolean {
+            if (over || g != gen || texts(b).none(VoiceName::calls)) return false
+            over = true
+            stop()
+            called()
+            return true
+        }
+        rec = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+            override fun onPartialResults(b: Bundle?) { check(b) }
+            override fun onError(error: Int) = again()
+            override fun onResults(b: Bundle?) { if (!check(b)) again() }
+        })
+        val i = intent()
+        mic = OwnMic.open(
+            skipMs = 0, floor = VoiceEndpoint.LOW, echo = true,
+            voice = { main.post { if (!over && g == gen) runCatching { r.startListening(i) }.onFailure { again() } } },
+            ended = {},
+        )?.also { it.into(i) }
+        if (mic == null) { over = true; runCatching { r.destroy() }; rec = null }
     }
 
     override fun stop() {
@@ -301,6 +357,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
         private val PASSING = setOf(1, 2, 4, 10, 11)
         private const val SWAP_MS = 250L
+        /** 한 번 대답하는 동안 다시 듣는 가장 많은 횟수. */
+        private const val WATCH_ROUNDS = 20
         /** 이 안에 준비됐다는 답이 없으면 먹통으로 본다. */
         private const val READY_MS = 6_000L
         private const val QUIET_MS = 20_000L

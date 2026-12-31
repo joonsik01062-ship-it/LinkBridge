@@ -101,6 +101,12 @@ object VoiceName {
         return finals.map { if (strip(it) == null) "이지스 $it" else it }
     }
 
+    /** 말 어딘가에서 이름을 불렀는가. 대답 중에 듣는 글에는 이지스 자신의 말이 앞에 섞일 수 있어 맨 앞만 보지 않는다. */
+    fun calls(text: String): Boolean {
+        val words = text.split(' ').filter(String::isNotBlank)
+        return words.indices.any { strip(words.subList(it, words.size).joinToString(" ")) != null }
+    }
+
     fun strip(text: String): Called? = find(text)?.let { Called(text.substring(it.end).trim(), it.sure) }
 
     /** 화면에 보일 말: 이름으로 알아들은 곳을 "이지스"로 적는다. */
