@@ -5,7 +5,7 @@
   async function show() {
     try {
       const t = (await call("voice_note")) || "";
-      if ($("n").textContent !== t) { $("n").textContent = t; $("n").scrollTop = 0; }
+      if ($("n").textContent !== t) { $("n").textContent = t; $("n").scrollTop = $("n").scrollHeight; }
     } catch (_) {}
   }
   show();

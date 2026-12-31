@@ -39,6 +39,23 @@ class VoiceTalkFixTest {
         assertTrue(VoiceIntent.parse("에어팟 최저가 찾아 줘") is VoiceResult.Do)
     }
 
+    @Test fun `마우스를 옮기는 여러 말은 대화로 넘어가지 않는다`() {
+        fun steps(s: String) = (VoiceRoute.route(listOf("이지스 $s"), VoiceContext(), false).result as? VoiceResult.Do)?.steps?.map { it.op to it.s }
+        val mid = listOf(VoiceOp.MOUSE_CELL to "20,13")
+        for (s in listOf("마우스 포인터 가운데로 움직여", "마우스 포인터를 간으로 옮겨 줘", "마우스를 간으로 옮겨", "마우스 가운데로 가져가", "마우스 가운데로 갖다 놔", "가운데로 마우스 옮겨", "화면 가운데로 마우스 움직여", "마우스 화살표 가운데로 옮겨", "마우스 가운데 놔 줘", "마우스 커서를 화면 한가운데에 놓아 줘", "마우스 찾아 줘", "마우스 안 보여"))
+            assertEquals(mid, steps(s), s)
+        assertEquals(listOf(VoiceOp.MOUSE_CELL to "1,1"), steps("마우스를 왼쪽 위 구석으로"))
+        assertEquals(listOf(VoiceOp.MOUSE_CELL to "40,25"), steps("마우스 오른쪽 아래 끝으로 보내"))
+        assertEquals(VoiceOp.MOUSE_MOVE, steps("마우스 올려")?.single()?.first)
+        for (s in listOf("마우스 움직여", "마우스로 끌어 줘")) assertTrue(VoiceRoute.route(listOf("이지스 $s"), VoiceContext(), false).result is VoiceResult.Unknown, s)
+        for (s in listOf("마우스 포인터를 저기로 옮겨 줘", "마우스 좀 어떻게 해 줘", "볼륨 좀 어떻게 해 줘")) assertTrue(VoiceCommandish.looks(s), s)
+        for (s in listOf("마우스 새로 샀어", "창밖에 눈 온다", "어제 유튜브 보다가 늦게 잤어", "목소리가 좋네", "수학 공부 어떻게 해")) assertTrue(!VoiceCommandish.looks(s), s)
+        assertTrue(PhoneAiText.denies("저는 사용자의 마우스 포인터를 움직여 드릴 수 없습니다."))
+        assertTrue(PhoneAiText.claims("마우스 포인터를 옮겼습니다."))
+        for (s in listOf("마우스", "클릭", "소리", "밝기", "창", "글자", "영상", "아래로 내려", "열어", "그거"))
+            assertTrue(VoiceRoute.route(listOf("이지스 " + VoiceCommandish.example(s)), VoiceContext(), false).result is VoiceResult.Do, s)
+    }
+
     @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
         for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
             "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))

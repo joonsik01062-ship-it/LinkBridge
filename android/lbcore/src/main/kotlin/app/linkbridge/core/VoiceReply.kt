@@ -83,6 +83,9 @@ class VoiceReply {
         const val ALARM_NONE = "알람을 맞추지 못했습니다. 이 폰의 시계 앱이 받아 주지 않았습니다."
         const val NOT_HEARD = "알아듣지 못했습니다."
         const val CANNOT = "아직 못 하는 일입니다."
+
+        /** 시키는 말 같은데 못 알아들었다: 못 한다고 하지 않고, 들은 말과 되는 말을 알려 준다. */
+        fun notDone(heard: String) = "“${heard.trim()}”라고 들었는데, 명령으로 알아듣지 못해서 안 했습니다. “${VoiceCommandish.example(heard)}”처럼 다시 말씀해 주세요."
         const val STOPPING = "네, 멈추겠습니다."
         private const val SORRY = "하지 못했습니다."
         private const val IN_ORDER = "네, 차례대로 하겠습니다."

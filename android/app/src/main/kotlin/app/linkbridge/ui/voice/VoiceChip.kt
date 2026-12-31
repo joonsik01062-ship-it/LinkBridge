@@ -58,12 +58,18 @@ internal object VoiceChip {
         else if (ui.choices.isEmpty() && seenChoices.isNotEmpty()) closeCard(root) // 골랐거나 다른 것을 시켰다
         seenChoices = ui.choices
         if (ui.partial.isNotEmpty()) toast(a, root, "“${ui.partial}”")
-        else if (ui.news != seenNews) toast(a, root, listOf(ui.heard.takeIf { it.isNotEmpty() && it !in ui.note }?.let { "“$it”" }, said(ui)).filterNotNull().joinToString("\n"))
+        else if (ui.news != seenNews) toast(a, root, said(ui))
         seenNews = ui.news
     }
 
-    /** 대답이 있으면 대답을, 안 됐거나 물어볼 것이 있으면 그 말을. 할 일의 이름은 대답에 이미 들어 있다. */
-    private fun said(ui: VoiceUi) = if (ui.reply.isNotEmpty() && (ui.note.isEmpty() || ui.note == ui.rows.joinToString(" → ") { it.label })) ui.reply else ui.note
+    /** 들은 말, 대답, 일마다의 결과, 알림 줄을 빠짐없이(같은 말은 한 번만). */
+    private fun said(ui: VoiceUi): String {
+        val lines = mutableListOf<String>()
+        val results = ui.rows.map { r -> rowText(r) + if (r.msg.isEmpty()) "" else " — ${r.msg}" }
+        for (x in listOf(ui.reply) + results + ui.note) if (x.isNotBlank() && lines.none { x in it }) lines.add(x)
+        if (ui.heard.isNotEmpty() && lines.none { ui.heard in it }) lines.add(0, "“${ui.heard}”")
+        return lines.joinToString("\n")
+    }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun chip(a: Activity, root: ViewGroup): TextView {
@@ -105,16 +111,16 @@ internal object VoiceChip {
     private fun toast(a: Activity, root: ViewGroup, text: String) {
         if (text.isBlank() || root.findViewWithTag<View>(TAG_CARD) != null) return
         val v = root.findViewWithTag<TextView>(TAG_TOAST) ?: TextView(a).apply {
-            tag = TAG_TOAST; textSize = 17f; maxLines = 6; gravity = Gravity.CENTER; setTextColor(Color.WHITE); isClickable = false
+            tag = TAG_TOAST; textSize = 17f; gravity = Gravity.CENTER; setTextColor(Color.WHITE); isClickable = false
             setPadding(dp(a, 16f), dp(a, 8f), dp(a, 16f), dp(a, 8f)); background = box(a, 0xE6102A43.toInt()); elevation = dp(a, 23f).toFloat()
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(a, 24f), 0, dp(a, 24f), dp(a, 72f)) })
+            root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(a, 24f), 0, dp(a, 24f), dp(a, 96f) + (root.rootWindowInsets?.let { @Suppress("DEPRECATION") it.systemWindowInsetBottom } ?: 0)) }) // 아래 탭 위에
         }
         v.text = text
         (v.getTag(R.id.voice_hide) as? Runnable)?.let { main.removeCallbacks(it) }
         val hide = Runnable { root.removeView(v) }
         v.setTag(R.id.voice_hide, hide)
-        main.postDelayed(hide, SHOW_MS)
+        main.postDelayed(hide, SHOW_MS + text.length * 80L) // 긴 글은 더 오래
     }
 
     private fun closeCard(root: ViewGroup) { root.findViewWithTag<View>(TAG_CARD)?.let { root.removeView(it) } }
@@ -147,7 +153,7 @@ internal object VoiceChip {
         ui.problem?.let { if (it.help != ui.note) body.addView(text(it.help, 16f)) }
         if (ui.heard.isNotEmpty()) body.addView(text("“${ui.heard}”", 20f, bold = true))
         if (ui.reply.isNotEmpty()) { body.addView(text(ui.reply, 17f, BLUE, bold = true)); if (ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) body.addView(text("폰 안의 AI가 한 답", 13f)) }
-        for (r in ui.rows) body.addView(text(rowText(r), 16f, rowColor(r)))
+        for (r in ui.rows) body.addView(text(rowText(r) + if (r.msg.isEmpty()) "" else " — ${r.msg}", 16f, rowColor(r)))
         if (ui.note.isNotEmpty() && ui.choices.isEmpty()) body.addView(text(ui.note, 16f))
         if (ui.choices.isNotEmpty()) {
             body.addView(text("어느 것인가요? 누르거나 “두 번째”처럼 말하세요.", 16f, bold = true))

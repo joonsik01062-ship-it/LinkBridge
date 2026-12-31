@@ -3337,8 +3337,8 @@ fn the_note_keeps_only_the_latest_answer_and_nothing_when_off() {
         Some("둘째\n답"),
         "모르는 꼴은 버린다"
     );
-    r.svc.handle_note(&json!({"text": "가".repeat(700)}));
-    assert_eq!(r.svc.note().unwrap().chars().count(), 601);
+    r.svc.handle_note(&json!({"text": "가".repeat(1300)}));
+    assert_eq!(r.svc.note().unwrap().chars().count(), 1201);
     r.svc.handle_note(&json!({"text": ""}));
     assert_eq!(r.svc.note(), None);
     r.svc.handle_note(&json!({"text": "셋째"}));

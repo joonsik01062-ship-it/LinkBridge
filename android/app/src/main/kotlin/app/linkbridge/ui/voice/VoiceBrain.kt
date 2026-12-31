@@ -788,7 +788,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (!h.called) return
         when (val r = h.result) {
             is VoiceResult.Ignore -> show(VoiceReply.NO_TALK, seen)
-            is VoiceResult.Unknown -> say(if (r.say != null) VoiceReply.CANNOT else VoiceReply.NOT_HEARD)
+            is VoiceResult.Unknown -> say(r.say ?: VoiceReply.NOT_HEARD)
             else -> {}
         }
     }

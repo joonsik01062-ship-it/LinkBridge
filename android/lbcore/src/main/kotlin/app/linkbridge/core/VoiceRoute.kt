@@ -166,7 +166,7 @@ object VoiceRoute {
         // 이름만 남는 후보도 자리를 지킨다: 둘째 후보가 첫 후보 행세를 하면 안 된다(끄기 같은 일은 첫 후보만 된다).
         val texts = raw.mapIndexed { i, t -> names[i]?.rest?.ifEmpty { null } ?: t }
         var r = said(texts, ctx)
-        if (r !is VoiceResult.Do && names.first()?.sure == false) {
+        if (r !is VoiceResult.Do && names.first()?.sure == false && Regex("^(?:을 |를 )?(?:검색|찾아)").containsMatchIn(texts[0])) {
             // "이지스 검색해 줘": 부른 것이 아니라 그 이름을 찾으라는 말이다.
             said(first, ctx).let { w -> if (w is VoiceResult.Do && w.steps.none(VoiceIntent::heavy) && VoiceSense.sure(first, w) === w && w.steps.none(VoiceSense::restart)) return Heard(w, true) }
         }

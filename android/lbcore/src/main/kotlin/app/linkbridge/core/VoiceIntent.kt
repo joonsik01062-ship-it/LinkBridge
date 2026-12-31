@@ -184,13 +184,14 @@ object VoiceIntent {
         if (!raw.trim().endsWith("?") && hit("(?:그|이)?작은(?:창|화면)(?:들)?(?:을|를)?(?:좀)?(?:다)?(?:최소화(?:해)?|내려)(?:줘|줘요|주세요)?", c)) return go(VoiceStep(VoiceOp.WIN_MIN, "작은"))
         if (hit("저장안함(?:버튼)?(?:을|를)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.CLICK, DONT))
         if (hit("(?:창|이창)?(?:을|를)?닫아(?:줘)?저장하고(?:나서)?", c)) return VoiceResult.Unknown(raw, listOf("저장하고 창 닫아"), "저장은 닫기 전에 해야 해요. “저장하고 창 닫아”라고 말해 주세요.")
-        if (hit("(?:길게|꾹|오래)(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), "길게 누르기는 아직 못 해요.")
+        if (hit("(?:마우스(?:를|로)?)?(?:(?:길게|꾹|오래)(?:눌러|클릭)(?:해)?|끌어|드래그(?:해)?)(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), "끌기와 길게 누르기는 아직 못 해요.")
+        if (!raw.trim().endsWith("?")) pointer(c, raw)?.let { return it }
         if (hit("(?:어+|음+|아+)(?:클릭)(?:해)?(?:줘)?", c)) return go(VoiceStep(VoiceOp.MOUSE, "left"))
         if (hit("마우스(?:를)?(?:화면)?(?:가운데|중앙)(?:으)?(?:로)?(?:가서|옮겨서|이동해서|움직여서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"), VoiceStep(VoiceOp.MOUSE, "left"))
         if (hit("마우스(?:를)?(?:옮겨서|움직여서|이동해서|가서)(?:눌러|클릭)(?:해)?(?:줘)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
         rx("(아래|위)로(?:내리고|올리고)(?:눌러|클릭)(?:해)?(?:줘)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SCROLL, if (it.groupValues[1] == "위") "up" else "down"), VoiceStep(VoiceOp.MOUSE, "left")) }
         // 화면 끝: 노트북은 한 번에 2000점까지라 두 번 보낸다.
-        rx("마우스(?:를)?(?:화면)?(?:맨|제일)(위|아래|왼|오른)(?:쪽|끝)?(?:(?:으)?로)?(?:옮겨|움직여|이동|이동해|가|보내)?(?:줘)?").matchEntire(c)?.let { m ->
+        rx("마우스(?:를)?(?:화면)?(?:맨|제일)(위|아래|왼|오른)(?:쪽|끝)?(?:(?:으)?로)?(?:옮겨|움직여|이동|이동해|가|보내|올려|내려)?(?:줘|주세요)?").matchEntire(c)?.let { m ->
             val x = VoiceStep(VoiceOp.MOUSE_MOVE, WAYS.getValue(m.groupValues[1]), 2_000)
             return go(x, x)
         }
@@ -206,7 +207,7 @@ object VoiceIntent {
         rx("(새창|이어서보기|이어보기)(?:버튼|단추)?(?:을|를)?(?:좀|한번)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?").matchEntire(c)?.let { m ->
             return go(VoiceStep(VoiceOp.CLICK, SPACED[m.groupValues[1]] ?: m.groupValues[1]))
         }
-        rx("마우스(?:를)?(살짝|조금|많이)?(왼쪽|오른쪽)(위|아래)(?:로)?").matchEntire(c)?.let { m ->
+        rx("마우스(?:를)?(살짝|조금|많이)?(왼쪽|오른쪽)(위|아래)(?:(?:으)?로)?(?:(?:옮겨|움직여|이동해|이동|가|보내)(?:줘|주세요)?)?").matchEntire(c)?.let { m ->
             val (how, x, y) = m.destructured
             val two = listOf("마우스 $how ${x}으로", "마우스 $how ${y}로").map { (read(it.replace("  ", " "), ctx) as? VoiceResult.Do)?.steps?.singleOrNull() ?: return null }
             return go(*two.toTypedArray())
@@ -219,6 +220,27 @@ object VoiceIntent {
         }
         return null
     }
+    private const val PTR = "(?:마우스(?:커서|포인터|포인트|표인터|화살표)?|커서|포인터|화살표)(?:를|을|좀|위치)*"
+    private const val SPOT = "(?:화면)?(?:의)?(?:((?:정|한)?(?:가운데|가온데|중앙|중간|복판|센터|간))|(왼|오른)(?:쪽)?(위|아래)(?:쪽)?(?:구석|끝|모서리|귀퉁이))"
+    private const val PTR_MOVE = "(?:움직여|옮겨|이동해|이동시켜|이동|위치시켜|가|와|오게해|가게해|보내|놔|놓아|둬|해|갖다놔|갖다놓아|갖다둬|가져가|가져와|가져다놔|가져다놓아|갖고와|끌어와|끌고와|데려와)(?:놔|봐)?(?:줘|줘요|주세요|줄래|줄래요|라|요)?"
+    private const val PUT = "(?:(?:으로|로|에다가|에다|에)(?:좀|다시)?(?:$PTR_MOVE)?|(?:좀|다시)?$PTR_MOVE)"
+
+    /** 마우스를 자리로 옮기는 여러 말, 안 보일 때, 어디로인지 없는 말. [c]=띄어쓰기를 뺀 말. */
+    private fun pointer(c: String, raw: String): VoiceResult? {
+        fun go(vararg x: VoiceStep) = done(x.toList(), raw)
+        listOf(PTR + SPOT + PUT, "$SPOT(?:으로|로|에)$PTR(?:$PTR_MOVE)?").firstNotNullOfOrNull { rx(it).matchEntire(c) }?.let { m ->
+            val (mid, x, y) = m.destructured
+            return go(VoiceStep(VoiceOp.MOUSE_CELL, if (mid.isNotEmpty()) "20,13" else (if (x == "왼") "1" else "40") + "," + (if (y == "위") "1" else "25")))
+        }
+        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:가|를)?(?:좀)?(?:어디(?:있어|갔어|야)|안보여|찾아(?:줘|봐)?)", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"))
+        if (hit("(?:마우스|커서)(?:커서|포인터)?(?:를)?(?:좀)?(?:움직여|옮겨|흔들어|이동해)(?:봐)?(?:줘|주세요)?", c)) return VoiceResult.Unknown(raw, emptyList(), NO_WHERE)
+        if (hit("화면(?:의)?(?:정|한)?(?:가운데|중앙|중간)(?:를|을|에)?(?:눌러|클릭)(?:해)?(?:줘|주세요)?", c)) return go(VoiceStep(VoiceOp.MOUSE_CELL, "20,13"), VoiceStep(VoiceOp.MOUSE, "left"))
+        rx("마우스(?:를)?(?:좀)?(올려|내려)(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.MOUSE_MOVE, if (it.groupValues[1] == "올려") "up" else "down", 400)) }
+        rx("마우스(?:로)?(?:휠|스크롤)(?:을|를)?(?:좀)?(올려|내려)(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SCROLL, if (it.groupValues[1] == "올려") "up" else "down")) }
+        rx("(?:(?:영상|동영상)(?:을|를)?)?(?:좀)?(빨리|빠르게|느리게|천천히)(?:해)?(?:줘|주세요)?").matchEntire(c)?.let { return go(VoiceStep(VoiceOp.SPEED, if (it.groupValues[1].startsWith("빠") || it.groupValues[1] == "빨리") "up" else "down")) }
+        return null
+    }
+
     private val WAYS = mapOf("위" to "up", "아래" to "down", "왼" to "left", "오른" to "right")
     private val COUNTS = listOf("한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열")
     private const val CELL = 40

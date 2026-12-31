@@ -113,12 +113,17 @@ object PhoneAiText {
     fun first(soFar: String): String? {
         val flat = soFar.lines().joinToString("\n") { it.replace(BULLET, "") }
         val end = Regex("[.?!](?=\\s)").find(flat) ?: return null
-        return tidy(flat.substring(0, end.range.last + 1))?.takeUnless(::claims)
+        return tidy(flat.substring(0, end.range.last + 1))?.takeUnless { claims(it) || denies(it) }
     }
 
-    private val ACT = Regex("알람|타이머|맞[추췄춰]|설정|[켰켜껐꺼끄]|[열닫]|틀|재생|낮[추췄춰]|올[리렸려]|줄[이였여]|키[우웠워]|높[이였여]|검색|찾아|보[내냈]|저장|예약|등록|추가|실행|주문|전화|깨[우웠워]|기록|메모|멈[추췄춰]|시작|바[꾸꿨꿔]")
+    private val ACT = Regex("알람|타이머|맞[추췄춰]|설정|[켰켜껐꺼끄]|[열닫]|틀|재생|낮[추췄춰]|올[리렸려]|줄[이였여]|키[우웠워]|높[이였여]|검색|찾아|보[내냈]|저장|예약|등록|추가|실행|주문|전화|옮[겨겼]|움직였|움직여 ?드|눌렀|눌러 ?드|클릭|깨[우웠워]|기록|메모|멈[추췄춰]|시작|바[꾸꿨꿔]")
     private val WILL = Regex("(?:하겠습니다|드리겠습니다|할게요|드릴게요|드렸습니다|해 두었습니다|해 뒀습니다|해 놓았습니다)[.]?$")
     private val WORDS_ONLY = Regex("(?:말씀|알려|설명해|추천해|대답해|답해|답변|응원|노력|집중|최선|들어드리|들어 드리|기다리|이야기해|얘기해|도와|함께|인사|조심|기억)\\s?(?:을|를)?\\s?(?:하|드리|해)?")
+
+    private val DENY = Regex("(?:마우스|커서|포인터|클릭|스크롤|화면|볼륨|창|노트북|컴퓨터)[^.?]{0,20}(?:수(?:는|가)? ?없|드리지 못|지 못)")
+
+    /** 앱이 실제로 하는 노트북 조작을 못 한다고 말하는가. */
+    fun denies(text: String) = DENY.containsMatchIn(text)
 
     /** 하지도 않은 일을 했다거나 하겠다고 말하는가("알람을 맞췄습니다", "밝기를 낮추겠습니다"). */
     fun claims(text: String): Boolean = text.split(Regex("(?<=[.?])\\s+")).any { s0 ->

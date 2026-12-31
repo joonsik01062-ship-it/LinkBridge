@@ -133,6 +133,18 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                 my != no -> done(Answer.Say(r.reply))
                 r.again && last != null -> done(Answer.Say(TalkReply(last, ai = true)))
                 r.maker && ai.ready() -> say(TalkReply(MADE_BY))
+                r.reply != null && (r.matched == "safety" || r.reply.alarm != null) -> say(r.reply)
+                // 시키는 말 같으면 AI와 잡담하지 않는다("마우스를 못 움직입니다" 같은 거짓말이 나온다).
+                state.doing.isEmpty() && VoiceCommandish.looks(text) ->
+                    if (order == null || !may || !ai.ready()) say(TalkReply(VoiceReply.notDone(text)))
+                    else order(my, text, order, LONG_MS) { g, _ ->
+                        when {
+                            g is PhoneAiOrder.Offer -> done(Answer.Ask(g))
+                            g == PhoneAiOrder.Not.HEAVY -> say(TalkReply(PhoneAiOrder.HEAVY))
+                            g == PhoneAiOrder.Not.CANNOT && VoiceCommandish.CANT.containsMatchIn(text) -> say(TalkReply(VoiceReply.CANNOT))
+                            else -> say(TalkReply(VoiceReply.notDone(text)))
+                        }
+                    }
                 !may || !ai.ready() -> say(r.reply)
                 r.astray(text) && order == null -> talk(my, text, r, LONG_MS, early, ::say)
                 r.first || order == null && (r.known(false) || r.fits(text) || r.unsure(text)) -> say(r.reply)
@@ -169,10 +181,12 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
             val h = head
             when {
                 // 첫 문장을 이미 들려줬다: 뒤가 늦거나 틀어지면 거기서 끝낸다(다른 답을 덧붙이지 않는다).
-                h != null -> say(TalkReply(if (t != null && t.startsWith(h) && !PhoneAiText.claims(t)) t else h, ai = true), true)
+                h != null -> say(TalkReply(if (t != null && t.startsWith(h) && !PhoneAiText.claims(t) && !PhoneAiText.denies(t)) t else h, ai = true), true)
                 t == null -> say(r.reply, false)
                 // 하지 않은 일을 했다고 하는 답은 들려주지 않는다.
                 PhoneAiText.claims(t) -> say(if (r.matched == "rule" || r.matched == "words" || r.matched == "everyday") r.reply else TalkReply(VoiceReply.CANNOT_DO), false)
+                // 되는 일을 못 한다고 하는 답도 들려주지 않는다.
+                PhoneAiText.denies(t) -> say(TalkReply(VoiceReply.notDone(text)), false)
                 else -> say(TalkReply(t, ai = true), true)
             }
         }

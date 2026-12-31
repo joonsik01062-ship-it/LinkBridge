@@ -323,7 +323,7 @@ internal object VoiceMore {
         if (!b.startsWith("마우스") && !b.startsWith("커서") && !b.startsWith("포인터")) return null
         val move = v in setOf(V.SEND, V.GO, V.PUT, V.DO, V.NONE, V.CHANGE, V.UP, V.DOWN, V.TURN)
         val cell = m("$MOUSE(?:화면)?가로${N}(?:열|칸|번|번째)?(?:에|이고)?세로${N}(?:행|칸|번|번째)?(?:으로|로|에)?", b)?.groupValues?.let { it[1] to it[2] } ?: m("$MOUSE${N}열${N}행(?:으로|로|에)?", b)?.groupValues?.let { it[1] to it[2] } ?: m("$MOUSE${N}행${N}열(?:으로|로|에)?", b)?.groupValues?.let { it[2] to it[1] }
-            ?: if (hit("$MOUSE(?:화면)?(?:정|한)?(?:가운데|중앙|중간)(?:으로|로|에)", b)) "20" to "13" else null
+            ?: if (hit("$MOUSE(?:화면)?(?:정|한)?(?:가운데|중앙|중간|간)(?:으로|로|에)", b)) "20" to "13" else null
         if (cell != null) {
             if (!move && v != V.PRESS) return null
             val c = num(cell.first)?.takeIf { it in 1..40 } ?: return null

@@ -111,8 +111,8 @@ class PhoneAiTest {
         ai.answers += "멋지네요."; say("내 그림이 복도 게시판에 걸렸어"); assertEquals("멋지네요.", text)
         rule = RuleAnswer(TalkReply("규칙의 답."), "words", "이지스 만든 이", 0.85); say("누가 만들었어"); assertEquals(PhoneAiBrain.MADE_BY, text); ai.on = false; say("누가 만들었어"); assertEquals("규칙의 답.", text); ai.on = true
         // 시킨 말일 수 있으면 짐작이 먼저다.
-        rule = RuleAnswer(TalkReply("규칙의 답."), "words", "", 0.85); ai.answers += "안함"; say("화면 봐 줘", order = true); assertEquals("규칙의 답.", text)
-        ai.answers += "못함"; say("화면 봐 줘", order = true); assertEquals(VoiceReply.CANNOT, text)
+        rule = RuleAnswer(TalkReply("규칙의 답."), "words", "", 0.85); ai.answers += "안함"; say("이것 좀 봐 줘", order = true); assertEquals("규칙의 답.", text)
+        ai.answers += "못함"; say("이것 좀 봐 줘", order = true); assertEquals(VoiceReply.CANNOT, text)
     }
 
     @Test fun `규칙이 딴 이야기를 하면 AI가 답하고 위급한 말은 그대로다`() {

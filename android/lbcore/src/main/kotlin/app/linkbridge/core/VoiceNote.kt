@@ -8,7 +8,7 @@ package app.linkbridge.core
 object VoiceNote {
     const val FEATURE = "voice_note"
     const val BEAT_MS = 20_000L
-    private const val MAX = 600
+    private const val MAX = 1200
     // 노트북 창이 보이는 길이와 같다(voice_note.rs MAX).
 
     fun text(s: String): ByteArray = Json.Obj(linkedMapOf<String, Json>("text" to Json.Str(clip(s)))).toBytes()

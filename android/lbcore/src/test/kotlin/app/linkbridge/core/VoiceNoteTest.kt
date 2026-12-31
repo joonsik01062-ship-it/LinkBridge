@@ -36,7 +36,7 @@ class VoiceNoteTest {
 
     @Test
     fun longAnswersAreCut() {
-        val body = VoiceNote.text("가".repeat(700)).toString(Charsets.UTF_8)
-        assertEquals("{\"text\":\"" + "가".repeat(600) + "…\"}", body)
+        val body = VoiceNote.text("가".repeat(1300)).toString(Charsets.UTF_8)
+        assertEquals("{\"text\":\"" + "가".repeat(1200) + "…\"}", body)
     }
 }

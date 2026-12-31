@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// 이보다 긴 글은 앞부분만 보인다.
-const MAX: usize = 600;
+const MAX: usize = 1200;
 pub(super) const WARN: &str =
     "영상 소리가 명령에 섞일 수 있어요. 이어폰을 쓰거나 영상을 멈춰 주세요.";
 /// '듣고 있어요'가 이만큼 안 오면 그만 살핀다(폰이 20초마다 보낸다).
@@ -94,7 +94,11 @@ pub(super) fn look(me: &Inner) -> bool {
     warned.drain(..extra);
     drop(warned);
     if new {
-        me.note.set(Some(WARN.to_string()));
+        // 답이 떠 있으면 지우지 않고 뒤에 덧붙인다.
+        let had = me.note.text().filter(|t| !t.contains(WARN));
+        me.note.set(Some(
+            had.map_or_else(|| WARN.to_string(), |t| format!("{t}\n{WARN}")),
+        ));
     }
     new
 }
