@@ -27,6 +27,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** 대답하는 중에 화면 아무 데나 만지면 말을 그치고 듣는다. */
+    override fun onUserInteraction() { super.onUserInteraction(); app.linkbridge.ui.voice.VoiceControl.tapped() }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

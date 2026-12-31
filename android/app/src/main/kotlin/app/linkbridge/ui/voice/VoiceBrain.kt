@@ -346,8 +346,8 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         rest()
     }
 
-    /** 대답 중에 이름을 불렀다: 말을 멈추고 듣는다. */
-    private fun called() {
+    /** 대답 중에 이름을 불렀거나 화면을 톡 쳤다: 말을 멈추고, 이름 없이 이어 말해도 듣는다. */
+    fun called() {
         if (!ui.speaking) return
         hush()
         talkUntil = now() + TALK_MS

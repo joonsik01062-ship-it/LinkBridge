@@ -77,6 +77,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     fun speak(on: Boolean) { prefs().edit().putBoolean(KEY_SPEAK, on).apply(); brain.speak(on); if (on) mouth.warm() }
     /** 화면을 만졌다: 말하던 것을 그친다. */
     fun hush() { made?.hush() }
+    /** 화면을 톡 쳤다: 말을 그치고 바로 듣는다. */
+    fun tapped() { made?.called() }
     /** 화면을 그리기 전에 기억해 둔 스위치를 [ui]에 넣는다. */
     fun loadSpeak() { val on = prefs().getBoolean(KEY_SPEAK, true); if (made == null) ui = ui.copy(speak = on, mine = ui.mine.copy(taught = taught.all(), study = study.all())) }
 

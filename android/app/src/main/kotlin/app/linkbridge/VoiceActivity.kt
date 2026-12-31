@@ -99,7 +99,7 @@ class VoiceActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); VoiceBrain.screenUp = true }
     override fun onStop() { VoiceBrain.screenUp = false; super.onStop() }
 
-    override fun onUserInteraction() { super.onUserInteraction(); touched++; VoiceControl.hush() }
+    override fun onUserInteraction() { super.onUserInteraction(); touched++; VoiceControl.tapped() }
 
     private fun bright(on: Boolean) {
         val lp = window.attributes
