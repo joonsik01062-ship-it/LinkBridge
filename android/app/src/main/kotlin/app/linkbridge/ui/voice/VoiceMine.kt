@@ -40,6 +40,7 @@ internal fun Practice(at: Int?, note: String, on: (PracticeTap) -> Unit) {
         }
         Text("따라 하기 연습 ${at + 1}/${VoicePractice.STEPS.size}", style = MaterialTheme.typography.titleMedium)
         Text("“${step.say}”라고 말해 보세요", fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+        Text("① 노트북을 연결해 두고 ② 위의 말을 폰에 소리 내어 한 다음 ③ 노트북 화면을 보세요. 되면 저절로 다음으로 넘어가요.", fontSize = 18.sp, lineHeight = 26.sp)
         Text(step.watch, fontSize = 18.sp, lineHeight = 26.sp)
         if (note.isNotEmpty()) Text(note, fontSize = 18.sp, lineHeight = 26.sp, color = LB.Danger)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

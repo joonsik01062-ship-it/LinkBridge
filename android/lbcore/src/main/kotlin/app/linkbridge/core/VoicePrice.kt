@@ -23,11 +23,16 @@ object VoicePrice {
     private val POINTING = Regex("^(?:이거|그거|저거|이것|그것|저것|이 ?상품|이 ?물건|그 ?상품|그 ?물건|상품|물건)?$")
     private val HEAD = Regex("^(?:(?:아|어|음|야|자|저기|그럼|혹시|나|좀) )+")
 
+    /** "지금 탭에서 카드 최저가": 열린 화면에서 고르는 것은 못 한다. 그 말을 통째로 검색하지 않고 되는 말을 알려 준다. */
+    private val HERE = Regex("^(?:현재|지금|이|여기) ?(?:(?:보고 있는|열린|켜진) )?(?:탭|페이지|화면|창|사이트)?에서 .*$CHEAP")
+    private const val HERE_SAY = "지금 화면에서 가장 싼 것을 고르는 건 아직 못 해요. “에어팟 프로 최저가 찾아 줘”처럼 물건 이름을 말하면 다나와에서 찾아요."
+
     fun read(raw: String): VoiceResult? {
         val t = raw.trim().replace(Regex("[\"'“”‘’…~!?.,]+"), " ").replace(Regex("\\s+"), " ").trim().replace(HEAD, "")
         if (t.length > 80 || NO.containsMatchIn(t)) return null
         val said = t.replace(SITE, "").replace(LEAD, "")
         if (ON_SITE.containsMatchIn(said) && "검색" in t) return null
+        if (HERE.containsMatchIn(said)) return VoiceResult.Unknown(raw, emptyList(), HERE_SAY)
         if (BARE.matches(said)) return VoiceResult.Unknown(raw, emptyList(), NAME_ASK)
         val x = (BEFORE.find(said) ?: AFTER.find(said))?.groupValues?.get(1)?.trim() ?: return null
         val name = x.replace(Regex(" (?:좀|지금|요즘)$"), "")

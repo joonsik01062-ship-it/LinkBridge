@@ -90,8 +90,11 @@ object VoiceName {
 
     private val NAEHAE = Regex("(?<![가-힣])내해(?=$|[\\s,.!?~]|[은는도]|부터|까지)")
 
-    /** 인식기가 자주 잘못 적는 말을 바로잡는다: "내일"을 "내해"로 적는다. */
-    fun heard(text: String): String = text.replace(NAEHAE, "내일")
+    /** 인식기가 자주 잘못 적는 말을 바로잡는다: "내일"을 "내해"로, "최저가"를 "최적과"로 적는다. */
+    fun heard(text: String): String = text.replace(NAEHAE, "내일").replace(CHEAPEST, "최저가")
+
+    /** "최저가"를 잘못 적은 것. "최적화"는 그대로 둔다. */
+    private val CHEAPEST = Regex("최적 ?[가과](?=$|[\\s,.!?~]|[를을는로])")
 
     /** 중간 글([named])에는 있던 이름이 마지막 답에서 통째로 지워졌으면 다시 붙인다. */
     fun keep(named: String, finals: List<String>): List<String> {

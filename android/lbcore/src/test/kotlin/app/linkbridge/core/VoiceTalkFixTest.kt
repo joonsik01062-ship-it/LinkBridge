@@ -29,6 +29,16 @@ class VoiceTalkFixTest {
         for (s in listOf("", "공부가 안 될 때가 있지요", "이 지수 뭐야", "이지훈 만났어")) assertTrue(!VoiceName.calls(s), s)
     }
 
+    @Test fun `잘못 적힌 최저가를 바로잡고 지금 화면에서 고르기는 검색하지 않는다`() {
+        assertEquals("카드 최저가 찾아 줘", VoiceName.heard("카드 최적과 찾아 줘")); assertEquals("카드 최저가", VoiceName.heard("카드 최적 가"))
+        assertEquals("그래픽카드 최적화 해 줘", VoiceName.heard("그래픽카드 최적화 해 줘"))
+        for (s in listOf("현재 탭에서 카드 최저가", "이 페이지에서 제일 싼 거 찾아 줘", "지금 화면에서 최저가 알려 줘")) {
+            val r = VoiceIntent.parse(s)
+            assertTrue(r is VoiceResult.Unknown && r.say?.contains("아직 못 해요") == true, "$s $r")
+        }
+        assertTrue(VoiceIntent.parse("에어팟 최저가 찾아 줘") is VoiceResult.Do)
+    }
+
     @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
         for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
             "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))

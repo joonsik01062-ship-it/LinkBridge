@@ -125,10 +125,9 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
 
     override fun watch(called: () -> Unit) {
         stop()
-        // '띵' 없이 흘려 넣는 길에서만 한다: 아니면 말하는 내내 '띵'이 난다.
+        // '띵 소리 없이 듣기' 스위치를 꺼 두었어도 여기서는 늘 흘려 넣는 길로 듣는다: 말하는 내내 '띵'이 나면 안 된다.
         val why = when {
             Build.VERSION.SDK_INT < 33 -> "안 함(안드로이드 13부터)"
-            !piping() -> "안 함('띵 소리 없이 듣기'가 꺼짐)"
             !granted() -> "안 함(마이크 허락 없음)"
             else -> null
         }
@@ -149,7 +148,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun watchRound(g: Int, called: () -> Unit, left: Int) {
         if (g != gen || left <= 0) return
-        val kind = picker.current ?: return
+        val kind = pipedPicker.current ?: return
         val r = runCatching {
             when (kind) {
                 EarKind.ON_DEVICE -> SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx)
@@ -191,7 +190,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         })
         val i = intent()
         mic = OwnMic.open(
-            skipMs = 0, floor = VoiceEndpoint.LOW, echo = true,
+            skipMs = beepLeft(), floor = VoiceEndpoint.LOW, echo = true,
             voice = { main.post { if (!over && g == gen) { heard.voice++; tell(); runCatching { r.startListening(i) }.onFailure { again() } } } },
             ended = {},
         )?.also { it.into(i) }
