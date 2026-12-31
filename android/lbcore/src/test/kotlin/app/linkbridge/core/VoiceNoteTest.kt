@@ -28,6 +28,13 @@ class VoiceNoteTest {
     }
 
     @Test
+    fun nothingShownOnThePhoneIsLeftOut() {
+        val s = VoiceNote.Sender()
+        val sent = s.next(true, false, "네, 유튜브를 열겠습니다.", 0, "이지스 유튜브 열어", false, "이미 유튜브 화면이에요.", listOf("✓ 유튜브 열기 — 이미 유튜브 화면이에요.")).words().last()
+        assertEquals("{\"text\":\"들은 말: 이지스 유튜브 열어\\n네, 유튜브를 열겠습니다.\\n✓ 유튜브 열기 — 이미 유튜브 화면이에요.\"}", sent)
+    }
+
+    @Test
     fun longAnswersAreCut() {
         val body = VoiceNote.text("가".repeat(700)).toString(Charsets.UTF_8)
         assertEquals("{\"text\":\"" + "가".repeat(600) + "…\"}", body)

@@ -185,7 +185,8 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         if (b.on) main.postDelayed(noteBeat, VoiceNote.BEAT_MS)
         val d = LinkRuntime.directPeer(VoiceMessages.FEATURE)?.deviceId ?: return
         if (LinkRuntime.peerFeatures(d)?.contains(VoiceNote.FEATURE) != true) return
-        note.next(b.on, b.ui.speak, b.ui.reply, SystemClock.elapsedRealtime(), b.ui.heard, b.ui.busy, b.ui.note).forEach { VoiceClient.note(d, it) }
+        note.next(b.on, b.ui.speak, b.ui.reply, SystemClock.elapsedRealtime(), b.ui.heard, b.ui.busy, b.ui.note,
+            b.ui.rows.map { r -> when (r.mark) { VoiceUi.Mark.OK -> "✓ "; VoiceUi.Mark.FAIL -> "✗ "; else -> "· " } + r.label + if (r.msg.isEmpty()) "" else " — ${r.msg}" }).forEach { VoiceClient.note(d, it) }
     }
 
     private fun changed() {

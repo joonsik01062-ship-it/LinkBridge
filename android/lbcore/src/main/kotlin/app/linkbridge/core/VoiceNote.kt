@@ -9,6 +9,7 @@ object VoiceNote {
     const val FEATURE = "voice_note"
     const val BEAT_MS = 20_000L
     private const val MAX = 600
+    // 노트북 창이 보이는 길이와 같다(voice_note.rs MAX).
 
     fun text(s: String): ByteArray = Json.Obj(linkedMapOf<String, Json>("text" to Json.Str(clip(s)))).toBytes()
 
@@ -16,7 +17,7 @@ object VoiceNote {
 
     private const val HEARD = "들은 말: "
     private const val DOING = "하는 중…"
-    private const val HEARD_MAX = 60
+    private const val HEARD_MAX = 200
 
     private fun short(s: String): String {
         val line = s.replace('\n', ' ')
@@ -36,9 +37,12 @@ object VoiceNote {
         private var beatAt = 0L
         private var shown = ""
 
-        /** [heard]가 있으면 "들은 말: …" 한 줄과 그 아래에 [busy]면 "하는 중…", 아니면 답([reply], 없으면 [status]). */
-        fun next(on: Boolean, speak: Boolean, reply: String, now: Long, heard: String = "", busy: Boolean = false, status: String = ""): List<ByteArray> {
-            val view = if (heard.isBlank()) reply else (HEARD + short(heard) + "\n" + if (busy) DOING else reply.ifEmpty { status }).trim()
+        /** 폰 화면에 보이는 것을 빠뜨리지 않는다: 들은 말, 답([reply]), 일마다의 결과([detail]), 알림 줄([status]). 같은 말은 한 번만. */
+        fun next(on: Boolean, speak: Boolean, reply: String, now: Long, heard: String = "", busy: Boolean = false, status: String = "", detail: List<String> = emptyList()): List<ByteArray> {
+            val lines = mutableListOf<String>()
+            for (x in listOf(reply) + detail + status) if (x.isNotBlank() && lines.none { x in it }) lines.add(x)
+            if (busy) lines.add(DOING)
+            val view = if (heard.isBlank()) lines.joinToString("\n") else (listOf(HEARD + short(heard)) + lines).joinToString("\n")
             val out = mutableListOf<ByteArray>()
             if (on != this.on || (on && now - beatAt >= BEAT_MS)) {
                 this.on = on

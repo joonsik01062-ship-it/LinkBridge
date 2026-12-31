@@ -113,7 +113,8 @@ fn show_note(h: &AppHandle) {
     }
     let n = NEXT.fetch_add(1, Ordering::SeqCst);
     NOTE_WINDOW.store(n, Ordering::SeqCst);
-    let (w, t) = (320.0, 150.0);
+    // 들은 말·답·일마다의 결과가 다 보이게(넘치면 창 안에서 내려 본다).
+    let (w, t) = (380.0, 280.0);
     let mut b = tauri::WebviewWindowBuilder::new(
         h,
         format!("voice-note-{n}"),
