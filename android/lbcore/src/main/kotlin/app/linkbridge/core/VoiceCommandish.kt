@@ -14,6 +14,9 @@ object VoiceCommandish {
     /** 알려 달라·추천해 달라는 것은 대화다. */
     private val TELL = Regex("(?:알려|설명해|추천해|얘기해|이야기해|말해|가르쳐|골라|도와) ?(?:줘요?|주세요|줄래요?|봐)?[\\s.!?~]*$")
 
+    /** 알려 달라·추천해 달라는 말인가. */
+    fun asks(text: String) = TELL.containsMatchIn(text.trim())
+
     fun looks(text: String): Boolean {
         val t = text.trim()
         if (TELL.containsMatchIn(t)) return false

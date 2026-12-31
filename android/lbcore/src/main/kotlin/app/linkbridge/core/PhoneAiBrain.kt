@@ -146,6 +146,8 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                         }
                     }
                 !may || !ai.ready() -> say(r.reply)
+                // "노트북 추천해 줘"를 규칙이 "노트북 부탁은 못 한다"고 읽었다: 물은 것이니 AI가 답한다.
+                VoiceCommandish.asks(text) && r.reply?.let { PhoneAiText.denies(it.text) } == true -> talk(my, text, r, LONG_MS, early, ::say)
                 r.astray(text) && order == null -> talk(my, text, r, LONG_MS, early, ::say)
                 r.first || order == null && (r.known(false) || r.fits(text) || r.unsure(text)) -> say(r.reply)
                 order == null -> talk(my, text, r, if (r.weak) LONG_MS else ALL_MS, early, ::say)
@@ -186,7 +188,7 @@ class PhoneAiBrain(private val rule: RuleTalk, private val ai: PhoneAiEngine, pr
                 // 하지 않은 일을 했다고 하는 답은 들려주지 않는다.
                 PhoneAiText.claims(t) -> say(if (r.matched == "rule" || r.matched == "words" || r.matched == "everyday") r.reply else TalkReply(VoiceReply.CANNOT_DO), false)
                 // 되는 일을 못 한다고 하는 답도 들려주지 않는다.
-                PhoneAiText.denies(t) -> say(TalkReply(VoiceReply.notDone(text)), false)
+                PhoneAiText.denies(t) && !VoiceCommandish.asks(text) -> say(TalkReply(VoiceReply.notDone(text)), false)
                 else -> say(TalkReply(t, ai = true), true)
             }
         }

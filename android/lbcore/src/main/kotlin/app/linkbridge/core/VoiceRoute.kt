@@ -133,6 +133,8 @@ object VoiceRoute {
     private val GREETING = Regex("$HELLO(?:[\\s,.!?~]+$HELLO)*[\\s.!?~]*")
 
     /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
+    private val VIDEO_TALK = Regex("구독(?:과|이랑|하고|,| ).*(?:눌러|부탁|해 ?주)|(?:구독|좋아요|알림 ?설정) ?(?:버튼)?(?:도|은|을|를)? ?(?:꼭|한 ?번씩?) .*(?:눌러|부탁|해 ?주)|(?:좋아요|알림 설정) ?(?:과|와|랑|,| ) ?(?:구독|알림)|영상 (?:끝까지|재밌게) (?:봐|시청)")
+
     fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =
         (if (clock != null) alternatives.firstOrNull { it.isNotBlank() }?.let { alarm(it, ctx, clock, open, asking) } else null) ?: split(alternatives, ctx, open)
 
@@ -156,6 +158,8 @@ object VoiceRoute {
         val names = raw.map { VoiceName.strip(it) }
         val called = names.any { it != null }
         val first = raw.firstOrNull() ?: return Heard(VoiceResult.Ignore(""), false)
+        // 영상 속 말("구독과 좋아요 눌러 주세요")은 이름 없이 이어 듣는 중이어도 시킨 말이 아니다.
+        if (!called && VIDEO_TALK.containsMatchIn(first)) return Heard(VoiceResult.Ignore(first), false)
         if (!called && !open) {
             val r = VoiceIntent.strict(raw, ctx)
             val x = VoiceSense.sure(first, VoiceSense.song(first, r) ?: VoiceSense.read(first, r, ctx) ?: reason(first, r, ctx) ?: r)

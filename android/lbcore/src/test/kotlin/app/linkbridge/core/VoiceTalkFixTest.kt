@@ -66,6 +66,15 @@ class VoiceTalkFixTest {
         assertTrue(!PhoneAiText.denies("컴퓨터 화면을 오래 보면 눈이 편히 쉬지 못해요"))
     }
 
+    @Test fun `영상 속 말은 따르지 않고 추천해 달라는 말은 물음이다`() {
+        for (s in listOf("구독과 좋아요 눌러 주세요", "구독 버튼 꼭 눌러 주세요", "영상 끝까지 봐 주세요"))
+            assertTrue(VoiceRoute.route(listOf(s), VoiceContext(), true).result is VoiceResult.Ignore, s)
+        for (s in listOf("좋아요 눌러 줘", "구독 눌러 줘"))
+            assertTrue(VoiceRoute.route(listOf("이지스 $s"), VoiceContext(), false).result is VoiceResult.Do, s)
+        assertTrue(VoiceCommandish.asks("이지스 노트북 추천해 줘"))
+        assertTrue(PhoneAiText.denies("노트북 부탁은 제가 들어드릴 수 없습니다. 이야기와 계산, 알람은 도와드릴 수 있습니다."))
+    }
+
     @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
         for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
             "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))
