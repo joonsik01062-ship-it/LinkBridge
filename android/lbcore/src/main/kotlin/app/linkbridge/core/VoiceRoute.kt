@@ -64,7 +64,9 @@ object VoiceName {
             // 띄어 적힌 것은 소리가 똑같을 때만("이 지수 봐"는 이 지수 이야기다).
             // "이지수"는 사람 이름이기도 하다: 부른 티가 없이 그 사람을 두고 하는 말이면 그대로 둔다.
             if (w == "이지수" && !called && m.groupValues[2].isEmpty() && ABOUT_PERSON.containsMatchIn(text.substring(m.range.last + 1).trim())) return null
-            if (w.length == 3 && near(w) <= most) return Found(g.first..(g.last - if (called) 1 else 0), m.range.last + 1, called || m.groupValues[2].isNotEmpty())
+            // "이지 수"처럼 '이지'까지 붙여 적고 끝만 떨어진 것은 이름이다("이 지수"와는 띄는 자리가 다르다).
+            val split = w == "이지수" && m.groupValues[1].startsWith("이지 ")
+            if (w.length == 3 && (near(w) <= most || split)) return Found(g.first..(g.last - if (called) 1 else 0), m.range.last + 1, called || m.groupValues[2].isNotEmpty())
         }
         return null
     }
@@ -85,6 +87,19 @@ object VoiceName {
     }
 
     private const val FAR = 100
+
+    private val NAEHAE = Regex("(?<![가-힣])내해(?=$|[\\s,.!?~]|[은는도]|부터|까지)")
+
+    /** 인식기가 자주 잘못 적는 말을 바로잡는다: "내일"을 "내해"로 적는다. */
+    fun heard(text: String): String = text.replace(NAEHAE, "내일")
+
+    /** 중간 글([named])에는 있던 이름이 마지막 답에서 통째로 지워졌으면 다시 붙인다. */
+    fun keep(named: String, finals: List<String>): List<String> {
+        val said = strip(named)?.rest?.filterNot(Char::isWhitespace) ?: return finals
+        val first = finals.firstOrNull() ?: return finals
+        if (strip(first) != null || said.length < 2 || !first.filterNot(Char::isWhitespace).startsWith(said)) return finals
+        return finals.map { if (strip(it) == null) "이지스 $it" else it }
+    }
 
     fun strip(text: String): Called? = find(text)?.let { Called(text.substring(it.end).trim(), it.sure) }
 

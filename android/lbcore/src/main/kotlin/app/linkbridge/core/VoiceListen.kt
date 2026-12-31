@@ -57,6 +57,8 @@ class VoiceListen(
     private var warned = false
     private var sentAt = 0L
     private var queued: VoiceResult.Do? = null
+    /** 새 말 때문에 멈추라고 한 넘기기. 그것이 어떻게 끝나든 맡아 둔 말은 한다. */
+    private var interrupted: String? = null
     /** 끄기·다시 시작이 예약되어 "멈춰"가 취소여야 하는 때까지. */
     private var powerUntil = 0L
     /** 마지막 끄기·다시 시작·재우기의 번호: 끝난 뒤에 멈췄다는 소식이 와도 알린다. */
@@ -146,6 +148,11 @@ class VoiceListen(
                 command(now); last = r.heard
                 if (running != null) {
                     queued = r
+                    // "계속 내려"는 30초를 붙잡는다: 다른 것을 시키면 넘기기를 멈추고 바로 한다.
+                    if (steps.singleOrNull()?.op == VoiceOp.SCROLL_AUTO) {
+                        interrupted = running
+                        return listOf(Act.Cancel(newId()), Act.Show("넘기기를 멈추고 할게요: ${r.labels.joinToString(" → ")}"))
+                    }
                     return listOf(Act.Show("앞에 시킨 일이 끝나면 할게요: ${r.labels.joinToString(" → ")}"))
                 }
                 return send(r, now)
@@ -222,7 +229,7 @@ class VoiceListen(
             else if (steps.lastOrNull { it.op in VoiceMore.NUMBERS }.let { it != null && it.op != VoiceOp.MARKS && it.op != VoiceOp.LOOK }) numbersUntil = 0
             running = null
             if (s.id == heavyId) { if (s.st == VoiceMessages.St.DONE) powerUntil = now + POWER_MS else heavyId = null }
-            out += next(s.st == VoiceMessages.St.DONE, now)
+            out += next(s.st == VoiceMessages.St.DONE || s.id == interrupted, now)
         }
         return out
     }

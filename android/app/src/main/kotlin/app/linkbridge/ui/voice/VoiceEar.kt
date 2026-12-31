@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.linkbridge.core.VoiceEndpoint
+import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceListen.Fail
 
 /** 인식기 종류. 폰 안에서 푸는 것을 먼저 쓴다(빠르고 인터넷이 없어도 된다). */
@@ -183,11 +184,13 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         val stuck = Runnable { bad(false) }
         /** 조용한 채로 끝내지 않는 인식기가 있어 우리가 끊고 새로 듣는다. */
         var partial = ""
+        /** 이름이 적혀 있던 마지막 중간 글. */
+        var named = ""
         /** 이번에 받은 중간 글들: 두 글이 번갈아 와도 기다림이 끝없이 밀리지 않게, 처음 보는 글에만 다시 센다. */
         val shown = HashSet<String>()
         /** 인식기가 결과를 안 주고 끝났을 때: 흘려 넣은 길에서 받아 둔 중간 글이 있으면 그것이 들은 말이다. */
         fun deliver(l: List<String>): Boolean {
-            val heard = earHeard(l, partial, usedOwn)
+            val heard = VoiceName.keep(named, earHeard(l, partial, usedOwn))
             if (heard.isEmpty()) return false
             texted = true; empties = 0; keep(kind); picker.ok(); note("글 받음"); out.result(turn, heard)
             return true
@@ -235,6 +238,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                     }
                     if (t != partial) partialAt = SystemClock.elapsedRealtime()
                     partial = t
+                    if (VoiceName.strip(t) != null) named = t
                     if (usedOwn) mic?.let { it.quick = VoiceEndpoint.quickWords(t); it.open = VoiceEndpoint.dangling(t) }
                     if (cut) soon()
                     out.partial(turn, t)
@@ -280,7 +284,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         if (saved.getString(key, null) != kind.name) saved.edit().putString(key, kind.name).apply()
     }
 
-    private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }.orEmpty()
+    private fun texts(b: Bundle?): List<String> = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { !it.isNullOrBlank() }?.map(VoiceName::heard).orEmpty()
 
     companion object {
         /** 예전 열쇠 "ear_kind"에는 못 알아듣는 인식기가 남아 있을 수 있어 새 이름을 쓴다. */
@@ -319,6 +323,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+            // 이 낱말이 나올 수 있다고 알려 준다(인식기가 안 들을 수도 있다).
+            .apply { if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("이지스", "내일")) }
     }
 }
 

@@ -47,6 +47,19 @@ class VoiceFlowTest {
     }
 
     @Test
+    fun anotherOrderStopsTheLongScrollAndRunsRightAfter() {
+        for (end in listOf(VoiceMessages.St.DONE, VoiceMessages.St.FAIL)) {
+            val listen = VoiceListen()
+            val scroll = listen.tapped("계속 내려", VoiceContext(), 0).filterIsInstance<VoiceListen.Act.Run>().single()
+            val acts = listen.tapped("소리 줄여", VoiceContext(), 100)
+            assertEquals(1, acts.filterIsInstance<VoiceListen.Act.Cancel>().size)
+            assertEquals(0, acts.filterIsInstance<VoiceListen.Act.Run>().size)
+            val next = listen.state(VoiceMessages.State(scroll.id, 0, end), 200).filterIsInstance<VoiceListen.Act.Run>().single()
+            assertEquals(VoiceOp.VOL, next.steps.single().op)
+        }
+    }
+
+    @Test
     fun theMemoShowsWhatWasHeardWhileWorking() {
         val s = VoiceNote.Sender()
         fun List<ByteArray>.words() = map { it.toString(Charsets.UTF_8) }

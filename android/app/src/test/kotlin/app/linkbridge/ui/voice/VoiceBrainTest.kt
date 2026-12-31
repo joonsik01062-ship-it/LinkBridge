@@ -521,7 +521,7 @@ class VoiceBrainTest {
     @Test fun `받아 써 하면 메모장에 말하는 대로 적고 그만에 끝난다`() {
         val open = VoiceStep(VoiceOp.OPEN, "메모장")
         b.turnOn(); ear.hear("이지스 받아 써")
-        assertTrue(ui.dictating); assertEquals(listOf(open), pc.runs.last().second)
+        assertTrue(ui.dictating); assertEquals(listOf(open, VoiceStep(VoiceOp.HOTKEY, "ctrl+n")), pc.runs.last().second)
         ear.hear("오늘 배운 것"); ear.hear("노트북 꺼") // 메모장을 여는 중: 모아 둔다
         assertEquals(1, pc.runs.size)
         reply(0, St.DONE)

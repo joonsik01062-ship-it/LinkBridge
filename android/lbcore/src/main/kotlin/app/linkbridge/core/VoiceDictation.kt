@@ -17,8 +17,8 @@ object VoiceDictation {
 
     fun read(text: String): Said = VoiceTaught.key(text).let { if (END.matches(it)) Said.END else if (LINE.matches(it)) Said.LINE else Said.TEXT }
 
-    /** 시작할 때: 메모장을 연다(이미 열려 있으면 앞으로). */
-    fun open(heard: String) = run(listOf(OPEN), "받아쓰기: 메모장 열기", heard)
+    /** 시작할 때: 메모장을 열고(이미 열려 있으면 앞으로) 새 종이를 편다. 전에 쓰던 글 속에 끼워 적지 않는다. */
+    fun open(heard: String) = run(listOf(OPEN, VoiceStep(VoiceOp.HOTKEY, "ctrl+n")), "받아쓰기: 메모장 열기", heard)
 
     /** 모아 둔 말([pieces], null 은 줄 바꿈)을 적을 일. 한 번에 다 못 담으면 남은 것은 [pieces]에 둔다. */
     fun take(pieces: MutableList<String?>): VoiceResult.Do? {

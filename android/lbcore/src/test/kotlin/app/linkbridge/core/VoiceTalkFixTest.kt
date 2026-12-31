@@ -15,6 +15,15 @@ class VoiceTalkFixTest {
         assertEquals(true, VoiceName.strip("이지수야 안녕")?.sure); assertEquals("", VoiceName.strip("이즈스")?.rest)
     }
 
+    @Test fun `띄어 적힌 이지 수도 이름이고 지워진 이름은 다시 붙인다`() {
+        assertEquals("안녕", VoiceName.strip("이지 수 안녕")?.rest); assertEquals("이지스 안녕", VoiceName.fix("이지 수 안녕"))
+        assertEquals(listOf("이지스 나 요즘 힘들어"), VoiceName.keep("이지스 나 요즘", listOf("나 요즘 힘들어")))
+        assertEquals(listOf("창 닫아"), VoiceName.keep("이지스 나 요즘", listOf("창 닫아")))
+        assertEquals(listOf("나 요즘"), VoiceName.keep("", listOf("나 요즘")))
+        assertEquals("내일 뭐 하지", VoiceName.heard("내해 뭐 하지")); assertEquals("내일은 쉬어", VoiceName.heard("내해은 쉬어"))
+        assertEquals("국내해운 검색", VoiceName.heard("국내해운 검색")); assertEquals("내해운대 가", VoiceName.heard("내해운대 가"))
+    }
+
     @Test fun `흔한 낱말과 사람 이름은 이름으로 먹지 않는다`() {
         for (s in listOf("이제 소리 줄여", "이거 눌러", "이지 모드 켜", "이치에 맞아", "의지가 약해", "이자 얼마야", "이사 가야 해", "이지러진 달", "이 지수 뭐야", "이 지시 따라", "이치수 재 줘", "미지수 구해",
             "이 지도 열어", "이 집 사진 보여줘", "이집 사", "이 짓을 왜 해", "이지훈 만났어", "이지은 노래 틀어 줘", "이지현 왔어", "이자수 놓았어", "이 주스 마셔", "이 즈음이면 돼", "유지수 왔어", "지수야 안녕", "이지수를 만났어", "아이스 먹자"))
