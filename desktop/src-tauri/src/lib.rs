@@ -410,6 +410,7 @@ fn send_menu_state(app: tauri::State<PairApp>) -> ClipPushView {
     ClipPushView {
         enabled: app.link.settings().send_menu_enabled,
         supported: cfg!(windows),
+        note: None,
     }
 }
 
