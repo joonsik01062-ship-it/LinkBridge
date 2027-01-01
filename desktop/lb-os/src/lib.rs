@@ -79,6 +79,8 @@ pub mod grab_types;
 mod grab_win;
 /// 화면 영상 H.264 압축(Windows Media Foundation; 그 밖에는 항상 `Err`).
 pub mod h264;
+#[cfg(windows)]
+mod h264_hw;
 /// 가로채기 공개 인터페이스(Windows 만 실제 동작; 그 밖에는 `grab_start` 가 `Unsupported`).
 pub mod grab {
     pub use crate::grab_core::{

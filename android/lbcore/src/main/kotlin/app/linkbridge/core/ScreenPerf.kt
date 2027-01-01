@@ -81,7 +81,7 @@ object ScreenPerf {
     }.getOrNull()
 
     /** 노트북이 보낸 영상 한 장의 단계별 시간(마이크로초). */
-    class Timing(val sessionId: String, val seq: Long, val capUs: Long, val encUs: Long, val txUs: Long, val bytes: Long, val w: Int, val h: Int, val q: Int)
+    class Timing(val sessionId: String, val seq: Long, val capUs: Long, val encUs: Long, val txUs: Long, val bytes: Long, val w: Int, val h: Int, val q: Int, val hw: Boolean? = null)
 
     fun parseTiming(body: ByteArray): Timing? = runCatching {
         val o = Json.parseObject(body)
@@ -89,6 +89,7 @@ object ScreenPerf {
             (o["session_id"] as? Json.Str)?.v?.lowercase() ?: return null, num(o, "seq") ?: return null,
             num(o, "cap_us") ?: 0, num(o, "enc_us") ?: 0, num(o, "tx_us") ?: return null, num(o, "bytes") ?: 0,
             (num(o, "w") ?: 0).toInt(), (num(o, "h") ?: 0).toInt(), (num(o, "q") ?: 0).toInt(),
+            (o["hw"] as? Json.Bool)?.v,
         )
     }.getOrNull()
 

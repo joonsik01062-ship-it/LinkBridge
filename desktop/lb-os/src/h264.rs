@@ -1,6 +1,7 @@
 //! H.264 압축(Windows Media Foundation의 마이크로소프트 H.264 인코더 MFT, 동기 방식). 화면 영상에 쓴다(규격 2.7 `codec: h264`).
 //! 입력은 NV12(BT.709 제한 범위) 한 장, 출력은 Annex B(시작 코드) 접근 단위 하나. 낮은 지연 모드·B 프레임 없음이라 넣으면 곧바로 한 장이 나온다.
-//! 지금은 운영체제에 들어 있는 소프트웨어 인코더만 쓴다(하드웨어 MFT는 비동기 방식이고 확인할 장치가 없어 켜지 않았다).
+//! 그래픽 칩의 하드웨어 인코더(`h264_hw.rs`, 비동기 MFT)를 먼저 써 보고, 만들지 못하거나 시험 압축에 실패하거나 도중에 실패하면
+//! 운영체제의 소프트웨어 인코더로 되돌아간다.
 //! 만들지 못하면(Windows가 아님·미디어 기능 없는 N 판·초기화 실패) `Err`이며 호출 쪽은 JPEG로 되돌아간다.
 //! 만든 객체는 만든 스레드에서만 쓴다(COM). `unsafe`는 이 파일의 Windows 구현 안에만 있다.
 
@@ -38,6 +39,10 @@ pub const H264_SUPPORTED: bool = cfg!(windows);
 #[cfg(windows)]
 pub use imp::H264Encoder;
 
+/// 하드웨어 인코더가 도중에 실패한 적이 있으면 참: 이 실행 동안에는 다시 쓰지 않는다.
+#[cfg(windows)]
+static HW_BROKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[cfg(not(windows))]
 pub struct H264Encoder;
 
@@ -50,12 +55,17 @@ impl H264Encoder {
         Err("지원하지 않아요.".into())
     }
     pub fn set_bitrate(&mut self, _bps: u32) {}
+    pub fn is_hardware(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
-mod imp {
-    use super::{nal_types, H264Unit, GOP};
+pub(crate) mod imp {
+    use super::{nal_types, H264Unit, GOP, HW_BROKEN};
+    use crate::h264_hw::HwEncoder;
     use std::mem::ManuallyDrop;
+    use std::sync::atomic::Ordering;
     use windows::core::GUID;
     use windows::core::{Interface, PCWSTR, VARIANT};
     use windows::Win32::Media::MediaFoundation::*;
@@ -66,13 +76,13 @@ mod imp {
     use windows::Win32::System::LibraryLoader::LoadLibraryW;
 
     /// COM·Media Foundation 초기화를 짝 맞춰 푼다(인코더 객체보다 뒤에 버려지도록 마지막 필드로 둔다).
-    pub(super) struct Runtime {
+    pub(crate) struct Runtime {
         com: bool,
         mf: bool,
     }
 
     impl Runtime {
-        pub(super) fn start() -> Result<Self, String> {
+        pub(crate) fn start() -> Result<Self, String> {
             // SAFETY: 형이 있는 호출이다. 성공한 초기화만 `Drop`이 되돌린다.
             unsafe {
                 // 미디어 기능이 없는 Windows(N 판)에는 mfplat.dll이 없다. 앱이 늦게 불러오도록 링크하므로 먼저 확인한다.
@@ -103,7 +113,85 @@ mod imp {
         }
     }
 
+    /// 하드웨어를 먼저, 안 되면 소프트웨어로.
     pub struct H264Encoder {
+        hw: Option<HwEncoder>,
+        soft: Option<SoftEncoder>,
+        width: u32,
+        height: u32,
+        fps: u32,
+        bitrate: u32,
+    }
+
+    impl H264Encoder {
+        /// `width`·`height`는 짝수여야 한다. `bitrate`는 [한 장에 쓸 비트 × `fps`]로 넘긴다([`SoftEncoder::encode`]의 시각 설명).
+        pub fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, String> {
+            if width < 64
+                || height < 64
+                || !width.is_multiple_of(2)
+                || !height.is_multiple_of(2)
+                || fps == 0
+            {
+                return Err("H.264 화면 크기가 맞지 않아요.".into());
+            }
+            let hw = if HW_BROKEN.load(Ordering::Relaxed) {
+                None
+            } else {
+                HwEncoder::new(width, height, fps, bitrate).ok()
+            };
+            let soft = match hw {
+                Some(_) => None,
+                None => Some(SoftEncoder::new(width, height, fps, bitrate)?),
+            };
+            Ok(H264Encoder {
+                hw,
+                soft,
+                width,
+                height,
+                fps,
+                bitrate,
+            })
+        }
+
+        pub fn is_hardware(&self) -> bool {
+            self.hw.is_some()
+        }
+
+        pub fn set_bitrate(&mut self, bps: u32) {
+            self.bitrate = bps;
+            if let Some(h) = &mut self.hw {
+                h.set_bitrate(bps);
+            }
+            if let Some(s) = &mut self.soft {
+                s.set_bitrate(bps);
+            }
+        }
+
+        /// NV12 한 장을 압축한다. 하드웨어가 실패하면 소프트웨어 인코더를 만들어 같은 장을 키프레임으로 다시 넣는다.
+        pub fn encode(&mut self, nv12: &[u8], force_key: bool) -> Result<Vec<H264Unit>, String> {
+            if let Some(h) = &mut self.hw {
+                match h.encode(nv12, force_key) {
+                    Ok(units) => return Ok(units),
+                    Err(_) => {
+                        HW_BROKEN.store(true, Ordering::Relaxed);
+                        self.hw = None;
+                        self.soft = Some(SoftEncoder::new(
+                            self.width,
+                            self.height,
+                            self.fps,
+                            self.bitrate,
+                        )?);
+                    }
+                }
+            }
+            match &mut self.soft {
+                Some(s) => s.encode(nv12, force_key),
+                None => Err("H.264 인코더가 없어요.".into()),
+            }
+        }
+    }
+
+    pub struct SoftEncoder {
         mft: IMFTransform,
         api: ICodecAPI,
         width: u32,
@@ -114,16 +202,15 @@ mod imp {
         _rt: Runtime,
     }
 
-    pub(super) fn pair(a: u32, b: u32) -> u64 {
+    pub(crate) fn pair(a: u32, b: u32) -> u64 {
         (u64::from(a) << 32) | u64::from(b)
     }
 
-    pub(super) fn err(what: &str, e: windows::core::Error) -> String {
+    pub(crate) fn err(what: &str, e: windows::core::Error) -> String {
         format!("H.264 {what} 실패(0x{:08X})", e.code().0 as u32)
     }
 
-    impl H264Encoder {
-        /// `width`·`height`는 짝수여야 한다. `bitrate`는 [한 장에 쓸 비트 × `fps`]로 넘긴다([`Self::encode`]의 시각 설명).
+    impl SoftEncoder {
         pub fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, String> {
             Self::with_extra(width, height, fps, bitrate, &[])
         }
@@ -198,7 +285,7 @@ mod imp {
                 let info = mft
                     .GetOutputStreamInfo(0)
                     .map_err(|e| err("출력 정보", e))?;
-                Ok(H264Encoder {
+                Ok(SoftEncoder {
                     mft,
                     api,
                     width,
@@ -332,43 +419,57 @@ mod imp {
                 let Some(sample) = sample else {
                     return Ok(units);
                 };
-                let flat = sample
-                    .ConvertToContiguousBuffer()
-                    .map_err(|e| err("출력 모으기", e))?;
-                let mut ptr = std::ptr::null_mut();
-                let mut len = 0u32;
-                flat.Lock(&mut ptr, None, Some(&mut len))
-                    .map_err(|e| err("출력 잠금", e))?;
-                let mut data = std::slice::from_raw_parts(ptr, len as usize).to_vec();
-                flat.Unlock().map_err(|e| err("출력 풀기", e))?;
-                if data.is_empty() {
+                let Some(unit) = read_unit(&self.mft, &sample)? else {
                     continue;
-                }
-                let types = nal_types(&data);
-                let key = types.contains(&5);
-                if key && !types.contains(&7) {
-                    // 키프레임에 SPS·PPS가 없으면 폰이 중간부터 풀 수 없다: 형식에 있는 것을 앞에 붙인다.
-                    if let Some(mut head) = self.sequence_header() {
-                        head.append(&mut data);
-                        data = head;
-                    }
-                }
-                units.push(H264Unit { data, key });
+                };
+                units.push(unit);
                 if units.len() >= 8 {
                     return Ok(units);
                 }
             }
         }
+    }
 
-        /// # Safety
-        /// 인코더를 만든 스레드에서만 부른다.
-        unsafe fn sequence_header(&self) -> Option<Vec<u8>> {
-            let t = self.mft.GetOutputCurrentType(0).ok()?;
-            let n = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).ok()?;
-            let mut v = vec![0u8; n as usize];
-            t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).ok()?;
-            Some(v)
+    /// 나온 장 하나를 바이트로 읽는다(빈 장은 None).
+    ///
+    /// # Safety
+    /// `mft`를 만든 스레드에서만 부른다.
+    pub(crate) unsafe fn read_unit(
+        mft: &IMFTransform,
+        sample: &IMFSample,
+    ) -> Result<Option<H264Unit>, String> {
+        let flat = sample
+            .ConvertToContiguousBuffer()
+            .map_err(|e| err("출력 모으기", e))?;
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        flat.Lock(&mut ptr, None, Some(&mut len))
+            .map_err(|e| err("출력 잠금", e))?;
+        let mut data = std::slice::from_raw_parts(ptr, len as usize).to_vec();
+        flat.Unlock().map_err(|e| err("출력 풀기", e))?;
+        if data.is_empty() {
+            return Ok(None);
         }
+        let types = nal_types(&data);
+        let key = types.contains(&5);
+        if key && !types.contains(&7) {
+            // 키프레임에 SPS·PPS가 없으면 폰이 중간부터 풀 수 없다: 형식에 있는 것을 앞에 붙인다.
+            if let Some(mut head) = sequence_header(mft) {
+                head.append(&mut data);
+                data = head;
+            }
+        }
+        Ok(Some(H264Unit { data, key }))
+    }
+
+    /// # Safety
+    /// `mft`를 만든 스레드에서만 부른다.
+    unsafe fn sequence_header(mft: &IMFTransform) -> Option<Vec<u8>> {
+        let t = mft.GetOutputCurrentType(0).ok()?;
+        let n = t.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER).ok()?;
+        let mut v = vec![0u8; n as usize];
+        t.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut v, None).ok()?;
+        Some(v)
     }
 }
 
@@ -440,8 +541,9 @@ mod tests {
 /// 다시 풀어, 한 장의 비트·걸린 시간·원본과 닮은 정도(PSNR, dB: 클수록 좋다. 1dB 차이면 눈에 띈다)를 설정마다 견준다.
 #[cfg(all(test, windows))]
 mod bench {
+    use super::imp::SoftEncoder as H264Encoder;
     use super::imp::{err, pair, Runtime};
-    use super::{H264Encoder, H264Unit};
+    use super::H264Unit;
     use std::mem::ManuallyDrop;
     use std::time::Instant;
     use windows::core::GUID;

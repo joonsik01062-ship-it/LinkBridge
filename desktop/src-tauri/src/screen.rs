@@ -213,6 +213,9 @@ impl lb_net::screen_source::VideoEncoder for WinEncoder {
     fn set_bitrate(&mut self, bps: u32) {
         self.0.set_bitrate(bps)
     }
+    fn hardware(&self) -> bool {
+        self.0.is_hardware()
+    }
 }
 
 #[cfg(windows)]

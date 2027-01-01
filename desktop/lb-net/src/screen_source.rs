@@ -129,6 +129,10 @@ pub trait VideoEncoder {
     fn encode(&mut self, nv12: &[u8], force_key: bool) -> Result<Vec<VideoUnit>, String>;
     /// 비트레이트를 도중에 바꾼다. 못 하는 인코더는 무시한다.
     fn set_bitrate(&mut self, _bps: u32) {}
+    /// 그래픽 칩(하드웨어) 인코더를 쓰는 중인가(진단·지연 표시용).
+    fn hardware(&self) -> bool {
+        false
+    }
 }
 
 /// 폰과 협상된 H.264 상태: 켜져 있는가, 폰이 키프레임을 달라고 했는가.
@@ -306,6 +310,8 @@ struct Diag {
     frames: u64,
     last_frame: Option<Instant>,
     sent_size: (u32, u32),
+    /// 마지막 H.264 장을 만든 인코더: 참이면 하드웨어. H.264를 안 썼으면 None.
+    hw: Option<bool>,
     cursor_sent: u64,
     cursor_failed: u64,
 }
@@ -513,7 +519,7 @@ impl ScreenSourceService {
             "세션 {} · 폰 조작 묶음 {}(이벤트 {}, 넣음 {}, 무시 묶음 {}) · 마지막 {}\n\
              상대 이동 {} · 절대 좌표 {}(되돌림 막음 {})\n\
              화면 읽기({}) 새 장 {} · 그대로 {} · 실패 {} · 마지막 새 장 {} · 멈춤 복구 {}\n\
-             보낸 장 {}({}×{}) · 마지막 {} · 확인 대기 {} · 커서 보냄 {} · 실패 {}",
+             보낸 장 {}({}×{}, H.264 압축 {}) · 마지막 {} · 확인 대기 {} · 커서 보냄 {} · 실패 {}",
             if active { "켜짐" } else { "꺼짐" },
             d.batches,
             d.events,
@@ -532,6 +538,11 @@ impl ScreenSourceService {
             d.frames,
             d.sent_size.0,
             d.sent_size.1,
+            d.hw.map_or("-", |hw| if hw {
+                "하드웨어"
+            } else {
+                "소프트웨어"
+            }),
             ago(d.last_frame),
             waiting.map_or("-".to_string(), |n| n.to_string()),
             d.cursor_sent,
@@ -1094,6 +1105,8 @@ impl ScreenSourceService {
                             continue;
                         }
                         empty = 0;
+                        let hw = enc.hardware();
+                        lock(&self.diag).hw = Some(hw);
                         for u in units {
                             // 앞 장이 아직 줄에 있으면 연결 엔진이 이 장을 말없이 버린다. 버려지면 뒤 장이 모두 깨지므로 잠깐 기다리고,
                             // 그래도 안 되면 여기서 그만두고 다음 장을 키프레임으로 만든다.
@@ -1118,7 +1131,8 @@ impl ScreenSourceService {
                             }
                             if perf.timing {
                                 let j = json!({"session_id": sid, "seq": seq, "cap_us": st.cap_us, "enc_us": enc_us,
-                                               "tx_us": tx_us, "bytes": u.data.len(), "w": st.dims.0, "h": st.dims.1, "q": 0});
+                                               "tx_us": tx_us, "bytes": u.data.len(), "w": st.dims.0, "h": st.dims.1, "q": 0,
+                                               "hw": hw});
                                 self.sink.send_ctl(
                                     device,
                                     MsgType::ScreenFrameTiming,
@@ -3284,7 +3298,7 @@ mod tests {
         let line = h.0.diag_line();
         assert!(line.contains("화면 읽기(dxgi) 새 장 1"), "{line}");
         assert!(line.contains(&format!("넣음 {n}")), "{line}");
-        assert!(line.contains("(64×36)"), "{line}");
+        assert!(line.contains("(64×36, H.264 압축 -)"), "{line}");
         h.0.stop_current("user");
         assert!(*lock(&b.released) >= 1, "끝나면 눌린 것을 놓는다");
         assert!(h.0.diag_line().contains("세션 꺼짐"));

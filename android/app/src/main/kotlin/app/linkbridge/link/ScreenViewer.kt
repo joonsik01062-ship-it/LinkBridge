@@ -151,7 +151,7 @@ object ScreenViewer {
         videoSession = video
         inputHeld = false
         listener = l; accepted = false; ackOn = false; controlGranted = false; seq = 0
-        cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false; videoPaused = false
+        cursorOn = false; perfOn = perf; captureKind = ""; timingSeen = false; encoderHw = null; videoPaused = false
         // 노트북은 세션마다 커서 번호를 1부터 센다: 앞 세션의 번호·표본·손가락 상태를 비우지 않으면 새 커서 소식이 옛 메시지로 버려져 옛 자리에 박힌다.
         cursor.reset(); lastPokeAt = Long.MIN_VALUE / 2; acceptedAt = 0L
         synchronized(this) { recvUs.clear(); timings.clear(); pending2.clear() }
@@ -259,7 +259,7 @@ object ScreenViewer {
             MsgType.SCREEN_FRAME_TIMING -> {
                 val t = ScreenPerf.parseTiming(body) ?: return
                 if (!t.sessionId.equals(sid, true)) return
-                synchronized(this) { timings[t.seq] = t; if (timings.size > 32) timings.keys.minOrNull()?.let { timings.remove(it) } }
+                synchronized(this) { t.hw?.let { encoderHw = it }; timings[t.seq] = t; if (timings.size > 32) timings.keys.minOrNull()?.let { timings.remove(it) } }
             }
             MsgType.SCREEN_DATA -> {
                 if (!accepted) return
@@ -382,11 +382,14 @@ object ScreenViewer {
         stats.add(st.copy(draw = drawMs), lastBytes, SystemClock.elapsedRealtime())
     }
 
+    /** 노트북이 알려 준 압축 방식(지연 표시용). 옛 노트북이면 null. */
+    @Volatile private var encoderHw: Boolean? = null
+
     /** 지연 표시줄 문장(설정에서 켠 경우만 화면에 보인다). */
     fun overlayText(): String {
         val now = SystemClock.elapsedRealtime()
         val s = if (stats.samples() > 0) stats.avgMs() else null
-        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, if (video != null) "H.264" else "JPEG", captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs()) + (if (imgW > 0) " · 받는 크기 ${imgW}×${imgH}" else "")
+        return ScreenPerf.overlayLine(s, stats.fps(now), lastBytes, if (video == null) "JPEG" else when (encoderHw) { true -> "H.264 하드웨어"; false -> "H.264 소프트웨어"; null -> "H.264" }, captureKind.ifEmpty { "?" }.uppercase(), clock.ready(), timingSeen, inputRtt.avgMs()) + (if (imgW > 0) " · 받는 크기 ${imgW}×${imgH}" else "")
     }
 
 
