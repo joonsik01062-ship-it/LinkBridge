@@ -17,7 +17,8 @@
   text.append(mk("b", null, "복사한 글을 폰으로 보내기"), " ", state);
   label.append(sw, text);
   const tip = mk("p", "note", "켜면 노트북에서 복사(Ctrl+C)한 글이 같은 Wi-Fi의 폰 클립보드에도 들어가요. 비밀번호 관리자가 숨김 표시를 한 글, 그림·파일, 아주 긴 글은 보내지 않아요. 직접 친 비밀번호를 복사하면 함께 가니 조심하세요.");
-  card.append(mk("h3", null, "복사한 글"), label, tip);
+  const note = mk("p", "note"); note.setAttribute("role", "status");
+  card.append(mk("h3", null, "복사한 글"), label, note, tip);
   after.after(card);
 
   async function refresh() {
@@ -25,6 +26,8 @@
     try { s = await invoke("clip_push_state"); } catch (_) { sw.disabled = true; state.textContent = "앱에서만 볼 수 있어요"; return; }
     sw.disabled = !s.supported;
     sw.checked = s.supported && s.enabled;
+    const msg = (sw.checked && s.note) || "";
+    if (note.textContent !== msg) note.textContent = msg;
     state.textContent = !s.supported ? "Windows에서만 쓸 수 있어요" : s.enabled ? "켜짐" : "꺼짐";
   }
   sw.addEventListener("change", async () => {
@@ -32,4 +35,5 @@
     refresh();
   });
   refresh();
+  setInterval(() => { if (card.offsetParent) refresh(); }, 1500);
 })();

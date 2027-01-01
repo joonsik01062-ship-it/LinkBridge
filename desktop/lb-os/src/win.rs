@@ -1273,6 +1273,7 @@ extern "system" {
     fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
     fn GlobalLock(h: Handle) -> *mut c_void;
     fn GlobalUnlock(h: Handle) -> i32;
+    fn GlobalSize(h: Handle) -> usize;
 }
 const CF_UNICODETEXT: u32 = 13;
 const GMEM_MOVEABLE: u32 = 0x0002;
@@ -1350,24 +1351,47 @@ pub fn clipboard_has_non_text() -> bool {
 }
 
 /// 비밀번호 관리자 등이 "복사한 내용을 감시·기록·동기화하지 마세요"라고 표시한 클립보드인가.
-/// 표시 형식이 하나라도 있으면 보호된 것으로 본다(값은 읽지 않는다 = 안전한 쪽).
+/// `Exclude…`는 있기만 하면 보호다. `CanInclude…`·`CanUpload…`는 DWORD 값 0이 "하지 마"이고 1은 "해도 돼"라서
+/// 값을 읽는다(못 읽으면 보호로 본다 = 안전한 쪽).
 pub fn clipboard_is_protected() -> bool {
-    for name in [
-        "ExcludeClipboardContentFromMonitorProcessing",
-        "CanIncludeInClipboardHistory",
-        "CanUploadToCloudClipboard",
-    ] {
+    let format = |name: &str| {
         let w: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: NUL 로 끝나는 UTF-16 문자열을 넘기고, 형식 번호만 조회한다.
-        let present = unsafe {
+        unsafe {
             let f = RegisterClipboardFormatW(w.as_ptr());
-            f != 0 && IsClipboardFormatAvailable(f) != 0
-        };
-        if present {
+            (f != 0 && IsClipboardFormatAvailable(f) != 0).then_some(f)
+        }
+    };
+    if format("ExcludeClipboardContentFromMonitorProcessing").is_some() {
+        return true;
+    }
+    let valued: Vec<u32> = ["CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"]
+        .into_iter()
+        .filter_map(format)
+        .collect();
+    if valued.is_empty() {
+        return false;
+    }
+    if !open_clipboard() {
+        return true;
+    }
+    // SAFETY: 클립보드를 연 동안만 핸들을 쓰고, 4바이트 이상일 때만 앞의 4바이트를 읽는다.
+    let refused = valued.into_iter().any(|f| unsafe {
+        let h = GetClipboardData(f);
+        if h.is_null() || GlobalSize(h) < 4 {
             return true;
         }
-    }
-    false
+        let p = GlobalLock(h) as *const u32;
+        if p.is_null() {
+            return true;
+        }
+        let v = p.read_unaligned();
+        GlobalUnlock(h);
+        v == 0
+    });
+    // SAFETY: 위에서 연 클립보드를 닫는다.
+    unsafe { CloseClipboard() };
+    refused
 }
 
 /// 클립보드가 바뀔 때마다 커지는 번호.

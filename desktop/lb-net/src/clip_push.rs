@@ -6,7 +6,7 @@ use crate::link::LinkEngine;
 use lb_core::frame::MsgType;
 use lb_core::message::Message;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const FEATURE: &str = "clip_push";
@@ -68,10 +68,52 @@ impl Clip for System {
     }
 }
 
+/// 마지막 복사본이 어떻게 됐는지(노트북 카드에 보인다). 글 내용은 담지 않는다.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Note {
+    Sent,
+    SendFailed,
+    NoPhone,
+    Hidden,
+    NotText,
+    TooLong,
+}
+
+impl Note {
+    pub fn text(self) -> &'static str {
+        match self {
+            Note::Sent => "방금 복사한 글을 폰으로 보냈어요.",
+            Note::SendFailed => "보내지 못했어요. 폰 연결을 확인해 주세요.",
+            Note::NoPhone => {
+                "받을 폰이 없어요. 폰이 같은 Wi-Fi로 연결됐는지, 폰 앱이 새 버전인지 확인해 주세요."
+            }
+            Note::Hidden => "방금 것은 숨김 표시가 있어 보내지 않았어요.",
+            Note::NotText => "방금 것은 글이 아니거나 읽지 못해 보내지 않았어요.",
+            Note::TooLong => "방금 글은 너무 길어 보내지 않았어요.",
+        }
+    }
+}
+
+static NOTE: Mutex<Option<Note>> = Mutex::new(None);
+
+/// 가장 최근 상태. 스위치가 꺼져 있으면 `None`.
+pub fn last_note() -> Option<Note> {
+    *NOTE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_note(n: Option<Note>) {
+    *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = n;
+}
+
+/// 글을 못 읽었을 때(다른 프로그램이 클립보드를 잡고 있을 수 있다) 다시 해 보는 횟수.
+const READ_TRIES: u8 = 3;
+
 #[derive(Default)]
 pub struct Watch {
     last: Option<u32>,
     own: Option<u64>,
+    misses: u8,
+    note: Option<Note>,
 }
 
 impl Watch {
@@ -87,10 +129,25 @@ impl Watch {
             return None;
         }
         let seq = clip.seq();
-        if self.last.replace(seq).is_none_or(|p| p == seq) || clip.protected() {
+        let before = self.last.replace(seq);
+        if before.is_none_or(|p| p == seq) {
             return None;
         }
-        let text = clip.text()?;
+        if clip.protected() {
+            self.note = Some(Note::Hidden);
+            return None;
+        }
+        let Some(text) = clip.text() else {
+            self.misses += 1;
+            if self.misses < READ_TRIES {
+                self.last = before; // 다음 번에 다시 읽는다
+            } else {
+                self.misses = 0;
+                self.note = Some(Note::NotText);
+            }
+            return None;
+        };
+        self.misses = 0;
         // 읽는 사이에 바뀌었으면 이번 것은 버린다(새 것이 보호된 것일 수 있다).
         if clip.seq() != seq || clip.protected() || clip.own() != own {
             return None;
@@ -98,6 +155,9 @@ impl Watch {
         let fits = !text.is_empty()
             && text.len() <= MAX_BYTES
             && serde_json::to_string(&text).is_ok_and(|j| j.len() <= MAX_JSON);
+        if !fits && !text.is_empty() {
+            self.note = Some(Note::TooLong);
+        }
         fits.then_some(text)
     }
 }
@@ -114,18 +174,31 @@ pub fn spawn(engine: impl Fn() -> Option<Arc<LinkEngine>> + Send + 'static) {
                 let to = engine
                     .as_ref()
                     .map_or_else(Vec::new, |e| e.connected_with_feature(FEATURE));
-                let (Some(text), Some(engine)) = (watch.step(!to.is_empty(), &System), engine)
-                else {
+                let text = watch.step(!to.is_empty(), &System);
+                let Some(engine) = engine else {
+                    watch.note = None;
+                    set_note(None);
                     continue;
                 };
-                for device in to {
-                    let body = serde_json::json!({ "text": text });
-                    let _ = engine.send(
-                        &device,
-                        MsgType::ClipPush,
-                        Message::Other(MsgType::ClipPush, body),
-                    );
+                if to.is_empty() {
+                    set_note(Some(Note::NoPhone));
+                    continue;
                 }
+                if let Some(text) = text {
+                    let mut sent = false;
+                    for device in to {
+                        let body = serde_json::json!({ "text": text });
+                        sent |= engine
+                            .send(
+                                &device,
+                                MsgType::ClipPush,
+                                Message::Other(MsgType::ClipPush, body),
+                            )
+                            .is_ok();
+                    }
+                    watch.note = Some(if sent { Note::Sent } else { Note::SendFailed });
+                }
+                set_note(watch.note);
             }
         });
 }
@@ -187,6 +260,18 @@ mod tests {
         c.seq.set(c.seq.get() + 1);
         c.text = None; // 그림·파일
         assert_eq!(w.step(true, &c), None);
+        assert_eq!(w.step(true, &c), None);
+        assert_eq!(w.step(true, &c), None);
+        assert_eq!(w.note, Some(Note::NotText));
+        copy(&mut c, "처음엔 못 읽은 글");
+        let busy = c.text.take();
+        assert_eq!(w.step(true, &c), None);
+        c.text = busy;
+        assert_eq!(
+            w.step(true, &c),
+            Some("처음엔 못 읽은 글".into()),
+            "다시 읽어 보낸다"
+        );
     }
 
     #[test]

@@ -386,6 +386,8 @@ impl Default for Settings {
 struct ClipPushView {
     enabled: bool,
     supported: bool,
+    /// 마지막 복사본이 어떻게 됐는지(내용 없음).
+    note: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -393,6 +395,7 @@ fn clip_push_state(app: tauri::State<PairApp>) -> ClipPushView {
     ClipPushView {
         enabled: app.link.settings().clip_push_enabled,
         supported: cfg!(windows),
+        note: lb_net::clip_push::last_note().map(lb_net::clip_push::Note::text),
     }
 }
 
