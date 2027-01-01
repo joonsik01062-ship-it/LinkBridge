@@ -169,6 +169,25 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
     VoiceSettings(ui)
 }
 
+/** 말하는 중에도 "이지스"로 멈추는 전용 엔진: 기본 꺼짐, 모델은 누를 때만 받는다. */
+@Composable
+private fun StopWordSettings() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(StopWord.enabled(ctx)) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("말하는 중 \"이지스\"로 멈추기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Switch(on, onCheckedChange = { on = it; StopWord.setEnabled(ctx, it) })
+    }
+    if (!on) return
+    // 받기·지우기가 끝날 때마다 다시 확인한다.
+    var turn by remember { mutableStateOf(0) }
+    val ready = remember(turn, StopWord.busy) { StopWord.ready(ctx) }
+    Text("폰이 대답하는 동안에만 마이크로 듣고, 소리는 폰 밖에 나가지 않아요. 켜 두면 메모리를 500MB쯤 써요. 실제 목소리로는 아직 재 보지 못했어요.", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+    if (StopWord.status.isNotEmpty()) Text(StopWord.status, fontSize = 14.sp, color = LB.TextMuted)
+    if (!ready) Button(onClick = { StopWord.download(ctx) }, enabled = !StopWord.busy) { Text("듣기 파일 받기 (82MB)", fontSize = 16.sp) }
+    else OutlinedButton(onClick = { StopWord.delete(ctx); turn++ }) { Text("듣기 파일 지우기", fontSize = 16.sp) }
+}
+
 /** 진동 스위치와, 말을 못 알아들을 때만 여는 '문제 해결'(듣는 상태·도구 바꾸기·띵 소리·듣기 검사). */
 @Composable
 private fun VoiceSettings(ui: VoiceUi) {
@@ -180,6 +199,7 @@ private fun VoiceSettings(ui: VoiceUi) {
             Switch(buzz, onCheckedChange = { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() })
         }
     }
+    StopWordSettings()
     var open by rememberSaveable { mutableStateOf(false) }
     // 검사 중이거나 결과가 남아 있거나 인식에 탈이 난 때는 접지 않는다.
     val show = open || EarCheck.running || EarCheck.report.isNotEmpty() || ui.earTrouble

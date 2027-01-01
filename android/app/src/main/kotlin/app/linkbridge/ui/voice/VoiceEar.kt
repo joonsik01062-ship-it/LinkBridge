@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.RequiresApi
+import app.linkbridge.core.StopWordRules
 import app.linkbridge.core.VoiceEndpoint
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceListen.Fail
@@ -132,9 +133,18 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             else -> null
         }
         heard = Watched()
+        // 전용 엔진(켠 사람만)이 되면 그것을 쓰고, 안 되면 아래의 지금 방식.
+        val g = gen
+        if (granted() && StopWordRules.safeFor(saying) &&
+            StopWord.start(ctx, { if (g == gen) { stop(); called() } }, { if (g == gen && why == null && Build.VERSION.SDK_INT >= 33) watchRound(g, called, WATCH_ROUNDS) })
+        ) { watched = "끼어들기: 이지스 전용 엔진(시험)"; return }
         if (why != null) { watched = "끼어들기: $why"; return }
         if (Build.VERSION.SDK_INT >= 33) watchRound(gen, called, WATCH_ROUNDS)
     }
+
+    private var saying = ""
+    override fun willSay(line: String) { saying = line; StopWord.warm(ctx) }
+    override fun release() = StopWord.release()
 
     /** 끼어들기가 안 될 때 어디서 막혔는지 화면에 남긴다. 들은 글은 넣지 않고 글자 수만 센다. */
     private class Watched { var mic = "못 켬"; var voice = 0; var texts = 0; var longest = 0; var found = false; val errors = ArrayList<Int>() }
@@ -199,6 +209,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
     }
 
     override fun stop() {
+        StopWord.stop()
         gen++
         main.removeCallbacksAndMessages(null)
         // 인식기를 끌 때 나는 '띵'도 줄이고, 다 울릴 때까지는 대답을 미룬다.

@@ -100,6 +100,9 @@ androidComponents { onVariants { it.sources.assets?.addGeneratedSourceDirectory(
 val forJava: Configuration = configurations.create("forJava") { isTransitive = false; isCanBeConsumed = false }
 dependencies {
     implementation(project(":lbcore"))
+    // 말하는 중 "이지스"만 듣는 엔진(Vosk, Apache-2.0). 모델은 APK에 넣지 않고 사용자가 단추를 눌러 받는다.
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
     // TLS 1.3 exporter(규격 4.4)용 번들 Conscrypt. lbcore는 컴파일에만 uber를 참조한다.
     implementation("org.conscrypt:conscrypt-android:2.10.0")
     // QR 스캔(규격 4.3): Google 코드 스캐너. 카메라 권한이 필요 없다(스캔 화면은 Google Play 서비스가 연다).
