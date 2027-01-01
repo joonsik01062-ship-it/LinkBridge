@@ -70,7 +70,7 @@ class NotificationMirrorService : NotificationListenerService() {
         val callType = ex.getInt("android.callType", 0)
         val ringing = n.category == Notification.CATEGORY_CALL && (callType == 1 || callType == 0 && n.fullScreenIntent != null)
         val raw = NotificationMirror.Raw(
-            key = sbn.key ?: "${sbn.packageName}:${sbn.id}", pkg = sbn.packageName, appName = if (ringing) "전화가 왔어요" else name,
+            key = sbn.key ?: "${sbn.packageName}:${sbn.id}", pkg = sbn.packageName, appName = if (ringing) "전화" else name,
             title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
             text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString(),
             postedAt = sbn.postTime,
