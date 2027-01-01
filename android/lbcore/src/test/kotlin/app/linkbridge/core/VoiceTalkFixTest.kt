@@ -159,4 +159,23 @@ class VoiceTalkFixTest {
             assertTrue(sure(o, said) != true, o)
         for (x in listOf("그 메일 지워 줘", "이거 보내 줘", "이거 결제해 줘", "저장 안 하고 해 줘", "싹 다 꺼 줘")) assertTrue(sure("뒤로 가기", x) != true, x)
     }
+
+    private fun steps(t: String) = VoiceRoute.route(listOf(t), VoiceContext()).result.let { (it as? VoiceResult.Do)?.steps ?: it }
+
+    @Test fun `잘못 적히거나 줄여 말한 낱말도 같은 일을 한다`() {
+        for ((a, b) in listOf("구팡에서 물티슈 검색해 줘" to "쿠팡에서 물티슈 검색해 줘", "너튜브 틀어" to "유튜브 틀어", "컴터 꺼" to "컴퓨터 꺼",
+                "랩탑 잠궈" to "노트북 잠궈", "볼륨 쫌만 올려주라" to "볼륨 조금만 올려 줘", "소리 두 칸 올려" to "소리 올려",
+                "유튜브 켜 가지고 아이유 틀어 줘" to "유튜브 켜서 아이유 틀어 줘"))
+            assertEquals(steps(b), steps(VoiceName.heard(a)), a)
+    }
+
+    @Test fun `하면 안 돼는 하지 않는다`() {
+        for (t in listOf("소리 줄이면 안 돼", "소리 키우면 안 돼", "이지스 밝기 낮추면 안 돼"))
+            assertTrue(VoiceRoute.route(listOf(t), VoiceContext()).result !is VoiceResult.Do, t)
+    }
+
+    @Test fun `더 이을 말이 없는 짧은 말은 일찍 끊는다`() {
+        for (t in listOf("소리 키워", "소리 줄여", "다음 곡", "이지스 새 탭", "음소거")) assertTrue(VoiceEndpoint.quickWords(t), t)
+        for (t in listOf("유튜브 켜", "창 닫아", "뒤로", "다음")) assertTrue(!VoiceEndpoint.quickWords(t), t)
+    }
 }

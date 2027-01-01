@@ -84,7 +84,9 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
 
         /** 말끝이 이러면 더 이을 말이 거의 없다. "열어"·"해"처럼 "~서/~고"로 이어질 수 있는 끝은 넣지 않는다. */
         private val MOVE_END = Regex("움직여$")
-        private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨|눌러)$")
+        private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨|눌러|키워|줄여|낮춰|높여)$")
+        /** 한마디 전체가 이것이면 더 이을 말이 없다. */
+        private val WHOLE = Regex("^(?:(?:이지스|노트북) )?(?:다음 ?곡|이전 ?곡|새 ?탭|음소거)$")
 
         /**
          * 중간 글이 끝맺은 가벼운 시킴말인가. 그러면 0.3초 조용할 때 소리를 끊고 마지막 답 없이 그 글로 한다.
@@ -93,11 +95,12 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         fun quickWords(text: String): Boolean {
             val t = text.trim().trimEnd('.', '!', '~', ' ')
             // "그리고"를 붙인 말은 더 이을 수 있으니 일찍 끊지 않는다.
-            if (!(DONE_END.containsMatchIn(t) || MOVE_END.containsMatchIn(t)) || MORE.containsMatchIn(t)) return false
+            val whole = WHOLE.matches(t)
+            if (!(whole || DONE_END.containsMatchIn(t) || MOVE_END.containsMatchIn(t)) || MORE.containsMatchIn(t)) return false
             val said = VoiceName.strip(t)?.rest?.ifEmpty { null } ?: t
             val r = VoiceIntent.parse(said) as? VoiceResult.Do ?: return false
             // "움직여"로 끝나는 말은 마우스를 옮기기만 할 때 일찍 끊는다.
-            if (!DONE_END.containsMatchIn(t) && r.steps.any { it.op != VoiceOp.MOUSE_MOVE && it.op != VoiceOp.MOUSE_CELL }) return false
+            if (!whole && !DONE_END.containsMatchIn(t) && r.steps.any { it.op != VoiceOp.MOUSE_MOVE && it.op != VoiceOp.MOUSE_CELL }) return false
             return r.steps.none { VoiceIntent.heavy(it) || it.op == VoiceOp.TYPE || it.op == VoiceOp.TRANSLATE }
         }
         private const val GAP_MS = 500L

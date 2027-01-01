@@ -40,14 +40,20 @@ const QUEUE_MAX_MS: u64 = 80;
 const QUEUE_BUSY_MS: u64 = 20;
 const PROBE_MS: u64 = 10_000;
 const HOLD_MS: u64 = 1_000;
+/// '가장 빨랐던 왕복'은 이 시간(ms)짜리 칸 두 개(최근 10~20초)에서만 고른다: 멎은 화면의 아주 작은 장이 남긴 기록이 끝까지 기준이 되지 않게.
+const BASE_BUCKET_MS: u64 = 10_000;
 
 /// H.264에서 확인 없이 보내 둘 장 수를 **밀린 시간**으로 정한다.
-/// 밀린 시간 = 최근 확인 네 번 중 가장 빠른 왕복 - 지금까지 가장 빨랐던 왕복(와이파이가 한 장만 튄 것은 가장 빠른 것에 안 나타난다).
+/// 밀린 시간 = 최근 확인 네 번 중 가장 빠른 왕복 - 요즘(10~20초) 가장 빨랐던 왕복(와이파이가 한 장만 튄 것은 가장 빠른 것에 안 나타난다).
 #[derive(Debug)]
 struct DelayWindow {
     /// 창을 바꾼 뒤에 온 왕복들(최근 네 개).
     recent: VecDeque<u64>,
     base: u64,
+    /// 처음부터 지금까지 가장 빨랐던 왕복. `base`는 여기서 [`QUEUE_MAX_MS`]까지만 올라간다(진짜 막힘을 '원래 느린 길'로 배우지 않게).
+    floor: u64,
+    /// `base`를 고르는 칸: (지금 칸의 최솟값, 앞 칸의 최솟값, 지금 칸이 시작한 시각).
+    bucket: (u64, u64, u64),
     /// 마지막으로 잰 밀린 시간.
     queue: u64,
     /// 앞서 잰 것도 너무 밀려 있었는가(큰 장 하나나 와이파이가 한 번 멈춘 것에 창을 줄이지 않게 두 번 본다).
@@ -64,10 +70,22 @@ struct DelayWindow {
 }
 
 impl DelayWindow {
+    /// 장을 잃었다(와이파이가 잠깐 끊김): 그 전에 배운 '넓히면 밀린다'와 긴 대기를 잊고 다시 잰다.
+    fn on_loss(&mut self) {
+        self.recent.clear();
+        self.over = false;
+        self.grew = None;
+        self.hold = 0;
+        self.probe = None;
+        self.probe_wait = PROBE_MS;
+    }
+
     fn new() -> Self {
         DelayWindow {
             recent: VecDeque::new(),
             base: u64::MAX,
+            floor: u64::MAX,
+            bucket: (u64::MAX, u64::MAX, 0),
             queue: 0,
             over: false,
             limited: false,
@@ -88,12 +106,21 @@ impl DelayWindow {
         if rtt + QUEUE_BUSY_MS < self.base {
             self.hold = 0; // 전보다 훨씬 빨라졌다: 앞서 배운 '넓히면 밀린다'는 이제 안 맞는다.
         }
-        self.base = self.base.min(rtt);
+        self.floor = self.floor.min(rtt);
+        if now_ms.saturating_sub(self.bucket.2) >= BASE_BUCKET_MS {
+            self.bucket = (u64::MAX, self.bucket.0, now_ms);
+        }
+        self.bucket.0 = self.bucket.0.min(rtt);
+        self.base = self
+            .bucket
+            .0
+            .min(self.bucket.1)
+            .min(self.floor.saturating_add(QUEUE_MAX_MS));
         if self.recent.len() < 4 {
             return window;
         }
         let low = self.recent.iter().copied().min().unwrap_or(rtt);
-        self.queue = low - self.base;
+        self.queue = low.saturating_sub(self.base);
         let limited = std::mem::take(&mut self.limited);
         let since = now_ms.saturating_sub(self.changed);
         // `base`에도 제 한 장이 흘러가는 시간이 들어 있다. 길이 꽉 차 있으면 그 시간은 왕복 ÷ 창이므로 도로 더한다.
@@ -113,6 +140,8 @@ impl DelayWindow {
             if low <= before + QUEUE_BUSY_MS {
                 // 더 보내도 더 늦어지지 않는다: 밀린 것이 아니라 길이 멀어졌다.
                 self.base = low;
+                self.floor = low;
+                self.bucket = (low, low, now_ms);
                 self.queue = 0;
                 self.hold = 0;
                 self.probe_wait = PROBE_MS;
@@ -229,6 +258,9 @@ impl FlowLimiter {
                 self.lost += 1;
                 self.cur_max = 1; // 잃었으면 조심해서 한 장씩
                 self.budget.on_loss();
+                if let Some(d) = &mut self.delay {
+                    d.on_loss();
+                }
             } else {
                 break;
             }
@@ -545,6 +577,63 @@ mod tests {
         // JPEG로 돌아가면 예전 규칙이다.
         f.set_video(false);
         assert!(!f.queued() && f.window() <= MAX_IN_FLIGHT);
+    }
+
+    /// 한 장씩 보내고 `rtt`ms 뒤 확인하며 `until`까지 간다.
+    fn steady(f: &mut FlowLimiter, seq: &mut u32, now: &mut u64, rtt: u64, until: u64) {
+        while *now < until {
+            f.on_sent(*seq, *now);
+            while f.can_send(*now) {
+                *seq += 1;
+                f.on_sent(*seq, *now);
+            }
+            *now += rtt;
+            f.on_ack(*seq, *now);
+            *seq += 1;
+        }
+    }
+
+    #[test]
+    fn a_tiny_early_round_trip_does_not_mark_the_link_as_queued_forever() {
+        let (mut seq, mut now) = (0, T);
+        let mut f = FlowLimiter::new();
+        f.set_video(true);
+        steady(&mut f, &mut seq, &mut now, 10, T + 2_000); // 멎은 화면: 아주 작은 장
+        steady(&mut f, &mut seq, &mut now, 45, T + 62_000); // 움직이는 화면: 늘 45ms
+        assert!(!f.queued());
+        assert!(f.window() >= VIDEO_IN_FLIGHT, "{}", f.window());
+    }
+
+    #[test]
+    fn a_real_queue_is_still_seen_after_a_long_time() {
+        let (mut seq, mut now) = (0, T);
+        let mut f = FlowLimiter::new();
+        f.set_video(true);
+        steady(&mut f, &mut seq, &mut now, 10, T + 2_000);
+        // 좁은 길: 한 장에 300ms라 보내 둔 장 수만큼 늦어진다.
+        while now < T + 62_000 {
+            let rtt = 300 * f.window() as u64;
+            let until = now + 1;
+            steady(&mut f, &mut seq, &mut now, rtt, until);
+        }
+        assert!(f.queued());
+        assert!(f.window() <= 3, "{}", f.window());
+    }
+
+    #[test]
+    fn window_recovers_after_a_stall() {
+        let (mut seq, mut now) = (0, T);
+        let mut f = FlowLimiter::new();
+        f.set_video(true);
+        steady(&mut f, &mut seq, &mut now, 30, T + 3_000);
+        f.on_sent(seq, now);
+        now += LOSS_TIMEOUT_MS;
+        assert!(f.can_send(now));
+        assert_eq!(f.window(), 1);
+        seq += 10;
+        let until = now + 3_000;
+        steady(&mut f, &mut seq, &mut now, 30, until);
+        assert!(f.window() >= 3, "{}", f.window());
     }
 
     #[test]

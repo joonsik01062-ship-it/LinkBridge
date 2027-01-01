@@ -202,7 +202,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         gen++
         main.removeCallbacksAndMessages(null)
         // 인식기를 끌 때 나는 '띵'도 줄이고, 다 울릴 때까지는 대답을 미룬다.
-        if (began) { began = false; hush.begin(); beepTill = SystemClock.elapsedRealtime() + BEEP_MS; hush.endSoon(BEEP_MS) } else hush.endSoon(maxOf(300L, beepLeft())) // 바로 다시 열어도 울리는 중인 띵은 끝까지 줄인다.
+        // 흘려 넣는 길에는 띵이 없다: 기다리거나 그동안의 말을 버리지 않는다(다음 말의 앞 0.7초, "이지스"가 사라지던 까닭).
+        if (began) { began = false; hush.begin(); if (!usedOwn) beepTill = SystemClock.elapsedRealtime() + BEEP_MS; hush.endSoon(BEEP_MS) } else hush.endSoon(maxOf(300L, beepLeft())) // 바로 다시 열어도 울리는 중인 띵은 끝까지 줄인다.
         rec?.let { r -> runCatching { r.cancel() }; runCatching { r.destroy() } }
         rec = null
         if (Build.VERSION.SDK_INT >= 33) mic?.close()
@@ -382,6 +383,12 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         var watched by mutableStateOf("")
             private set
         private const val DEAF = 3
+        /** 자주 하는 부탁의 낱말(인식기에 미리 알려 준다). */
+        private val HINTS = listOf(
+            "이지스", "내일", "노트북", "유튜브", "크롬", "네이버", "카카오톡", "메모장", "계산기", "설정",
+            "밝기", "소리", "음소거", "올려 줘", "내려 줘", "켜 줘", "꺼 줘", "열어 줘", "닫아 줘", "눌러 줘",
+            "검색해 줘", "마우스", "화면", "탭", "최저가",
+        )
         /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
         private val PASSING = setOf(1, 2, 4, 10, 11)
         private const val SWAP_MS = 250L
@@ -412,7 +419,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
             // 이 낱말이 나올 수 있다고 알려 준다(인식기가 안 들을 수도 있다).
-            .apply { if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf("이지스", "내일")) }
+            .apply { if (Build.VERSION.SDK_INT >= 33) putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(HINTS)) }
     }
 }
 

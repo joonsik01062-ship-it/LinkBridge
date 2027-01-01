@@ -91,7 +91,20 @@ object VoiceName {
     private val NAEHAE = Regex("(?<![가-힣])내해(?=$|[\\s,.!?~]|[은는도]|부터|까지)")
 
     /** 인식기가 자주 잘못 적는 말을 바로잡는다: "내일"을 "내해"로, "최저가"를 "최적과"로 적는다. */
-    fun heard(text: String): String = text.replace(NAEHAE, "내일").replace(CHEAPEST, "최저가")
+    fun heard(text: String): String = MISHEARD.fold(text.replace(NAEHAE, "내일").replace(CHEAPEST, "최저가")) { t, (from, to) -> t.replace(from, to) }
+
+    /** 자주 잘못 적히거나 줄여 말하는 낱말 → 알아듣는 낱말. 다른 낱말 속에 있는 것은 건드리지 않는다. */
+    private val MISHEARD = listOf(
+        Regex("(?<![가-힣])(?:컴터|컴퓨타)(?![가-힣]*야)") to "컴퓨터",
+        Regex("(?<![가-힣])랩탑") to "노트북",
+        Regex("(켜|열어|띄워) ?(?:가지고|갖고)(?= )") to "$1서",
+        Regex("(?<![가-힣])너튜브") to "유튜브",
+        Regex("(?<![가-힣])구팡") to "쿠팡",
+        Regex("(?<![가-힣])쫌만(?![가-힣])") to "조금만",
+        Regex("(?<![가-힣])올려 ?주라(?![가-힣])") to "올려 줘",
+        Regex("(?<![가-힣])내려 ?주라(?![가-힣])") to "내려 줘",
+        Regex("(?<=소리|볼륨|밝기) (?:한|두|세) ?칸(?![가-힣])") to "",
+    )
 
     /** "최저가"를 잘못 적은 것. "최적화"는 그대로 둔다. */
     private val CHEAPEST = Regex("최적 ?[가과](?! ?최[선악])(?=$|[\\s,.!?~]|[를을는로])")
@@ -133,6 +146,7 @@ object VoiceRoute {
     private val GREETING = Regex("$HELLO(?:[\\s,.!?~]+$HELLO)*[\\s.!?~]*")
 
     /** [open]=방금 대화에 답해서 이름 없이도 대화로 받을 때, [clock]=지금 시각(없으면 알람을 안 받는다), [asking]=알람을 물어 두었다. */
+    private val DONT = Regex("(?:소리|볼륨|밝기)[^,.]*(?:줄이|키우|올리|내리|낮추|높이)면 ?안 ?(?:돼|된다|되)(?:요)?[\\s.!~]*$")
     private val VIDEO_TALK = Regex("구독(?:과|이랑|하고|,| ).*(?:눌러|부탁|해 ?주)|(?:구독|좋아요|알림 ?설정) ?(?:버튼)?(?:도|은|을|를)? ?(?:꼭|한 ?번씩?) .*(?:눌러|부탁|해 ?주)|(?:좋아요|알림 설정) ?(?:과|와|랑|,| ) ?(?:구독|알림)|영상 (?:끝까지|재밌게) (?:봐|시청)")
 
     fun route(alternatives: List<String>, ctx: VoiceContext, open: Boolean = false, clock: LocalDateTime? = null, asking: Boolean = false): Heard =
@@ -160,6 +174,8 @@ object VoiceRoute {
         val first = raw.firstOrNull() ?: return Heard(VoiceResult.Ignore(""), false)
         // 영상 속 말("구독과 좋아요 눌러 주세요")은 이름 없이 이어 듣는 중이어도 시킨 말이 아니다.
         if (!called && VIDEO_TALK.containsMatchIn(first)) return Heard(VoiceResult.Ignore(first), false)
+        // "소리 줄이면 안 돼"는 하지 말라는 말이다.
+        if (DONT.containsMatchIn(first)) return Heard(VoiceResult.Ignore(first), called)
         if (!called && !open) {
             val r = VoiceIntent.strict(raw, ctx)
             val x = VoiceSense.sure(first, VoiceSense.song(first, r) ?: VoiceSense.read(first, r, ctx) ?: reason(first, r, ctx) ?: r)
