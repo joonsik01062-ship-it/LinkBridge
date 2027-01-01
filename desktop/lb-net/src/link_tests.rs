@@ -3611,3 +3611,76 @@ fn bench_screen_latency() {
     bench_screen("큰 장 90KB, 빠른 길", 90_000, None);
     bench_screen("큰 장 90KB, 100Mbps", 90_000, Some(100));
 }
+
+/// 소리를 보내는 동안 큰 영상 장은 `screen_parts`를 알린 폰에게 조각으로 가고, 소리 조각은 장이 끝나기 전에 끼어든다.
+/// 알리지 않은 폰(옛 앱)에게는 예전처럼 통째로 간다.
+#[test]
+fn audio_cuts_into_a_big_screen_frame_only_for_peers_that_join_parts() {
+    for parts in [true, false] {
+        let env = env();
+        let phone = Phone::new();
+        phone.register(&env.store, 1);
+        // 기능 목록은 첫 DEVICE_INFO에 싣는다.
+        let mut info = phone.info();
+        if parts {
+            info.features = vec![SCREEN_PARTS_FEATURE.into()];
+        }
+        let seq = env.event_seq();
+        let mut w = Wire::connect(&env, &phone).expect("접속");
+        w.send(MsgType::DeviceInfo, &Message::DeviceInfo(info));
+        w.recv_until(5, |m| matches!(m, Message::DeviceInfo(_)))
+            .unwrap();
+        env.wait_event(seq, 5, |e| matches!(e, LinkEvent::Connected { .. }));
+        env.engine.set_audio_fast(true);
+        let big: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+        env.engine
+            .send_data(&phone.id_str, MsgType::ScreenData, big.clone())
+            .unwrap();
+        // 폰이 읽지 않아 노트북의 쓰기가 막힌 뒤에 소리가 생긴다.
+        std::thread::sleep(Duration::from_millis(300));
+        env.engine
+            .send_data(&phone.id_str, MsgType::AudioData, vec![9u8; 2000])
+            .unwrap();
+
+        let (mut got, mut audio_at, mut done) = (Vec::new(), None, false);
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut tmp = [0u8; 64 * 1024];
+        while !done || audio_at.is_none() {
+            assert!(Instant::now() < end, "다 안 왔다");
+            while let Ok(h) = Header::decode(&w.rbuf) {
+                let total = HEADER_LEN + h.length as usize;
+                if w.rbuf.len() < total {
+                    break;
+                }
+                let body = &w.rbuf[HEADER_LEN..total];
+                if h.msg_type == MsgType::AudioData as u16 {
+                    audio_at = Some(got.len());
+                } else if h.msg_type == MsgType::ScreenPart as u16 {
+                    assert!(parts);
+                    got.extend_from_slice(&body[1..]);
+                    done = body[0] & 2 != 0;
+                } else if h.msg_type == MsgType::ScreenData as u16 {
+                    assert!(!parts);
+                    got.extend_from_slice(body);
+                    done = true;
+                }
+                w.rbuf.drain(..total);
+            }
+            if !done || audio_at.is_none() {
+                match w.io.read(&mut tmp) {
+                    Ok(0) => panic!("닫힘"),
+                    Ok(n) => w.rbuf.extend_from_slice(&tmp[..n]),
+                    Err(e) if is_timeout(&e) => {}
+                    Err(e) => panic!("{e}"),
+                }
+            }
+        }
+        assert_eq!(got, big);
+        let at = audio_at.unwrap();
+        if parts {
+            assert!(at < big.len(), "소리가 영상 뒤에 왔다: {at}");
+        } else {
+            assert_eq!(at, big.len(), "옛 폰에는 장이 끝난 뒤에 온다");
+        }
+    }
+}

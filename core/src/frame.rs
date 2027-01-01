@@ -70,6 +70,8 @@ pub enum MsgType {
     ScreenStatus = 0x0504,
     ScreenData = 0x0505,
     InputEvent = 0x0506,
+    /// 화면 영상 한 장의 조각(소리를 보내는 동안, 폰 `features`에 `screen_parts`).
+    ScreenPart = 0x0507,
     SettingsSync = 0x0601,
     SettingsSyncResult = 0x0602,
     LayoutListRequest = 0x0603,
@@ -218,6 +220,7 @@ impl MsgType {
             0x0504 => ScreenStatus,
             0x0505 => ScreenData,
             0x0506 => InputEvent,
+            0x0507 => ScreenPart,
             0x0601 => SettingsSync,
             0x0602 => SettingsSyncResult,
             0x0603 => LayoutListRequest,
@@ -313,7 +316,10 @@ impl MsgType {
     /// 2.1 표의 채널 열.
     pub fn channel(self) -> Channel {
         match self {
-            MsgType::FileData | MsgType::ScreenData | MsgType::AudioData => Channel::Data,
+            MsgType::FileData
+            | MsgType::ScreenData
+            | MsgType::ScreenPart
+            | MsgType::AudioData => Channel::Data,
             _ => Channel::Control,
         }
     }

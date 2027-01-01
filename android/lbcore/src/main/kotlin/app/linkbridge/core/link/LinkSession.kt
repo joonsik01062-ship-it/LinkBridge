@@ -472,6 +472,8 @@ class LinkSession(
         heartbeat.onPingSent(now, nonce, rid.toULong())
     }
 
+    private val screenParts = app.linkbridge.core.ScreenParts()
+
     private fun handle(f: InFrame): LinkEnd? {
         val h = f.header
         when (f.type) {
@@ -512,6 +514,12 @@ class LinkSession(
                 return null
             }
             MsgType.UNPAIR -> return handleUnpair(f)
+            MsgType.SCREEN_PART -> {
+                screenParts.add(f.payload)?.let { whole ->
+                    runCatching { hooks.onFrame(this, MsgType.SCREEN_DATA, h, whole) }
+                }
+                return null
+            }
             MsgType.PING -> {
                 if (h.isResponse) throw FrameException(ErrorCode.ERR_MALFORMED)
                 val ping = PingMsg.parse(f.payload)

@@ -19,7 +19,7 @@ sealed interface Message {
             MsgType.SETTINGS_SYNC -> SettingsSync.decode(payload)
             MsgType.SETTINGS_SYNC_RESULT -> SettingsSyncResult.decode(payload)
             MsgType.DEVICE_STATUS -> DeviceStatus.decode(payload)
-            MsgType.FILE_DATA, MsgType.SCREEN_DATA -> throw malformed()
+            MsgType.FILE_DATA, MsgType.SCREEN_DATA, MsgType.SCREEN_PART -> throw malformed()
             else -> Other(t, Json.parseObject(payload))
         }
 

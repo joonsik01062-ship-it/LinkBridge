@@ -85,6 +85,29 @@ fn limit_send_buffer(tcp: &TcpStream) {
     let _ = socket2::SockRef::from(tcp).set_send_buffer_size(SEND_BUF);
 }
 
+/// 소리를 보내는 동안의 보내기 버퍼. 소리 조각 앞에 줄 설 수 있는 영상이 이 버퍼와 조각 하나([`SCREEN_PART`])를 넘지 않는다.
+const AUDIO_SEND_BUF: usize = 64 * 1024;
+/// 소리를 보내는 동안 영상 한 장을 나눠 보내는 조각 크기(`SCREEN_PART`).
+const SCREEN_PART: usize = 16 * 1024;
+/// 폰이 `SCREEN_PART`를 이어 붙일 수 있다는 기능 이름.
+pub const SCREEN_PARTS_FEATURE: &str = "screen_parts";
+
+/// 영상 본문을 `SCREEN_PART` 본문들로 나눈다. 첫 바이트: 1 = 첫 조각, 2 = 마지막 조각.
+fn screen_parts(body: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let n = body.len().div_ceil(SCREEN_PART);
+    body.chunks(SCREEN_PART).enumerate().map(move |(i, c)| {
+        let mut v = Vec::with_capacity(c.len() + 1);
+        v.push(u8::from(i == 0) | (u8::from(i + 1 == n) << 1));
+        v.extend_from_slice(c);
+        v
+    })
+}
+
+/// 밀린 조각 수를 하나 줄인다. 0 아래로 내려가 거대한 값이 되지 않게 한다.
+fn release(counter: &AtomicUsize) {
+    let _ = counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1));
+}
+
 const FAST_SLICE: Duration = Duration::from_millis(2);
 /// 영상 한 장을 이 크기 조각으로 나눠 쓰고, 조각 사이마다 앞에 도착한 조작을 먼저 처리한다(규격 2.40.5).
 const WRITE_CHUNK: usize = 16 * 1024;
@@ -831,6 +854,8 @@ struct FrameIo {
     slice: Duration,
     /// 보낼 것이 생기면 읽기 대기를 바로 끝내는 초인종(없으면 `slice`마다 확인한다).
     waker: Option<Arc<Waker>>,
+    /// 지금 소켓에 건 보내기 버퍼 크기.
+    send_buf: usize,
 }
 
 impl FrameIo {
@@ -846,6 +871,7 @@ impl FrameIo {
             rid_last: None,
             slice: SLICE,
             waker: None,
+            send_buf: SEND_BUF,
         }
     }
 
@@ -1014,6 +1040,53 @@ impl FrameIo {
         let frame = encode_frame(t, flags, sh.my_id, rid, body).map_err(End::Proto)?;
         let seen = self.write_frame(&frame, Some((sh, dev, peer_id)))?;
         Ok((rid, seen))
+    }
+
+    fn set_send_buf(&mut self, size: usize) {
+        if self.send_buf != size {
+            self.send_buf = size;
+            let _ = socket2::SockRef::from(self.tls.sock()).set_send_buffer_size(size);
+        }
+    }
+
+    /// 영상 한 장을 `SCREEN_PART`로 나눠 보내고, 조각 사이마다 새로 온 소리 조각을 바로 끼워 보낸다.
+    /// 다른 명령은 순서대로 남겨 두어 다음 차례에 처리한다.
+    #[allow(clippy::too_many_arguments)]
+    fn send_screen_split(
+        &mut self,
+        sh: &Shared,
+        body: &[u8],
+        dev: &str,
+        peer_id: [u8; 16],
+        rx: &mpsc::Receiver<Cmd>,
+        held: &mut std::collections::VecDeque<Cmd>,
+        deferred: &mut std::collections::VecDeque<Cmd>,
+    ) -> Result<bool, End> {
+        let mut seen = false;
+        for part in screen_parts(body) {
+            while let Ok(c) = rx.try_recv() {
+                match c {
+                    Cmd::SendData(MsgType::AudioData, audio) => {
+                        let r = self.send_raw_serving(
+                            sh,
+                            MsgType::AudioData,
+                            Flags::data(),
+                            &audio,
+                            dev,
+                            peer_id,
+                        );
+                        release(&sh.audio_pending);
+                        seen |= r?.1;
+                    }
+                    c @ Cmd::SendData(..) => held.push_back(c),
+                    c => deferred.push_back(c),
+                }
+            }
+            seen |= self
+                .send_raw_serving(sh, MsgType::ScreenPart, Flags::data(), &part, dev, peer_id)?
+                .1;
+        }
+        Ok(seen)
     }
 
     /// 프레임 바이트를 모두 쓴다. 소켓은 막히지 않게 두고 기다림은 따로 한다: 제한 시간이 걸린 막히는 쓰기는 Windows에서 시간이 다 됐을 때
@@ -1404,6 +1477,13 @@ impl Shared {
             return true;
         }
         is_private_addr(ip)
+    }
+
+    fn peer_has(&self, device_id: &str, feature: &str) -> bool {
+        self.st()
+            .conns
+            .values()
+            .any(|c| c.device_id == device_id && c.features.iter().any(|f| f == feature))
     }
 
     fn my_low(&self, peer: &[u8; 16]) -> bool {
@@ -2477,16 +2557,23 @@ fn session_main(
     let mut rid_rejected = 0u32;
     // 차례를 미룬 영상·소리 데이터 명령(들어온 순서).
     let mut held_data: std::collections::VecDeque<Cmd> = std::collections::VecDeque::new();
+    let mut deferred: std::collections::VecDeque<Cmd> = std::collections::VecDeque::new();
     loop {
         if sh.stop.load(Ordering::Relaxed) {
             return End::Stopped;
         }
+        io.set_send_buf(if sh.audio_fast.load(Ordering::Relaxed) {
+            AUDIO_SEND_BUF
+        } else {
+            SEND_BUF
+        });
         // 영상 장은 같은 차례에 온 커서·제어 메시지보다 뒤로 미룬다(큰 장을 쓰는 동안 그 메시지가 기다리지 않게). 차례마다 영상 장은 하나만 쓴다.
         // 목록을 보기 전에 초인종부터 되돌린다(순서가 바뀌면 그 사이 온 것을 다음 대기까지 놓친다).
         if let Some(w) = &io.waker {
             w.reset();
         }
-        let mut batch: Vec<Cmd> = Vec::new();
+        // 영상을 나눠 보내는 동안 받아 둔 명령이 먼저다.
+        let mut batch: Vec<Cmd> = deferred.drain(..).collect();
         while let Ok(c) = rx.try_recv() {
             if matches!(c, Cmd::SendData(..)) {
                 held_data.push_back(c);
@@ -2521,31 +2608,34 @@ fn session_main(
                 }
                 Cmd::SendData(mt, body) => {
                     // 큰 영상 장은 조각 사이에, 작은 장·소리는 소켓이 가득 차 기다리는 동안 폰의 조작을 먼저 처리한다(입력이 쓰기가 끝날 때까지 기다리지 않게).
-                    let r = io
-                        .send_raw_serving(sh, mt, Flags::data(), &body, &dev, peer_id)
-                        .map(|(_, seen)| {
-                            if seen {
-                                hb.on_rx(sh.now());
-                            }
-                        });
-                    // 0 아래로 내려가 거대한 값이 되지 않게 비교 교체로 줄인다.
-                    let counter = if mt == MsgType::AudioData {
+                    let split = mt == MsgType::ScreenData
+                        && body.len() > SCREEN_PART
+                        && sh.audio_fast.load(Ordering::Relaxed)
+                        && sh.peer_has(&dev, SCREEN_PARTS_FEATURE);
+                    let r = if split {
+                        io.send_screen_split(
+                            sh,
+                            &body,
+                            &dev,
+                            peer_id,
+                            rx,
+                            &mut held_data,
+                            &mut deferred,
+                        )
+                    } else {
+                        io.send_raw_serving(sh, mt, Flags::data(), &body, &dev, peer_id)
+                            .map(|(_, seen)| seen)
+                    }
+                    .map(|seen| {
+                        if seen {
+                            hb.on_rx(sh.now());
+                        }
+                    });
+                    release(if mt == MsgType::AudioData {
                         &sh.audio_pending
                     } else {
                         &sh.data_pending
-                    };
-                    let mut cur = counter.load(Ordering::SeqCst);
-                    while cur > 0 {
-                        match counter.compare_exchange(
-                            cur,
-                            cur - 1,
-                            Ordering::SeqCst,
-                            Ordering::SeqCst,
-                        ) {
-                            Ok(_) => break,
-                            Err(v) => cur = v,
-                        }
-                    }
+                    });
                     if let Err(e) = r {
                         return e;
                     }
