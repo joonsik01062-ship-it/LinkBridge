@@ -166,6 +166,9 @@ pub enum MsgType {
     MacroState = 0x1422,
     SummonReq = 0x1431,
     SummonRes = 0x1432,
+    /// 노트북에서 폰의 최근 사진·영상 보기(직접 연결 전용, 폰 features `media_browse`): 노트북 -> 폰 요청, 폰 -> 노트북 답.
+    MediaReq = 0x0E31,
+    MediaRes = 0x0E32,
     ExtMessage = 0x0F01,
 }
 
@@ -296,6 +299,8 @@ impl MsgType {
             0x1422 => MacroState,
             0x1431 => SummonReq,
             0x1432 => SummonRes,
+            0x0E31 => MediaReq,
+            0x0E32 => MediaRes,
             0x0F01 => ExtMessage,
             _ => return None,
         })

@@ -49,6 +49,7 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
         item { SectionTitle("기능", "페이지 넘기기·알림 보여 주기 등 기능별 설정이에요.") }
         item { PageHandoffCard() }
         item { NotificationMirrorCard() }
+        item { MediaShareCard() }
         item { PhoneAiCard() }
         item { SectionTitle("핸드폰 마우스·미래", "마우스(손가락)와 미래(센서·카메라·제스처)의 현재 값이에요. 바꾸는 곳은 핸드폰 마우스 화면의 링이에요.") }
         item { PadValuesCard() }

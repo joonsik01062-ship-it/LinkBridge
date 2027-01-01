@@ -398,6 +398,35 @@ fn clip_push_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
     app.link.update_settings(|s| s.clip_push_enabled = enabled);
 }
 
+/// 폰의 최근 사진·영상에 대한 부탁(`list`·`thumb`·`send`). 답을 기다리므로 화면 스레드 밖에서 한다.
+#[tauri::command]
+async fn media_ask(
+    handle: tauri::AppHandle,
+    op: String,
+    page: u32,
+    ids: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let app = handle.try_state::<PairApp>().ok_or("준비 중이에요.")?;
+        if op == "send" && !app.link.settings().quick_enabled {
+            return Err(
+                "노트북의 '빠른 전달 받기' 스위치를 먼저 켜 주세요. 파일이 그 길로 들어와요."
+                    .to_string(),
+            );
+        }
+        let body = lb_net::media_browse::request(&op, page, &ids).ok_or("잘못된 부탁이에요.")?;
+        let engine = app.link.engine().ok_or("연결이 아직 준비되지 않았어요.")?;
+        let hub = handle
+            .try_state::<Arc<lb_net::media_browse::MediaHub>>()
+            .ok_or("준비 중이에요.")?;
+        let v = hub.ask(&engine, body)?;
+        lb_net::media_browse::check(&v)?;
+        Ok(v)
+    })
+    .await
+    .map_err(|_| "처리하지 못했어요.".to_string())?
+}
+
 /// 상시 연결 엔진과 설정. 엔진은 앱이 켜져 있는 동안(창이 숨어 있어도) 계속 돈다.
 struct LinkApp {
     engine: Mutex<Option<Arc<LinkEngine>>>,
@@ -1350,6 +1379,11 @@ pub fn run() {
                 viewer.svc.clone(),
                 handoff.clone(),
                 notify.clone(),
+                {
+                    let hub = Arc::new(lb_net::media_browse::MediaHub::default());
+                    app.manage(hub.clone());
+                    Arc::new(lb_net::media_browse::MediaHandler(hub))
+                },
                 screen::handler(&screen),
                 layout::handler(app.handle().clone(), &screen),
             ];
@@ -1591,6 +1625,7 @@ pub fn run() {
         voice::voice_set_enabled,
         clip_push_state,
         clip_push_set_enabled,
+        media_ask,
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,
@@ -1732,6 +1767,7 @@ pub fn run() {
         voice::voice_set_enabled,
         clip_push_state,
         clip_push_set_enabled,
+        media_ask,
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,

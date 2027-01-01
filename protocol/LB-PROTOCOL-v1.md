@@ -2067,4 +2067,7 @@ Firebase에 접속할 수 없는 환경에서 클라이언트를 시험하도록
 
 ## 복사한 글 폰으로 (features `clip_push`)
 - `CLIP_PUSH`(0x0E25, 노트북 → 폰, 직접 연결만, 중계 금지): `{"text":"..."}`, UTF-8 32 KiB 이하. 답은 없다. 폰이 `clip_push`를 알릴 때만 보낸다.
+- `MEDIA_REQ`(0x0E31, 노트북 → 폰) / `MEDIA_RES`(0x0E32, 폰 → 노트북), 직접 연결만, 중계 금지, 폰이 `media_browse`를 알릴 때만. 폰의 사진·영상(MediaStore)만 다룬다.
+  - 요청 `{req, op}`: `op="list"`(+`page` 0..999, 한 쪽 24개) · `op="thumb"`(+`id`) · `op="send"`(+`ids` 1..20). `id`는 `i<숫자>`(사진)·`v<숫자>`(영상).
+  - 답 `{req, status}`: `status`는 `ok`·`off`(폰 스위치 꺼짐)·`permission`·`busy`·`failed`·`bad`. list는 `items:[{id,name,size,date}]`,`more`,`partial`(고른 사진만 허용). thumb은 `jpeg`(base64, 40,000자 이하). send는 큰 파일 보내기(`quick_big`)로 다 보낸 뒤 `sent`(개수)와 함께 답한다.
 - 노트북 스위치 기본 꺼짐. 보호 표시가 있는 복사본·글자가 아닌 것·꺼 둔 동안이나 폰이 없을 때 복사한 것은 보내지 않는다. 폰은 민감 표시를 붙여 클립보드에 넣는다. 양쪽 모두 내용을 기록하지 않는다.

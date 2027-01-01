@@ -23,6 +23,7 @@ pub mod layout;
 pub mod link;
 pub mod macro_safe;
 pub mod mdns;
+pub mod media_browse;
 pub mod netsel;
 pub mod notify_mirror;
 pub mod page_handoff;

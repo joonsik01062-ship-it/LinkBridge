@@ -91,6 +91,9 @@ object LinkFrames {
     val VOICE_IN: Set<MsgType> = setOf(MsgType.VOICE_STATE, MsgType.VOICE_PIC)
     /** 노트북에서 복사한 글: 받기만 한다. 직접 연결에서만. */
     val CLIP_IN: Set<MsgType> = setOf(MsgType.CLIP_PUSH)
+    /** 노트북에서 폰의 사진·영상 보기: 노트북이 묻고 폰이 답한다. 직접 연결에서만. */
+    val MEDIA_IN: Set<MsgType> = setOf(MsgType.MEDIA_REQ)
+    val MEDIA_OUT: Set<MsgType> = setOf(MsgType.MEDIA_RES)
     /** 작업 바통·타임캡슐·동작 녹화(제작팀 D, 규격 2.24): 폰이 보내는 명령과 노트북이 돌려주는 상태. 직접 연결에서만. */
     val CAPSULE_OUT: Set<MsgType> = setOf(MsgType.CAPSULE_CMD)
     val CAPSULE_IN: Set<MsgType> = setOf(MsgType.CAPSULE_STATE)
@@ -112,10 +115,10 @@ object LinkFrames {
     val NOTIF_SYNC_IN: Set<MsgType> = setOf(MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY)
 
     /** 이 세션이 [LinkSession.sendFrame]으로 보낼 수 있는 유형. */
-    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + CMD_OUT + VOICE_OUT + CAPSULE_OUT + UNI_OUT + FIND_OUT + FIN_OUT
+    val OUT: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.NOTIFICATION, MsgType.NOTIFICATION_DISMISS, MsgType.NOTIFICATION_REPLY, MsgType.SCREEN_ACK) + STANDBY_OUT + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_OUT + QUICK_OUT + AUDIO_OUT + VAULT_OUT + TOOLS_B_OUT + CMD_OUT + VOICE_OUT + CAPSULE_OUT + UNI_OUT + FIND_OUT + FIN_OUT + MEDIA_OUT
 
     /** 받으면 [LinkSessionHooks.onFrame]에 넘기는 유형. */
-    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + CMD_IN + VOICE_IN + CAPSULE_IN + UNI_IN + FIND_IN + FIN_IN + CLIP_IN
+    val IN: Set<MsgType> = setOf(MsgType.PAGE_HANDOFF, MsgType.PAGE_HANDOFF_ACK, MsgType.SCREEN_ACK) + STANDBY_IN + NOTIF_SYNC_IN + LinkFrames.SCREEN + LinkFrames.LAYOUT + WEB_IN + QUICK_IN + AUDIO_IN + VAULT_IN + TOOLS_B_IN + CMD_IN + VOICE_IN + CAPSULE_IN + UNI_IN + FIND_IN + FIN_IN + CLIP_IN + MEDIA_IN
 
 }
 
