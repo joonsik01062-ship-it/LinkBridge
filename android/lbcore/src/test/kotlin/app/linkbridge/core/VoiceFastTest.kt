@@ -13,7 +13,9 @@ class VoiceFastTest {
     }
 
     @Test fun `바로 해도 되는 말`() {
-        for (p in VoiceFast.PHRASES - "탭 닫아") assertNotNull(VoiceFast.stillMs(p), p)
+        val whole = setOf("탭 닫아", "음소거", "일시 정지", "전체 화면", "창 최소화")
+        for (p in VoiceFast.PHRASES - whole) assertNotNull(VoiceFast.stillMs(p), p)
+        for (p in whole) assertNull(VoiceFast.stillMs(p), p)
         assertNotNull(VoiceFast.stillMs("이지스 새 탭"))
         assertNull(VoiceFast.stillMs("탭 닫아"))
         assertNull(VoiceFast.stillMs("탭 닫아 줘"))
@@ -39,6 +41,19 @@ class VoiceFastTest {
         assertEquals("세 탭 닫아", VoiceFast.fix("세 탭 닫아"))
         assertEquals("메모장에 새 탑이라고 써", VoiceFast.fix("메모장에 새 탑이라고 써"))
         for (p in VoiceFast.PHRASES) assertEquals(p, VoiceFast.fix(p))
+    }
+
+    @Test fun `말소리가 멈춘 것을 알 때만 바로 한다`() {
+        assertTrue(VoiceFast.recheck(300, 5_000, null) > 0)
+        assertEquals(500L, VoiceFast.recheck(300, 300, 0))
+        assertEquals(200L, VoiceFast.recheck(700, 500, 900))
+        assertEquals(0L, VoiceFast.recheck(500, 500, 500))
+    }
+
+    @Test fun `말 꼬리는 새 말이 아니다`() {
+        for (t in listOf("해 줘", "줘", "해제", "열어 줘")) assertTrue(VoiceFast.leftover(t), t)
+        for (t in listOf("새 탭", "멈춰", "하지 마", "탭 닫아")) assertTrue(!VoiceFast.leftover(t), t)
+        assertEquals("탭 달아", VoiceFast.fix("탭 달아"))
     }
 
     @Test fun `연습 점수`() {

@@ -99,7 +99,12 @@ class VoiceActivity : ComponentActivity() {
 
     /** 이 화면이 보이는 동안에는 넘긴 말과 부르는 법을 화면에 보인다. */
     override fun onStart() { super.onStart(); VoiceBrain.screenUp = true }
-    override fun onStop() { VoiceBrain.screenUp = false; super.onStop() }
+    override fun onStop() {
+        VoiceBrain.screenUp = false
+        // 화면을 벗어나면 연습을 닫는다: 열어 둔 채로는 말이 모두 점수로만 간다(화면 돌리기는 아니다).
+        if (!isChangingConfigurations) VoiceControl.drill(app.linkbridge.ui.voice.PracticeTap.STOP)
+        super.onStop()
+    }
 
     override fun onUserInteraction() { super.onUserInteraction(); touched++; VoiceControl.tapped() }
 

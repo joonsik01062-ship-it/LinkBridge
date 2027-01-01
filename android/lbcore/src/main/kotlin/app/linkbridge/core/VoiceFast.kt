@@ -13,23 +13,24 @@ object VoiceFast {
     /**
      * 중간 글이 이만큼(ms) 그대로면 바로 해도 되는 말. 뒤에 말이 이어져 다른 뜻이 될 수 있을수록 길다
      * ("유튜브 켜" → "켜서 검색해", "전체 화면" → "전체 화면 캡처", "일시 정지" → "일시 정지 풀어").
-     * "탭 닫아"는 되돌리기 번거로우니 늘 끝까지 듣는다. 여기 없는 말은 지금처럼 말끝을 기다린다.
+     * "탭 닫아"는 되돌리기 번거로우니 늘 끝까지 듣는다. 뒤에 "해제·끄기·캡처·풀어"가 붙으면 반대 일이 되는
+     * "음소거"·"일시 정지"·"전체 화면"·"창 최소화"도 끝까지 듣는다. 여기 없는 말은 지금처럼 말끝을 기다린다.
      */
     private val STILL: Map<String, Long> = buildMap {
         fun add(ms: Long, vararg say: String) = say.forEach { put(key(it), ms) }
         add(300, "새로 고침", "새로 고침 해", "새로 고침 해 줘", "새 탭 열어 줘", "유튜브 켜 줘", "네이버 켜 줘", "메모장 열어 줘", "크롬 열어 줘",
             "소리 키워 줘", "소리 줄여 줘", "스크롤 내려 줘", "스크롤 올려 줘", "뒤로 가 줘", "뒤로 가기", "다시 재생 해 줘", "10초 앞으로 가 줘", "10초 뒤로 가 줘")
         add(500, "새 탭", "새 탭 열어", "뒤로 가", "다시 재생", "10초 앞으로", "10초 뒤로", "10초 앞으로 가", "10초 뒤로 가", "소리 키워", "스크롤 내려", "스크롤 올려",
-            "다음 영상", "창 최소화", "창 최소화 해 줘")
-        add(600, "일시 정지", "음소거", "소리 줄여")
-        add(700, "유튜브 켜", "네이버 켜", "메모장 열어", "크롬 열어", "전체 화면")
+            "다음 영상")
+        add(600, "소리 줄여")
+        add(700, "유튜브 켜", "네이버 켜", "메모장 열어", "크롬 열어")
     }
 
     /** 말 전체가 이 꼴일 때만 바로잡는다: 다른 말 속의 글자는 건드리지 않는다. */
     private val WRONG: Map<String, String> = buildMap {
         fun add(right: String, vararg wrong: String) = wrong.forEach { put(key(it), right) }
         add("새 탭", "세 탭", "새 탑", "세 탑", "새 텝", "세 텝", "새 태", "새 탭이")
-        add("탭 닫아", "탭 다다", "텝 닫아", "탑 닫아", "탭 달아")
+        add("탭 닫아", "탭 다다", "텝 닫아", "탑 닫아")
         add("뒤로 가", "뒤로 까", "디로 가", "뒤로 과")
         add("새로 고침", "새로 거침", "새로 고친", "새로 코치", "새 로고 침", "세로 고친")
         add("유튜브 켜", "유튜브 케", "유튭 켜", "유트브 켜", "유투브 켜", "너튜브 켜")
@@ -68,6 +69,22 @@ object VoiceFast {
 
     /** 중간 글 [partial]로 바로 해도 되면 그대로여야 하는 시간(ms), 끝까지 들어야 하면 null. */
     fun stillMs(partial: String): Long? = if (partial.trim().endsWith("?")) null else STILL[key(split(partial).second)]
+
+    /** 말소리가 이만큼 멈춰 있어야 바로 한다("새 탭 … 열지 마"처럼 이어지는 말을 자르지 않게). */
+    const val SILENT_MS = 500L
+    private const val POLL_MS = 100L
+
+    /**
+     * 바로 할 때를 잰다. [need] = [stillMs], [unchanged] = 글이 그대로인 시간, [silent] = 말소리가 멈춘 시간
+     * (모르면 null: 하지 않고 조금 뒤 다시 본다). 0이면 지금 하고, 아니면 그만큼 뒤에 다시 잰다.
+     */
+    fun recheck(need: Long, unchanged: Long, silent: Long?): Long =
+        if (silent == null) POLL_MS else maxOf(need - unchanged, SILENT_MS - silent, 0L)
+
+    private val TAILS = setOf("해", "해줘", "해주세요", "줘", "열어", "열어줘", "켜", "켜줘", "해제", "끄기", "캡처", "풀어")
+
+    /** 바로 한 직후에 따로 들어온 말 꼬리: 새 시킴말로 알지 않는다. */
+    fun leftover(text: String): Boolean = key(split(text).second) in TAILS
 
     /** 연습에서 쓰는 뜻 비교: 들은 말이 바라는 말과 같은 일을 시키는가. */
     fun same(want: String, heard: List<String>): Boolean {

@@ -13,6 +13,7 @@ import android.system.StructPollfd
 import android.speech.RecognizerIntent
 import androidx.annotation.RequiresApi
 import app.linkbridge.core.VoiceEndpoint
+import app.linkbridge.core.VoiceFast
 import java.io.FileDescriptor
 
 /**
@@ -27,6 +28,9 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
     @Volatile var quick = false
     /** [VoiceEndpoint.open] */
     @Volatile var open = false
+    /** 말소리가 멈춘 시간(ms). 바로 하기가 아직 말하는 중인지 본다. */
+    @Volatile var quietMs = 0L
+        private set
 
     init {
         Thread {
@@ -50,7 +54,12 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                     voice()
                     for (b in before) if (!send(out.fileDescriptor, b, b.size, { on })) return@use
                     // 말이 끝나면 소리를 끊는다: 그래야 인식기가 바로 답한다.
-                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on })) break; end.quick = quick; end.open = open; if (end.hear(buf, n)) break }
+                    while (on && !cut) { val n = rec.read(buf, 0, buf.size); if (n <= 0 || !send(out.fileDescriptor, buf, n, { on })) break; end.quick = quick; end.open = open
+                        val over = end.hear(buf, n)
+                        // 조용해서 끊었으면 더 듣지 않으니 조용함은 확인된 것이다(긴 말 제한으로 끊은 것은 아니다).
+                        quietMs = if (over && end.quietMs >= 300) maxOf(end.quietMs, VoiceFast.SILENT_MS) else end.quietMs
+                        if (over) break
+                    }
                 }
             }
             runCatching { rec.stop() }

@@ -66,6 +66,8 @@ class VoiceBrainTest {
         ear.hear("새 탭"); ear.hear("탭 닫아"); ear.hear("안녕")
         assertTrue(pc.runs.isEmpty())
         assertEquals(3, ui.mine.drill!!.tries); assertEquals(2, ui.mine.drill!!.hits)
+        b.said(listOf("새 탭"))
+        assertTrue(pc.runs.isEmpty(), "연습 중에 누른 말")
         b.drill(PracticeTap.STOP)
         ear.hear("세 탭")
         assertEquals(listOf(VoiceOp.TAB_NEW), pc.runs.single().second.map { it.op })
@@ -80,6 +82,17 @@ class VoiceBrainTest {
         ear.out.result(turn, listOf("새 탭"))
         assertEquals(null, ear.out.earlyMs(ear.turn, "새 탭"), "앞의 일이 도는 중")
         ear.out.result(turn, listOf("새 탭 열어")) // 뒤늦은 마지막 답
+        assertEquals(1, pc.runs.size)
+    }
+
+    @Test fun `끄면 연습이 닫히고 바로 한 뒤의 말 꼬리는 흘린다`() {
+        b.turnOn()
+        b.drill(PracticeTap.START); b.turnOff()
+        assertEquals(null, ui.mine.drill)
+        b.turnOn()
+        ear.out.result(ear.turn, listOf("새 탭")); ear.out.early()
+        reply(0, St.DONE)
+        ear.hear("열어 줘")
         assertEquals(1, pc.runs.size)
     }
 

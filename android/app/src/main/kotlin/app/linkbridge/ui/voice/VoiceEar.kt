@@ -297,7 +297,20 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             if (usedOwn && cut && VoiceEndpoint.quickWords(partial)) main.postDelayed(fast, maxOf(0L, STILL_MS - (SystemClock.elapsedRealtime() - partialAt)))
         }
         /** 자주 쓰는 말이 잠깐 그대로면 말끝도 마지막 답도 기다리지 않는다. [stop]이 차례를 넘기므로 뒤늦은 답으로 두 번 하지 않는다. */
-        val early = Runnable { if (g == gen && partial.isNotBlank()) { val said = partial; stop(); deliver(listOf(said)) } }
+        var need = 0L
+        /** 직접 여는 길에서 인식기가 말끝을 알린 때(0 = 아직 말하는 중이거나 모름). */
+        var endedAt = 0L
+        val early = object : Runnable {
+            override fun run() {
+                if (g != gen || partial.isBlank()) return
+                val now = SystemClock.elapsedRealtime()
+                // 조용해진 증거: 흘려 넣는 길은 마이크 소리, 직접 여는 길은 인식기의 말끝 알림.
+                val silent = if (usedOwn) mic?.quietMs else endedAt.takeIf { it > 0 }?.let { now - it }
+                val wait = VoiceFast.recheck(need, now - partialAt, silent)
+                if (wait > 0) { main.postDelayed(this, wait); return }
+                val said = partial; stop(); deliver(listOf(said)); out.early()
+            }
+        }
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, if (partial.isBlank()) CUT_MS else CUT_TEXT_MS) else ms) }
         /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
         val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) { status = "듣는 도구: $name 글 받음, 소리를 끊고 답을 기다려요"; mic?.finish() } }
@@ -314,10 +327,10 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(p: Bundle?) { if (g == gen) { ready = true; status = "듣는 도구: $name 준비됨 · 지난번: $last"; hush.endSoon(); waitFor(quiet, QUIET_MS) } }
-            override fun onBeginningOfSpeech() { if (g == gen) { waitFor(quiet, QUIET_MS); out.began(turn) } }
+            override fun onBeginningOfSpeech() { if (g == gen) { endedAt = 0; waitFor(quiet, QUIET_MS); out.began(turn) } }
             override fun onRmsChanged(rmsdB: Float) { if (rmsdB > loud) loud = rmsdB }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { if (g == gen) { hush.begin(); waitFor(quiet, END_MS) } }
+            override fun onEndOfSpeech() { if (g == gen) { endedAt = SystemClock.elapsedRealtime(); hush.begin(); waitFor(quiet, END_MS) } }
             override fun onEvent(eventType: Int, params: Bundle?) {}
             override fun onPartialResults(b: Bundle?) {
                 if (g != gen) return
@@ -331,7 +344,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                     }
                     if (t != partial) {
                         main.removeCallbacks(early)
-                        out.earlyMs(turn, t)?.let { main.postDelayed(early, it) }
+                        out.earlyMs(turn, t)?.let { need = it; main.postDelayed(early, it) }
                         partialAt = SystemClock.elapsedRealtime()
                         if (!usedOwn) { main.removeCallbacks(direct); if (VoiceEndpoint.quickWords(t)) main.postDelayed(direct, DIRECT_STILL_MS) }
                     }

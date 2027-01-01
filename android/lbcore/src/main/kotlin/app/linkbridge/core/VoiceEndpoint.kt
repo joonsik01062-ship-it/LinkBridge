@@ -26,6 +26,9 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
     /** 말소리가 나기 시작했다. */
     val started: Boolean get() = voice >= VOICE_MS
 
+    /** 말이 난 뒤 지금까지 조용한 시간(ms). 말하는 중이면 0. */
+    val quietMs: Long get() = if (started) hush else 0L
+
     fun hear(pcm: ByteArray, n: Int): Boolean {
         val count = n / 2
         if (count <= 0) return false
