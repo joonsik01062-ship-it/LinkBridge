@@ -192,8 +192,10 @@
           <span class="switch-label"><b>화면 보기 때만: 조종을 보내는 모니터 밖으로 나가지 않게</b> <span id="screen-confine-state" class="note"></span></span>
         </label>
         <p class="note">켜 두면(기본) 폰 마우스가 폰에 보이는 모니터 안에서만 움직여요. 끄면 모니터가 여러 개일 때 폰에 안 보이는 다른 모니터로 커서가 넘어갈 수 있어요.</p>
+        <details class="more"><summary>고급: 조종 진단</summary>
         <p class="note" style="white-space: pre-line; user-select: text">조종 진단: <span id="screen-diag"></span></p>
         <button id="screen-diag-copy" class="secondary">진단 복사</button>
+        </details>
         <p class="note" id="screen-active" role="status" hidden></p>
         <button id="screen-stop" class="secondary" hidden>지금 종료</button>
       </div>
@@ -210,12 +212,14 @@
         <p class="note" id="web-last" role="status"></p>
         <p class="note" id="web-fb" role="status" style="white-space:pre-line" hidden></p>
         <p class="note"><button id="web-cdp-start" class="secondary">전용 창 열기</button> <button id="web-cdp-stop" class="secondary">전용 창 닫기</button> <button id="web-cdp-show" class="secondary">전용 창 보이기</button> <span class="note">전용 창은 평소 브라우저와 로그인이 분리돼 있어요(로그인이 필요하면 [전용 창 보이기]로 창을 화면에 가져와 한 번 로그인한 뒤 [전용 창 숨기기]). 127.0.0.1 로만 연결하고 스위치를 끄거나 앱을 끝내면 닫혀요. [전용 창 닫기]로 닫으면 폰에서 [전용 창에서 열기]를 누르기 전에는 다시 열지 않아요.</span></p>
+        <details class="more"><summary>고급: 확장 설치(선택)</summary>
         <p class="note"><b>확장 설치(선택):</b> <button id="web-install-edge" class="secondary">엣지에 확장 설치 도우미</button> <button id="web-install-chrome" class="secondary">크롬에 확장 설치 도우미</button> <button id="web-token-copy2" class="secondary">연결 암호 복사</button></p>
+        </details>
         <p class="note" id="web-cdp-msg" role="status" style="white-space:pre-line"></p>
         <p class="note" id="web-install-msg" role="status"></p>
-        <details class="more"><summary>확장(웹 조작·탭 알리미) 설치하는 방법</summary>
+        <details class="more"><summary>고급: 확장(웹 조작·탭 알리미) 설치하는 방법</summary>
           <ol class="help-list">
-            <li>위의 <b>[엣지에 확장 설치 도우미]</b>(또는 크롬)를 눌러요. 확장 폴더와 브라우저의 확장 관리 페이지가 열려요. 연결 암호는 폴더에 함께 들어 있어서 <b>붙여 넣지 않아도</b> 돼요.</li>
+            <li>위의 <b>[고급: 확장 설치(선택)]</b>를 펼쳐 <b>[엣지에 확장 설치 도우미]</b>(또는 크롬)를 눌러요. 확장 폴더와 브라우저의 확장 관리 페이지가 열려요. 연결 암호는 폴더에 함께 들어 있어서 <b>붙여 넣지 않아도</b> 돼요.</li>
             <li>확장 관리 페이지 오른쪽 위(엣지는 왼쪽 아래) <b>개발자 모드</b>를 켜요.</li>
             <li><b>압축해제된 확장 프로그램을 로드합니다</b>(엣지: <b>압축 풀린 항목 로드</b>)를 누르고 방금 열린 폴더를 골라요(폴더 경로: <span id="web-ext-folder"></span>).</li>
             <li>위 상태 줄이 <b>확장 연결됨</b>으로 바뀌면 성공이에요(몇 초 걸릴 수 있어요). 안 바뀌면 상태 줄 아래 안내를 따라 해요.</li>
@@ -317,7 +321,7 @@
           <input type="checkbox" id="edge-switch" role="switch" disabled>
           <span class="switch-label"><b>밀어서 폰으로 넘기기</b> <span id="edge-state" class="note"></span></span>
         </label>
-        <details><summary>확장(웹 조작·탭 알리미) 설치 (웹 조작을 쓰려면 필수 · 끌어서 보내기만 쓰면 선택)</summary><p class="note">탭 주소는 <b>확장(웹 조작·탭 알리미)</b>(Chrome·Edge)이 알려줘요. 확장 없이도 단축키와 끌기는 돼요. 설치(한 번): 아래 [폰이 브라우저 페이지를 조작하게 허용] 카드의 <b>확장 설치하는 방법</b>을 따라 하세요(설치한 LinkBridge 폴더 안 extension/chromium 폴더).</p></details>
+        <details><summary>확장(웹 조작·탭 알리미) 설치 (웹 조작을 쓰려면 필수 · 끌어서 보내기만 쓰면 선택)</summary><p class="note">탭 주소는 <b>확장(웹 조작·탭 알리미)</b>(Chrome·Edge)이 알려줘요. 확장 없이도 단축키와 끌기는 돼요. 설치(한 번): 아래 [폰이 브라우저 페이지를 조작하게 허용] 카드의 <b>고급: 확장 설치하는 방법</b>을 따라 하세요(설치한 LinkBridge 폴더 안 extension/chromium 폴더).</p></details>
         <label class="switch-row">
           <input type="checkbox" id="edge-close-switch" role="switch" disabled>
           <span class="switch-label"><b>넘기면 이 노트북의 원래 탭 닫기</b> <span id="edge-close-state" class="note"></span></span>
@@ -435,6 +439,11 @@
       <details class="more"><summary>자세히 보기</summary><p class="note" id="keep-on-close-text">켜 두면(기본) 창을 닫아도 창만 사라지고 폰과 계속 연결돼요(화면 보기·마우스·소리·넘기기도 그대로). 끄면 창을 닫을 때 앱도 완전히 끝나고 연결도 끊겨요. 창을 내리기만 하고 싶다면 최소화를 쓰세요: 최소화는 어느 쪽이든 연결이 유지돼요.</p></details>
       <p class="note" id="keep-on-close-note" hidden>창을 닫아도 <span data-only="mac">메뉴 막대</span><span data-only="windows">트레이</span><span data-only="other">알림 영역</span>에서 계속 켜져 있어요. 완전히 끄려면 아이콘의 [끝내기]를 고르세요<span data-only="mac"> (또는 Cmd+Q)</span>.</p>
       <p class="note warn" id="keep-on-close-msg" role="status" hidden></p>
+      <label class="switch-row" data-only="windows">
+        <input type="checkbox" id="send-menu" role="switch" disabled>
+        <span class="switch-label"><b>파일 오른쪽 메뉴에 "폰으로 보내기"</b> <span id="send-menu-state" class="note"></span></span>
+      </label>
+      <p class="note" data-only="windows">켜면 탐색기에서 파일을 오른쪽 눌러 폰으로 보낼 수 있어요(Windows 11은 [추가 옵션 표시] 안). 폰에서 [받기]를 눌러야 시작돼요.</p>
       <div class="card" id="relay-card">
         <h3>인터넷으로 연결</h3>
         <p class="note">같은 Wi-Fi가 아닐 때도 폰과 작은 메시지(페이지 주소·알림)를 주고받아요. 화면 공유는 같은 Wi-Fi에서만 돼요.</p>

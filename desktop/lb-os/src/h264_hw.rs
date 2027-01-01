@@ -15,8 +15,9 @@ use windows::Win32::System::Com::CoTaskMemFree;
 const STUCK: Duration = Duration::from_millis(500);
 /// 다음 장을 달라고 하면서 이 장을 아직 안 주면 이만큼 더 기다리고 넘어간다(다음 번에 꺼낸다).
 const LATE: Duration = Duration::from_millis(50);
-/// 이만큼 연달아 아무것도 안 나오면 고장으로 본다.
-const MAX_EMPTY: u32 = 30;
+/// 이만큼 연달아 아무것도 안 나오면 고장으로 본다. 화면 송출 쪽이 인코더를 새로 만드는 기준(15번,
+/// `screen_source.rs` `H264_MAX_EMPTY`)보다 작아야 하드웨어 대신 소프트웨어로 바뀐다.
+const MAX_EMPTY: u32 = 8;
 
 pub(crate) struct HwEncoder {
     mft: IMFTransform,
@@ -83,15 +84,22 @@ unsafe fn candidates() -> Result<Vec<IMFActivate>, String> {
 
 impl HwEncoder {
     pub(crate) fn new(width: u32, height: u32, fps: u32, bitrate: u32) -> Result<Self, String> {
-        let rt = Runtime::start()?;
+        // 목록의 `IMFActivate`를 쓰는 동안 COM·MF가 켜져 있어야 한다.
+        let _rt = Runtime::start()?;
         // SAFETY: 형이 있는 MF 호출이다.
         let found = unsafe { candidates()? };
-        drop(rt);
         let mut last = "하드웨어 H.264 인코더가 없어요.".to_string();
         for activate in found {
-            match Self::open(activate, width, height, fps, bitrate) {
+            match Self::open(activate.clone(), width, height, fps, bitrate) {
                 Ok(e) => return Ok(e),
-                Err(e) => last = e,
+                Err(e) => {
+                    // 만들다 실패한 객체가 그래픽 칩 자원을 잡고 있지 않게 닫는다.
+                    // SAFETY: 이 스레드에서 만든 것을 닫는다.
+                    unsafe {
+                        let _ = activate.ShutdownObject();
+                    }
+                    last = e;
+                }
             }
         }
         Err(last)

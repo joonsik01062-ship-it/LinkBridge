@@ -1214,3 +1214,24 @@
   run("p-connect", (r) => { $("p-clog").textContent = r; },
     () => invoke("exp_peer_connect", { host: $("p-host").value, port: $("p-port").value, pin: $("p-pin").value }));
 })();
+
+// 탐색기 "폰으로 보내기" 스위치(처음엔 꺼짐, Windows만).
+(function () {
+  "use strict";
+  const sw = document.getElementById("send-menu");
+  const state = document.getElementById("send-menu-state");
+  if (!sw || !window.__TAURI__) return;
+  const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+  async function refresh() {
+    let s;
+    try { s = await invoke("send_menu_state"); } catch (_) { sw.disabled = true; return; }
+    sw.disabled = !s.supported;
+    sw.checked = s.supported && s.enabled;
+    state.textContent = sw.checked ? "켜짐" : "꺼짐";
+  }
+  sw.addEventListener("change", async () => {
+    try { await invoke("send_menu_set_enabled", { enabled: sw.checked }); } catch (err) { lbSwitchFail(sw, err); return; }
+    refresh();
+  });
+  refresh();
+})();

@@ -338,6 +338,8 @@ struct Settings {
     voice_enabled: bool,
     /// 노트북에서 복사한 글을 폰 클립보드로 보내기. 기본 꺼짐.
     clip_push_enabled: bool,
+    /// 탐색기 오른쪽 메뉴 "폰으로 보내기". 기본 꺼짐.
+    send_menu_enabled: bool,
 }
 
 impl Default for Settings {
@@ -374,6 +376,7 @@ impl Default for Settings {
             standby_enabled: false,
             voice_enabled: false,
             clip_push_enabled: false,
+            send_menu_enabled: false,
         }
     }
 }
@@ -396,6 +399,22 @@ fn clip_push_state(app: tauri::State<PairApp>) -> ClipPushView {
 #[tauri::command]
 fn clip_push_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
     app.link.update_settings(|s| s.clip_push_enabled = enabled);
+}
+
+/// 탐색기 "폰으로 보내기" 스위치. Windows에서만 쓸 수 있다.
+#[tauri::command]
+fn send_menu_state(app: tauri::State<PairApp>) -> ClipPushView {
+    ClipPushView {
+        enabled: app.link.settings().send_menu_enabled,
+        supported: cfg!(windows),
+    }
+}
+
+#[tauri::command]
+fn send_menu_set_enabled(app: tauri::State<PairApp>, enabled: bool) -> Result<(), String> {
+    lb_os::send_menu::set(enabled)?;
+    app.link.update_settings(|s| s.send_menu_enabled = enabled);
+    Ok(())
 }
 
 /// 폰의 최근 사진·영상에 대한 부탁(`list`·`thumb`·`send`). 답을 기다리므로 화면 스레드 밖에서 한다.
@@ -1273,6 +1292,10 @@ pub fn run() {
             }
             let link = LinkApp::new(data_dir.map(|d| d.join("settings.json")));
             init_autostart(app, &link);
+            // 켜 두었으면 지금 실행 파일을 가리키게 다시 쓰고, 꺼져 있으면 예전 설치가 만든 메뉴를 지운다.
+            if cfg!(windows) {
+                let _ = lb_os::send_menu::set(link.settings().send_menu_enabled);
+            }
             let edge =
                 edge::EdgeState::new(link.settings().edge_enabled, link.settings().edge_close_src);
             {
@@ -1633,6 +1656,8 @@ pub fn run() {
         voice::voice_set_enabled,
         clip_push_state,
         clip_push_set_enabled,
+        send_menu_state,
+        send_menu_set_enabled,
         media_ask,
         voice::voice_timer,
         voice::voice_timer_cancel,
@@ -1775,6 +1800,8 @@ pub fn run() {
         voice::voice_set_enabled,
         clip_push_state,
         clip_push_set_enabled,
+        send_menu_state,
+        send_menu_set_enabled,
         media_ask,
         voice::voice_timer,
         voice::voice_timer_cancel,

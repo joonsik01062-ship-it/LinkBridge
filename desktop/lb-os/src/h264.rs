@@ -39,7 +39,8 @@ pub const H264_SUPPORTED: bool = cfg!(windows);
 #[cfg(windows)]
 pub use imp::H264Encoder;
 
-/// 하드웨어 인코더가 도중에 실패한 적이 있으면 참: 이 실행 동안에는 다시 쓰지 않는다.
+/// 하드웨어 인코더가 없었거나 시험·도중에 실패했으면 참: 이 실행 동안에는 다시 쓰지 않는다
+/// (인코더를 새로 만들 때마다 시험을 되풀이하면 화면이 끊긴다).
 #[cfg(windows)]
 static HW_BROKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -137,7 +138,11 @@ pub(crate) mod imp {
             let hw = if HW_BROKEN.load(Ordering::Relaxed) {
                 None
             } else {
-                HwEncoder::new(width, height, fps, bitrate).ok()
+                let made = HwEncoder::new(width, height, fps, bitrate);
+                if made.is_err() {
+                    HW_BROKEN.store(true, Ordering::Relaxed);
+                }
+                made.ok()
             };
             let soft = match hw {
                 Some(_) => None,

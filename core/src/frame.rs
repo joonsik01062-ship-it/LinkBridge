@@ -316,10 +316,9 @@ impl MsgType {
     /// 2.1 표의 채널 열.
     pub fn channel(self) -> Channel {
         match self {
-            MsgType::FileData
-            | MsgType::ScreenData
-            | MsgType::ScreenPart
-            | MsgType::AudioData => Channel::Data,
+            MsgType::FileData | MsgType::ScreenData | MsgType::ScreenPart | MsgType::AudioData => {
+                Channel::Data
+            }
             _ => Channel::Control,
         }
     }
