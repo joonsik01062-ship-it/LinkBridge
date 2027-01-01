@@ -1,5 +1,7 @@
 package app.linkbridge.ui.voice
 
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.Manifest
 import android.app.Activity
 import android.app.Application
@@ -55,6 +57,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private var made: VoiceBrain? = null
     private fun prefs() = app.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE)
     private const val KEY_SPEAK = "speak"
+    const val KEY_BUZZ = "buzz"
     private const val KEY_TAUGHT = "taught"
     /** 배운 말. 폰에만 둔다(이 앱은 백업하지 않는다). */
     private val taught = VoiceTaught.Book({ prefs().getString(KEY_TAUGHT, "") }, { prefs().edit().putString(KEY_TAUGHT, it).apply() })
@@ -75,6 +78,12 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     /** '소리로 대답'을 켜고 끈다(기억한다). */
     fun speak(on: Boolean) { prefs().edit().putBoolean(KEY_SPEAK, on).apply(); brain.speak(on); if (on) mouth.warm() }
+    /** 짧은 진동. 소리는 마이크가 다시 듣고, 띵 소리는 거슬려서 쓰지 않는다. */
+    private fun buzz(c: VoiceCue) {
+        if (!prefs().getBoolean(KEY_BUZZ, true)) return
+        val times = when (c) { VoiceCue.HEARD -> longArrayOf(0, 30); VoiceCue.DONE -> longArrayOf(0, 30, 80, 30); VoiceCue.MISSED -> longArrayOf(0, 220) }
+        runCatching { app.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(times, -1)) }
+    }
     /** 화면을 만졌다: 말하던 것을 그친다. */
     fun hush() { made?.hush() }
     /** 화면을 톡 쳤다: 말을 그치고 바로 듣는다. */
@@ -85,6 +94,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     private val brain: VoiceBrain get() = made ?: VoiceBrain(ear, laptop, SystemClock::elapsedRealtime, mouth = mouth, clock = PhoneClock(app)).also { b ->
         made = b
         b.onChange = ::changed
+        b.cue = ::buzz
         b.pointer = object : VoicePointer {
             override fun grab() = pointer?.grab()
             override fun act(target: Any, alternatives: List<String>) = pointer?.act(target, alternatives)

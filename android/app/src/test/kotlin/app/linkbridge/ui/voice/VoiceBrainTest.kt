@@ -53,6 +53,13 @@ class VoiceBrainTest {
         }
     }
 
+    @Test fun `이름·시킴·못 알아들음을 진동 신호로 알리고 흘려보낸 말에는 안 울린다`() {
+        val cues = ArrayList<VoiceCue>(); b.cue = { cues += it }
+        b.turnOn()
+        ear.hear("이지스"); ear.hear("이지스 탭 닫아 줘"); ear.hear("어제 비가 왔어")
+        assertEquals(listOf(VoiceCue.HEARD, VoiceCue.DONE), cues)
+    }
+
     @Test fun `흘려보낸 말의 흐린 중간 글은 화면에 남지 않는다`() {
         var screen = VoiceUi()
         b.onChange = { screen = b.ui }

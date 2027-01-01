@@ -135,6 +135,14 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         }
         if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
     }
+    if (ui.on) {
+        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
+        var buzz by remember { mutableStateOf(sp.getBoolean(VoiceControl.KEY_BUZZ, true)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("들음·실패를 진동으로 알리기", fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Switch(buzz, onCheckedChange = { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() })
+        }
+    }
     EarCheckPanel()
     if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
     if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)

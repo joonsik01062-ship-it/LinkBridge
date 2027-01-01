@@ -96,6 +96,9 @@ interface VoicePointer {
 
 data class VoiceWindow(val title: String, val exe: String, val minimized: Boolean)
 
+/** 화면을 안 봐도 알게 손에 주는 신호: 이름을 들음, 알아듣고 시킴, 못 알아들음. */
+enum class VoiceCue { HEARD, DONE, MISSED }
+
 /** 따라 하기 연습에서 누르는 것. */
 enum class PracticeTap { START, SKIP, STOP }
 
@@ -166,6 +169,7 @@ data class VoiceUi(
 class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, private val now: () -> Long, private val listen: VoiceListen = VoiceListen(), private val mouth: VoiceMouth? = null, private val clock: VoiceClock? = null) {
     var ui = VoiceUi(); private set
     var onChange: () -> Unit = {}
+    var cue: (VoiceCue) -> Unit = {}
 
     /** 말로 조작의 큰 화면이 앞에 있다: 이름 없이 한 이야기를 넘길 때 들은 말과 부르는 법을 보인다. */
     var onScreen: () -> Boolean = { screenUp }
@@ -351,6 +355,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (!ui.speaking) return
         hush()
         talkUntil = now() + TALK_MS
+        cue(VoiceCue.HEARD)
     }
 
     private fun canSpeak() = ui.speak && !hidden && !otherMic && !call && mouth?.ready() == true
@@ -702,6 +707,11 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     private fun answer(h: VoiceRoute.Heard, text: String) {
         val did = h.result is VoiceResult.Do
         val seen = if (h.called) VoiceName.fix(text) else text
+        when {
+            h.onlyName -> cue(VoiceCue.HEARD)
+            did -> cue(VoiceCue.DONE)
+            h.called && h.talk == null && h.alarm == null && h.result is VoiceResult.Unknown -> cue(VoiceCue.MISSED)
+        }
         // AI의 답을 기다리는 사이 다른 것을 시켰다: 늦게 온 답이나 물음이 끼어들지 않게 한다.
         if (waits && (h.result !is VoiceResult.Ignore || h.called)) { asked++; thought(); waits = false }
         val ai = talk as? PhoneAiBrain
