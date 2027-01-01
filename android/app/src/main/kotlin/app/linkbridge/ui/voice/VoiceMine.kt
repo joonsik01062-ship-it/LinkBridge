@@ -23,6 +23,11 @@ import androidx.compose.ui.unit.sp
 import app.linkbridge.core.VoicePractice
 import app.linkbridge.ui.LB
 import app.linkbridge.ui.minTouch
+import app.linkbridge.core.VoiceFast
+import app.linkbridge.core.VoiceDrill
+import androidx.compose.ui.platform.LocalContext
+import android.content.ClipboardManager
+import android.content.ClipData
 
 /** 따라 하기 연습. 안 하는 중이면 시작하는 단추만, 하는 중이면 지금 할 말을 크게. */
 @Composable
@@ -47,6 +52,26 @@ internal fun Practice(at: Int?, note: String, on: (PracticeTap) -> Unit) {
             Button(onClick = { on(PracticeTap.SKIP) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("건너뛰기", fontSize = 18.sp) }
             OutlinedButton(onClick = { on(PracticeTap.STOP) }, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("그만하기", fontSize = 18.sp) }
         }
+    }
+}
+
+/** 자주 쓰는 말 연습: 노트북은 움직이지 않고 맞힌 수만 센다. */
+@Composable
+internal fun Drill(d: VoiceDrill?, listening: Boolean, on: (PracticeTap) -> Unit) {
+    if (d == null) {
+        OutlinedButton(onClick = { on(PracticeTap.START) }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("자주 쓰는 말 ${VoiceFast.PHRASES.size}개 연습", fontSize = 18.sp) }
+        return
+    }
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("맞음 ${d.hits} / 말한 수 ${d.tries} (연습 중에는 노트북이 움직이지 않아요)", style = MaterialTheme.typography.titleMedium)
+        Text(if (listening) "“${d.want}”" else "[🎤 켜기]를 눌러 주세요", fontSize = 32.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+        if (d.last.isNotEmpty()) Text(d.last, fontSize = 18.sp, lineHeight = 26.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { on(PracticeTap.SKIP) }, modifier = Modifier.heightIn(min = 56.dp)) { Text("건너뛰기", fontSize = 18.sp) }
+            OutlinedButton(onClick = { on(PracticeTap.STOP) }, modifier = Modifier.heightIn(min = 56.dp), border = BorderStroke(1.dp, LB.LineStrong)) { Text("닫기", fontSize = 18.sp) }
+        }
+        OutlinedButton(onClick = { ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("말 연습", d.report())) }, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("결과 복사", fontSize = 18.sp) }
     }
 }
 

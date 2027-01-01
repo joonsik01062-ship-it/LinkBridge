@@ -60,6 +60,29 @@ class VoiceBrainTest {
         assertEquals(listOf(VoiceCue.HEARD, VoiceCue.DONE), cues)
     }
 
+    @Test fun `말 연습 중에는 노트북에 보내지 않고 맞힌 수만 센다`() {
+        b.turnOn()
+        b.drill(PracticeTap.START)
+        ear.hear("새 탭"); ear.hear("탭 닫아"); ear.hear("안녕")
+        assertTrue(pc.runs.isEmpty())
+        assertEquals(3, ui.mine.drill!!.tries); assertEquals(2, ui.mine.drill!!.hits)
+        b.drill(PracticeTap.STOP)
+        ear.hear("세 탭")
+        assertEquals(listOf(VoiceOp.TAB_NEW), pc.runs.single().second.map { it.op })
+    }
+
+    @Test fun `말끝 전에 바로 하는 것은 한가할 때의 자주 쓰는 말뿐이다`() {
+        b.turnOn()
+        assertEquals(500L, ear.out.earlyMs(ear.turn, "새 탭"))
+        assertEquals(null, ear.out.earlyMs(ear.turn, "탭 닫아"))
+        assertEquals(null, ear.out.earlyMs(ear.turn - 1, "새 탭"))
+        val turn = ear.turn
+        ear.out.result(turn, listOf("새 탭"))
+        assertEquals(null, ear.out.earlyMs(ear.turn, "새 탭"), "앞의 일이 도는 중")
+        ear.out.result(turn, listOf("새 탭 열어")) // 뒤늦은 마지막 답
+        assertEquals(1, pc.runs.size)
+    }
+
     @Test fun `걸린 시간을 적고 안 된 말만 모았다가 지운다`() {
         b.turnOn()
         ear.hear("이지스 탭 닫아 줘"); now += 400; reply(0, St.DONE)

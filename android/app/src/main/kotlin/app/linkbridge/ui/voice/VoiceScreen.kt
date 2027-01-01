@@ -68,7 +68,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}, onAddStudy: (String) -> Unit = {}, onRemoveStudy: (Int) -> Unit = {}, onClearLost: () -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}, onAddStudy: (String) -> Unit = {}, onRemoveStudy: (Int) -> Unit = {}, onClearLost: () -> Unit = {}, onDrill: (PracticeTap) -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -82,9 +82,9 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
                 ) { Text(if (ui.on) "끄기" else "🎤 켜기", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
+                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
         }
     }
 }

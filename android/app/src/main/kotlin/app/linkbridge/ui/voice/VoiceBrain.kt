@@ -18,6 +18,8 @@ import app.linkbridge.core.VoiceLook
 import app.linkbridge.core.VoiceMessages
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceOp
+import app.linkbridge.core.VoiceDrill
+import app.linkbridge.core.VoiceFast
 import app.linkbridge.core.VoicePractice
 import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
@@ -36,6 +38,8 @@ interface VoiceEar {
         fun began(turn: Int)
         /** 말하는 도중의 글(화면에만 보인다). */
         fun partial(turn: Int, text: String)
+        /** 이 중간 글이 이만큼(ms) 그대로면 말끝을 기다리지 않고 해도 된다. 안 되면 null. */
+        fun earlyMs(turn: Int, text: String): Long? = null
         fun result(turn: Int, alternatives: List<String>)
         fun failed(turn: Int, why: VoiceListen.Fail)
     }
@@ -159,6 +163,8 @@ data class VoiceUi(
         val practice: Int? = null,
         /** 연습이 안 됐을 때 한 줄. */
         val practiceNote: String = "",
+        /** 자주 쓰는 말 연습(안 하면 null). */
+        val drill: VoiceDrill? = null,
         /** "오늘 뭐 했지"로 펼친 목록(안 펼쳤으면 null). */
         val today: List<String>? = null,
         /** "공부" 한마디로 할 일. */
@@ -292,6 +298,11 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
             if (text == ui.partial) partialSame++ else { partialAt = now(); partialSame = 0 }
             if (!wantWindows && now() - windowsAt > STALE_MS && now() - askedAt > GAP_MS) refresh() // 말이 끝나기 전에 미리 받아 둔다
             set(ui.copy(partial = text))
+        }
+        override fun earlyMs(turn: Int, text: String): Long? {
+            // 묻고 답을 기다리거나, 받아쓰거나, 앞의 일이 도는 중에는 끝까지 듣는다.
+            if (!listen.current(turn) || ui.dictating || offer != null || listen.running != null || ui.choices.isNotEmpty()) return null
+            return VoiceFast.stillMs(text)
         }
         override fun result(turn: Int, alternatives: List<String>) = heard(turn, alternatives)
         override fun failed(turn: Int, why: VoiceListen.Fail) {
@@ -433,14 +444,16 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
 
     // ── 들은 말 ──
 
-    private fun heard(turn: Int, alternatives: List<String>, light: Boolean = false) {
+    private fun heard(turn: Int, said: List<String>, light: Boolean = false) {
         if (!listen.current(turn)) return
         heardAt = now()
         check() // 방금 끊겼으면 하던 일부터 끝난 것으로 한다
         out.began(turn)
         fails = 0
         set(ui.copy(partial = "", earTrouble = false)) // 바로 바꾸면 화면에 흐린 중간 글이 남는다
-        if (dictation(alternatives.first()) { t -> listen.handled(turn, t, now()) }) return
+        if (drilled(turn, said)) return
+        if (dictation(said.first()) { t -> listen.handled(turn, t, now()) }) return
+        val alternatives = said.map(VoiceFast::fix)
         val fix = VoiceTaught.correction(alternatives.first())
         if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (VoiceBack.asks(alternatives.first())) { act(listen.handled(turn, alternatives.first(), now())); goBack(alternatives.first()); return }
@@ -647,6 +660,24 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
     fun closeToday() = set(ui.copy(mine = ui.mine.copy(today = null)))
 
     // ── 따라 하기 연습 ──
+
+    // ── 자주 쓰는 말 연습(노트북에는 아무것도 시키지 않는다) ──
+
+    fun drill(tap: PracticeTap) {
+        val d = ui.mine.drill
+        val next = when (tap) { PracticeTap.START -> VoiceDrill(); PracticeTap.SKIP -> d?.skip(); PracticeTap.STOP -> null }
+        set(ui.copy(mine = ui.mine.copy(drill = next), news = ui.news + 1))
+    }
+
+    /** 연습 중이면 점수만 적고 true. "멈춰"와 "말로 조작 꺼"는 그대로 듣는다. */
+    private fun drilled(turn: Int, said: List<String>): Boolean {
+        val d = ui.mine.drill ?: return false
+        val r = VoiceName.strip(said.first()).let { VoiceIntent.parse(it?.rest?.ifEmpty { null } ?: said.first()) }
+        if (r is VoiceResult.Cancel || r is VoiceResult.StopListening) return false
+        set(ui.copy(partial = "", mine = ui.mine.copy(drill = d.heard(said))))
+        act(listen.handled(turn, said.first(), now()))
+        return true
+    }
 
     fun practice(tap: PracticeTap) {
         val at = ui.mine.practice

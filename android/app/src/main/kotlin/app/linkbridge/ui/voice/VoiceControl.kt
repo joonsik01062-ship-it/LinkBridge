@@ -171,6 +171,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     fun closeToday() = brain.closeToday()
     /** 따라 하기 연습: 시작·건너뛰기·그만. */
     fun practice(tap: PracticeTap) = brain.practice(tap)
+    fun drill(tap: PracticeTap) = brain.drill(tap)
     /** 배운 말 하나를 지운다. */
     fun forget(said: String) = brain.forget(said)
     fun clearLost() = brain.clearLost()

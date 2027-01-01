@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.annotation.RequiresApi
 import app.linkbridge.core.StopWordRules
+import app.linkbridge.core.VoiceFast
 import app.linkbridge.core.VoiceEndpoint
 import app.linkbridge.core.VoiceName
 import app.linkbridge.core.VoiceListen.Fail
@@ -295,6 +296,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             main.removeCallbacks(fast)
             if (usedOwn && cut && VoiceEndpoint.quickWords(partial)) main.postDelayed(fast, maxOf(0L, STILL_MS - (SystemClock.elapsedRealtime() - partialAt)))
         }
+        /** 자주 쓰는 말이 잠깐 그대로면 말끝도 마지막 답도 기다리지 않는다. [stop]이 차례를 넘기므로 뒤늦은 답으로 두 번 하지 않는다. */
+        val early = Runnable { if (g == gen && partial.isNotBlank()) { val said = partial; stop(); deliver(listOf(said)) } }
         fun waitFor(r: Runnable, ms: Long) { main.removeCallbacks(stuck); main.removeCallbacks(quiet); main.postDelayed(r, if (cut) minOf(ms, if (partial.isBlank()) CUT_MS else CUT_TEXT_MS) else ms) }
         /** 적힌 글이 더 안 바뀌면 마이크를 끊는다. */
         val settled = Runnable { if (g == gen && Build.VERSION.SDK_INT >= 33) { status = "듣는 도구: $name 글 받음, 소리를 끊고 답을 기다려요"; mic?.finish() } }
@@ -327,6 +330,8 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
                         main.postDelayed(settled, SETTLE_MS + more); main.postDelayed(giveUp, GIVE_UP_MS + more)
                     }
                     if (t != partial) {
+                        main.removeCallbacks(early)
+                        out.earlyMs(turn, t)?.let { main.postDelayed(early, it) }
                         partialAt = SystemClock.elapsedRealtime()
                         if (!usedOwn) { main.removeCallbacks(direct); if (VoiceEndpoint.quickWords(t)) main.postDelayed(direct, DIRECT_STILL_MS) }
                     }
@@ -399,7 +404,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
             "이지스", "내일", "노트북", "유튜브", "크롬", "네이버", "카카오톡", "메모장", "계산기", "설정",
             "밝기", "소리", "음소거", "올려 줘", "내려 줘", "켜 줘", "꺼 줘", "열어 줘", "닫아 줘", "눌러 줘",
             "검색해 줘", "마우스", "화면", "탭", "최저가",
-        )
+        ) + VoiceFast.PHRASES
         /** 잠깐 그런 오류: 인터넷(1·2), 서버(4), 요청이 많음(10), 서버 끊김(11). */
         private val PASSING = setOf(1, 2, 4, 10, 11)
         private const val SWAP_MS = 250L
