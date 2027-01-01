@@ -83,9 +83,15 @@ impl Ctx<'_> {
             return Ok(Some(format!("이미 {name} 화면이에요.")));
         }
         let mut found: Vec<(String, u64, usize, u64)> = Vec::new();
-        for w in &wins {
+        for (n, w) in wins.iter().enumerate() {
             self.check()?;
-            for (i, t) in self.tabs_ready(w.id)?.iter().enumerate() {
+            // 탭을 알려 주기 시작하기를 기다리는 것은 첫 창만. 탭 줄이 없는 창마다 0.8초씩 서 있지 않는다.
+            let tabs = if n == 0 {
+                self.tabs_ready(w.id)?
+            } else {
+                self.os.tabs(w.id)
+            };
+            for (i, t) in tabs.iter().enumerate() {
                 if titled(site, &t.name) {
                     found.push((t.name.clone(), w.id, i, t.key));
                 }

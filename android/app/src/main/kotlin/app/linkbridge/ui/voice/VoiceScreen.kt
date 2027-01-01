@@ -68,7 +68,7 @@ import app.linkbridge.ui.minTouch
 @OptIn(ExperimentalLayoutApi::class)
 /** 말로 조작의 큰 화면(그리기만). 멀리서 읽히게 들은 말과 하는 일을 크게, 그 밖의 설명은 아래에 작게 둔다. */
 @Composable
-fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}, onAddStudy: (String) -> Unit = {}, onRemoveStudy: (Int) -> Unit = {}) {
+fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSay: (String) -> Unit, onDialog: () -> Unit, onExit: () -> Unit, onMicSettings: () -> Unit = {}, onSpeak: (Boolean) -> Unit = {}, onAlarm: () -> Unit = {}, onForget: (String) -> Unit = {}, onPractice: (PracticeTap) -> Unit = {}, onClearToday: () -> Unit = {}, onCloseToday: () -> Unit = {}, onAddStudy: (String) -> Unit = {}, onRemoveStudy: (Int) -> Unit = {}, onClearLost: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         val wide = maxWidth >= 600.dp && maxWidth > maxHeight
         Column(Modifier.fillMaxSize()) {
@@ -83,8 +83,8 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
         }
     }
 }
@@ -148,6 +148,8 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
             modifier = Modifier.semantics { contentDescription = r.label + when (r.mark) { VoiceUi.Mark.OK -> " 됐어요"; VoiceUi.Mark.FAIL -> " 안 됐어요"; VoiceUi.Mark.DOING -> " 하는 중"; VoiceUi.Mark.WAIT -> " 기다리는 중" } })
         if (r.msg.isNotEmpty() && r.msg != ui.note) Text(if (r.mark == VoiceUi.Mark.FAIL) "왜 안 됐나: ${r.msg}" else r.msg, style = MaterialTheme.typography.bodyMedium, color = if (r.mark == VoiceUi.Mark.FAIL) LB.Danger else LB.TextMuted, modifier = Modifier.padding(start = 28.dp))
     }
+
+    if (ui.timing.isNotEmpty()) Text("걸린 시간: ${ui.timing}", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
 
     // 할 일의 이름은 위 줄에 이미 보이므로 되풀이하지 않는다.
     val bad = ui.rows.any { it.mark == VoiceUi.Mark.FAIL }
@@ -226,6 +228,22 @@ private fun VoiceSettings(ui: VoiceUi) {
         if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
     }
     EarCheckPanel()
+}
+
+/** 못 알아들었거나 안 된 말: 복사해서 알려 주면 고칠 수 있다. 없으면 아무것도 보이지 않는다. */
+@Composable
+private fun Lost(words: List<String>, onClear: () -> Unit) {
+    if (words.isEmpty()) return
+    val ctx = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }, modifier = Modifier.minTouch()) { Text((if (open) "▲" else "▼") + " 못 알아들었거나 안 된 말 ${words.size}개", fontSize = 17.sp) }
+    if (!open) return
+    Text(words.joinToString("\n"), fontSize = 18.sp, lineHeight = 26.sp)
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = { ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("못 알아들은 말", words.joinToString("\n"))) }) { Text("복사", fontSize = 16.sp) }
+        OutlinedButton(onClick = onClear) { Text("지우기", fontSize = 16.sp) }
+    }
+    Text("이 폰의 메모리에만 있고, 앱을 끄면 사라져요.", fontSize = 14.sp, color = LB.TextMuted)
 }
 
 /** 고쳐 줘서 배운 말. 하나씩 지운다. 없으면 아무것도 보이지 않는다. */

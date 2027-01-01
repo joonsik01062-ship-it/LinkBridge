@@ -74,9 +74,9 @@ const FOCUS_MS: u64 = 1_500;
 const FIND_MS: u64 = 1_500;
 const POLL_MS: u64 = 100;
 /// 누르기 전에 마우스 커서가 그 자리까지 가는 시간, 걸음 사이, 닿은 뒤 눈에 보이게 쉬는 시간.
-const GLIDE_MS: u64 = 400;
+const GLIDE_MS: u64 = 300;
 const GLIDE_STEP_MS: u64 = 10;
-const GLIDE_REST_MS: u64 = 100;
+const GLIDE_REST_MS: u64 = 40;
 /// 방금 옮겨 간 화면은 찾는 것이 이만큼 그대로여야 다 뜬 것으로 본다. 그때까지 기다리는 한도.
 const SETTLE_MS: u64 = 1_000;
 const LOAD_MS: u64 = 15_000;
@@ -3448,7 +3448,7 @@ impl Ctx<'_> {
         let os = self.os;
         if tab {
             self.press_keys(&w, &[CTRL, b'T' as u16], 1)?;
-            self.pause(300)?;
+            self.pause(200)?;
         }
         self.press_keys(&w, &[CTRL, b'L' as u16], 1)?;
         if self

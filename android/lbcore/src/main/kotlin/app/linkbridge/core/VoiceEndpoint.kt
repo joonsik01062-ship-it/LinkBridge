@@ -86,7 +86,7 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
         private val MOVE_END = Regex("움직여$")
         private val DONE_END = Regex("(?:줘|줘요|주세요|올려|내려|멈춰|넘겨|눌러|키워|줄여|낮춰|높여)$")
         /** 한마디 전체가 이것이면 더 이을 말이 없다. */
-        private val WHOLE = Regex("^(?:(?:이지스|노트북) )?(?:다음 ?곡|이전 ?곡|새 ?탭|음소거)$")
+        private val WHOLE = Regex("^(?:(?:이지스|노트북) )?(?:다음 ?곡|이전 ?곡|새 ?탭|새 ?창|뒤로 ?가기|일시 ?정지|음소거)$")
 
         /**
          * 중간 글이 끝맺은 가벼운 시킴말인가. 그러면 0.3초 조용할 때 소리를 끊고 마지막 답 없이 그 글로 한다.

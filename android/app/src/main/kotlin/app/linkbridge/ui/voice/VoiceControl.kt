@@ -173,6 +173,7 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
     fun practice(tap: PracticeTap) = brain.practice(tap)
     /** 배운 말 하나를 지운다. */
     fun forget(said: String) = brain.forget(said)
+    fun clearLost() = brain.clearLost()
     fun choose(i: Int) = brain.choose(i)
     /** 아직 못 맞춘 알람을 맞춘다. */
     fun lateAlarm() { made?.lateAlarm() }

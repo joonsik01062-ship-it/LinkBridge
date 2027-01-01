@@ -60,6 +60,19 @@ class VoiceBrainTest {
         assertEquals(listOf(VoiceCue.HEARD, VoiceCue.DONE), cues)
     }
 
+    @Test fun `걸린 시간을 적고 안 된 말만 모았다가 지운다`() {
+        b.turnOn()
+        ear.hear("이지스 탭 닫아 줘"); now += 400; reply(0, St.DONE)
+        assertTrue("노트북 첫 답 0.4초" in ui.timing && "끝 0.4초" in ui.timing, ui.timing)
+        assertTrue(ui.lost.isEmpty())
+        ear.hear("로그인 눌러"); reply(0, St.FAIL, "못 찾았어요.")
+        assertEquals(listOf("로그인 눌러"), ui.lost)
+        ear.hear("비밀번호 눌러"); reply(0, St.FAIL, "못 찾았어요.")
+        assertEquals(listOf("로그인 눌러"), ui.lost)
+        b.turnOff(); assertEquals(listOf("로그인 눌러"), ui.lost)
+        b.clearLost(); assertTrue(ui.lost.isEmpty())
+    }
+
     @Test fun `흘려보낸 말의 흐린 중간 글은 화면에 남지 않는다`() {
         var screen = VoiceUi()
         b.onChange = { screen = b.ui }
