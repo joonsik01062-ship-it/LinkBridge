@@ -22,6 +22,12 @@ class StopWordRulesTest {
         assertTrue(StopWordRules.safeFor("노트북 화면을 켰어요"))
     }
 
+    @Test fun `메모리가 모자라면 올리지 않는다`() {
+        assertTrue(StopWordRules.roomFor(3_000_000_000L, false))
+        assertFalse(StopWordRules.roomFor(700_000_000L, false))
+        assertFalse(StopWordRules.roomFor(3_000_000_000L, true))
+    }
+
     @Test fun `압축 파일이 밖에 쓰지 못한다`() {
         val root = File("/tmp/m")
         assertNull(StopWordRules.inside(root, "../x"))

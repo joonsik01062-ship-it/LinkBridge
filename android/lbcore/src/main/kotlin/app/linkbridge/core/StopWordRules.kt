@@ -16,6 +16,12 @@ object StopWordRules {
     const val GRAMMAR = """["이지스","이","그","지","스","이거","있어","지금","안녕","그만","멈춰"]"""
     private const val SURE = 0.9
 
+    /** 말이 안 끊겨도 이 간격마다 판정한다. */
+    const val WINDOW_MS = 1500
+
+    /** 모델이 500MB쯤 쓰므로 그보다 넉넉히 남았을 때만 올린다. */
+    fun roomFor(availBytes: Long, low: Boolean): Boolean = !low && availBytes >= 1_000_000_000L
+
     private val WORD = Regex("\\{[^{}]*\\}")
     private val CONF = Regex("\"conf\"\\s*:\\s*([0-9.]+)")
     private val NAMED = Regex("\"word\"\\s*:\\s*\"이지스\"")

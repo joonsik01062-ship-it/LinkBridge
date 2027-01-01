@@ -178,9 +178,14 @@ private fun StopWordSettings() {
         Text("말하는 중 \"이지스\"로 멈추기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
         Switch(on, onCheckedChange = { on = it; StopWord.setEnabled(ctx, it) })
     }
-    if (!on) return
     // 받기·지우기가 끝날 때마다 다시 확인한다.
     var turn by remember { mutableStateOf(0) }
+    val files = remember(turn, on, StopWord.busy) { StopWord.hasFiles(ctx) }
+    if (!on) {
+        if (StopWord.status.isNotEmpty()) Text(StopWord.status, fontSize = 14.sp, color = LB.TextMuted)
+        if (files && !StopWord.busy) OutlinedButton(onClick = { StopWord.delete(ctx); turn++ }) { Text("듣기 파일 지우기", fontSize = 16.sp) }
+        return
+    }
     val ready = remember(turn, StopWord.busy) { StopWord.ready(ctx) }
     Text("폰이 대답하는 동안에만 마이크로 듣고, 소리는 폰 밖에 나가지 않아요. 켜 두면 메모리를 500MB쯤 써요. 실제 목소리로는 아직 재 보지 못했어요.", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
     if (StopWord.status.isNotEmpty()) Text(StopWord.status, fontSize = 14.sp, color = LB.TextMuted)

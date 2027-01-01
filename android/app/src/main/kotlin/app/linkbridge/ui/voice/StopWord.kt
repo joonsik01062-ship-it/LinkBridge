@@ -1,7 +1,10 @@
 package app.linkbridge.ui.voice
 
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -28,6 +31,7 @@ import kotlin.concurrent.thread
  */
 object StopWord {
     private const val KEY = "stop_word"
+    private const val LOADING = "stop_word_loading"
     private val main = Handler(Looper.getMainLooper())
 
     /** 설정 화면에 보이는 한 줄. */
@@ -40,23 +44,35 @@ object StopWord {
     private var loading = false
     private var keep = false
     private var ear: Listen? = null
+    private var watching = false
+    @Volatile private var cancel = false
 
     private fun prefs(c: Context) = c.getSharedPreferences("voice", Context.MODE_PRIVATE)
-    fun enabled(c: Context) = prefs(c).getBoolean(KEY, false)
+    fun enabled(c: Context): Boolean {
+        // 올리는 중이 아닌데 표시가 남아 있으면, 지난번에 올리다가 앱이 꺼진 것이다.
+        if (!loading && prefs(c).getBoolean(LOADING, false)) {
+            prefs(c).edit().putBoolean(KEY, false).putBoolean(LOADING, false).apply()
+            status = "지난번에 듣기 엔진을 올리다가 앱이 꺼져서 이 기능을 껐어요."
+        }
+        return prefs(c).getBoolean(KEY, false)
+    }
     fun setEnabled(c: Context, v: Boolean) {
         prefs(c).edit().putBoolean(KEY, v).apply()
-        if (!v) release()
+        if (!v) { cancel = true; release() }
     }
 
     private fun root(c: Context) = File(c.filesDir, "stopword")
     private fun dir(c: Context) = File(root(c), StopWordRules.NAME)
     /** 확인값이 맞은 것만 이 자리로 옮기므로, 폴더가 있으면 온전하다. */
     fun ready(c: Context) = dir(c).isDirectory
+    /** 받다 만 것까지, 지울 것이 남아 있는가. */
+    fun hasFiles(c: Context) = root(c).exists()
 
     fun download(context: Context) {
         val c = context.applicationContext
         if (busy || ready(c)) return
         busy = true
+        cancel = false
         status = "받는 중…"
         thread(name = "stopword-get") {
             val root = root(c)
@@ -70,6 +86,7 @@ object StopWord {
                 ZipInputStream(zip.inputStream().buffered()).use { z ->
                     while (true) {
                         val e = z.nextEntry ?: break
+                        check(!cancel) { "그만뒀어요" }
                         val f = checkNotNull(StopWordRules.inside(out, e.name)) { "압축 파일이 이상해요" }
                         if (e.isDirectory) f.mkdirs() else { f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) } }
                     }
@@ -78,6 +95,7 @@ object StopWord {
             }.exceptionOrNull()
             zip.delete()
             out.deleteRecursively()
+            if (why != null) root.delete() // 비었을 때만 지워진다
             main.post {
                 busy = false
                 status = if (why == null) "받았어요." else "못 받았어요: ${why.message ?: why.javaClass.simpleName}"
@@ -100,6 +118,7 @@ object StopWord {
                     while (true) {
                         val r = i.read(buf)
                         if (r < 0) break
+                        check(!cancel) { "그만뒀어요" }
                         n += r
                         check(n <= StopWordRules.BYTES) { "파일이 예상보다 커요" }
                         sha.update(buf, 0, r)
@@ -126,14 +145,39 @@ object StopWord {
         val c = context.applicationContext
         keep = true
         if (model != null || loading || !enabled(c) || !ready(c)) return
+        watchMemory(c)
+        val mem = ActivityManager.MemoryInfo().also { c.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        if (!StopWordRules.roomFor(mem.availMem, mem.lowMemory)) {
+            status = "지금은 메모리가 모자라 지금까지의 방식으로 들어요."
+            return
+        }
         loading = true
+        prefs(c).edit().putBoolean(LOADING, true).commit() // 올리다 죽어도 남아야 한다
         thread(name = "stopword-load") {
             val m = runCatching { Model(dir(c).absolutePath) }.getOrNull()
             main.post {
                 loading = false
+                prefs(c).edit().putBoolean(LOADING, false).apply()
                 if (m == null) status = "엔진을 켜지 못했어요. 지금까지의 방식으로 들어요." else if (keep && enabled(c)) model = m else m.close()
             }
         }
+    }
+
+    /** 앱이 뒤로 가거나 메모리가 모자라면 돌려준다. 듣던 중이면 지금 방식으로 넘긴다. */
+    private fun watchMemory(c: Context) {
+        if (watching) return
+        watching = true
+        c.registerComponentCallbacks(object : ComponentCallbacks2 {
+            private fun drop() {
+                val e = ear
+                release()
+                e?.failed?.invoke()
+            }
+            override fun onTrimMemory(level: Int) { if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) drop() }
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() = drop()
+            override fun onConfigurationChanged(newConfig: Configuration) {}
+        })
     }
 
     /** 듣기를 시작했으면 true. [called]·[failed]는 메인 스레드에서 한 번만 불린다. */
@@ -154,7 +198,7 @@ object StopWord {
             // 제 목소리를 지우는 장치가 없으면 스스로 멈출 수 있으니 쓰지 않는다.
             check(AcousticEchoCanceler.isAvailable())
             aec = AcousticEchoCanceler.create(mic!!.audioSessionId)?.also { it.enabled = true }
-            checkNotNull(aec)
+            check(aec?.enabled == true)
             mic!!.startRecording()
             check(mic!!.recordingState == AudioRecord.RECORDSTATE_RECORDING)
         }.isSuccess
@@ -190,7 +234,7 @@ object StopWord {
         private val rec: Recognizer,
         private val aec: AcousticEchoCanceler?,
         private val called: () -> Unit,
-        private val failed: () -> Unit,
+        val failed: () -> Unit,
     ) : Thread("stopword-ear") {
         @Volatile var off = false
 
@@ -199,10 +243,20 @@ object StopWord {
             var broke = false
             try {
                 val buf = ShortArray(RATE / 10)
+                var heldBack = 0
                 while (!off && !found) {
                     val n = mic.read(buf, 0, buf.size)
                     if (n <= 0) { broke = !off; break }
-                    if (rec.acceptWaveForm(buf, n)) found = StopWordRules.heard(rec.result)
+                    heldBack += n
+                    if (rec.acceptWaveForm(buf, n)) {
+                        found = StopWordRules.heard(rec.result)
+                        heldBack = 0
+                    } else if (heldBack >= RATE * StopWordRules.WINDOW_MS / 1000) {
+                        // 스피커 울림이 남으면 말이 끊기지 않는다: 기다리지 말고 판정한다.
+                        found = StopWordRules.heard(rec.finalResult)
+                        rec.reset()
+                        heldBack = 0
+                    }
                 }
             } catch (t: Throwable) {
                 broke = true
