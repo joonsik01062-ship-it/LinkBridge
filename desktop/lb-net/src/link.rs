@@ -105,7 +105,13 @@ fn screen_parts(body: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
 
 /// 밀린 조각 수를 하나 줄인다. 0 아래로 내려가 거대한 값이 되지 않게 한다.
 fn release(counter: &AtomicUsize) {
-    let _ = counter.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1));
+    let mut v = counter.load(Ordering::SeqCst);
+    while v > 0 {
+        match counter.compare_exchange_weak(v, v - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return,
+            Err(now) => v = now,
+        }
+    }
 }
 
 const FAST_SLICE: Duration = Duration::from_millis(2);
