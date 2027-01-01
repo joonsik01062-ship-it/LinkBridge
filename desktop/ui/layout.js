@@ -212,13 +212,50 @@
     "toolsb-approve": "위험한 동작을 폰 지문으로 승인받을 수 있어요",
   };
   const lines = (list, f) => list.map((i) => "- " + f(i)).join("\n");
-  const bulkSay = (text) => document.querySelectorAll(".bulk-msg").forEach((p) => { p.textContent = text; });
+  // 결과는 단추 바로 아래에 크게 보인다: 무엇을 켰고 무엇을 왜 안 켰는지, 이름을 누르면 그 스위치로 간다.
+  function goTo(el) {
+    const view = el.closest("section.view");
+    const nav = view && document.querySelector('.nav[data-view="' + view.id + '"]');
+    if (nav) nav.click();
+    for (let d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) d.open = true;
+    (el.closest("label") || el).scrollIntoView({ block: "center" });
+    el.focus({ preventScroll: true });
+  }
+  function bulkShow(head, groups) {
+    document.querySelectorAll(".bulk-msg").forEach((box) => {
+      box.textContent = "";
+      if (!head) return;
+      const t = document.createElement("p"); t.className = "bulk-head"; t.textContent = head; box.appendChild(t);
+      for (const [title, list] of groups) {
+        if (!list.length) continue;
+        const h = document.createElement("p"); h.textContent = title + " (" + list.length + "개, 누르면 그 스위치로 가요)"; box.appendChild(h);
+        const row = document.createElement("div"); row.className = "chips";
+        list.forEach((el) => {
+          const btn = document.createElement("button"); btn.type = "button"; btn.className = "chip sw"; btn.textContent = labelOf(el);
+          btn.addEventListener("click", () => goTo(el));
+          row.appendChild(btn);
+        });
+        box.appendChild(row);
+      }
+    });
+  }
+  function bulkResult(on, targets) {
+    const all = allSwitches();
+    const failed = targets.filter((i) => i.checked !== on);
+    const done = targets.length - failed.length;
+    const head = done ? done + "개를 " + (on ? "켰어요." : "껐어요.") : on ? "새로 켠 것은 없어요." : targets.length ? "끄지 못했어요." : "켜져 있는 것이 없어요.";
+    bulkShow(head, on ? [
+      ["위험해서 안 켰어요", all.filter((i) => !i.disabled && !i.checked && !BULK_SAFE[i.id])],
+      ["켜려 했는데 안 켜졌어요", failed],
+      ["지금은 켤 수 없어요", all.filter((i) => i.disabled && !i.checked && BULK_SAFE[i.id])],
+    ] : [["안 꺼졌어요", failed]]);
+  }
   function bulk(on) {
-    bulkSay("");
+    bulkShow("");
     // 켤 수 없는 상태(연결 전·이 컴퓨터에서 안 됨)의 스위치는 건드리지 않는다.
     const usable = allSwitches().filter((i) => !i.disabled);
     const targets = usable.filter((i) => i.checked !== on && (!on || BULK_SAFE[i.id]));
-    if (!targets.length) { bulkSay(on ? "한꺼번에 켤 수 있는 것은 더 없어요. 나머지는 하나씩 켜 주세요." : "켜져 있는 것이 없어요."); return; }
+    if (!targets.length) { bulkResult(on, targets); return; }
     let ask = targets.length + "개를 " + (on ? "켤까요? 켜면 이렇게 돼요:" : "모두 끌까요?") + "\n\n" + lines(targets, (i) => labelOf(i) + (on ? ": " + BULK_SAFE[i.id] : ""));
     if (on) {
       const rest = usable.filter((i) => !i.checked && !BULK_SAFE[i.id]);
@@ -226,8 +263,9 @@
     } else if (targets.some((i) => i.id === "toolsb-guard")) ask += "\n\n노트북 지킴이도 꺼져요.";
     if (!confirm(ask)) return;
     targets.forEach((i) => i.click()); // 사람이 누른 것과 같은 처리
-    bulkSay(targets.length + "개를 " + (on ? "켰어요." : "껐어요.") + " 스위치 상태를 확인해 주세요.");
-    setTimeout(update, 300);
+    bulkShow("바꾸는 중…", []);
+    // 저장에 실패한 스위치는 되돌아온다: 잠시 뒤의 실제 상태로 말한다.
+    setTimeout(() => { bulkResult(on, targets); update(); }, 1500);
   }
   document.querySelectorAll(".bulk-on").forEach((b) => b.addEventListener("click", () => bulk(true)));
   document.querySelectorAll(".bulk-off").forEach((b) => b.addEventListener("click", () => bulk(false)));

@@ -220,3 +220,5 @@ details.card > summary { margin:0; } details.card > summary h3 { display:inline;
 .intro.brief span { color:#B9CAE8; font-size:14px; letter-spacing:2px; }
 @keyframes intro-in { from { opacity:0; } to { opacity:1; } }
 .list h1 img { width:28px; height:28px; }
+.bulk-msg:not(:empty) { margin-top:10px; padding:10px 12px; border:2px solid var(--warn); border-radius:10px; }
+.bulk-msg p { margin:6px 0; } .bulk-msg .bulk-head { font-size:18px; font-weight:700; }
