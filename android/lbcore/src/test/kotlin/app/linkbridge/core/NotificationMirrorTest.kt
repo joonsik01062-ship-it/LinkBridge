@@ -27,6 +27,14 @@ class NotificationMirrorTest {
         assertEquals(NotificationMirror.Verdict.SKIP, NotificationMirror.decide(raw(pkg = "app.linkbridge"), rules))
         assertEquals(NotificationMirror.Verdict.SKIP, NotificationMirror.decide(raw(title = null, text = " "), rules))
     }
+    @Test fun incomingCallIsTold_nameOnlyWhenAllowed() {
+        val call = NotificationMirror.Raw("k", "com.samsung.android.incallui", "전화가 왔어요", "홍길동", "수신 전화", 1L, ongoing = true, category = "call", ringing = true)
+        assertEquals(NotificationMirror.Verdict.SEND_APP_ONLY, NotificationMirror.decide(call, rules))
+        assertEquals(NotificationMirror.Verdict.SEND, NotificationMirror.decide(call, NotificationMirror.Rules(messengerBody = true)))
+        assertEquals(NotificationMirror.Verdict.SKIP, NotificationMirror.decide(call, NotificationMirror.Rules(disabledApps = setOf("com.samsung.android.incallui"))))
+        assertEquals(NotificationMirror.Verdict.SKIP, NotificationMirror.decide(raw(ongoing = true, cat = "call"), rules), "통화 중 알림은 보내지 않는다")
+    }
+
     @Test fun appOnlyBodyHasNoContent() {
         val s = String(NotificationMirror.body(raw(title = "비밀", text = "내용"), true))
         assertFalse("비밀" in s || "내용" in s)

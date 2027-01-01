@@ -66,21 +66,26 @@ class NotificationMirrorService : NotificationListenerService() {
         val ex = n.extras
         val pm = c.packageManager
         val name = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrDefault(sbn.packageName)
+        // 걸려 온 전화: 안드로이드 12부터는 통화 알림에 종류(1=걸려 옴)가 적혀 있고, 아니면 화면을 덮는 알림인지로 안다.
+        val callType = ex.getInt("android.callType", 0)
+        val ringing = n.category == Notification.CATEGORY_CALL && (callType == 1 || callType == 0 && n.fullScreenIntent != null)
         val raw = NotificationMirror.Raw(
-            key = sbn.key ?: "${sbn.packageName}:${sbn.id}", pkg = sbn.packageName, appName = name,
+            key = sbn.key ?: "${sbn.packageName}:${sbn.id}", pkg = sbn.packageName, appName = if (ringing) "전화가 왔어요" else name,
             title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
             text = (ex.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: ex.getCharSequence(Notification.EXTRA_TEXT))?.toString(),
             postedAt = sbn.postTime,
             ongoing = (n.flags and Notification.FLAG_ONGOING_EVENT) != 0 || (n.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0,
             groupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0, category = n.category,
-            canReply = NotificationMirrorPrefs.replyFromLaptop(c) && textReplyAction(n).isNotEmpty(),
+            canReply = !ringing && NotificationMirrorPrefs.replyFromLaptop(c) && textReplyAction(n).isNotEmpty(), ringing = ringing,
         )
         val rules = NotificationMirror.Rules(NotificationMirrorPrefs.disabledApps(c), NotificationMirrorPrefs.messengerBody(c), c.packageName)
         when (NotificationMirror.decide(raw, rules)) {
             NotificationMirror.Verdict.SKIP -> {}
             NotificationMirror.Verdict.BLOCKED -> NotificationMirrorPrefs.addBlocked(c)
             NotificationMirror.Verdict.SEND, NotificationMirror.Verdict.SEND_APP_ONLY -> {
-                val appOnly = NotificationMirror.isMessenger(raw.pkg) && !rules.messengerBody
+                val appOnly = (ringing || NotificationMirror.isMessenger(raw.pkg)) && !rules.messengerBody
+                // 울리는 동안 알림이 거듭 갱신된다: 한 통에 한 번만 보낸다.
+                if (ringing && registry.known(raw.key)) return
                 NotificationMirrorPrefs.markSeen(c, raw.pkg, name)
                 registry.recordSent(raw.key, raw.canReply && !appOnly)
                 val sent = Thread({ if (LinkRuntime.sendSmallToAll(MsgType.NOTIFICATION, NotificationMirror.body(raw, appOnly)) > 0) NotificationMirrorPrefs.addSent(c) }, "lb-notif-send")
