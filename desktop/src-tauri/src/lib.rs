@@ -336,6 +336,8 @@ struct Settings {
     standby_enabled: bool,
     /// 폰에서 말로 조작하도록 허용. 기본 꺼짐.
     voice_enabled: bool,
+    /// 노트북에서 복사한 글을 폰 클립보드로 보내기. 기본 꺼짐.
+    clip_push_enabled: bool,
 }
 
 impl Default for Settings {
@@ -371,8 +373,29 @@ impl Default for Settings {
             uni_side: "right".to_string(),
             standby_enabled: false,
             voice_enabled: false,
+            clip_push_enabled: false,
         }
     }
+}
+
+/// '복사한 글 폰으로' 스위치. Windows에서만 쓸 수 있다.
+#[derive(serde::Serialize)]
+struct ClipPushView {
+    enabled: bool,
+    supported: bool,
+}
+
+#[tauri::command]
+fn clip_push_state(app: tauri::State<PairApp>) -> ClipPushView {
+    ClipPushView {
+        enabled: app.link.settings().clip_push_enabled,
+        supported: cfg!(windows),
+    }
+}
+
+#[tauri::command]
+fn clip_push_set_enabled(app: tauri::State<PairApp>, enabled: bool) {
+    app.link.update_settings(|s| s.clip_push_enabled = enabled);
 }
 
 /// 상시 연결 엔진과 설정. 엔진은 앱이 켜져 있는 동안(창이 숨어 있어도) 계속 돈다.
@@ -1369,6 +1392,12 @@ pub fn run() {
                 toasts,
                 direct_handler,
             });
+            let handle = app.handle().clone();
+            lb_net::clip_push::spawn(move || {
+                let app = handle.try_state::<PairApp>()?;
+                let on = app.link.settings().clip_push_enabled;
+                on.then(|| app.link.engine()).flatten()
+            });
             if let Some(p) = app.try_state::<PairApp>() {
                 p.notify
                     .set_sink(Some(Arc::new(notify::NotifySinkImpl(app.handle().clone()))));
@@ -1560,6 +1589,8 @@ pub fn run() {
         standby::standby_set_enabled,
         voice::voice_state,
         voice::voice_set_enabled,
+        clip_push_state,
+        clip_push_set_enabled,
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,
@@ -1699,6 +1730,8 @@ pub fn run() {
         standby::standby_set_enabled,
         voice::voice_state,
         voice::voice_set_enabled,
+        clip_push_state,
+        clip_push_set_enabled,
         voice::voice_timer,
         voice::voice_timer_cancel,
         voice::voice_timer_hide,

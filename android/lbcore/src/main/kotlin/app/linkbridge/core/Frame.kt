@@ -59,6 +59,8 @@ enum class MsgType(val value: Int, val isData: Boolean = false) {
     VOICE_PIC(0x0E23),
     // 말로 조작: '소리로 대답'을 끈 폰이 보내는 답 글(직접 연결만, `features`에 `voice_note`).
     VOICE_NOTE(0x0E24),
+    // 노트북에서 복사한 글(노트북 -> 폰, 직접 연결만, 폰 `features`에 `clip_push`).
+    CLIP_PUSH(0x0E25),
     // 규격 2.24: 제작팀 D(작업 바통·타임캡슐·동작 녹화), 0x1101~0x11FF, 직접 연결만, `features`에 `capsule`.
     CAPSULE_CMD(0x1101), CAPSULE_STATE(0x1102),
     // 규격 2.25: 내 자료 찾기·질문·화면 조준(노트북 -> 폰 덩어리 받기 포함). 직접 연결에서만, `features`에 `find`·`ask_docs`·`snap`.

@@ -1288,6 +1288,8 @@ struct ConnEntry {
     /// 상대 DEVICE_INFO의 session_nonce(로그 상관용, 화면에는 나가지 않는다).
     #[allow(dead_code)]
     session_nonce: String,
+    /// 상대 DEVICE_INFO의 `features`.
+    features: Vec<String>,
 }
 
 struct PeerRt {
@@ -2347,6 +2349,7 @@ fn session_normal(
         tx,
         local_ip,
         session_nonce: info.session_nonce.clone(),
+        features: info.features.clone(),
     };
     if !sh.register_conn(entry) {
         return End::Replaced;
@@ -3592,6 +3595,17 @@ impl LinkEngine {
             msg => c.tx.send(Cmd::Send(t, msg)),
         }
         .map_err(|_| "연결이 방금 끊겼어요.".to_string())
+    }
+
+    /// 지금 연결돼 있고 이 기능을 알린 등록 기기들.
+    pub fn connected_with_feature(&self, feature: &str) -> Vec<String> {
+        let st = self.sh.st();
+        st.conns
+            .values()
+            .filter(|c| c.features.iter().any(|f| f == feature))
+            .filter(|c| st.peers.get(&c.device_id).is_some_and(|p| !p.pending_only))
+            .map(|c| c.device_id.clone())
+            .collect()
     }
 
     /// 데이터 채널 프레임(화면 영상)을 보낸다. `body`는 규격 2.7 `SCREEN_DATA` 본문이다.

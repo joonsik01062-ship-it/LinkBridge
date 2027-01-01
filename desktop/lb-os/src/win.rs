@@ -1321,6 +1321,7 @@ pub fn clipboard_text() -> Option<String> {
 #[link(name = "user32")]
 extern "system" {
     fn IsClipboardFormatAvailable(fmt: u32) -> i32;
+    fn GetClipboardSequenceNumber() -> u32;
 }
 
 /// 클립보드에 그림·파일·도형이 있는가(글자만 백업해 비우면 잃는 내용). 표준 형식과 등록 형식("PNG"·파일 그룹·셸 목록)을 본다.
@@ -1367,6 +1368,12 @@ pub fn clipboard_is_protected() -> bool {
         }
     }
     false
+}
+
+/// 클립보드가 바뀔 때마다 커지는 번호.
+pub fn clipboard_seq() -> u32 {
+    // SAFETY: 인자가 없고 번호만 돌려준다.
+    unsafe { GetClipboardSequenceNumber() }
 }
 
 /// 클립보드에 글자를 넣는다(None이면 비운다).

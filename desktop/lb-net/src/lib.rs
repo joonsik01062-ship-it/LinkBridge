@@ -9,6 +9,7 @@ pub mod blobs;
 pub mod capsule;
 pub mod cdp;
 pub mod cert;
+pub mod clip_push;
 pub mod cmd;
 pub mod docsearch;
 pub mod edge_drag;

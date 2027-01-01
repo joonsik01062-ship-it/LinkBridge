@@ -142,6 +142,8 @@ pub enum MsgType {
     VoicePic = 0x0E23,
     /// 말로 조작: 폰이 '소리로 대답'을 껐을 때 노트북에 보일 답 글(직접 연결 전용, features `voice_note`).
     VoiceNote = 0x0E24,
+    /// 노트북에서 복사한 글을 폰 클립보드로(노트북 -> 폰, 직접 연결 전용·중계 금지, 폰이 features `clip_push`일 때만). `{"text": "..."}`.
+    ClipPush = 0x0E25,
     /// 내 자료 찾기·질문(0x1301~0x1306, 직접 연결 전용, features `find`·`ask_docs`·`snap`).
     FindReq = 0x1301,
     FindRes = 0x1302,
@@ -274,6 +276,7 @@ impl MsgType {
             0x0E22 => VoiceState,
             0x0E23 => VoicePic,
             0x0E24 => VoiceNote,
+            0x0E25 => ClipPush,
             0x1301 => FindReq,
             0x1302 => FindRes,
             0x1303 => SnapReq,

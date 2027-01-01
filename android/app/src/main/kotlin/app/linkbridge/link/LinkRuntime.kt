@@ -292,7 +292,7 @@ object LinkRuntime {
     private const val RETRY_MAX = 4
 
     /** DEVICE_INFO.features: 이 앱이 보낼 수 있는 기능. 페이지 넘기기는 보내기만 구현(받기는 다음 조각). 스위치는 보낼 때 따로 확인한다. */
-    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control", app.linkbridge.core.NotificationMirror.FEATURE, app.linkbridge.core.UniMessages.FEATURE, app.linkbridge.core.Wake.FEATURE)
+    private val FEATURES = listOf(PageHandoff.FEATURE, "screen_view", "remote_control", app.linkbridge.core.NotificationMirror.FEATURE, app.linkbridge.core.UniMessages.FEATURE, app.linkbridge.core.Wake.FEATURE, app.linkbridge.core.ClipPush.FEATURE)
 
     // ───────────── 웹 페이지 넘기기(폰→노트북) ─────────────
 
@@ -532,6 +532,7 @@ object LinkRuntime {
                     t in LinkFrames.TOOLS_B_IN -> ToolsBHub.onFrame(app, id, t, b)
                     t == MsgType.PAGE_HANDOFF -> PageHandoffReceiver.onFrame(app, b, ackBack(id, false))
                     t in LinkFrames.CMD_IN -> { CmdClient.onFrame(id, t, b); true }
+                    t in LinkFrames.CLIP_IN -> { ClipReceiver.onFrame(app, b); true }
                     t in LinkFrames.VOICE_IN -> { if (t == MsgType.VOICE_PIC) VoiceClient.onPicFrame(id, b) else VoiceClient.onFrame(id, b); true }
                     t in LinkFrames.UNI -> UniInput.onFrame(app, id, t, b)
                     t == MsgType.INPUT_EVENT && UniInput.onInputFrame(app, id, b) -> true // 통합 입력 세션의 입력은 여기서 가져간다

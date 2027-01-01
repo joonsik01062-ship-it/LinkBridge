@@ -182,6 +182,18 @@ pub fn clipboard_text() -> Option<String> {
     None
 }
 
+/// 클립보드가 바뀔 때마다 커지는 번호(Windows). 다른 운영체제는 늘 0(바뀐 줄 모른다).
+pub fn clipboard_seq() -> u32 {
+    #[cfg(windows)]
+    {
+        win::clipboard_seq()
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
 /// 가상 데스크톱(모든 모니터를 합친 영역). Windows가 아니면 `None`.
 pub fn desktop_bounds() -> Option<Rect> {
     #[cfg(windows)]
