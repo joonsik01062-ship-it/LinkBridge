@@ -32,6 +32,15 @@ fn enc(s: &str) -> String {
 }
 
 impl Toasts {
+    /// 새 알림 창이 생길 자리(맨 아래 칸, 논리 좌표).
+    fn newest_spot(&self) -> Option<(f64, f64)> {
+        let m = self.handle.primary_monitor().ok()??;
+        let (pos, size, scale) = (m.position(), m.size(), m.scale_factor());
+        let x = (pos.x as f64 + size.width as f64) / scale - (W + GAP) as f64;
+        let y = (pos.y as f64 + size.height as f64) / scale - (H + GAP) as f64 - 48.0;
+        Some((x, y))
+    }
+
     fn place(&self) {
         let Ok(live) = self.live.lock() else { return };
         let Ok(Some(m)) = self.handle.primary_monitor() else {
@@ -88,7 +97,14 @@ impl Toasts {
             }
             live.push(label.clone());
         }
-        let built = WebviewWindowBuilder::new(&self.handle, &label, WebviewUrl::App(url.into()))
+        // 처음부터 제자리에, 어두운 바탕으로 만든다: 안 그러면 흰 창이 먼저 보였다가 오른쪽 아래로 옮겨 간다.
+        let mut builder =
+            WebviewWindowBuilder::new(&self.handle, &label, WebviewUrl::App(url.into()));
+        if let Some((x, y)) = self.newest_spot() {
+            builder = builder.position(x, y);
+        }
+        let built = builder
+            .background_color(tauri::window::Color(32, 33, 36, 255))
             .inner_size(W as f64, H as f64)
             .decorations(false)
             .always_on_top(true)
