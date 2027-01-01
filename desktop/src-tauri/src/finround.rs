@@ -302,6 +302,57 @@ pub fn fin_push_files(
     Ok("폰에 물어보고 있어요. 폰에서 [받기]를 눌러야 시작돼요.".into())
 }
 
+/// 실행 인수의 `--send <파일>`(탐색기 오른쪽 메뉴 "폰으로 보내기").
+pub fn send_arg(args: impl IntoIterator<Item = String>) -> Option<String> {
+    args.into_iter().skip_while(|a| a != "--send").nth(1)
+}
+
+/// 탐색기에서 고른 파일을 폰에 제안한다. 앱을 막 켠 때를 위해 연결을 20초까지 기다리고, 결과는 알림 창으로 알린다.
+pub fn send_from_explorer(app: &AppHandle, path: String) {
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("lb-push".into())
+        .spawn(move || {
+            let mut dev = None;
+            for _ in 0..40 {
+                dev = app.try_state::<PairApp>().and_then(|p| connected_phone(&p));
+                if dev.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            let Some(fin) = app.try_state::<FinApp>() else {
+                return;
+            };
+            let say = |text: &str| {
+                fin.big.say(text);
+                if let Some(p) = app.try_state::<PairApp>() {
+                    use lb_net::notify_mirror::NotifyEvents;
+                    p.toasts.show(lb_net::notify_mirror::Incoming {
+                        device_id: String::new(),
+                        app_name: "LinkBridge".into(),
+                        title: "폰으로 보내기".into(),
+                        text: text.to_string(),
+                        app_only: false,
+                    });
+                }
+            };
+            let Some(dev) = dev else {
+                say("연결된 폰이 없어요. 폰과 연결한 뒤 다시 보내 주세요.");
+                return;
+            };
+            let path = Path::new(&path);
+            if let Err(e) = fin.big.check_file(path) {
+                say(&e);
+                return;
+            }
+            say("폰에서 [받기]를 눌러 주세요.");
+            if let Err(e) = fin.big.offer_file(&dev, path) {
+                say(&e);
+            }
+        });
+}
+
 /// 동작 묶음 화면 상태(스위치·등록 프로그램·실행 중인 묶음).
 #[derive(Serialize)]
 pub struct FinMacroState {

@@ -39,10 +39,13 @@ object ToolDeck {
         Zone.CONTROL to listOf("handremote"),
     )
 
-    /** 자주 안 써서 '조종' 구역의 '더 보기' 아래에 두는 것. */
-    val MORE: Set<String> = setOf("handremote") + listOf("layout", "keys", "remote", "holo", "future", "fx").map { CONTROL_PREFIX + it }
+    /** 자주 안 써서 구역의 '더 보기' 아래에 두는 줄(빼지 않고 접는다). */
+    val MORE: Set<String> = setOf("handremote", "sticker") + listOf("layout", "keys", "remote", "holo", "future", "fx").map { CONTROL_PREFIX + it }
 
     fun isMore(id: String): Boolean = canonical(id) in MORE
+
+    /** 큰 기능 안에서 자주 안 써서 '더 보기' 뒤에 두는 작은 기능. */
+    val RARE_PARTS: Set<String> = setOf("color", "noise", "posture")
 
     /** 이름이 바뀌거나 합쳐져 카드 자체가 없어진 옛 아이디 → 지금 아이디. 저장돼 있던 고정·최근 값이 이어진다. */
     val MERGED: Map<String, String> = mapOf(

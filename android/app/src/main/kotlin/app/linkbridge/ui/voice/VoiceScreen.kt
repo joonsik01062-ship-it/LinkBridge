@@ -120,6 +120,71 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         )
     }
     if (ui.speaking) Button(onClick = { VoiceControl.tapped() }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("그만", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+    if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
+    if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+    if (ui.needMic) {
+        Text("마이크 허락이 필요해요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+        Text("권한 > 마이크 > ‘앱 사용 중에만 허용’을 고르고 돌아오면 바로 들어요.", fontSize = 20.sp, lineHeight = 28.sp)
+        Button(onClick = onMicSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("허락하러 가기", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
+    }
+
+    if (ui.dictating) Text("말하는 대로 메모장에 적어요. 끝낼 때는 “그만”, 줄을 바꿀 때는 “줄 바꿔”.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+    val said = ui.partial.ifEmpty { ui.heard }
+    when {
+        said.isNotEmpty() -> Text("들은 말: “$said”", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, color = if (ui.partial.isEmpty()) LB.Text else LB.TextMuted)
+        ui.needMic -> {}
+        ui.on && ui.problem == null && ui.resting == null -> Text("바로 말하세요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
+        !ui.on -> Text("[켜기]를 누르고 폰을 내려놓은 채 말하세요", fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+    }
+
+    if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
+    if (ui.reply.isNotEmpty() && ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) Text("폰 안의 AI가 한 답", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+    if (ui.on) aiLine(PhoneAiModel.ui, PhoneAiModel.ready()).let { if (it.isNotEmpty()) Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted) }
+    if (ui.alarm.isNotEmpty()) Button(onClick = onAlarm, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("⏰ ${ui.alarm}", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
+
+    for (r in ui.rows) Column {
+        Text(rowText(r), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = if (r.mark == VoiceUi.Mark.DOING) FontWeight.Bold else FontWeight.Normal,
+            color = when (r.mark) { VoiceUi.Mark.OK -> LB.Accent; VoiceUi.Mark.FAIL -> LB.Danger; VoiceUi.Mark.DOING -> LB.Text; VoiceUi.Mark.WAIT -> LB.TextMuted },
+            modifier = Modifier.semantics { contentDescription = r.label + when (r.mark) { VoiceUi.Mark.OK -> " 됐어요"; VoiceUi.Mark.FAIL -> " 안 됐어요"; VoiceUi.Mark.DOING -> " 하는 중"; VoiceUi.Mark.WAIT -> " 기다리는 중" } })
+        if (r.msg.isNotEmpty() && r.msg != ui.note) Text(if (r.mark == VoiceUi.Mark.FAIL) "왜 안 됐나: ${r.msg}" else r.msg, style = MaterialTheme.typography.bodyMedium, color = if (r.mark == VoiceUi.Mark.FAIL) LB.Danger else LB.TextMuted, modifier = Modifier.padding(start = 28.dp))
+    }
+
+    // 할 일의 이름은 위 줄에 이미 보이므로 되풀이하지 않는다.
+    val bad = ui.rows.any { it.mark == VoiceUi.Mark.FAIL }
+    if (ui.note.isNotEmpty() && ui.note != ui.problem?.help && ui.note != ui.rows.joinToString(" → ") { it.label }) Text(if (bad) "왜 안 됐나: ${ui.note}" else ui.note, fontSize = if (bad) 26.sp else 20.sp, lineHeight = if (bad) 34.sp else 28.sp, fontWeight = if (bad) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+
+    if (ui.choices.isNotEmpty()) {
+        Text("어느 것인가요? 누르거나 “두 번째”처럼 말하세요.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
+        ui.choices.forEachIndexed { i, c ->
+            Button(onClick = { onChoose(i) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = LB.SurfaceHigh, contentColor = LB.Text)) {
+                Text("${i + 1}. $c", fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+    if (ui.tips.isNotEmpty()) { Text("이런 뜻인가요?", style = MaterialTheme.typography.titleMedium); Chips(ui.tips, onSay) }
+    if (ui.earTrouble) {
+        Text("말 인식이 자꾸 멈춰요. 아래 단추로 폰의 음성 입력 창을 열어 한마디씩 시킬 수 있어요. 'Google' 앱을 업데이트하면 나아질 수 있어요.", style = MaterialTheme.typography.bodyLarge)
+        OutlinedButton(onClick = onDialog, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("음성 입력 창으로 말하기") }
+    }
+    VoiceSettings(ui)
+}
+
+/** 진동 스위치와, 말을 못 알아들을 때만 여는 '문제 해결'(듣는 상태·도구 바꾸기·띵 소리·듣기 검사). */
+@Composable
+private fun VoiceSettings(ui: VoiceUi) {
+    if (ui.on) {
+        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
+        var buzz by remember { mutableStateOf(sp.getBoolean(VoiceControl.KEY_BUZZ, true)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("들음·실패를 진동으로 알리기", fontSize = 18.sp, modifier = Modifier.weight(1f))
+            Switch(buzz, onCheckedChange = { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() })
+        }
+    }
+    var open by rememberSaveable { mutableStateOf(false) }
+    // 검사 중이거나 결과가 남아 있거나 인식에 탈이 난 때는 접지 않는다.
+    val show = open || EarCheck.running || EarCheck.report.isNotEmpty() || ui.earTrouble
+    TextButton(onClick = { open = !open }, modifier = Modifier.minTouch()) { Text(if (show) "▲ 문제 해결 접기" else "▼ 문제 해결 (말을 못 알아들을 때)", fontSize = 17.sp) }
+    if (!show) return
     if (ui.on && PhoneEar.watched.isNotEmpty()) Text(PhoneEar.watched, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
     if (ui.on && PhoneEar.status.isNotEmpty()) {
         Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
@@ -135,61 +200,7 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         }
         if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
     }
-    if (ui.on) {
-        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
-        var buzz by remember { mutableStateOf(sp.getBoolean(VoiceControl.KEY_BUZZ, true)) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("들음·실패를 진동으로 알리기", fontSize = 18.sp, modifier = Modifier.weight(1f))
-            Switch(buzz, onCheckedChange = { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() })
-        }
-    }
     EarCheckPanel()
-    if (ui.on && ui.resting != null) Text(ui.resting + ".", style = MaterialTheme.typography.bodyLarge)
-    if (ui.on && ui.problem != null) Text(ui.problem.help, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-    if (ui.needMic) {
-        Text("마이크 허락이 필요해요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
-        Text("권한 > 마이크 > ‘앱 사용 중에만 허용’을 고르고 돌아오면 바로 들어요.", fontSize = 20.sp, lineHeight = 28.sp)
-        Button(onClick = onMicSettings, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("허락하러 가기", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
-    }
-
-    if (ui.dictating) Text("말하는 대로 메모장에 적어요. 끝낼 때는 “그만”, 줄을 바꿀 때는 “줄 바꿔”.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
-    val said = ui.partial.ifEmpty { ui.heard }
-    when {
-        said.isNotEmpty() -> Text("“$said”", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold, color = if (ui.partial.isEmpty()) LB.Text else LB.TextMuted)
-        ui.needMic -> {}
-        ui.on && ui.problem == null && ui.resting == null -> Text("바로 말하세요", fontSize = 34.sp, lineHeight = 42.sp, fontWeight = FontWeight.Bold)
-        !ui.on -> Text("[켜기]를 누르고 폰을 내려놓은 채 말하세요", fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-    }
-
-    if (ui.reply.isNotEmpty()) Text(ui.reply, fontSize = 26.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
-    if (ui.reply.isNotEmpty() && ui.aiSaid.isNotEmpty() && ui.aiSaid in ui.reply) Text("폰 안의 AI가 한 답", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-    if (ui.on) aiLine(PhoneAiModel.ui, PhoneAiModel.ready()).let { if (it.isNotEmpty()) Text(it, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted) }
-    if (ui.alarm.isNotEmpty()) Button(onClick = onAlarm, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) { Text("⏰ ${ui.alarm}", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold) }
-
-    for (r in ui.rows) Column {
-        Text(rowText(r), fontSize = 24.sp, lineHeight = 32.sp, fontWeight = if (r.mark == VoiceUi.Mark.DOING) FontWeight.Bold else FontWeight.Normal,
-            color = when (r.mark) { VoiceUi.Mark.OK -> LB.Accent; VoiceUi.Mark.FAIL -> LB.Danger; VoiceUi.Mark.DOING -> LB.Text; VoiceUi.Mark.WAIT -> LB.TextMuted },
-            modifier = Modifier.semantics { contentDescription = r.label + when (r.mark) { VoiceUi.Mark.OK -> " 됐어요"; VoiceUi.Mark.FAIL -> " 안 됐어요"; VoiceUi.Mark.DOING -> " 하는 중"; VoiceUi.Mark.WAIT -> " 기다리는 중" } })
-        if (r.msg.isNotEmpty() && r.msg != ui.note) Text(r.msg, style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted, modifier = Modifier.padding(start = 28.dp))
-    }
-
-    // 할 일의 이름은 위 줄에 이미 보이므로 되풀이하지 않는다.
-    val bad = ui.rows.any { it.mark == VoiceUi.Mark.FAIL }
-    if (ui.note.isNotEmpty() && ui.note != ui.problem?.help && ui.note != ui.rows.joinToString(" → ") { it.label }) Text(ui.note, fontSize = if (bad) 26.sp else 20.sp, lineHeight = if (bad) 34.sp else 28.sp, fontWeight = if (bad) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-
-    if (ui.choices.isNotEmpty()) {
-        Text("어느 것인가요? 누르거나 “두 번째”처럼 말하세요.", fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
-        ui.choices.forEachIndexed { i, c ->
-            Button(onClick = { onChoose(i) }, modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = LB.SurfaceHigh, contentColor = LB.Text)) {
-                Text("${i + 1}. $c", fontSize = 22.sp, lineHeight = 28.sp, modifier = Modifier.weight(1f))
-            }
-        }
-    }
-    if (ui.tips.isNotEmpty()) { Text("이런 뜻인가요?", style = MaterialTheme.typography.titleMedium); Chips(ui.tips, onSay) }
-    if (ui.earTrouble) {
-        Text("말 인식이 자꾸 멈춰요. 아래 단추로 폰의 음성 입력 창을 열어 한마디씩 시킬 수 있어요. 'Google' 앱을 업데이트하면 나아질 수 있어요.", style = MaterialTheme.typography.bodyLarge)
-        OutlinedButton(onClick = onDialog, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("음성 입력 창으로 말하기") }
-    }
 }
 
 /** 고쳐 줘서 배운 말. 하나씩 지운다. 없으면 아무것도 보이지 않는다. */

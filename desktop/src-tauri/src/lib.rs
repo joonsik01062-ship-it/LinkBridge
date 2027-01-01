@@ -1202,8 +1202,12 @@ pub fn run() {
     lb_os::power::disable_throttle();
     let builder = tauri::Builder::default()
         // 같은 앱을 두 번 켜면 새로 뜨지 않고 기존 창을 보여 준다(포트·광고가 겹치지 않게 가장 먼저 등록).
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // 탐색기의 "폰으로 보내기"는 창을 띄우지 않고 알림으로만 알린다.
+            match finround::send_arg(args) {
+                Some(path) => finround::send_from_explorer(app, path),
+                None => show_main(app),
+            }
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -1439,6 +1443,10 @@ pub fn run() {
             spawn_relay_start(app.handle());
             // 엔진 켜기(신원 읽기: 맥은 키체인 팝업을 기다릴 수 있음)는 메인 스레드를 막지 않게 따로 한다.
             spawn_engine_start(app.handle());
+            // 앱이 꺼져 있을 때 "폰으로 보내기"를 누른 경우.
+            if let Some(path) = finround::send_arg(std::env::args()) {
+                finround::send_from_explorer(app.handle(), path);
+            }
             let handle = app.handle().clone();
             match build_tray(app) {
                 Ok(status_item) => {

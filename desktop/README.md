@@ -116,7 +116,7 @@ npx @tauri-apps/cli@2.13.0 dev            # 맥/Windows에서 앱 실행
   netsh advfirewall firewall delete rule name="LinkBridge mDNS"
   ```
 - 네트워크 프로필이 "공용"이면 위 규칙(`profile=private`)이 적용되지 않습니다. 설정 > 네트워크 및 인터넷 > Wi-Fi > (연결된 네트워크) 에서 네트워크 프로필을 "개인"으로 바꾸세요. 집·개인 공유기에서만 바꾸고, 카페·학교 같은 공용 Wi-Fi는 바꾸지 마세요.
-- 제품 설치기는 이 규칙을 직접 만들고 제거 시 지우도록 할 예정입니다(`docs/STATE.md` 미완료 과제).
+- 설치기(`windows/hooks.nsh`)가 설치 때 "LinkBridge" 규칙(이 앱, 개인 네트워크, 같은 서브넷)을 물어보고 만듭니다(관리자 허락 1번, 무인 설치는 건너뜀). 앱을 지워도 이 규칙은 남습니다(지우려면 `netsh advfirewall firewall delete rule name="LinkBridge"`). 실제 Windows에서는 아직 확인하지 못했습니다.
 
 ## 실기기 검증 상태
 기준은 `docs/STATE.md`의 '실기기 시험 결과'입니다.

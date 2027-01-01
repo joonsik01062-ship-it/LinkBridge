@@ -83,7 +83,11 @@ internal fun bigPurpose(e: HubEntry): String = BIG[e.id]?.second ?: e.purpose
 private fun PartPicker(parts: List<HubEntry>, selected: String, onPick: (String) -> Unit) {
     if (parts.size < 2) return
     androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (p in parts) androidx.compose.material3.FilterChip(selected = p.id == selected, onClick = { onPick(p.id) }, label = { Text(p.title) }, modifier = Modifier.minTouch())
+        var all by rememberSaveable { mutableStateOf(false) }
+        // 고른 것이 접힌 것이면(찾기로 들어온 때) 펼친 채로 보인다.
+        val showAll = all || selected in ToolDeck.RARE_PARTS
+        for (p in parts) if (showAll || p.id !in ToolDeck.RARE_PARTS) androidx.compose.material3.FilterChip(selected = p.id == selected, onClick = { onPick(p.id) }, label = { Text(p.title) }, modifier = Modifier.minTouch())
+        if (!showAll && parts.any { it.id in ToolDeck.RARE_PARTS }) TextButton(onClick = { all = true }, modifier = Modifier.minTouch()) { Text("더 보기 ▾") }
     }
     val now = parts.first { it.id == selected }
     Text(now.purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
