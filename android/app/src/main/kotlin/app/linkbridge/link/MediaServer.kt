@@ -28,7 +28,12 @@ object MediaServer {
 
     private fun sp(c: Context) = c.applicationContext.getSharedPreferences("lb_media", Context.MODE_PRIVATE)
     fun enabled(c: Context) = sp(c).getBoolean("enabled", false)
-    fun setEnabled(c: Context, v: Boolean) = sp(c).edit().putBoolean("enabled", v).apply()
+    fun setEnabled(c: Context, v: Boolean) {
+        sp(c).edit().putBoolean("enabled", v).apply()
+        // 끄면 보내던 사진도 바로 멈춘다.
+        if (!v && sending) ShareSend.cancel()
+    }
+    @Volatile private var sending = false
 
     /** 설정 화면에서 물을 권한. */
     fun permissions(): Array<String> = when {
@@ -106,7 +111,9 @@ object MediaServer {
         main.post {
             if (ShareSend.busy()) { io.execute { reply(MediaBrowse.result(r.req, "busy")) }; return@post }
             Toast.makeText(app, "노트북이 사진·영상 ${found.size}개를 가져가요.", Toast.LENGTH_SHORT).show()
+            sending = true
             ShareSend.start(app, deviceId, found) { s ->
+                if (!s.running) sending = false
                 val done = if (s.allSent) s.files.size else s.index
                 io.execute { reply(MediaBrowse.result(r.req, if (s.allSent) "ok" else "failed", done)) }
             }

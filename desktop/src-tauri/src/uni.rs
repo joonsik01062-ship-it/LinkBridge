@@ -145,6 +145,7 @@ impl UniOs for RealOs {
     fn set_clipboard_text(&self, text: &str) -> bool {
         #[cfg(windows)]
         {
+            let _own = lb_net::clip_push::OwnWrite::begin();
             lb_os::set_clipboard_text(Some(text))
         }
         #[cfg(not(windows))]

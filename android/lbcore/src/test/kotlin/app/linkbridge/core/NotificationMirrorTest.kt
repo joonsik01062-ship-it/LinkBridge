@@ -35,6 +35,12 @@ class NotificationMirrorTest {
         assertEquals(NotificationMirror.Verdict.SKIP, NotificationMirror.decide(raw(ongoing = true, cat = "call"), rules), "통화 중 알림은 보내지 않는다")
     }
 
+    @Test fun callLookingNoticeDoesNotSkipBankOrCodeBlock() {
+        fun call(pkg: String, text: String) = NotificationMirror.Raw("k", pkg, "전화", "누구", text, 1L, category = "call", ringing = true)
+        assertEquals(NotificationMirror.Verdict.BLOCKED, NotificationMirror.decide(call("com.kbstar.kbbank", "수신 전화"), rules))
+        assertEquals(NotificationMirror.Verdict.BLOCKED, NotificationMirror.decide(call("com.example.app", "인증번호 123456"), rules))
+    }
+
     @Test fun appOnlyBodyHasNoContent() {
         val s = String(NotificationMirror.body(raw(title = "비밀", text = "내용"), true))
         assertFalse("비밀" in s || "내용" in s)

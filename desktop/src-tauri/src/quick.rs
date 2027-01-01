@@ -29,6 +29,7 @@ impl QuickBackend for OsQuick {
     }
     #[cfg(windows)]
     fn clip_text(&self, text: &str) -> bool {
+        let _own = lb_net::clip_push::OwnWrite::begin();
         lb_os::set_clipboard_text(Some(text))
     }
     #[cfg(not(windows))]

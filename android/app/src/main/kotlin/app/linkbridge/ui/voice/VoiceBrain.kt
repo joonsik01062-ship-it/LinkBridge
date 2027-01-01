@@ -21,6 +21,7 @@ import app.linkbridge.core.VoiceOp
 import app.linkbridge.core.VoicePractice
 import app.linkbridge.core.VoiceReply
 import app.linkbridge.core.VoiceResult
+import app.linkbridge.core.VoiceSeek
 import app.linkbridge.core.VoiceRoute
 import app.linkbridge.core.VoiceRoutine
 import app.linkbridge.core.VoiceTaught
@@ -1064,7 +1065,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                     if (!u.dictating) today?.add(VoiceToday.keep(listen.last, a.steps))
                     stopLooking() // 다른 것을 시켰다: 늦게 본 답으로 누르지 않는다
                     if (a.steps.singleOrNull()?.op == VoiceOp.LOOK) looking = wanted?.let { Looking(a.id, it, now() + LOOK_MS) }
-                    laptop.run(a.id, a.steps, a.unnamed) { act(listen.sendFailed(a.id)) }
+                    laptop.run(a.id, VoiceSeek.exact(a.steps, listen.last), a.unnamed) { act(listen.sendFailed(a.id)) }
                     // 먼저 보내고 나서 대답한다. 됐다고는 말하지 않는다.
                     asked++
                     val t = if (u.dictating) null else replies.of(a.steps, listen.last, now()) // 말하면 그동안 마이크가 쉬어 받아쓸 말을 놓친다

@@ -353,8 +353,15 @@ impl Ctx<'_> {
             }
         }
         let n = i32::try_from(s).unwrap_or(0);
+        let sent = self.os.media_seek(if fwd { n } else { -n });
+        // "10초"를 초 단위로 못 넘기는 재생기: 예전처럼 화살표를 한 번 누른다(글자 칸에서는 누르지 않는다).
+        if sent == Acted::Failed && s == 10 && self.os.focus() != Focus::Edit {
+            let w = self.hands()?;
+            self.press_keys(&w, &[if fwd { 0x27 } else { 0x25 }], 1)?;
+            return Ok("영상을 넘겨 달라고 보냈어요. 이 재생기는 한 칸만 넘겨요.".into());
+        }
         self.acted(
-            self.os.media_seek(if fwd { n } else { -n }),
+            sent,
             if fwd {
                 "앞으로 넘겼어요."
             } else {

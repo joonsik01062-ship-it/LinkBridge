@@ -5,6 +5,7 @@
 use crate::link::LinkEngine;
 use lb_core::frame::MsgType;
 use lb_core::message::Message;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,12 +16,42 @@ pub const MAX_BYTES: usize = 32 * 1024;
 const MAX_JSON: usize = 60 * 1024;
 const EVERY: Duration = Duration::from_millis(700);
 
+static OWN_BUSY: AtomicU64 = AtomicU64::new(0);
+static OWN_DONE: AtomicU64 = AtomicU64::new(0);
+
+/// 앱이 스스로 클립보드를 건드리는 동안 들고 있는다. 그 사이와 직후의 내용은 사용자가 복사한 것이 아니라서 보내지 않는다
+/// (주소를 읽고 되돌려 놓은 옛 글, 폰에서 받은 글).
+pub struct OwnWrite(());
+
+impl OwnWrite {
+    pub fn begin() -> Self {
+        OWN_BUSY.fetch_add(1, Ordering::SeqCst);
+        OwnWrite(())
+    }
+}
+
+impl Drop for OwnWrite {
+    fn drop(&mut self) {
+        OWN_DONE.fetch_add(1, Ordering::SeqCst);
+        OWN_BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 앱이 쓰는 중이면 `None`, 아니면 지금까지 끝낸 횟수.
+fn own_writes() -> Option<u64> {
+    (OWN_BUSY.load(Ordering::SeqCst) == 0).then(|| OWN_DONE.load(Ordering::SeqCst))
+}
+
 /// OS에 닿는 일(시험에서는 가짜).
 pub trait Clip: Send {
     /// 클립보드가 바뀔 때마다 달라지는 번호.
     fn seq(&self) -> u32;
     fn protected(&self) -> bool;
     fn text(&self) -> Option<String>;
+    /// 앱 스스로 쓴 횟수(쓰는 중이면 `None`).
+    fn own(&self) -> Option<u64> {
+        own_writes()
+    }
 }
 
 struct System;
@@ -40,13 +71,19 @@ impl Clip for System {
 #[derive(Default)]
 pub struct Watch {
     last: Option<u32>,
+    own: Option<u64>,
 }
 
 impl Watch {
     /// 한 번 살핀다. `on`은 스위치가 켜져 있고 받을 폰이 있다는 뜻이다. 보낼 글이 새로 생겼으면 돌려준다.
     pub fn step(&mut self, on: bool, clip: &dyn Clip) -> Option<String> {
-        if !on {
+        let own = clip.own();
+        if !on || own.is_none() || std::mem::replace(&mut self.own, own) != own {
             self.last = None;
+            // 우리가 쓴 것은 기준으로만 삼는다.
+            if on && own.is_some() {
+                self.last = Some(clip.seq());
+            }
             return None;
         }
         let seq = clip.seq();
@@ -55,7 +92,7 @@ impl Watch {
         }
         let text = clip.text()?;
         // 읽는 사이에 바뀌었으면 이번 것은 버린다(새 것이 보호된 것일 수 있다).
-        if clip.seq() != seq || clip.protected() {
+        if clip.seq() != seq || clip.protected() || clip.own() != own {
             return None;
         }
         let fits = !text.is_empty()
@@ -102,6 +139,7 @@ mod tests {
         seq: Cell<u32>,
         protected: Cell<bool>,
         text: Option<String>,
+        own: Cell<Option<u64>>,
     }
 
     // 시험은 한 스레드다.
@@ -114,6 +152,9 @@ mod tests {
         }
         fn text(&self) -> Option<String> {
             self.text.clone()
+        }
+        fn own(&self) -> Option<u64> {
+            self.own.get()
         }
     }
 
@@ -128,6 +169,7 @@ mod tests {
             seq: Cell::new(5),
             protected: Cell::new(false),
             text: Some("켜기 전에 복사한 것".into()),
+            own: Cell::new(Some(0)),
         };
         let mut w = Watch::default();
         assert_eq!(w.step(true, &c), None, "이미 있던 것은 보내지 않는다");
@@ -153,6 +195,7 @@ mod tests {
             seq: Cell::new(1),
             protected: Cell::new(false),
             text: None,
+            own: Cell::new(Some(0)),
         };
         let mut w = Watch::default();
         w.step(true, &c);
@@ -161,5 +204,27 @@ mod tests {
         assert_eq!(w.step(true, &c), None);
         copy(&mut c, "그 다음");
         assert_eq!(w.step(true, &c), Some("그 다음".into()));
+    }
+
+    #[test]
+    fn what_the_app_wrote_itself_is_not_sent() {
+        let mut c = Fake {
+            seq: Cell::new(1),
+            protected: Cell::new(false),
+            text: None,
+            own: Cell::new(Some(0)),
+        };
+        let mut w = Watch::default();
+        w.step(true, &c);
+        w.step(true, &c);
+        c.own.set(None); // 쓰는 중
+        copy(&mut c, "주소를 읽느라 잠깐 쓴 것");
+        assert_eq!(w.step(true, &c), None);
+        copy(&mut c, "되돌려 놓은 옛 글");
+        c.own.set(Some(1));
+        assert_eq!(w.step(true, &c), None);
+        assert_eq!(w.step(true, &c), None);
+        copy(&mut c, "사용자가 새로 복사");
+        assert_eq!(w.step(true, &c), Some("사용자가 새로 복사".into()));
     }
 }

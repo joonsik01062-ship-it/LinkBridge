@@ -55,6 +55,8 @@ object NotificationMirror {
         if (r.pkg == rules.ownPackage || r.pkg == "android" || r.pkg == "com.android.systemui") return Verdict.SKIP
         if (r.pkg in rules.disabledApps) return Verdict.SKIP
         // 걸려 온 전화는 진행 중 알림이어도 알린다. 이름은 메신저 내용과 같은 스위치를 켰을 때만.
+        // 통화 모양 알림은 아무 앱이나 만들 수 있다: 은행·인증번호 막기는 여기서도 한다.
+        if (r.ringing && (isBank(r.pkg) || looksLikeOtp(null, r.text))) return Verdict.BLOCKED
         if (r.ringing) return if (rules.messengerBody) Verdict.SEND else Verdict.SEND_APP_ONLY
         if (r.ongoing || r.groupSummary) return Verdict.SKIP
         if (r.category in setOf("call", "transport", "progress", "service", "sys", "navigation", "alarm")) return Verdict.SKIP

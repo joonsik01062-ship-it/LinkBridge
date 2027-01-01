@@ -392,6 +392,11 @@ pub(crate) fn read_url_by_keys() -> Option<String> {
     if lb_os::clipboard_has_non_text() {
         return None;
     }
+    // 비밀번호처럼 숨김 표시가 붙은 글은 건드리지 않는다: 되돌려 놓으면 표시가 사라진다.
+    if lb_os::clipboard_is_protected() {
+        return None;
+    }
+    let _own = lb_net::clip_push::OwnWrite::begin();
     let prev = lb_os::clipboard_text();
     lb_os::set_clipboard_text(None);
     let chord = |vk: u16| {
