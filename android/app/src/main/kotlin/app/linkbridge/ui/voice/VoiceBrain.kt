@@ -49,6 +49,8 @@ interface VoiceEar {
     fun stop()
     /** 대답하는 동안 이름만 기다린다(들리면 [called]). [stop]이나 [listen]에 끝난다. 할 수 없는 귀는 아무것도 안 한다. */
     fun watch(called: () -> Unit) {}
+    /** 방금 결과를 들은 길(연습 결과에 적는다). */
+    fun how(): String = ""
 }
 
 /** 말하는 입(진짜는 폰의 읽어 주기, 시험에서는 가짜). */
@@ -455,7 +457,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         if (drilled(turn, said)) return
         if (earlyAt != NEVER && now() - earlyAt < TAIL_MS && VoiceFast.leftover(said.first())) { act(listen.handled(turn, said.first(), now())); return }
         if (dictation(said.first()) { t -> listen.handled(turn, t, now()) }) return
-        val alternatives = said.map(VoiceFast::fix)
+        val alternatives = VoiceFast.correct(said)
         val fix = VoiceTaught.correction(alternatives.first())
         if (fix.isNotEmpty()) { fixed(fix, alternatives.first()) { r -> listen.heard(turn, context(), now()) { r } }; return }
         if (VoiceBack.asks(alternatives.first())) { act(listen.handled(turn, alternatives.first(), now())); goBack(alternatives.first()); return }
@@ -676,7 +678,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         val d = ui.mine.drill ?: return false
         val r = VoiceName.strip(said.first()).let { VoiceIntent.parse(it?.rest?.ifEmpty { null } ?: said.first()) }
         if (r is VoiceResult.Cancel || r is VoiceResult.StopListening) return false
-        set(ui.copy(partial = "", mine = ui.mine.copy(drill = d.heard(said))))
+        set(ui.copy(partial = "", mine = ui.mine.copy(drill = d.heard(said, ear.how()))))
         act(listen.handled(turn, said.first(), now()))
         return true
     }

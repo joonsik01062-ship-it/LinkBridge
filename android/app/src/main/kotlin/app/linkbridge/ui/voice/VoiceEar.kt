@@ -120,6 +120,9 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         main.postDelayed({ if (g == gen) open(turn, out) }, delayMs)
     }
 
+    private var how = ""
+    override fun how() = how
+
     override fun watch(called: () -> Unit) {
         stop()
         // '띵 소리 없이 듣기' 스위치를 꺼 두었어도 여기서는 늘 흘려 넣는 길로 듣는다: 말하는 내내 '띵'이 나면 안 된다.
@@ -240,6 +243,7 @@ class PhoneEar(private val ctx: Context) : VoiceEar {
         fun deliver(l: List<String>): Boolean {
             val heard = VoiceName.keep(named, earHeard(l, partial, usedOwn))
             if (heard.isEmpty()) return false
+            how = (if (usedOwn) "띵 없이 켬" else "띵 없이 끔") + " · " + when (kind) { EarKind.ON_DEVICE -> "폰 안 인식기"; EarKind.DEFAULT -> "기본 인식기"; EarKind.GOOGLE -> "구글 인식기" } + if (l.isEmpty()) " · 중간 글" else ""
             texted = true; empties = 0; keep(kind); picker.ok(); out.result(turn, heard)
             return true
         }
