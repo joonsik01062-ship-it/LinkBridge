@@ -60,6 +60,10 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
                         quietMs = if (over && end.quietMs >= 300) maxOf(end.quietMs, VoiceFast.SILENT_MS) else end.quietMs
                         if (over) break
                     }
+                    // 소리를 닫기 전에 빈 소리를 조금 붙인다: 끝소리까지 적고 마지막 답을 내라는 뜻.
+                    val tail = ByteArray(buf.size)
+                    var left = TAIL
+                    while (on && left-- > 0 && send(out.fileDescriptor, tail, tail.size, { on })) Unit
                 }
             }
             runCatching { rec.stop() }
@@ -83,6 +87,8 @@ internal class OwnMic private constructor(private val rec: AudioRecord, private 
         private const val RATE = 16_000
         /** 말소리 앞에 함께 보낼 조각 수(한 조각 0.1초). */
         private const val BEFORE = 8
+        /** 끝에 붙이는 빈 소리 조각 수(0.5초). */
+        private const val TAIL = 5
         private const val POLL_MS = 100
         /** 이만큼 받아 가지 않으면 그만 보낸다. */
         private const val STALL_MS = 6_000

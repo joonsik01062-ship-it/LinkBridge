@@ -107,5 +107,15 @@ class VoiceEndpoint(private val rate: Int = 16_000, floor: Double = LOW) {
             return r.steps.none { VoiceIntent.heavy(it) || it.op == VoiceOp.TYPE || it.op == VoiceOp.TRANSLATE }
         }
         private const val GAP_MS = 500L
+
+        /**
+         * 적힌 글이 [unchangedMs] 동안 그대로라 마이크를 끊으려 한다. 말소리가 아직 나면([quietMs]가 짧으면) 기다릴 ms,
+         * 끊어도 되면 0. 곁의 소리로 조용해지지 않는 곳에서는 [SETTLE_MAX_MS]에 끊는다.
+         */
+        fun settleWait(quietMs: Long, unchangedMs: Long): Long =
+            if (quietMs >= SETTLE_QUIET_MS || unchangedMs >= SETTLE_MAX_MS) 0L else SETTLE_AGAIN_MS
+        private const val SETTLE_QUIET_MS = 300L
+        private const val SETTLE_MAX_MS = 4_000L
+        private const val SETTLE_AGAIN_MS = 200L
     }
 }
