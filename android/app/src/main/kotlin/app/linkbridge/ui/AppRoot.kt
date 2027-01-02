@@ -1,6 +1,5 @@
 package app.linkbridge.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -43,17 +42,14 @@ object AppNav {
     var requestTab by mutableStateOf<String?>(null)
 }
 
-/** 하단 탭 4개(연결 / 조종 / 도구 / 설정). 실험 화면은 설정 탭 안에서 연다. */
+/** 하단 탭 4개(연결 / 조종 / 도구 / 설정). */
 @Composable
 fun AppRoot() {
     var tab by rememberSaveable { mutableStateOf(Tab.DEVICES) }
-    var inExperiment by rememberSaveable { mutableStateOf(false) }
     var inBattery by rememberSaveable { mutableStateOf(false) }
-    // 입력 칸과 결과 로그는 탭을 옮겨도 남도록 여기서 들고 있는다(서버·광고는 화면을 나가면 꺼진다).
-    val exp = rememberSaveable(saver = ExperimentState.Saver) { ExperimentState() }
 
     androidx.compose.runtime.LaunchedEffect(AppNav.requestTools) {
-        if (AppNav.requestTools) { tab = Tab.TOOLS; inExperiment = false; inBattery = false; AppNav.requestTools = false }
+        if (AppNav.requestTools) { tab = Tab.TOOLS; inBattery = false; AppNav.requestTools = false }
     }
     androidx.compose.runtime.LaunchedEffect(AppNav.requestTab) {
         val t = when (AppNav.requestTab) {
@@ -63,10 +59,9 @@ fun AppRoot() {
             app.linkbridge.core.NavTargets.SETTINGS -> Tab.SETTINGS
             else -> null
         }
-        if (t != null) { tab = t; inExperiment = false; inBattery = false }
+        if (t != null) { tab = t; inBattery = false }
         AppNav.requestTab = null
     }
-    BackHandler(enabled = inExperiment) { inExperiment = false }
 
     if (inBattery) {
         Scaffold { padding -> Box(Modifier.padding(padding)) { BatteryScreen(onBack = { inBattery = false }) } }
@@ -76,13 +71,13 @@ fun AppRoot() {
     Scaffold(
         containerColor = LB.Bg,
         // 조종·도구 탭 공통 머리줄: 현재 노트북 · 연결 상태 · [기기 변경](1대면 [기기 추가/관리] → 연결 탭)
-        topBar = { if (tab == Tab.CONTROL || tab == Tab.TOOLS) DeviceHeader(onManage = { tab = Tab.DEVICES; inExperiment = false }) },
+        topBar = { if (tab == Tab.CONTROL || tab == Tab.TOOLS) DeviceHeader(onManage = { tab = Tab.DEVICES }) },
         bottomBar = {
             NavigationBar(containerColor = LB.Surface, contentColor = LB.Text, tonalElevation = 0.dp) {
                 for (t in Tab.entries) {
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; if (t != Tab.SETTINGS) inExperiment = false },
+                        onClick = { tab = t },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(stringResource(t.label), maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
@@ -103,9 +98,7 @@ fun AppRoot() {
                 Tab.DEVICES -> DevicesScreen(onOpenBattery = { inBattery = true })
                 Tab.CONTROL -> ControlScreen()
                 Tab.TOOLS -> Unit
-                Tab.SETTINGS ->
-                    if (inExperiment) ExperimentScreen(state = exp, onBack = { inExperiment = false })
-                    else SettingsScreen(onOpenExperiment = { inExperiment = true }, onOpenBattery = { inBattery = true })
+                Tab.SETTINGS -> SettingsScreen(onOpenBattery = { inBattery = true })
             } }
         }
     }

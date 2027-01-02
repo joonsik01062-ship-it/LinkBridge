@@ -39,7 +39,6 @@ object NavTargets {
         Target("set_handoff", "페이지 넘기기 설정", "설정 탭 > 기능", SETTINGS, "웹 페이지 이어보기 넘기기 핸드오프"),
         Target("set_notif", "알림 보여 주기 설정", "설정 탭 > 기능", SETTINGS, "알림 미러링 노트북에 알림"),
         Target("set_view", "화면 보기 설정(화질·지연·고정)", "설정 탭 > 화면 보기", SETTINGS, "화질 지연 표시 앱 고정 끊김 느림"),
-        Target("set_dev", "실험·개발", "설정 탭 > 개발", SETTINGS, "시험 테스트 진단 실험"),
     )
 
     fun search(query: String): List<Target> {

@@ -100,9 +100,6 @@
     <!-- 설정 탭 -->
     <string name="settings_title">설정</string>
     <string name="settings_features">기능</string>
-    <string name="settings_dev">개발용</string>
-    <string name="settings_experiment">실험 화면</string>
-    <string name="settings_experiment_desc">키·인증서·기기 검색·TLS를 실기기에서 시험해요. 실기기 미검증. 일반 등록은 [연결] 탭에서 해요.</string>
     <string name="perm_status_label">권한: %1$s</string>
     <string name="perm_granted">허용됨</string>
     <string name="perm_needed">필요함</string>
@@ -265,66 +262,6 @@
     <string name="pagehandoff_history_clear">기록 지우기</string>
     <string name="pagehandoff_history_note">주소 전체는 남기지 않고 사이트 이름만 보여 줘요.</string>
 
-    <!-- 실험 화면 -->
-    <string name="exp_title">실험 화면</string>
-    <string name="exp_banner">실기기 미검증: 아래 시험은 실제 갤럭시에서만 결과를 확인할 수 있어요. 결과 화면 캡처를 남겨 주세요.</string>
-    <string name="exp_back">뒤로</string>
-    <string name="exp_a_title">(a) 폰 안에 보관되는 비밀 키와 서명 (Keystore P-256)</string>
-    <string name="exp_a_create">키 만들기(StrongBox → TEE)</string>
-    <string name="exp_a_sign">서명 시험</string>
-    <string name="exp_a_delete">키 지우기</string>
-    <string name="exp_b_title">(b) 신분증(자체서명 인증서)과 지문</string>
-    <string name="exp_b_make">인증서 만들기·지문 보기</string>
-    <string name="exp_c_title">(c) 같은 Wi-Fi에서 기기 찾기 (NSD)</string>
-    <string name="exp_c_start">광고·탐색 시작</string>
-    <string name="exp_c_stop">중지</string>
-    <string name="exp_c_empty">찾은 기기가 없어요.</string>
-    <string name="exp_c_self">이 기기</string>
-    <string name="exp_d_title">(d) 암호화 접속 시험 (TLS 1.3 상호 인증, ALPN lb/1)</string>
-    <string name="exp_d_server_start">시험 서버 시작</string>
-    <string name="exp_d_server_stop">서버 중지</string>
-    <string name="exp_d_loopback">내 기기 안에서 서버↔클라이언트 시험</string>
-    <string name="exp_d_wrongpin">잘못된 지문으로 거부되는지 시험</string>
-    <string name="exp_d_wrongalpn">접속 용도(ALPN) 불일치 시험</string>
-    <string name="exp_d_connect">상대 서버에 접속</string>
-    <string name="exp_d_host">상대 주소(IP)</string>
-    <string name="exp_d_port">포트</string>
-    <string name="exp_d_pin">상대 지문(0-9·a-f 64글자, hex)</string>
-    <string name="exp_d_allow_pin">서버가 허용할 상대 지문(비우면 누구나 허용, 시험 전용)</string>
-    <string name="exp_log_title">결과</string>
-    <string name="exp_log_clear">지우기</string>
-    <string name="exp_perm_denied">근처 Wi-Fi 기기 권한이 필요해요. 허용한 뒤 다시 눌러 주세요.</string>
-    <!-- 실험 화면: 순서 안내·설명·상태 -->
-    <string name="exp_guide_title">시험 순서</string>
-    <string name="exp_guide_1">① (a) 키 만들기</string>
-    <string name="exp_guide_2">② (c) 광고·탐색 또는 (d) 시험 서버 시작</string>
-    <string name="exp_guide_3">③ 노트북과 접속</string>
-    <string name="exp_guide_reinstall">앱을 새로 설치하면 ①부터 다시 해야 해요(키가 지워져요).</string>
-    <string name="exp_last_title">마지막 결과</string>
-    <string name="exp_last_none">아직 시험한 게 없어요.</string>
-    <string name="exp_last_ok">성공</string>
-    <string name="exp_last_fail">실패</string>
-    <string name="exp_busy">진행 중이에요. 끝날 때까지 기다려 주세요...</string>
-    <string name="exp_need_key">먼저 (a)에서 키를 만들어 주세요. 키가 있어야 눌러져요.</string>
-    <string name="exp_key_exists">키가 이미 있어요. 다시 만들려면 먼저 \'키 지우기\'를 하세요.</string>
-    <string name="exp_left_notice">화면을 나가서 서버를 껐어요. 다시 시험하려면 (c)나 (d)에서 시작하세요.</string>
-    <string name="exp_left_log">화면을 나가서 서버를 껐어요</string>
-    <string name="exp_leave_hint">이 화면을 나가면 시험 서버와 기기 광고가 꺼져요.</string>
-    <string name="exp_a_desc">폰 안의 보안 칩에 비밀 키를 만들고, 그 키로 서명이 되는지 봐요. 키는 밖으로 꺼낼 수 없어요.</string>
-    <string name="exp_b_desc">키로 \'신분증\'(인증서)을 만들고, 고유 번호(지문, SHA-256)를 보여 줘요. 노트북 쪽 지문과 같은지 비교해요.</string>
-    <string name="exp_c_desc">NSD는 같은 Wi-Fi 안에서 서로를 찾아 주는 기능이에요. 시작하면 이 폰도 찾을 수 있게 알려요.</string>
-    <string name="exp_d_desc">TLS 1.3은 암호화 통신, ALPN은 \'무슨 용도의 접속인지\' 서로 맞추는 이름표(lb/1), hex는 0-9와 a-f로 쓴 숫자예요.</string>
-    <string name="exp_mine_title">내 주소</string>
-    <string name="exp_mine_ip">Wi-Fi 주소(IPv4): %1$s</string>
-    <string name="exp_mine_noip">Wi-Fi 주소를 못 찾았어요. Wi-Fi에 연결돼 있는지 확인하세요.</string>
-    <string name="exp_mine_port">서버 포트: %1$d</string>
-    <string name="exp_mine_noport">서버 포트: 서버를 시작하면 나와요.</string>
-    <string name="exp_mine_copy">주소 복사</string>
-    <string name="exp_mine_copied">복사했어요: %1$s</string>
-    <string name="exp_mine_hint">노트북에서 이 주소와 포트로 접속해요.</string>
-    <string name="exp_delete_title">키를 지울까요?</string>
-    <string name="exp_delete_msg">지우면 이 폰의 지문이 바뀌고, 노트북에 적어 둔 지문도 다시 맞춰야 해요. 서버와 광고도 꺼져요.</string>
-    <string name="exp_delete_ok">지우기</string>
     <string name="exp_cancel">취소</string>
 
     <!-- 권한 거부·정보 -->

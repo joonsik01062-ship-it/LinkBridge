@@ -49,10 +49,6 @@ interface VoiceEar {
     fun stop()
     /** 대답하는 동안 이름만 기다린다(들리면 [called]). [stop]이나 [listen]에 끝난다. 할 수 없는 귀는 아무것도 안 한다. */
     fun watch(called: () -> Unit) {}
-    /** 곧 이 말을 한다([watch] 앞에 부른다). */
-    fun willSay(line: String) {}
-    /** 음성을 껐다: 들고 있던 것을 놓는다. */
-    fun release() {}
 }
 
 /** 말하는 입(진짜는 폰의 읽어 주기, 시험에서는 가짜). */
@@ -409,7 +405,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
         set(ui.copy(speaking = true))
         rest()
         // 제 말에 이름이 들어 있으면 스스로 멈추지 않게 듣지 않는다.
-        if (listen.on) { if (VoiceName.calls(t) || t.contains("이지스")) ear.stop() else { ear.willSay(t); ear.watch(::called) } }
+        if (listen.on) { if (VoiceName.calls(t) || t.contains("이지스")) ear.stop() else ear.watch(::called) }
         mouth?.say(t, VoiceReply.limitMs(t)) { if (no == lineNo && ui.speaking) lineDone() }
     }
 
@@ -1176,7 +1172,7 @@ class VoiceBrain(private val ear: VoiceEar, private val laptop: VoiceLaptop, pri
                 val first = u.rows.indexOfFirst { it.mark != VoiceUi.Mark.OK }
                 u = u.copy(rows = u.rows.mapIndexed { i, r -> if (r.mark == VoiceUi.Mark.OK) r else r.copy(mark = VoiceUi.Mark.FAIL, msg = if (i == first) a.text else r.msg) })
             }
-            is VoiceListen.Act.Off -> { ear.release(); stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); pieces.clear(); back.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "", today = null, drill = null), lost = lost); missed = ""; sentAt = NEVER; practising = null }
+            is VoiceListen.Act.Off -> { stopLooking(); asked++; offer = null; thinking = NEVER; waits = false; talkUntil = NEVER; alarmUntil = NEVER; late = null; lines.clear(); pieces.clear(); back.clear(); if (ui.speaking) { lineNo++; mouth?.stop(); listen.micTaken(hidden || otherMic || call) }; u = VoiceUi(note = a.why, examples = u.examples, news = u.news + 1, speak = u.speak, noVoice = u.noVoice, mine = u.mine.copy(practice = null, practiceNote = "", today = null, drill = null), lost = lost); missed = ""; sentAt = NEVER; practising = null }
         }
         if (blocked != null) u = u.copy(note = blocked, tips = emptyList(), news = u.news + 1)
         // 물어본 이름들은 [choices]로만 보인다(권하는 말과 두 번 나오지 않게).

@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import app.linkbridge.R
 
 @Composable
-fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {}) {
+fun SettingsScreen(onOpenBattery: () -> Unit = {}) {
     LazyColumn(
         Modifier.padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -65,18 +65,6 @@ fun SettingsScreen(onOpenExperiment: () -> Unit, onOpenBattery: () -> Unit = {})
             items(readyFeatures, key = { it.id }) { FeatureRow(it) }
         }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
-        item {
-            var dev by rememberSaveable { mutableStateOf(false) }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { dev = !dev }, modifier = Modifier.minTouch()) { Text(stringResource(R.string.settings_dev) + if (dev) " ▴" else " ▾") }
-                if (dev) Card(Modifier.fillMaxWidth().clickable(onClick = onOpenExperiment)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(stringResource(R.string.settings_experiment), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.settings_experiment_desc), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
         item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
         item {
             val ctx = LocalContext.current

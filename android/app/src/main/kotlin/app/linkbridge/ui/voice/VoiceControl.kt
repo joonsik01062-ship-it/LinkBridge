@@ -131,9 +131,10 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
         a.registerActivityLifecycleCallbacks(this)
         today.list() // 지난 날의 것은 지운다
         BeepHush(a, main).restore()
+        dropStopWord(a)
         PhoneMouth.restore(a)
         PhoneAiModel.install(a)
-        AppVisibility.addOnHidden { EarCheck.cancel(); made?.hidden(true) }
+        AppVisibility.addOnHidden { made?.hidden(true) }
         FxRuntime.onMicHolds = { made?.otherMic(FxRuntime.micHeldByOther(this)) }
     }
 
@@ -144,10 +145,16 @@ object VoiceControl : Application.ActivityLifecycleCallbacks {
 
     fun toggle(act: Activity) { if (on) turnOff() else turnOn(act) }
 
+    /** 없앤 "이지스" 멈춤 엔진이 예전 판에서 남긴 모델 파일(수백 MB)과 설정을 지운다. */
+    private fun dropStopWord(a: android.content.Context) {
+        a.getSharedPreferences("voice", android.content.Context.MODE_PRIVATE).edit().remove("stop_word").remove("stop_word_loading").apply()
+        val old = java.io.File(a.filesDir, "stopword")
+        if (old.exists()) kotlin.concurrent.thread(name = "stopword-drop") { old.deleteRecursively() }
+    }
+
     /** 켠다. 마이크 권한이 없으면 그때 한 번 묻고, 허락하면 바로 듣는다. */
     fun turnOn(act: Activity) {
         if (on) return
-        EarCheck.cancel()
         reason()?.let { if (act !is VoiceActivity) FxRuntime.tell(it); brain.noEar(it); return }
         if (!micGranted()) {
             wantAfterPermission = true

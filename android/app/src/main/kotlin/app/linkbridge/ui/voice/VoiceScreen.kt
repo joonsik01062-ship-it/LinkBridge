@@ -38,6 +38,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.content.SharedPreferences
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,22 +84,10 @@ fun VoiceScreen(ui: VoiceUi, onToggle: () -> Unit, onChoose: (Int) -> Unit, onSa
                 ) { Text(if (ui.on) "끄기" else "🎤 켜기", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = LB.PagePad), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
-                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
-            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay, onSpeak) }
+                Scroll(Modifier.weight(1.3f), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); VoiceSwitches(ui, onSpeak); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm) }
+                Scroll(Modifier.weight(1f)) { if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay) }
+            } else Scroll(Modifier.weight(1f).padding(horizontal = LB.PagePad), reset = ui.news) { ui.mine.today?.let { Today(it, onClearToday, onCloseToday) }; if (ui.mine.practice != null) Practice(ui.mine.practice, ui.mine.practiceNote, onPractice); if (ui.mine.drill != null) Drill(ui.mine.drill, ui.on, onDrill); VoiceSwitches(ui, onSpeak); Now(ui, onChoose, onSay, onDialog, onMicSettings, onAlarm); if (ui.mine.practice == null) Practice(null, "", onPractice); if (ui.mine.drill == null) Drill(null, ui.on, onDrill); Study(ui.mine.study, ui.mine.studyNote, onAddStudy, onRemoveStudy); Taught(ui.mine.taught, onForget); Lost(ui.lost, onClearLost); Examples(ui, onSay) }
         }
-    }
-}
-
-/** 말을 못 알아듣는 폰에서 까닭을 찾는 [듣기 검사]. */
-@Composable
-private fun EarCheckPanel() {
-    val ctx = LocalContext.current
-    OutlinedButton(onClick = { if (EarCheck.running) EarCheck.cancel() else EarCheck.start(ctx) }) { Text(if (EarCheck.running) "검사 멈추기" else "듣기 검사 (말을 못 알아들을 때)", fontSize = 16.sp) }
-    if (EarCheck.running) Text(EarCheck.step, fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold, color = LB.Accent)
-    if (EarCheck.report.isNotEmpty()) {
-        Text(EarCheck.report, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-        if (!EarCheck.running) Button(onClick = { ctx.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("듣기 검사", EarCheck.report)) }) { Text("결과 복사", fontSize = 18.sp) }
     }
 }
 
@@ -168,66 +158,6 @@ private fun ColumnScope.Now(ui: VoiceUi, onChoose: (Int) -> Unit, onSay: (String
         Text("말 인식이 자꾸 멈춰요. 아래 단추로 폰의 음성 입력 창을 열어 한마디씩 시킬 수 있어요. 'Google' 앱을 업데이트하면 나아질 수 있어요.", style = MaterialTheme.typography.bodyLarge)
         OutlinedButton(onClick = onDialog, modifier = Modifier.minTouch(), border = BorderStroke(1.dp, LB.LineStrong)) { Text("음성 입력 창으로 말하기") }
     }
-    VoiceSettings(ui)
-}
-
-/** 말하는 중에도 "이지스"로 멈추는 전용 엔진: 기본 꺼짐, 모델은 누를 때만 받는다. */
-@Composable
-private fun StopWordSettings() {
-    val ctx = LocalContext.current
-    var on by remember { mutableStateOf(StopWord.enabled(ctx)) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("말하는 중 \"이지스\"로 멈추기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
-        Switch(on, onCheckedChange = { on = it; StopWord.setEnabled(ctx, it) })
-    }
-    // 받기·지우기가 끝날 때마다 다시 확인한다.
-    var turn by remember { mutableStateOf(0) }
-    val files = remember(turn, on, StopWord.busy) { StopWord.hasFiles(ctx) }
-    if (!on) {
-        if (StopWord.status.isNotEmpty()) Text(StopWord.status, fontSize = 14.sp, color = LB.TextMuted)
-        if (files && !StopWord.busy) OutlinedButton(onClick = { StopWord.delete(ctx); turn++ }) { Text("듣기 파일 지우기", fontSize = 16.sp) }
-        return
-    }
-    val ready = remember(turn, StopWord.busy) { StopWord.ready(ctx) }
-    Text("폰이 대답하는 동안에만 마이크로 듣고, 소리는 폰 밖에 나가지 않아요. 켜 두면 메모리를 500MB쯤 써요. 실제 목소리로는 아직 재 보지 못했어요.", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-    if (StopWord.status.isNotEmpty()) Text(StopWord.status, fontSize = 14.sp, color = LB.TextMuted)
-    if (!ready) Button(onClick = { StopWord.download(ctx) }, enabled = !StopWord.busy) { Text("듣기 파일 받기 (82MB)", fontSize = 16.sp) }
-    else OutlinedButton(onClick = { StopWord.delete(ctx); turn++ }) { Text("듣기 파일 지우기", fontSize = 16.sp) }
-}
-
-/** 진동 스위치와, 말을 못 알아들을 때만 여는 '문제 해결'(듣는 상태·도구 바꾸기·띵 소리·듣기 검사). */
-@Composable
-private fun VoiceSettings(ui: VoiceUi) {
-    if (ui.on) {
-        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
-        var buzz by remember { mutableStateOf(sp.getBoolean(VoiceControl.KEY_BUZZ, true)) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("들음·실패를 진동으로 알리기", fontSize = 18.sp, modifier = Modifier.weight(1f))
-            Switch(buzz, onCheckedChange = { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() })
-        }
-    }
-    StopWordSettings()
-    var open by rememberSaveable { mutableStateOf(false) }
-    // 검사 중이거나 결과가 남아 있거나 인식에 탈이 난 때는 접지 않는다.
-    val show = open || EarCheck.running || EarCheck.report.isNotEmpty() || ui.earTrouble
-    TextButton(onClick = { open = !open }, modifier = Modifier.minTouch()) { Text(if (show) "▲ 문제 해결 접기" else "▼ 문제 해결 (말을 못 알아들을 때)", fontSize = 17.sp) }
-    if (!show) return
-    if (ui.on && PhoneEar.watched.isNotEmpty()) Text(PhoneEar.watched, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-    if (ui.on && PhoneEar.status.isNotEmpty()) {
-        Text(PhoneEar.status, fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
-        OutlinedButton(onClick = { PhoneEar.swapAsked = true }) { Text("듣는 도구 바꾸기", fontSize = 16.sp) }
-    }
-    if (ui.on && Build.VERSION.SDK_INT >= 33) {
-        val sp = LocalContext.current.getSharedPreferences("voice", Context.MODE_PRIVATE)
-        // 귀가 이 스위치를 저절로 끄기도 한다: 듣기 상태가 바뀔 때마다 다시 읽어 실제대로 보인다.
-        var own by remember(PhoneEar.status) { mutableStateOf(sp.getBoolean(PhoneEar.OWN, true)) }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("띵 소리 없이 듣기 (시험)", fontSize = 18.sp, modifier = Modifier.weight(1f))
-            Switch(own, onCheckedChange = { own = it; sp.edit().putBoolean(PhoneEar.OWN, it).apply() })
-        }
-        if (own) Text("말을 못 알아들으면 끄세요.", fontSize = 14.sp, color = LB.TextMuted)
-    }
-    EarCheckPanel()
 }
 
 /** 못 알아들었거나 안 된 말: 복사해서 알려 주면 고칠 수 있다. 없으면 아무것도 보이지 않는다. */
@@ -257,18 +187,40 @@ private fun Taught(words: List<VoiceTaught.Word>, onForget: (String) -> Unit) {
     }
 }
 
-/** '소리로 대답' 스위치. 줄 전체를 눌러도 된다. */
+/**
+ * 소리 스위치 셋(소리로 대답 · 띵 소리 없이 듣기 · 진동). 접지 않고 켜기 전에도 보인다. 글자를 눌러도 바뀐다.
+ * 귀가 '띵 없는 듣기'를 저절로 끄기도 하므로 설정값이 바뀌는 것을 지켜본다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SpeakSwitch(ui: VoiceUi, onSpeak: (Boolean) -> Unit) {
+private fun VoiceSwitches(ui: VoiceUi, onSpeak: (Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val sp = remember(ctx) { ctx.getSharedPreferences("voice", Context.MODE_PRIVATE) }
+    var own by remember { mutableStateOf(sp.getBoolean(PhoneEar.OWN, true)) }
+    var buzz by remember { mutableStateOf(sp.getBoolean(VoiceControl.KEY_BUZZ, true)) }
+    DisposableEffect(sp) {
+        val watch = SharedPreferences.OnSharedPreferenceChangeListener { p, _ -> own = p.getBoolean(PhoneEar.OWN, true); buzz = p.getBoolean(VoiceControl.KEY_BUZZ, true) }
+        sp.registerOnSharedPreferenceChangeListener(watch)
+        own = sp.getBoolean(PhoneEar.OWN, true)
+        onDispose { sp.unregisterOnSharedPreferenceChangeListener(watch) }
+    }
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SwitchItem("소리로 대답", ui.speak, onSpeak)
+        if (Build.VERSION.SDK_INT >= 33) SwitchItem("띵 소리 없이 듣기 (시험)", own) { own = it; sp.edit().putBoolean(PhoneEar.OWN, it).apply() }
+        SwitchItem("들음·실패 진동", buzz) { buzz = it; sp.edit().putBoolean(VoiceControl.KEY_BUZZ, it).apply() }
+    }
+    if (Build.VERSION.SDK_INT >= 33 && own) Text("말을 못 알아들으면 “띵 소리 없이 듣기”를 끄세요.", fontSize = 14.sp, lineHeight = 20.sp, color = LB.TextMuted)
+    if (ui.noVoice && ui.speak) Text(VoiceBrain.NO_VOICE + " 폰 설정의 '글자 읽어주기(TTS)'에서 한국어를 받을 수 있어요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
+}
+
+@Composable
+private fun SwitchItem(label: String, on: Boolean, change: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = ui.speak, role = Role.Switch, onValueChange = onSpeak),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.heightIn(min = 48.dp).toggleable(value = on, role = Role.Switch, onValueChange = change),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("소리로 대답", fontSize = 20.sp, lineHeight = 28.sp)
-            if (ui.noVoice && ui.speak) Text(VoiceBrain.NO_VOICE + " 폰 설정의 '글자 읽어주기(TTS)'에서 한국어를 받을 수 있어요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
-        }
-        Switch(checked = ui.speak, onCheckedChange = null)
+        Text(label, fontSize = 17.sp, lineHeight = 24.sp)
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 
@@ -289,8 +241,7 @@ private fun Chips(items: List<String>, onSay: (String) -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit, onSpeak: (Boolean) -> Unit) {
-    SpeakSwitch(ui, onSpeak)
+private fun ColumnScope.Examples(ui: VoiceUi, onSay: (String) -> Unit) {
     Text("이렇게 말해 보세요", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 12.dp).semantics { heading() })
     Text("테두리가 있는 말은 눌러도 바로 해요.", style = MaterialTheme.typography.bodyMedium, color = LB.TextMuted)
     val (top, rest) = remember(ui.examples) { VoiceIntent.exampleLayout(ui.examples) }

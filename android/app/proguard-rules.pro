@@ -62,9 +62,3 @@
 # 폰 안의 AI 실행 도구(LiteRT-LM): 네이티브가 클래스·메서드를 이름으로 부른다. 릴리스 빌드에서는 아직 돌려 보지 못했다.
 -keep class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
-
-# Vosk 는 JNA 로 네이티브를 이름으로 부른다. 릴리스 빌드에서는 돌려 보지 못했다.
--keep class org.vosk.** { *; }
--keep class com.sun.jna.** { *; }
--keepclassmembers class * extends com.sun.jna.** { public *; }
--dontwarn java.awt.**
